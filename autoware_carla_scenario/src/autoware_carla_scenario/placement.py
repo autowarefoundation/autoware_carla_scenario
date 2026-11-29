@@ -137,8 +137,9 @@ def solve_along(
     read every *step* from *low* to *high*; the first two neighbouring reads
     on either side of *target* are narrowed down by bisection until it reads
     within *tolerance* of it.  The measure needs only to be continuous in
-    ``s``, not monotonic: on a curve the first crossing is the one nearest
-    *low*.
+    ``s`` and to cross *target*, not to be monotonic: on a curve the first
+    crossing is the one nearest *low*.  A measure that only touches *target*
+    between two reads, without crossing it, is not found.
 
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The
@@ -414,8 +415,15 @@ def place_at_stop_line_distance(
 
     Raises:
         ValueError: When no point of that lane is *distance_m* before a stop
-            line, saying what distances it does reach.
+            line, saying what distances it does reach; when *distance_m* is
+            negative, which the measure never reads (a stop line passed is
+            not the one ahead).
     """
+    if distance_m < 0.0:
+        raise ValueError(
+            f"{STOP_LINE_DISTANCE_M} cannot read {distance_m:g}: it reads the "
+            "distance to a stop line ahead, never a negative one"
+        )
     ahead: list[int] = []
     # Where the spawn lanelet meets the next one, or a branch overlaps its
     # sibling, the lane the measure finds may start on the other lanelet: the

@@ -157,6 +157,9 @@ def test_placement_says_what_it_cannot_reach(road: LaneMap) -> None:
     spawn = Lanelet2Pose(lanelet_id=road.id("ego", 1), s=37.4)
     with pytest.raises(ValueError, match=f"{STOP_LINE_DISTANCE_M} cannot read 200"):
         place_at_stop_line_distance(spawn, 200.0, ego_bumpers=_EGO)
+    for negative in (-0.5, -1000.0):
+        with pytest.raises(ValueError, match="never a negative one"):
+            place_at_stop_line_distance(spawn, negative, ego_bumpers=_EGO)
     past = Lanelet2Pose(lanelet_id=road.id("ego", 2), s=10.0)
     with pytest.raises(ValueError, match="no stop line"):
         place_at_stop_line_distance(past, 10.0, ego_bumpers=_EGO)
