@@ -1614,6 +1614,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#topic-rates-with-ros2_pulse" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Topic rates with ros2_pulse
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#carlas-native-autoware-interface" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2417,6 +2428,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#topic-rates-with-ros2_pulse" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Topic rates with ros2_pulse
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#carlas-native-autoware-interface" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3021,6 +3043,87 @@ Run it from the shell that <code>exec</code>s <code>ros2 launch</code> (or waits
 so that pid lives exactly as long as the stack. In the Docker launcher's
 container it watches that shell the same way, though the container's removal
 ends it anyway.</p>
+<h2 id="topic-rates-with-ros2_pulse">Topic rates with ros2_pulse<a class="headerlink" href="#topic-rates-with-ros2_pulse" title="Permanent link">&para;</a></h2>
+<p>A scenario that fails because a sensor or perception topic went quiet looks,
+from the scenario's side, like any other failure.
+<a href="https://github.com/TanayK07/ros2_pulse">ros2_pulse</a> tells them apart: preloaded
+into the stack (<code>LD_PRELOAD</code>), it counts what every Autoware process publishes
+and receives, per topic, from the tracetools hooks rclcpp already calls. It
+adds no subscriber and needs no rebuild. Each probed process writes a window
+of rates every 5 s to <code>$TMPDIR/topic_freq.&lt;pid&gt;.log</code>, and its <code>pulse-check</code>
+judges those logs against a spec and exits non-zero when a rule does not hold.</p>
+<p>Nothing in the framework changes for it: the <code>command</code> launcher
+(<a href="#autoware-on-the-host">above</a>) hands the probe and a directory of their own
+to each stack. Install ros2_pulse 0.9.1 or later where Autoware runs (<code>ros-humble-ros2-pulse</code>,
+or from source in the Autoware workspace) and write down what must keep
+flowing, in <a href="https://github.com/TanayK07/ros2_pulse/blob/main/doc/alerting.md">its spec format</a>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># expected.yaml</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nt">topics</span><span class="p">:</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">/sensing/lidar/top/pointcloud_before_sync</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">/sensing/imu/tamagawa/imu_raw</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nt">/localization/kinematic_state</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span><span class="nt">/perception/object_recognition/objects</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span><span class="nt">/planning/trajectory</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">  </span><span class="nt">/control/command/control_cmd</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p><code>side: recv</code> counts a topic in whichever Autoware process subscribes to it, so
+a rule holds whoever publishes, CARLA 1.0's server (which publishes the
+sensors itself and is not probed) included. The sensor topics are
+<code>autoware_carla_interface</code>'s (its <code>config/sensor_mapping.yaml</code>); use your
+sensor kit's. Then run the scenarios with the probe on <code>ros2 launch</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PULSE_DIR</span><span class="o">=</span><span class="nv">$PWD</span>/pulse
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="s1">'scenario=intersection_passing/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>town10hd_opt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span>ego.entity<span class="o">=</span>autoware<span class="w"> </span>autoware.launcher.type<span class="o">=</span><span class="nb">command</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="s1">'autoware.launcher.command=[bash,-c,"source ~/autoware/install/setup.bash &amp;&amp; ({scenario_bridge} &amp;) &amp;&amp; mkdir -p $PULSE_DIR/{index}-{name}-$$ &amp;&amp; TMPDIR=$PULSE_DIR/{index}-{name}-$$ ROS_TOPIC_STATS_FORMAT=jsonl LD_PRELOAD=libros2_pulse.so exec ros2 launch autoware_launch e2e_simulator.launch.xml simulator_type:=carla scenario_mode:=true ..."]'</span>
+</code></pre></div>
+<p>The variables are set for <code>ros2 launch</code> alone, so every node it starts is
+probed and the <code>scenario_bridge</code> node is not. Each stack writes into a
+directory of its own, <code>&lt;index&gt;-&lt;name&gt;-&lt;pid&gt;</code>: the pid of the stack's shell
+keeps apart the stacks of different processes (the jobs of a sweep, SLURM
+tasks), which each count their stacks from 0. Other temporary files the
+stack makes land there too. Once the run is over, judge each stack:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nb">source</span><span class="w"> </span>/opt/ros/humble/setup.bash
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nv">status</span><span class="o">=</span><span class="m">0</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="k">for</span><span class="w"> </span>stack<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PULSE_DIR</span><span class="s2">"</span>/*/<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span>!<span class="w"> </span>ros2<span class="w"> </span>run<span class="w"> </span>ros2_pulse<span class="w"> </span>pulse-check<span class="w"> </span>--spec<span class="w"> </span>expected.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">      </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>topic_freq.*.log<span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>pulse-check.txt<span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="nv">status</span><span class="o">=</span><span class="m">1</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span>cat<span class="w"> </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>pulse-check.txt
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span><span class="k">fi</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="k">done</span>
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="nb">exit</span><span class="w"> </span><span class="nv">$status</span>
+</code></pre></div>
+<p><code>pulse-check</code> reads all of a stack's logs at once and judges each process's
+last complete window (jsonl marks the short ones written at start and exit).
+It prints a line per rule that does not hold (<code>WARN TOPIC /planning/trajectory
+hz=0.000000 expected=[1,inf]</code>) and exits 1, and exits 0 when every rule holds.
+A process that did not live through one complete window, or one that exited
+long before the rest of the stack, gets a note on stderr and is left out, so a
+topic only it counted reads 0 Hz. It exits 2 when there is nothing to judge
+at all, such as a stack that never came up. Leave out <code>status=1</code> to report
+without failing the job.</p>
+<ul>
+<li><strong>Rates are wall-clock.</strong> The probe counts in wall-clock time, and the world
+  ticks as fast as the server allows unless <code>server.max_tick_rate_hz</code> caps it
+  (<code>20</code> is real time at the 0.05 s step), so a topic Autoware publishes at
+  10 Hz of simulated time can read higher or lower here. A floor of 1 Hz (the
+  <code>error_rate</code> of Autoware's own <code>component_state_monitor</code>) only says that a
+  topic still flows; tighten it on a run paced to real time.</li>
+<li><strong>The last window is the state at the end.</strong> It shows a topic that is down
+  when the scenario ends, not one that stalled and came back. To see those,
+  set <code>ROS_TOPIC_STATS_EXPECTED</code> to the spec's absolute path beside
+  <code>LD_PRELOAD</code>: each process then lists the rules a window broke, on topics it
+  subscribes to, in that window's <code>warns</code>
+  (<code>grep -h '"warns":\[{' "$PULSE_DIR"/*/topic_freq.*.log</code>).</li>
+<li><strong>The Docker launcher</strong> can set <code>LD_PRELOAD</code> and <code>TMPDIR</code> through
+  <code>autoware.launcher.env</code>, with ros2_pulse in its image or built in the
+  workspace and a <code>mounts</code> entry for the directory. Its <code>env</code> takes no
+  placeholders, though, and is also set in the container that builds the
+  workspace, and every container numbers its processes from 1, so the stacks
+  of a batch can write the same <code>topic_freq.&lt;pid&gt;.log</code> files: give each run
+  of one scenario a directory of its own there.</li>
+</ul>
 <h2 id="carlas-native-autoware-interface">CARLA's native Autoware interface<a class="headerlink" href="#carlas-native-autoware-interface" title="Permanent link">&para;</a></h2>
 <p>A CARLA 1.0 server started with <code>-ros2</code> drives Autoware without a bridge
 process (<a href="https://github.com/carla-simulator/carla/blob/1.0/Docs/autoware.md">CARLA docs: Autoware</a>):
@@ -3088,11 +3191,11 @@ Autoware (<code>e2e_simulator.launch.xml</code> with <code>launch_simulator_inte
 and the node in scenario mode, which attaches to the scenario's ego and spawns
 the sensor kit on it. With that package in the workspace's <code>src/</code>, point the
 launcher at its launch file:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="s1">'scenario=intersection_passing/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>town10hd_opt<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span>ego.entity<span class="o">=</span>autoware<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span>autoware.launcher.type<span class="o">=</span>docker<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span>autoware.launcher.workspace<span class="o">=</span><span class="nv">$HOME</span>/autoware<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="s1">'autoware.launcher.launch=[autoware_carla_interface_v2,autoware_carla_scenario.launch.xml,"map_path:=/home/aw/autoware_map/Town10HD_Opt"]'</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="s1">'scenario=intersection_passing/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>town10hd_opt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span>ego.entity<span class="o">=</span>autoware<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span>autoware.launcher.type<span class="o">=</span>docker<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span>autoware.launcher.workspace<span class="o">=</span><span class="nv">$HOME</span>/autoware<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">  </span><span class="s1">'autoware.launcher.launch=[autoware_carla_interface_v2,autoware_carla_scenario.launch.xml,"map_path:=/home/aw/autoware_map/Town10HD_Opt"]'</span>
 </code></pre></div>
 <p>That launch file declares <code>scenario_mode</code>, which is what the docker launcher's
 workspace check accepts in place of <code>autoware_carla_interface</code>'s. Localization,
@@ -3105,11 +3208,11 @@ applies the control and publishes the status from the client.</p>
 <h2 id="starting-autoware-yourself">Starting Autoware yourself<a class="headerlink" href="#starting-autoware-yourself" title="Permanent link">&para;</a></h2>
 <p>With <code>autoware.launcher.type=none</code>, start Autoware with <code>scenario_mode:=true</code>
 and the node beside it, once the scenario is waiting for Autoware:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nb">source</span><span class="w"> </span>~/autoware/install/setup.bash
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="k">$(</span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from autoware_carla_scenario.autoware_stack.bridge_node import host_python_root; print(host_python_root())"</span><span class="k">)</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span>python3<span class="w"> </span>-m<span class="w"> </span>autoware_carla_scenario.autoware_bridge.ros_bridge<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span>--ros-args<span class="w"> </span>-p<span class="w"> </span>bridge_address:<span class="o">=</span>localhost:50052<span class="w"> </span>-p<span class="w"> </span>use_sim_time:<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="p">&amp;</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>ros2<span class="w"> </span>launch<span class="w"> </span>autoware_launch<span class="w"> </span>e2e_simulator.launch.xml<span class="w"> </span>simulator_type:<span class="o">=</span>carla<span class="w"> </span>scenario_mode:<span class="o">=</span><span class="nb">true</span><span class="w"> </span>...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nb">source</span><span class="w"> </span>~/autoware/install/setup.bash
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="k">$(</span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from autoware_carla_scenario.autoware_stack.bridge_node import host_python_root; print(host_python_root())"</span><span class="k">)</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span>python3<span class="w"> </span>-m<span class="w"> </span>autoware_carla_scenario.autoware_bridge.ros_bridge<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">  </span>--ros-args<span class="w"> </span>-p<span class="w"> </span>bridge_address:<span class="o">=</span>localhost:50052<span class="w"> </span>-p<span class="w"> </span>use_sim_time:<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="p">&amp;</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>ros2<span class="w"> </span>launch<span class="w"> </span>autoware_launch<span class="w"> </span>e2e_simulator.launch.xml<span class="w"> </span>simulator_type:<span class="o">=</span>carla<span class="w"> </span>scenario_mode:<span class="o">=</span><span class="nb">true</span><span class="w"> </span>...
 </code></pre></div>
 <p>rcl reads each <code>-p</code> value as YAML, so quote a string parameter that YAML
 would not read as that string -- a bracketed IPv6 address, an empty topic, a
@@ -3141,27 +3244,27 @@ has to be independent of its order. A bridge server that predates the session
 id sends none, and the node then takes each version as a re-route of one
 session: start the node afresh for each scenario attempt with such a server.</p>
 <h2 id="from-python">From Python<a class="headerlink" href="#from-python" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ScenarioQueue</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.autoware_stack</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">DockerAutowareConfig</span><span class="p">,</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>    <span class="n">DockerAutowareLauncher</span><span class="p">,</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="p">)</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="n">launcher</span> <span class="o">=</span> <span class="n">DockerAutowareLauncher</span><span class="p">(</span>
-<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>    <span class="n">DockerAutowareConfig</span><span class="p">(</span>
-<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a>        <span class="n">workspace</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"~/autoware"</span><span class="p">),</span>
-<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a>        <span class="n">launch</span><span class="o">=</span><span class="p">(</span>
-<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a>            <span class="s2">"autoware_launch"</span><span class="p">,</span>
-<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a>            <span class="s2">"e2e_simulator.launch.xml"</span><span class="p">,</span>
-<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a>            <span class="s2">"scenario_mode:=true"</span><span class="p">,</span>
-<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a>        <span class="p">),</span>
-<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>    <span class="p">)</span>
-<a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="p">)</span>
-<a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a><span class="n">queue</span> <span class="o">=</span> <span class="n">ScenarioQueue</span><span class="p">(</span><span class="n">map_name</span><span class="o">=</span><span class="s2">"Town10HD_Opt"</span><span class="p">,</span> <span class="n">autoware_launcher</span><span class="o">=</span><span class="n">launcher</span><span class="p">)</span>
-<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="c1"># Each scenario's AutowareEgoEntity is given the same launcher:</span>
-<a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a><span class="c1">#   AutowareEgoEntity(config, bridge=..., launcher=launcher)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ScenarioQueue</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.autoware_stack</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>    <span class="n">DockerAutowareConfig</span><span class="p">,</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>    <span class="n">DockerAutowareLauncher</span><span class="p">,</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="p">)</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="n">launcher</span> <span class="o">=</span> <span class="n">DockerAutowareLauncher</span><span class="p">(</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>    <span class="n">DockerAutowareConfig</span><span class="p">(</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>        <span class="n">workspace</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"~/autoware"</span><span class="p">),</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>        <span class="n">launch</span><span class="o">=</span><span class="p">(</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>            <span class="s2">"autoware_launch"</span><span class="p">,</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>            <span class="s2">"e2e_simulator.launch.xml"</span><span class="p">,</span>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>            <span class="s2">"scenario_mode:=true"</span><span class="p">,</span>
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>        <span class="p">),</span>
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>    <span class="p">)</span>
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a><span class="p">)</span>
+<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a><span class="n">queue</span> <span class="o">=</span> <span class="n">ScenarioQueue</span><span class="p">(</span><span class="n">map_name</span><span class="o">=</span><span class="s2">"Town10HD_Opt"</span><span class="p">,</span> <span class="n">autoware_launcher</span><span class="o">=</span><span class="n">launcher</span><span class="p">)</span>
+<a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a><span class="c1"># Each scenario's AutowareEgoEntity is given the same launcher:</span>
+<a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a><span class="c1">#   AutowareEgoEntity(config, bridge=..., launcher=launcher)</span>
 </code></pre></div>
 <p>The queue prepares the launcher when it starts and closes it when it stops;
 <code>AutowareEgoEntity</code> starts and stops a stack per scenario. Any object with
@@ -3191,7 +3294,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 27, 2026 00:35:26 UTC"><span class="timeago" datetime="2026-11-27T00:35:26+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 27, 2026 00:35:26 UTC">2026-11-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 15:28:08 UTC"><span class="timeago" datetime="2026-11-28T15:28:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 15:28:08 UTC">2026-11-28</span>
   </span>
 
     
