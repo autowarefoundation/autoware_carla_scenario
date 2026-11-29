@@ -522,13 +522,18 @@ retried attempts never share one:
 - `autoware-<stem>.topic_rates.json`, written once the stack has stopped,
   summarizes them: for each topic, each process (by the nodes it ran) on each
   side it has an endpoint on (`pub`, `recv`), the number of complete windows
-  and the lowest, mean, highest and last rate; `quiet`, each process and side
-  of a topic whose last complete window was 0 Hz after an earlier one was not
-  -- a topic that stopped before the stack did; and `warns`, the number of
-  windows each rule of `expected` was broken in, by kind and topic.
+  and the lowest, mean, highest and last rate (from the probe's
+  `endpoints`, summed per topic and side); `quiet`, each process and side of
+  a topic whose last complete window was 0 Hz after an earlier one was not --
+  a topic that stopped before the stack did; `exited`, each process whose
+  last complete window ends more than twice the longest window plus 5 s
+  before the newest one of the stack -- a node that crashed or ended early,
+  which `pulse-check` leaves out by the same rule; and `warns`, the number
+  of windows each rule of `expected` was broken in, by kind and topic.
 
 The run's log says the same as it goes: a warning for each topic that went
-quiet and each rule of the spec that was broken, and one when a stack left no
+quiet, each process that ended early and each rule of the spec that was
+broken, and one when a stack left no
 logs at all (the library was not found: `ld.so` says so in the stack's log,
 and runs the stack without the probe).
 

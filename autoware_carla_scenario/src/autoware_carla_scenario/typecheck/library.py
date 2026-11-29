@@ -540,6 +540,8 @@ UNCALLED: dict[str, str] = {
     "autoware_carla_scenario.autoware_stack.bridge_node.bridge_ros_args": _ROS_PARAMETERS,
     "autoware_carla_scenario.autoware_stack.topic_rates._hz": _PROBE_LOGS,
     "autoware_carla_scenario.autoware_stack.topic_rates._read_log": _PROBE_LOGS,
+    "autoware_carla_scenario.autoware_stack.topic_rates._window_end_s": _PROBE_LOGS,
+    "autoware_carla_scenario.autoware_stack.topic_rates._window_rates": _PROBE_LOGS,
     "autoware_carla_scenario.autoware_stack.topic_rates.summarize": _PROBE_LOGS,
     "autoware_carla_scenario.autoware_stack.topic_rates.write_summary": f"{_PROBE_LOGS}; _finish_topic_rates() calls it in the `else` branch of `if TYPE_CHECKING:`",
     "autoware_carla_scenario.autoware_stack.bridge_node.bridge_command": f"{_ROS_PARAMETERS}; CommandAutowareLauncher.start() and DockerAutowareLauncher.start() call it in the `else` branch of `if TYPE_CHECKING:`",

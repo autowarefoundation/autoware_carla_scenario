@@ -202,8 +202,6 @@ class _Series:
     low: float = math.inf
     high: float = 0.0
     last: float = 0.0
-    #: Whether the process has an endpoint on this side (or moved messages).
-    present: bool = False
 
     def add(self, hz: float) -> None:
         self.windows += 1
@@ -254,28 +252,82 @@ def _read_log(path: Path) -> tuple[list[dict[str, Any]], int]:
     return windows, skipped
 
 
+def _window_rates(window: dict[str, Any]) -> dict[tuple[str, str], float]:
+    """The rate of each side of each topic in *window*, by ``(topic, side)``.
+
+    From ``endpoints[]``, each endpoint's ``inter_hz`` and ``intra_hz``
+    summed per topic and side: with ``ROS_PULSE_EMIT_IDLE=1`` every endpoint
+    of the process is listed in every window, at 0 while idle, and one that
+    was destroyed drops out.  ``topics[]`` cannot say as much: it lists a
+    topic with no traffic at all at 0 on both sides, and leaves ``pub_*`` out
+    of a window the process received the topic in but did not publish it.
+    A log without ``endpoints`` (a probe older than 0.7) is read from
+    ``topics[]``, a side counted only once it moved a message.
+    """
+    rates: dict[tuple[str, str], float] = {}
+    endpoints = window.get("endpoints")
+    if isinstance(endpoints, list):
+        for endpoint in endpoints:
+            if not isinstance(endpoint, dict):
+                continue
+            topic = endpoint.get("topic")
+            side = endpoint.get("side")
+            if not isinstance(topic, str) or side not in ("pub", "recv"):
+                continue
+            hz = _hz(endpoint, "inter_hz", "intra_hz")
+            key = (topic, str(side))
+            rates[key] = rates.get(key, 0.0) + (0.0 if hz is None else hz)
+        return rates
+    for entry in window.get("topics") or []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("topic"), str):
+            continue
+        pub = _hz(entry, "pub_inter_hz", "pub_intra_hz")
+        recv = _hz(entry, "recv_inter_hz", "recv_intra_hz")
+        for side, hz in (("pub", pub), ("recv", recv)):
+            if hz is not None and hz > 0.0:
+                rates[(entry["topic"], side)] = hz
+    return rates
+
+
+def _window_end_s(window: dict[str, Any]) -> Optional[float]:
+    """When *window* was written, in seconds (its ``ts_ns``), if it says."""
+    stamp = window.get("ts_ns")
+    try:
+        return int(str(stamp)) / 1e9
+    except ValueError:
+        return None
+
+
 def summarize(directory: Path) -> dict[str, Any]:
     """What the probe logs in *directory* say of the stack's topics.
 
     Only complete windows count: the first after the probe attached and the
     last, at exit, are partial (``"partial": true``).  Each process
     (``topic_freq.<pid>.log``) is reported on its own, by the nodes it ran,
-    on each side of each topic it had an endpoint on: the number of windows,
-    the lowest, mean, highest and last rate (publishes or received messages
-    per second, inter- and intra-process together).
+    on each side of each topic it had an endpoint on (``endpoints[]``): the
+    number of windows, the lowest, mean, highest and last rate (publishes or
+    received messages per second, inter- and intra-process together).
+
+    A process whose last complete window ends more than twice the longest
+    window plus 5 s before the newest of the stack's did is ``exited``: it
+    crashed or ended early, its own last window still non-zero -- the rule
+    ``pulse-check`` leaves such a log out by.
 
     Returns:
         ``{"processes": [...], "topics": {topic: {"pub": [...], "recv":
-        [...]}}, "quiet": [...], "warns": [...], "skipped_lines": n}``.
-        ``quiet`` lists each process and side of a topic whose last window
-        was 0 Hz after an earlier one was not -- a topic that stopped before
-        the stack did; ``warns`` counts the windows each violation of the
+        [...]}}, "quiet": [...], "exited": [...], "warns": [...],
+        "skipped_lines": n}``.  ``quiet`` lists each process and side of a
+        topic whose last window was 0 Hz after an earlier one was not -- a
+        topic that stopped before the stack did; ``exited`` the processes
+        that ended early; ``warns`` counts the windows each violation of the
         ``expected`` spec was reported in, by kind and topic.
     """
     processes: list[dict[str, Any]] = []
     topics: dict[str, dict[str, list[dict[str, Any]]]] = {}
     quiet: list[dict[str, Any]] = []
     warns: dict[tuple[str, str], int] = {}
+    ends: list[Optional[float]] = []
+    longest = 0.0
     skipped_lines = 0
     logs = sorted(directory.glob("topic_freq.*.log")) if directory.is_dir() else []
     for path in logs:
@@ -287,37 +339,19 @@ def summarize(directory: Path) -> dict[str, Any]:
             for node in window.get("nodes") or []:
                 if isinstance(node, str) and node not in nodes:
                     nodes.append(node)
-            for endpoint in window.get("endpoints") or []:
-                if not isinstance(endpoint, dict):
-                    continue
-                topic = endpoint.get("topic")
-                side = endpoint.get("side")
-                if isinstance(topic, str) and side in ("pub", "recv"):
-                    series.setdefault((topic, side), _Series()).present = True
-            for entry in window.get("topics") or []:
-                if not isinstance(entry, dict) or not isinstance(
-                    entry.get("topic"), str
-                ):
-                    continue
-                topic = entry["topic"]
-                pub = _hz(entry, "pub_inter_hz", "pub_intra_hz")
-                recv = _hz(entry, "recv_inter_hz", "recv_intra_hz")
-                for side, hz in (("pub", pub), ("recv", recv)):
-                    if hz is None:
-                        continue
-                    one = series.setdefault((topic, side), _Series())
-                    one.add(hz)
-                    if hz > 0.0 or (side == "recv" and entry.get("recv_endpoint_seen")):
-                        one.present = True
+            for key, hz in _window_rates(window).items():
+                series.setdefault(key, _Series()).add(hz)
+            length = _hz(window, "window_s")
+            if length is not None:
+                longest = max(longest, length)
             for warn in window.get("warns") or []:
                 if not isinstance(warn, dict):
                     continue
                 key = (str(warn.get("kind", "")), str(warn.get("topic", "")))
                 warns[key] = warns.get(key, 0) + 1
+        ends.append(_window_end_s(windows[-1]) if windows else None)
         processes.append({"log": path.name, "nodes": nodes, "windows": len(windows)})
         for (topic, side), one in sorted(series.items()):
-            if not one.present or one.windows == 0:
-                continue
             record = {
                 "log": path.name,
                 "nodes": nodes,
@@ -330,10 +364,20 @@ def summarize(directory: Path) -> dict[str, Any]:
             topics.setdefault(topic, {"pub": [], "recv": []})[side].append(record)
             if one.last == 0.0 and one.high > 0.0:
                 quiet.append({"topic": topic, "side": side, **record})
+    exited: list[dict[str, Any]] = []
+    known = [end for end in ends if end is not None]
+    if known:
+        newest = max(known)
+        for process, end in zip(processes, ends):
+            behind = None if end is None else newest - end
+            process["exited"] = behind is not None and behind > 2 * longest + 5.0
+            if process["exited"]:
+                exited.append({**process, "behind_s": round(behind or 0.0, 3)})
     return {
         "processes": processes,
         "topics": dict(sorted(topics.items())),
         "quiet": quiet,
+        "exited": exited,
         "warns": [
             {"kind": kind, "topic": topic, "windows": count}
             for (kind, topic), count in sorted(warns.items())
@@ -393,6 +437,14 @@ def write_summary(
             "published" if item["side"] == "pub" else "received",
             ", ".join(item["nodes"]) or item["log"],
             item["max_hz"],
+        )
+    for item in record["exited"]:
+        logger.warning(
+            "A process of the %s stack (%s) ended %.1f s before the rest of it: "
+            "it crashed or exited early",
+            stack,
+            ", ".join(item["nodes"]) or item["log"],
+            item["behind_s"],
         )
     for warn in record["warns"]:
         logger.warning(

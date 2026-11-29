@@ -46,9 +46,10 @@ def _window(
     endpoints: list[dict[str, Any]] | None = None,
     warns: list[dict[str, Any]] | None = None,
     partial: bool = False,
+    at_s: int = 1,
 ) -> str:
     window: dict[str, Any] = {
-        "ts_ns": "1",
+        "ts_ns": str(at_s * 1_000_000_000),
         "window_s": 5.0,
         "topics": topics,
         "nodes": list(nodes),
@@ -71,30 +72,51 @@ def _rates(topic: str, *, pub: float = 0.0, recv: float = 0.0) -> dict[str, Any]
     }
 
 
+def _endpoint(topic: str, side: str, hz: float, node: str) -> dict[str, Any]:
+    return {
+        "topic": topic,
+        "side": side,
+        "id": 1,
+        "node": node,
+        "inter_hz": hz,
+        "intra_hz": 0.0,
+    }
+
+
 def _publisher_log(directory: Path) -> None:
     """A sensing process whose lidar stops publishing in its last window."""
-    pub = [{"topic": "/lidar", "side": "pub", "id": 1, "node": "/sensing"}]
+
+    def window(hz: float, **kwargs: Any) -> str:
+        return _window(
+            [_rates("/lidar", pub=hz)],
+            endpoints=[_endpoint("/lidar", "pub", hz, "/sensing")],
+            **kwargs,
+        )
+
     lines = [
-        _window([_rates("/lidar", pub=3.0)], endpoints=pub, partial=True),
-        _window([_rates("/lidar", pub=10.0)], endpoints=pub),
-        _window([_rates("/lidar", pub=8.0)], endpoints=pub),
-        _window([_rates("/lidar", pub=0.0)], endpoints=pub),
-        _window([_rates("/lidar", pub=0.0)], endpoints=pub, partial=True),
+        window(3.0, partial=True),
+        window(10.0),
+        window(8.0),
+        window(0.0),
+        window(0.0, partial=True),
     ]
     (directory / "topic_freq.100.log").write_text("\n".join(lines) + "\n")
 
 
 def _subscriber_log(directory: Path) -> None:
     """A perception process that keeps receiving, and a broken line."""
-    recv = [{"topic": "/lidar", "side": "recv", "id": 2, "node": "/perception"}]
     warn = [{"kind": "topic_rate", "topic": "/lidar", "hz": 0.0, "min_hz": 5}]
     lines = [
-        _window([_rates("/lidar", recv=10.0)], nodes=("/perception",), endpoints=recv),
+        _window(
+            [_rates("/lidar", recv=10.0)],
+            nodes=("/perception",),
+            endpoints=[_endpoint("/lidar", "recv", 10.0, "/perception")],
+        ),
         "{not json",
         _window(
             [_rates("/lidar", recv=6.0)],
             nodes=("/perception",),
-            endpoints=recv,
+            endpoints=[_endpoint("/lidar", "recv", 6.0, "/perception")],
             warns=warn,
         ),
     ]
@@ -110,8 +132,18 @@ def test_a_summary_reports_each_process_and_side_and_what_went_quiet(
     summary = summarize(tmp_path)
 
     assert summary["processes"] == [
-        {"log": "topic_freq.100.log", "nodes": ["/sensing"], "windows": 3},
-        {"log": "topic_freq.200.log", "nodes": ["/perception"], "windows": 2},
+        {
+            "log": "topic_freq.100.log",
+            "nodes": ["/sensing"],
+            "windows": 3,
+            "exited": False,
+        },
+        {
+            "log": "topic_freq.200.log",
+            "nodes": ["/perception"],
+            "windows": 2,
+            "exited": False,
+        },
     ]
     # Only the side each process has an endpoint on: the publisher's 0 Hz
     # receives and the subscriber's 0 Hz publishes are not reported.
@@ -147,8 +179,95 @@ def test_a_summary_reports_each_process_and_side_and_what_went_quiet(
         ("/lidar", "pub", "topic_freq.100.log")
     ]
     assert summary["warns"] == [{"kind": "topic_rate", "topic": "/lidar", "windows": 1}]
+    assert summary["exited"] == []
     # Two partial windows and the broken line.
     assert summary["skipped_lines"] == 3
+
+
+def test_a_publisher_that_stops_in_a_process_that_also_subscribes_is_quiet(
+    tmp_path: Path,
+) -> None:
+    """``topics[]`` leaves ``pub_*`` out of a window the process received the
+    topic in but did not publish it: the rates come from ``endpoints[]``,
+    which lists the silent publisher at 0."""
+    lines = [
+        _window(
+            [_rates("/odom", pub=10.0, recv=10.0)],
+            endpoints=[
+                _endpoint("/odom", "pub", 10.0, "/loc"),
+                _endpoint("/odom", "recv", 10.0, "/loc"),
+            ],
+        ),
+        _window(
+            [{"topic": "/odom", "recv_inter_hz": 10.0, "recv_endpoint_seen": True}],
+            endpoints=[
+                _endpoint("/odom", "pub", 0.0, "/loc"),
+                _endpoint("/odom", "recv", 10.0, "/loc"),
+            ],
+        ),
+    ]
+    (tmp_path / "topic_freq.1.log").write_text("\n".join(lines) + "\n")
+    summary = summarize(tmp_path)
+    assert [(q["topic"], q["side"]) for q in summary["quiet"]] == [("/odom", "pub")]
+    assert summary["topics"]["/odom"]["recv"][0]["last_hz"] == 10.0
+
+
+def test_endpoints_of_a_side_are_summed_and_a_destroyed_one_drops_out(
+    tmp_path: Path,
+) -> None:
+    lines = [
+        _window(
+            [],
+            endpoints=[
+                _endpoint("/objects", "recv", 4.0, "/planning"),
+                _endpoint("/objects", "recv", 6.0, "/planning"),
+            ],
+        ),
+        _window([], endpoints=[]),
+    ]
+    (tmp_path / "topic_freq.1.log").write_text("\n".join(lines) + "\n")
+    (record,) = summarize(tmp_path)["topics"]["/objects"]["recv"]
+    assert (record["windows"], record["last_hz"]) == (1, 10.0)
+
+
+def test_a_log_without_endpoints_is_read_from_its_topics(tmp_path: Path) -> None:
+    """A probe older than 0.7 writes no ``endpoints``: a side counts once it
+    moved a message."""
+    window = json.loads(_window([_rates("/imu", recv=50.0)]))
+    del window["endpoints"]
+    (tmp_path / "topic_freq.1.log").write_text(json.dumps(window) + "\n")
+    topics = summarize(tmp_path)["topics"]
+    assert topics["/imu"]["pub"] == []
+    assert topics["/imu"]["recv"][0]["last_hz"] == 50.0
+
+
+def test_a_process_that_ended_early_is_exited(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """More than twice the longest window plus 5 s behind the newest log, as
+    pulse-check leaves such a log out."""
+    for pid, last_s, node in (
+        (1, 100, "/planning"),
+        (2, 84, "/crashed"),
+        (3, 86, "/fine"),
+    ):
+        (tmp_path / f"topic_freq.{pid}.log").write_text(
+            _window(
+                [],
+                nodes=(node,),
+                endpoints=[_endpoint("/x", "pub", 1.0, node)],
+                at_s=last_s,
+            )
+            + "\n"
+        )
+    with caplog.at_level(logging.WARNING):
+        summary = write_summary(tmp_path, tmp_path / "s.json", "CutIn")
+    assert summary is not None
+    assert [p["exited"] for p in summary["processes"]] == [False, True, False]
+    assert [(e["nodes"], e["behind_s"]) for e in summary["exited"]] == [
+        (["/crashed"], 16.0)
+    ]
+    assert "A process of the CutIn stack (/crashed) ended 16.0 s before" in caplog.text
 
 
 def test_a_topic_never_heard_is_not_quiet(tmp_path: Path) -> None:
@@ -169,6 +288,7 @@ def test_no_logs_summarize_to_nothing(tmp_path: Path) -> None:
         "processes": [],
         "topics": {},
         "quiet": [],
+        "exited": [],
         "warns": [],
         "skipped_lines": 0,
     }
@@ -254,9 +374,9 @@ def test_settings_are_refused_naming_the_field(
 _STACK = """
 import json, os, sys
 json.dump(dict(os.environ), open(sys.argv[1], "w"))
-pub = [{"topic": "/imu", "side": "pub", "id": 1, "node": "/imu"}]
 with open(os.path.join(os.environ["TMPDIR"], f"topic_freq.{os.getpid()}.log"), "w") as log:
     for hz in (100.0, 0.0):
+        pub = [{"topic": "/imu", "side": "pub", "id": 1, "node": "/imu", "inter_hz": hz}]
         log.write(json.dumps({"topics": [{"topic": "/imu", "pub_inter_hz": hz}],
                               "nodes": ["/imu"], "endpoints": pub, "warns": []}) + "\\n")
 """
