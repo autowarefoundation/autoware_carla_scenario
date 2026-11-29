@@ -914,6 +914,15 @@ start of the road network, where no lane leads in, it starts at the actor origin
 waypoint instead, so a policy should project the rig onto the route rather than assume
 it sits on the first point.
 
+When the scenario routes the ego to a goal (`route_to`), the route is the lanes of
+that route instead, fixed as a mission route is: the centre line of its lanelets,
+from the rig's projection onto it for `route_horizon_m`, however far off it the ego
+runs -- through a junction, where the lanes straight on and to either side overlap,
+or wide of or inside a turn, the lane the ego is nearest does not move it. Past the
+route's end the lane is walked on as above. It is made again only when the goal is
+routed to again, from the ego's pose then; without a route the map can draw, the
+route follows the ego's lane, taking the route's way at a fork.
+
 ## Early termination
 
 A policy can set `terminate_session` on its response. The entity records it, and
