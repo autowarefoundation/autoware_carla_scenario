@@ -223,6 +223,13 @@ class IntersectionPassingConfig:
     #: nothing.
     max_turn_indicator_changes: int | None = None
 
+    #: Fail the run once the ego, not yet out of the junction -- on the road
+    #: of the route's last lanelet, any of its lanes -- has shown the
+    #: indicator of the other side for ``turn_indicator_grace_seconds``: a
+    #: left turn signalled right.  Out of it, the other side's indicator is
+    #: the next turn's.  Needs a ``"left"`` or ``"right"`` turn.
+    opposite_turn_indicator_fails: bool = False
+
     #: Optional list of NPC vehicles to spawn in the scenario.
     #: Empty by default for backwards compatibility with existing YAML configs.
     npc_vehicles: list[NpcVehicleConfig] = field(default_factory=list)
@@ -296,6 +303,20 @@ class IntersectionPassingConfig:
         ):
             if limit is not None:
                 _require_count(name, limit)
+        if not isinstance(self.opposite_turn_indicator_fails, bool):
+            # Read by its truth, so the text "false" would turn it on (#1946).
+            raise ValueError(
+                "scenario.opposite_turn_indicator_fails must be true or false, "
+                f"got {self.opposite_turn_indicator_fails!r}"
+            )
+        if self.opposite_turn_indicator_fails and self.turn_direction not in (
+            "left",
+            "right",
+        ):
+            raise ValueError(
+                "scenario.opposite_turn_indicator_fails needs "
+                f"scenario.turn_direction left or right, not {self.turn_direction!r}"
+            )
         if (
             self.turn_indicator_before_m is not None
             and self.max_turn_indicator_changes is not None
