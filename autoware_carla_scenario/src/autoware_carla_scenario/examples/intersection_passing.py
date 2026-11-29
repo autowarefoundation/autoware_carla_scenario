@@ -101,6 +101,12 @@ _TURN_INDICATOR: dict[str, TurnIndicatorState] = {
     "right": TurnIndicatorState.RIGHT,
 }
 
+#: The indicator of the other side, which a turn is not signalled with.
+_OPPOSITE_INDICATOR: dict[str, TurnIndicatorState] = {
+    "left": TurnIndicatorState.RIGHT,
+    "right": TurnIndicatorState.LEFT,
+}
+
 
 class IntersectionPassingScenario(BaseScenario):
     """Spawn the ego and verify it crosses expected roads through an intersection.
@@ -124,6 +130,9 @@ class IntersectionPassingScenario(BaseScenario):
     7. If ``max_steering_reversals`` is set, fails it once the steering has
        turned back that many times; if ``max_turn_indicator_changes`` is, once
        the indicators have changed that many times.  Each is counted on its own.
+       If ``opposite_turn_indicator_fails`` is set, fails it once the ego, not
+       yet on the road the route ends on, has shown the other side's
+       indicator for ``turn_indicator_grace_seconds``.
     8. Registers a :class:`TimeoutCondition` as a fail-safe.
 
     Once all expected roads have been visited the scenario passes.
@@ -350,6 +359,38 @@ class IntersectionPassingScenario(BaseScenario):
                         label=metric,
                     )
                 )
+
+        # --- Fail: the other side's indicator, until out of the junction ---
+        # Out of it -- on the road the route ends on, any lane, latched -- the
+        # other side's indicator is the next turn's.
+        if (
+            cfg.opposite_turn_indicator_fails
+            and cfg.turn_direction in _OPPOSITE_INDICATOR
+        ):
+            exit_road = road_ids[-1]
+            out_of_junction = StickyCondition(
+                EntityLanePositionCondition.anywhere_on_road(
+                    EGO_ROLE_NAME, exit_road, label=f"ego_out_on_road_{exit_road}"
+                )
+            )
+            opposite = TurnIndicatorCondition(
+                EGO_ROLE_NAME,
+                _OPPOSITE_INDICATOR[cfg.turn_direction],
+                label=f"ego_signals_opposite_of_{cfg.turn_direction}",
+            )
+            self.register_fail_condition(
+                PersistentCondition(
+                    AndCondition(
+                        [
+                            NotCondition(out_of_junction, holds_when_pending=True),
+                            opposite,
+                        ]
+                    ),
+                    cfg.turn_indicator_grace_seconds,
+                    label=f"opposite_indicator_for_{cfg.turn_direction}",
+                ),
+                category=FailureCategory.SIGNALLING,
+            )
 
         # --- Fail-safe timeout ---
         self.register_fail_condition(

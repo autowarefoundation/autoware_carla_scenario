@@ -526,6 +526,20 @@ sweep:
     ego.spawn_lanelet_id: ${map.no_3d_model_lanelet_ids}
 ```
 
+Picks that walk back to the same spawn can still differ in a binding -- the
+turn lanes of a widening approach each lead out on a lane of their own, so
+each is a case of its own, started at the same place. `sweep.distinct` keeps
+one case for the values of its keys, the first pick's (in the order the
+constraints match), and drops the others; a key a case does not set reads
+the same for every case:
+
+```yaml
+sweep:
+  distinct: [ego.spawn_lanelet_id, ego.spawn_s]
+```
+
+It needs a lanelet constraint, and is a list of keys.
+
 A key whose value is a list -- the lanelets a `route_through` binding writes to
 `scenario.expected_route_lanelet_ids`, say -- drops a case when any one of its
 elements is listed, or when the whole list is (`[[6, 7]]` names the list
@@ -1575,6 +1589,7 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 | `scenario.turn_indicator_grace_seconds` | float | `0.5` | — | How long the indicator may be wrong before the run fails |
 | `scenario.max_steering_reversals` | int \| null | null | — | Fail once the steering has turned back this many times since the start (the `steering_reversals` metric, [metrics.md](metrics.md#weaving)). `null` disables the check |
 | `scenario.max_turn_indicator_changes` | int \| null | null | — | Fail once the turn indicators have changed this many times since the start, counted apart from the steering (the `turn_indicator_changes` metric). `null` disables the check |
+| `scenario.opposite_turn_indicator_fails` | bool | `false` | — | Fail once the ego, not yet on the road of the route's last lanelet (any of its lanes), has shown the other side's indicator for `turn_indicator_grace_seconds`: a left turn signalled right. Out of the junction, the other side's indicator is the next turn's. Needs a `turn_direction` of `left` or `right` |
 | `scenario.npc_vehicles` | list | `[]` | 3 vehicles (`straight_3npc`), else — | NPC vehicle configurations (see below) |
 
 **NPC vehicle configuration:**
@@ -1598,7 +1613,7 @@ finite and at least 0, got nan`).
 - Sets all traffic lights to GREEN
 - Registers a TurnAction when `turn_direction` is set -- `left`, `right` or `straight` (sets the ego's path through the junction via the TrafficManager); none when it is `null`
 - Pass condition: the ego has been on every OpenDRIVE road of the route's lanelets that are not in a junction, any lane of each (a StickyCondition per road, under an AndCondition when there are several)
-- Fail conditions: timeout; speed below `min_speed_kmh` (after `speed_check_delay_seconds`); with `turn_indicator_before_m` and a `turn_direction` of `left` or `right`, the indicator of the turn not shown near the junction for `turn_indicator_grace_seconds`, or not shown at all before entering it; the `steering_reversals` metric reaching `max_steering_reversals`, and the `turn_indicator_changes` metric reaching `max_turn_indicator_changes`
+- Fail conditions: timeout; speed below `min_speed_kmh` (after `speed_check_delay_seconds`); with `turn_indicator_before_m` and a `turn_direction` of `left` or `right`, the indicator of the turn not shown near the junction for `turn_indicator_grace_seconds`, or not shown at all before entering it; the `steering_reversals` metric reaching `max_steering_reversals`, and the `turn_indicator_changes` metric reaching `max_turn_indicator_changes`; with `opposite_turn_indicator_fails`, the other side's indicator shown for `turn_indicator_grace_seconds` before the ego is on the road the route ends on
 
 #### Lane Change
 

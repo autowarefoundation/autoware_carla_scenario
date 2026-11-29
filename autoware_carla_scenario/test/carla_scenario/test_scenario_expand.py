@@ -192,6 +192,91 @@ class TestExpandSweep:
 
         assert cases == [["ego.spawn_lanelet_id=41", "ego.spawn_s=3.0"]]
 
+    def _three_turns_from_one_approach(self, _matching) -> dict:
+        # Three turn lanelets (1090, 1092, 1094), one per lane of the approach,
+        # whose walk-back all lands on the lane before it widens (96, at 28.6);
+        # each turn leads out on a lane of its own.
+        _matching(
+            [1090, 1092, 1094],
+            {
+                "ego.spawn_s": lambda lid, m, g: SimpleNamespace(
+                    value=28.6, lanelet_id_override=96
+                ),
+                "scenario.expected_route_lanelet_ids": lambda lid,
+                m,
+                g: SimpleNamespace(
+                    value=[lid, (lid - 1008) // 2], lanelet_id_override=None
+                ),
+            },
+        )
+        return {
+            "constraints": {"ego.spawn_lanelet_id": [{}]},
+            "bindings": {
+                "ego.spawn_s": {},
+                "scenario.expected_route_lanelet_ids": {},
+            },
+        }
+
+    def test_picks_that_start_alike_and_lead_apart_are_each_a_case(
+        self, _matching
+    ) -> None:
+        sweep = self._three_turns_from_one_approach(_matching)
+
+        assert [case[-1] for case in expand_sweep(sweep, lanelet_map=object())] == [
+            "scenario.expected_route_lanelet_ids=[1090,41]",
+            "scenario.expected_route_lanelet_ids=[1092,42]",
+            "scenario.expected_route_lanelet_ids=[1094,43]",
+        ]
+
+    def test_distinct_keeps_one_case_per_start(self, _matching) -> None:
+        sweep = self._three_turns_from_one_approach(_matching)
+
+        cases, picks = expand_module._lanelet_cases(
+            {**sweep, "distinct": ["ego.spawn_lanelet_id", "ego.spawn_s"]}, object()
+        )
+
+        # The first pick's, which the ODD reads the road of.
+        assert cases == [
+            [
+                "ego.spawn_lanelet_id=96",
+                "ego.spawn_s=28.6",
+                "scenario.expected_route_lanelet_ids=[1090,41]",
+            ]
+        ]
+        assert picks == [1090]
+
+    def test_distinct_on_a_key_a_case_does_not_set_reads_it_as_unset(
+        self, _matching
+    ) -> None:
+        sweep = self._three_turns_from_one_approach(_matching)
+
+        cases = expand_sweep(
+            {**sweep, "distinct": ["ego.goal_lanelet_id"]}, lanelet_map=object()
+        )
+
+        assert len(cases) == 1
+
+    @pytest.mark.parametrize(
+        "distinct, message",
+        [
+            ("ego.spawn_lanelet_id", r"^sweep\.distinct must be a list of keys"),
+            ([3], r"^sweep\.distinct must be a list of keys"),
+        ],
+    )
+    def test_distinct_is_a_list_of_keys(self, distinct, message) -> None:
+        with pytest.raises(ValueError, match=message):
+            expand_module.check_constraint_keys(
+                {"constraints": {"ego.spawn_lanelet_id": [{}]}, "distinct": distinct}
+            )
+
+    def test_distinct_without_a_lanelet_constraint_is_refused(self) -> None:
+        with pytest.raises(
+            ValueError, match=r"^sweep\.distinct keeps one lanelet case"
+        ):
+            expand_module.check_constraint_keys(
+                {"route": {"length_m": 100.0}, "distinct": ["ego.spawn_s"]}
+            )
+
     def test_exclude_reads_a_list_the_way_the_case_writes_it(self, _matching) -> None:
         _matching(
             [5, 6],

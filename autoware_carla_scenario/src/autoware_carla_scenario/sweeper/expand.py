@@ -857,7 +857,8 @@ def check_constraint_keys(
     ``sweep.route`` is refused rather than silently dropped (#2454); so are,
     in a sweep that expands, bindings without a lanelet constraint,
     ``sweep.exclude`` without one or a route search, and a ``sweep.samples``
-    above 1 without a distribution (#2607).
+    above 1 without a distribution (#2607); ``sweep.distinct`` is a list of
+    keys, refused without a lanelet constraint.
     Its other keys may each hold a distribution (:mod:`.distributions`),
     checked here with ``sweep.samples``, ``sweep.seed`` and
     ``sweep.relations`` (:mod:`.relations`).
@@ -871,8 +872,9 @@ def check_constraint_keys(
     Raises:
         ValueError: If ``sweep.constraints`` has more than one key, or one of
             those sections is not shaped as above (#1951), or a route search
-            has bindings, or bindings, ``exclude`` or ``samples`` would be
-            ignored (#2607).
+            has bindings, or bindings, ``exclude``, ``samples`` or
+            ``distinct`` would be ignored (#2607), or ``distinct`` is not a
+            list of keys.
     """
     # Only a missing section or null is empty: [], 0, false or "" is not a
     # mapping (#2134).
@@ -937,9 +939,33 @@ def check_constraint_keys(
             raise ValueError(
                 f"sweep.exclude.{key} must be a list of values, got {_shape(values)}"
             )
+    distinct = _distinct_keys(sweep.get("distinct"))
+    if distinct and not lanelet:
+        raise ValueError(
+            "sweep.distinct keeps one lanelet case per value of its keys, and "
+            "the sweep has no lanelet constraint; drop sweep.distinct "
+            f"({', '.join(distinct)})"
+        )
     if constraints_cfg or sweep.get("route") or sweep.get("odd_sample"):
         _check_used(sweep, lanelet, distributions, bindings_cfg, exclude_cfg)
     return lanelet, distributions
+
+
+def _distinct_keys(value: Any) -> list[str]:
+    """``sweep.distinct``: the keys whose values, together, a lanelet case
+    must not share with an earlier one.  Missing or null, none.
+
+    Raises:
+        ValueError: If it is not a list of keys (strings).
+    """
+    if value is None:
+        return []
+    if not _is_list(value) or not all(isinstance(key, str) for key in value):
+        raise ValueError(
+            "sweep.distinct must be a list of keys (such as "
+            f"[ego.spawn_lanelet_id, ego.spawn_s]), got {_shape(value)}"
+        )
+    return [str(key) for key in value]
 
 
 def _check_used(
@@ -1030,7 +1056,9 @@ def _lanelet_cases(
     which is the pick it is returned with.  The pick is the lanelet the ODD
     reads the case's road on (docs/odd.md, "The road a case is on"): a
     walk-back moves the target key off it, so the case's overrides do not
-    name it (#2454).
+    name it (#2454).  With ``sweep.distinct``, a case holding the values of
+    its keys an earlier case holds is dropped, the first pick's kept: picks
+    that walk back to the same spawn and differ only in where they lead.
 
     *sweep* has passed :func:`check_constraint_keys`.
 
@@ -1061,10 +1089,13 @@ def _lanelet_cases(
         for key, b_cfg in (sweep.get("bindings") or {}).items()
     ]
     excluded = _excluded_overrides(sweep)
+    distinct = _distinct_keys(sweep.get("distinct"))
     cases: list[list[str]] = []
     case_picks: list[int] = []
     # Each distinct case, by its overrides, and the picks that end as it.
     picks_of: dict[tuple[str, ...], list[int]] = {}
+    # The values of sweep.distinct's keys each kept case holds, and its pick.
+    kept_by: dict[tuple[str, ...], int] = {}
     # Why picks were skipped, for the warning when every one was.
     binding_failures = 0
     excluded_picks = 0
@@ -1122,6 +1153,23 @@ def _lanelet_cases(
                 excluded_picks += 1
                 continue
             case = [f"{key}={value}" for key, (value, _) in values.items()]
+            if distinct:
+                # A key the case does not set reads as unset, the same for
+                # every case.
+                held = tuple(
+                    values[key][0] if key in values else "" for key in distinct
+                )
+                first = kept_by.get(held)
+                if first is not None and tuple(case) not in picks_of:
+                    logger.info(
+                        "Lanelet %d's case holds the %s lanelet %d's does "
+                        "(sweep.distinct); skipping this lanelet.",
+                        lid,
+                        ", ".join(f"{k}={v}" for k, v in zip(distinct, held)),
+                        first,
+                    )
+                    continue
+                kept_by.setdefault(held, lid)
             # A walk-back can move the target key off the pick, so picks that
             # walk back to the same lanelet can end as the same case: it runs
             # once, as the first pick's (#1950).
