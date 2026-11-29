@@ -106,7 +106,8 @@ NIGHTLY_DIR_URL = "https://downloads.carlasim.com/Linux/Dev/"
 """Where CARLA's CI keeps every nightly it built, ``<YYYYMMDD>_<commit>.tar.gz``:
 the committer date and the abbreviated hash of the ``ue58-dev`` commit it built
 (``Util/Tools/Deploy.sh`` in CARLA), beside the ``CARLA_UE5_Latest.tar.gz`` it
-also replaces."""
+also replaces. The prefix itself is not a page: the bucket has no listing, so
+it answers 404."""
 
 NIGHTLY_COMMITS_API = "https://api.github.com/repos/carla-simulator/carla/commits"
 """The GitHub API a nightly given by date or commit is looked up in."""

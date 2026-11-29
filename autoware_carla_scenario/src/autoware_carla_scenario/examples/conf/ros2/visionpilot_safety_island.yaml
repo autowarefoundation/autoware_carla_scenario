@@ -1,6 +1,6 @@
 # @package _global_
 #
-# The Open AD Kit CES 2027 demo's bench side (autowarefoundation/openadkit#157),
+# The Open AD Kit CES 2027 demo's bench side (autowarefoundation/openadkit-rcar-x5h#2),
 # with this entity in place of the CARLA-to-ROS 2 bridge's ego-state publisher,
 # speed publisher and command arbiter:
 #
