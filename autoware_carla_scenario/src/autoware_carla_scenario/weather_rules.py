@@ -5,7 +5,7 @@ fog, the time of day: the causes, concepts of the taxonomy an ODD is written
 in.  What they do follows from them, as a distribution a run's quantile picks
 the value of: the CARLA weather settings that render them, the road's grip
 (:func:`~autoware_carla_scenario.actions.environment.tire_friction`) and how
-far drivers see (:func:`~autoware_carla_scenario.visibility.visibility`).
+far drivers see (:func:`~autoware_carla_scenario.visibility.world_visibility`).
 Which distribution is written as conditional distributions, a Bayesian
 network (``weather_rules.yaml`` next to this module, version 3), which
 openodd reads (:mod:`openodd.rules`, its docs/rules.md): they are the CARLA
