@@ -61,6 +61,17 @@ _SAME_POINT_M: float = 0.25
 #: Fallback when a fork in the road offers no continuation within the horizon.
 _MIN_ROUTE_POINTS: int = 2
 
+#: How far (metres) from the ego a junction lane may run and still be the one
+#: it is driving: about half a lane, and the ego off its centre.
+_JUNCTION_LANE_REACH_M: float = 2.5
+
+#: How far (degrees) a junction lane may head from the ego and still be the
+#: one it is driving: lanes crossing it, or the way back, are not.
+_JUNCTION_LANE_HEADING_DEG: float = 60.0
+
+#: Spacing (metres) of the points a junction lane is searched at for the ego.
+_JUNCTION_LANE_STEP_M: float = 1.0
+
 
 def to_local_vector(
     x: float, y: float, z: float
@@ -431,6 +442,63 @@ def _leads_onto(
     return False
 
 
+def _on_the_route_through_a_junction(
+    waypoint: "carla.Waypoint",
+    actor: "carla.Actor",
+    roads: set[str],
+    reach_m: float,
+) -> "carla.Waypoint":
+    """The point of the junction lane the ego is driving that comes out on one
+    of *roads*, in place of *waypoint* when that lane does not.
+
+    In a junction its lanes overlap -- at its mouth the ones straight on, to
+    the left and to the right all start at the same point -- and
+    ``get_waypoint`` takes the nearest, whichever way it goes: walked from
+    there, the road ahead would leave the route the ego was being led along
+    and swing to another exit the moment the ego crossed into the junction.
+    Of the junction's lanes that come out on *roads*, the one passing nearest
+    the ego, within ``_JUNCTION_LANE_REACH_M`` and heading within
+    ``_JUNCTION_LANE_HEADING_DEG`` of it, is taken.  *waypoint* is kept when it
+    is not in a junction, already leads onto *roads*, or no such lane runs
+    there: the ego has left the route, and the road ahead is where it is.
+    """
+    step = _JUNCTION_LANE_STEP_M
+    if not waypoint.is_junction or _leads_onto(waypoint, roads, step, reach_m):
+        return waypoint
+    try:
+        junction = waypoint.get_junction()
+        lanes = (
+            [] if junction is None else list(junction.get_waypoints(waypoint.lane_type))
+        )
+    except Exception:  # noqa: BLE001 - a map without its junctions keeps the lane
+        logger.debug("Could not read the junction's lanes", exc_info=True)
+        return waypoint
+    transform = actor.get_transform()
+    here = transform.location
+    heading = transform.rotation.yaw
+    best = waypoint
+    best_distance = _JUNCTION_LANE_REACH_M
+    for start, _end in lanes:
+        if not _leads_onto(start, roads, step, reach_m):
+            continue
+        point = start
+        walked = 0.0
+        while point.is_junction and walked <= reach_m:
+            location = point.transform.location
+            distance = math.hypot(location.x - here.x, location.y - here.y)
+            turned = abs(
+                (point.transform.rotation.yaw - heading + 180.0) % 360.0 - 180.0
+            )
+            if distance < best_distance and turned <= _JUNCTION_LANE_HEADING_DEG:
+                best, best_distance = point, distance
+            ahead = point.next(step)
+            if not ahead:
+                break
+            point = ahead[0]
+            walked += step
+    return best
+
+
 def _in_rig(
     waypoint: "carla.Waypoint", to_rig: Pose
 ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
@@ -512,6 +580,8 @@ def route_waypoints_in_rig(
     route the scenario sends the ego along, outside its junctions -- or, into a
     junction, the lane through it that comes out on one; the first one when none
     does, or without a route: a lane-following route without a global planner.
+    In a junction, the ego is placed on the lane through it that comes out on
+    one of *route_roads* rather than on whichever overlapping lane is nearest.
 
     Args:
         carla_map: The map to walk.  Pass a cached ``world.get_map()`` -- CARLA rebuilds
@@ -530,6 +600,10 @@ def route_waypoints_in_rig(
     if waypoint is None:
         logger.warning("Ego is not on a drivable waypoint; sending an empty route")
         return np.zeros((0, 3))
+    if route_roads is not None:
+        waypoint = _on_the_route_through_a_junction(
+            waypoint, actor, route_roads, horizon_m
+        )
     on_lane = waypoint
     waypoint, back_m = _back_to_the_rig(waypoint, ego_pose)
 
