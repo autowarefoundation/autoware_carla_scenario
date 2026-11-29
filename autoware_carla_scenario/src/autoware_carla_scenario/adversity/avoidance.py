@@ -8,10 +8,10 @@ TeraSim's ``utils/nade/avoidance.py``, on predicted futures:
 * **Avoidability** (:func:`avoidable`): each victim's *avoid* future -- an
   emergency brake held to the horizon -- is checked against the adversarial
   future again, with each footprint widened by a 0.5 m buffer (the two
-  must stay 1 m further apart than their footprints).  A conflict a victim cannot brake out
-  of (any one of them) is unavoidable: an unreasonable adversity, whose
-  naturalistic probability is cut by ``unavoidable_factor`` (3e-4) and whose
-  IS magnitude is multiplied by ``unavoidable_magnitude`` (40).
+  must stay 1 m further apart than their footprints).  A conflict a victim
+  cannot brake out of (any one of them) is unavoidable: an unreasonable
+  adversity, whose naturalistic probability is cut by
+  ``unavoidable_factor`` (3e-4) and whose IS magnitude is multiplied by ``unavoidable_magnitude`` (40).
 * **Response** (:func:`respond`): once an adversity is sampled whose
   victims do not include the ego, its NPC victims avoid it -- brake at the
   emergency deceleration for 3 s -- with the IS probability
