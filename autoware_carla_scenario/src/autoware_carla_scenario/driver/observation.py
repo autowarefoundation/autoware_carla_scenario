@@ -467,7 +467,9 @@ def _on_the_route_through_a_junction(
         return waypoint
     try:
         junction = waypoint.get_junction()
-        lanes = list(junction.get_waypoints(waypoint.lane_type))
+        lanes = (
+            [] if junction is None else list(junction.get_waypoints(waypoint.lane_type))
+        )
     except Exception:  # noqa: BLE001 - a map without its junctions keeps the lane
         logger.debug("Could not read the junction's lanes", exc_info=True)
         return waypoint
