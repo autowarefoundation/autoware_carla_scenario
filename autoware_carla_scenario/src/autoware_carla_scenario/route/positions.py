@@ -35,7 +35,6 @@ from ..trajectory.relative_lane import (
     _heading_at,
     _point_at,
     advance_along_lane,
-    shift_lanes,
 )
 from .frame import RouteFrame
 from .geometry import BESIDE_MAX_TURN_DEG, _segment_intersection, paths_from_left
@@ -120,9 +119,7 @@ def _lane(
     s = route_base_s(frame, pose.anchor, ego_s) + pose.ds
     lanelet_id, along = frame.locate(s)
     if pose.d_lane:
-        lanelet_id, along = shift_lanes(
-            frame.map, frame.graph, lanelet_id, along, pose.d_lane
-        )
+        lanelet_id, along = _shift(frame, lanelet_id, along, pose.d_lane)
     return Lanelet2Pose(
         lanelet_id=lanelet_id, s=along, t=float(pose.offset), heading=_yaw(pose.yaw)
     )
@@ -186,6 +183,48 @@ def _outward(
     return best[1]
 
 
+def _shift(
+    frame: RouteFrame, lanelet_id: int, s: float, d_lane: int
+) -> tuple[int, float]:
+    """``(lanelet_id, s)`` *d_lane* lanes to the left (negative: right) of a
+    point, as :func:`~autoware_carla_scenario.trajectory.relative_lane.shift_lanes`
+    steps but walking out as a route search counts lanes beside
+    (``lanes_left``/``lanes_right``): each step takes the routing-graph
+    neighbour, else the lane :meth:`~.geometry.MapFeatures.beside_by_position`
+    finds beyond the current lane's lanelet abreast of the point, and puts
+    ``s`` where the point projects onto the lanelet of that lane abreast of it.
+    Where the graph relates every lane, this is ``shift_lanes``.
+
+    Raises:
+        ValueError: If a lane on the way has no lane beside it on that side.
+    """
+    features = frame.features
+    lanelet: ConstLanelet = frame.map.laneletLayer[lanelet_id]
+    side = "left" if d_lane > 0 else "right"
+    along = s
+    for step in range(abs(d_lane)):
+        x, y = _point_at(_centreline(lanelet), along)
+        found = features.neighbour(lanelet, side)
+        if found is None:
+            found = features.beside_by_position(
+                features.abreast(lanelet, x, y), side, x, y
+            )
+            if found is not None:
+                by_position: ConstLanelet = found
+                found = features.abreast(by_position, x, y)
+        if found is None:
+            # No sign in a format spec: Codon's parser rejects `{d_lane:+d}`.
+            signed = d_lane.__format__("+d")
+            raise ValueError(
+                f"d_lane={signed}: lanelet {lanelet.id} has no lane to its "
+                f"{side} (after {step} of {abs(d_lane)} lane changes)"
+            )
+        beside: ConstLanelet = found
+        along, _t = _arc(beside, x, y)
+        lanelet = beside
+    return int(lanelet.id), along
+
+
 def _crossing(pose: RouteCrossingPose, frame: RouteFrame) -> Lanelet2Pose:
     way, _entry, _exit = frame.junction_way(pose.junction)
     members = [
@@ -215,9 +254,7 @@ def _crossing(pose: RouteCrossingPose, frame: RouteFrame) -> Lanelet2Pose:
         frame.map, frame.graph, int(chosen.lanelet.id), 0.0, float(pose.distance)
     )
     if pose.d_lane:
-        lanelet_id, along = shift_lanes(
-            frame.map, frame.graph, lanelet_id, along, pose.d_lane
-        )
+        lanelet_id, along = _shift(frame, lanelet_id, along, pose.d_lane)
     return Lanelet2Pose(
         lanelet_id=lanelet_id, s=along, t=float(pose.offset), heading=_yaw(pose.yaw)
     )

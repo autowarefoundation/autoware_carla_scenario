@@ -157,6 +157,51 @@ class TestNishishinjuku:
         )
         assert math.hypot(pose.x - x, pose.y - y) < 30.0
 
+    @pytest.mark.parametrize(
+        ("route", "d_lane", "lanelet_id"), [((98,), -1, 99), ((99,), 3, 3)]
+    )
+    def test_d_lane_reaches_the_lane_the_graph_does_not_relate(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        route: tuple[int, ...],
+        d_lane: int,
+        lanelet_id: int,
+    ) -> None:
+        frame = self._frame(nishishinjuku, route)
+        pose: Any = resolve_route_pose(
+            RouteLanePose(ds=10.0, d_lane=d_lane, anchor="start"), frame
+        )
+        assert pose.lanelet_id == lanelet_id
+
+    @pytest.mark.parametrize("side", ["left", "right"])
+    def test_a_lanes_beside_count_promises_its_d_lane(
+        self, nishishinjuku: tuple[Any, Any], side: str
+    ) -> None:
+        """Where a lone lane segment has a lane on *side*, ``d_lane`` reaches
+        it abreast of the segment's middle, on every match."""
+        spec = parse_route_search(
+            {
+                "segments": [
+                    {"kind": "lane", f"lanes_{side}": {"min": 1}, "length": {}}
+                ],
+                "max_matches": 1000,
+            }
+        )
+        matches = find_route_matches(spec, *nishishinjuku)
+        assert matches
+        failures = []
+        for match in matches:
+            frame = RouteFrame(match, *nishishinjuku)
+            middle = match.segments[0].end / 2.0
+            lane = RouteLanePose(
+                ds=middle, d_lane=1 if side == "left" else -1, anchor="start"
+            )
+            try:
+                resolve_route_pose(lane, frame)
+            except ValueError as exc:
+                failures.append((match.lanelet_ids, str(exc)))
+        assert failures == []
+
     @staticmethod
     def _frame(nishishinjuku: tuple[Any, Any], lanelet_ids: tuple[int, ...]) -> Any:
         spec = parse_route_search({**_LONE_LANE, "max_matches": 1000})
@@ -197,6 +242,28 @@ class TestASyntheticRoad:
             found = features.opposite(features.lanelet(lanelet_id))
             assert found is not None
             assert (int(found[0].id), found[1]) == (9, "left")
+
+    @pytest.mark.parametrize("spacing", [2.0 * rm._HALF, 2.0 * rm._HALF + 0.2])
+    def test_d_lane_steps_across_either_way(self, spacing: float) -> None:
+        lanelet_map, graph = _road(spacing)
+        spec = parse_route_search({"segments": [{"kind": "lane"}]})
+        (match,) = [
+            m
+            for m in find_route_matches(spec, lanelet_map, graph)
+            if m.lanelet_ids == (1,)
+        ]
+        frame = RouteFrame(match, lanelet_map, graph)
+        for d_lane, lanelet_id in ((-1, 2), (-2, 3)):
+            pose: Any = resolve_route_pose(
+                RouteLanePose(ds=40.0, d_lane=d_lane, anchor="start"), frame
+            )
+            assert pose.lanelet_id == lanelet_id
+            assert pose.s == pytest.approx(40.0, abs=0.01)
+        with pytest.raises(ValueError, match="no lane to its right"):
+            resolve_route_pose(RouteLanePose(ds=40.0, d_lane=-3, anchor="start"), frame)
+        # The westbound lane on the left is the opposite road, not a lane.
+        with pytest.raises(ValueError, match="no lane to its left"):
+            resolve_route_pose(RouteLanePose(ds=40.0, d_lane=1, anchor="start"), frame)
 
     def test_a_road_whose_lanes_share_bounds_walks_the_graph_alone(
         self, monkeypatch: pytest.MonkeyPatch

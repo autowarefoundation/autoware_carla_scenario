@@ -1,5 +1,20 @@
 # Migrating
 
+## A route pose's `d_lane` steps to lanes the routing graph does not relate
+
+A `lane` or `crossing` pose's `d_lane` now walks out as a route search counts
+lanes beside: each step takes the routing-graph neighbour, else the lane
+found just beyond the outer bound ([Logical scenarios](logical_scenarios.md#lanes-beside)).
+A `lanes_left`/`lanes_right` range now promises again that `d_lane` reaches
+the lane it counted. Roads whose lanes share their bounds are unchanged; on
+other maps a `d_lane` that raised "has no lane to its left/right" may now
+resolve, onto the lane beside by position. On the nishishinjuku fixture,
+`d_lane: -1` on 98 reaches 99, and every lone lane segment matched with
+`lanes_left: {min: 1}` or `lanes_right: {min: 1}` resolves `d_lane` `+1` or
+`-1` at its middle. A `RelativeLanePose`'s `d_lane` (a trajectory vertex
+relative to an entity, not to the route) still steps through the routing
+graph only.
+
 ## Route searches count lanes the routing graph does not relate
 
 A route search's lanes beside, opposite lane and roadside poses now also
@@ -22,9 +37,7 @@ both sides) landed on a lane; its kerb is the outer lane's outer bound, no
 longer the farther of its two bounds, which on a widening lane was the inner
 one. A lanelet the routing graph leaves out (refused by its traffic rules)
 is no longer a lone lane segment's match. A `lane` pose's `d_lane` still
-steps through routing-graph neighbours only: a `lanes_left`/`lanes_right`
-range met only through a lane the graph does not relate no longer promises
-that `d_lane` reaches that lane.
+stepped through routing-graph neighbours only (until the change above).
 
 ## `scenario_hash` leaves the traffic backend's cache, executable and recording out
 
