@@ -121,6 +121,7 @@ CHECKED: tuple[str, ...] = (
     "autoware_carla_scenario.autoware_stack.devcontainer_text",
     "autoware_carla_scenario.autoware_stack.docker",
     "autoware_carla_scenario.autoware_stack.launcher",
+    "autoware_carla_scenario.autoware_stack.topic_rates",
     "autoware_carla_scenario.batch_report",
     "autoware_carla_scenario.batch_resume",
     "autoware_carla_scenario.canvas",
@@ -516,6 +517,11 @@ _PACKAGE_RECORDS = (
     "any JSON type), which Codon cannot express"
 )
 
+_PROBE_LOGS = (
+    "reads ros2_pulse's jsonl logs into dicts of mixed value types (`Any`), "
+    "which Codon cannot express"
+)
+
 #: Functions and methods of checked modules the check does not call,
 #: by dotted name (``module.Class.method``), with the reason.  Codon compiles
 #: a function only when something calls it, so the body of one listed here is
@@ -532,6 +538,10 @@ UNCALLED: dict[str, str] = {
     "autoware_carla_scenario.authoring.framework_pin.Pin.uv_source": 'builds the `[tool.uv.sources]` entry, a dict[str, Any] of str and bool values (`{"path": ..., "editable": True}`), which Codon cannot express',
     "autoware_carla_scenario.authoring.framework_pin._project_name": "imports tomllib or tomli inside it, which Codon has nothing for, and reads a TOML document of mixed value types; _is_framework_project() calls it in the `else` branch of `if TYPE_CHECKING:`",
     "autoware_carla_scenario.autoware_stack.bridge_node.bridge_ros_args": _ROS_PARAMETERS,
+    "autoware_carla_scenario.autoware_stack.topic_rates._hz": _PROBE_LOGS,
+    "autoware_carla_scenario.autoware_stack.topic_rates._read_log": _PROBE_LOGS,
+    "autoware_carla_scenario.autoware_stack.topic_rates.summarize": _PROBE_LOGS,
+    "autoware_carla_scenario.autoware_stack.topic_rates.write_summary": f"{_PROBE_LOGS}; _finish_topic_rates() calls it in the `else` branch of `if TYPE_CHECKING:`",
     "autoware_carla_scenario.autoware_stack.bridge_node.bridge_command": f"{_ROS_PARAMETERS}; CommandAutowareLauncher.start() and DockerAutowareLauncher.start() call it in the `else` branch of `if TYPE_CHECKING:`",
     "autoware_carla_scenario.autoware_stack.bridge_node._seconds_parameter": _ROS_PARAMETERS,
     "autoware_carla_scenario.autoware_stack.bridge_node.liveness_timeout_problem": f"{_ROS_PARAMETERS}; BridgeHandshake.__init__() calls it in the `else` branch of `if TYPE_CHECKING:`; the comparison itself is the checked min_liveness_timeout_s()'s",

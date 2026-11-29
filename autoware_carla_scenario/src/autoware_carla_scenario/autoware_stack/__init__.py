@@ -28,6 +28,7 @@ from .launcher import (
     CommandAutowareLauncher,
     ProcessGroup,
 )
+from .topic_rates import TopicRates
 
 __all__ = [
     "DEPENDENCY_IMAGE_REPOSITORY",
@@ -42,5 +43,6 @@ __all__ = [
     "DockerAutowareConfig",
     "DockerAutowareLauncher",
     "ProcessGroup",
+    "TopicRates",
     "read_devcontainer",
 ]
