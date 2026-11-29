@@ -7,10 +7,12 @@ TeraSim's ``utils/nade/avoidance.py``, on predicted futures:
   checks, and with ``challenge_npcs`` the other candidates too.
 * **Avoidability** (:func:`avoidable`): each victim's *avoid* future -- an
   emergency brake held to the horizon -- is checked against the adversarial
-  future again, with a 0.5 m buffer.  A conflict a victim cannot brake out
-  of (any one of them) is unavoidable: an unreasonable adversity, whose
-  naturalistic probability is cut by ``unavoidable_factor`` (3e-4) and whose
-  IS magnitude is multiplied by ``unavoidable_magnitude`` (40).
+  future again, with each footprint widened by a 0.5 m buffer (the two
+  must stay 1 m further apart than their footprints).  A conflict a victim
+  cannot brake out of (any one of them) is unavoidable: an unreasonable
+  adversity, whose naturalistic probability is cut by
+  ``unavoidable_factor`` (3e-4) and whose IS magnitude is multiplied by
+  ``unavoidable_magnitude`` (40).
 * **Response** (:func:`respond`): once an adversity is sampled whose
   victims do not include the ego, its NPC victims avoid it -- brake at the
   emergency deceleration for 3 s -- with the IS probability
@@ -66,8 +68,9 @@ class AvoidanceSettings:
     still weight the run by ``p / q``.
 
     Attributes:
-        buffer: How much further apart (m) an avoid future must stay
-            (finite, >= 0).
+        buffer: How much (m) each footprint is widened by when an avoid
+            future is checked, so the two agents must stay ``2 * buffer``
+            further apart than their footprints (finite, >= 0).
         unavoidable_factor: What an unavoidable adversity's probability is
             multiplied by (in [0, 1]: it cuts a probability).
         unavoidable_magnitude: What its IS magnitude is multiplied by
@@ -139,7 +142,8 @@ def victims(
     buffer: float = 0.0,
 ) -> list[str]:
     """The agents of *futures* the adversarial *future* conflicts with, in
-    the order given; each further apart by *buffer* (m)."""
+    the order given; each footprint widened by *buffer* (m), so the two
+    must stay ``2 * buffer`` further apart."""
     return [
         name
         for name, other in futures.items()

@@ -216,6 +216,35 @@ def test_a_lane_change_prediction_starts_from_the_agent_s_offset(
     assert all(p.y == pytest.approx(1.0) for p in held)
 
 
+def test_a_lane_change_prediction_goes_on_at_the_agent_s_speed_once_across(
+    two_lanes: MapFeatures,
+) -> None:
+    # Only the 1 s crossing is slowed (by its sideways speed, 2.5 m in 1 s);
+    # after it, over the rest of the horizon, the agent goes on at 10 m/s
+    # along the new lane, the speed every predicted state reports (#2652).
+    path = predict_command(
+        two_lanes,
+        _off_centre(two_lanes),
+        AdversarialCommand.change_lane("left"),
+        0.5,
+        5.0,
+    )
+    crossing = lane_change_longitudinal_speed(10.0, 2.5, 1.0)
+    assert crossing < 10.0
+    at = {round(p.t, 6): p for p in path}
+    assert at[1.0].x == pytest.approx(50.0 + crossing)
+    for t in (1.5, 2.0, 3.0, 5.0):
+        assert at[t].x == pytest.approx(50.0 + crossing + 10.0 * (t - 1.0))
+        assert at[t].y == pytest.approx(3.5)
+    assert all(p.speed == 10.0 for p in path)
+    # The plan ends with the crossing: unchanged.
+    plan = plan_command(
+        two_lanes, _off_centre(two_lanes), AdversarialCommand.change_lane("left")
+    )
+    assert plan[-1].t == pytest.approx(1.0)
+    assert plan[-1].x == pytest.approx(50.0 + crossing)
+
+
 def _old_accelerate(
     features: MapFeatures, seen: Any, command: AdversarialCommand
 ) -> list[PredictedState]:

@@ -250,6 +250,10 @@ def _change_lane(
 ) -> list[PredictedState]:
     """Cross in ``command.duration``, then (to *span*) keep to the new lane.
 
+    The crossing advances along the lanes at the forward speed
+    :func:`_crossing_speed` leaves; once across, the agent goes on along the
+    new lane at its own speed.
+
     The crossing starts where the agent is -- its offset ``lane.t`` from its
     own lane's centreline, along the left normal as :func:`drift_path` takes
     it -- and ends on the new lane's centreline; the sideways distance the
@@ -264,9 +268,14 @@ def _change_lane(
     # change lanes ask the same (CUT_IN, MERGE), so none plans a slide.
     speed = _crossing_speed(features, lane, side, agent.speed, command.duration)
     for t in times:
-        cx, cy, own_yaw = own.at(speed * t)
+        # Only the crossing is slowed: once across, the agent goes on at its
+        # own speed along the new lane.
+        d = speed * min(t, command.duration) + agent.speed * max(
+            t - command.duration, 0.0
+        )
+        cx, cy, own_yaw = own.at(d)
         ox, oy = _offset(cx, cy, own_yaw, lane.t)
-        nx, ny, _n = beside.at(speed * t)
+        nx, ny, _n = beside.at(d)
         f = min(t / command.duration, 1.0)
         xs.append(ox + (nx - ox) * f)
         ys.append(oy + (ny - oy) * f)
@@ -346,7 +355,8 @@ def predict_command(
     """The observed vehicle's future under *command*, to *horizon* (s).
 
     As TeraSim's NADE predicts: an acceleration is held throughout, a lane
-    change keeps to the new lane once across, and a given path is resampled
+    change keeps to the new lane once across (at the agent's own speed:
+    only the crossing is slowed), and a given path is resampled
     every *resolution* and cut at the horizon.
 
     Raises:

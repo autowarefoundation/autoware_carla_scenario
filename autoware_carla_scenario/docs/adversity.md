@@ -146,7 +146,8 @@ map. A crosswalk without one has no red light to run.
    ego's normal future (TeraSim's AV-centred NADE). With `challenge_npcs`, it
    is also checked against the other candidates' futures.
 5. **Avoidability**: if a victim -- any one of them -- cannot brake out of
-   the conflict (emergency brake, with a 0.5 m buffer), `p` is multiplied by
+   the conflict (emergency brake, with each footprint widened by a 0.5 m
+   buffer, so the two must stay 1 m further apart), `p` is multiplied by
    3e-4 and the magnitude by 40.
 6. **Importance sampling**: `q = clip(p × magnitude (20), 0,
    max_is_probability (0.05))`, or `fixed_is_probability` when that is set.
