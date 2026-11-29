@@ -477,6 +477,98 @@ so that pid lives exactly as long as the stack. In the Docker launcher's
 container it watches that shell the same way, though the container's removal
 ends it anyway.
 
+## Topic rates with ros2_pulse
+
+A scenario that fails because a sensor or perception topic went quiet looks,
+from the scenario's side, like any other failure.
+[ros2_pulse](https://github.com/TanayK07/ros2_pulse) tells them apart: preloaded
+into the stack (`LD_PRELOAD`), it counts what every Autoware process publishes
+and receives, per topic, from the tracetools hooks rclcpp already calls. It
+adds no subscriber and needs no rebuild. Each probed process writes a window
+of rates every 5 s to `$TMPDIR/topic_freq.<pid>.log`, and its `pulse-check`
+judges those logs against a spec and exits non-zero when a rule does not hold.
+
+Nothing in the framework changes for it: the `command` launcher
+([above](#autoware-on-the-host)) hands the probe and a directory of their own
+to each stack. Install ros2_pulse 0.9.1 or later where Autoware runs (`ros-humble-ros2-pulse`,
+or from source in the Autoware workspace) and write down what must keep
+flowing, in [its spec format](https://github.com/TanayK07/ros2_pulse/blob/main/doc/alerting.md):
+
+```yaml
+# expected.yaml
+topics:
+  /sensing/lidar/top/pointcloud_before_sync: {min_hz: 1, side: recv}
+  /sensing/imu/tamagawa/imu_raw: {min_hz: 1, side: recv}
+  /localization/kinematic_state: {min_hz: 1, side: recv}
+  /perception/object_recognition/objects: {min_hz: 1, side: recv}
+  /planning/trajectory: {min_hz: 1, side: recv}
+  /control/command/control_cmd: {min_hz: 1, side: recv}
+```
+
+`side: recv` counts a topic in whichever Autoware process subscribes to it, so
+a rule holds whoever publishes, CARLA 1.0's server (which publishes the
+sensors itself and is not probed) included. The sensor topics are
+`autoware_carla_interface`'s (its `config/sensor_mapping.yaml`); use your
+sensor kit's. Then run the scenarios with the probe on `ros2 launch`:
+
+```bash
+export PULSE_DIR=$PWD/pulse
+uv run scenario 'scenario=intersection_passing/*' map=town10hd_opt \
+  ego.entity=autoware autoware.launcher.type=command \
+  'autoware.launcher.command=[bash,-c,"source ~/autoware/install/setup.bash && ({scenario_bridge} &) && mkdir -p $PULSE_DIR/{index}-{name}-$$ && TMPDIR=$PULSE_DIR/{index}-{name}-$$ ROS_TOPIC_STATS_FORMAT=jsonl LD_PRELOAD=libros2_pulse.so exec ros2 launch autoware_launch e2e_simulator.launch.xml simulator_type:=carla scenario_mode:=true ..."]'
+```
+
+The variables are set for `ros2 launch` alone, so every node it starts is
+probed and the `scenario_bridge` node is not. Each stack writes into a
+directory of its own, `<index>-<name>-<pid>`: the pid of the stack's shell
+keeps apart the stacks of different processes (the jobs of a sweep, SLURM
+tasks), which each count their stacks from 0. Other temporary files the
+stack makes land there too. Once the run is over, judge each stack:
+
+```bash
+source /opt/ros/humble/setup.bash
+status=0
+for stack in "$PULSE_DIR"/*/; do
+  if ! ros2 run ros2_pulse pulse-check --spec expected.yaml \
+      "$stack"topic_freq.*.log > "$stack"pulse-check.txt; then
+    status=1
+    echo "$stack"
+    cat "$stack"pulse-check.txt
+  fi
+done
+exit $status
+```
+
+`pulse-check` reads all of a stack's logs at once and judges each process's
+last complete window (jsonl marks the short ones written at start and exit).
+It prints a line per rule that does not hold (`WARN TOPIC /planning/trajectory
+hz=0.000000 expected=[1,inf]`) and exits 1, and exits 0 when every rule holds.
+A process that did not live through one complete window, or one that exited
+long before the rest of the stack, gets a note on stderr and is left out, so a
+topic only it counted reads 0 Hz. It exits 2 when there is nothing to judge
+at all, such as a stack that never came up. Leave out `status=1` to report
+without failing the job.
+
+- **Rates are wall-clock.** The probe counts in wall-clock time, and the world
+  ticks as fast as the server allows unless `server.max_tick_rate_hz` caps it
+  (`20` is real time at the 0.05 s step), so a topic Autoware publishes at
+  10 Hz of simulated time can read higher or lower here. A floor of 1 Hz (the
+  `error_rate` of Autoware's own `component_state_monitor`) only says that a
+  topic still flows; tighten it on a run paced to real time.
+- **The last window is the state at the end.** It shows a topic that is down
+  when the scenario ends, not one that stalled and came back. To see those,
+  set `ROS_TOPIC_STATS_EXPECTED` to the spec's absolute path beside
+  `LD_PRELOAD`: each process then lists the rules a window broke, on topics it
+  subscribes to, in that window's `warns`
+  (`grep -h '"warns":\[{' "$PULSE_DIR"/*/topic_freq.*.log`).
+- **The Docker launcher** can set `LD_PRELOAD` and `TMPDIR` through
+  `autoware.launcher.env`, with ros2_pulse in its image or built in the
+  workspace and a `mounts` entry for the directory. Its `env` takes no
+  placeholders, though, and is also set in the container that builds the
+  workspace, and every container numbers its processes from 1, so the stacks
+  of a batch can write the same `topic_freq.<pid>.log` files: give each run
+  of one scenario a directory of its own there.
+
 ## CARLA's native Autoware interface
 
 A CARLA 1.0 server started with `-ros2` drives Autoware without a bridge
