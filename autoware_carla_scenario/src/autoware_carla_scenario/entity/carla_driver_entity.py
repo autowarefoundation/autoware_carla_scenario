@@ -64,6 +64,7 @@ from ..driver.observation import (
     ego_observation,
     encode_frame_jpeg,
     lidar_points_to_rig,
+    RouteLine,
     rear_axle_offset,
     route_reference_trajectory,
     route_waypoints_in_rig,
@@ -238,6 +239,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: The OpenDRIVE roads of the route to the scenario's goal, which pick the
         #: way the policy's road ahead takes at a fork; ``None`` without a goal.
         self._route_roads: Optional[Set[str]] = None
+        #: The lanelets of that route, in order, which the road ahead runs along.
+        self._route_lanelet_ids: Optional[List[int]] = None
+        #: Their centre line, made from them the first time the road ahead is
+        #: sent, and again only when the goal is routed to anew.
+        self._route_line: Optional[RouteLine] = None
         #: The road ahead last sent: the ego's pose then and the rig-frame points.
         self._road_ahead: Optional[Tuple[Pose, Any]] = None
         #: The goal as ``(x, y, yaw)`` in Autoware's ``map`` frame, a T4Scene's
@@ -290,10 +296,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         """Hand *goal* to the bridged stack's mission, and route the road ahead.
 
         The policy itself is given the road ahead rather than a destination, and
-        the road ahead turns at a fork the way the route to *goal* (through
-        *waypoints*) does: a turn the scenario asserts is the one the policy is
-        shown.  Without a route there -- no lane route reaches the goal -- it
-        takes the first way, as it does without a goal.
+        the road ahead runs along the lanes of the route to *goal* (through
+        *waypoints*): a turn the scenario asserts is the one the policy is
+        shown, whichever lane the ego is nearest on the way.  Like a mission
+        route it is fixed, from the ego's pose now, until *goal* is routed to
+        again.  Without a route there -- no lane route reaches the goal -- it
+        takes the first way at a fork, as it does without a goal.
         """
         start = initial_pose
         if start is None and self.actor is not None:
@@ -303,6 +311,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if start is not None:
             lanelet_ids = _route_lanelets(start, [*waypoints, goal])
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
+            self._route_lanelet_ids = lanelet_ids
+            self._route_line = None
         self._goal_in_map = _in_map_frame(goal)
         if self._handshake is not None:
             self._handshake.route_to(
@@ -811,6 +821,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         """
         if self._map is None:
             return
+        if self._route_line is None and self._route_lanelet_ids:
+            self._route_line = _route_line(self._map, self._route_lanelet_ids)
+            # Made once: a route the map cannot draw is not tried again each step.
+            self._route_lanelet_ids = None
         waypoints = route_waypoints_in_rig(
             self._map,
             actor,
@@ -818,6 +832,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             horizon_m=self._config.route_horizon_m,
             resolution_m=self._config.route_resolution_m,
             route_roads=self._route_roads,
+            route_line=self._route_line,
         )
         self._client.submit_route(self._sim_time_us, waypoints)
         if self._t4 is not None:
@@ -1230,6 +1245,52 @@ def _roads_of(lanelet_ids: List[int]) -> Optional[Set[str]]:
             exc_info=True,
         )
         return None
+
+
+#: How far (metres) before the end of a route's last lanelet the road ahead
+#: is walked on from: at its very end CARLA may find the ego on the next road
+#: already, a junction's mouth where its lanes overlap.
+_ROUTE_END_BACK_M = 0.5
+
+
+def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[RouteLine]:
+    """The centre line of *lanelet_ids*' lanes in the local frame, with the
+    CARLA lane point to walk on from at its end; ``None``, said once, when the
+    map cannot draw it."""
+    from ..coordinate import Lanelet2Pose, to_carla_location  # noqa: PLC0415
+    from ..coordinate.transform import map_xy_to_carla  # noqa: PLC0415
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    try:
+        mm = MapManager.get_instance()
+        points: List[Tuple[float, float, float]] = []
+        for lanelet_id in lanelet_ids:
+            for point in mm.lanelet_map.laneletLayer[lanelet_id].centerline:
+                x, y = map_xy_to_carla(point.x, point.y, mm.mgrs_offset)
+                # The local frame is CARLA's with y flipped (to_local_vector).
+                points.append((x, -y, point.z - mm.z_offset))
+        line = RouteLine(points)
+        if len(line.points) < 2:
+            return None
+        last = lanelet_ids[-1]
+        length = _lanelet_length(mm.lanelet_map.laneletLayer[last])
+        line.end = carla_map.get_waypoint(
+            to_carla_location(Lanelet2Pose(last, max(length - _ROUTE_END_BACK_M, 0.0)))
+        )
+        return line
+    except Exception:
+        logger.warning(
+            "Could not draw the route to the goal: the policy's road ahead follows "
+            "the lane it is on, taking the route's way at a fork",
+            exc_info=True,
+        )
+        return None
+
+
+def _lanelet_length(lanelet: Any) -> float:
+    """*lanelet*'s centre line length in plan view."""
+    points = [(p.x, p.y) for p in lanelet.centerline]
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(points, points[1:]))
 
 
 def _in_map_frame(pose: "Lanelet2Pose") -> Optional[Tuple[float, float, float]]:

@@ -18,6 +18,7 @@ import pytest
 from autoware_carla_scenario.driver.base import EgoObservation
 from autoware_carla_scenario.driver.geometry import Pose
 from autoware_carla_scenario.driver.observation import (
+    RouteLine,
     AccelerationEstimate,
     camera_extrinsics_to_rig,
     ego_observation,
@@ -779,6 +780,91 @@ def test_in_a_junction_without_a_route_the_junction_is_not_read() -> None:
     route = _road_ahead_from_a_junction(carla_map, None)
     assert route[-1, 1] == pytest.approx(0.0)
     carla_map.get_waypoint.return_value.junction.get_waypoints.assert_not_called()
+
+
+def _right_turn_line() -> RouteLine:
+    """A route along the local +x for 10 m, then a quarter circle of 10 m
+    radius to the right (local -y), then 20 m on along -y."""
+    points = [(x, 0.0, 0.0) for x in np.arange(0.0, 10.0, 1.0)]
+    for angle in np.linspace(0.0, math.pi / 2, 16):
+        points.append(
+            (10.0 + 10.0 * math.sin(angle), -10.0 + 10.0 * math.cos(angle), 0.0)
+        )
+    points += [(20.0, -10.0 - d, 0.0) for d in np.arange(1.0, 21.0, 1.0)]
+    return RouteLine([(float(x), float(y), float(z)) for x, y, z in points])
+
+
+def test_a_route_line_drops_the_point_where_one_lanelet_ends_and_the_next_begins() -> (
+    None
+):
+    line = RouteLine(
+        [(0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (5.0, 0.0, 0.0), (9.0, 0.0, 0.0)]
+    )
+    assert len(line.points) == 3 and line.length_m == pytest.approx(9.0)
+
+
+def test_the_ego_is_located_along_the_route_line_however_far_off_it() -> None:
+    line = _right_turn_line()
+    # Wide of the turn, 4 m outside the arc at its middle.
+    angle = math.pi / 4
+    radius = 14.0
+    here = line.locate(
+        10.0 + radius * math.sin(angle), -10.0 + radius * math.cos(angle)
+    )
+    assert here == pytest.approx(10.0 + 10.0 * angle, abs=0.2)
+
+
+def test_the_ego_is_not_located_back_along_the_route_line() -> None:
+    # A line that comes back past where it began, as a route round a block does.
+    line = RouteLine(
+        [(0.0, 0.0, 0.0), (20.0, 0.0, 0.0), (20.0, 4.0, 0.0), (0.0, 4.0, 0.0)]
+    )
+    line.locate(19.0, 3.0)
+    # Nearer the start than the way back, but the ego has gone past it.
+    assert line.locate(2.0, 1.5) > 20.0
+
+
+def _road_ahead_along(
+    line: RouteLine, x: float, y: float, yaw: float = 0.0
+) -> np.ndarray:
+    actor = _actor(_transform(x=x, y=-y, yaw=-yaw))
+    carla_map = MagicMock()
+    route = route_waypoints_in_rig(
+        carla_map,
+        actor,
+        to_local_pose(actor.get_transform()),
+        horizon_m=15.0,
+        resolution_m=1.0,
+        route_line=line,
+    )
+    carla_map.get_waypoint.assert_not_called()
+    return route
+
+
+def test_with_a_route_line_the_road_ahead_is_the_route_wherever_the_ego_is() -> None:
+    # 3 m wide of the turn's start, nearer a lane straight on: still the turn.
+    route = _road_ahead_along(_right_turn_line(), 10.0, 3.0)
+    assert route[0, 0] == pytest.approx(0.0, abs=0.5)
+    assert route[-1, 1] < -5.0 and len(route) == 16
+
+
+class _OnFrom:
+    """A lane point at CARLA ``(x, y)`` on a lane along CARLA's +y."""
+
+    def __init__(self, x: float, y: float) -> None:
+        self.x, self.y = x, y
+        self.transform = SimpleNamespace(location=SimpleNamespace(x=x, y=y, z=0.0))
+
+    def next(self, step: float) -> list:
+        return [_OnFrom(self.x, self.y + step)]
+
+
+def test_past_the_route_line_s_end_the_road_ahead_is_walked_on() -> None:
+    line = _right_turn_line()
+    line.end = _OnFrom(20.0, 30.0)  # the line's end, CARLA's +y the local -y
+    route = _road_ahead_along(line, 20.0, -25.0, yaw=-90.0)
+    # 5 m left of the line, then the rest of the 15 m walked on from its end.
+    assert len(route) > 6 and route[-1, 0] > 10.0
 
 
 def test_off_road_ego_yields_an_empty_route(caplog: pytest.LogCaptureFixture) -> None:
