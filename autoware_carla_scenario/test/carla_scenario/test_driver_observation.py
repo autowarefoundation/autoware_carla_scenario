@@ -631,6 +631,156 @@ def test_into_a_junction_the_route_takes_the_lane_that_comes_out_on_its_roads(
         assert last_y == pytest.approx(0.0) and last_x > 4.0
 
 
+class _JunctionLane:
+    """A lane through a junction, on junction road *road*, coming out on
+    *exit_road*: *shape* maps the metres along it to CARLA ``(x, y, yaw)``,
+    and past *length* the exit road runs on straight."""
+
+    def __init__(self, road: int, exit_road: int, length: float, shape) -> None:
+        self.road = road
+        self.exit_road = exit_road
+        self.length = length
+        self.shape = shape
+
+    def at(self, station: float) -> "_JunctionWaypoint":
+        return _JunctionWaypoint(self, station)
+
+
+class _JunctionWaypoint:
+    """A point of a :class:`_JunctionLane`, as much of ``carla.Waypoint`` as
+    the road-ahead walk reads."""
+
+    lane_type = "Driving"
+
+    def __init__(self, lane: _JunctionLane, station: float) -> None:
+        self.lane = lane
+        self.station = station
+        self.is_junction = station < lane.length
+        self.road_id = lane.road if self.is_junction else lane.exit_road
+        if self.is_junction:
+            x, y, yaw = lane.shape(station)
+        else:
+            x, y, yaw = lane.shape(lane.length)
+            past = station - lane.length
+            x += past * math.cos(math.radians(yaw))
+            y += past * math.sin(math.radians(yaw))
+        self.transform = _transform(x, y, 0.0, yaw)
+        self.junction: Optional[MagicMock] = None
+
+    def next(self, step: float) -> list:
+        return [self._moved(self.station + step)]
+
+    def previous(self, step: float) -> list:
+        return [self._moved(max(self.station - step, 0.0))]
+
+    def _moved(self, station: float) -> "_JunctionWaypoint":
+        moved = _JunctionWaypoint(self.lane, station)
+        moved.junction = self.junction
+        return moved
+
+    def get_junction(self) -> MagicMock:
+        assert self.junction is not None
+        return self.junction
+
+
+def _straight(station: float) -> tuple:
+    return (station, 0.0, 0.0)
+
+
+def _turning_right(station: float) -> tuple:
+    """2 m on along +x from the mouth, then a quarter circle of 8 m onto +y
+    (CARLA's right)."""
+    if station <= 2.0:
+        return (station, 0.0, 0.0)
+    angle = (station - 2.0) / 8.0
+    return (
+        2.0 + 8.0 * math.sin(angle),
+        8.0 - 8.0 * math.cos(angle),
+        math.degrees(angle),
+    )
+
+
+_STRAIGHT_ON = _JunctionLane(3, 5, 10.0, _straight)
+_RIGHT = _JunctionLane(4, 6, 2.0 + 8.0 * math.pi / 2, _turning_right)
+#: Back along -x a metre to the side of the ego, onto road 8.
+_THE_WAY_BACK = _JunctionLane(7, 8, 10.0, lambda s: (10.0 - s, 1.0, 180.0))
+
+
+def _in_a_junction(
+    lanes=(_STRAIGHT_ON, _RIGHT, _THE_WAY_BACK), junction_error: bool = False
+) -> MagicMock:
+    """A map whose ``get_waypoint`` puts the ego on the straight-on lane, a
+    metre into a junction whose lanes are *lanes*."""
+    junction = MagicMock()
+    if junction_error:
+        junction.get_waypoints.side_effect = RuntimeError("no junction")
+    else:
+        junction.get_waypoints.return_value = [
+            (lane.at(0.0), lane.at(lane.length)) for lane in lanes
+        ]
+    picked = _STRAIGHT_ON.at(1.0)
+    picked.junction = junction
+    carla_map = MagicMock()
+    carla_map.get_waypoint.return_value = picked
+    return carla_map
+
+
+def _road_ahead_from_a_junction(
+    carla_map: MagicMock, roads: Optional[set[str]], ego_y: float = 0.0
+) -> np.ndarray:
+    actor = _actor(_transform(x=1.0, y=ego_y))
+    return route_waypoints_in_rig(
+        carla_map,
+        actor,
+        to_local_pose(actor.get_transform()),
+        horizon_m=30.0,
+        resolution_m=1.0,
+        route_roads=roads,
+    )
+
+
+def test_in_a_junction_the_road_ahead_is_the_lane_onto_the_route_not_the_nearest() -> (
+    None
+):
+    route = _road_ahead_from_a_junction(_in_a_junction(), {"1", "6"})
+    # CARLA's +y is the local frame's -y: the road ahead turns right.
+    assert route[-1, 1] < -10.0
+
+
+def test_in_a_junction_the_nearest_lane_is_kept_when_it_is_the_route_s() -> None:
+    route = _road_ahead_from_a_junction(_in_a_junction(), {"1", "5"})
+    assert route[-1, 1] == pytest.approx(0.0) and route[-1, 0] > 20.0
+
+
+@pytest.mark.parametrize(
+    "roads, ego_y, lanes",
+    [
+        ({"1", "6"}, -3.0, (_STRAIGHT_ON, _RIGHT)),
+        ({"1", "8"}, 0.0, (_STRAIGHT_ON, _THE_WAY_BACK)),
+        ({"1", "9"}, 0.0, (_STRAIGHT_ON, _RIGHT, _THE_WAY_BACK)),
+    ],
+    ids=["too far from the ego", "heading the other way", "no lane onto the route"],
+)
+def test_in_a_junction_a_lane_not_the_ego_s_is_not_taken(
+    roads: set[str], ego_y: float, lanes: tuple
+) -> None:
+    route = _road_ahead_from_a_junction(_in_a_junction(lanes), roads, ego_y)
+    # The straight-on lane, as get_waypoint found it: on along x, not turning.
+    assert route[-1, 0] > 20.0 and abs(route[-1, 1] - route[0, 1]) < 1e-6
+
+
+def test_in_a_junction_without_its_lanes_the_nearest_is_kept() -> None:
+    route = _road_ahead_from_a_junction(_in_a_junction(junction_error=True), {"1", "6"})
+    assert abs(route[-1, 1] - route[0, 1]) < 1e-6 and route[-1, 0] > 20.0
+
+
+def test_in_a_junction_without_a_route_the_junction_is_not_read() -> None:
+    carla_map = _in_a_junction()
+    route = _road_ahead_from_a_junction(carla_map, None)
+    assert route[-1, 1] == pytest.approx(0.0)
+    carla_map.get_waypoint.return_value.junction.get_waypoints.assert_not_called()
+
+
 def test_off_road_ego_yields_an_empty_route(caplog: pytest.LogCaptureFixture) -> None:
     carla_map = MagicMock()
     carla_map.get_waypoint.return_value = None
