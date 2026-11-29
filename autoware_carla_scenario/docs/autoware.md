@@ -624,7 +624,7 @@ From Python, `AutowareEgoEntity(config, bridge=..., native_autoware_interface=Tr
 On CARLA 1.0 the server itself publishes the sensors and the vehicle status
 and applies Autoware's control commands, so the Python bridge of
 `autoware_carla_interface` is not needed.
-[`autoware_carla_interface_v2`](https://github.com/hakuturu583/autoware_carla_interface_v2)
+[`autoware_carla_interface_v2`](https://github.com/autowarefoundation/autoware_carla_interface_v2)
 is the rclpy node that is left; its `autoware_carla_scenario.launch.xml` starts
 Autoware (`e2e_simulator.launch.xml` with `launch_simulator_interface:=false`)
 and the node in scenario mode, which attaches to the scenario's ego and spawns

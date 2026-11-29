@@ -147,7 +147,7 @@ Any server that speaks Sentry's protocol accepts the reports. The recommended
 one is [GlitchTip](https://glitchtip.com/), an open-source (MIT) error tracker
 you host yourself, which takes events from the Sentry SDK unchanged:
 
-1. Run GlitchTip (its [installation guide](https://glitchtip.com/documentation/install)
+1. Run GlitchTip (its [installation guide](https://glitchtip.com/documentation/install/)
    covers Docker Compose and Helm).
 2. Create an organization and a project in it, and copy the project's DSN.
 3. Export it where `scenario` runs:
