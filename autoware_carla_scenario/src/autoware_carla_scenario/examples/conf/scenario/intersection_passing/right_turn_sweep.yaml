@@ -26,6 +26,7 @@ scenario:
   turn_indicator_grace_seconds: 0.5
   max_steering_reversals: null
   max_turn_indicator_changes: null
+  opposite_turn_indicator_fails: false
   npc_vehicles: []
 
 ego:

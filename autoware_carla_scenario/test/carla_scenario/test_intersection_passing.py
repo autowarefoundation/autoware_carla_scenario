@@ -49,21 +49,36 @@ class _Turn:
         self.near: Optional[_Switch] = None
         self.inside: Optional[_Switch] = None
         self.signalling: Optional[_Switch] = None
+        self.opposite: Optional[_Switch] = None
+        self.out: Optional[_Switch] = None
 
         def near(*args: Any, **kwargs: Any) -> _Switch:
             self.near = _Switch(*args, **kwargs)
             return self.near
 
         def signalling(*args: Any, **kwargs: Any) -> _Switch:
-            self.signalling = _Switch(*args, **kwargs)
-            return self.signalling
+            switch = _Switch(*args, **kwargs)
+            if switch.label.startswith("ego_signals_opposite_of_"):
+                self.opposite = switch
+            else:
+                self.signalling = switch
+            return switch
 
         def inside(*args: Any, **kwargs: Any) -> _Switch:
             self.inside = _Switch(*args, **kwargs)
             return self.inside
 
-        # The pass condition's roads are the real class's.
-        inside.anywhere_on_road = module.EntityLanePositionCondition.anywhere_on_road  # type: ignore[attr-defined]
+        # The pass condition's roads are the real class's; out of the junction
+        # is switched by hand.
+        on_road = module.EntityLanePositionCondition.anywhere_on_road
+
+        def anywhere_on_road(*args: Any, label: str, **kwargs: Any) -> Any:
+            if label.startswith("ego_out_on_road_"):
+                self.out = _Switch(*args, label=label)
+                return self.out
+            return on_road(*args, label=label, **kwargs)
+
+        inside.anywhere_on_road = anywhere_on_road  # type: ignore[attr-defined]
         monkeypatch.setattr(module, "EntityPositionDistanceCondition", near)
         monkeypatch.setattr(module, "EntityLanePositionCondition", inside)
         monkeypatch.setattr(module, "TurnIndicatorCondition", signalling)
@@ -370,9 +385,71 @@ def test_the_route_is_asserted_by_the_roads_outside_the_junction(
     assert transform.route_road_ids(route) == roads
 
 
+def test_unasked_the_other_side_s_indicator_is_not_judged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    turn = _Turn(monkeypatch, junction=True, turn_direction="left")
+
+    assert turn.out is None and turn.opposite is None
+
+
+def test_the_other_side_s_indicator_fails_until_out_of_the_junction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    turn = _Turn(
+        monkeypatch,
+        junction=True,
+        turn_direction="right",
+        turn_indicator_grace_seconds=0.5,
+        opposite_turn_indicator_fails=True,
+    )
+    opposite = turn.failure("opposite_indicator_for_right")
+    assert turn.opposite is not None and turn.out is not None
+    assert turn.opposite.args[1] == TurnIndicatorState.LEFT
+
+    # A blink of it, shorter than the grace, passes.
+    turn.opposite.on = True
+    assert not _fired(opposite, 0.0)
+    turn.opposite.on = False
+    assert not _fired(opposite, 0.3)
+    # Held, it fails.
+    turn.opposite.on = True
+    assert not _fired(opposite, 1.0)
+    assert _fired(opposite, 1.6)
+
+
+def test_the_other_side_s_indicator_out_of_the_junction_is_the_next_turn_s(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    turn = _Turn(
+        monkeypatch,
+        junction=True,
+        turn_direction="left",
+        opposite_turn_indicator_fails=True,
+    )
+    opposite = turn.failure("opposite_indicator_for_left")
+    assert turn.opposite is not None and turn.out is not None
+    assert turn.opposite.args[1] == TurnIndicatorState.RIGHT
+
+    turn.out.on = True
+    assert not _fired(opposite, 0.0)
+    turn.opposite.on = True
+    assert not _fired(opposite, 1.0)
+    assert not _fired(opposite, 2.0)
+
+
 @pytest.mark.parametrize(
     "config, message",
     [
+        (
+            {"opposite_turn_indicator_fails": True},
+            r"^scenario\.opposite_turn_indicator_fails needs scenario\.turn_direction "
+            "left or right",
+        ),
+        (
+            {"turn_direction": "left", "opposite_turn_indicator_fails": "false"},
+            r"^scenario\.opposite_turn_indicator_fails must be true or false",
+        ),
         (
             {"turn_indicator_before_m": 30.0},
             r"^scenario\.turn_indicator_before_m needs scenario\.turn_direction "
