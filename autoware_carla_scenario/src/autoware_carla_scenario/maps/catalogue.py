@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .cache import GitMapCache
-from .resolver import PREFERRED_LANELET2_NAME, PROJECTOR_INFO_FILENAME
+from .resolver import PREFERRED_LANELET2_NAME, PROJECTOR_INFO_FILENAME, _map_name
 from .source import MapSource
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,9 @@ class MapEntry:
 
     Attributes:
         source: A source naming this map, ready to store on a scenario.
-        name: The directory's name, e.g. ``Town10HD_Opt``.
+        name: The directory's name, e.g. ``Town10HD_Opt``, or the
+            repository's for a map at its root -- what the resolver calls it
+            (:func:`~.resolver._map_name`).
         path: Where it sits in the repository.
         lanelet2_name: The ``.osm`` found there.
         has_xodr: Whether the repository ships OpenDRIVE for it.  Most do not:
@@ -150,7 +152,7 @@ def list_maps(
                     if ambiguous
                     else at_directory
                 ),
-                name=at_directory.name,
+                name=_map_name(at_directory),
                 path=directory,
                 lanelet2_name=chosen,
                 has_xodr=any(name.endswith(".xodr") for name in names),

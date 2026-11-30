@@ -97,7 +97,9 @@ class ResolvedMap:
     Attributes:
         source: The source that was resolved, or ``None`` for a map read
             straight out of a local directory by :func:`resolve_directory`.
-        name: What to call the map -- its directory name, e.g. ``Town10HD_Opt``.
+        name: What to call the map -- its directory name, e.g.
+            ``Town10HD_Opt``, or for a map at the repository root the
+            repository's name (:func:`_map_name`).
         directory: The map directory inside the checkout.
         lanelet2_path: The Lanelet2 ``.osm``.
         xodr_path: The OpenDRIVE file, if the repository ships one or one has
@@ -321,15 +323,16 @@ def _find_xodr(
     sharing the directory was captured as, is not this map's OpenDRIVE.
 
     Of the map directory, its one ``.xodr`` is taken, or of several the one
-    named after the directory (``<name>.xodr``): the file is what
+    named after the map (``<name>.xodr``: the directory's name, or the
+    repository's for a map at its root): the file is what
     ``map.overwrite_xodr`` installs into CARLA, so it is never picked by
     the alphabet (#2269).
 
     Args:
         directory: The map directory.
         derived: The map's derived directory in the cache.
-        name: The map's name: the directory's, or CARLA's for a derived
-            file.
+        name: The map's name (:attr:`ResolvedMap.name`), or CARLA's for a
+            derived file.
         label: What to call the map in an error, by default *directory*.
 
     Raises:
@@ -719,6 +722,20 @@ def pin_source(
     return parsed.at(resolved.commit).uri
 
 
+def _map_name(source: MapSource) -> str:
+    """Return what to call the map *source* names, as the catalogue does.
+
+    The last component of its directory, or for a map at the repository root
+    the repository's own name -- never the name of the directory it was
+    checked out into, which for the root is the cache entry's ``repo``
+    worktree (#2681).  A source naming the ``.osm`` itself is named by the
+    directory holding it.  The resolver (:attr:`ResolvedMap.name`, the
+    derived ``<name>.xodr``) and :func:`~.catalogue.list_maps` both name a
+    map through here, so the editor and a run agree on it.
+    """
+    return source.with_path(source.directory).name
+
+
 def _in_worktree(repo: CachedRepo, directory_path: str) -> Path:
     """Where the map sits inside *repo*'s checkout."""
     return repo.worktree / directory_path if directory_path else repo.worktree
@@ -744,15 +761,16 @@ def _describe(
             if source is None
             else _lanelet2_of(directory, source)
         )
+    name = directory.name if source is None else _map_name(source)
     xodr_path, xodr_is_derived = _find_xodr(
         directory,
         derived,
-        directory.name,
+        name,
         label="" if source is None else source.redacted_uri,
     )
     return ResolvedMap(
         source=source,
-        name=directory.name,
+        name=name,
         directory=directory,
         lanelet2_path=lanelet2_path,
         xodr_path=xodr_path,
