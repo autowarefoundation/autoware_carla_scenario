@@ -102,7 +102,8 @@ def test_a_falsy_launcher_type_is_no_launcher(value: Any, shown: str) -> None:
     with pytest.raises(ValueError) as caught:
         launcher_type({"launcher": {"type": value}})
     assert str(caught.value) == (
-        f"Unknown launcher.type: {shown}. Expected one of: 'local', 'slurm'."
+        f"Unknown launcher.type: {shown}. Expected one of: 'local', 'slurm', "
+        "'flyte'."
     )
 
 
@@ -114,6 +115,7 @@ def test_a_missing_or_null_launcher_type_is_local() -> None:
     assert launcher_type({"launcher": {"type": None}}) == "local"
     assert launcher_type({"launcher": {"type": "local"}}) == "local"
     assert launcher_type({"launcher": {"type": "slurm"}}) == "slurm"
+    assert launcher_type({"launcher": {"type": "flyte"}}) == "flyte"
 
 
 # ── launcher.env ───────────────────────────────────────────────────────────
