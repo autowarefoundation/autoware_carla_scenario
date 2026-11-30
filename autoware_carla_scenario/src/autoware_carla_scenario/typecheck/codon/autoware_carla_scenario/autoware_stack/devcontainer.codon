@@ -56,6 +56,7 @@ class DevContainer:
 
 
 def read_devcontainer(workspace: Path, variant: str, *_kw,
-                      env: Optional[Dict[str, str]] = None) -> DevContainer:
-    _keyword_only(_kw, "read_devcontainer(): env")
+                      env: Optional[Dict[str, str]] = None,
+                      image: Optional[str] = None) -> DevContainer:
+    _keyword_only(_kw, "read_devcontainer(): env and image")
     raise NotImplementedError()

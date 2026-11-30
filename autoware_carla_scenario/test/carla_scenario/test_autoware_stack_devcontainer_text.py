@@ -28,7 +28,7 @@ def test_devcontainer_re_exports_each_moved_name(name: str) -> None:
     assert getattr(devcontainer, name) is getattr(devcontainer_text, name)
 
 
-def test_devcontainer_text_exports_exactly_the_moved_names() -> None:
+def test_devcontainer_text_exports_exactly_the_moved_and_added_names() -> None:
     assert sorted(devcontainer_text.__all__) == sorted(_MOVED + _ADDED)
 
 
@@ -139,21 +139,34 @@ def test_interpolate(value: str, env: dict[str, str], expected: str) -> None:
         ("${localEnv:A:d}", {"A": "x"}, "x"),
         ("${localEnv:A:d}", {"A": ""}, ""),
         ("${localEnv:A:}", {}, ""),
+        # The CLI splits on `:`: the default ends at the next one.
+        ("${localEnv:A:b:c}", {}, "b"),
+        ("${localEnv:A:b:c}", {"A": "x"}, "x"),
+        ("${localEnv:A:a/b}", {}, "a/b"),
+        # A name no variable has is unset, as the CLI looks it up.
+        ("${localEnv:}", {}, ""),
+        ("${localEnv:A-B}", {"A-B": "x"}, "x"),
+        ("${localEnv:A-B}", {}, ""),
+        ("${localEnv:A-B:d}", {}, "d"),
         ("${env:A}", {"A": "x"}, "x"),
         ("pre-${localEnv:A}-${B}", {"A": "1", "B": "2"}, "pre-1-2"),
         # One pass: a host value holding a variable is kept as it is.
         ("${localEnv:A}", {"A": "a${B}b", "B": "x"}, "a${B}b"),
         # Compose's, as _interpolate has them.
         ("${A:-d}", {}, "d"),
-        ("$${localEnv:A}", {"A": "x"}, "${localEnv:A}"),
+        # `$$` is no escape in devcontainer.json, only in a Compose file.
+        ("$${localEnv:A}", {"A": "x"}, "$x"),
+        ("a$$b", {}, "a$$b"),
         ("plain", {}, "plain"),
         # What only a dev container tool resolves.
         ("${containerEnv:PATH}:/x", {"PATH": "/bin"}, None),
         ("${localWorkspaceFolder}/x", {}, None),
         ("${containerWorkspaceFolderBasename}", {}, None),
         ("${devcontainerId}", {}, None),
-        ("${localEnv:}", {}, None),
-        ("${localEnv:1A}", {}, None),
+        # No name at all: the CLI refuses it.
+        ("${localEnv}", {"localEnv": "x"}, None),
+        ("${env}", {}, None),
+        ("${containerEnv}", {}, None),
         # A Compose variable that only begins like one is a Compose variable.
         ("${localWorkspaceFolderX}", {"localWorkspaceFolderX": "x"}, "x"),
     ],

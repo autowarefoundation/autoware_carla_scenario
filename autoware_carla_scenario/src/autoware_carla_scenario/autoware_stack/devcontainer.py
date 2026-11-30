@@ -172,8 +172,8 @@ def _container_env(
         resolved = _interpolate_devcontainer(str(value), env)
         if resolved is None:
             logger.warning(
-                "Not passing %s=%s from the containerEnv of %s: it names a "
-                "variable only a dev container tool resolves",
+                "Not passing %s=%s from the containerEnv of %s: it names an "
+                "unresolvable or malformed dev container variable",
                 key,
                 value,
                 config_path,
@@ -188,6 +188,7 @@ def read_devcontainer(
     variant: str,
     *,
     env: Optional[Mapping[str, str]] = None,
+    image: Optional[str] = None,
 ) -> DevContainer:
     """Read ``<workspace>/.devcontainer/<variant>/devcontainer.json``.
 
@@ -196,8 +197,10 @@ def read_devcontainer(
     resolve against *env* (this process's environment by default), as
     ``docker compose`` would resolve them; in ``devcontainer.json``'s own
     ``image`` and ``containerEnv``, ``${localEnv:VAR}`` and
-    ``${localEnv:VAR:default}`` do too, as the dev container specification
-    has them.
+    ``${localEnv:VAR:default}`` do too, as the dev container CLI resolves
+    them.  *image*, when given, is the image instead of the dev container's,
+    which is then not needed: one that names an unresolvable variable, or a
+    Compose service that is built rather than pulled, is no error.
 
     Raises:
         DevContainerError: If the variant does not exist, cannot be read or
@@ -237,15 +240,17 @@ def read_devcontainer(
         folder = None
     if config.get("image"):
         mount_spec = config.get("workspaceMount")
-        image = _interpolate_devcontainer(str(config["image"]), env)
-        if image is None:
+        resolved = image
+        if resolved is None:
+            resolved = _interpolate_devcontainer(str(config["image"]), env)
+        if resolved is None:
             raise DevContainerError(
-                f"The image of {config_path}, {config['image']!r}, names a "
-                "variable only a dev container tool resolves; set the image "
-                "explicitly."
+                f"The image of {config_path}, {config['image']!r}, names an "
+                "unresolvable or malformed dev container variable; set the "
+                "image explicitly."
             )
         return DevContainer(
-            image=image,
+            image=resolved,
             workspace_mount=str(
                 (_mount_target(str(mount_spec)) if mount_spec else None)
                 or folder
@@ -284,15 +289,17 @@ def read_devcontainer(
         raise DevContainerError(
             f"No service {service_name!r} in {compose_files} (from {config_path})."
         )
-    image = service.get("image")
-    if not image:
+    service_image = service.get("image")
+    if not service_image and image is None:
         raise DevContainerError(
             f"Service {service_name!r} is built rather than pulled; build it and "
             "set the image explicitly."
         )
+    if image is None:
+        image = _interpolate(str(service_image), env)
     mount = _workspace_mount(service, compose_dir, workspace, env)
     return DevContainer(
-        image=_interpolate(str(image), env),
+        image=image,
         workspace_mount=str(mount or folder or DEFAULT_WORKSPACE_MOUNT),
         environment=_environment(service.get("environment"), env),
     )

@@ -90,13 +90,16 @@ What happens:
       Compose service it names -- the same image and the same path
       (`/home/aw/autoware`) VS Code uses. colcon writes absolute paths into
       `install/`, so a workspace built in VS Code runs here, and the reverse.
-      Compose's variables (`${VAR}`, `${VAR:-default}`, `${VAR-default}`,
-      and `$$` for a literal `$`) resolve against the launcher's
-      environment; so do `${localEnv:VAR}` and `${localEnv:VAR:default}` in
-      a `devcontainer.json` that names its `image` and `containerEnv`
-      itself. A `containerEnv` entry naming a variable only a dev container
-      tool resolves (`${containerEnv:VAR}`, `${localWorkspaceFolder}`) is
-      left out, with a warning.
+      Compose's variables (`${VAR}`, `${VAR:-default}`, `${VAR-default}`)
+      resolve against the launcher's environment, and in a Compose file
+      `$$` is a literal `$`. A `devcontainer.json` that names its `image`
+      and `containerEnv` itself resolves `${localEnv:VAR}` and
+      `${localEnv:VAR:default}` there too, as the dev container CLI does (the
+      default ends at the next `:`), and keeps `$$` as it is. A
+      `containerEnv` entry naming a variable that cannot be resolved here
+      (`${containerEnv:VAR}`, `${localWorkspaceFolder}`) or a malformed one
+      (`${localEnv}`) is left out, with a warning; an `image` naming one is
+      an error unless `autoware.launcher.image` names the image instead.
     - What the stack needs is installed into an image of its own, made from
       the dev container's and tagged `autoware-carla-scenario-deps:<digest>`:
       the `scenario_bridge` node's `python3-grpcio` and `python3-protobuf`
@@ -166,19 +169,25 @@ What happens:
       `autoware_carla_scenario.owner=<host>:<pid>` label of the process that
       started it, so the live stack of another run of yours on the host (a
       SLURM task beside this one) is left alone too: only those whose process
-      no longer runs on this host are removed. One whose owner is the
-      launcher's own process is removed too, unless that process started it
-      and has not removed it yet: it was left by a killed run that had the
-      same host and pid (the [packed image](docker.md) run with
-      `--network host` as PID 1 comes back with both), and would otherwise
-      block every later container of that name. One without an owner label (from
+      no longer runs on this host are removed. One without an owner label (from
       a version before it) or another host's is removed only once it runs
       nothing (`exited`, `created` or `dead`), and only named in a warning
       otherwise (`running`, `paused`, `restarting`). The owner is looked up
       in the launcher's pid namespace, so the runs on a host are assumed to
       share it: a run inside a container of its own (a pid namespace of its
       own) that keeps the host's name could take another run's live stack
-      for a leftover. Two of your own runs on one
+      for a leftover. A leftover whose owner is the launcher's own host and
+      pid -- left by a killed run that came back with both, as the
+      [packed image](docker.md) run as PID 1 with `--network host` does --
+      reads as live and is not removed: from a pid namespace of its own, a
+      dead run cannot be told from another one running beside it. Run such
+      an image with `--pid host` as well, so that pids are the host's, or
+      remove the leftovers by hand:
+      `docker ps --all --filter label=autoware_carla_scenario.owner=<host>:<pid>`
+      lists them and `docker rm --force <id>...` removes them. They do not
+      block a later run: a container's name is
+      `<container_prefix>-<pid>-<token>-<n>` (`-deps`, `-build`), the token a
+      random one of the launcher's own. Two of your own runs on one
       host each need ports and ROS domains of their own, which SLURM tasks are
       given ([slurm.md](slurm.md#ros-domains)) and two local batches are not.
     - Every docker call the launcher makes for its answer (`docker ps`,

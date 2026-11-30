@@ -99,15 +99,18 @@ _VARIABLE = re.compile(
 )
 
 #: What a dev container's ``devcontainer.json`` may name, in the order tried:
-#: ``$$``; ``${localEnv:VAR}`` / ``${localEnv:VAR:default}`` (``env`` is the
-#: dev container CLI's other name for ``localEnv``), which resolve against the
-#: host; the variables only a dev container tool resolves (``unresolved``);
-#: and Compose's, as :data:`_VARIABLE`.
+#: ``${localEnv:VAR}`` / ``${localEnv:VAR:default}`` (``env`` is the dev
+#: container CLI's other name for ``localEnv``), which resolve against the
+#: host -- the CLI splits the variable on ``:``, so *VAR* is any text up to
+#: the next ``:`` and the default the text from there up to the one after,
+#: the rest ignored --; the variables only a dev container tool resolves, or
+#: a ``localEnv`` with no ``:`` at all, which the CLI refuses
+#: (``unresolved``); and Compose's, as :data:`_VARIABLE`, without its ``$$``
+#: escape, which ``devcontainer.json`` does not have.
 _DEVCONTAINER_VARIABLE = re.compile(
-    r"\$\$"
-    r"|\$\{(?:localEnv|env):(?P<local>[A-Za-z_][A-Za-z0-9_]*)"
-    r"(?P<colon>:(?P<fallback>[^}]*))?\}"
-    r"|\$\{(?P<unresolved>(?:localEnv|env|containerEnv):[^}]*"
+    r"\$\{(?:localEnv|env):(?P<local>[^}:]*)"
+    r"(?P<colon>:(?P<fallback>[^}:]*)[^}]*)?\}"
+    r"|\$\{(?P<unresolved>containerEnv(?::[^}]*)?|localEnv|env"
     r"|localWorkspaceFolder|localWorkspaceFolderBasename"
     r"|containerWorkspaceFolder|containerWorkspaceFolderBasename"
     r"|devcontainerId)\}"
@@ -148,15 +151,20 @@ def _interpolate(value: str, env: Mapping[str, str]) -> str:
 
 def _interpolate_devcontainer(value: str, env: Mapping[str, str]) -> Optional[str]:
     """Resolve a ``devcontainer.json`` value; None when it names a variable
-    only a dev container tool can resolve.
+    that cannot be resolved here, or a malformed one.
 
     ``${localEnv:VAR}`` is the host's *VAR*, empty when unset, and
     ``${localEnv:VAR:default}`` *default* when unset, as the dev container
-    specification has them (#2664).  Compose's variables and ``$$`` resolve
-    as :func:`_interpolate` resolves them.  ``${containerEnv:VAR}``,
-    ``${localWorkspaceFolder}`` and the like name what only exists once a dev
-    container tool runs the container, so the value is None rather than text
-    holding them.  One pass: a host value holding ``${X}`` is kept as it is.
+    CLI resolves them (#2664): *VAR* and *default* each end at the next
+    ``:``, so ``${localEnv:A:b:c}`` defaults to ``b``, and a name no
+    variable can have (``${localEnv:}``, ``${localEnv:A-B}``) is unset.
+    Compose's variables resolve as :func:`_interpolate` resolves them, but
+    ``$$`` is kept: it is no escape in ``devcontainer.json``.
+    ``${containerEnv:VAR}``, ``${localWorkspaceFolder}`` and the like name
+    what only exists once a dev container tool runs the container, and a
+    ``${localEnv}`` with no name is refused by the CLI, so the value is None
+    rather than text holding them.  One pass: a host value holding ``${X}``
+    is kept as it is.
     """
     out: list[str] = []
     pos = 0

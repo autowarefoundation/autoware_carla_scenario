@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import json
+import re
 import logging
 import os
 import signal
@@ -207,7 +208,8 @@ def test_devcontainer_local_env_resolves_in_the_image_and_container_env(
                     "ROS_DOMAIN_ID": "${localEnv:ROS_DOMAIN_ID}",
                     "MIDDLEWARE": "${localEnv:MIDDLEWARE:cyclonedds}",
                     "UNSET": "${localEnv:NOT_SET}",
-                    "LITERAL": "$${HOME}",
+                    # No escape in devcontainer.json: only Compose's.
+                    "DOLLARS": "$${HOME}",
                     "PATH": "${containerEnv:PATH}:/opt/x",
                     "WS": "${localWorkspaceFolder}",
                 },
@@ -224,7 +226,7 @@ def test_devcontainer_local_env_resolves_in_the_image_and_container_env(
         "ROS_DOMAIN_ID": "7",
         "MIDDLEWARE": "cyclonedds",
         "UNSET": "",
-        "LITERAL": "${HOME}",
+        "DOLLARS": "$/h",
     }
     assert "PATH=${containerEnv:PATH}" in caplog.text
     assert "WS=${localWorkspaceFolder}" in caplog.text
@@ -241,6 +243,52 @@ def test_a_devcontainer_image_naming_an_unresolvable_variable_is_an_error(
 
     with pytest.raises(DevContainerError, match="set the image explicitly"):
         read_devcontainer(ws, "custom", env={})
+
+
+def test_an_image_named_outright_keeps_the_devcontainers_mount_and_env(
+    tmp_path: Path, fake_docker
+) -> None:
+    # #2664: a devcontainer image naming what cannot be resolved here is no
+    # error when the launcher names the image itself, and the dev
+    # container's workspace mount and containerEnv are still used.
+    docker, _calls = fake_docker
+    ws = tmp_path / "ws"
+    (ws / ".devcontainer" / "universe-devel-cuda").mkdir(parents=True)
+    (ws / ".devcontainer" / "universe-devel-cuda" / "devcontainer.json").write_text(
+        json.dumps(
+            {
+                "image": "example/${localWorkspaceFolderBasename}:dev",
+                "workspaceFolder": "/ws",
+                "containerEnv": {"ROS_DOMAIN_ID": "3"},
+            }
+        )
+    )
+    launcher = _docker_launcher(ws, docker, image="example/autoware:mine")
+
+    container = launcher._resolve_container()
+
+    assert container.image == "example/autoware:mine"
+    assert container.workspace_mount == "/ws"
+    assert dict(container.environment) == {"ROS_DOMAIN_ID": "3"}
+
+
+def test_an_image_named_outright_stands_in_for_a_built_compose_service(
+    tmp_path: Path,
+) -> None:
+    ws = _workspace(tmp_path)
+    compose = ws / "docker" / "devcontainer" / "universe-devel-cuda.compose.yaml"
+    text = compose.read_text()
+    line = "    image: ghcr.io/autowarefoundation/autoware:universe-devel-cuda-${ROS_DISTRO:-jazzy}\n"
+    assert line in text
+    compose.write_text(text.replace(line, "    build: .\n"))
+
+    container = read_devcontainer(
+        ws, "universe-devel-cuda", env={}, image="example/autoware:mine"
+    )
+
+    assert container.image == "example/autoware:mine"
+    assert container.workspace_mount == "/home/aw/autoware"
+    assert container.environment["HOST_UID"] == "1000"
 
 
 def test_compose_dollar_dollar_is_a_literal_dollar(tmp_path: Path) -> None:
@@ -1164,11 +1212,7 @@ def test_docker_launcher_removes_leftover_containers(
         lines = [
             f"dead01\trunning\t{host}:{_dead_pid()}",
             f"live01\trunning\t{host}:{live.pid}",
-            # This process's own owner, by a name this process never started:
-            # a killed run's that had this host and pid (#2664).
-            f"mine01\trunning\t{host}:{os.getpid()}\tacs-gone-000",
-            # Started by this process and still up: another launcher's.
-            f"mine02\trunning\t{host}:{os.getpid()}\tacs-live-000",
+            f"mine01\trunning\t{host}:{os.getpid()}",
             # Another host's process cannot be seen from here.
             f"other1\trunning\tsome-other-host-{os.getpid()}:{live.pid}",
             f"other2\texited\tsome-other-host-{os.getpid()}:{live.pid}",
@@ -1183,7 +1227,6 @@ def test_docker_launcher_removes_leftover_containers(
             f"other3\tpaused\tsome-other-host-{os.getpid()}:{live.pid}",
         ]
         monkeypatch.setenv("FAKE_DOCKER_PS", "\n".join(lines))
-        monkeypatch.setattr(docker_module, "_STARTED_HERE", {"acs-live-000"})
 
         _docker_launcher(ws, docker).prepare()
     finally:
@@ -1196,47 +1239,36 @@ def test_docker_launcher_removes_leftover_containers(
         "--filter",
         f"label={STACK_LABEL}=uid-{os.getuid()}",
         "--format",
-        '{{.ID}}\t{{.State}}\t{{.Label "' + OWNER_LABEL + '"}}\t{{.Names}}',
+        '{{.ID}}\t{{.State}}\t{{.Label "' + OWNER_LABEL + '"}}',
     ] in calls()
     removed = [c for c in calls() if c[:2] == ["rm", "--force"] and len(c) > 3]
     assert removed == [
-        [
-            "rm",
-            "--force",
-            "dead01",
-            "mine01",
-            "other2",
-            "legacy1",
-            "legacy3",
-            "legacy4",
-        ]
+        ["rm", "--force", "dead01", "other2", "legacy1", "legacy3", "legacy4"]
     ]
     assert "other1 legacy2 legacy5 legacy6 other3" in caplog.text
 
 
-def test_a_second_launcher_leaves_this_processs_live_stack_alone(
-    tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
+def test_container_names_carry_a_token_of_the_launchers_own(
+    tmp_path: Path, fake_docker
 ) -> None:
-    # #2664: a container of this process's own owner is a leftover only when
-    # this process did not start it; one launcher's live stack survives
-    # another's prepare() in the same process, and is a leftover again once
-    # removed.
+    # #2664: a killed run's leftover, named after a host and pid a later run
+    # comes back with (the packed image as PID 1), must not hold that run's
+    # names: each launcher's names carry a random token after the pid.
     docker, calls = fake_docker
     ws = _workspace(tmp_path, built=True, scenario=True)
-    owner = f"{socket.gethostname()}:{os.getpid()}"
-    first = _docker_launcher(ws, docker)
-    first.start(name="x", bridge_address="localhost:1")
-    try:
-        _wait_for(lambda: len(_stack_runs(calls())) == 1)
-        name = first._container_name
-        assert name is not None
-        monkeypatch.setenv("FAKE_DOCKER_PS", f"live01\trunning\t{owner}\t{name}")
-        _docker_launcher(ws, docker).prepare()
-        assert ["rm", "--force", "live01"] not in calls()
-    finally:
-        first.close()
-    _docker_launcher(ws, docker).prepare()
-    assert ["rm", "--force", "live01"] in calls()
+    names: list[str] = []
+    for _ in range(2):
+        launcher = _docker_launcher(ws, docker)
+        launcher.start(name="x", bridge_address="localhost:1")
+        try:
+            _wait_for(lambda: len(_stack_runs(calls())) == len(names) + 1)
+        finally:
+            launcher.close()
+        run = _stack_runs(calls())[-1]
+        names.append(run[run.index("--name") + 1])
+    for name in names:
+        assert re.fullmatch(rf"acs-autoware-{os.getpid()}-[0-9a-f]{{8}}-000", name)
+    assert names[0] != names[1]
 
 
 def test_docker_launcher_labels_its_containers_with_their_owner(

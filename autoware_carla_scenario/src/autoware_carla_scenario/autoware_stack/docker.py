@@ -41,6 +41,7 @@ import errno
 import hashlib
 import logging
 import os
+import random
 import shlex
 import socket
 import subprocess
@@ -106,15 +107,6 @@ OWNER_LABEL: str = "autoware_carla_scenario.owner"
 #: be told alive or dead is removed in (not ``running``, ``paused`` or
 #: ``restarting``: those may be another run's live stack).
 _STOPPED_STATES: tuple[str, ...] = ("exited", "created", "dead")
-
-#: The names of the containers this process has started and not yet removed,
-#: whichever launcher started them.  A container carrying this process's own
-#: owner label is a leftover -- of a killed run whose host and pid this one
-#: has come back with, as the packed image run as PID 1 with ``--network
-#: host`` does (#2664) -- unless it is named here: then it is a live one of
-#: this process's own (another launcher's, or a stack still up when
-#: remove_leftover_containers() is called again).
-_STARTED_HERE: set[str] = set()
 
 #: When the workspace is built: ``auto`` when it has never been built
 #: (``install/setup.bash`` is missing), ``always`` before every batch, ``never``
@@ -531,6 +523,7 @@ class DockerAutowareLauncher:
     _prepared: bool
     _episodes: int
     _log_stem: Optional[str]
+    _name_token: str
 
     def __init__(
         self, config: DockerAutowareConfig, *, log_dir: Optional[Path] = None
@@ -544,6 +537,12 @@ class DockerAutowareLauncher:
         self._prepared = False
         self._episodes = 0
         self._log_stem = None
+        # In every container name, after the pid: a killed run's leftover
+        # never holds the name of a later run that comes back with its host
+        # and pid (#2664), nor one launcher's another's in this process.
+        # A generator of its own, seeded from the OS: one a scenario seeded
+        # (random.seed()) would give every run the same token.
+        self._name_token = f"{random.Random().getrandbits(32):08x}"
 
     @property
     def config(self) -> DockerAutowareConfig:
@@ -629,7 +628,7 @@ class DockerAutowareLauncher:
         episode = AutowareEpisode(self._episodes, name, bridge_address)
         self._episodes += 1
         assert self._container is not None  # noqa: S101 - set by prepare()
-        container = f"{self._config.container_prefix}-{os.getpid()}-{episode.index:03d}"
+        container = f"{self._container_stem()}-{episode.index:03d}"
         launch = [fill_placeholders(arg, episode) for arg in self._config.launch]
         if TYPE_CHECKING:
             # bridge_command() takes the ROS parameters as `Mapping[str, Any]`,
@@ -670,7 +669,6 @@ class DockerAutowareLauncher:
             shlex.join(launch),
         )
         self._container_name = container
-        _STARTED_HERE.add(container)
         # SIGINT reaches ros2 launch through the Docker CLI's signal proxy, and
         # it shuts its nodes down on that; the container is removed afterwards
         # whatever happened.
@@ -704,7 +702,6 @@ class DockerAutowareLauncher:
         finally:
             if self._container_name is not None:
                 self._docker("rm", "--force", self._container_name, check=False)
-                _STARTED_HERE.discard(self._container_name)
                 self._container_name = None
 
     def close(self) -> None:
@@ -792,10 +789,11 @@ class DockerAutowareLauncher:
         warning otherwise.  The owner is looked up in this process's pid
         namespace (see :data:`OWNER_LABEL`).
 
-        One owned by this process itself is a leftover too, of a killed run
-        that had this host and pid (#2664), unless this process started it
-        and has not removed it (:data:`_STARTED_HERE`): a live stack of
-        another launcher in this process is left alone.
+        One owned by this process's own host and pid reads as live and is
+        kept: from a pid namespace of its own (the packed image run as PID 1),
+        a killed run that had them cannot be told from one running beside
+        this one.  It does not block this run, whose container names carry a
+        token of their own (:meth:`_container_stem`, #2664).
         """
         listed = self._docker(
             "ps",
@@ -803,12 +801,11 @@ class DockerAutowareLauncher:
             "--filter",
             f"label={STACK_LABEL}={_label_value()}",
             "--format",
-            '{{.ID}}\t{{.State}}\t{{.Label "' + OWNER_LABEL + '"}}\t{{.Names}}',
+            '{{.ID}}\t{{.State}}\t{{.Label "' + OWNER_LABEL + '"}}',
             check=False,
         )
         ids: list[str] = []
         unknown: list[str] = []
-        own = _owner_value()
         for line in listed.stdout.splitlines():
             fields = line.split("\t")
             container = fields[0].strip()
@@ -820,15 +817,6 @@ class DockerAutowareLauncher:
             owner = ""
             if len(fields) > 2:
                 owner = fields[2].strip()
-            name = ""
-            if len(fields) > 3:
-                name = fields[3].strip()
-            if owner == own:
-                # This process's: alive by its owner, and yet a leftover
-                # unless this process started it (#2664).
-                if name not in _STARTED_HERE:
-                    ids.append(container)
-                continue
             alive = _owner_alive(owner)
             if alive is None:
                 if state in _STOPPED_STATES:
@@ -854,7 +842,11 @@ class DockerAutowareLauncher:
     def _resolve_container(self) -> DevContainer:
         config = self._config
         try:
-            container = read_devcontainer(self._workspace, config.devcontainer)
+            # The image named outright, when one is: the dev container's
+            # mount and environment are still its (#2664).
+            container = read_devcontainer(
+                self._workspace, config.devcontainer, image=config.image
+            )
         except ValueError as exc:
             if config.image is None:
                 raise AutowareStackError(str(exc)) from exc
@@ -1032,7 +1024,7 @@ class DockerAutowareLauncher:
         if self._has_image(tag):
             logger.info("Workspace dependencies: %s", tag)
             return tag
-        name = f"{self._config.container_prefix}-{os.getpid()}-deps"
+        name = f"{self._container_stem()}-deps"
         # The image's aw user has password-less sudo, which rosdep uses for
         # apt; unresolvable keys (-r) are logged, not fatal: the dev container
         # runs with them missing as well.
@@ -1066,7 +1058,6 @@ class DockerAutowareLauncher:
             self._workspace,
             tag,
         )
-        _STARTED_HERE.add(name)
         try:
             code = self._stream(argv, log_name)
             if code != 0:
@@ -1096,7 +1087,6 @@ class DockerAutowareLauncher:
             )
         finally:
             self._docker("rm", "--force", name, check=False)
-            _STARTED_HERE.discard(name)
         return tag
 
     def _install_argv(self, name: str, image: str) -> list[str]:
@@ -1130,6 +1120,11 @@ class DockerAutowareLauncher:
             f"{self._workspace}:{mount}",
             image,
         ]
+
+    def _container_stem(self) -> str:
+        """``<container_prefix>-<pid>-<token>``, what this launcher's
+        container names start with: the token is this launcher's own."""
+        return f"{self._config.container_prefix}-{os.getpid()}-{self._name_token}"
 
     def _container_mount(self) -> str:
         assert self._container is not None  # noqa: S101 - set by _resolve_container()
@@ -1203,7 +1198,7 @@ class DockerAutowareLauncher:
 
     def _build(self) -> None:
         assert self._container is not None  # noqa: S101 - set by _resolve_container()
-        name = f"{self._config.container_prefix}-{os.getpid()}-build"
+        name = f"{self._container_stem()}-build"
         script = (
             'source "/opt/ros/${ROS_DISTRO}/setup.bash" && '
             f"cd {shlex.quote(self._container.workspace_mount)} && "
@@ -1217,12 +1212,10 @@ class DockerAutowareLauncher:
             shlex.join(self._config.colcon_args),
         )
         log_name = self._log_name("build")
-        _STARTED_HERE.add(name)
         try:
             code = self._stream(argv, log_name, self._run_env({}))
         finally:
             self._docker("rm", "--force", name, check=False)
-            _STARTED_HERE.discard(name)
         if code != 0:
             raise AutowareStackError(
                 f"colcon build failed in {self._workspace} (exit code {code}); "
