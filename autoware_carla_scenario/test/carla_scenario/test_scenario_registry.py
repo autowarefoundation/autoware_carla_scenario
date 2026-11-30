@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
+import numpy as np
 import typesafe_carla.carla as carla
 import pytest
 from omegaconf import DictConfig, OmegaConf
@@ -2500,6 +2501,42 @@ class TestEntityConfigNumbersMustBeFinite:
             ValueError, match=rf"^{key} must be a number, got {re.escape(repr(value))}$"
         ):
             NpcVehicleConfig(spawn_lanelet_id=1, **bad)
+
+    @pytest.mark.parametrize("key", ["spawn_s", "initial_speed_kmh"])
+    @pytest.mark.parametrize(
+        "value", [np.True_, np.False_, np.array(True), np.array([1.5])]
+    )
+    def test_npc_vehicle_config_refuses_a_numpy_bool_or_array(
+        self, key: str, value: object
+    ) -> None:
+        """#2676: as number_settings.number_setting refuses them, rather than
+        float() reading numpy's bool as 0 or 1."""
+        from autoware_carla_scenario import NpcVehicleConfig
+
+        bad: dict[str, Any] = {key: value}
+        with pytest.raises(ValueError, match=rf"^{key} must be a number, got "):
+            NpcVehicleConfig(spawn_lanelet_id=1, **bad)
+
+    @pytest.mark.parametrize("key", ["spawn_s", "initial_speed_kmh"])
+    def test_npc_vehicle_config_refuses_an_integer_too_big_for_a_float(
+        self, key: str
+    ) -> None:
+        """#2676: a keyed ValueError, not float()'s OverflowError naming no
+        key, which examples/configs.py would not catch."""
+        from autoware_carla_scenario import NpcVehicleConfig
+        from autoware_carla_scenario.examples.configs import (
+            IntersectionPassingConfig,
+        )
+
+        bad: dict[str, Any] = {key: 10**400}
+        with pytest.raises(ValueError, match=rf"^{key} must be finite, got 1000"):
+            NpcVehicleConfig(spawn_lanelet_id=1, **bad)
+        with pytest.raises(
+            ValueError, match=rf"^scenario\.npc_vehicles\[0\]\.{key} must be finite"
+        ):
+            IntersectionPassingConfig(
+                npc_vehicles=[{"spawn_lanelet_id": 1, **bad}]  # type: ignore[list-item]
+            )
 
     def test_a_null_npc_number_is_its_default(self) -> None:
         """#2193: null is the default (#2143)."""
