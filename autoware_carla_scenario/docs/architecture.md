@@ -344,7 +344,9 @@ A timeout under an `AndCondition` does not count — it fires only on some other
 state of the world, so it does not bound the run — nor does one under a
 `NotCondition(..., holds_when_pending=True)`, which stops firing once its
 child has fired, nor one under a `PersistentCondition`, which resets on every
-failure its child reports and so never fires around a timeout.
+failure its child reports and so never fires around a bare timeout (around a
+default NOT of one it fires its window later, which does not count either:
+write the NOT alone for a pass at the timeout).
 
 The run's default — `ScenarioRunner(timeout_seconds=...)`,
 `run_scenario(timeout_seconds=...)`, `ScenarioQueue.add(timeout_seconds=...)`,

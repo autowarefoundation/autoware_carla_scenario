@@ -117,8 +117,7 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     - an :class:`OrCondition` with a child that counts -- an OR fires as soon
       as any child does;
     - a :class:`StickyCondition` whose child counts -- it hands on the
-      child's failure as it comes (it latches only a *pass*).
-
+      child's failure as it comes (it latches only a *pass*);
     - a :class:`NotCondition` whose child counts, unless it is
       ``holds_when_pending`` -- the default NOT fires on the tick its child
       does, turning a timeout's failure into a pass, which is what its
@@ -129,7 +128,9 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     not a limit on the run; a ``holds_when_pending`` NOT is pending once its
     child has fired, so around a timeout it stops firing when the timeout
     runs out; a :class:`PersistentCondition` resets on every failure its
-    child reports, so around a timeout it never fires at all.
+    child reports, so around a bare timeout it never fires at all (around a
+    default NOT of one it fires its window after the timeout, and that does
+    not count either: write the NOT alone for a pass at the timeout).
 
     A :class:`TimeoutCondition` whose timeout is not finite (NaN, or
     infinity) does not count either: it never fires, so it bounds nothing,
