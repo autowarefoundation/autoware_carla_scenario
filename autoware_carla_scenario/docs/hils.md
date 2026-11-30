@@ -53,7 +53,11 @@ A scenario's life, with `ego.entity=hils`:
    run's warm-up, as for an ego whose stack comes up over ROS 2.
 3. Every tick the ego's state goes to the ECUs; whenever an ECU sends a
    command message (`inputs`), the bridge forwards the command and the runner
-   applies it to the ego.
+   applies it to the ego. The first goes out with `ready`: the newest command
+   the ECUs sent since `start`, during the `scenario_start` and `warmup`
+   steps. What they sent before -- a last command after the previous
+   scenario ended, as an ECU powers down -- is dropped when `start` arrives,
+   so the ego brakes until a command of this scenario's comes.
 4. When the scenario ends the runner sends `end`; the bridge removes its
    sensors, runs the `scenario_end` steps, stops the periodic messages and
    answers `ended`. A run that goes away mid-scenario ends it as well.
