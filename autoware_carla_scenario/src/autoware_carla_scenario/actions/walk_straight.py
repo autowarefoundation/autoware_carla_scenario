@@ -271,6 +271,12 @@ class WalkStraightAction(BaseAction):
         if self.state is ActionState.STANDBY:
             # The trigger's call: a new walk begins.
             self._start(world)
+            if self.turns_back and self._phase == _SETTLED:
+                # Nothing to watch (no walker, no actor, or no speed): over
+                # the moment it was commanded, so it holds the pedestrian's
+                # movement for this tick alone, not into the next one its
+                # run is settled on.
+                self._hold_for_the_trigger_tick()
             return
         self._watch(world)
 

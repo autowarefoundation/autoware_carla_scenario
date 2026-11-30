@@ -406,6 +406,7 @@ class RoutingAction(TrajectoryRun):
     _warned_off: bool
     _route_start: Optional[Lanelet2Pose]
     _route_held: bool
+    _until_given: bool
 
     def __init__(
         self,
@@ -528,6 +529,7 @@ class RoutingAction(TrajectoryRun):
         )
         self._goal = goal
         self._stop_at_goal = bool(stop_at_goal)
+        self._until_given = until is not None
         self._finishing = False
         self._finish_m = None
         self._from_where_it_stands = False
@@ -693,8 +695,13 @@ class RoutingAction(TrajectoryRun):
     @property
     def needs_tick_loop(self) -> bool:
         """Anything but a vehicle handed an untimed route keeps acting; a
-        vehicle to stop at its goal is watched until it arrives there."""
+        vehicle to stop at its goal is watched until it arrives there.  A run
+        given an *until* waits on it, which only the tick loop asks again:
+        left in the initialization phase it would stay running with nothing
+        to end it (#2687)."""
         if self._mode is not RoutingMode.DRIVER:
+            return True
+        if self._until_given:
             return True
         if self._goal is None:
             return True  # a route written out is followed to its end

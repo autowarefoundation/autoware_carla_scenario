@@ -679,3 +679,71 @@ def test_road_threat_projects_the_pedestrian_once(
     projected.clear()
     assert road_threat(world, location, 0.0, 0.0, None, 2.0) is None
     assert projected == []
+
+
+# ---------------------------------------------------------------------------
+# A turn-back walk with nothing to watch (#2687)
+# ---------------------------------------------------------------------------
+
+
+class _StandingWalker:
+    """A pedestrian entity that takes the walk, with or without an actor."""
+
+    def __init__(self, actor: Optional[Any]) -> None:
+        self.actor = actor
+        self.speeds: list[float] = []
+
+    def walk_straight(self, speed: float, yaw_deg: Optional[float] = None) -> None:
+        self.speeds.append(speed)
+
+
+@pytest.mark.parametrize(
+    "case", ["missing", "no_actor", "no_speed"], ids=lambda case: case
+)
+def test_a_turn_back_walk_with_nothing_to_watch_holds_one_tick(case: str) -> None:
+    """Settled the moment it is commanded -- no walker, no actor, or no
+    speed -- it holds the movement for the trigger tick alone, not into the
+    next one, where another action commanding the pedestrian conflicted."""
+    from autoware_carla_scenario.actions.base import control_holder
+    from autoware_carla_scenario.control_domain import ControlDomain
+    from autoware_carla_scenario.entity.registry import register_pedestrian_entity
+
+    if case != "missing":
+        actor = None if case == "no_actor" else MagicMock()
+        register_pedestrian_entity("walker1", _StandingWalker(actor))  # type: ignore[arg-type]
+    try:
+        speed = 0.0 if case == "no_speed" else SPEED
+        action = WalkStraightAction("walker1", speed_ms=speed, turn_back_distance_m=5.0)
+        action.tick(None, 0.0)
+        for domain in (ControlDomain.LONGITUDINAL, ControlDomain.LATERAL):
+            assert control_holder("walker1", domain, 0.0) is not None
+            assert control_holder("walker1", domain, DT) is None
+        # Its run ends as it did.
+        action.tick(None, DT)
+        assert action.state is ActionState.END_TRANSITION
+        action.tick(None, 2 * DT)
+        assert action.state is ActionState.COMPLETE
+    finally:
+        if case != "missing":
+            unregister_entity("walker1")
+
+
+def test_a_turn_back_walk_that_walks_holds_its_movement_for_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.actions.base import control_holder
+    from autoware_carla_scenario.control_domain import ControlDomain
+    from autoware_carla_scenario.entity.registry import register_pedestrian_entity
+
+    monkeypatch.setattr(WalkStraightAction, "_on_road", lambda self, w, at: False)
+    actor = MagicMock()
+    actor.get_transform.return_value = carla.Transform(
+        carla.Location(), carla.Rotation()
+    )
+    register_pedestrian_entity("walker1", _StandingWalker(actor))  # type: ignore[arg-type]
+    try:
+        action = WalkStraightAction("walker1", speed_ms=SPEED, turn_back_distance_m=5.0)
+        action.tick(None, 0.0)
+        assert control_holder("walker1", ControlDomain.LATERAL, DT) is not None
+    finally:
+        unregister_entity("walker1")
