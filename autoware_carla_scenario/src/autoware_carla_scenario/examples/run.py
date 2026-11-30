@@ -2260,7 +2260,7 @@ def _resolve_scenario_glob(pattern: str) -> list[str]:
     viewer's launcher resolves its patterns with the same
     :func:`~autoware_carla_scenario.scenario_glob.resolve_scenario_glob`.
     An invalid pattern (a ``**`` that is not a whole path component, a
-    leading ``/`` or a ``..`` component), like one that matches nothing, is
+    leading or trailing ``/`` or a ``..`` component), like one that matches nothing, is
     reported on stderr, with the closest configs, and exits with status 2, as
     ``scenario-check`` and ``scenario-expand`` report it
     (:func:`~autoware_carla_scenario.examples.compose_errors.resolve_scenarios`).
