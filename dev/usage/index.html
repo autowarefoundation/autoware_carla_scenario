@@ -6826,14 +6826,19 @@ it, and <code>batch_results.json</code> adds it to each of its entries.</p>
 an <code>AndCondition</code> of two <code>StickyCondition</code>s, which joins its children's
 messages with <code>AND</code> -- or <code>Scenario completed successfully</code> when
 <code>is_done()</code> ended the run. When a fail condition ends the run, it is that
-condition's message.</p>
+condition's message. <code>elapsed_seconds</code> (and a failure's <code>at</code>) is the tick the
+run ended on, though the message may name an earlier time: a collision at
+3 s under an <code>AndCondition</code> that fires at 10 s ends the run at 10 s, its
+message still saying 3 s.</p>
 <p><code>condition_statuses</code> has one entry per registered condition (none when the
 ego gave up before the tick loop began, as no condition was checked), pass
 conditions first, each labelled <code>pass[i](label)</code> or <code>fail[i](label)</code>: whether it was
-satisfied when the run ended, its message (<code>not triggered</code> for a fail
+satisfied -- had fired, so <code>true</code> for a fail condition that triggered --
+when the run ended, its message (<code>not triggered</code> for a fail
 condition that was not, <code>not yet satisfied</code> for a pass condition), its class,
 its role, and its <code>details</code> (an <code>AndCondition</code>'s are its children's statuses,
-cut short here). A run of <code>intersection_passing/straight</code>:</p>
+cut short here, whose <code>satisfied</code> says the same of each child on its last
+check, with an empty <code>message</code> when it had not fired). A run of <code>intersection_passing/straight</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="p">{</span>
 <a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a><span class="w">  </span><span class="nt">"passed"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
 <a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a><span class="w">  </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Entity 'Ego' is on road '5' (any lane) (s=12.40, t=-1.75) at 1.10s AND Entity 'Ego' is on road '12' (any lane) (s=3.05, t=-1.80) at 3.42s"</span><span class="p">,</span>
@@ -8046,7 +8051,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 08:23:35 UTC"><span class="timeago" datetime="2026-11-30T08:23:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 08:23:35 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 12:49:01 UTC"><span class="timeago" datetime="2026-11-30T12:49:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 12:49:01 UTC">2026-11-30</span>
   </span>
 
     
