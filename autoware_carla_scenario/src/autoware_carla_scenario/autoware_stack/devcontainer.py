@@ -206,7 +206,9 @@ def read_devcontainer(
         DevContainerError: If the variant does not exist, cannot be read or
             is not a JSON object, or names no image -- one built by Compose
             from a Dockerfile, say, which has to be named as ``image`` in the
-            configuration instead.
+            configuration instead --, or when no *image* is given, if its
+            ``image`` names an unresolvable or malformed dev container
+            variable.
     """
     env = dict(os.environ if env is None else env)
     config_dir = workspace / ".devcontainer" / variant

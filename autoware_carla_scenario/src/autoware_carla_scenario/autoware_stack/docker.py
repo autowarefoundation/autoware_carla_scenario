@@ -806,6 +806,8 @@ class DockerAutowareLauncher:
         )
         ids: list[str] = []
         unknown: list[str] = []
+        own: list[str] = []
+        own_owner = _owner_value()
         for line in listed.stdout.splitlines():
             fields = line.split("\t")
             container = fields[0].strip()
@@ -817,6 +819,9 @@ class DockerAutowareLauncher:
             owner = ""
             if len(fields) > 2:
                 owner = fields[2].strip()
+            if owner == own_owner and state == "running":
+                # Kept, as any live owner's, but named (#2664).
+                own.append(container)
             alive = _owner_alive(owner)
             if alive is None:
                 if state in _STOPPED_STATES:
@@ -833,6 +838,20 @@ class DockerAutowareLauncher:
                 len(unknown),
                 OWNER_LABEL,
                 " ".join(unknown),
+            )
+        if own:
+            logger.warning(
+                "Leaving %d running Autoware container(s) labelled with this "
+                "process's own host and pid (%s): %s. Another launcher of this "
+                "process may have started them, or a killed earlier run that "
+                "had this host and pid (a packed image run as PID 1), whose "
+                "stack may still be publishing into this ROS graph. Run the "
+                "image with `--pid host`, or remove them with "
+                "`docker rm --force %s`.",
+                len(own),
+                own_owner,
+                " ".join(own),
+                " ".join(own),
             )
         if ids:
             logger.warning("Removing %d leftover Autoware container(s)", len(ids))

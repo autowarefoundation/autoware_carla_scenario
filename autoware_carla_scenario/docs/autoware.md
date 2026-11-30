@@ -180,13 +180,16 @@ What happens:
       pid -- left by a killed run that came back with both, as the
       [packed image](docker.md) run as PID 1 with `--network host` does --
       reads as live and is not removed: from a pid namespace of its own, a
-      dead run cannot be told from another one running beside it. Run such
+      dead run cannot be told from another one running beside it. Its nodes
+      keep publishing into the ROS graph of the runs after it, so the
+      launcher names each such container that is still running in a
+      warning. Run such
       an image with `--pid host` as well, so that pids are the host's, or
       remove the leftovers by hand:
       `docker ps --all --filter label=autoware_carla_scenario.owner=<host>:<pid>`
       lists them and `docker rm --force <id>...` removes them. They do not
       block a later run: a container's name is
-      `<container_prefix>-<pid>-<token>-<n>` (`-deps`, `-build`), the token a
+      `<container_prefix>-<pid>-<token>-<nnn>` (`-deps`, `-build`), the token a
       random one of the launcher's own. Two of your own runs on one
       host each need ports and ROS domains of their own, which SLURM tasks are
       given ([slurm.md](slurm.md#ros-domains)) and two local batches are not.

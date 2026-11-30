@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import json
+import random
 import re
 import logging
 import os
@@ -1258,6 +1259,8 @@ def test_container_names_carry_a_token_of_the_launchers_own(
     ws = _workspace(tmp_path, built=True, scenario=True)
     names: list[str] = []
     for _ in range(2):
+        # A scenario's global seed does not repeat the token.
+        random.seed(0)
         launcher = _docker_launcher(ws, docker)
         launcher.start(name="x", bridge_address="localhost:1")
         try:
@@ -1269,6 +1272,47 @@ def test_container_names_carry_a_token_of_the_launchers_own(
     for name in names:
         assert re.fullmatch(rf"acs-autoware-{os.getpid()}-[0-9a-f]{{8}}-000", name)
     assert names[0] != names[1]
+
+
+def test_running_containers_of_this_processs_own_owner_are_named_not_removed(
+    tmp_path: Path,
+    fake_docker,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # #2664: one labelled with this process's own host and pid may be a
+    # killed earlier run's stack (the packed image as PID 1) still
+    # publishing, or another launcher's of this process: kept, but a running
+    # one is named in a warning.
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    owner = f"{socket.gethostname()}:{os.getpid()}"
+    monkeypatch.setenv(
+        "FAKE_DOCKER_PS",
+        "\n".join(
+            [
+                f"mine01\trunning\t{owner}",
+                f"mine02\trunning\t{owner}",
+                f"mine03\texited\t{owner}",
+            ]
+        ),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        _docker_launcher(ws, docker).prepare()
+
+    assert not [
+        c
+        for c in calls()
+        if c[:2] == ["rm", "--force"] and any(a.startswith("mine") for a in c)
+    ]
+    (warning,) = [
+        r.getMessage() for r in caplog.records if "own host and pid" in r.getMessage()
+    ]
+    assert "mine01 mine02" in warning
+    assert "mine03" not in warning
+    assert "--pid host" in warning
+    assert "docker rm --force mine01 mine02" in warning
 
 
 def test_docker_launcher_labels_its_containers_with_their_owner(
