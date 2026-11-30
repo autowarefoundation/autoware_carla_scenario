@@ -51,14 +51,21 @@ HYDRA_NO_JOB_FLAGS = (
 )
 
 
+#: ``MULTIRUN`` as Hydra's override parser reads it: bare or in one pair of
+#: matching quotes.  An unbalanced or doubled quote is an error to Hydra.
+_MULTIRUN_VALUES = ("MULTIRUN", "'MULTIRUN'", '"MULTIRUN"')
+
+
 def is_multirun_mode_override(arg: str) -> bool:
     """Return ``True`` for a ``hydra.mode=MULTIRUN`` override.
 
     Hydra's documented alternative to ``--multirun``.  The value is matched as
     Hydra matches it, by the enum member's name: Hydra refuses
-    ``hydra.mode=multirun``.
+    ``hydra.mode=multirun``.  Quoted (``hydra.mode='MULTIRUN'``) it is the
+    same value to Hydra's override parser, so it counts too.
     """
-    return arg.lstrip("+") == "hydra.mode=MULTIRUN"
+    name, sep, value = arg.lstrip("+").partition("=")
+    return bool(sep) and name == "hydra.mode" and value in _MULTIRUN_VALUES
 
 
 def multirun_requested_in_argv(argv: list[str]) -> bool:

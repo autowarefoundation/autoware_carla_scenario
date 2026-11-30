@@ -113,7 +113,8 @@ them. A trailing `**` means everything below it and is read as `**/*`, so
 `scenario/`. A `**` inside a component (`lane_change/**left`) is refused with
 an error naming the pattern, and so is a pattern that could reach outside
 `scenario/`: one starting with `/` (`/lane_change/*`) or with a `..` component
-(`../*`). A pattern that matches no config is refused too, naming the closest
+(`../*`). One ending in `/` (`lane_change/**/`) names a directory, not
+configs, and is refused as well: write `lane_change/**`. A pattern that matches no config is refused too, naming the closest
 ones and listing every config, as `scenario-check` and `scenario-expand`
 refuse it; both exit 2 before anything runs. Only files are selected, and nothing hidden: a dangling symlink, or a
 path with a component below `scenario/` that starts with `.` (an editor's
