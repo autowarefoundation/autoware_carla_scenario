@@ -107,6 +107,15 @@ OWNER_LABEL: str = "autoware_carla_scenario.owner"
 #: ``restarting``: those may be another run's live stack).
 _STOPPED_STATES: tuple[str, ...] = ("exited", "created", "dead")
 
+#: The names of the containers this process has started and not yet removed,
+#: whichever launcher started them.  A container carrying this process's own
+#: owner label is a leftover -- of a killed run whose host and pid this one
+#: has come back with, as the packed image run as PID 1 with ``--network
+#: host`` does (#2664) -- unless it is named here: then it is a live one of
+#: this process's own (another launcher's, or a stack still up when
+#: remove_leftover_containers() is called again).
+_STARTED_HERE: set[str] = set()
+
 #: When the workspace is built: ``auto`` when it has never been built
 #: (``install/setup.bash`` is missing), ``always`` before every batch, ``never``
 #: (the workspace is built by hand, from the dev container).
@@ -661,6 +670,7 @@ class DockerAutowareLauncher:
             shlex.join(launch),
         )
         self._container_name = container
+        _STARTED_HERE.add(container)
         # SIGINT reaches ros2 launch through the Docker CLI's signal proxy, and
         # it shuts its nodes down on that; the container is removed afterwards
         # whatever happened.
@@ -694,6 +704,7 @@ class DockerAutowareLauncher:
         finally:
             if self._container_name is not None:
                 self._docker("rm", "--force", self._container_name, check=False)
+                _STARTED_HERE.discard(self._container_name)
                 self._container_name = None
 
     def close(self) -> None:
@@ -780,6 +791,11 @@ class DockerAutowareLauncher:
         runs nothing (``exited``, ``created``, ``dead``), and only named in a
         warning otherwise.  The owner is looked up in this process's pid
         namespace (see :data:`OWNER_LABEL`).
+
+        One owned by this process itself is a leftover too, of a killed run
+        that had this host and pid (#2664), unless this process started it
+        and has not removed it (:data:`_STARTED_HERE`): a live stack of
+        another launcher in this process is left alone.
         """
         listed = self._docker(
             "ps",
@@ -787,11 +803,12 @@ class DockerAutowareLauncher:
             "--filter",
             f"label={STACK_LABEL}={_label_value()}",
             "--format",
-            '{{.ID}}\t{{.State}}\t{{.Label "' + OWNER_LABEL + '"}}',
+            '{{.ID}}\t{{.State}}\t{{.Label "' + OWNER_LABEL + '"}}\t{{.Names}}',
             check=False,
         )
         ids: list[str] = []
         unknown: list[str] = []
+        own = _owner_value()
         for line in listed.stdout.splitlines():
             fields = line.split("\t")
             container = fields[0].strip()
@@ -803,6 +820,15 @@ class DockerAutowareLauncher:
             owner = ""
             if len(fields) > 2:
                 owner = fields[2].strip()
+            name = ""
+            if len(fields) > 3:
+                name = fields[3].strip()
+            if owner == own:
+                # This process's: alive by its owner, and yet a leftover
+                # unless this process started it (#2664).
+                if name not in _STARTED_HERE:
+                    ids.append(container)
+                continue
             alive = _owner_alive(owner)
             if alive is None:
                 if state in _STOPPED_STATES:
@@ -1040,6 +1066,7 @@ class DockerAutowareLauncher:
             self._workspace,
             tag,
         )
+        _STARTED_HERE.add(name)
         try:
             code = self._stream(argv, log_name)
             if code != 0:
@@ -1069,6 +1096,7 @@ class DockerAutowareLauncher:
             )
         finally:
             self._docker("rm", "--force", name, check=False)
+            _STARTED_HERE.discard(name)
         return tag
 
     def _install_argv(self, name: str, image: str) -> list[str]:
@@ -1189,10 +1217,12 @@ class DockerAutowareLauncher:
             shlex.join(self._config.colcon_args),
         )
         log_name = self._log_name("build")
+        _STARTED_HERE.add(name)
         try:
             code = self._stream(argv, log_name, self._run_env({}))
         finally:
             self._docker("rm", "--force", name, check=False)
+            _STARTED_HERE.discard(name)
         if code != 0:
             raise AutowareStackError(
                 f"colcon build failed in {self._workspace} (exit code {code}); "

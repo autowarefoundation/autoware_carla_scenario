@@ -1,8 +1,9 @@
 """The text a dev container's configuration is written in.
 
 JSONC's comments and trailing commas (:func:`_strip_jsonc`), Compose's
-``${VAR}`` interpolation (:func:`_interpolate`) and the ``target`` of a
-devcontainer ``workspaceMount`` (:func:`_mount_target`).
+``${VAR}`` interpolation (:func:`_interpolate`), a ``devcontainer.json``
+value's, which adds ``${localEnv:VAR}`` (:func:`_interpolate_devcontainer`),
+and the ``target`` of a devcontainer ``workspaceMount`` (:func:`_mount_target`).
 
 Split out of ``autoware_stack.devcontainer``, which re-exports every name here
 and keeps what needs yaml and the ``Any``-typed documents, so that the library
@@ -15,7 +16,14 @@ import re
 from collections.abc import Mapping
 from typing import Optional
 
-__all__ = ["_VARIABLE", "_interpolate", "_mount_target", "_strip_jsonc"]
+__all__ = [
+    "_DEVCONTAINER_VARIABLE",
+    "_VARIABLE",
+    "_interpolate",
+    "_interpolate_devcontainer",
+    "_mount_target",
+    "_strip_jsonc",
+]
 
 
 def _strip_jsonc(text: str) -> str:
@@ -84,26 +92,97 @@ def _drop_trailing_commas(text: str) -> str:
     return "".join(out)
 
 
+#: A Compose variable -- ``${VAR}``, ``${VAR:-default}``, ``${VAR-default}``
+#: -- or ``$$``, Compose's escape for a literal ``$``.
 _VARIABLE = re.compile(
-    r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}"
+    r"\$\$|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}"
+)
+
+#: What a dev container's ``devcontainer.json`` may name, in the order tried:
+#: ``$$``; ``${localEnv:VAR}`` / ``${localEnv:VAR:default}`` (``env`` is the
+#: dev container CLI's other name for ``localEnv``), which resolve against the
+#: host; the variables only a dev container tool resolves (``unresolved``);
+#: and Compose's, as :data:`_VARIABLE`.
+_DEVCONTAINER_VARIABLE = re.compile(
+    r"\$\$"
+    r"|\$\{(?:localEnv|env):(?P<local>[A-Za-z_][A-Za-z0-9_]*)"
+    r"(?P<colon>:(?P<fallback>[^}]*))?\}"
+    r"|\$\{(?P<unresolved>(?:localEnv|env|containerEnv):[^}]*"
+    r"|localWorkspaceFolder|localWorkspaceFolderBasename"
+    r"|containerWorkspaceFolder|containerWorkspaceFolderBasename"
+    r"|devcontainerId)\}"
+    r"|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}"
 )
 
 
+def _compose_value(
+    whole: str, name: str, op: str, default: str, env: Mapping[str, str]
+) -> str:
+    """What a :data:`_VARIABLE` match stands for in *env*: *whole* is the
+    match, the rest its groups ("" for one that did not take part)."""
+    if whole == "$$":
+        return "$"
+    if op == ":-":
+        return env.get(name) or default
+    if op == "-":
+        return env[name] if name in env else default
+    return env.get(name, "")
+
+
 def _interpolate(value: str, env: Mapping[str, str]) -> str:
-    """Resolve Compose's ``${VAR}``, ``${VAR:-default}`` and ``${VAR-default}``."""
+    """Resolve Compose's ``${VAR}``, ``${VAR:-default}`` and ``${VAR-default}``,
+    and its ``$$`` escape, which stands for a literal ``$`` (#2664)."""
 
     def _replace(match: re.Match[str]) -> str:
         # One group per call: Codon's Match.group takes a single group.
-        name = match.group("name")
-        op = match.group("op")
-        default = match.group("default")
-        if op == ":-":
-            return env.get(name) or default
-        if op == "-":
-            return env[name] if name in env else default
-        return env.get(name, "")
+        return _compose_value(
+            match.group(0) or "",
+            match.group("name") or "",
+            match.group("op") or "",
+            match.group("default") or "",
+            env,
+        )
 
     return _VARIABLE.sub(_replace, value)
+
+
+def _interpolate_devcontainer(value: str, env: Mapping[str, str]) -> Optional[str]:
+    """Resolve a ``devcontainer.json`` value; None when it names a variable
+    only a dev container tool can resolve.
+
+    ``${localEnv:VAR}`` is the host's *VAR*, empty when unset, and
+    ``${localEnv:VAR:default}`` *default* when unset, as the dev container
+    specification has them (#2664).  Compose's variables and ``$$`` resolve
+    as :func:`_interpolate` resolves them.  ``${containerEnv:VAR}``,
+    ``${localWorkspaceFolder}`` and the like name what only exists once a dev
+    container tool runs the container, so the value is None rather than text
+    holding them.  One pass: a host value holding ``${X}`` is kept as it is.
+    """
+    out: list[str] = []
+    pos = 0
+    for match in _DEVCONTAINER_VARIABLE.finditer(value):
+        if match.start("unresolved") != -1:
+            return None
+        out.append(value[pos : match.start()])
+        if match.start("local") != -1:
+            name = match.group("local") or ""
+            if name in env:
+                out.append(env[name])
+            elif match.start("colon") != -1:
+                out.append(match.group("fallback") or "")
+        else:
+            out.append(
+                _compose_value(
+                    match.group(0) or "",
+                    match.group("name") or "",
+                    match.group("op") or "",
+                    match.group("default") or "",
+                    env,
+                )
+            )
+        pos = match.end()
+    out.append(value[pos:])
+    return "".join(out)
 
 
 def _mount_target(spec: str) -> Optional[str]:

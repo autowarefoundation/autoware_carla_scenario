@@ -160,7 +160,8 @@ class CommandSourceConfig:
             that close is dropped (:class:`~.commands.SteerAccelPairer`).
             ``None`` takes half the publisher's cycle, measured from the
             timestamps, which suits any publisher that writes the two halves
-            of a cycle closer to each other than to the next cycle's.
+            of a cycle closer to each other than to the next cycle's.  When
+            set, positive and finite.
     """
 
     name: str
@@ -235,10 +236,12 @@ class CommandSourceConfig:
         window = self.pair_window_s
         if window is not None:
             _check_number(owner, "pair_window_s", window)
-        if window is not None and (not math.isfinite(window) or window < 0.0):
+        # A zero window never pairs two halves written apart, so the source
+        # would never drive (#2664).
+        if window is not None and (not math.isfinite(window) or window <= 0.0):
             raise ValueError(
-                f"command source {self.name!r}: pair_window_s must be finite and "
-                f"not negative, got {window}"
+                f"command source {self.name!r}: pair_window_s must be positive and "
+                f"finite, got {window}"
             )
         for key, value in (
             ("steering_sign", self.steering_sign),

@@ -90,6 +90,13 @@ What happens:
       Compose service it names -- the same image and the same path
       (`/home/aw/autoware`) VS Code uses. colcon writes absolute paths into
       `install/`, so a workspace built in VS Code runs here, and the reverse.
+      Compose's variables (`${VAR}`, `${VAR:-default}`, `${VAR-default}`,
+      and `$$` for a literal `$`) resolve against the launcher's
+      environment; so do `${localEnv:VAR}` and `${localEnv:VAR:default}` in
+      a `devcontainer.json` that names its `image` and `containerEnv`
+      itself. A `containerEnv` entry naming a variable only a dev container
+      tool resolves (`${containerEnv:VAR}`, `${localWorkspaceFolder}`) is
+      left out, with a warning.
     - What the stack needs is installed into an image of its own, made from
       the dev container's and tagged `autoware-carla-scenario-deps:<digest>`:
       the `scenario_bridge` node's `python3-grpcio` and `python3-protobuf`
@@ -159,7 +166,12 @@ What happens:
       `autoware_carla_scenario.owner=<host>:<pid>` label of the process that
       started it, so the live stack of another run of yours on the host (a
       SLURM task beside this one) is left alone too: only those whose process
-      no longer runs on this host are removed. One without an owner label (from
+      no longer runs on this host are removed. One whose owner is the
+      launcher's own process is removed too, unless that process started it
+      and has not removed it yet: it was left by a killed run that had the
+      same host and pid (the [packed image](docker.md) run with
+      `--network host` as PID 1 comes back with both), and would otherwise
+      block every later container of that name. One without an owner label (from
       a version before it) or another host's is removed only once it runs
       nothing (`exited`, `created` or `dead`), and only named in a warning
       otherwise (`running`, `paused`, `restarting`). The owner is looked up
