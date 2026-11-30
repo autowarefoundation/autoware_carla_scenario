@@ -836,3 +836,72 @@ class TestAnImmediateRelativeChangeWaitsForItsTarget:
         assert vehicle.commanded == []
         assert action.state is ActionState.COMPLETE
         assert not action.needs_tick_loop
+
+
+class TestAnImmediateRelativeChangeHoldsControlAsAnAbsoluteOneDoes:
+    """Commanded on the tick it fired, it holds the vehicle's speed for that
+    tick alone: an action firing on the next one is not in conflict."""
+
+    @pytest.fixture(autouse=True)
+    def _slots(self) -> Iterator[None]:
+        from autoware_carla_scenario.actions.base import reset_control_slots
+
+        reset_control_slots()
+        yield
+        reset_control_slots()
+
+    @staticmethod
+    def _next_tick_action() -> SetSpeedAction:
+        from autoware_carla_scenario.conditions.elapsed_time import (
+            ElapsedTimeCondition,
+        )
+
+        return SetSpeedAction(
+            "npc1", 30.0, condition=ElapsedTimeCondition(0.05, label="t")
+        )
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{"target_speed_kmh": 20.0}, {"relative_to": "ego"}],
+        ids=["absolute", "relative"],
+    )
+    def test_the_next_tick_is_free(
+        self, vehicle: _RecordingVehicle, kwargs: dict
+    ) -> None:
+        world = _FakeWorld(vehicle, _reference(20.0))
+        first = SetSpeedAction("npc1", **kwargs)
+        second = self._next_tick_action()
+        first.tick(world, 0.0)
+        second.tick(world, 0.0)
+
+        second.tick(world, 0.1)  # before `first` steps on: no conflict
+        first.tick(world, 0.1)
+
+        assert vehicle.commanded == pytest.approx([20.0, 30.0])
+        assert first.state is ActionState.COMPLETE
+
+    def test_one_still_waiting_holds_control(self, vehicle: _RecordingVehicle) -> None:
+        from autoware_carla_scenario.control_domain import ControlConflictError
+
+        world = _FakeWorld(vehicle)
+        first = SetSpeedAction("npc1", relative_to="ego")
+        second = self._next_tick_action()
+        first.tick(world, 0.0)
+        second.tick(world, 0.0)
+
+        with pytest.raises(ControlConflictError):
+            second.tick(world, 0.1)
+
+    def test_reissue_true_holds_it_for_the_run(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        from autoware_carla_scenario.control_domain import ControlConflictError
+
+        world = _FakeWorld(vehicle, _reference(20.0))
+        first = SetSpeedAction("npc1", relative_to="ego", reissue=True)
+        second = self._next_tick_action()
+        first.tick(world, 0.0)
+        second.tick(world, 0.0)
+
+        with pytest.raises(ControlConflictError):
+            second.tick(world, 0.1)

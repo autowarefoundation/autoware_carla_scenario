@@ -139,8 +139,14 @@ class SetSpeedAction(BaseAction):
     target commanded once -- a walker's first read gives none, since its speed
     is measured from a move -- and then completes as an absolute immediate
     change does (#2658).  It runs on the tick loop for that, also when
-    registered for initialization.  ``reissue=False`` keeps it to the trigger
-    tick: one try, commanding nothing if the reference has no speed then.
+    registered for initialization: the initialization phase tries an action
+    once and never ticks it again, so one registered there is not commanded
+    until the first tick, even when the reference already has a speed, and
+    it no longer takes part in that phase's ordering (where the init action
+    registered last on an entity is the one that stands) -- it is commanded
+    after every init action instead.  ``reissue=False`` keeps it to the
+    trigger tick (and in the initialization phase): one try, commanding
+    nothing if the reference has no speed then.
 
     ``duration`` is deliberately not offered.  A transition stated as a time
     would have to be interpolated open-loop, and a TrafficManager that could
@@ -210,6 +216,7 @@ class SetSpeedAction(BaseAction):
     _resolved: _ResolvedTarget
     _velocities: WalkerVelocities
     _awaits: Optional[BaseCondition]
+    _fired_at: float
 
     def __init__(
         self,
@@ -353,6 +360,8 @@ class SetSpeedAction(BaseAction):
         self._velocities = WalkerVelocities()
         # The *until* an immediate relative change waits on, else ``None``.
         self._awaits = awaits
+        # When the current run fired: its control is re-taken from then.
+        self._fired_at = 0.0
 
     def reset(self) -> None:
         """Back to standby (:meth:`BaseAction.reset`), forgetting the walkers
@@ -403,7 +412,17 @@ class SetSpeedAction(BaseAction):
         """:meth:`BaseAction._take_control`, as a run begins with its *until*
         back in place: whether the run holds control depends on it."""
         self._rearm()
+        self._fired_at = at
         super()._take_control(world, at)
+
+    def _hold_for_the_trigger_tick(self, world: "carla.World") -> None:
+        """Hold control for the trigger tick alone, as an absolute immediate
+        change does: the run took it while its target was unknown, so for
+        as long as it waited, and the target is commanded on the tick it
+        fired.  Taken again now that its *until* is gone, which is what
+        decides how long (``reissue=True`` still holds it for the run)."""
+        self._release_control()
+        super()._take_control(world, self._fired_at)
 
     def _target_kmh(self, world: "carla.World") -> Optional[float]:
         """The target this tick: the absolute one, or the one relative to the
@@ -467,6 +486,8 @@ class SetSpeedAction(BaseAction):
                 # tick's check (or the next, from the trigger) as an absolute
                 # immediate change does.
                 self._until = None
+                if self._lifecycle is not ActionState.RUNNING:
+                    self._hold_for_the_trigger_tick(world)
             if not self._continuous:
                 logger.info(
                     "SetSpeedAction: '%s' commanded to %.1f km/h%s",
