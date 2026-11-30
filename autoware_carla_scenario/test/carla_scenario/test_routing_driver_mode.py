@@ -327,6 +327,35 @@ class TestDriverMode:
         assert vehicle.speeds == []
         assert action.state in (ActionState.END_TRANSITION, ActionState.COMPLETE)
 
+    def test_an_entity_with_no_actor_is_warned_about_once_a_run(
+        self, vehicle: _Vehicle, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A trajectory given in world coordinates has to be placed in the
+        # world, so the route waits for the entity's actor -- and says so once
+        # a run, not every tick.
+        from autoware_carla_scenario import CarlaWorldPose
+        from autoware_carla_scenario.trajectory.model import (
+            Trajectory,
+            TrajectoryVertex,
+        )
+
+        action = RoutingAction(
+            "npc1",
+            trajectory=Trajectory(
+                name="world",
+                vertices=[
+                    TrajectoryVertex(CarlaWorldPose(0.0, 0.0, 0.0, yaw=0.0)),
+                    TrajectoryVertex(CarlaWorldPose(10.0, 0.0, 0.0, yaw=0.0)),
+                ],
+            ),
+        )
+        with caplog.at_level("WARNING"):
+            for i in range(5):
+                action.tick(_WORLD, 0.05 * i)
+        warned = [r for r in caplog.records if "has no actor" in r.getMessage()]
+        assert len(warned) == 1
+        assert vehicle.routes == []
+
     def test_a_cruise_speed_is_set_once(self, vehicle: _Vehicle) -> None:
         action = RoutingAction("npc1", Lanelet2Pose(3, 7.0), speed=10.0)
         action.tick(_WORLD, 0.0)
