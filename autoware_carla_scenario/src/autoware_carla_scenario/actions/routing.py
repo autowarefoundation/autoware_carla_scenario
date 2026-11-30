@@ -1264,7 +1264,15 @@ class RoutingAction(TrajectoryRun):
         """
         needs_world = self._needs_world()
         if actor is None and needs_world:
-            logger.warning("%s: '%s' has no actor", self.label, str(self._entity_name))
+            # Waited for, and said once a run, not every tick (#2687's
+            # trajectory runs alike).
+            if not self._warned_no_actor:
+                self._warned_no_actor = True
+                logger.warning(
+                    "%s: '%s' has no actor; waiting for it",
+                    self.label,
+                    str(self._entity_name),
+                )
             return False
         if self._resolved is None and needs_world:
             self._resolved = self._resolve(world)
