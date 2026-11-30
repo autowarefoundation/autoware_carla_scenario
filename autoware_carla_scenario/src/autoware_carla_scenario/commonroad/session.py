@@ -285,6 +285,7 @@ class CommonRoadSettings:
 
     def __post_init__(self) -> None:
         _check_period("period_s", self.period_s)
+        object.__setattr__(self, "period_s", float(self.period_s))
         object.__setattr__(
             self,
             "metric_periods_s",
@@ -308,6 +309,11 @@ class CommonRoadSettings:
         _check_period("dt", self.dt)
         _check_period("horizon_s", self.horizon_s)
         _check_period("radius_m", self.radius_m)
+        # Kept as Python floats: the worker is sent them as JSON, which has
+        # no numpy scalar (a sweep's np.float32 would fail every worker start).
+        object.__setattr__(self, "dt", float(self.dt))
+        object.__setattr__(self, "horizon_s", float(self.horizon_s))
+        object.__setattr__(self, "radius_m", float(self.radius_m))
         object.__setattr__(
             self, "reach_settings", _check_reach_settings(self.reach_settings)
         )
