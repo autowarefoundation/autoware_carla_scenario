@@ -14,6 +14,7 @@ The package provides these CLI commands:
 | [`scenario-setup`](installation.md) | argparse | Download a CARLA server (CARLA 1.0 by default) for the runner to launch |
 | [`scenario-check`](typecheck.md) | Hydra compose | Compile scenarios with Codon without running them (the static check the runner makes before a run) |
 | [`scenario-slurm`](slurm.md#following-collecting-resubmitting) | argparse | Follow, collect, resubmit or cancel a batch run as SLURM array jobs (`launcher=slurm`) |
+| [`scenario-flyte`](flyte.md#scenario-flyte) | argparse | List, run, collect or resubmit the tasks of a batch prepared for a Flyte workflow (`launcher=flyte`) |
 | [`scenario-gate`](gate.md#judging-scenario-gate) | argparse | Judge logical scenarios' gates (runs, success rate, coverage, trajectory consistency) from their runs' gate records, or compare a baseline's runs with a candidate's for regressions |
 | [`scenario-odd`](odd.md#checking-an-odd) | argparse | Check an ODD and show its buckets; `scenario-odd route` checks scenarios' planned routes against it on the Lanelet2 map |
 | [`scenario-coverage`](coverage.md) | argparse | Merge the coverage files of scenario runs into an ODD/scenario coverage report |

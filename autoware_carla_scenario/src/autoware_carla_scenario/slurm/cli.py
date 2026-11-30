@@ -228,10 +228,31 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _flyte_batch(path: str, own_files: bool) -> bool:
+    """Whether *path* holds a ``launcher=flyte`` batch (docs/flyte.md), which
+    has no SLURM job to follow, resubmit or cancel: read off its first
+    submission's record, not the manifest.  A batch whose records cannot be
+    read is left to the command, which says why."""
+    from ..flyte.prepare import is_flyte_batch  # noqa: PLC0415
+
+    try:
+        return is_flyte_batch(_layout(path, own_files))
+    except Exception:  # noqa: BLE001 - the command reports it
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     """The ``scenario-slurm`` command."""
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command != "collect" and _flyte_batch(args.batch_dir, args.own_files):
+        print(  # noqa: T201
+            f"Error: {args.batch_dir} holds a launcher=flyte batch, which its "
+            "Flyte workflow runs: run, resubmit and collect it with "
+            "scenario-flyte (docs/flyte.md)",
+            file=sys.stderr,
+        )
+        return 1
     try:
         if args.command == "status":
             return _status(_layout(args.batch_dir, args.own_files))

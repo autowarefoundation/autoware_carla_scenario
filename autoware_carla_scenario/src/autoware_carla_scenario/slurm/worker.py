@@ -672,6 +672,17 @@ def repro_overrides(case: dict[str, Any], cfg: Any = None) -> list[str]:
     )
 
 
+def _task_settings(launcher: Any) -> SlurmSettings:
+    """What a task reads of the batch's ``launcher`` settings: a SLURM
+    batch's as they are, a Flyte batch's (``launcher.type: flyte``,
+    docs/flyte.md) as the fields a task reads (``FlyteSettings.task_settings``)."""
+    from ..flyte.settings import FlyteSettings, is_flyte_launcher  # noqa: PLC0415
+
+    if is_flyte_launcher(launcher):
+        return FlyteSettings.from_mapping(launcher).task_settings()
+    return SlurmSettings.from_mapping(launcher)
+
+
 def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int:
     """Run task *task_index* of submission *submission_index*; its exit status."""
     layout = BatchLayout(manifest_path.resolve().parent.parent)
@@ -694,7 +705,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         return 2
     chunk = [int(i) for i in chunks[task_index]]
     cases = [manifest["cases"][i] for i in chunk]
-    settings = SlurmSettings.from_mapping(manifest["launcher"])
+    settings = _task_settings(manifest["launcher"])
     batch_dir = layout.batch_dir
 
     task = _Task(layout, submission_index, task_index)
