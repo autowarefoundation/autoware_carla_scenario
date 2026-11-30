@@ -735,3 +735,104 @@ class TestARepeatingRelativeAction:
 
         assert vehicle.commanded[0] == pytest.approx(20.0)
         assert vehicle.commanded[-1] == pytest.approx(60.0)
+
+
+class TestAnImmediateRelativeChangeWaitsForItsTarget:
+    """Without a rate or *continuous*, the run is held open until the
+    reference has a speed and the target has been commanded once (#2658)."""
+
+    @staticmethod
+    def _walker(position: dict[str, float]) -> _RecordingVehicle:
+        walker = _reference(0.0)
+        walker.actor.type_id = "walker.pedestrian.0001"
+        walker.actor.get_location.side_effect = lambda: carla.Location(
+            position["x"], 0.0, 0.5
+        )
+        return walker
+
+    def test_a_walker_reference_is_commanded_once_measured(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        """A walker's first read gives no speed: the action keeps trying
+        rather than complete having commanded nothing."""
+        position = {"x": 0.0}
+        world = _TimedWorld(vehicle, self._walker(position))
+        action = SetSpeedAction(entity_name="npc1", relative_to="ego", delta_kmh=1.0)
+
+        states = []
+        for tick in range(5):
+            world.seconds = float(tick)
+            position["x"] = 1.5 * tick  # 1.5 m/s
+            action.tick(world, float(tick))
+            states.append(action.state)
+
+        assert vehicle.commanded == pytest.approx([1.5 * 3.6 + 1.0])
+        assert states == [
+            ActionState.START_TRANSITION,
+            ActionState.END_TRANSITION,
+            ActionState.COMPLETE,
+            ActionState.COMPLETE,
+            ActionState.COMPLETE,
+        ]
+
+    def test_a_reference_spawned_later_is_waited_for(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        world = _FakeWorld(vehicle)
+        action = SetSpeedAction(entity_name="npc1", relative_to="ego", delta_kmh=5.0)
+
+        _drive(action, world, ticks=3)
+        assert vehicle.commanded == []
+        assert action.state is ActionState.RUNNING
+
+        world._vehicles = (vehicle, _reference(20.0))
+        _drive(action, world, ticks=3)
+
+        assert vehicle.commanded == pytest.approx([25.0])
+        assert action.state is ActionState.COMPLETE
+
+    def test_a_reference_with_a_speed_completes_as_an_absolute_change(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        world = _FakeWorld(vehicle, _reference(20.0))
+        action = SetSpeedAction(entity_name="npc1", relative_to="ego")
+
+        action.tick(world, 0.0)
+        assert action.state is ActionState.START_TRANSITION
+        action.tick(world, 0.1)
+        assert action.state is ActionState.COMPLETE
+        _drive(action, world, ticks=3)
+
+        assert vehicle.commanded == pytest.approx([20.0])
+
+    def test_it_runs_on_the_tick_loop_when_registered_for_init(self) -> None:
+        assert SetSpeedAction("npc1", relative_to="ego").needs_tick_loop
+
+    def test_a_repeating_one_waits_again_on_each_run(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        world = _FakeWorld(vehicle, _reference(20.0))
+        action = SetSpeedAction(entity_name="npc1", relative_to="ego", once=False)
+        _drive(action, world, ticks=2)
+        assert vehicle.commanded == pytest.approx([20.0, 20.0])
+
+        world._vehicles = (vehicle,)
+        _drive(action, world, ticks=3)
+        assert action.state is ActionState.RUNNING
+        world._vehicles = (vehicle, _reference(40.0))
+        _drive(action, world, ticks=1)
+
+        assert vehicle.commanded[-1] == pytest.approx(40.0)
+
+    def test_reissue_false_keeps_it_to_the_trigger_tick(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        action = SetSpeedAction(
+            entity_name="npc1", relative_to="ego", delta_kmh=5.0, reissue=False
+        )
+
+        _drive(action, _FakeWorld(vehicle), ticks=2)
+
+        assert vehicle.commanded == []
+        assert action.state is ActionState.COMPLETE
+        assert not action.needs_tick_loop
