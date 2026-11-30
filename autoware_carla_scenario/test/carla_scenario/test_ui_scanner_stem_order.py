@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -86,6 +87,87 @@ def test_a_single_run_reads_the_case_the_viewer_shows(tmp_path: Path) -> None:
     assert (view.passed, view.message) == (False, "CutIn-1")
     assert Path(view.trajectory_path or "").name == "CutIn-1.trajectory.jsonl"
     assert (result.passed, result.message) == (False, "CutIn-1")
+
+
+def _single_pages(base: Path) -> tuple[list[Any], list[Any], list[Any]]:
+    """What the session list, the session page and the compare page list of
+    the single run *DATE*/*TIME* under *base*."""
+    summaries = [
+        s
+        for s in scanner.scan_sessions(base)
+        if (s.session_type, s.date, s.time) == ("single", DATE, TIME)
+    ]
+    items = scanner.load_session(base, "single", DATE, TIME)
+    found = results.load_results(base, "single", DATE, TIME, metrics=False)
+    return summaries, items, found
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        # A rerun X-1 still going (or crashed) beside X's result (#2416).
+        {"CutIn": True, "CutIn-1": None},
+        # A first attempt that crashed before its result.
+        {"CutIn": None},
+    ],
+)
+def test_a_single_run_without_a_result_is_pending(
+    tmp_path: Path, runs: dict[str, bool | None]
+) -> None:
+    """Listed as pending on the session list, the session page and the
+    compare page alike, as a multirun job without a result is (#2667)."""
+    run = tmp_path / "outputs" / DATE / TIME
+    _write_runs(run, {stem: p for stem, p in runs.items() if p is not None})
+    for stem, passed in runs.items():
+        if passed is None:
+            (run / f"{stem}.trajectory.jsonl").write_text("")
+    (run / ".hydra").mkdir()
+    (run / ".hydra" / "overrides.yaml").write_text("- scenario=cut_in\n")
+
+    (summary,), (item,), (result,) = _single_pages(tmp_path)
+
+    assert (summary.total_count, summary.passed_count, summary.pending_count) == (
+        1,
+        0,
+        1,
+    )
+    assert (item.index, item.passed, item.pending, item.message) == (
+        0,
+        None,
+        True,
+        "No result file found",
+    )
+    assert item.overrides == ["scenario=cut_in"]
+    assert (result.index, result.passed, result.pending) == (0, None, True)
+    # The case's page is served and its session page links it.
+    view = scanner.load_scenario(tmp_path, "single", DATE, TIME, 0)
+    assert view is not None and view.passed is None
+
+
+def test_a_multirun_job_without_a_result_is_pending_too(tmp_path: Path) -> None:
+    """The multirun branches the single run's now matches (#2667)."""
+    job = tmp_path / "multirun" / DATE / TIME / "0"
+    _write_runs(job, {"CutIn": True})
+    (job / "CutIn-1.trajectory.jsonl").write_text("")
+
+    (summary,) = scanner.scan_sessions(tmp_path)
+    (item,) = scanner.load_session(tmp_path, "multirun", DATE, TIME)
+    (result,) = results.load_results(tmp_path, "multirun", DATE, TIME, metrics=False)
+    assert summary.pending_count == 1
+    assert (item.pending, item.message) == (True, "No result file found")
+    assert result.pending
+
+
+def test_a_single_run_directory_without_a_case_is_not_listed(tmp_path: Path) -> None:
+    """A directory with no stem at all (a run that wrote no file of its case
+    yet) is not listed as a case anywhere (#2667)."""
+    run = tmp_path / "outputs" / DATE / TIME
+    (run / ".hydra").mkdir(parents=True)
+    (run / ".hydra" / "overrides.yaml").write_text("- scenario=cut_in\n")
+    (run / "run.log").write_text("starting\n")
+
+    assert _single_pages(tmp_path) == ([], [], [])
+    assert results.session_scenarios(tmp_path, "single", DATE, TIME) == set()
 
 
 def test_a_multirun_job_reads_the_case_the_viewer_shows(tmp_path: Path) -> None:
