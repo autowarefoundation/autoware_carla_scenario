@@ -395,8 +395,10 @@ never any other `.xodr` lying beside it.
 A cache written before this layout is simply fetched again. So is the
 OpenDRIVE of a map at a repository root that was captured before such a
 map was named after its repository: it was kept as
-`.derived/<repository>-<hash>/root/repo.xodr`, which is no longer read and
-can be deleted (#2681).
+`.derived/<repository>-<hash>/root/repo.xodr`, which is no longer read
+unless `map.name` is `repo`, and can be deleted (#2681). A scenario the editor
+saved before then still carries `map.name: repo`: fetch its map again (or set
+`map.name`) to take the repository's name.
 
 **You do not need it to write a scenario.** A scenario is written against
 Lanelet2 — a spawn, a goal and a constraint search all name lanelets — so the
