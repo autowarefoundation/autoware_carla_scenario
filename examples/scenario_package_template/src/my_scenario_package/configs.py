@@ -46,8 +46,9 @@ class ReachGoalConfig:
     timeout_seconds: float = 10.0
 
     def __post_init__(self) -> None:
-        """Refuse an empty goal list, and a timeout that is not positive and
-        finite (or is a boolean, which would read as 1 s), naming the key.
+        """Refuse an empty goal list or a goal that is not a lanelet id (an
+        int, not a boolean), and a timeout that is not positive and finite (or
+        is a boolean, which would read as 1 s), naming the key.
 
         A run builds the config before anything starts
         (``check_batch_configs``), so a bad ``scenario.goal_lanelet_ids=`` or
@@ -60,6 +61,14 @@ class ReachGoalConfig:
                 "scenario.goal_lanelet_ids must name at least one lanelet, "
                 f"not {self.goal_lanelet_ids!r}"
             )
+        for i, lanelet_id in enumerate(self.goal_lanelet_ids):
+            # Not coerced either: Hydra's ``=[true]`` would name lanelet 1, and
+            # a quoted ``'460'`` would match no lanelet's id.
+            if isinstance(lanelet_id, bool) or not isinstance(lanelet_id, int):
+                raise ValueError(
+                    f"scenario.goal_lanelet_ids[{i}] must be a whole number, "
+                    f"got {lanelet_id!r}"
+                )
         if (
             _is_bool(self.timeout_seconds)
             or not math.isfinite(self.timeout_seconds)

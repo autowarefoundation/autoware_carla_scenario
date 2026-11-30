@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import re
 from pathlib import Path
 from typing import Any
 
@@ -139,3 +140,77 @@ def test_the_documented_overrides_compose(scenario: str, overrides: list[str]) -
     for override in overrides:
         key, _, value = override.partition("=")
         assert OmegaConf.select(cfg, key) == yaml.safe_load(value), override
+
+
+# ---------------------------------------------------------------------------
+# docs/usage.md's "Shipped" column is what the YAMLs ship (#2672)
+# ---------------------------------------------------------------------------
+
+_USAGE = Path(__file__).resolve().parents[2] / "docs" / "usage.md"
+
+#: Each "Supported Scenarios" section of docs/usage.md with a parameter table,
+#: and the scenario directories its configs are in.
+_USAGE_SECTIONS: dict[str, tuple[str, ...]] = {
+    "Intersection Passing": ("intersection_passing",),
+    "Lane Change": ("lane_change", "lane_change_fail"),
+    "Traffic Light Compliance": ("traffic_light_compliance",),
+    "Temporary Stop": ("temporary_stop",),
+    "Cut-in": ("cut_in",),
+    "Pedestrian Dart-out": ("pedestrian_dart_out",),
+}
+
+
+def _shipped_cells(section: str) -> dict[str, str]:
+    """Each ``scenario.<key>`` row of *section*'s parameter table, by key, and
+    its Shipped cell."""
+    text = _USAGE.read_text(encoding="utf-8")
+    start = text.index(f"\n#### {section}\n")
+    end = text.find("\n#### ", start + 1)
+    cells: dict[str, str] = {}
+    for line in text[start:end].splitlines():
+        # A cell's own pipes are escaped (``float \| null``).
+        row = [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
+        if len(row) == 5 and row[0].startswith("`scenario."):
+            cells[row[0].strip("`").removeprefix("scenario.")] = row[3]
+    return cells
+
+
+def _shown(value: Any) -> str:
+    """*value* as a Shipped cell shows it."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return f"`{str(value).lower()}`"
+    if isinstance(value, str):
+        return f'`"{value}"`'
+    return f"`{value!r}`"
+
+
+@pytest.mark.parametrize("section", sorted(_USAGE_SECTIONS))
+def test_the_usage_shipped_column_is_what_the_yamls_ship(section: str) -> None:
+    """A key every config ships with one value shows that value, never the
+    "—" that read as unset (``moving_speed_kmh``, ``merging_time_seconds``
+    and ``speed_check_delay_seconds`` did), unless it points to the configs'
+    table above it ("per config"); a key the configs ship with different
+    values says so (#2672)."""
+    cells = _shipped_cells(section)
+    assert cells, f"no parameter table under #### {section}"
+    scenarios = [
+        s for s in _SCENARIOS if s.split("/", 1)[0] in _USAGE_SECTIONS[section]
+    ]
+    assert scenarios
+    blocks = [_scenario_block(s) for s in scenarios]
+    for key, cell in cells.items():
+        values = [block[key] for block in blocks]
+        if cell.startswith("per config"):
+            continue
+        if all(value == values[0] for value in values):
+            assert cell == _shown(values[0]), (
+                f"docs/usage.md ({section}) shows scenario.{key} shipped as "
+                f"{cell}, but {', '.join(scenarios)} ship {_shown(values[0])}"
+            )
+        else:
+            assert "else" in cell, (
+                f"docs/usage.md ({section}) shows scenario.{key} shipped as "
+                f"{cell}, but the configs ship different values {values}"
+            )
