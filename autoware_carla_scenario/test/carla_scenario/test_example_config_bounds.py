@@ -73,6 +73,7 @@ POSITIVE_FIELDS: list[tuple[type, str]] = [
 NOT_NEGATIVE_FIELDS: list[tuple[type, str]] = [
     (TrafficLightComplianceConfig, "stop_line_tolerance_m"),
     (TrafficLightComplianceConfig, "standstill_speed_mps"),
+    (TrafficLightComplianceConfig, "stop_line_distance_m"),
     (PedestrianDartOutConfig, "pass_beyond_m"),
     (PedestrianDartOutConfig, "turn_back_within_m"),
     (PedestrianDartOutConfig, "turn_back_ttc_s"),
@@ -172,6 +173,7 @@ OPTIONAL_FIELDS: list[tuple[type, str]] = [
     (IntersectionPassingConfig, "min_speed_kmh"),
     (TrafficLightComplianceConfig, "departure_speed_kmh"),
     (TrafficLightComplianceConfig, "timeout_after_green_seconds"),
+    (TrafficLightComplianceConfig, "stop_line_distance_m"),
     (PedestrianDartOutConfig, "turn_back_ttc_s"),
     (PedestrianDartOutConfig, "turn_back_distance_m"),
     (CutInConfig, "npc_gap_m"),
@@ -181,6 +183,7 @@ OPTIONAL_FIELDS: list[tuple[type, str]] = [
 #: Finite, of either sign: a position along a lanelet, before or after a point.
 FINITE_FIELDS: list[tuple[type, str]] = [
     (CutInConfig, "npc_ahead_m"),
+    (AdversityConfig, "npc_ahead_m"),
 ]
 
 #: Finite and not 0, of either sign: a distance to the kerb whose sign is
@@ -504,6 +507,104 @@ def test_a_stop_zone_in_order_is_accepted(zone: tuple[float, float]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Switches and lanelet ids (#2672)
+# ---------------------------------------------------------------------------
+
+#: (config class, field) read by its truth: a quoted ``'false'`` would turn
+#: it on.
+BOOL_FIELDS: list[tuple[type, str]] = [
+    (IntersectionPassingConfig, "pass_on_last_lanelet"),
+    (IntersectionPassingConfig, "opposite_turn_indicator_fails"),
+    (CutInConfig, "fail_on_leaving_lane"),
+    (CutInConfig, "fail_on_any_collision"),
+    (AdversityConfig, "red_light"),
+    (AdversityConfig, "nade_challenge_npcs"),
+]
+
+#: (config class, field) naming a lanelet: a whole number.
+LANELET_ID_FIELDS: list[tuple[type, str]] = [
+    (CutInConfig, "npc_lanelet_id"),
+    (AdversityConfig, "npc_lanelet_id"),
+]
+
+
+@pytest.mark.parametrize("value", ["false", "true", "", 0, 1, None], ids=repr)
+@pytest.mark.parametrize(
+    ("cls", "key"), BOOL_FIELDS, ids=[f"{c.__name__}.{k}" for c, k in BOOL_FIELDS]
+)
+def test_a_switch_that_is_no_boolean_is_refused(
+    cls: type, key: str, value: Any
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match=_message(key, rf"true or false, got {re.escape(repr(value))}$"),
+    ):
+        cls(**{key: value})
+
+
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize(
+    ("cls", "key"),
+    [f for f in BOOL_FIELDS if f[1] != "opposite_turn_indicator_fails"],
+    ids=[
+        f"{c.__name__}.{k}"
+        for c, k in BOOL_FIELDS
+        if k != "opposite_turn_indicator_fails"
+    ],
+)
+def test_a_boolean_switch_is_accepted(cls: type, key: str, value: bool) -> None:
+    assert getattr(cls(**{key: value}), key) is value
+
+
+@pytest.mark.parametrize("value", [True, False, "19", 19.5, math.nan, None], ids=repr)
+@pytest.mark.parametrize(
+    ("cls", "key"),
+    LANELET_ID_FIELDS,
+    ids=[f"{c.__name__}.{k}" for c, k in LANELET_ID_FIELDS],
+)
+def test_a_lanelet_id_that_is_no_whole_number_is_refused(
+    cls: type, key: str, value: Any
+) -> None:
+    with pytest.raises(ValueError, match=_message(key, "")):
+        cls(**{key: value})
+
+
+@pytest.mark.parametrize("value", [19, 19.0, 324])
+@pytest.mark.parametrize(
+    ("cls", "key"),
+    LANELET_ID_FIELDS,
+    ids=[f"{c.__name__}.{k}" for c, k in LANELET_ID_FIELDS],
+)
+def test_a_whole_lanelet_id_is_taken_as_an_int(
+    cls: type, key: str, value: float
+) -> None:
+    taken = getattr(cls(**{key: value}), key)
+    assert taken == value
+    assert type(taken) is int
+
+
+@pytest.mark.parametrize(
+    ("ids", "index"), [([True], 0), ([460, "265"], 1), ([460, 265.5], 1)], ids=str
+)
+def test_a_route_lanelet_id_that_is_no_whole_number_is_refused(
+    ids: list[Any], index: int
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match=rf"^scenario\.expected_route_lanelet_ids\[{index}\] must be ",
+    ):
+        IntersectionPassingConfig(expected_route_lanelet_ids=ids)
+
+
+def test_a_whole_route_lanelet_id_is_taken_as_an_int() -> None:
+    """YAML reads ``4.6e2`` as a float."""
+    ids: list[Any] = [460.0, 265]
+    config = IntersectionPassingConfig(expected_route_lanelet_ids=ids)
+    assert config.expected_route_lanelet_ids == [460, 265]
+    assert all(type(i) is int for i in config.expected_route_lanelet_ids)
+
+
+# ---------------------------------------------------------------------------
 # The batch check refuses them before anything starts
 # ---------------------------------------------------------------------------
 
@@ -555,6 +656,19 @@ _CASES = {
         ("adversity", "scenario.npc_speed_kmh=-5"),
         ("adversity", "scenario.ego_speed_kmh=nan"),
         ("adversity", "scenario.timeout_seconds=0"),
+        # A switch given as text, a lanelet id that is no whole number, and
+        # a position that is no finite number (#2672).
+        ("intersection_passing", "scenario.pass_on_last_lanelet='false'"),
+        ("intersection_passing", "scenario.expected_route_lanelet_ids=[true]"),
+        ("traffic_light_compliance", "scenario.stop_line_distance_m=nan"),
+        ("cut_in", "scenario.fail_on_leaving_lane='false'"),
+        ("cut_in", "scenario.fail_on_any_collision='false'"),
+        ("cut_in", "scenario.npc_lanelet_id=true"),
+        ("adversity", "scenario.red_light='false'"),
+        ("adversity", "scenario.nade_challenge_npcs='false'"),
+        ("adversity", "scenario.npc_ahead_m=nan"),
+        ("adversity", "scenario.npc_ahead_m='15'"),
+        ("adversity", "scenario.npc_lanelet_id=true"),
         # Not a number, or not a word the scenario knows (#1818).
         ("intersection_passing", "scenario.timeout_seconds=null"),
         ("intersection_passing", "scenario.timeout_seconds='10'"),
@@ -721,6 +835,15 @@ def test_the_template_refuses_a_boolean_timeout_showing_its_repr() -> None:
         ValueError, match=_message("timeout_seconds", "finite and positive, not True$")
     ):
         _reach_goal_config()(timeout_seconds=True)
+
+
+@pytest.mark.parametrize("goal", [True, "265", 265.5], ids=repr)
+def test_the_template_refuses_a_goal_that_is_no_lanelet_id(goal: Any) -> None:
+    """``=[true]`` named lanelet 1 (#2672)."""
+    with pytest.raises(
+        ValueError, match=r"^scenario\.goal_lanelet_ids\[1\] must be a whole number"
+    ):
+        _reach_goal_config()(goal_lanelet_ids=[460, goal])
 
 
 def test_the_template_refuses_no_goal_when_the_config_is_built() -> None:

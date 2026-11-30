@@ -37,7 +37,7 @@ from ..scenario_config import (
     ServerConfig,
     SweepConfig,
 )
-from ..seed import check_seed
+from ..seed import check_seed, check_whole_number
 
 # ---------------------------------------------------------------------------
 # Bounds shared by the scenario configs
@@ -147,6 +147,24 @@ def _require_not_zero(key: str, value: float) -> None:
     number = _require_number(key, value)
     if not math.isfinite(number) or number == 0.0:
         raise ValueError(f"scenario.{key} must be finite and not 0, not {value}")
+
+
+def _require_bool(key: str, value: bool) -> None:
+    """Refuse *value* of ``scenario.<key>`` unless it is a boolean.
+
+    A config dataclass is not coerced, and a switch is read by its truth, so
+    a quoted ``='false'`` (or any text) would turn it on (#1946, #2672).
+    """
+    if not isinstance(value, bool):
+        raise ValueError(f"scenario.{key} must be true or false, got {value!r}")
+
+
+def _require_lanelet_id(key: str, value: int) -> int:
+    """*value* of ``scenario.<key>``, a lanelet id, checked and returned as an
+    ``int``: a whole number
+    (:func:`~autoware_carla_scenario.seed.check_whole_number`), not a bool,
+    which would name lanelet 1 or 0, a string or a fraction (#2672)."""
+    return check_whole_number(f"scenario.{key}", value)
 
 
 def _require_count(key: str, value: int) -> None:
@@ -266,6 +284,11 @@ class IntersectionPassingConfig:
                 "scenario.expected_route_lanelet_ids must name at least one "
                 f"lanelet, not {self.expected_route_lanelet_ids!r}"
             )
+        self.expected_route_lanelet_ids = [
+            _require_lanelet_id(f"expected_route_lanelet_ids[{i}]", lanelet_id)
+            for i, lanelet_id in enumerate(self.expected_route_lanelet_ids)
+        ]
+        _require_bool("pass_on_last_lanelet", self.pass_on_last_lanelet)
         _require_positive("timeout_seconds", self.timeout_seconds)
         min_speed_kmh = self.min_speed_kmh
         if min_speed_kmh is not None:
@@ -303,12 +326,10 @@ class IntersectionPassingConfig:
         ):
             if limit is not None:
                 _require_count(name, limit)
-        if not isinstance(self.opposite_turn_indicator_fails, bool):
-            # Read by its truth, so the text "false" would turn it on (#1946).
-            raise ValueError(
-                "scenario.opposite_turn_indicator_fails must be true or false, "
-                f"got {self.opposite_turn_indicator_fails!r}"
-            )
+        # Read by its truth, so the text "false" would turn it on (#1946).
+        _require_bool(
+            "opposite_turn_indicator_fails", self.opposite_turn_indicator_fails
+        )
         if self.opposite_turn_indicator_fails and self.turn_direction not in (
             "left",
             "right",
@@ -467,6 +488,11 @@ class TrafficLightComplianceConfig:
         # The StandstillCondition's.
         _require_positive("standstill_seconds", self.standstill_seconds)
         _require_not_negative("standstill_speed_mps", self.standstill_speed_mps)
+        stop_line_distance_m = self.stop_line_distance_m
+        if stop_line_distance_m is not None:
+            # place_at_stop_line_distance's, which refuses a negative one only
+            # once CARLA is up, and takes NaN or a bool, naming no key.
+            _require_not_negative("stop_line_distance_m", stop_line_distance_m)
 
 
 @dataclass
@@ -649,6 +675,8 @@ class CutInConfig:
                 f"scenario.side must be one of {', '.join(CUT_IN_SIDES)}, "
                 f"not {self.side!r}"
             )
+        # A bool would name lanelet 1 (or 0, none).
+        self.npc_lanelet_id = _require_lanelet_id("npc_lanelet_id", self.npc_lanelet_id)
         # Along the NPC's lanelet, negative behind the ego; NaN puts it nowhere.
         _require_finite("npc_ahead_m", self.npc_ahead_m)
         npc_gap_m = self.npc_gap_m
@@ -666,6 +694,9 @@ class CutInConfig:
         # The PersistentCondition the leaving-lane check is held by, which
         # refuses one only once CARLA is up, naming no key.
         _require_positive("leaving_lane_seconds", self.leaving_lane_seconds)
+        # Read by their truth, so the text "false" would keep the check on.
+        _require_bool("fail_on_leaving_lane", self.fail_on_leaving_lane)
+        _require_bool("fail_on_any_collision", self.fail_on_any_collision)
 
 
 @dataclass
@@ -830,6 +861,14 @@ class AdversityConfig:
             check_seed("scenario.nade_seed", nade_seed)
         # The sign is ignored; at 0 the pedestrian stands on the lane's centre.
         _require_not_zero("npc_offset_m", self.npc_offset_m)
+        # The NPC's (or the pedestrian's) place, as CutInConfig's: a bool
+        # names lanelet 1, NaN puts it at s=nan, and a quoted '15' fails the
+        # setup with a bare TypeError once CARLA is up (#2672).
+        self.npc_lanelet_id = _require_lanelet_id("npc_lanelet_id", self.npc_lanelet_id)
+        _require_finite("npc_ahead_m", self.npc_ahead_m)
+        # Read by their truth: the text "false" would turn every light red.
+        _require_bool("red_light", self.red_light)
+        _require_bool("nade_challenge_npcs", self.nade_challenge_npcs)
 
     def effective_timeout_seconds(self) -> float:
         """The fail-safe timeout the scenario registers (s).
