@@ -906,7 +906,9 @@ class Manifest:
         none."""
         if not self.has("scheduler"):
             return False
-        return json.loads(self._held_text("scheduler")) == "flyte"
+        # str(): only the text "flyte" reads as it, never a list or number.
+        scheduler = json.loads(self._held_text("scheduler"))
+        return isinstance(scheduler, str) and str(scheduler) == "flyte"
 
     def listed_cases(self) -> list[ManifestCase]:
         """The manifest's cases, as ``for case in manifest.get("cases") or
