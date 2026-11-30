@@ -1057,7 +1057,8 @@ class TestStickyCondition:
         r2 = cond.check(MagicMock(), elapsed=5.0)
         assert r2 is not None and r2.passed is True
         assert r2.message == "first pass"
-        assert r2.elapsed_seconds == pytest.approx(1.0)
+        # On the tick it is returned on, as every composite's (#2685).
+        assert r2.elapsed_seconds == pytest.approx(5.0)
 
     def test_inner_not_called_after_latch(self) -> None:
         """Once latched, the inner condition is never called again."""

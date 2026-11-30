@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
-from .base import BaseCondition, ScenarioResult, refuse_post_run
+from .base import BaseCondition, ScenarioResult, _at_tick, refuse_post_run
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -19,7 +19,9 @@ class OrCondition(BaseCondition):
     combined:
 
     - If any child returns a non-``None`` result, return the first such
-      result, in the order the children were given.
+      result, in the order the children were given, stamped with the tick
+      the OR fires on (``elapsed_seconds``; a child's cached result, a
+      collision's, keeps its message but not its time, #2685).
     - If all children return ``None``, return ``None``.
 
     Args:
@@ -66,7 +68,8 @@ class OrCondition(BaseCondition):
 
         Returns:
             The first non-``None`` :class:`ScenarioResult` from any child,
-            or ``None`` if all children are still pending.
+            stamped with *elapsed*, or ``None`` if all children are still
+            pending.
         """
         # Check every child before choosing: stopping at the first result would
         # leave the later children unchecked this tick (#663).
@@ -75,4 +78,6 @@ class OrCondition(BaseCondition):
             result = condition.check(world, elapsed)
             if first is None and result is not None:
                 first = result
-        return first
+        if first is None:
+            return None
+        return _at_tick(first, elapsed)

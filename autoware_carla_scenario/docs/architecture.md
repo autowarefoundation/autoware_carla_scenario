@@ -334,12 +334,17 @@ fail conditions count as its own:
 - an `OrCondition` with a child that counts (an OR fires as soon as any child
   does);
 - a `StickyCondition` whose child counts (it hands on the child's failure as it
-  comes; it latches only a pass).
+  comes; it latches only a pass);
+- a default `NotCondition` whose child counts (it fires on the tick its child
+  does, turning a timeout's failure into a pass:
+  `register_pass_condition(NotCondition(TimeoutCondition(20.0)))` passes at
+  20 s, #2685).
 
-A timeout under an `AndCondition` or a `NotCondition` does not count — it fires
-only on some other state of the world, so it does not bound the run — and
-neither does one under a `PersistentCondition`, which resets on every failure
-its child reports and so never fires around a timeout.
+A timeout under an `AndCondition` does not count — it fires only on some other
+state of the world, so it does not bound the run — nor does one under a
+`NotCondition(..., holds_when_pending=True)`, which stops firing once its
+child has fired, nor one under a `PersistentCondition`, which resets on every
+failure its child reports and so never fires around a timeout.
 
 The run's default — `ScenarioRunner(timeout_seconds=...)`,
 `run_scenario(timeout_seconds=...)`, `ScenarioQueue.add(timeout_seconds=...)`,
