@@ -5886,8 +5886,9 @@ one warns that it is ignored and says the above.</p>
 <h3 id="supported-scenarios">Supported Scenarios<a class="headerlink" href="#supported-scenarios" title="Permanent link">&para;</a></h3>
 <p>In the parameter tables below, <strong>Default</strong> is the value a key takes when the
 scenario's YAML omits it (the dataclass default in <code>examples/configs.py</code>), and
-<strong>Shipped</strong> is the value the shipped config (<code>examples/conf/scenario/...</code>) sets,
-or — when it ships the default. Every shipped config lists every key of its
+<strong>Shipped</strong> is the value the shipped config (<code>examples/conf/scenario/...</code>) sets
+(<code>null</code> where it sets one), or "per config" where the shipped configs differ
+(see the table of configs above it). Every shipped config lists every key of its
 config class, so a <code>scenario.&lt;key&gt;=</code> override reaches any of them without <code>+</code>.</p>
 <p>A run or batch refuses a value out of its key's bounds before anything starts,
 naming the key (<code>Error: scenario.walk_speed_ms must be finite and positive, not
@@ -5902,16 +5903,21 @@ compares against -- <code>min_speed_kmh</code>, <code>speed_check_delay_seconds<
 never fire, or always hold, and the run pass or fail on nothing. Speeds and
 margins that may be 0 -- <code>npc_initial_speed_kmh</code>, <code>npc_speed_kmh</code>,
 <code>ego_speed_kmh</code>, <code>speed_threshold</code>, <code>standstill_speed_mps</code>,
-<code>stop_line_tolerance_m</code>, <code>pass_beyond_m</code>, <code>turn_back_within_m</code>,
-<code>turn_back_ttc_s</code> and <code>turn_back_distance_m</code> -- must be finite and not
-negative, and <code>stop_zone_min_m</code> must not be past <code>stop_zone_max_m</code>. A
+<code>stop_line_tolerance_m</code>, <code>stop_line_distance_m</code>, <code>pass_beyond_m</code>,
+<code>turn_back_within_m</code>, <code>turn_back_ttc_s</code> and <code>turn_back_distance_m</code> -- must be
+finite and not negative, <code>npc_ahead_m</code> must be finite, and <code>stop_zone_min_m</code> must not be past <code>stop_zone_max_m</code>. A
 <code>null</code> still turns an optional check off.</p>
 <p>Each of these numbers must be a number: an int (Hydra reads
 <code>scenario.timeout_seconds=10</code> as one) or a float. A boolean, which would pass
 as 1 or 0, a quoted string (<code>'10'</code>) or a <code>null</code> where no check is optional is
 refused, naming the key (<code>Error: scenario.timeout_seconds must be a number,
 got None</code>, #1818); <code>max_steering_reversals</code> and <code>max_turn_indicator_changes</code>
-must be whole numbers. The scenario's word settings are checked too: <code>cut_in</code>'s <code>side</code>
+must be whole numbers, and so must the lanelet ids <code>npc_lanelet_id</code> and each
+of <code>expected_route_lanelet_ids</code> (<code>true</code> would name lanelet 1). The switches
+-- <code>pass_on_last_lanelet</code>, <code>opposite_turn_indicator_fails</code>,
+<code>fail_on_leaving_lane</code>, <code>fail_on_any_collision</code>, <code>red_light</code> and
+<code>nade_challenge_npcs</code> -- must be <code>true</code> or <code>false</code>: a quoted <code>'false'</code> is
+text, which would read as true (#2672). The scenario's word settings are checked too: <code>cut_in</code>'s <code>side</code>
 must be <code>left</code> or <code>right</code>, and <code>intersection_passing</code>'s <code>turn_direction</code>
 <code>left</code>, <code>right</code>, <code>straight</code> or <code>null</code> (straight through, with no turn
 action). The check builds the scenario's config class with the keys it
@@ -5940,28 +5946,28 @@ defines; a key it does not define is left to the build, which refuses it.</p>
 <td><code>intersection_passing/left_turn</code></td>
 <td><code>left</code></td>
 <td><code>20.0</code></td>
-<td>—</td>
+<td><code>null</code></td>
 <td>Left turn at intersection</td>
 </tr>
 <tr>
 <td><code>intersection_passing/right_turn</code></td>
 <td><code>right</code></td>
 <td><code>20.0</code></td>
-<td>—</td>
+<td><code>null</code></td>
 <td>Right turn at intersection</td>
 </tr>
 <tr>
 <td><code>intersection_passing/right_turn_sweep</code></td>
 <td><code>right</code></td>
 <td><code>60.0</code></td>
-<td>—</td>
+<td><code>null</code></td>
 <td>Right turn from a standstill; its sweep takes right turns behind a traffic-light stop line</td>
 </tr>
 <tr>
 <td><code>intersection_passing/straight_3npc</code></td>
-<td>— (<code>null</code>)</td>
+<td><code>null</code></td>
 <td><code>10.0</code></td>
-<td>—</td>
+<td><code>null</code></td>
 <td>Straight with 3 NPC vehicles, no <code>TurnAction</code></td>
 </tr>
 </tbody>
@@ -6010,7 +6016,7 @@ defines; a key it does not define is left to the build, which refuses it.</p>
 <td><code>scenario.speed_check_delay_seconds</code></td>
 <td>float</td>
 <td><code>0.3</code></td>
-<td>—</td>
+<td><code>0.3</code></td>
 <td>Grace period before speed check starts</td>
 </tr>
 <tr>
@@ -6024,42 +6030,42 @@ defines; a key it does not define is left to the build, which refuses it.</p>
 <td><code>scenario.turn_indicator_before_m</code></td>
 <td>float | null</td>
 <td>null</td>
-<td>—</td>
+<td>null</td>
 <td>From this many metres before the junction (the stop line at the start of the route's first lanelet) until it is on that lanelet, the ego must show the indicator of <code>turn_direction</code> (<code>left</code> or <code>right</code>); it fails once it has not for <code>turn_indicator_grace_seconds</code>. Must be finite and positive. <code>null</code> disables the check</td>
 </tr>
 <tr>
 <td><code>scenario.turn_indicator_grace_seconds</code></td>
 <td>float</td>
 <td><code>0.5</code></td>
-<td>—</td>
+<td><code>0.5</code></td>
 <td>How long the indicator may be wrong before the run fails</td>
 </tr>
 <tr>
 <td><code>scenario.max_steering_reversals</code></td>
 <td>int | null</td>
 <td>null</td>
-<td>—</td>
+<td>null</td>
 <td>Fail once the steering has turned back this many times since the start (the <code>steering_reversals</code> metric, <a href="../metrics/#weaving">metrics.md</a>). <code>null</code> disables the check</td>
 </tr>
 <tr>
 <td><code>scenario.max_turn_indicator_changes</code></td>
 <td>int | null</td>
 <td>null</td>
-<td>—</td>
+<td>null</td>
 <td>Fail once the turn indicators have changed this many times since the start, counted apart from the steering (the <code>turn_indicator_changes</code> metric). <code>null</code> disables the check</td>
 </tr>
 <tr>
 <td><code>scenario.opposite_turn_indicator_fails</code></td>
 <td>bool</td>
 <td><code>false</code></td>
-<td>—</td>
+<td><code>false</code></td>
 <td>Fail once the ego, not yet on the road of the route's last lanelet (any of its lanes), has shown the other side's indicator for <code>turn_indicator_grace_seconds</code>: a left turn signalled right. Out of the junction, the other side's indicator is the next turn's. Needs a <code>turn_direction</code> of <code>left</code> or <code>right</code></td>
 </tr>
 <tr>
 <td><code>scenario.npc_vehicles</code></td>
 <td>list</td>
 <td><code>[]</code></td>
-<td>3 vehicles (<code>straight_3npc</code>), else —</td>
+<td>3 vehicles (<code>straight_3npc</code>), else <code>[]</code></td>
 <td>NPC vehicle configurations (see below)</td>
 </tr>
 </tbody>
@@ -6211,14 +6217,14 @@ crossing into it fails the run
 <td><code>scenario.timeout_after_green_seconds</code></td>
 <td>float | null</td>
 <td>null</td>
-<td>—</td>
+<td>null</td>
 <td>The timeout counted from the green instead: <code>light_switch_delay_seconds</code> plus this, in place of <code>timeout_seconds</code>, overrides included. Must be above 0.5 s (<code>GREEN_DEPARTURE_CHECK_SECONDS</code>). <code>null</code> uses <code>timeout_seconds</code></td>
 </tr>
 <tr>
 <td><code>scenario.stop_line_distance_m</code></td>
 <td>float | null</td>
 <td>null</td>
-<td>—</td>
+<td>null</td>
 <td>Moves the ego along its lane so that its front bumper starts this many metres before the stop line ahead. <code>null</code> leaves the spawn pose as it is</td>
 </tr>
 <tr>
@@ -6267,14 +6273,14 @@ crossing into it fails the run
 <td><code>scenario.moving_speed_kmh</code></td>
 <td>float</td>
 <td><code>1.0</code></td>
-<td>—</td>
+<td><code>1.0</code></td>
 <td>The departure speed when <code>departure_speed_kmh</code> is <code>null</code>; no longer judges the red phase</td>
 </tr>
 <tr>
 <td><code>scenario.merging_time_seconds</code></td>
 <td>float</td>
 <td><code>0.5</code></td>
-<td>—</td>
+<td><code>0.5</code></td>
 <td>Deprecated and unused; kept so configs that set it still load</td>
 </tr>
 </tbody>
@@ -6422,7 +6428,7 @@ ahead and placing NPC1 by the measured gap).</p>
 <td><code>scenario.npc_gap_m</code></td>
 <td>float | null</td>
 <td>null</td>
-<td>—</td>
+<td>null</td>
 <td>The starting gap as <code>vehicle_ahead_gap_m</code> measures it (bumper to bumper, m); replaces <code>npc_ahead_m</code> when set</td>
 </tr>
 <tr>
@@ -6558,14 +6564,14 @@ which also covers the pedestrian who turns back).</p>
 <td><code>scenario.turn_back_ttc_s</code></td>
 <td>float | null</td>
 <td>null</td>
-<td>—</td>
+<td>null</td>
 <td>Turn back to the kerb when a vehicle's time to collision with the pedestrian is at most this (s); <code>null</code>: not by TTC</td>
 </tr>
 <tr>
 <td><code>scenario.turn_back_distance_m</code></td>
 <td>float | null</td>
 <td>null</td>
-<td>—</td>
+<td>null</td>
 <td>Turn back when a vehicle is at most this far from the pedestrian along the road (m); <code>null</code>: not by distance</td>
 </tr>
 <tr>
@@ -7989,7 +7995,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 00:38:40 UTC"><span class="timeago" datetime="2026-11-30T00:38:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 00:38:40 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 05:33:13 UTC"><span class="timeago" datetime="2026-11-30T05:33:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 05:33:13 UTC">2026-11-30</span>
   </span>
 
     
