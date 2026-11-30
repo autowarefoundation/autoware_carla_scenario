@@ -1882,15 +1882,20 @@ On a pass, `message` is the message of the pass condition that fired -- here
 an `AndCondition` of two `StickyCondition`s, which joins its children's
 messages with ` AND ` -- or `Scenario completed successfully` when
 `is_done()` ended the run. When a fail condition ends the run, it is that
-condition's message.
+condition's message. `elapsed_seconds` (and a failure's `at`) is the tick the
+run ended on, though the message may name an earlier time: a collision at
+3 s under an `AndCondition` that fires at 10 s ends the run at 10 s, its
+message still saying 3 s.
 
 `condition_statuses` has one entry per registered condition (none when the
 ego gave up before the tick loop began, as no condition was checked), pass
 conditions first, each labelled `pass[i](label)` or `fail[i](label)`: whether it was
-satisfied when the run ended, its message (`not triggered` for a fail
+satisfied -- had fired, so `true` for a fail condition that triggered --
+when the run ended, its message (`not triggered` for a fail
 condition that was not, `not yet satisfied` for a pass condition), its class,
 its role, and its `details` (an `AndCondition`'s are its children's statuses,
-cut short here). A run of `intersection_passing/straight`:
+cut short here, whose `satisfied` says the same of each child on its last
+check, with an empty `message` when it had not fired). A run of `intersection_passing/straight`:
 
 ```json
 {

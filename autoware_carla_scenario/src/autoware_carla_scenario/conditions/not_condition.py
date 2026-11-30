@@ -118,5 +118,6 @@ class NotCondition(BaseCondition):
         return ScenarioResult(
             passed=not result.passed,
             message=f"NOT({result.message})",
-            elapsed_seconds=result.elapsed_seconds,
+            # The tick the NOT fires on, as every composite's (#2685).
+            elapsed_seconds=elapsed,
         )
