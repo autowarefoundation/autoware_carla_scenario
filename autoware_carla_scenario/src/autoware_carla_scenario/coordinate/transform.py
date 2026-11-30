@@ -65,6 +65,15 @@ _SEAM_TOLERANCE = 1e-3
 #: elevation, to tell stacked lanelets apart.
 _STACKED_CANDIDATES = 8
 
+#: How much farther (m) in plan view than the nearest lanelet or road a
+#: lanelet or road at the pose's level may be and still be read before one
+#: off it (#2678).  Height decides first among stacked roads: a pose on a
+#: deck, just past its lanelet's bound, lies inside the outline of the road
+#: metres below -- nearer in plan -- yet is on the deck.  Bounded, so that a
+#: pose whose elevation is off is never read on a road some way off that
+#: happens to be at that height.
+_STACKED_REACH_M = 2.0
+
 #: How far (m) a :class:`Lanelet2Pose`'s ``s`` may be before its lanelet's
 #: start or past its end and still be read as on it: float error only, such as
 #: an ``s`` of exactly the lanelet's length summed another way.  Beyond it the
@@ -221,10 +230,12 @@ def on_lanelet(
     are stacked over one another -- an overpass and the road beneath it -- the
     point is on the one its elevation (``pose.z``) is at, as
     :func:`to_lanelet2` reads it.  A lanelet holds the point unless another
-    lanelet that holds it in plan view has a surface nearer the point's
-    elevation by more than :data:`.stacked.STACKED_HEIGHT_TOLERANCE_M`, so lanelets
-    overlapping on one level all hold it, and a map whose elevation is off
-    where nothing is stacked still reads as it does in plan view.
+    lanelet that holds it in plan view, or is within :data:`_STACKED_REACH_M`
+    of it, has a surface nearer the point's elevation by more than
+    :data:`.stacked.STACKED_HEIGHT_TOLERANCE_M`, so lanelets overlapping on one
+    level all hold it, a point on a deck just past its lanelet's bound is not
+    on the road beneath (#2678), and a map whose elevation is off where
+    nothing is stacked still reads as it does in plan view.
 
     Args:
         pose: The CARLA world position.
@@ -244,13 +255,21 @@ def on_lanelet(
         return True
     z = pose.z + mm.z_offset
     # How far the point is from this lanelet's surface: worked out only once
-    # another lanelet holds the point too, which most points have none of.
+    # another lanelet is near the point too.  A lanelet that does not hold the
+    # point counts as well, if it is within _STACKED_REACH_M of it: a point on
+    # a deck just past its lanelet's bound is not on the road beneath (#2678),
+    # as to_lanelet2 reads it.
     own = -1.0
-    for _distance, other in lanelet2.geometry.findWithin2d(layer, point, 0.0):
-        if other.id == lanelet_id or not lanelet2.geometry.inside(other, point):
+    for _distance, other in lanelet2.geometry.findWithin2d(
+        layer, point, _STACKED_REACH_M
+    ):
+        if other.id == lanelet_id:
             continue
         if own < 0.0:
             own = _project_with_height(lanelet, x, y, z)[0]
+            if own <= STACKED_HEIGHT_TOLERANCE_M:
+                # No lanelet can be nearer the point's elevation by more.
+                return True
         if _project_with_height(other, x, y, z)[0] + STACKED_HEIGHT_TOLERANCE_M < own:
             return False
     return True
@@ -604,7 +623,11 @@ def to_lanelet2(pose: Union[OpenDrivePose, CarlaWorldPose]) -> Lanelet2Pose:
     Where several lanelets are as near -- overlapping in a junction, meeting
     at a seam, or stacked over one another -- the pose's elevation picks the
     level and its heading the lanelet on it
-    (:func:`.stacked.choose_lanelet`).
+    (:func:`.stacked.choose_lanelet`).  Height decides first: where none of
+    the nearest is at the pose's level, a lanelet that is, up to
+    :data:`_STACKED_REACH_M` farther in plan view, is read instead -- a pose
+    on a deck just past its lanelet's bound is on the deck, not on the road
+    beneath whose outline it is inside (#2678).
     """
     if isinstance(pose, CarlaWorldPose):
         return _carla_to_lanelet2(pose)
@@ -952,6 +975,13 @@ def _carla_to_opendrive_bruteforce(
     line is still nearer the end of the road before it than to that line.
     Among roads that hold it (or none that do), the one whose lanes it is
     nearest to wins, then the one whose reference line is nearest.
+
+    Where roads are stacked -- an overpass and the road beneath it -- the
+    pose's elevation decides first: of the roads within
+    :data:`_STACKED_REACH_M` of the nearest's lanes in plan view, those whose
+    elevation at the point is more than
+    :data:`.stacked.STACKED_HEIGHT_TOLERANCE_M` farther from ``pose.z`` than
+    the nearest one's are read only after those on its level (#2678).
     """
     # CARLA world coords share the same origin as XODR; just flip y back.
     point = np.array([pose.x, -pose.y])
@@ -960,16 +990,24 @@ def _carla_to_opendrive_bruteforce(
     _network, roads, stacked, starts, _arcs = _ref_lines(mm.road_network)
     all_dists = np.linalg.norm(stacked - point, axis=1)
 
-    # (outside, dist, at_end, road_id, road, s, t, heading_ref) of the best so far
+    # (outside, dist, at_end, road_id, road, s, t, heading_ref) of the best so
+    # far, and of every road measured, with how far (m) the pose's elevation
+    # is from the road's at s.
     best: Optional[tuple[float, float, bool, str, Road, float, float, float]] = None
+    measured: list[
+        tuple[tuple[float, float, bool, str, Road, float, float, float], float]
+    ] = []
+    closest = math.inf
+    best_dz = 0.0
     for (road_id, road, ref_line, arc_lengths), begin in zip(roads, starts):
         dists = all_dists[begin : begin + len(ref_line)]
         nearest_idx = int(np.argmin(dists))
         dist = float(dists[nearest_idx])
         overshoot = _overshoot_along(ref_line, nearest_idx, point)
         # The lane widths are the costly part, and overshooting the road's end
-        # alone already puts a point further out than the best road so far.
-        if best is not None and overshoot > best[0] + _SEAM_TOLERANCE:
+        # alone already puts a point further out than any road that could be
+        # read, on the pose's level or off it.
+        if overshoot > closest + _STACKED_REACH_M:
             continue
         s = float(arc_lengths[nearest_idx])
         heading_ref = _heading_at_s(ref_line, arc_lengths, s)
@@ -992,8 +1030,31 @@ def _carla_to_opendrive_bruteforce(
             t,
             heading_ref,
         )
+        # pyxodr samples one height per reference-line vertex.
+        z_coords: np.ndarray = road.z_coordinates
+        measured.append((candidate, abs(float(z_coords[nearest_idx]) - pose.z)))
+        closest = min(closest, outside)
         if best is None or _beats(candidate, best):
             best = candidate
+            best_dz = measured[-1][1]
+
+    # Height first (#2678): of the roads about as near as the best in plan
+    # view -- within _STACKED_REACH_M of the nearest's lanes -- those off the
+    # pose's level, more than STACKED_HEIGHT_TOLERANCE_M farther from its
+    # elevation than the road nearest it, read after those on it.  On a map
+    # without stacked roads the best is on the level, and is read as before.
+    if best is not None:
+        reach = closest + _STACKED_REACH_M
+        level = math.inf
+        for candidate, dz in measured:
+            if candidate[0] <= reach:
+                level = min(level, dz + STACKED_HEIGHT_TOLERANCE_M)
+        if best_dz > level:
+            best = None
+            for candidate, dz in measured:
+                if candidate[0] <= reach and dz <= level:
+                    if best is None or _beats(candidate, best):
+                        best = candidate
 
     if best is None:
         return OpenDrivePose(road_id="", lane_id=0, s=0.0, t=0.0, heading=0.0)
@@ -1099,13 +1160,42 @@ def _carla_to_lanelet2(pose: CarlaWorldPose) -> Lanelet2Pose:
     # heading the lanelet on it (stacked.choose_lanelet, #2221).
     nearest = results[0][0]
     ll2_z = pose.z + mm.z_offset
+    # (distance, dz, lanelet, s, t, heading) of the lanelets nearest in plan
+    # view, then of those a little farther (see below).
+    measured: list[tuple[float, float, lanelet2.core.Lanelet, float, float, float]] = []
+    in_nearest = 0
+    lowest = math.inf
+    for distance, candidate in results:
+        in_plan = distance <= nearest + _SEAM_TOLERANCE
+        # Height first (#2678): while none of the nearest is at the pose's
+        # level, a lanelet a little farther in plan that is wins -- a pose on
+        # a deck just past its lanelet's bound, over the road beneath it.  On
+        # the nearest one's level, nothing farther is measured.
+        if not in_plan and (
+            lowest <= STACKED_HEIGHT_TOLERANCE_M
+            or distance > nearest + _STACKED_REACH_M
+        ):
+            break
+        dz, s, t, heading_cl = _project_with_height(candidate, ll2_x, ll2_y, ll2_z)
+        measured.append((distance, dz, candidate, s, t, heading_cl))
+        if in_plan:
+            in_nearest += 1
+            lowest = min(lowest, dz)
+    pool = measured[:in_nearest]
+    farther = measured[in_nearest:]
+    if farther:
+        farther_lowest = min(m[1] for m in farther)
+        if farther_lowest + STACKED_HEIGHT_TOLERANCE_M < lowest:
+            # The nearest are all off the pose's level: read the nearest of
+            # those at it, and those as near as it.
+            level = farther_lowest + STACKED_HEIGHT_TOLERANCE_M
+            at_level = [m for m in farther if m[1] <= level]
+            nearest_at_level = min(m[0] for m in at_level)
+            pool = [m for m in at_level if m[0] <= nearest_at_level + _SEAM_TOLERANCE]
     lanelets: list[lanelet2.core.Lanelet] = []
     frenet: list[tuple[float, float, float]] = []
     ranks: list[tuple[float, float, int]] = []
-    for distance, candidate in results:
-        if distance > nearest + _SEAM_TOLERANCE:
-            break
-        dz, s, t, heading_cl = _project_with_height(candidate, ll2_x, ll2_y, ll2_z)
+    for _distance, dz, candidate, s, t, heading_cl in pool:
         lanelets.append(candidate)
         frenet.append((s, t, heading_cl))
         ranks.append(
