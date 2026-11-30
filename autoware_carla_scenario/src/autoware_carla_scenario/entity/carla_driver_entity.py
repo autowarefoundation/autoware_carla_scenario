@@ -53,6 +53,7 @@ from ..driver.control import (
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
 from ..ego_plan import ego_plan_markers
+from ..ego_route import EgoRoute
 from ..utils.powertrain import ChaosPowertrain
 from ..utils.turn_indicator import (
     TurnIndicatorState,
@@ -252,6 +253,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: Whether this run already tried to draw the route line: a route the
         #: map cannot draw is not tried again each step.
         self._route_line_tried = False
+        #: That route as the run records it (:meth:`mission_route`): made with
+        #: its centre line, one object per route.
+        self._mission_route: Optional[EgoRoute] = None
         #: The road ahead last sent: the ego's pose then and the rig-frame points.
         self._road_ahead: Optional[Tuple[Pose, Any]] = None
         #: The goal as ``(x, y, yaw, z)`` in Autoware's ``map`` frame, a
@@ -323,6 +327,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._route_lanelet_ids = lanelet_ids
             self._route_line = None
             self._route_line_tried = False
+            if lanelet_ids is None:
+                # No route to this goal: the one before it no longer holds.
+                self._mission_route = None
         self._goal_in_map = _in_map_frame(goal)
         if self._handshake is not None:
             self._handshake.route_to(
@@ -849,6 +856,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # Made once a run: a route the map cannot draw is not tried again
             # each step.  The lanelets are kept for the next run's map.
             self._route_line_tried = True
+            self._mission_route = _mission_route(
+                self._route_lanelet_ids, self._route_line
+            )
         waypoints = route_waypoints_in_rig(
             self._map,
             actor,
@@ -1214,6 +1224,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         plan itself (:class:`~autoware_carla_scenario.ego_plan.PlanMarkers`)."""
         return self._plan_markers
 
+    def mission_route(self) -> Optional[EgoRoute]:
+        """The route the road ahead runs along, from the first time it is sent
+        and anew after each :meth:`route_to`; ``None`` without one."""
+        return self._mission_route
+
     def debug_state(self) -> Dict[str, float]:
         """Return a snapshot of the loop's state, for tests and debugging
         (nothing in the framework logs it)."""
@@ -1316,6 +1331,14 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
             exc_info=True,
         )
         return None
+
+
+def _mission_route(lanelet_ids: Sequence[int], line: Optional[RouteLine]) -> EgoRoute:
+    """*lanelet_ids*' route as the run records it: *line*'s points back in
+    CARLA's world frame (the local frame is CARLA's with y flipped), none when
+    the map could not draw it."""
+    points = () if line is None else tuple((x, -y, z) for x, y, z in line.points)
+    return EgoRoute(tuple(int(i) for i in lanelet_ids), points)
 
 
 def _lanelet_length(lanelet: Any) -> float:

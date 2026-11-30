@@ -1304,6 +1304,60 @@ def test_the_route_is_the_lanelets_the_ego_drove_along(route_log: Path) -> None:
     assert not route.HasField("timestamp_ns")
 
 
+def test_the_route_is_the_one_the_log_recorded_at_the_anchor(
+    tmp_path: Path, fixture_map: tuple[Any, tuple[float, float]]
+) -> None:
+    lanelet_map, (ox, oy) = fixture_map
+    record = _map_record((ox, oy), 0.0)
+    record["lanelet2"] = {"path": str(OSM), "sha256": None, "bytes": 0}
+    record["opendrive"] = {"path": str(XODR), "sha256": None, "bytes": 0}
+    ticks = _drive_along(
+        lanelet_map, (ox, oy), [(4, 0.0, 0.4), (98, 0.6, 1.0), (102, 0.0, 1.0)]
+    )
+
+    def route(frame: int, ids: list[int]) -> dict:
+        return {
+            "type": "route",
+            "frame": frame,
+            "t": 0.0,
+            "actor": 1,
+            "lanelet_ids": ids,
+            "points": [],
+        }
+
+    log = _write_log(
+        tmp_path / "Routed.trajectory.jsonl",
+        EGO,
+        {"type": "rear_axle", "id": 1, "offset": 0.0},
+        *ticks,
+        # Made on the policy's first step, a tick in; then routed anew.
+        route(102, [4, 5]),
+        route(120, [4, 98, 102]),
+        map_record=record,
+    )
+
+    def lanes(current_index: int) -> list[list[int]]:
+        scene = trajectory_log_to_t4_scene(log, current_index=current_index).scene
+        return [list(seg.lane_ids) for seg in scene.routes.rows[0].segments]
+
+    # What the policy was shown, not the lanes the ego drove (4, 98, 102):
+    # before the first route the first, then the one held at the anchor.
+    assert lanes(0) == [[4], [5]]
+    assert lanes(5) == [[4], [5]]
+    assert lanes(10) == [[4], [98], [102]]
+
+
+def test_a_route_with_no_lanelets_leaves_the_driven_one() -> None:
+    from autoware_carla_scenario.t4_scene.convert import _Log
+
+    log = _Log()
+    assert log.route_at(100) is None
+    log.feed({"type": "route", "frame": 100, "lanelet_ids": [1, 2]})
+    log.feed({"type": "route", "frame": 110, "lanelet_ids": []})
+    assert log.route_at(99) == [1, 2] and log.route_at(105) == [1, 2]
+    assert log.route_at(110) is None
+
+
 def test_the_route_can_be_left_out(route_log: Path, tmp_path: Path) -> None:
     assert not trajectory_log_to_t4_scene(route_log, with_route=False).scene.HasField(
         "routes"

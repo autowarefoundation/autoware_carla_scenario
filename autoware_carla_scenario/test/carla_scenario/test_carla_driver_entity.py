@@ -1218,7 +1218,7 @@ def test_a_reused_entity_draws_its_route_line_again_each_run(
     drawn: List[Any] = []
 
     def draw(carla_map: Any, ids: List[int]) -> Any:
-        line = SimpleNamespace(ids=list(ids))
+        line = SimpleNamespace(ids=list(ids), points=())
         drawn.append(line)
         return line
 
@@ -1931,6 +1931,7 @@ def test_the_route_line_is_made_once_and_anew_when_the_goal_is_routed_to_again(
         return np.zeros((0, 3))
 
     monkeypatch.setattr(module, "_route_line", route_line)
+    monkeypatch.setattr(module, "_mission_route", lambda ids, line: None)
     monkeypatch.setattr(module, "route_waypoints_in_rig", road_ahead)
     entity, _ = _entity()
     world = _world_with_route()
@@ -1943,6 +1944,44 @@ def test_the_route_line_is_made_once_and_anew_when_the_goal_is_routed_to_again(
 
     assert made == [[10, 11, 12], [10, 20, 21]]
     assert sent[-1] == "line[10, 20, 21]" and sent[-2] == "line[10, 11, 12]"
+
+
+def test_the_mission_route_is_the_route_line_in_carlas_frame_made_anew_per_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.coordinate import Lanelet2Pose
+    from autoware_carla_scenario.driver.observation import RouteLine
+    from autoware_carla_scenario.entity import carla_driver_entity as module
+
+    routes = iter([[10, 11], [10, 20], None])
+    monkeypatch.setattr(module, "_route_lanelets", lambda start, stops: next(routes))
+    monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
+    lines = iter([RouteLine([(0.0, 1.0, 0.5), (4.0, 2.0, 0.5)]), None])
+    monkeypatch.setattr(module, "_route_line", lambda carla_map, ids: next(lines))
+    monkeypatch.setattr(
+        module, "route_waypoints_in_rig", lambda *a, **k: np.zeros((0, 3))
+    )
+    entity, _ = _entity()
+    world = _world_with_route()
+    entity.route_to(world, Lanelet2Pose(lanelet_id=11, s=0.0))
+    assert entity.mission_route() is None
+    # Made with the route line, the first time the road ahead is sent.
+    entity.on_scenario_start(world)
+    first = entity.mission_route()
+    assert first is not None and first.lanelet_ids == (10, 11)
+    # The local frame is CARLA's with y flipped: the log's is CARLA's.
+    assert first.points == ((0.0, -1.0, 0.5), (4.0, -2.0, 0.5))
+    entity._submit_route(entity.actor, MagicMock())  # noqa: SLF001
+    assert entity.mission_route() is first
+    # Routed anew: one the map cannot draw is still its lanelets.
+    entity.route_to(world, Lanelet2Pose(lanelet_id=20, s=0.0))
+    entity._submit_route(entity.actor, MagicMock())  # noqa: SLF001
+    second = entity.mission_route()
+    assert second is not None and second.lanelet_ids == (10, 20)
+    assert second.points == ()
+    # And no route to the next goal: none at all.
+    entity.route_to(world, Lanelet2Pose(lanelet_id=30, s=0.0))
+    assert entity.mission_route() is None
 
 
 def test_the_road_aheads_far_end_heads_along_its_last_half_metre() -> None:

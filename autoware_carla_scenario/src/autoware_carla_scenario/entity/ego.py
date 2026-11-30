@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 from ..constants import EGO_ROLE_NAME
 from ..coordinate import Lanelet2Pose
 from ..debug_markers import DebugMarkers
+from ..ego_route import EgoRoute
 from ._spawn import SpawnLocation, spawn_vehicle_actor
 from .vehicle_entity import (
     VehicleEntityConfig,
@@ -268,6 +269,17 @@ class EgoVehicle(BackendDriven):
         an entity that follows a plan of its own shows it.
         """
         return DebugMarkers()
+
+    def mission_route(self) -> Optional[EgoRoute]:
+        """The route this entity drives to its goal, as it stands now.
+
+        :class:`ScenarioRunner` asks after every tick of the scenario, as it
+        asks for :meth:`debug_markers`, and writes the answer into the run's
+        trajectory log when it changes (a ``route`` record,
+        docs/trajectory_log.md).  Nothing here; an entity that drives along a
+        route of its own says which.
+        """
+        return None
 
     def on_scenario_end(self, world: "carla.World") -> None:
         """Called during teardown, before the actor is destroyed.

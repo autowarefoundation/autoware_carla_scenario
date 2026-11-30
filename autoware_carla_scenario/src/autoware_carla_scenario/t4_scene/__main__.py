@@ -75,7 +75,10 @@ def _main(argv: Optional[list[str]]) -> int:
     parser.add_argument(
         "--no-route",
         action="store_true",
-        help="leave out the route (with a map, the lanelets the ego drove along)",
+        help=(
+            "leave out the route (with a map, the route the log recorded, else the "
+            "lanelets the ego drove along)"
+        ),
     )
     parser.add_argument(
         "--lanelet2",
