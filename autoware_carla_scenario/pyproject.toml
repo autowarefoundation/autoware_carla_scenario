@@ -268,6 +268,8 @@ scenario-coverage = "autoware_carla_scenario.coverage.report:main"
 scenario-gate = "autoware_carla_scenario.gate.evaluate:main"
 # Follow, collect, resubmit or cancel a batch run with launcher=slurm.
 scenario-slurm = "autoware_carla_scenario.slurm.cli:main"
+# Run, collect or resubmit the tasks of a launcher=flyte batch (docs/flyte.md).
+scenario-flyte = "autoware_carla_scenario.flyte.cli:main"
 # Check an ODD (Python with Codon, or OpenODD YAML) and show its buckets.
 scenario-odd = "autoware_carla_scenario.odd.cli:main"
 scenario-new = "autoware_carla_scenario.scaffold.generator:main"

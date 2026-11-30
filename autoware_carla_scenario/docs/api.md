@@ -457,6 +457,7 @@ Defined in `pyproject.toml`'s `[project.scripts]`, in that order:
 | `scenario-coverage` | `autoware_carla_scenario.coverage.report:main` | Merge the coverage files of scenario runs into an ODD/scenario coverage report. See [Coverage](coverage.md). |
 | `scenario-gate` | `autoware_carla_scenario.gate.evaluate:main` | Judge logical scenarios' gates (runs, success rate, coverage, trajectory consistency) from their runs' gate records. See [Gates](gate.md#judging-scenario-gate). |
 | `scenario-slurm` | `autoware_carla_scenario.slurm.cli:main` | Follow, collect, resubmit or cancel a batch run with `launcher=slurm`. See [SLURM](slurm.md#following-collecting-resubmitting). |
+| `scenario-flyte` | `autoware_carla_scenario.flyte.cli:main` | List, run, collect or resubmit the tasks of a batch prepared with `launcher=flyte`. See [Flyte](flyte.md#scenario-flyte). |
 | `scenario-odd` | `autoware_carla_scenario.odd.cli:main` | Check an ODD (Python with Codon, or OpenODD YAML) and show its buckets. See [ODD](odd.md#checking-an-odd). |
 | `scenario-new` | `autoware_carla_scenario.scaffold.generator:main` | Generate a standalone scenario package. See [Tutorial](tutorial.md). |
 | `scenario-setup` | `autoware_carla_scenario.carla_install:main` | Download a CARLA server (CARLA 1.0 by default) for the runner to launch. See [Installation](installation.md). |
