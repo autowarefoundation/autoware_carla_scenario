@@ -73,6 +73,7 @@ as SLURM's nodes do on shared storage.
 ```python
 import functools
 import json
+import os
 import subprocess
 
 from flytekit import Resources, map_task, task, workflow
@@ -100,29 +101,48 @@ def prepare(name: str, overrides: list[str]) -> list[int]:
     pod_template=carla_gpu_pool,  # amd64 node selector, GPU toleration, the volume
     retries=2,
 )
-def run_task(name: str, task_index: int) -> None:
+def run_task(name: str, task_index: int) -> int:
     subprocess.run(
         ["scenario-flyte", "run-task", f"{BATCH_ROOT}/{name}", str(task_index)],
         check=True,
     )
+    return task_index
 
 
 @task(requests=Resources(cpu="2", mem="4Gi"), pod_template=shared_volume)
-def collect(name: str, done: list[None]) -> None:
-    subprocess.run(["scenario-flyte", "collect", f"{BATCH_ROOT}/{name}"], check=True)
+def collect(name: str) -> bool:
+    """Whether every case passed; a batch that cannot be collected fails."""
+    batch_dir = f"{BATCH_ROOT}/{name}"
+    done = subprocess.run(["scenario-flyte", "collect", batch_dir], check=False)
+    if not os.path.exists(f"{batch_dir}/batch_results.json"):
+        raise RuntimeError(f"{batch_dir} could not be collected")
+    return done.returncode == 0
 
 
 @workflow
-def scenario_batch(name: str, overrides: list[str]) -> None:
+def scenario_batch(name: str, overrides: list[str]) -> bool:
     tasks = prepare(name=name, overrides=overrides)
     done = map_task(
-        functools.partial(run_task, name=name), concurrency=16, min_success_ratio=0.0
+        functools.partial(run_task, name=name), concurrency=16, min_success_ratio=0.01
     )(task_index=tasks)
-    collect(name=name, done=done)
+    passed = collect(name=name)
+    done >> passed
+    return passed
 ```
 
-`min_success_ratio=0.0` lets the batch be collected when some tasks failed:
-their cases are reported, and `scenario-flyte resubmit` runs them again.
+`pyflyte run workflow.py scenario_batch --name run-1 --overrides '[...]'` runs it
+(locally, without the `pod_template`s, as well as on a cluster). It returns
+whether every case passed, so a batch whose scenarios fail is a result, not a
+failed workflow; `collect` fails only when the batch cannot be collected.
+
+- `run_task` returns its index rather than nothing: a `map_task` tolerates a
+  failed task only when the task has an output.
+- `min_success_ratio=0.01` lets the batch be collected when some tasks failed
+  (at least one must succeed): their cases are reported as `ERROR`, and
+  `scenario-flyte resubmit` runs them again. flytekit's local execution reads
+  a ratio of `0.0` as "every task must succeed".
+- `collect` takes no output of the map: `done >> passed` runs it after the
+  map ends.
 
 ### Pods and nodes
 
