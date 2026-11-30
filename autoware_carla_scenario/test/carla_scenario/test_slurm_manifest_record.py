@@ -399,7 +399,9 @@ def _old_collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             unreadable.append(position)
             results.append(
                 collect_mod._error_result(
-                    collect_mod._no_verdict_message(layout, index, target)
+                    collect_mod._no_verdict_message(
+                        layout, index, f"scenario-slurm resubmit {target}"
+                    )
                 )
             )
             continue

@@ -11,19 +11,11 @@ Free of heavy imports, so the light ``scenario-flyte`` commands can read it.
 from __future__ import annotations
 
 import dataclasses
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ..slurm.settings import (
-    SlurmSettings,
-    _flag,
-    _optional_int,
-    _optional_str,
-    _seconds,
-    _whole_number,
-)
+from ..slurm.settings import SlurmSettings, _whole_number
 
 __all__ = ["DEFAULT_MAX_TASKS", "FLYTE", "FlyteSettings", "is_flyte_launcher"]
 
@@ -34,6 +26,17 @@ FLYTE = "flyte"
 #: Flyte deployment's array plugin takes by default (``maxArrayJobSize``).
 #: Set ``launcher.max_tasks`` to your deployment's limit.
 DEFAULT_MAX_TASKS = 5000
+
+#: The fields a task's worker reads, as the SLURM launcher's settings of the
+#: same names (:meth:`FlyteSettings.task_settings`).
+_TASK_KEYS = (
+    "cases_per_task",
+    "headless",
+    "start_stagger_seconds",
+    "port_base",
+    "port_slots",
+    "port_lock_dir",
+)
 
 
 def is_flyte_launcher(launcher: Mapping[str, Any] | None) -> bool:
@@ -81,52 +84,22 @@ class FlyteSettings:
                 f"Unknown launcher setting(s) {unknown} for launcher.type=flyte; "
                 f"known: {sorted(known)}"
             )
-        options: dict[str, Any] = {}
-        if "cases_per_task" in data:
-            options["cases_per_task"] = _optional_int(
-                data["cases_per_task"], "cases_per_task"
-            )
-        if "max_tasks" in data:
-            options["max_tasks"] = _whole_number(data["max_tasks"], "max_tasks")
-        if "headless" in data:
-            options["headless"] = _flag(data["headless"], "headless")
-        if "start_stagger_seconds" in data:
-            raw = data["start_stagger_seconds"]
-            options["start_stagger_seconds"] = _seconds(
-                0.0 if raw is None else raw, "start_stagger_seconds"
-            )
-        if "port_lock_dir" in data:
-            options["port_lock_dir"] = _optional_str(
-                data["port_lock_dir"], "port_lock_dir"
-            )
-        if "port_base" in data:
-            options["port_base"] = _whole_number(data["port_base"], "port_base", 1024)
-        if "port_slots" in data:
-            options["port_slots"] = _whole_number(data["port_slots"], "port_slots")
-        settings = cls(**options)
-        # Every slot's ports within 65535, as the SLURM launcher checks them.
-        settings.task_settings()
-        return settings
-
-    def _task_mapping(self) -> dict[str, Any]:
-        return {
-            "cases_per_task": self.cases_per_task,
-            "headless": self.headless,
-            "start_stagger_seconds": self.start_stagger_seconds,
-            "port_base": self.port_base,
-            "port_slots": self.port_slots,
-            "port_lock_dir": self.port_lock_dir,
-        }
+        max_tasks = data.pop("max_tasks", DEFAULT_MAX_TASKS)
+        # The rest are a task's, which the worker reads as SLURM settings
+        # (task_settings): read once, by the SLURM launcher's rules.
+        task = SlurmSettings.from_mapping(data)
+        return cls(
+            max_tasks=_whole_number(max_tasks, "max_tasks"),
+            **{key: getattr(task, key) for key in _TASK_KEYS},
+        )
 
     def task_settings(self) -> SlurmSettings:
         """What a task's worker reads (``slurm.worker``): the SLURM launcher's
         settings of these fields, its defaults for the rest (which only
-        ``sbatch`` and ``scenario-slurm`` read).
-
-        Raises:
-            ValueError: ports outside 1024-65535.
-        """
-        return SlurmSettings.from_mapping(self._task_mapping())
+        ``sbatch`` and ``scenario-slurm`` read)."""
+        return SlurmSettings.from_mapping(
+            {key: getattr(self, key) for key in _TASK_KEYS}
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """A JSON-serialisable copy, as the manifest stores it, with its type."""
@@ -140,8 +113,4 @@ class FlyteSettings:
     def chunk_size(self, cases: int) -> int:
         """How many cases one task runs, for a batch of *cases*:
         ``cases_per_task``, else as few as keep it within ``max_tasks``."""
-        if self.cases_per_task is not None:
-            return self.cases_per_task
-        if cases <= 0:
-            return 1
-        return max(1, math.ceil(cases / self.max_tasks))
+        return self.task_settings().chunk_size(cases, self.max_tasks)

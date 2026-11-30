@@ -24,25 +24,27 @@ from pathlib import Path
 from ..slurm.collect import collect, unfinished_cases
 from ..slurm.manifest import BatchLayout
 from ..slurm.status import named_cases
-from .prepare import add_submission, task_plan
+from .prepare import add_submission, is_flyte_batch, task_plan
 from .settings import FlyteSettings
 
 __all__ = ["main"]
 
 
-def _layout(path: str) -> BatchLayout:
-    return BatchLayout(Path(path).expanduser().resolve())
-
-
 def _flyte_layout(path: str) -> BatchLayout:
-    """The batch in *path*, which must be a ``launcher=flyte`` one.
+    """The batch in *path*, which must be a ``launcher=flyte`` one: told
+    from its first submission's record, not its manifest, which holds every
+    case's config.
 
     Raises:
         FileNotFoundError: *path* holds no batch.
         ValueError: It holds a SLURM batch, which ``scenario-slurm`` runs.
     """
-    layout = _layout(path)
-    if not layout.read_manifest().is_flyte():
+    layout = BatchLayout(Path(path).expanduser().resolve())
+    if not is_flyte_batch(layout):
+        if not layout.manifest.exists():
+            raise FileNotFoundError(
+                f"{layout.batch_dir} holds no batch (no {layout.manifest})"
+            )
         raise ValueError(
             f"{layout.batch_dir} holds a SLURM batch, not a launcher=flyte one: "
             "see it with scenario-slurm (docs/slurm.md)"
@@ -93,10 +95,10 @@ def _resubmit(args: argparse.Namespace) -> int:
     )
     if args.cases:
         # An unknown entry is said there.
-        named = named_cases(manifest, args.cases)
-        if named is None:
+        picked = named_cases(manifest, args.cases)
+        if picked is None:
             return 1
-        chosen = named
+        chosen = picked
     else:
         chosen = unfinished_cases(layout, failed=args.failed)
     if not chosen:

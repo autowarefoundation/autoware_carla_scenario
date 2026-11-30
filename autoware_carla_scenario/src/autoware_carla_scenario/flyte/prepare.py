@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 import shlex
 import sys
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,10 +20,10 @@ from typing import TYPE_CHECKING, Any
 from ..slurm.manifest import BatchLayout, write_json
 from ..slurm.queue import _chunks
 from ..slurm.submit import (
-    _now,
-    batch_launcher,
     batch_manifest,
+    make_task_dirs,
     manifest_cases,
+    new_submission,
     refuse_existing_batch,
 )
 from .settings import FLYTE, FlyteSettings
@@ -32,7 +31,20 @@ from .settings import FLYTE, FlyteSettings
 if TYPE_CHECKING:
     from omegaconf import DictConfig
 
-__all__ = ["add_submission", "prepare_batch", "task_plan"]
+__all__ = ["add_submission", "is_flyte_batch", "prepare_batch", "task_plan"]
+
+
+def is_flyte_batch(layout: BatchLayout) -> bool:
+    """Whether *layout* holds a ``launcher=flyte`` batch: its first
+    submission's record, which is small, says ``"scheduler": "flyte"``
+    (the manifest, which holds every case's config, says so too, for
+    ``collect``).  ``False`` for a SLURM batch, a batch with no submission,
+    and one whose record cannot be read."""
+    submissions = layout.submissions()
+    if not submissions:
+        return False
+    record = layout.submission_record(submissions[0])
+    return record is not None and record.get("scheduler") == FLYTE
 
 
 def add_submission(
@@ -41,30 +53,20 @@ def add_submission(
     """Record *case_indices* of the batch as a new submission, split into
     tasks of ``settings.chunk_size`` cases (in order); its index.
 
-    The record is what a SLURM submission's is, with ``"scheduler":
-    "flyte"`` and no job id: the tasks read their cases from it
-    (``slurm.worker``), and ``collect`` which task was to run each case.
+    The record is a SLURM submission's (``slurm.submit.new_submission``),
+    with ``"scheduler": "flyte"`` and no job id: the tasks read their cases
+    from it (``slurm.worker``), and ``collect`` which task was to run each.
 
     Raises:
         ValueError: *case_indices* is empty.
     """
     if not case_indices:
         raise ValueError("no case to run")
-    chunks = _chunks(list(case_indices), settings.chunk_size(len(case_indices)))
-    submission: dict[str, Any] = {
-        "index": None,
-        "created": _now(),
-        "submitted_at": time.time(),
-        "scheduler": FLYTE,
-        "cases": list(case_indices),
-        "chunks": chunks,
-        "launcher": settings.to_dict(),
-        "job_id": None,
-        "collect_job_id": None,
-    }
-    layout.logs.mkdir(parents=True, exist_ok=True)
-    (layout.root / "tasks").mkdir(parents=True, exist_ok=True)
-    (layout.root / "results").mkdir(parents=True, exist_ok=True)
+    chunks = _chunks(case_indices, settings.chunk_size(len(case_indices)))
+    submission = new_submission(
+        case_indices, chunks, settings.to_dict(), scheduler=FLYTE
+    )
+    make_task_dirs(layout)
     index = layout.reserve_submission(submission)
     write_json(layout.submission(index), submission)
     return index
@@ -84,17 +86,17 @@ def task_plan(layout: BatchLayout, index: int) -> dict[str, Any]:
             f"the submission record {layout.submission(index)} is missing or "
             "cannot be read"
         )
-    tasks = len(record.chunk_list())
     return {
         "batch_dir": str(layout.batch_dir),
         "submission": index,
         "cases": record.size_of("cases"),
-        "tasks": list(range(tasks)),
+        "tasks": list(range(len(record.chunk_list()))),
     }
 
 
 def prepare_batch(
     *,
+    settings: FlyteSettings,
     scenario_names: list[str],
     cases: Sequence[tuple[str, list[str]]],
     labels: list[str],
@@ -110,18 +112,16 @@ def prepare_batch(
     """Write a built and checked batch's manifest and its first submission,
     to be run by a Flyte workflow; the exit status (0).
 
-    The arguments are :func:`..slurm.submit.submit_batch`'s, which a
-    ``launcher=slurm`` batch is given.  Nothing is submitted: the workflow
-    reads the tasks to map over with ``scenario-flyte tasks``.
+    *settings* are the batch's ``launcher.*``, read before it was built; the
+    rest are :func:`..slurm.submit.submit_batch`'s, which a ``launcher=slurm``
+    batch is given.  Nothing is submitted: the workflow reads the tasks to
+    map over with ``scenario-flyte tasks``.
 
     Raises:
         FileExistsError: *output_dir* holds a batch already.
-        ValueError: A launcher setting is refused, or the cases' differ.
     """
     layout = BatchLayout(output_dir)
     refuse_existing_batch(layout, "Flyte", "scenario-flyte")
-    raw = batch_launcher(configs)
-    settings = FlyteSettings.from_mapping(raw if isinstance(raw, dict) else {})
     manifest = batch_manifest(
         version=1,
         scheduler=FLYTE,
@@ -146,13 +146,13 @@ def prepare_batch(
     )
     # Only the user's, as a SLURM batch's (write_json, 0600).
     write_json(layout.manifest, manifest)
-    index = add_submission(layout, settings, list(range(len(labels))))
-    plan = task_plan(layout, index)
+    add_submission(layout, settings, list(range(len(labels))))
+    size = settings.chunk_size(len(labels))
+    tasks = -(-len(labels) // size)
     target = shlex.quote(str(layout.batch_dir))
     print(  # noqa: T201
-        f"Flyte batch: {len(labels)} case(s) in {len(plan['tasks'])} task(s) of "
-        f"up to {settings.chunk_size(len(labels))} case(s); outputs in "
-        f"{layout.batch_dir}\n"
+        f"Flyte batch: {len(labels)} case(s) in {tasks} task(s) of up to {size} "
+        f"case(s); outputs in {layout.batch_dir}\n"
         f"  tasks to map over: scenario-flyte tasks {target}\n"
         f"  run task N:        scenario-flyte run-task {target} N\n"
         f"  then collect:      scenario-flyte collect {target}",

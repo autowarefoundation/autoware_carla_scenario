@@ -230,10 +230,13 @@ def _parser() -> argparse.ArgumentParser:
 
 def _flyte_batch(path: str, own_files: bool) -> bool:
     """Whether *path* holds a ``launcher=flyte`` batch (docs/flyte.md), which
-    has no SLURM job to follow, resubmit or cancel.  A batch whose manifest
-    cannot be read is left to the command, which says why."""
+    has no SLURM job to follow, resubmit or cancel: read off its first
+    submission's record, not the manifest.  A batch whose records cannot be
+    read is left to the command, which says why."""
+    from ..flyte.prepare import is_flyte_batch  # noqa: PLC0415
+
     try:
-        return _layout(path, own_files).read_manifest().is_flyte()
+        return is_flyte_batch(_layout(path, own_files))
     except Exception:  # noqa: BLE001 - the command reports it
         return False
 

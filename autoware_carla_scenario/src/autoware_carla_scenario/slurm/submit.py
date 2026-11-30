@@ -148,13 +148,9 @@ def submit_batch(
     (``examples.run.batch_settings_cases``): every task decides them from
     those, as a local batch does, whichever cases it runs.
     """
-
     layout = BatchLayout(output_dir)
     refuse_existing_batch(layout)
-    raw = batch_launcher(configs)
-    settings = SlurmSettings.from_mapping(
-        cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
-    )
+    settings = SlurmSettings.from_mapping(batch_launcher(configs))
     if wait is not None:
         settings = settings.replace(wait=wait)
 
@@ -216,9 +212,9 @@ def refuse_existing_batch(
         )
 
 
-def batch_launcher(configs: Sequence["DictConfig"]) -> Any:
+def batch_launcher(configs: Sequence["DictConfig"]) -> dict[str, Any]:
     """The ``launcher`` settings every case of the batch shares, resolved
-    (``{}`` when they have none).
+    (``{}`` when they have none, or none that is a mapping).
 
     Raises:
         ValueError: The cases' launcher settings differ.
@@ -234,7 +230,8 @@ def batch_launcher(configs: Sequence["DictConfig"]) -> Any:
             "batch scenarios must share their launcher settings; set launcher.* "
             "on the command line rather than in a scenario's config"
         )
-    return launchers[0]
+    first = launchers[0]
+    return cast(dict[str, Any], first) if isinstance(first, dict) else {}
 
 
 def manifest_cases(
@@ -386,6 +383,36 @@ def _collect_command(
     return scripts._collect_command(layout, inputs, settings, job, script)
 
 
+def new_submission(
+    case_indices: list[int],
+    chunks: list[list[int]],
+    launcher: dict[str, Any],
+    **extra: Any,
+) -> dict[str, Any]:
+    """A submission's record before its index is reserved: its cases, the
+    chunk each task runs, the launcher settings, and no job yet; *extra*
+    after them (a Flyte submission's ``scheduler``, docs/flyte.md)."""
+    return {
+        "index": None,
+        "created": _now(),
+        "submitted_at": time.time(),
+        "cases": list(case_indices),
+        "chunks": chunks,
+        "launcher": launcher,
+        "job_id": None,
+        "collect_job_id": None,
+        **extra,
+    }
+
+
+def make_task_dirs(layout: BatchLayout) -> None:
+    """The directories a batch's tasks write into: their logs, their
+    statuses and their cases' outcomes."""
+    layout.logs.mkdir(parents=True, exist_ok=True)
+    (layout.root / "tasks").mkdir(parents=True, exist_ok=True)
+    (layout.root / "results").mkdir(parents=True, exist_ok=True)
+
+
 def submit_cases(
     layout: BatchLayout,
     manifest: dict[str, Any] | Manifest,
@@ -428,16 +455,7 @@ def submit_cases(
             f"({limit}) allows: set launcher.cases_per_task to at least {least}, "
             "or unset it to have the cases spread within the limit (docs/slurm.md)"
         )
-    submission: dict[str, Any] = {
-        "index": None,
-        "created": _now(),
-        "submitted_at": time.time(),
-        "cases": list(case_indices),
-        "chunks": chunks,
-        "launcher": settings.to_dict(),
-        "job_id": None,
-        "collect_job_id": None,
-    }
+    submission = new_submission(case_indices, chunks, settings.to_dict())
     # Written before sbatch: a task that starts at once reads its chunk here.
     # Created exclusively, which reserves the index; job_id None until
     # sbatch returns marks it in flight (manifest.sbatch_in_flight).
@@ -445,9 +463,7 @@ def submit_cases(
     try:
         script = layout.job_script(index)
         _write_script(script, job_script(layout, manifest, settings, index))
-        layout.logs.mkdir(parents=True, exist_ok=True)
-        (layout.root / "tasks").mkdir(parents=True, exist_ok=True)
-        (layout.root / "results").mkdir(parents=True, exist_ok=True)
+        make_task_dirs(layout)
         if before_sbatch is not None:
             before_sbatch(index)
         command = sbatch_command(layout, settings, script, len(chunks))

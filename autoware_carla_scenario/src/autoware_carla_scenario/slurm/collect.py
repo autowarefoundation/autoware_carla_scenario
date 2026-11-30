@@ -250,8 +250,8 @@ def _stopped_before(
     )
 
 
-def _stale_message(reason: str, target: str, tool: str = _SLURM_TOOL) -> str:
-    return f"Stale result: {reason}. Run the case again with: {tool} resubmit {target}"
+def _stale_message(reason: str, again: str) -> str:
+    return f"Stale result: {reason}. Run the case again with: {again}"
 
 
 #: What a missing case's message advises (#1803), in the order of
@@ -495,19 +495,17 @@ def _error_result(message: str) -> RecordedResult:
     return RecordedResult(members)
 
 
-def _no_verdict_message(
-    layout: BatchLayout, case: int, target: str, tool: str = _SLURM_TOOL
-) -> str:
+def _no_verdict_message(layout: BatchLayout, case: int, again: str) -> str:
     return (
         f"No verdict: {layout.result(case)} holds no result whose `passed` "
         "is true or false, with a string `message`, a number "
         "`elapsed_seconds`, and `condition_statuses` and a `failure` that "
         "can be read. "
-        f"Run the case again with: {tool} resubmit {target}"
+        f"Run the case again with: {again}"
     )
 
 
-def _flyte_missing_message(layout: BatchLayout, case: int, target: str) -> str:
+def _flyte_missing_message(layout: BatchLayout, case: int, again: str) -> str:
     """The message of *case* of a ``launcher=flyte`` batch, which has no
     outcome (docs/flyte.md): which task of which submission was to run it,
     and what its status says.  Flyte, not SLURM, runs the tasks, so there is
@@ -527,7 +525,7 @@ def _flyte_missing_message(layout: BatchLayout, case: int, target: str) -> str:
             detail += f": {error}"
     return (
         f"No result: the case did not finish under Flyte ({detail}). "
-        f"Run it again with: {_FLYTE_TOOL} resubmit {target}"
+        f"Run it again with: {again}"
     )
 
 
@@ -571,7 +569,8 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
     # A launcher=flyte batch's tasks are Flyte's (docs/flyte.md): its hints
     # name scenario-flyte, and ask no SLURM queue.
     flyte = manifest.is_flyte()
-    tool = _FLYTE_TOOL if flyte else _SLURM_TOOL
+    # The command that runs cases again, as every hint below names it.
+    again = f"{_FLYTE_TOOL if flyte else _SLURM_TOOL} resubmit {target}"
     labels: list[str] = []
     results: list[RecordedResult] = []
     errored: list[int] = []
@@ -595,7 +594,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             missing.append(position)
             if flyte:
                 results.append(
-                    _error_result(_flyte_missing_message(layout, index, target))
+                    _error_result(_flyte_missing_message(layout, index, again))
                 )
                 continue
             message, kind, about = _missing_message(layout, index, target)
@@ -608,7 +607,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         reason = stale_reason(layout, index, outcome)
         if reason is not None:
             stale.append(position)
-            results.append(_error_result(_stale_message(reason, target, tool)))
+            results.append(_error_result(_stale_message(reason, again)))
             continue
         # Reported whatever the result holds: the task recorded why (#1726).
         rerun_error = record.rerun_error
@@ -617,9 +616,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         result = record.result()
         if result is None or recorded_verdict(record) is None:
             unreadable.append(position)
-            results.append(
-                _error_result(_no_verdict_message(layout, index, target, tool))
-            )
+            results.append(_error_result(_no_verdict_message(layout, index, again)))
             continue
         results.append(RecordedResult(result))
         if record.errored:
@@ -646,14 +643,14 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         print(  # noqa: T201
             f"{len(unreadable)} case(s) have a result with no verdict: "
             + ", ".join(labels[i] for i in unreadable)
-            + f"\nRun them again with: {tool} resubmit {target}"
+            + f"\nRun them again with: {again}"
         )
     if stale and not quiet_hint:
         print(  # noqa: T201
             f"{len(stale)} case(s) have a stale result (the submission that "
             "was to run them again stopped before it reached them): "
             + ", ".join(labels[i] for i in stale)
-            + f"\nRun them again with: {tool} resubmit {target}"
+            + f"\nRun them again with: {again}"
         )
     if missing and not quiet_hint:
         print(  # noqa: T201
@@ -661,7 +658,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             + ", ".join(labels[i] for i in missing)
             + "\n"
             + (
-                f"Run them again with: {tool} resubmit {target}"
+                f"Run them again with: {again}"
                 if flyte
                 else _missing_hint(layout, target, advice)
             )

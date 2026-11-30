@@ -11,7 +11,6 @@ exactly what the same batch run here reports.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -65,7 +64,7 @@ _CONF = (
 )
 
 
-def _flyte(env: SimpleNamespace, *extra: str) -> list[str]:
+def _flyte(env: SimpleNamespace) -> list[str]:
     """A Flyte batch's overrides, on the test's own ports."""
     return [
         *_SWEEP,
@@ -73,13 +72,12 @@ def _flyte(env: SimpleNamespace, *extra: str) -> list[str]:
         "launcher.cases_per_task=3",
         f"launcher.port_base={env.port_base}",
         f"launcher.port_slots={RANGE_SLOTS}",
-        *extra,
     ]
 
 
-def _plan(batch: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> Any:
+def _plan(batch: Path, capsys: pytest.CaptureFixture[str]) -> Any:
     capsys.readouterr()
-    assert flyte_cli.main(["tasks", str(batch), *extra]) == 0
+    assert flyte_cli.main(["tasks", str(batch)]) == 0
     return json.loads(capsys.readouterr().out)
 
 
@@ -96,7 +94,6 @@ def _run_task(batch: Path, task: int, *extra: str) -> int:
             str(task),
             *extra,
         ],
-        env=os.environ.copy(),
         capture_output=True,
         text=True,
         timeout=300,
@@ -242,13 +239,10 @@ def test_a_flyte_batch_is_refused_a_setting_before_anything_is_built(
         assert key in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("flag", [{"wait": False}])
-def test_no_wait_is_refused_with_flyte(
-    env: SimpleNamespace, flag: dict[str, Any]
-) -> None:
+def test_no_wait_is_refused_with_flyte(env: SimpleNamespace) -> None:
     with pytest.raises(SystemExit) as exited:
         env.run.run_batch(
-            ["intersection_passing/straight_3npc"], ["launcher=flyte"], **flag
+            ["intersection_passing/straight_3npc"], ["launcher=flyte"], wait=False
         )
     assert exited.value.code == 2
 
@@ -261,6 +255,7 @@ def test_a_directory_holding_a_batch_is_refused(
 
     with pytest.raises(FileExistsError, match="already holds a Flyte batch"):
         prepare_batch(
+            settings=FlyteSettings(),
             scenario_names=[],
             cases=[],
             labels=[],
@@ -278,36 +273,35 @@ def test_a_directory_holding_a_batch_is_refused(
 # ---------------------------------------------------------------------------
 
 
-def _manifest(batch: Path, **extra: Any) -> BatchLayout:
+def _batch(batch: Path, **extra: Any) -> None:
+    """A batch of no case: its manifest and a submission, each with *extra*."""
     layout = BatchLayout(batch)
     write_json(
         layout.manifest,
         {"version": 1, "batch_dir": str(batch), "launcher": {}, "cases": [], **extra},
     )
-    return layout
+    layout.submission(0).parent.mkdir(parents=True)
+    write_json(layout.submission(0), {"index": 0, "chunks": [], **extra})
 
 
 @pytest.mark.parametrize("command", ["status", "wait", "resubmit", "cancel"])
 def test_scenario_slurm_refuses_a_flyte_batch(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
-    _manifest(tmp_path, scheduler="flyte", launcher={"type": "flyte"})
+    _batch(tmp_path, scheduler="flyte", launcher={"type": "flyte"})
     assert slurm_cli.main([command, str(tmp_path)]) == 1
     err = capsys.readouterr().err
     assert "launcher=flyte batch" in err and "scenario-flyte" in err
 
 
 @pytest.mark.parametrize(
-    "argv", [["tasks"], ["run-task", "{dir}", "0"], ["collect"], ["resubmit"]]
+    "argv", [["tasks"], ["run-task", "0"], ["collect"], ["resubmit"]]
 )
 def test_scenario_flyte_refuses_a_slurm_batch(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    _manifest(tmp_path)
-    args = [a.format(dir=tmp_path) for a in argv]
-    if "{dir}" not in argv:
-        args.append(str(tmp_path))
-    assert flyte_cli.main(args) == 1
+    _batch(tmp_path)
+    assert flyte_cli.main([argv[0], str(tmp_path), *argv[1:]]) == 1
     assert "holds a SLURM batch, not a launcher=flyte one" in capsys.readouterr().err
 
 
@@ -315,7 +309,7 @@ def test_scenario_flyte_says_a_directory_holds_no_batch(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert flyte_cli.main(["tasks", str(tmp_path)]) == 1
-    assert "holds no SLURM batch" in capsys.readouterr().err
+    assert "holds no batch" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
