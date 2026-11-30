@@ -70,9 +70,10 @@ The GPU memory is checked on the GPUs `docker run` gives the container:
 
 - `gpus: auto`: the GPU the preparer places it on, and it is started with
   `--gpus device=<that GPU>` (by UUID under `CUDA_VISIBLE_DEVICES`). Each of
-  these, the largest first, is placed on the GPU with the most room left. When that leaves one without room, the
-  other ways to place them are tried, and the run is refused only when none
-  fits them all; the message then names the ones the first placement left out;
+  these, the largest first, is placed on the GPU with the most room left.
+  When that leaves one without room, the other ways to place them are tried,
+  and the run is refused only when none fits them all; the message then names
+  the ones the first placement left out;
 - `gpus: device=N`: GPU `N`;
 - `gpus: '"device=N,M"'` (quoted, as `docker run --gpus` takes a list): each
   GPU listed. Without the quotes (`gpus: device=N,M`) it is refused before
