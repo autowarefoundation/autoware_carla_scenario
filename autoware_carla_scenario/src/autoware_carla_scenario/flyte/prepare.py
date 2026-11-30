@@ -17,7 +17,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..slurm.manifest import BatchLayout, write_json
+from ..slurm.manifest import BatchLayout, read_json, write_json
 from ..slurm.queue import _chunks
 from ..slurm.submit import (
     batch_manifest,
@@ -43,8 +43,17 @@ def is_flyte_batch(layout: BatchLayout) -> bool:
     submissions = layout.submissions()
     if not submissions:
         return False
-    record = layout.submission_record(submissions[0])
-    return record is not None and record.get("scheduler") == FLYTE
+    path = layout.submission(submissions[0])
+    if not layout.own(path):
+        return False
+    # Read here, not with layout.submission_record(), which warns of a
+    # record it cannot read: scenario-slurm asks this of every batch, and
+    # says nothing more of a SLURM one than it did.
+    try:
+        record = read_json(path)
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(record, dict) and record.get("scheduler") == FLYTE
 
 
 def add_submission(
