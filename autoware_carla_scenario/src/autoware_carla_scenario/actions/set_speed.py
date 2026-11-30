@@ -140,7 +140,9 @@ class SetSpeedAction(BaseAction):
     *overrides* conflicts with it meanwhile.  Registered for initialization
     it gets one try in that phase, as an absolute immediate change does:
     commanded if the reference has a speed then, else nothing.
-    ``reissue=False`` keeps it to that one try on the tick loop too.
+    With an explicit *reissue* it does not wait: ``reissue=False`` gets one
+    try, and ``reissue=True`` is sent again for its run as an absolute
+    immediate change is, whether or not the reference had a speed.
 
     ``duration`` is deliberately not offered.  A transition stated as a time
     would have to be interpolated open-loop, and a TrafficManager that could
@@ -324,7 +326,7 @@ class SetSpeedAction(BaseAction):
                     label=f"{label}_arrived",
                 )
                 until = arrived
-        elif until is None and relative_to is not None and reissue is not False:
+        elif until is None and relative_to is not None and reissue is None:
             # An immediate relative change: its target is not known until the
             # reference has a speed (#2658), so the run is held open -- the
             # *until* is dropped once the target is commanded (`execute`) and
@@ -384,9 +386,9 @@ class SetSpeedAction(BaseAction):
         speed is the tick loop's, and in the initialization phase it gets its
         one try (:meth:`_settle_start`)."""
         if self._awaits is not None:
-            # Its *until* and its retries are only the waiting: what it needs
-            # is the loop only if told to reissue.
-            return self._reissue is True
+            # Its *until* and its retries are only the waiting, which is the
+            # tick loop's alone: in the initialization phase it gets one try.
+            return False
         return self._until is not None or self.reissues_while_running
 
     def _reissues_by_default(self) -> bool:

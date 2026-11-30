@@ -841,6 +841,18 @@ class TestAnImmediateRelativeChangeWaitsForItsTarget:
         assert action.state is ActionState.COMPLETE
         assert not action.needs_tick_loop
 
+    def test_reissue_true_does_not_wait_either(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        action = SetSpeedAction(
+            entity_name="npc1", relative_to="ego", delta_kmh=5.0, reissue=True
+        )
+
+        _drive(action, _FakeWorld(vehicle), ticks=3)
+
+        assert vehicle.commanded == []
+        assert action.state is ActionState.COMPLETE
+
 
 class TestAnImmediateRelativeChangeHoldsControlAsAnAbsoluteOneDoes:
     """Commanded on the tick it fired, it holds the vehicle's speed for that
