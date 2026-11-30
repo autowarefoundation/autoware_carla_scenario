@@ -679,7 +679,7 @@ class DriverConfig:
     lanelet2_path: str | None = None
 
     #: Whether every drive also carries the run so far as a T4Scene, the scene
-    #: exchange format of tier4/e2e-devkit (docs/t4_scene.md).  Needs
+    #: exchange format of tier4/T4Scene (docs/t4_scene.md).  Needs
     #: :attr:`map_dir` and :attr:`send_renderer_data`.  See
     #: :attr:`DriverClientConfig.t4_scene`.
     t4_scene: bool = False

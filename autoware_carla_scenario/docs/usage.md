@@ -23,7 +23,7 @@ The package provides these CLI commands:
 | [`scenario-editor`](scenario_editor.md) | FastAPI + Uvicorn | Web UI for authoring scenarios and exporting reproducible packages |
 | [`scenario-agent`](coding_agents.md) | argparse | Install the scenario-writing skills into Claude Code or Codex and start the agent; needs the `agent` extra |
 | [`scenario-hils`](hils.md) | argparse | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); needs the `hils` extra |
-| [`scenario-t4scene`](t4_scene.md) | argparse | Write runs' trajectory logs as T4Scenes for tier4/e2e-devkit |
+| [`scenario-t4scene`](t4_scene.md) | argparse | Write runs' trajectory logs as T4Scenes (tier4/T4Scene) |
 | [`scenario-wosac`](wosac.md) | argparse | Write runs' trajectory logs as WOSAC rollouts, and pack them as a submission |
 
 `viewer` and `scenario-editor` are separate applications on separate ports, and
@@ -1371,7 +1371,7 @@ step, and the box of every vehicle and pedestrian from CARLA's ground truth
 
 With `t4scene.enabled=true` each run's trajectory log is also written as a
 T4Scene, `{ScenarioName}.t4scene.pb` with its map, `{ScenarioName}.t4scene.map.pb`,
-the scene tier4/e2e-devkit decodes, scores and draws ([T4 Scene](t4_scene.md));
+the scene exchange format of tier4/T4Scene ([T4 Scene](t4_scene.md));
 `scenario-t4scene <output dir>` does the same after a run.
 
 #### The switches
@@ -1857,7 +1857,7 @@ started in the same second as another run or a batch gets `HH-MM-SS-1`, then
 | `{ScenarioName}_odd.tar.gz` | The run's ODD as the files it was read from (an ODD read from OpenODD YAML; openodd's transmission archive, named by its revision; see [Versions of an ODD](odd.md#versions-of-an-odd)) |
 | `{ScenarioName}_requirements.lock` | What the run ran with: every installed distribution pinned, in the requirements format (`pip install -r`), headed by the framework, the scenario's package, Python and the platform. A distribution from git is pinned to its commit; an editable one (a checkout) names its directory, commit and whether it had uncommitted changes |
 | `{ScenarioName}_environment.json` | The same, structured; `_result.json` carries its summary (`environment`: the framework, the scenario's package -- the distribution providing the scenario class's module, or, for one installed editable, the checkout holding its file --, key dependencies, and the lock's id -- the SHA-256 of what it pins -- so runs on one environment can be found by it) |
-| `{ScenarioName}.trajectory.jsonl` | The run, tick by tick, and the map, plan, conditions and verdict ([Trajectory Log](trajectory_log.md)); make it a Rerun recording to see the run ([Seeing a run](#seeing-a-run)), or a T4Scene for tier4/e2e-devkit with `scenario-t4scene` ([T4 Scene](t4_scene.md)), or a Waymo Open Sim Agents Challenge rollout with `scenario-wosac` ([WOSAC Rollouts](wosac.md)) |
+| `{ScenarioName}.trajectory.jsonl` | The run, tick by tick, and the map, plan, conditions and verdict ([Trajectory Log](trajectory_log.md)); make it a Rerun recording to see the run ([Seeing a run](#seeing-a-run)), or a T4Scene (tier4/T4Scene) with `scenario-t4scene` ([T4 Scene](t4_scene.md)), or a Waymo Open Sim Agents Challenge rollout with `scenario-wosac` ([WOSAC Rollouts](wosac.md)) |
 | `{ScenarioName}.rrd` | The Rerun recording of the trajectory log, with `rerun.enabled=true` ([Seeing a run](#seeing-a-run)) |
 | `{ScenarioName}.sensors.rrd` | The driver's sensors recorded during the run (`rerun.lidar`, `rerun.cameras`); merged into `{ScenarioName}.rrd` and removed, so only left behind by a run or merge that did not finish ([Sensors in the recording](#sensors-in-the-recording)) |
 | `{ScenarioName}.metrics.rrd` | No longer written: the converter draws the metrics itself ([Metrics in the recording](#metrics-in-the-recording)). Older versions wrote the run's metrics here before merging them into `{ScenarioName}.rrd`, so one is only left behind by such a version's run killed during that merge; it still counts as the run's output |

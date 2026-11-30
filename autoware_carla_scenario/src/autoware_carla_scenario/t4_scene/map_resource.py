@@ -7,9 +7,9 @@ Lanelet2 OSM XML whose nodes carry their exact coordinates, in the frame the
 map was loaded in, as ``local_x``/``local_y``/``ele`` tags, with ``lat``/``lon``
 the same coordinates through a Mercator projector at (0, 0) -- auxiliary
 values that keep Lanelet2's boundary alignment right when the file is read
-back, not a geolocation.  This is the devkit's own encoder
-(``t4_e2e_devkit.maps.io.osm_bytes``), rewritten on Lanelet2 and the standard
-library so the export needs neither the devkit nor its torch.  The OSM bytes
+back, not a geolocation.  This is T4Scene's own encoder
+(``t4scene.protobuf._lanelet.osm_bytes``), rewritten on Lanelet2 and the standard
+library so the export needs no ``t4scene`` install.  The OSM bytes
 and their digest are t4_scene.osm's (:func:`local_meters_osm`,
 :func:`resource_digest`), which Codon checks (#2116), re-exported here.
 """

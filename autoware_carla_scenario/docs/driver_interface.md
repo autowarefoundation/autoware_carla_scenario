@@ -967,7 +967,7 @@ the Python modules and checks them, and the framework imports them from
 `carla_driver_interface.protocol`. Its own documentation gives their provenance.
 
 `autoware_carla_scenario/scripts/compile_protos.py` compiles only the contracts this
-repository owns or vendors itself -- `AutowareBridge`, tier4/e2e-devkit's T4Scene and
+repository owns or vendors itself -- `AutowareBridge`, tier4/T4Scene's T4Scene contract and
 `PedestrianMotion` -- and `test_proto_generated.py` fails if their committed modules
 drift from the `.proto` files (`compile_protos.py --check` runs the same check). See
 `autoware_carla_scenario/proto/README.md`.

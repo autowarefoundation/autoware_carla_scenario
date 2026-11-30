@@ -318,7 +318,9 @@ class LiveT4Scene:
             road_ahead_origin: Where the ego was, map frame, as the policy
                 was told when the road ahead was sent; by default the
                 current row's pose.
-            goal_pose: ``(x, y, yaw)`` in the map frame.
+            goal_pose: ``(x, y, yaw)`` in the map frame, sent as every row's
+                goal-to-scene transform (``goal_poses_3d``) with ``z`` 0 and
+                no roll or pitch.
         """
         if self._stopped:
             return None
@@ -362,9 +364,13 @@ class LiveT4Scene:
             _route_on_every_row(scene, _route_data(route_lanelet_ids), rows)
         if goal_pose is not None:
             x, y, yaw = (float(v) for v in goal_pose)
-            scene.goal_poses.CopyFrom(
-                _array(np.tile([x, y, math.cos(yaw), math.sin(yaw)], (rows, 1)), "f8")
-            )
+            goal = np.eye(4)
+            goal[:2, :2] = [
+                [math.cos(yaw), -math.sin(yaw)],
+                [math.sin(yaw), math.cos(yaw)],
+            ]
+            goal[:2, 3] = (x, y)
+            scene.goal_poses_3d.CopyFrom(_array(np.tile(goal, (rows, 1, 1)), "f8"))
         return scene
 
     def _lights_on(self, loaded: _Map) -> dict[int, int]:

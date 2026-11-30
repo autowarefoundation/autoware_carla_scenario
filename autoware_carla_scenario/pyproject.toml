@@ -110,9 +110,10 @@ dependencies = [
     # floor or a later 2.x. A policy in another process may be on another
     # major: the contract revision each side declares on the wire
     # (`carla_driver_interface.contract`) covers that.
-    # 2.4.2: its T4SceneDriver reads the T4Scene codec from tier4/e2e-devkit's
-    # t4_scene_proto (2.4.1), which this package's vendored contract matches,
-    # and names a policy by a devkit T4Driver's name attribute.
+    # 2.4.2: its T4SceneDriver names a policy by a devkit T4Driver's name
+    # attribute. The scenes this package sends are tier4/T4Scene's contract
+    # (v0.0.0, vendored); a T4SceneDriver that decodes them with the `t4scene`
+    # package, not the devkit's older contract, needs a release after 2.5.0.
     "carla-driver-interface>=2.4.2,<3",
     "grpcio>=1.60",
     # The vendored modules are protobuf 4.25 gencode, which every runtime from
@@ -285,7 +286,7 @@ scenario-editor = "autoware_carla_scenario.editor:main"
 scenario-agent = "autoware_carla_scenario.agent.cli:main"
 # Stream the run's ego to ECUs under test (the `hils` extra; docs/hils.md).
 scenario-hils = "autoware_carla_scenario.hils.cli:main"
-# Write runs' trajectory logs as T4Scenes for tier4/e2e-devkit (docs/t4_scene.md).
+# Write runs' trajectory logs as T4Scenes, tier4/T4Scene's format (docs/t4_scene.md).
 scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
 # Write runs' trajectory logs as Waymo Open Sim Agents Challenge rollouts, and
 # pack them by scenario as a submission (docs/wosac.md).

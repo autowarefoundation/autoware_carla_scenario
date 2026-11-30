@@ -573,7 +573,7 @@ class DriverClientConfig:
 
     t4_scene: bool = False
     """Whether every drive also carries the rollout so far as a T4Scene
-    (``CarlaRendererData.t4_scene``), the exchange format of tier4/e2e-devkit,
+    (``CarlaRendererData.t4_scene``), the exchange format of tier4/T4Scene,
     for a policy that plans from scenes (``carla_driver_interface``'s
     ``T4SceneDriver``).
 

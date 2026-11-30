@@ -1,8 +1,7 @@
-// Experimental public Scene exchange contract, not a dataset storage format.
-// Contract version: 0.1.0
-// Usage: README.md; history: CHANGELOG.md.
+// Public Scene exchange contract.
+// See README.md for the wire contract.
 syntax = "proto3";
-package t4.devkit.experimental.v1;
+package t4scene.protobuf;
 
 // Component timestamps identify the time represented by the accompanying data.
 // Raw samples use measurement time; interpolated or motion-compensated results
@@ -86,26 +85,21 @@ message EgoShape {
   optional double base_link_to_rear_axle = 5;
 }
 message EgoSequence {
-  NumericArray poses = 1 [deprecated = true]; // float64 [T,3] x/y/yaw, metres/radians, Scene axes.
-  NumericArray velocities = 2 [deprecated = true]; // float64 [T,2], m/s, Scene axes.
-  NumericArray accelerations = 3 [deprecated = true]; // float64 [T,2], m/s^2, Scene axes.
-  EgoShape shape = 4;
-  NumericArray available = 5; // bool [T], no masked elements; absent means every time present.
-  NumericArray longitudinal_speeds = 6 [deprecated = true]; // float64 [T], signed forward m/s.
-  NumericArray angular_velocities = 7 [deprecated = true]; // float64 [T,3], body x/y/z, rad/s; masks per axis.
-  NumericArray tire_steering_angles = 8; // float64 [T], rad.
-  NumericArray steering_wheel_angles = 9; // float64 [T], rad.
+  EgoShape shape = 1;
+  NumericArray available = 2; // bool [T], no masked elements; absent means every time present.
+  NumericArray tire_steering_angles = 3; // float64 [T], rad.
+  NumericArray steering_wheel_angles = 4; // float64 [T], rad.
   // int64 [T]: unknown=0, disabled=1, left=2, right=3, hazard=4.
-  NumericArray turn_indicators = 10;
-  NumericArray poses_3d = 11; // float64 [T,4,4], vehicle-to-Scene transforms (partial translation allowed), metres.
-  NumericArray odometry_timestamps_ns = 12; // int64 [T], reference ns, masks mark unknown.
-  NumericArray acceleration_timestamps_ns = 13; // int64 [T].
-  NumericArray tire_steering_timestamps_ns = 14; // int64 [T].
-  NumericArray steering_wheel_timestamps_ns = 15; // int64 [T].
-  NumericArray turn_indicator_timestamps_ns = 16; // int64 [T].
-  NumericArray velocities_3d = 17; // float64 [T,3], Scene axes, m/s.
-  NumericArray accelerations_3d = 18; // float64 [T,3], Scene axes, m/s^2.
-  NumericArray angular_velocities_3d = 19; // float64 [T,3], Scene axes, rad/s.
+  NumericArray turn_indicators = 5;
+  NumericArray poses_3d = 6; // float64 [T,4,4], vehicle-to-Scene transforms (partial translation allowed), metres.
+  NumericArray odometry_timestamps_ns = 7; // int64 [T], reference ns, masks mark unknown.
+  NumericArray acceleration_timestamps_ns = 8; // int64 [T].
+  NumericArray tire_steering_timestamps_ns = 9; // int64 [T].
+  NumericArray steering_wheel_timestamps_ns = 10; // int64 [T].
+  NumericArray turn_indicator_timestamps_ns = 11; // int64 [T].
+  NumericArray velocities_3d = 12; // float64 [T,3], Scene axes, m/s.
+  NumericArray accelerations_3d = 13; // float64 [T,3], Scene axes, m/s^2.
+  NumericArray angular_velocities_3d = 14; // float64 [T,3], Scene axes, rad/s.
 }
 message OptionalString { optional string value = 1; }
 message StringColumn { repeated OptionalString values = 1; }
@@ -131,8 +125,7 @@ message CylinderAnnotations {
   NumericArray labels = 5; // int64 [N], public ObjectCategory values.
   StringColumn track_ids = 6; // [N], known IDs unique across groups within a batch.
   NumericArray orientations = 7; // float64 [N,4], object-to-Frame/Scene xyzw quaternion.
-  NumericArray diameters = 8; // float64 [N], diameter, metres.
-  NumericArray heights = 9; // float64 [N], object-axis height, metres.
+  NumericArray dimensions = 8; // float64 [N,3], width/length/height in object axes, metres.
 }
 message PolygonAnnotations {
   NumericArray positions = 1; // float64 [N,3], metres, Frame/Scene axes.
@@ -172,16 +165,14 @@ message T4Scene {
   NumericArray frame_indices = 4; // int64 [T], original source indices; no masked elements.
   EgoSequence ego = 5;
   AnnotationSequence annotations = 6;
-  Pose2D global_origin = 7; // World pose of the Scene axes.
-  RigidTransform3D global_origin_3d = 8; // Scene-to-world.
-  NumericArray goal_poses = 9; // float64 [T,4] Scene x/y/cos(yaw)/sin(yaw).
-  NumericArray goal_poses_3d = 10; // float64 [T,4,4] goal-to-Scene transforms.
-  MapReference map = 11; // One static map for the interval; no map bytes in a Scene.
-  RouteSequence routes = 12; // Optional timestamped routes; IDs refer to the static Scene map.
-  TrafficLightSequence traffic_lights = 13;
-  CameraSequence cameras = 14; // Already-loaded pixels only; no implicit IO.
-  LidarSequence lidar = 15; // Already-loaded arrays only; no implicit IO.
-  ModelData model_data = 16; // Absent differs from a present empty dictionary.
+  RigidTransform3D global_origin_3d = 7; // Scene-to-world.
+  NumericArray goal_poses_3d = 8; // float64 [T,4,4] goal-to-Scene transforms; whole rows may be masked.
+  MapReference map = 9; // One static map for the interval; no map bytes in a Scene.
+  RouteSequence routes = 10; // Optional timestamped routes; IDs refer to the static Scene map.
+  TrafficLightSequence traffic_lights = 11;
+  CameraSequence cameras = 12; // Already-loaded pixels only; no implicit IO.
+  LidarSequence lidar = 13; // Already-loaded arrays only; no implicit IO.
+  ModelData model_data = 14; // Absent differs from a present empty dictionary.
 }
 
 // Registered separately, once per resource. SHA-256 covers the encoding,
@@ -192,6 +183,8 @@ message MapResource {
     LANELET2_OSM = 1;
     // simple-lanelet2 object-graph snapshot, including its own format version.
     SIMPLE_LANELET2_SNAPSHOT = 2;
+    // lanelet2_io native .bin archive for compatible C++ Lanelet2/Boost builds.
+    LANELET2_BIN = 3;
   }
   enum Projection {
     PROJECTION_UNSPECIFIED = 0;
@@ -217,7 +210,7 @@ message MapReference {
     LOCAL = 2;
   }
   Scope scope = 5;
-  optional bool has_elevation = 7; // Required; false means z is a planar placeholder.
+  optional bool has_elevation = 6; // Required; false means z is a planar placeholder.
 }
 message RouteSegment {
   repeated int64 lane_ids = 1; // Nonempty alternatives; IDs refer to Scene.map.

@@ -1,9 +1,10 @@
 # T4 Scene
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
-the Protobuf exchange contract of tier4/e2e-devkit, TIER IV's repository (not
-public; `t4_scene.proto`, contract 0.1.0), which the devkit decodes into its
-`T4Scene` -- the scene its data lists, scorers and visualisations work on. It
+the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
+(`t4_scene.proto`, release `v0.0.0`), which its `t4scene` package decodes into
+a `T4Scene` -- the scene a planner, a training pipeline or an evaluation tool
+works on. It
 is not the [T4 dataset](t4_dataset.md), the nuScenes-style directory of
 sensor data `t4.enabled` writes during a run: a T4Scene is written from the
 run's log alone, holds no sensor data, and needs neither CARLA nor any extra.
@@ -36,8 +37,9 @@ stands.
 With `driver.t4_scene=true` (`ego.entity=carla_driver`), every drive also
 carries the run so far as a T4Scene, in `CarlaRendererData.t4_scene`
 (carla-driver-interface 2.4 and later), for a policy that plans from scenes --
-`carla_driver_interface`'s `T4SceneDriver`, which hands it to a devkit driver
-(`t4_e2e_devkit.driver.AbstractT4Driver`):
+`carla_driver_interface`'s `T4SceneDriver`, which decodes it with the
+`t4scene` package and hands it to a T4 driver (tier4/e2e-devkit's
+`t4_e2e_devkit.driver.T4Driver`):
 
 ```bash
 uv run scenario scenario=cut_in/left ego.entity=carla_driver \
@@ -135,10 +137,10 @@ always has the map it names beside it.
 
 | T4Scene | From the log |
 |---|---|
-| `scene_metadata` | `scene_id`: the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as the devkit requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict |
+| `scene_metadata` | `scene_id`: the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as T4Scene requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict |
 | `timestamps_ns`, `frame_indices` | One row every `--step` seconds (default 0.1 s, a multiple of the 0.05 s tick) from the first tick to the last: nanoseconds since the first tick, and the CARLA frame of each row |
 | `current_index` | `--current-index` (default 0: the whole run is the recorded future) |
-| `ego` | The actor whose role is `ego` or `hero`, its motion in the contract's 3D fields, all in the scene's axes: `poses_3d` at its `base_link`, `velocities_3d` of its `base_link` (below), `angular_velocities_3d` (rad/s, from the ticks' `angular_velocity`); the devkit derives the planar pose, velocity and longitudinal speed from them, and refuses the legacy `poses`, `velocities`, `accelerations`, `longitudinal_speeds` and `angular_velocities`, which are left unset. Then `available`, `turn_indicators` (the log's `turn_indicators` records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its `shape` |
+| `ego` | The actor whose role is `ego` or `hero`, its motion in the contract's 3D fields, all in the scene's axes: `poses_3d` at its `base_link`, `velocities_3d` of its `base_link` (below), `angular_velocities_3d` (rad/s, from the ticks' `angular_velocity`); a reader derives the planar pose, velocity and longitudinal speed from them (the contract has no planar ego fields). Then `available`, `turn_indicators` (the log's `turn_indicators` records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its `shape` |
 | `annotations` | Every other vehicle and walker within `--max-distance` (default 100 m) of the ego, as a box (the `boxes` group): its box's centre, size `(width, length, height)`, heading and quaternion, velocity, `labels` (`vehicle` 1, `bicycle` 6 for CARLA's bicycle blueprints, `pedestrian` 7) and `track_ids` (the CARLA actor id) |
 | `traffic_lights` | One group per traffic light regulatory element of the map, its one element the round lamp of the CARLA light it shows: colour (red 1, yellow 2, green 3, else unknown 0), shape circle, status on (off for CARLA's `Off`, else unknown), confidence 1. A consumer derives each lanelet's state from the map, as for any source |
 | `map` | The `MapResource`'s SHA-256, `scope` full, with elevation, `map_id` `lanelet2-sha256:{the .osm file's SHA-256}` |
@@ -174,8 +176,9 @@ What the log does not hold is left out, never made up:
 - The scene's axes are Autoware's `map` frame, the Lanelet2 map's, converted
   from CARLA's as the [trajectory log](trajectory_log.md#frames-units-and-time)
   says, with the `mgrs_offset` and `z_offset` of its `map` record. Both the
-  scene and the map are registered at the identity (`global_origin`,
-  `global_origin_3d`), so the devkit draws and scores one against the other.
+  scene and the map are registered at the identity (the scene's
+  `global_origin_3d`, the map reference's `global_origin` and
+  `global_origin_3d`), so a reader draws and scores one against the other.
 - The ego's `base_link` is its **rear axle**, as in T4 data: where the run
   took it to be, which the log's `rear_axle` record says (where the ego put
   it: the driver policy's rig origin, the ROS 2 ego's odometry or the
@@ -219,15 +222,18 @@ projection the run read it with, and written in the contract's one profile,
 `LANELET2_OSM` in `LOCAL_METERS`: OSM XML whose nodes carry their exact map
 coordinates as `local_x`/`local_y`/`ele`, with auxiliary `lat`/`lon` that are
 not a geolocation. Its SHA-256 is over the encoding, the projection and those
-bytes. This is the devkit's own encoding (`t4_e2e_devkit.maps.io.osm_bytes`),
-reimplemented on Lanelet2 so that writing a scene needs neither the devkit nor
-its torch; the devkit's `MapResourceStore.register` verifies it.
+bytes. This is T4Scene's own encoding (`t4scene.protobuf._lanelet.osm_bytes`),
+reimplemented on Lanelet2 so that writing a scene needs no `t4scene` install;
+its `MapResourceStore.register` verifies it.
 
-## Reading it with the devkit
+## Reading it with T4Scene
+
+The `t4scene` package (with its `maps` extra for the map) reads both files.
+It is not on PyPI; install it from the release tag
+(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v0.0.0"`):
 
 ```python
-from t4_e2e_devkit.serialization.protobuf import MapResourceStore, from_proto, t4_scene_pb2
-from t4_e2e_devkit.viz import figure_to_rgb, plot_bev_frame
+from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2
 
 store = MapResourceStore()
 store.register(t4_scene_pb2.MapResource.FromString(open("Run.t4scene.map.pb", "rb").read()))
@@ -235,19 +241,18 @@ scene = from_proto(
     t4_scene_pb2.T4Scene.FromString(open("Run.t4scene.pb", "rb").read()),
     map_resources=store,
 )
-figure, _ = plot_bev_frame(scene, {"ground_truth": None})  # the BEV at current_index
+frame = scene.current_frame  # the row at current_index
 ```
 
-`dataclasses.replace(scene, current_index=i)` moves the anchor, so a video of
-the run is one `plot_bev_frame` per row (the devkit's `FFmpegVideoWriter`
-encodes them).
+`scene.frame_at(i)` reads any other row.
 
 ## The contract
 
-`proto/t4_e2e_devkit/t4_scene.proto` is the devkit's `proto/t4_scene.proto`,
-copied byte for byte; its Python modules are generated into
+`proto/t4scene/t4_scene.proto` is tier4/T4Scene's `t4scene/proto/t4_scene.proto`
+at the `v0.0.0` release, copied byte for byte (Apache-2.0, its `LICENSE` beside
+it); its Python modules are generated into
 `t4_scene/_proto/` by `scripts/compile_protos.py` ([proto/README.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md)).
-Its descriptor keeps the devkit's name, `t4_scene.proto`, and package,
-`t4.devkit.experimental.v1`, so the devkit's bindings and these load into one
-process. The contract is experimental on the devkit's side: when it moves,
-copy the file again and regenerate.
+Its descriptor keeps T4Scene's name, `t4_scene.proto`, and package,
+`t4scene.protobuf`, so the `t4scene` package's bindings and these load into
+one process. When T4Scene releases a new contract, copy the file again from
+that release and regenerate.

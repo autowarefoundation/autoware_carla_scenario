@@ -3,8 +3,8 @@
 The trajectory log (``{stem}.trajectory.jsonl``, docs/trajectory_log.md) holds
 every vehicle, walker and traffic light of the run, tick by tick, in CARLA's
 world frame.  This module reads it back -- no CARLA, no run -- and writes it as
-a T4Scene, the Protobuf exchange contract of tier4/e2e-devkit
-(``t4_scene.proto``, contract 0.1.0): the ego's poses and motion, every other
+a T4Scene, the Protobuf exchange contract of tier4/T4Scene
+(``t4_scene.proto``, release v0.0.0): the ego's poses and motion, every other
 road user near it as a box, and the lights' states on the lanelets they
 govern, on one uniform time grid, in Autoware's ``map`` frame, with the
 Lanelet2 map the run was on as a separate ``MapResource``.  With the map, the
@@ -395,8 +395,11 @@ def _array(
 def _register_in_map_frame(target: Any) -> None:
     """Register *target*'s axes (a ``T4Scene``'s or a ``MapReference``'s) as
     the world's: the scene's poses and the map's points are both in Autoware's
-    ``map`` frame, which is the frame the two are registered in."""
-    target.global_origin.CopyFrom(pb.Pose2D(cos_yaw=1.0))
+    ``map`` frame, which is the frame the two are registered in.  A
+    ``MapReference`` also carries the planar registration, ``global_origin``;
+    a ``T4Scene`` has only the 3D one."""
+    if isinstance(target, pb.MapReference):
+        target.global_origin.CopyFrom(pb.Pose2D(cos_yaw=1.0))
     target.global_origin_3d.CopyFrom(
         pb.RigidTransform3D(
             rotation=pb.Matrix3x3(m00=1.0, m11=1.0, m22=1.0), translation=pb.Vector3()
@@ -547,7 +550,7 @@ def _fill_metadata(scene: pb.T4Scene, log: _Log, stem: str) -> None:
     metadata.scene_id = stem
     if log.world.get("episode") is not None:
         metadata.recording_id = str(log.world["episode"])
-    # Every tag is key:value: the devkit refuses a bare one (common/tags.py).
+    # Every tag is key:value: T4Scene refuses a bare one (data/tags.py).
     metadata.tags.append("source:autoware_carla_scenario")
     if log.map is not None and log.map.get("name"):
         metadata.tags.append(f"map:{log.map['name']}")
@@ -590,9 +593,9 @@ def _fill_ego(
     ego's ``base_link`` would slide sideways at ``yaw_rate * rear_axle``.
 
     The motion goes in the contract's 3D fields, all in the scene's axes:
-    ``poses_3d``, ``velocities_3d`` and ``angular_velocities_3d``.  The devkit
-    derives the planar pose, velocity and longitudinal speed from them, and
-    refuses a scene that also carries the legacy planar fields.
+    ``poses_3d``, ``velocities_3d`` and ``angular_velocities_3d``.  A reader
+    derives the planar pose, velocity and longitudinal speed from them; the
+    contract has no planar fields of its own.
     """
     count = len(frames)
     poses_3d = np.tile(np.eye(4), (count, 1, 1))
@@ -852,7 +855,7 @@ def trajectory_log_to_t4_scene(
 def ego_poses(ego: pb.EgoSequence) -> npt.NDArray[np.float64]:
     """The ego's planar ``base_link`` poses, ``[T, 3]`` x/y/yaw, from its
     ``poses_3d``: the translation's x and y and the rotation's heading, as the
-    devkit derives them."""
+    T4Scene derives them."""
     rows = int(ego.poses_3d.shape[0])
     transforms = np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)
     yaw = np.arctan2(transforms[:, 1, 0], transforms[:, 0, 0])

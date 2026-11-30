@@ -329,7 +329,6 @@ def test_a_log_without_angular_velocity_keeps_the_origins_velocity(
         _velocities(scene.ego)[0], [origin[7], -origin[8]], atol=1e-12
     )
     assert _speeds(scene.ego)[0] == pytest.approx(_SPEED)
-    assert not scene.ego.HasField("angular_velocities")
 
 
 def test_the_axial_flip_is_the_driver_observations() -> None:
@@ -897,8 +896,8 @@ def test_the_map_is_a_resource_the_scene_names(map_export: T4SceneExport) -> Non
     assert reference.has_elevation
     assert reference.map_id.startswith("lanelet2-sha256:")
     # Both in Autoware's map frame: registered alike, at the identity.
+    assert reference.global_origin == pb.Pose2D(cos_yaw=1.0)
     for registered in (export.scene, reference):
-        assert registered.global_origin == pb.Pose2D(cos_yaw=1.0)
         rotation = registered.global_origin_3d.rotation
         assert (rotation.m00, rotation.m11, rotation.m22) == (1.0, 1.0, 1.0)
         assert registered.global_origin_3d.translation == pb.Vector3()
@@ -1163,11 +1162,11 @@ def test_a_map_that_is_not_here_is_left_out(tmp_path: Path) -> None:
 # -- files and the command line ----------------------------------------------
 
 
-def test_the_contract_keeps_the_devkits_descriptor_name() -> None:
-    """The same name and package as the devkit's own bindings, so both load
-    into one process."""
+def test_the_contract_keeps_t4scenes_descriptor_name() -> None:
+    """The same name and package as the ``t4scene`` package's own bindings
+    (tier4/T4Scene), so both load into one process."""
     assert pb.DESCRIPTOR.name == "t4_scene.proto"
-    assert pb.DESCRIPTOR.package == "t4.devkit.experimental.v1"
+    assert pb.DESCRIPTOR.package == "t4scene.protobuf"
 
 
 def test_write_names_the_files_after_the_run(tmp_path: Path) -> None:
