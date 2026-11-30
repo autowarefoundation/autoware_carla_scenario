@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from decimal import Decimal
 import logging
 import math
 import os
@@ -642,12 +643,20 @@ def test_numpy_settings_reach_the_worker_as_json() -> None:
         radius_m=np.float32(50.0),  # type: ignore[arg-type]
         horizon_s=np.float64(3.0),  # type: ignore[arg-type]
         period_s=np.float32(0.5),  # type: ignore[arg-type]
+        metric_periods_s={"crime_ttc_s": Decimal("0.5")},  # type: ignore[dict-item]
     )
     sent = json.loads(json.dumps(settings.worker_settings()))
     assert sent["dt"] == pytest.approx(0.1)
     assert sent["radius_m"] == 50.0
     assert sent["horizon_steps"] == 30
-    assert type(settings.period_s) is float
+    for value in (
+        settings.dt,
+        settings.radius_m,
+        settings.horizon_s,
+        settings.period_s,
+        settings.period_for("crime_ttc_s"),
+    ):
+        assert type(value) is float
 
 
 def test_none_settings_are_their_defaults() -> None:

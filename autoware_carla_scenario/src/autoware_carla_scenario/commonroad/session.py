@@ -303,6 +303,11 @@ class CommonRoadSettings:
                 )
             _check_period(f"metric_periods_s[{key!r}]", period)
         object.__setattr__(
+            self,
+            "metric_periods_s",
+            {key: float(period) for key, period in self.metric_periods_s.items()},
+        )
+        object.__setattr__(
             self, "heavy_metrics", _check_heavy_metrics(self.heavy_metrics)
         )
         object.__setattr__(self, "workers", _check_workers(self.workers))
