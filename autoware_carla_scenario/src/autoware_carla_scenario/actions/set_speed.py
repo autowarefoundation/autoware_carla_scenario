@@ -41,15 +41,12 @@ _KMH_PER_MS: float = 3.6
 
 class _ResolvedTarget:
     """The target read from the reference for this run (``None`` until
-    read), shared with the condition that says it arrived, and whether this
-    run has commanded it yet."""
+    read), shared with the condition that says it arrived."""
 
     kmh: Optional[float]
-    commanded: bool
 
     def __init__(self) -> None:
         self.kmh = None
-        self.commanded = False
 
 
 class _ReachedResolvedTarget(CompositionCondition):
@@ -131,22 +128,19 @@ class SetSpeedAction(BaseAction):
     tick, so the vehicle keeps following the other's speed; such an action
     never arrives, and runs until the scenario ends (or its *until* holds).
     A reference that is not in the scene (not spawned yet, or parked out of
-    sight) gives no target: nothing is commanded until it is.  An immediate
-    relative change (no *rate_kmh_s*, not *continuous*, no *until*) is
-    therefore held
+    sight) gives no target: nothing is commanded until it is.  On the tick
+    loop an immediate relative change (no *rate_kmh_s*, not *continuous*, no
+    *until*) is therefore held
     :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING`, and
     tried again every tick, until the reference's speed has been read and the
     target commanded once -- a walker's first read gives none, since its speed
     is measured from a move -- and then completes as an absolute immediate
-    change does (#2658).  It runs on the tick loop for that, also when
-    registered for initialization: the initialization phase tries an action
-    once and never ticks it again, so one registered there is not commanded
-    until the first tick, even when the reference already has a speed, and
-    it no longer takes part in that phase's ordering (where the init action
-    registered last on an entity is the one that stands) -- it is commanded
-    after every init action instead.  ``reissue=False`` keeps it to the
-    trigger tick (and in the initialization phase): one try, commanding
-    nothing if the reference has no speed then.
+    change does (#2658).  While it waits it keeps the vehicle's longitudinal
+    control, so another speed action on the vehicle that does not
+    *overrides* conflicts with it meanwhile.  Registered for initialization
+    it gets one try in that phase, as an absolute immediate change does:
+    commanded if the reference has a speed then, else nothing.
+    ``reissue=False`` keeps it to that one try on the tick loop too.
 
     ``duration`` is deliberately not offered.  A transition stated as a time
     would have to be interpolated open-loop, and a TrafficManager that could
@@ -384,15 +378,16 @@ class SetSpeedAction(BaseAction):
     def needs_tick_loop(self) -> bool:
         """With an *until* -- a rate's arrival, or one given: the target is
         walked to (or waited for) a tick at a time -- or reissued: the
-        command is sent again every tick.  An immediate relative change, too:
-        it waits for the reference to have a speed.  An absolute immediate
-        change with neither is one call, which the initialization phase can
-        make."""
-        return (
-            self._until is not None
-            or self._awaits is not None
-            or self.reissues_while_running
-        )
+        command is sent again every tick.  An immediate change with neither is
+        one call, which the initialization phase can make.  An immediate
+        relative one is that too: the waiting for its reference to have a
+        speed is the tick loop's, and in the initialization phase it gets its
+        one try (:meth:`_settle_start`)."""
+        if self._awaits is not None:
+            # Its *until* and its retries are only the waiting: what it needs
+            # is the loop only if told to reissue.
+            return self._reissue is True
+        return self._until is not None or self.reissues_while_running
 
     def _reissues_by_default(self) -> bool:
         """A rate is walked towards, so its target has to be moved every tick;
@@ -402,11 +397,21 @@ class SetSpeedAction(BaseAction):
         An immediate change is one call: ``set_desired_speed`` holds what it was
         given, and repeating it would say the same thing again.  An immediate
         relative one is tried again only until that call has been made: until
-        then the reference had no speed to give it.
+        then the reference had no speed to give it.  It is waiting while its
+        *until* is in place, which `execute` drops once it has commanded.
         """
         if self._rate_kmh_s is not None or self._continuous:
             return True
-        return self._awaits is not None and not self._resolved.commanded
+        return self._awaits is not None and self._until is not None
+
+    def _settle_start(self, world: "carla.World", elapsed: float) -> None:
+        """:meth:`BaseAction._settle_start`, for the initialization phase,
+        which gives an action one try: an immediate relative change that
+        commanded nothing there stops waiting, rather than be left running
+        with nothing ticking it."""
+        if self._awaits is not None:
+            self._until = None
+        super()._settle_start(world, elapsed)
 
     def _take_control(self, world: "carla.World", at: float) -> None:
         """:meth:`BaseAction._take_control`, as a run begins with its *until*
@@ -457,7 +462,6 @@ class SetSpeedAction(BaseAction):
             # The trigger fired: a run of its own, which reads the reference
             # anew (a repeating action fires again after it completed).
             self._resolved.kmh = None
-            self._resolved.commanded = False
         entity = find_vehicle_entity(self._entity_name)
         if entity is None:
             fail_if_pedestrian(self._entity_name, "set_desired_speed")
@@ -480,7 +484,6 @@ class SetSpeedAction(BaseAction):
 
         if self._rate_kmh_s is None:
             entity.set_desired_speed(world, target_kmh)
-            self._resolved.commanded = True
             if self._awaits is not None:
                 # Commanded: nothing more to wait for, so the run ends on this
                 # tick's check (or the next, from the trigger) as an absolute

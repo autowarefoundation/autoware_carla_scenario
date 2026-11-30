@@ -38,6 +38,7 @@ from autoware_carla_scenario.traffic.driven import BackendDriven
 from ._fake_world import ActorsById
 
 if TYPE_CHECKING:
+    from autoware_carla_scenario import BaseScenario
     from autoware_carla_scenario.authoring.models import ScenarioDocument
 
 _KMH_PER_MS = 3.6
@@ -805,8 +806,11 @@ class TestAnImmediateRelativeChangeWaitsForItsTarget:
 
         assert vehicle.commanded == pytest.approx([20.0])
 
-    def test_it_runs_on_the_tick_loop_when_registered_for_init(self) -> None:
-        assert SetSpeedAction("npc1", relative_to="ego").needs_tick_loop
+    def test_registered_for_init_it_stays_in_that_phase(self) -> None:
+        """Its one try is the initialization phase's, as on master: the
+        waiting is the tick loop's."""
+        assert not SetSpeedAction("npc1", relative_to="ego").needs_tick_loop
+        assert SetSpeedAction("npc1", relative_to="ego", reissue=True).needs_tick_loop
 
     def test_a_repeating_one_waits_again_on_each_run(
         self, vehicle: _RecordingVehicle
@@ -905,3 +909,64 @@ class TestAnImmediateRelativeChangeHoldsControlAsAnAbsoluteOneDoes:
 
         with pytest.raises(ControlConflictError):
             second.tick(world, 0.1)
+
+
+class TestAnImmediateRelativeChangeRegisteredForInit:
+    """One try in the initialization phase, settled there, as an absolute
+    immediate change is."""
+
+    @pytest.fixture(autouse=True)
+    def _slots(self) -> Iterator[None]:
+        from autoware_carla_scenario.actions.base import reset_control_slots
+
+        reset_control_slots()
+        yield
+        reset_control_slots()
+
+    @staticmethod
+    def _scenario() -> "BaseScenario":
+        from autoware_carla_scenario import BaseScenario, EgoConfig, SpawnTransform
+
+        class _Scenario(BaseScenario):
+            def setup(self) -> None:
+                pass
+
+            def is_done(self) -> bool:
+                return False
+
+        return _Scenario(
+            EgoConfig(spawn_location=SpawnTransform(carla.Transform(carla.Location())))
+        )
+
+    def test_it_does_not_conflict_with_a_pre_tick_speed(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        """Settled at init, it holds nothing on the first tick."""
+        scenario = self._scenario()
+        relative = SetSpeedAction("npc1", relative_to="ego", label="init")
+        absolute = SetSpeedAction("npc1", 30.0, label="tick")
+        scenario.register_init(relative)
+        scenario.register_pre_tick(absolute)
+        world = _FakeWorld(vehicle, _reference(20.0))
+
+        scenario.run_init(world)  # type: ignore[arg-type]
+        for action in scenario._pre_tick_actions:
+            action.tick(world, 0.0)
+
+        assert vehicle.commanded == pytest.approx([20.0, 30.0])
+        assert relative.state is ActionState.COMPLETE
+
+    def test_a_reference_with_no_speed_at_init_is_settled_not_left_running(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        scenario = self._scenario()
+        relative = SetSpeedAction("npc1", relative_to="ego")
+        scenario.register_init(relative)
+
+        scenario.run_init(_FakeWorld(vehicle))  # type: ignore[arg-type]
+
+        assert vehicle.commanded == []
+        assert relative.state is ActionState.COMPLETE
+        # Released: a speed action on the vehicle on the first tick is free.
+        SetSpeedAction("npc1", 30.0).tick(_FakeWorld(vehicle), 0.0)
+        assert vehicle.commanded == [30.0]
