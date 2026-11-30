@@ -140,9 +140,9 @@ SCENARIO_SETTINGS: tuple[tuple[str, str], ...] = (("server", "fog_density_scale"
 #: floating car data is recorded (``fcd_output``).  Left out of the digest.
 TRAFFIC_LOCAL_OPTIONS: tuple[str, ...] = ("cache_dir", "binary", "fcd_output")
 
-#: The ``map`` settings that only a sweep reads, through its constraints
-#: (``${map.no_3d_model_lanelet_ids}``), which a concrete case has already
-#: resolved, and the editor: nothing simulated reads them.  Left out of the
+#: The ``map`` settings read only by a sweep's constraints
+#: (``${map.no_3d_model_lanelet_ids}``, already resolved into a concrete
+#: case) and by the editor: nothing simulated reads them.  Left out of the
 #: digest (#2676).
 MAP_SWEEP_SETTINGS: tuple[str, ...] = ("no_3d_model_lanelet_ids",)
 

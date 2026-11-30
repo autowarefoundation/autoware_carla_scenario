@@ -6,8 +6,10 @@ A run's `scenario_hash` no longer digests `map.no_3d_model_lanelet_ids`:
 only a sweep's constraints read it (`${map.no_3d_model_lanelet_ids}`), and a
 concrete case's picks are already resolved into its config, so nothing
 simulated changes with it (#2676, [WOSAC Rollouts](wosac.md#are-they-rollouts)).
-A run whose map config sets it (`map=nishishinjuku` does) has another hash
-than the same run under an earlier release, so `scenario-wosac pack` refuses
+Every run's hash changes once, since the `scenario` command's config always
+holds the list (`[]` by default, a list of ids under `map=nishishinjuku`): a
+run has another hash than the same run under an earlier release, so
+`scenario-wosac pack` refuses
 rollouts recorded before and after the change as different scenarios:
 record them again with one release. Runs that differ only in that list,
 say one recorded before and one after `detect-no-3d-model` added an id, are
