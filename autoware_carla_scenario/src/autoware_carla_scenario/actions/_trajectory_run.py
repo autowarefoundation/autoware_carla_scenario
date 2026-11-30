@@ -121,8 +121,9 @@ class TrajectoryRun(BaseAction):
     driver: a vehicle is taken back from the traffic backend first (see
     :meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.release`), and
     an ego driven by an external stack (Autoware, a driver policy) is refused,
-    because two authorities on one vehicle is not a scenario anyone wrote: the
-    run ends at once, with a warning, and moves nothing.  An entity with no
+    because two authorities on one vehicle is not a scenario anyone wrote: it
+    moves nothing, with one warning, and its run ends as an arrived one does
+    (at once, or when its *until* holds).  An entity with no
     actor (yet) is waited for, the run begun on the first tick that finds
     one, and said once a run.
     When the run ends a vehicle is braked to a stop (unless *stop_at_end* is

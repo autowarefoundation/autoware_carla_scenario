@@ -323,7 +323,8 @@ For the length of the run the action is the entity's only driver. A vehicle is
 taken back from the [traffic backend](traffic_backends.md) first
 (`TrafficBackend.release`); an ego driven by an external stack (Autoware, a
 driver policy) is refused, because two authorities on one vehicle is not a
-scenario anyone wrote: the run ends at once with a warning and moves nothing.
+scenario anyone wrote: it moves nothing, with one warning, and its run ends as
+an arrived one does (at once, or when its `until` holds).
 An entity with no actor yet (a mesoscopic one its backend keeps out of the
 world) is waited for, with one warning a run, and the run begins on the first
 tick it has one.

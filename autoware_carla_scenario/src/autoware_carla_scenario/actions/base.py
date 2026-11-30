@@ -603,7 +603,8 @@ class _ControlSlots:
 
     def hold_for_the_tick(self, owner: BaseAction) -> None:
         """Hold what *owner* took for the tick it took it at alone, rather
-        than until it is released."""
+        than until it is released.  For an action that commands nothing
+        after that tick: one that goes on reissuing would do so unheld."""
         for key in [k for k, hold in self._holds.items() if hold.owner is owner]:
             held = self._holds[key]
             self._holds[key] = _Hold(owner, held.at, False)
