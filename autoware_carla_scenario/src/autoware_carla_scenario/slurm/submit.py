@@ -14,6 +14,7 @@ the ``scenario-slurm`` commands import this without CARLA.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shlex
@@ -112,7 +113,14 @@ def callable_path(fn: Callable[..., Any]) -> str:
 
 
 def _resolved(cfg: "DictConfig") -> dict[str, Any] | None:
-    """*cfg* resolved to plain data, or ``None`` when it does not resolve here."""
+    """*cfg* resolved to plain data, or ``None`` when it does not resolve here.
+
+    The data is in JSON's own types, as the manifest holds it (``write_json``
+    writes it with ``json``): a mapping key that is not a string (YAML
+    ``speeds: {1: 10}`` keeps the int ``1``) is the string JSON makes of it,
+    so the manifest's ``files``, computed from it, name a path under such a
+    key as the worker looks it up (#2674).
+    """
     from omegaconf import OmegaConf  # noqa: PLC0415
 
     try:
@@ -120,7 +128,9 @@ def _resolved(cfg: "DictConfig") -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001 - only the worker's cross-check is lost
         logger.warning("A case's config does not resolve here", exc_info=True)
         return None
-    return cast(dict[str, Any], container) if isinstance(container, dict) else None
+    if not isinstance(container, dict):
+        return None
+    return cast(dict[str, Any], json.loads(json.dumps(container, ensure_ascii=False)))
 
 
 def submit_batch(

@@ -395,7 +395,11 @@ def _check_same_config(
     expected = case.get("config")
     if expected is None:
         return  # it did not resolve where it was submitted: nothing to compare
-    actual = OmegaConf.to_container(cfg, resolve=True)
+    # In JSON's own types, as the manifest holds the submitted one: a key
+    # that is not a string (YAML ``speeds: {1: 10}``) is "1" there (#2674).
+    actual = json.loads(
+        json.dumps(OmegaConf.to_container(cfg, resolve=True), ensure_ascii=False)
+    )
     same = SameFiles(dict(case.get("files") or {}), submit_cwd)
     differing = _differences(expected, actual, same=same)
     if differing:
