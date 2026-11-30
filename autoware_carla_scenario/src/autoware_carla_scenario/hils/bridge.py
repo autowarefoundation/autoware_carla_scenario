@@ -386,7 +386,10 @@ class _SensorDevice:
         #: The ego the sensor rides (for its motion while a LiDAR turns).
         self._ego: Optional["carla.Actor"] = None
         #: With the wall clock, a LiDAR's arcs not yet sent whole: id -> (when it
-        #: arrived, the sensor's motion then); its points carry the id (column 4).
+        #: arrived, the sensor's motion then); its points carry the id (column
+        #: 4, a float64: exact to 2**53, where a float32 rounds ids past 2**24,
+        #: some ten days of arcs at a 0.05 s tick, #2662).  Both start over on
+        #: :meth:`attach` (under :attr:`_convert_lock`).
         self._arcs: Dict[int, Tuple[float, Tuple[float, ...]]] = {}
         self._next_arc = 0
         #: When the last revolution sent started (wall clock), for the next.
@@ -462,6 +465,9 @@ class _SensorDevice:
             with self._convert_lock:
                 self._revolution = revolution
                 self._last_start = None
+                # The arcs of a sensor attached before are never sent.
+                self._arcs = {}
+                self._next_arc = 0
             actor.listen(functools.partial(self._on_data, generation))
         except BaseException:
             _discard(actor, self.spec.name)
@@ -570,8 +576,11 @@ class _SensorDevice:
         if self._revolution is not None:
             points = lidar_points(raw)
             if arc is not None:
+                # The id in a float64 column (the points' float32 columns
+                # widen exactly): ids are compared and looked up as numbers
+                # (:meth:`_spin`), so they must not round, nor wrap.
                 points = np.column_stack(
-                    [points, np.full(len(points), self._next_arc, np.float32)]
+                    [points, np.full(len(points), self._next_arc, np.float64)]
                 )
                 self._arcs[self._next_arc] = arc
                 self._next_arc += 1
@@ -1068,6 +1077,14 @@ class HilsBridge:
         scenario's cuts stopped is carried again first -- every channel side,
         those an earlier end failed to restore included (#2444).
 
+        Nor does a command from before it: the merged command is cleared
+        first, as :meth:`_finish` clears it, so what is forwarded at
+        ``ready`` is what the ECUs sent during this scenario's start and
+        warmup.  An input merged while no scenario ran (a last command as an
+        ECU powers down) would otherwise reach the run at ``ready``, which
+        dates a command by when it reads it: fresh, and with
+        ``hils.on_stale=hold`` held for the whole run (#2662).
+
         Raises:
             HilsStepError: A channel still stops data, or CARLA cannot be
                 read (its map, its snapshot: the server is down or
@@ -1076,6 +1093,9 @@ class HilsBridge:
                 running, and ends as any other).
         """
         assert self._world is not None
+        with self._command_lock:
+            self._command = {}
+            self._command_version += 1
         try:
             self._reconnect_all()
         except Exception as exc:  # noqa: BLE001 - refused, as a failed step
