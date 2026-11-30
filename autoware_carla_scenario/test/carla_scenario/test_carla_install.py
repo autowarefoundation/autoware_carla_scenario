@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 import urllib.error
 
@@ -310,6 +311,21 @@ def test_it_refuses_a_disk_too_small(
     with pytest.raises(RuntimeError, match="GiB"):
         install(_carla(tmp_path / "carla.tar.gz"))
     assert installed_executable() is None
+
+
+def test_the_room_checked_covers_the_documented_unpacked_size(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2669: at 2.0 to one, the ~14 GB 1.0 release was checked for 28 GB,
+    short of its ~30 GB unpacked: a disk with 28-30 GB free passed the check
+    and ran out late in the unpack."""
+    packed = 14 * 10**9
+    free = 30 * 10**9
+    monkeypatch.setattr(
+        carla_install.shutil, "disk_usage", lambda _: SimpleNamespace(free=free)
+    )
+    with pytest.raises(RuntimeError, match="GiB"):
+        carla_install._check_room(tmp_path, packed)
 
 
 def test_the_cli_reports_failures(home: Path, tmp_path: Path) -> None:
