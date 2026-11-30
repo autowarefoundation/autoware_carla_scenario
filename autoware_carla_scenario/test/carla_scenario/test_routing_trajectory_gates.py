@@ -29,6 +29,7 @@ from autoware_carla_scenario import (
     RoutingAction,
     RoutingMode,
     MapPose,
+    StickyCondition,
     ReferenceContext,
     Trajectory,
     TrajectoryTimeCondition,
@@ -819,3 +820,102 @@ class _Walker(_Actor):
             self.vx = control.direction.x * speed
             self.vy = control.direction.y * speed
             self.speed = math.hypot(self.vx, self.vy)
+
+
+# ---------------------------------------------------------------------------
+# A gate's own state across runs (#2687)
+# ---------------------------------------------------------------------------
+
+
+class _Counted(BaseCondition):
+    """Holds on the *after*-th time it is asked since it was reset; counts
+    its resets and closes."""
+
+    def __init__(self, after: int) -> None:
+        super().__init__(label="counted")
+        self.after = after
+        self.asked = 0
+        self.resets = 0
+        self.closes = 0
+
+    def check(self, world: Any, elapsed: float) -> Optional[ScenarioResult]:
+        self.asked += 1
+        if self.asked < self.after:
+            return None
+        return ScenarioResult(passed=True, message="", elapsed_seconds=elapsed)
+
+    def reset(self) -> None:
+        super().reset()
+        self.asked = 0
+        self.resets += 1
+
+    def close(self) -> None:
+        super().close()
+        self.closes += 1
+
+
+def _held_ticks(action: RoutingAction, actor: _Actor, seconds: float) -> int:
+    """How many ticks of *seconds* the entity waits at a gated vertex."""
+    world = _World()
+    held = 0
+    elapsed = 0.0
+    for _ in range(int(round(seconds / _DT))):
+        action.tick(world, elapsed)
+        if action.held_vertex is not None:
+            held += 1
+        actor.step(_DT, driven=False)
+        elapsed += _DT
+    return held
+
+
+class TestGatesAcrossRuns:
+    def test_a_reset_resets_a_latched_gate(self, entity: _Entity) -> None:
+        gate = StickyCondition(ElapsedTimeCondition(1.0, label="late"))
+        action = _route(
+            "npc1", _path((0.0, None), (5.0, gate), (10.0, None)), speed=20.0
+        )
+        first = _held_ticks(action, entity.actor, 2.0)
+        assert first > 0
+        # A retry, or a second run_all(): the same action, reset.
+        action.reset()
+        entity.actor.x = 0.0
+        assert _held_ticks(action, entity.actor, 2.0) == first
+
+    def test_a_repeating_action_s_next_run_resets_its_gates(
+        self, entity: _Entity
+    ) -> None:
+        gate = _Counted(after=5)
+        action = _route(
+            "npc1",
+            _path((0.0, None), (5.0, gate), (10.0, None)),
+            once=False,
+            speed=50.0,
+        )
+        world = _World()
+        elapsed = 0.0
+        holds: list[int] = []
+        held = 0
+        for _ in range(60):
+            was = action.finished
+            action.tick(world, elapsed)
+            if action.held_vertex is not None:
+                held += 1
+            entity.actor.step(_DT, driven=False)
+            elapsed += _DT
+            if action.finished and not was:
+                holds.append(held)
+                held = 0
+        assert len(holds) >= 2
+        # Each run waits the same four ticks for its own fifth ask.
+        assert holds == [4] * len(holds)
+
+    def test_closing_the_action_closes_its_gates(self, entity: _Entity) -> None:
+        gate = _Counted(after=1)
+        action = _route("npc1", _path((0.0, None), (5.0, gate), (10.0, None)))
+        action.close()
+        assert gate.closes == 1
+
+    def test_a_time_is_not_a_gate_to_reset(self, entity: _Entity) -> None:
+        action = _route("npc1", _line(), TrajectoryTiming())
+        action.reset()
+        action.close()

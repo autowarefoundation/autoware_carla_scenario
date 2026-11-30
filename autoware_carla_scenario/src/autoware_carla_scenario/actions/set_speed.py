@@ -212,7 +212,6 @@ class SetSpeedAction(BaseAction):
     _resolved: _ResolvedTarget
     _velocities: WalkerVelocities
     _awaits: Optional[BaseCondition]
-    _fired_at: float
 
     def __init__(
         self,
@@ -356,8 +355,6 @@ class SetSpeedAction(BaseAction):
         self._velocities = WalkerVelocities()
         # The *until* an immediate relative change waits on, else ``None``.
         self._awaits = awaits
-        # When the current run fired: its control is re-taken from then.
-        self._fired_at = 0.0
 
     def reset(self) -> None:
         """Back to standby (:meth:`BaseAction.reset`), forgetting the walkers
@@ -419,17 +416,7 @@ class SetSpeedAction(BaseAction):
         """:meth:`BaseAction._take_control`, as a run begins with its *until*
         back in place: whether the run holds control depends on it."""
         self._rearm()
-        self._fired_at = at
         super()._take_control(world, at)
-
-    def _hold_for_the_trigger_tick(self, world: "carla.World") -> None:
-        """Hold control for the trigger tick alone, as an absolute immediate
-        change does: the run took it while its target was unknown, so for
-        as long as it waited, and the target is commanded on the tick it
-        fired.  Taken again now that its *until* is gone, which is what
-        decides how long (``reissue=True`` still holds it for the run)."""
-        self._release_control()
-        super()._take_control(world, self._fired_at)
 
     def _target_kmh(self, world: "carla.World") -> Optional[float]:
         """The target this tick: the absolute one, or the one relative to the
@@ -492,7 +479,11 @@ class SetSpeedAction(BaseAction):
                 # immediate change does.
                 self._until = None
                 if self._lifecycle is not ActionState.RUNNING:
-                    self._hold_for_the_trigger_tick(world)
+                    # Held for the trigger tick alone, as an absolute
+                    # immediate change is: the run took control while its
+                    # target was unknown, for as long as it waited, and the
+                    # target is commanded on the tick it fired.
+                    self._hold_for_the_trigger_tick()
             if not self._continuous:
                 logger.info(
                     "SetSpeedAction: '%s' commanded to %.1f km/h%s",
