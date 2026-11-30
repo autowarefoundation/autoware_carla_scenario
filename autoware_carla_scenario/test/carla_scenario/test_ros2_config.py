@@ -399,6 +399,25 @@ def test_pair_window_s_defaults_to_measured_and_takes_null_or_seconds() -> None:
     )
 
 
+@pytest.mark.parametrize("window", [0, 0.0, -0.0, -0.1])
+def test_pair_window_s_must_be_positive(window: float) -> None:
+    """A zero window never pairs two halves written apart: the source would
+    never drive (#2664)."""
+    with pytest.raises(
+        ValueError,
+        match=r"^command source 'vp': pair_window_s must be positive and finite",
+    ):
+        CommandSourceConfig.from_mapping(
+            {
+                "name": "vp",
+                "kind": "steer_accel",
+                "steering_topic": "/s",
+                "acceleration_topic": "/a",
+                "pair_window_s": window,
+            }
+        )
+
+
 # ---------------------------------------------------------------------------
 # Value types and the domain (#1468): refused as the config is built, naming
 # the key, not once the ego has spawned and joined the domain
