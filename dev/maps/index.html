@@ -2646,6 +2646,11 @@ in the <a href="../scenario_editor/">Scenario Editor</a>, and in the library tha
 <p>Only the repository is required. <code>@REF</code> selects a branch, tag or commit and
 defaults to the repository's own default branch; <code>#PATH</code> selects the directory
 holding the map and defaults to the repository root.</p>
+<p>A map is named after its directory (<code>#autoware_maps/Town10HD_Opt</code> is
+<code>Town10HD_Opt</code>), and a map at the repository root after the repository
+(<code>git+https://host/org/town01-map@main</code> is <code>town01-map</code>). The editor's map
+library, the run and the OpenDRIVE cache all use that name; <code>map.name</code>
+overrides it.</p>
 <p>How the string is split:</p>
 <ol>
 <li>A leading <code>git+</code> is dropped.</li>
@@ -2778,7 +2783,8 @@ Autoware publishes, and the one the editor's Map library looks for:</p>
 <p>Only the files this framework reads are pulled out of git-lfs — the <code>.osm</code>, the
 <code>.xodr</code> if there is one, and the YAML beside them. A directory may hold
 several <code>.osm</code> if one is <code>lanelet2_map.osm</code>, and several <code>.xodr</code> if one is
-named after the directory (<code>Town10HD_Opt/Town10HD_Opt.xodr</code>): that is the one
+named after the directory (<code>Town10HD_Opt/Town10HD_Opt.xodr</code>; at the
+repository root, after the repository): that is the one
 <code>map.overwrite_xodr</code> installs into CARLA. Otherwise the map is ambiguous and
 refused, naming the files, rather than read from whichever sorts first. The point cloud stays a
 pointer file of a few hundred bytes, which is what keeps fetching a 2 MB map
@@ -3008,9 +3014,16 @@ as the map's path in it, so two repositories that both keep their map at
 out of CARLA, so it belongs to the CARLA town rather than to a revision of the
 repository, and a branch that moves does not have it fetched again (fetch it
 again with <strong>Fetch OpenDRIVE</strong> when the town itself changed). Only
-<code>&lt;MAP_NAME&gt;.xodr</code> is read from there -- the map directory's name, or
-<code>map.name</code> when that differs -- never any other <code>.xodr</code> lying beside it.
-A cache written before this layout is simply fetched again.</p>
+<code>&lt;MAP_NAME&gt;.xodr</code> is read from there -- the map directory's name (the
+repository's for a map at its root), or <code>map.name</code> when that differs --
+never any other <code>.xodr</code> lying beside it.
+A cache written before this layout is simply fetched again. So is the
+OpenDRIVE of a map at a repository root that was captured before such a
+map was named after its repository: it was kept as
+<code>.derived/&lt;repository&gt;-&lt;hash&gt;/root/repo.xodr</code>, which is no longer read
+unless <code>map.name</code> is <code>repo</code>, and can be deleted (#2681). A scenario the editor
+saved before then still carries <code>map.name: repo</code>: fetch its map again (or set
+<code>map.name</code>) to take the repository's name.</p>
 <p><strong>You do not need it to write a scenario.</strong> A scenario is written against
 Lanelet2 — a spawn, a goal and a constraint search all name lanelets — so the
 editor's preview and a constraint sweep work with no OpenDRIVE and no CARLA
@@ -3152,7 +3165,7 @@ without one. A map whose CARLA assets need it installed is run with
 </tr>
 <tr>
 <td><code>holds several Lanelet2 files</code> / <code>holds several OpenDRIVE files</code></td>
-<td>The map directory has several <code>.osm</code> and none is <code>lanelet2_map.osm</code>, or several <code>.xodr</code> and none is named after the directory. Point the source at one <code>.osm</code>; keep one <code>.xodr</code>, or name the map's own after the directory.</td>
+<td>The map directory has several <code>.osm</code> and none is <code>lanelet2_map.osm</code>, or several <code>.xodr</code> and none is named after the directory (after the repository, for a map at its root). Point the source at one <code>.osm</code>; keep one <code>.xodr</code>, or name the map's own after the directory.</td>
 </tr>
 <tr>
 <td><code>&lt;name&gt;.osm does not exist</code> / <code>&lt;name&gt;.osm is a link out of its directory</code></td>
@@ -3194,7 +3207,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 27, 2026 23:01:37 UTC"><span class="timeago" datetime="2026-11-27T23:01:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 27, 2026 23:01:37 UTC">2026-11-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 11:03:12 UTC"><span class="timeago" datetime="2026-11-30T11:03:12+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 11:03:12 UTC">2026-11-30</span>
   </span>
 
     
