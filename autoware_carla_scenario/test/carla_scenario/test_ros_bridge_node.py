@@ -1518,6 +1518,69 @@ def test_readiness_reports_carry_the_held_missions_session(
     assert sessions == [bridge._session_id] * 2  # noqa: SLF001
 
 
+def test_a_report_refused_for_the_last_session_is_sent_again_to_the_next(
+    node_module: types.ModuleType,
+    fixed_bridge: GrpcAutowareBridgeServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2715: the node holds session A's mission, its report failed, and the
+    server restarts as session B while its GetMission fails too: its report
+    for A is refused, and on a following tick it polls B's mission and
+    reports to B with B's session."""
+    fixed_bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, fixed_bridge)
+    reports: list[tuple[str, str]] = []  # (session, outcome)
+    send = node._client.report_readiness  # noqa: SLF001
+    first_fails = [True]
+
+    def _report(ready: bool, timeout: Any = None, session: str = "") -> None:
+        if first_fails and first_fails.pop():
+            reports.append((session, "UNAVAILABLE"))
+            raise _RpcError()
+        try:
+            send(ready, timeout=timeout, session=session)
+        except grpc.RpcError as error:
+            reports.append((session, str(error.code())))
+            raise
+        reports.append((session, "OK"))
+
+    monkeypatch.setattr(node._client, "report_readiness", _report)  # noqa: SLF001
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    _tick_until(node, lambda: reports)  # session A's mission, the failed report
+    held = node._mission  # noqa: SLF001
+    assert held is not None and reports == [(held.session, "UNAVAILABLE")]
+
+    port = fixed_bridge.port
+    assert port is not None
+    fixed_bridge.close()
+    second = _bridge_on(port)
+    try:
+        second.configure(_INITIAL, _GOAL)
+        poll = node._client.get_mission  # noqa: SLF001
+        polls_fail = [True]
+
+        def _get_mission(timeout: Any = None) -> Any:
+            if polls_fail and polls_fail.pop():
+                raise _RpcError()  # the poll fails in the gap
+            return poll(timeout=timeout)
+
+        monkeypatch.setattr(node._client, "get_mission", _get_mission)  # noqa: SLF001
+        node._tick()  # noqa: SLF001
+        refused = (held.session, str(grpc.StatusCode.FAILED_PRECONDITION))
+        assert reports[-1] == refused
+        assert not second.client_connected and not second.is_ready()
+        assert node._mission is held  # noqa: SLF001 - not taken as reported
+
+        _tick_until(
+            node,
+            lambda: reports[-1] == (second._session_id, "OK"),  # noqa: SLF001
+        )
+        assert node._mission.session == second._session_id  # noqa: SLF001
+        assert second.client_connected and not second.is_ready()
+    finally:
+        second.close()
+
+
 def test_a_retried_attempt_restarts_from_localization_init(
     node_module: types.ModuleType,
     fixed_bridge: GrpcAutowareBridgeServer,

@@ -8,6 +8,7 @@ and the server end to end without needing a live Autoware stack or CARLA.
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 import threading
@@ -131,10 +132,13 @@ def _restarted_bridge() -> GrpcAutowareBridgeServer:
     )
 
 
-def test_a_report_for_the_previous_session_is_ignored() -> None:
+def test_a_report_for_the_previous_session_is_refused(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """#2715: a client that still holds session A's mission -- its GetMission
-    failed while the server restarted -- reports for A; session B ignores it,
-    neither ready nor contacted, and takes B's (or an older client's) report."""
+    failed while the server restarted -- reports for A; session B refuses it
+    with FAILED_PRECONDITION, neither ready nor contacted, warns once, and
+    takes B's (or an older client's) report."""
     bridge = _restarted_bridge()
     bridge.start()
     client = ScenarioBridgeClient(f"localhost:{bridge.port}")
@@ -146,9 +150,19 @@ def test_a_report_for_the_previous_session_is_ignored() -> None:
         bridge.start()  # session B, which the client never polled
         bridge.configure(_INITIAL, _GOAL)
 
-        client.report_readiness(True, timeout=_RPC_TIMEOUT_S, session=held.session)
+        with caplog.at_level(logging.WARNING):
+            for _ in range(3):  # a node retries it every tick
+                with pytest.raises(grpc.RpcError) as refused:
+                    client.report_readiness(
+                        True, timeout=_RPC_TIMEOUT_S, session=held.session
+                    )
+                assert refused.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+        details = refused.value.details() or ""
+        assert held.session in details and bridge._session_id in details  # noqa: SLF001
         assert bridge.is_ready() is False
         assert bridge.client_connected is False
+        stale = [r for r in caplog.records if "stale report" in r.getMessage()]
+        assert len(stale) == 1
 
         current = client.get_mission(timeout=_RPC_TIMEOUT_S)
         assert current is not None and current.session != held.session
