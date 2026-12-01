@@ -716,3 +716,20 @@ def test_an_unexpanded_run_searches_with_its_parameters() -> None:
     )
     assert scenario.document.route is not None
     assert scenario.document.route.segments[0].length.min == 90
+
+
+def test_a_gate_case_of_the_grid_is_told_apart_by_its_parameters() -> None:
+    from autoware_carla_scenario.gate.record import GateCase
+
+    slow = GateCase(map="Town", index=0, lanelet_ids=(1, 2), parameters="v=10")
+    fast = GateCase(map="Town", index=0, lanelet_ids=(1, 2), parameters="v=80")
+    plain = GateCase(map="Town", index=0, lanelet_ids=(1, 2))
+    assert len({slow.key, fast.key, plain.key}) == 3
+    assert plain.key[0] == "Town"
+    assert GateCase.from_dict(slow.to_dict()) == slow
+    assert (
+        GateCase.from_dict(
+            {k: v for k, v in plain.to_dict().items() if k != "parameters"}
+        )
+        == plain
+    )

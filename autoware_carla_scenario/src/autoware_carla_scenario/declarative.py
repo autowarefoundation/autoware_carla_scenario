@@ -688,6 +688,11 @@ class DeclarativeScenario(BaseScenario):
                 segment_kinds=tuple(seg.kind for seg in match.segments),
                 segment_ends=tuple(float(seg.end) for seg in match.segments),
                 segment_lanelets=tuple(len(seg.lanelet_ids) for seg in match.segments),
+                parameters=" ".join(
+                    f"{name}={value}"
+                    for name, value in sorted(self._params.items())
+                    if value is not None
+                ),
             ),
             passed=result.passed,
             message=result.message,
