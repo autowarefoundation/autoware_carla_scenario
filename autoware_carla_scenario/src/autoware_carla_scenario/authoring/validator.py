@@ -2470,6 +2470,152 @@ def _check_path_speed_cards(out: _Collector, document: ScenarioDocument) -> None
         )
 
 
+def _names_arrival_place(action: ActionNode, prefix: str) -> bool:
+    """Whether an Arrive Together card names one of its points (*prefix*
+    ``""`` or ``partner_``): a route pose, or a lanelet above 0."""
+    route = action.params.get(f"{prefix}position")
+    if route and not _is_blank(route):
+        return True
+    lanelet = _node_number(action, f"{prefix}lanelet_id")
+    return lanelet is not None and lanelet > 0
+
+
+#: The fields of an Arrive Together card read only where the paths cross.
+_CROSSING_OFFSETS = (
+    "partner_reference_ahead_m",
+    "across_partner_m",
+    "actor_reference_ahead_m",
+)
+
+
+def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) -> None:
+    """An *Arrive Together* card (``ArriveTogetherAction``) is consistent:
+    both points given (or found where the paths cross, with no point given),
+    one final speed at most, one steady state at most and only with a final
+    speed, a final speed within the max speed, a partner that is not the
+    actor itself; its actor driven along a speed-paced path by a *Set Goal*
+    card (a warning: the run waits for one), and offsets only where they are
+    read (a warning).  Route poses are checked against the route search with
+    the other route rows (:func:`validate_document`)."""
+    pacing = {
+        str(action.actor)
+        for action in document.actions
+        if action.type == "routing"
+        and action.actor is not None
+        and _paces_by_speed(action)
+    }
+    for index, action in enumerate(document.actions):
+        if action.type != "arrive_together":
+            continue
+        path = f"actions[{index}]"
+        crossing = _value(action, "meet") == "paths_cross"
+        if crossing:
+            for prefix in ("", "partner_"):
+                if _names_arrival_place(action, prefix):
+                    out.warn(
+                        f"{path}.{prefix}position",
+                        "Points found where the paths cross take no position: "
+                        "this one is not read.",
+                        action.id,
+                    )
+        else:
+            for prefix, whose in (("", "its"), ("partner_", "the partner's")):
+                if not _names_arrival_place(action, prefix):
+                    out.error(
+                        f"{path}.{prefix}position",
+                        f"Arrive Together needs {whose} point: a route pose or "
+                        "a lanelet (or Points: Where the paths cross).",
+                        action.id,
+                    )
+            for name in _CROSSING_OFFSETS:
+                offset = _node_number(action, name)
+                if offset is not None and offset != 0.0:
+                    out.warn(
+                        f"{path}.{name}",
+                        "This offset is read only where the paths cross "
+                        "(Points: Where the paths cross); at given positions "
+                        "it is not.",
+                        action.id,
+                    )
+        finals = [
+            name
+            for name in (
+                "final_speed_ms",
+                "final_speed_delta_ms",
+                "final_speed_factor",
+            )
+            if _node_number(action, name) is not None
+        ]
+        if len(finals) > 1:
+            out.error(
+                f"{path}.{finals[1]}",
+                f"Give one final speed, not {' and '.join(finals)}.",
+                action.id,
+            )
+        steady = [
+            name
+            for name in ("steady_state_time_s", "steady_state_distance_m")
+            if _node_number(action, name) is not None
+        ]
+        if len(steady) > 1:
+            out.error(
+                f"{path}.steady_state_distance_m",
+                "A steady state is a time or a distance, not both.",
+                action.id,
+            )
+        if steady and not finals:
+            out.error(
+                f"{path}.{steady[0]}",
+                "A steady state holds the final speed: give a final speed "
+                "(absolute, or relative to the partner).",
+                action.id,
+            )
+        final = _node_number(action, "final_speed_ms")
+        top = _node_number(action, "max_speed_ms")
+        if final is not None and top is not None and final > top:
+            out.error(
+                f"{path}.final_speed_ms",
+                f"The final speed {final:g} m/s is above the max speed {top:g} m/s.",
+                action.id,
+            )
+        partner = action.params.get("partner")
+        partner_id = (
+            str(partner)
+            if not _is_blank(partner)
+            else (document.ego.id if document.ego is not None else None)
+        )
+        if action.actor is not None and partner_id == str(action.actor):
+            out.error(
+                f"{path}.partner",
+                "An entity cannot arrive together with itself: pick another partner.",
+                action.id,
+            )
+        if action.actor is not None and str(action.actor) not in pacing:
+            entity = document.entity(str(action.actor))
+            name = entity.display_name if entity is not None else str(action.actor)
+            out.warn(
+                f"{path}.actor",
+                f"No Set Goal card drives {name} along a path paced by a speed "
+                "(Follow or Position mode, time reference None, no waypoint "
+                "conditions), so this Arrive Together card has no pace to "
+                "retime: it would wait for one.",
+                action.id,
+            )
+        if (
+            crossing
+            and partner_id is not None
+            and document.ego is not None
+            and partner_id == document.ego.id
+            and document.route is None
+        ):
+            out.warn(
+                f"{path}.meet",
+                "Where the paths cross, the ego's path is the scenario route; "
+                "without a route search it is taken as straight ahead of the ego.",
+                action.id,
+            )
+
+
 def _check_id(out: _Collector, scenario_id: str) -> None:
     """Check the package the id *scenario_id* exports as (#1695).
 
@@ -2562,6 +2708,7 @@ def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
     _check_hidden_spawns(out, document)
     _check_declared_spawns(out, document)
     _check_path_speed_cards(out, document)
+    _check_arrive_together_cards(out, document)
 
     for index, condition in enumerate(document.assertions.pass_conditions):
         _check_condition(
@@ -3194,6 +3341,15 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                     "junction segment(s).",
                     action.id,
                 )
+        if action.type == "arrive_together":
+            for key in ("position", "partner_position"):
+                if params.get(key):
+                    route_rows(
+                        f"actions[{index}].{key}",
+                        action.id,
+                        params.get(key),
+                        "A route pose is",
+                    )
         if action.type == "spawn" and params.get("route_pose"):
             route_rows(
                 f"actions[{index}].route_pose",

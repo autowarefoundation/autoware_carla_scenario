@@ -99,6 +99,7 @@ __all__ = [
     "build_emergency_action",
     "build_turn_indicator_action",
     "build_vehicle_lights_action",
+    "build_arrive_together_action",
     "build_follow_speed_action",
     "build_despawn_action",
     "build_lane_change_action",
@@ -167,6 +168,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "emergency",
         "turn_indicator",
         "vehicle_lights",
+        "arrive_together",
         "follow_speed",
         "despawn",
         "lane_change",
@@ -1873,6 +1875,55 @@ def build_vehicle_lights_action(
         label=compiled.label,
         once=compiled.node.once,
         overrides=compiled.node.overrides,
+    )
+
+
+def build_arrive_together_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build an :class:`ArriveTogetherAction`."""
+    from ..actions import ArriveTogetherAction  # noqa: PLC0415
+    from ..trajectory.authoring import authored_optional_place  # noqa: PLC0415
+    from ..actions import MeetingPoint  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    position = authored_optional_place(
+        lanelet_id=params["lanelet_id"],
+        s=params["s"],
+        route_vertex=params["position"],
+    )
+    partner_position = authored_optional_place(
+        lanelet_id=params["partner_lanelet_id"],
+        s=params["partner_s"],
+        route_vertex=params["partner_position"],
+    )
+    return ArriveTogetherAction(
+        entity_name=compiled.actor_role,
+        position=position,
+        partner_position=partner_position,
+        partner=(str(params["partner"]) if params["partner"] is not None else None),
+        meet=MeetingPoint[str(params["meet"]).upper()],
+        final_speed_ms=params["final_speed_ms"],
+        final_speed_delta_ms=params["final_speed_delta_ms"],
+        final_speed_factor=params["final_speed_factor"],
+        steady_state_time_s=params["steady_state_time_s"],
+        steady_state_distance_m=params["steady_state_distance_m"],
+        tolerance_m=params["tolerance_m"],
+        partner_tolerance_m=params["partner_tolerance_m"],
+        max_acceleration_mps2=params["max_acceleration_mps2"],
+        max_deceleration_mps2=params["max_deceleration_mps2"],
+        max_speed_ms=params["max_speed_ms"],
+        partner_reference_ahead_m=params["partner_reference_ahead_m"],
+        across_partner_m=params["across_partner_m"],
+        actor_reference_ahead_m=params["actor_reference_ahead_m"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
     )
 
 

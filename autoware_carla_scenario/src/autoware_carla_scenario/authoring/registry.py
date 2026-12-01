@@ -2934,6 +2934,258 @@ register_action_spec(
     )
 )
 
+#: Mirrors ``MeetingPoint``; ``test_authoring_registry`` keeps the two in
+#: step (the codegen refuses an option that names no member).
+_MEETING_POINTS: tuple[SelectOption, ...] = (
+    SelectOption("positions", "At the positions given"),
+    SelectOption("paths_cross", "Where the paths cross"),
+)
+
+
+def _arrival_place_fields(prefix: str, whose: str) -> tuple[FieldSpec, ...]:
+    """The place fields of one of an Arrive Together card's points: a route
+    pose, or a lanelet and s; *prefix* names them (``""`` or ``partner_``)."""
+    return (
+        FieldSpec(
+            name=f"{prefix}position",
+            label=f"{whose} point",
+            kind="route_trajectory",
+            default=None,
+            required=False,
+            help=(
+                f"{whose} point as one route vertex ('kind key=value ...', as "
+                "Route vertices take them), placed on the scenario's route as "
+                "the card fires; it takes the place of lanelet and s. Not "
+                "with Where the paths cross."
+            ),
+        ),
+        FieldSpec(
+            name=f"{prefix}lanelet_id",
+            label=f"{whose} lanelet",
+            kind="lanelet",
+            default=0,
+            required=False,
+            help=f"Or the lanelet holding {whose.lower()} point (None: 0).",
+        ),
+        FieldSpec(
+            name=f"{prefix}s",
+            label=f"{whose} s",
+            kind="number",
+            default=0.0,
+            required=False,
+            unit="m",
+            help="Along that lanelet from its start.",
+        ),
+    )
+
+
+register_action_spec(
+    ActionSpec(
+        type_id="arrive_together",
+        title="Arrive Together",
+        category="Vehicle / Motion",
+        builder="build_arrive_together_action",
+        target="..actions:ArriveTogetherAction",
+        actor_kinds=("vehicle", "pedestrian"),
+        visual_kind="continuous",
+        builds=(
+            BuiltArgument(
+                kwarg="position",
+                target="..trajectory.authoring:authored_optional_place",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("lanelet_id", "lanelet_id"),
+                            ("s", "s"),
+                            ("route_vertex", "position"),
+                        )
+                    ),
+                ),
+            ),
+            BuiltArgument(
+                kwarg="partner_position",
+                target="..trajectory.authoring:authored_optional_place",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("lanelet_id", "partner_lanelet_id"),
+                            ("s", "partner_s"),
+                            ("route_vertex", "partner_position"),
+                        )
+                    ),
+                ),
+            ),
+        ),
+        fields=(
+            _entity_field("partner", "Partner", required=False),
+            FieldSpec(
+                name="meet",
+                label="Points",
+                kind="select",
+                options=_MEETING_POINTS,
+                default="positions",
+                required=False,
+                help=(
+                    "Where the two points are: given below, or where the "
+                    "partner's path (the ego's: the scenario route) first "
+                    "crosses this entity's, found as the card starts."
+                ),
+            ),
+            *_arrival_place_fields("", "Its"),
+            *_arrival_place_fields("partner_", "Partner's"),
+            FieldSpec(
+                name="final_speed_ms",
+                label="Final speed",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="m/s",
+                help="The speed it arrives at. Empty: any.",
+            ),
+            FieldSpec(
+                name="final_speed_delta_ms",
+                label="Or partner's speed plus",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m/s",
+                help="A final speed relative to the partner's: its speed plus this.",
+            ),
+            FieldSpec(
+                name="final_speed_factor",
+                label="Or partner's speed times",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                help="A final speed relative to the partner's: its speed times this.",
+            ),
+            FieldSpec(
+                name="steady_state_time_s",
+                label="Steady for the last",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=None,
+                required=False,
+                unit="s",
+                help=(
+                    "Hold the final speed for this long before arriving, "
+                    "whatever the partner does then (needs a final speed)."
+                ),
+            ),
+            FieldSpec(
+                name="steady_state_distance_m",
+                label="Or steady for the last",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=None,
+                required=False,
+                unit="m",
+                help="Or for this far before arriving (needs a final speed).",
+            ),
+            FieldSpec(
+                name="tolerance_m",
+                label="Arrived within",
+                kind="number",
+                minimum=0.0,
+                default=0.0,
+                required=False,
+                unit="m",
+                help="How near its point counts as arrived (0: on reaching it).",
+            ),
+            FieldSpec(
+                name="partner_tolerance_m",
+                label="Partner arrived within",
+                kind="number",
+                minimum=0.0,
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "How near its point counts as the partner having arrived "
+                    "(0: on reaching it)."
+                ),
+            ),
+            FieldSpec(
+                name="max_acceleration_mps2",
+                label="Max acceleration",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=3.0,
+                required=False,
+                unit="m/s²",
+            ),
+            FieldSpec(
+                name="max_deceleration_mps2",
+                label="Max deceleration",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=6.0,
+                required=False,
+                unit="m/s²",
+            ),
+            FieldSpec(
+                name="max_speed_ms",
+                label="Max speed",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=30.0,
+                required=False,
+                unit="m/s",
+                help="Set a pedestrian's to what it can walk or run.",
+            ),
+            FieldSpec(
+                name="partner_reference_ahead_m",
+                label="Partner's reference ahead",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "Where the paths cross: the partner arrives with this "
+                    "point ahead of its origin at the crossing (its front: "
+                    "half its length)."
+                ),
+            ),
+            FieldSpec(
+                name="across_partner_m",
+                label="Across the partner",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "Where the paths cross: its point lies this far to the "
+                    "partner's left of the crossing, square to the partner's "
+                    "heading (negative: right) -- an impact location."
+                ),
+            ),
+            FieldSpec(
+                name="actor_reference_ahead_m",
+                label="Its reference ahead",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "Where the paths cross: it arrives with this point ahead "
+                    "of its origin at its point (a bicycle's front wheel)."
+                ),
+            ),
+        ),
+        description=(
+            "Time this entity to reach its point exactly when its partner "
+            "(the ego, by default) reaches its own, however the partner "
+            "drives up: every tick the path a Set Goal card in Follow or "
+            "Position mode drives it along is retimed from the partner's "
+            "progress. Optionally it arrives at a final speed held constant "
+            "for a last stretch, during which the partner is no longer "
+            "watched. Only its speed changes; the Set Goal card keeps it."
+        ),
+    )
+)
+
 register_action_spec(
     ActionSpec(
         type_id="set_relative_speed",

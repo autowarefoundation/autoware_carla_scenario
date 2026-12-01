@@ -85,6 +85,7 @@ __all__ = [
     "TIME_DOMAINS",
     "VertexRow",
     "authored_goal",
+    "authored_optional_place",
     "authored_place",
     "authored_route",
     "authored_timing",
@@ -767,6 +768,24 @@ def authored_route(
         advance=advance,
         route_vertices=route_vertices,
     )
+
+
+def authored_optional_place(
+    lanelet_id: Optional[int] = 0,
+    s: Optional[float] = 0.0,
+    route_vertex: Any = None,
+) -> Any:
+    """An Arrive Together card's place: as :func:`authored_place` takes it
+    (a route pose, else *s* metres along lanelet *lanelet_id*), or ``None``
+    when neither is given -- no route pose and no lanelet (0) -- for a card
+    that finds its places where two paths cross.
+
+    Raises:
+        ValueError: For a ``route_pose`` of more than one vertex.
+    """
+    if not parse_route_vertices(route_vertex) and not lanelet_id:
+        return None
+    return authored_place(lanelet_id=lanelet_id, s=s, route_vertex=route_vertex)
 
 
 def authored_place(
