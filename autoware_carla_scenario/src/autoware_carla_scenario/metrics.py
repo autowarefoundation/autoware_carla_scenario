@@ -41,6 +41,15 @@ far rather than a frame: how the ego weaves from side to side
 (:data:`TURN_INDICATOR_CHANGES`), from the ego's motion the replay of a run's
 frames hands this module every frame (:func:`track_ego_motion`).
 
+Five more, not AlpaSim's either, read the ego's impact, Euro NCAP's scores
+of an AEB test, from the first frame its box meets another road user's: its
+speed then (:data:`IMPACT_SPEED_KMH`), its speed relative to the road user along its own
+axis (:data:`RELATIVE_IMPACT_SPEED_KMH`), how much speed it shed before
+(:data:`SPEED_REDUCTION_KMH`), and where and on which face of the ego the road
+user hit (:data:`IMPACT_LOCATION_PCT`, :data:`IMPACT_FACE`;
+:mod:`autoware_carla_scenario.impact` measures them).  Like the weaving, they
+read the run so far, from the frames the replay hands this module.
+
 Fourteen read the criticality of the frame with TU Munich's CommonRoad tools:
 eleven CriMe measures (:data:`CRIME_TTC_S`, :data:`CRIME_HW_M`,
 :data:`CRIME_BTN`, :data:`CRIME_TTR_S`, ...), the area the ego can still reach by CommonRoad-Reach
@@ -68,6 +77,7 @@ from typing import TYPE_CHECKING, Callable, Optional
 from .constants import EGO_ROLE_NAME
 from .entity_role import find_actor_in_world
 from .failure import FailureCategory
+from .impact import MPS_TO_KMH, ImpactMeasurement, measure_impact
 from .utils.clearance import HIDDEN_BELOW_M, actor_vertical_span, level_gap
 from .utils.polygon import (
     Box,
@@ -101,6 +111,13 @@ __all__ = [
     "CRIME_TTC_S",
     "CRIME_TTR_S",
     "CRIME_WTTR_S",
+    "IMPACT_FACE",
+    "IMPACT_FACE_FRONT",
+    "IMPACT_FACE_LEFT",
+    "IMPACT_FACE_REAR",
+    "IMPACT_FACE_RIGHT",
+    "IMPACT_LOCATION_PCT",
+    "IMPACT_SPEED_KMH",
     "IMPORTANCE_SAMPLING_WEIGHT",
     "LATERAL_REVERSALS",
     "LATERAL_WOBBLE_M",
@@ -112,6 +129,8 @@ __all__ = [
     "OFFROAD_OR_COLLISION_AT_FAULT",
     "REACH_DRIVABLE_AREA_M2",
     "REACH_DRIVABLE_AREA_SUM_M2",
+    "RELATIVE_IMPACT_SPEED_KMH",
+    "SPEED_REDUCTION_KMH",
     "STEERING_REVERSALS",
     "TURN_INDICATOR_CHANGES",
     "WRONG_LANE",
@@ -162,6 +181,31 @@ STEERING_REVERSALS = "steering_reversals"
 #: How many times so far the ego's turn indicators changed (off, left, right,
 #: hazard), not AlpaSim's.
 TURN_INDICATOR_CHANGES = "turn_indicator_changes"
+#: km/h: the ego's speed at its first impact with another road user (Euro
+#: NCAP's Vimpact); ``0`` until it hits one, not AlpaSim's.
+IMPACT_SPEED_KMH = "impact_speed_kmh"
+#: km/h: the ego's velocity along its own axis less the road user's along it
+#: at that impact (Euro NCAP's Vrel_impact); ``0`` until it hits one.
+RELATIVE_IMPACT_SPEED_KMH = "relative_impact_speed_kmh"
+#: km/h: the ego's highest speed up to its first impact less its speed at the
+#: impact (Euro NCAP's Vreduction); nothing until it hits a road user.
+SPEED_REDUCTION_KMH = "speed_reduction_kmh"
+#: %: where on the ego the road user hit it (Euro NCAP's impact location):
+#: across its width from its right edge on the front or the rear, along its
+#: length from its rear on a side; nothing until it hits one.
+IMPACT_LOCATION_PCT = "impact_location_pct"
+#: The face of the ego hit, as a code: :data:`IMPACT_FACE_FRONT`,
+#: :data:`IMPACT_FACE_REAR`, :data:`IMPACT_FACE_LEFT` or
+#: :data:`IMPACT_FACE_RIGHT`; nothing until it hits a road user.
+IMPACT_FACE = "impact_face"
+#: What :data:`IMPACT_FACE` reads for a hit on the ego's front.
+IMPACT_FACE_FRONT = 1.0
+#: ... on its rear.
+IMPACT_FACE_REAR = 2.0
+#: ... on its left side.
+IMPACT_FACE_LEFT = 3.0
+#: ... on its right side.
+IMPACT_FACE_RIGHT = 4.0
 #: Seconds until the ego hits a road user ahead in its lane, both holding
 #: their acceleration until they stop (CriMe's TTC); ``inf`` when they never
 #: meet.
@@ -378,6 +422,10 @@ class _Frame:
     #: Metres between the ego's box and each other's in height, ``0.0`` for
     #: one on the ego's level of road (``utils.clearance.level_gap``).
     others_gap: list[float]
+    #: The ego and the other road users themselves, for what a box does not
+    #: say (their velocities: :func:`_impact`); none without an ego.
+    ego: Optional["carla.Actor"]
+    others_actor: list["carla.Actor"]
     #: What the ego's box meets: _FRONT, _REAR and _LATERAL once the road
     #: users have been read (collisions_read), _OFFROAD once the road has
     #: (offroad_read).
@@ -394,8 +442,12 @@ class _Frame:
         ego_box: Box,
         others: list[Box],
         others_gap: list[float],
+        ego: Optional["carla.Actor"],
+        others_actor: list["carla.Actor"],
     ) -> None:
         self.has_ego = bool(ego_box)
+        self.ego = ego
+        self.others_actor = others_actor
         self.ego_yaw = ego_yaw
         self.ego_z = ego_z
         self.ego_box = ego_box
@@ -433,7 +485,7 @@ class _Frame:
         )
 
 
-_NO_EGO = _Frame(0.0, 0.0, [], [], [])
+_NO_EGO = _Frame(0.0, 0.0, [], [], [], None, [])
 
 
 class _Cache:
@@ -507,6 +559,7 @@ def _read_frame(world: "carla.World") -> _Frame:
     ego_span = actor_vertical_span(ego, transform)
     others: list[Box] = []
     others_gap: list[float] = []
+    others_actor: list["carla.Actor"] = []
     for actor in actors:
         kind = actor.type_id
         if actor.id == ego.id or not (
@@ -518,6 +571,7 @@ def _read_frame(world: "carla.World") -> _Frame:
         if placed.location.z < HIDDEN_BELOW_M:
             continue
         others.append(ground_box(actor, placed))
+        others_actor.append(actor)
         # One on another level of road -- on a bridge over the ego, in an
         # underpass beneath it -- may overlap the ego's box on the ground, but
         # is as far from it as the height between them.
@@ -528,6 +582,8 @@ def _read_frame(world: "carla.World") -> _Frame:
         ground_box(ego, transform),
         others,
         others_gap,
+        ego,
+        others_actor,
     )
 
 
@@ -824,6 +880,12 @@ class _Motion:
     #: before the first frame, and how many times they changed since.
     indicator: int
     indicator_changes: int
+    #: The ego's highest speed on the ground so far (m/s), until its first
+    #: impact; that impact (:func:`_impact`), and the time of the last frame
+    #: looked for it in.
+    max_speed_mps: float
+    impact: Optional[ImpactMeasurement]
+    impact_looked_at: Optional[float]
 
     def __init__(self) -> None:
         self.ego_id = -1
@@ -834,6 +896,9 @@ class _Motion:
         self.steering_reversals = _Reversals(_STEERING_REVERSAL_GAP)
         self.indicator = -1
         self.indicator_changes = 0
+        self.max_speed_mps = 0.0
+        self.impact = None
+        self.impact_looked_at = None
 
     def wobble(self) -> Optional[float]:
         """The RMS of :attr:`lateral` over the window about the straight line
@@ -902,6 +967,10 @@ def track_ego_motion(world: "carla.World", elapsed: float) -> None:
         velocity = ego.get_velocity()
     except Exception:
         return
+    if motion.impact is None:
+        motion.max_speed_mps = max(
+            motion.max_speed_mps, math.hypot(velocity.x, velocity.y)
+        )
     if last is not None:
         # The ego's centre alone, not the frame :func:`_frame` reads: that
         # reads every actor, and this runs every tick whether or not anything
@@ -1078,6 +1147,138 @@ def _turn_indicator_changes(world: "carla.World") -> Optional[float]:
     if motion is None or motion.indicator < 0:
         return None
     return float(motion.indicator_changes)
+
+
+# ---------------------------------------------------------------------------
+# The impact: Euro NCAP's scores, from the first frame the ego hits someone
+# ---------------------------------------------------------------------------
+
+#: :data:`IMPACT_FACE`'s code of each face (:data:`~autoware_carla_scenario.impact.IMPACT_FACES`).
+_FACE_CODES: dict[str, float] = {
+    "front": IMPACT_FACE_FRONT,
+    "rear": IMPACT_FACE_REAR,
+    "left": IMPACT_FACE_LEFT,
+    "right": IMPACT_FACE_RIGHT,
+}
+
+
+def _velocity(actor: "carla.Actor") -> tuple[float, float]:
+    velocity = actor.get_velocity()
+    return (float(velocity.x), float(velocity.y))
+
+
+def _impact_in(frame: _Frame) -> Optional[ImpactMeasurement]:
+    """The ego's impact in *frame*: with the road user whose box meets its
+    own (on its level of road, as :data:`COLLISION_ANY` reads it), the one on
+    its front before one on its rear before one on a side, and the nearest
+    of those; ``None`` when it meets none."""
+    on_frame = frame.ego
+    if on_frame is None or not frame.has_ego:
+        return None
+    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+    ego: "carla.Actor" = on_frame
+    best: Optional[ImpactMeasurement] = None
+    best_face = math.inf
+    best_apart = math.inf
+    for i, other in enumerate(frame.others):
+        if frame.clearance(i) > 0.0 or not boxes_meet(frame.ego_box, other):
+            continue
+        if i >= len(frame.others_actor):
+            continue
+        found = measure_impact(
+            frame.ego_box,
+            frame.ego_yaw,
+            _velocity(ego),
+            other,
+            _velocity(frame.others_actor[i]),
+        )
+        centre = frame.others_centre[i]
+        face = _FACE_CODES[found.face]
+        apart = math.hypot(
+            centre[0] - frame.ego_centre[0], centre[1] - frame.ego_centre[1]
+        )
+        if face < best_face or (face == best_face and apart < best_apart):
+            best = found
+            best_face = face
+            best_apart = apart
+    return best
+
+
+def _impact(world: "carla.World") -> Optional[_Motion]:
+    """The ego's motion with its first impact looked for up to this frame;
+    ``None`` outside the replay of a run's frames (:func:`_tracked`).
+
+    The replay reads every metric every frame, in order, so the first frame
+    an impact metric reads the ego's box meeting another road user's is the
+    frame of its first impact; it is measured then, and held to the end of
+    the run.
+    """
+    tracked = _tracked(world)
+    if tracked is None:
+        return None
+    # Annotated, so Codon unwraps the Optional before it is assigned through
+    # (docs/typecheck.md).
+    motion: _Motion = tracked
+    if motion.impact is None and motion.impact_looked_at != motion.at:
+        motion.impact_looked_at = motion.at
+        motion.impact = _impact_in(_frame(world))
+    return motion
+
+
+def _first_impact(world: "carla.World") -> tuple[bool, Optional[ImpactMeasurement]]:
+    """Whether the replay tracks the ego (:func:`_impact`), and its first
+    impact so far, ``None`` before one."""
+    motion = _impact(world)
+    if motion is None:
+        return (False, None)
+    return (True, motion.impact)
+
+
+def _impact_speed_kmh(world: "carla.World") -> Optional[float]:
+    tracked, impact = _first_impact(world)
+    if not tracked:
+        return None
+    if impact is None:
+        return 0.0
+    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+    found: ImpactMeasurement = impact
+    return found.ego_speed_mps * MPS_TO_KMH
+
+
+def _relative_impact_speed_kmh(world: "carla.World") -> Optional[float]:
+    tracked, impact = _first_impact(world)
+    if not tracked:
+        return None
+    if impact is None:
+        return 0.0
+    found: ImpactMeasurement = impact
+    return found.relative_speed_mps * MPS_TO_KMH
+
+
+def _speed_reduction_kmh(world: "carla.World") -> Optional[float]:
+    impact = _first_impact(world)[1]
+    if impact is None:
+        return None
+    found: ImpactMeasurement = impact
+    # The motion _first_impact read the impact from (_tracked).
+    highest = _MOTION[0].max_speed_mps
+    return max(highest - found.ego_speed_mps, 0.0) * MPS_TO_KMH
+
+
+def _impact_location_pct(world: "carla.World") -> Optional[float]:
+    impact = _first_impact(world)[1]
+    if impact is None:
+        return None
+    found: ImpactMeasurement = impact
+    return found.location_pct
+
+
+def _impact_face(world: "carla.World") -> Optional[float]:
+    impact = _first_impact(world)[1]
+    if impact is None:
+        return None
+    found: ImpactMeasurement = impact
+    return _FACE_CODES[found.face]
 
 
 # ---------------------------------------------------------------------------
@@ -1486,6 +1687,55 @@ BUILT_IN_METRICS: dict[str, Metric] = {
             aggregation="last",
         ),
         Metric(
+            IMPACT_SPEED_KMH,
+            _impact_speed_kmh,
+            title="Impact speed",
+            unit="km/h",
+            text="The ego's speed at its first impact with another road user "
+            "(Euro NCAP Vimpact); 0 until it hits one",
+            aggregation="last",
+        ),
+        Metric(
+            RELATIVE_IMPACT_SPEED_KMH,
+            _relative_impact_speed_kmh,
+            title="Relative impact speed",
+            unit="km/h",
+            text="The ego's velocity along its own axis less the road user's "
+            "along it at its first impact (Euro NCAP Vrel_impact); 0 until "
+            "it hits one",
+            aggregation="last",
+        ),
+        Metric(
+            SPEED_REDUCTION_KMH,
+            _speed_reduction_kmh,
+            title="Speed reduction",
+            unit="km/h",
+            text="The ego's highest speed up to its first impact less its "
+            "speed at the impact (Euro NCAP Vreduction); unread until it "
+            "hits a road user",
+            aggregation="last",
+        ),
+        Metric(
+            IMPACT_LOCATION_PCT,
+            _impact_location_pct,
+            title="Impact location",
+            unit="%",
+            text="Where the road user hit the ego at its first impact: across "
+            "its width from its right edge (0) to its left (100) on the "
+            "front or the rear, along its length from its rear (0) to its "
+            "front (100) on a side (Euro NCAP impact location); unread "
+            "until it hits one",
+            aggregation="last",
+        ),
+        Metric(
+            IMPACT_FACE,
+            _impact_face,
+            title="Impact face",
+            text="The face of the ego hit at its first impact: 1 front, 2 "
+            "rear, 3 left, 4 right; unread until it hits a road user",
+            aggregation="last",
+        ),
+        Metric(
             CRIME_TTC_S,
             _crime_ttc_s,
             title="Time to collision (CriMe)",
@@ -1643,6 +1893,9 @@ _FAILURE_CATEGORIES: dict[str, FailureCategory] = {
     LATERAL_WOBBLE_M: FailureCategory.STABILITY,
     STEERING_REVERSALS: FailureCategory.STABILITY,
     TURN_INDICATOR_CHANGES: FailureCategory.STABILITY,
+    IMPACT_SPEED_KMH: FailureCategory.COLLISION,
+    RELATIVE_IMPACT_SPEED_KMH: FailureCategory.COLLISION,
+    SPEED_REDUCTION_KMH: FailureCategory.COLLISION,
     CRIME_TTC_S: FailureCategory.SAFETY_MARGIN,
     CRIME_THW_S: FailureCategory.SAFETY_MARGIN,
     CRIME_HW_M: FailureCategory.SAFETY_MARGIN,
