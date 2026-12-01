@@ -3262,10 +3262,17 @@ retried attempts never share one:</p>
   <code>endpoints</code>, summed per topic and side); <code>quiet</code>, each process and side of
   a topic whose last complete window was 0 Hz after an earlier one was not --
   a topic that stopped before the stack did; <code>exited</code>, each process whose
-  last complete window ends more than twice the longest window plus 5 s
-  before the newest one of the stack -- a node that crashed or ended early,
-  which <code>pulse-check</code> leaves out by the same rule; and <code>warns</code>, the number
-  of windows each rule of <code>expected</code> was broken in, by kind and topic.</li>
+  last window, partial or not, ends more than twice the longest complete
+  window (the longest partial one when there is none) plus 5 s before the
+  newest one of the stack -- a node that crashed or ended early; and
+  <code>warns</code>, the number of windows each rule of <code>expected</code> was broken in, by
+  kind and topic. Every process in <code>processes</code> says whether it <code>exited</code>.
+  One with no complete window (<code>"windows": 0</code>, named by the nodes of its
+  partial one) ended before its first: a crash at startup, or a short-lived
+  command of the stack's (<code>ros2 topic pub --once</code>, <code>ros2 lifecycle set</code>),
+  and its warning says so. <code>pulse-check</code> leaves an exited process out by
+  the same bound, measured between complete windows only, and leaves out
+  one with no complete window.</li>
 </ul>
 <p>The run's log says the same as it goes: a warning for each topic that went
 quiet, each process that ended early and each rule of the spec that was
@@ -3329,12 +3336,14 @@ at all. Leave out <code>status=1</code> to report without failing the job.</p>
   launch</code> alone, and mounts the stack's directory (and the spec) into its
   container. The command launcher cannot tell the launch from the rest of
   its command, so it preloads the probe into every process the command
-  starts -- the <code>scenario_bridge</code> node too -- and sets their <code>TMPDIR</code> to the
-  stack's directory, where the probe writes: other temporary files the stack
-  makes land there too. A process started before the workspace's
-  <code>setup.bash</code> is sourced cannot find a bare library name and runs without
-  it, with a line from <code>ld.so</code> in the stack's log; give <code>library</code> as an
-  absolute path (<code>/opt/ros/$ROS_DISTRO/lib/libros2_pulse.so</code>) to silence it.</li>
+  starts -- the <code>scenario_bridge</code> node too. Both launchers set the probed
+  processes' <code>TMPDIR</code> to the stack's directory, where the probe writes (the
+  Docker launcher to its mount in the container, for <code>ros2 launch</code> and every
+  process under it): other temporary files the stack makes land there too.
+  A process started before the workspace's <code>setup.bash</code> is sourced cannot
+  find a bare library name and runs without it, with a line from <code>ld.so</code> in
+  the stack's log; give <code>library</code> as an absolute path
+  (<code>/opt/ros/$ROS_DISTRO/lib/libros2_pulse.so</code>) to silence it.</li>
 </ul>
 <h2 id="carlas-native-autoware-interface">CARLA's native Autoware interface<a class="headerlink" href="#carlas-native-autoware-interface" title="Permanent link">&para;</a></h2>
 <p>A CARLA 1.0 server started with <code>-ros2</code> drives Autoware without a bridge
@@ -3506,7 +3515,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:33:52 UTC"><span class="timeago" datetime="2026-12-01T03:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:33:52 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 06:44:26 UTC"><span class="timeago" datetime="2026-12-01T06:44:26+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 06:44:26 UTC">2026-12-01</span>
   </span>
 
     
