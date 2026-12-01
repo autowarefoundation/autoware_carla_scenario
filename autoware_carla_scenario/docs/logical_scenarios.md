@@ -557,6 +557,223 @@ card, or an Autoware ego's own indicator commands, keep the beams lit.
   params: {low_beam: "on", position: "on"}
 ```
 
+### Arriving together: timing a road user to reach its point when another reaches its own
+
+A test that has a target meet the ego at a set place -- a car crossing the
+ego's path at a junction, a pedestrian stepping out in front of it -- cannot
+start the target at a set time: the ego's approach differs from run to run
+(Autoware accelerates as it does). An **Arrive Together** card
+(`type: arrive_together`, see
+[Arriving together](trajectory.md#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own))
+on the target times the path its *Set Goal* card (Follow or Position mode,
+`time_domain: none`, no waypoint conditions) drives it along, so it reaches
+its point (`position`) when its partner (`partner`, empty: the ego) reaches
+the partner's (`partner_position`) -- re-planned every tick from the ego's
+progress along the route. It changes only the target's speed along its path,
+within `max_acceleration_mps2`, `max_deceleration_mps2` and `max_speed_ms`.
+With a final speed (`final_speed_ms`, or relative to the partner's:
+`final_speed_delta_ms`, `final_speed_factor`) and a steady state
+(`steady_state_time_s` or `steady_state_distance_m`), the target arrives at
+that speed and holds it for that last stretch whatever the ego does -- so
+the ego braking (its AEB) after that moment does not slow the target, as
+Euro NCAP's "assuming no system reaction" asks. The card is over when the
+target reaches its point (`tolerance_m`); its *Set Goal* card drives it on
+at that speed.
+
+The points are route poses (`lane anchor=junction:0:entry ds=...`, `crossing
+...`) as a Spawn card's `route_pose` takes them -- or a lanelet and s, which
+are one map's. A conflict point the ego reaches on a **curve** (a turn across
+a junction) is no route pose on every map; `meet: paths_cross` finds it
+instead: the point where the ego's route first crosses the target's path, as
+the card starts, with `partner_reference_ahead_m` (the ego's front: it
+arrives with that point there), `across_partner_m` (the target's point that
+far to the ego's left, square to its heading: an impact location
+`(p / 100 - 0.5) * vehicle width`) and `actor_reference_ahead_m` (the
+target's front).
+
+A Euro NCAP CCCscp-style test: the target car waits on the crossing road,
+then is timed to reach the conflict point with the ego, the last 3.5 s at its
+test speed:
+
+```yaml
+version: 1
+id: cccscp_like
+title: Crossing car timed to meet the ego at the junction
+timeout_seconds: 60
+
+route:
+  segments:
+    - kind: lane
+      length: {min: 150}
+      shape: straight
+    - kind: junction
+      turn: straight
+      crossing_from_right: "yes"
+    - kind: lane
+      length: {min: 30}
+  ego_spawn_s: 5.0
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: target
+    kind: vehicle
+    vehicle_type: vehicle.tesla.model3
+    spawn: {hidden: true}
+
+actions:
+  # Brought in standing, 60 m back on the road crossing from the ego's right.
+  - id: target_enters
+    type: spawn
+    actor: target
+    trigger:
+      type: route_progress
+      params: {value: 0.0}
+    params:
+      speed_ms: 0.0
+      route_pose: "crossing junction=0 approach=right turn=straight distance=-60"
+  # Its path straight through the junction; its pace is the next card's.
+  - id: target_drive
+    type: routing
+    actor: target
+    trigger:
+      type: action_state
+      params: {action: target_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 0.0
+      route_vertices:
+        - {kind: crossing, junction: 0, approach: right, turn: straight, distance: -60.0}
+        - {kind: crossing, junction: 0, approach: right, turn: straight, distance: 60.0}
+  # Timed from when the ego is 150 m short of the junction: the target
+  # reaches the conflict point when the ego does, at 30 km/h held for the
+  # last 3.5 s.
+  - id: target_meets_ego
+    type: arrive_together
+    actor: target
+    trigger:
+      type: route_progress
+      params: {value: -150.0, anchor: "junction:0:entry"}
+    params:
+      # The conflict point on the ego's route: the crossing lane's centre,
+      # here about 5 m into the junction (map-fitted: `meet: paths_cross`
+      # finds it on any map).
+      partner_position: "lane anchor=junction:0:entry ds=5.0"
+      position: "crossing junction=0 approach=right turn=straight distance=5.0"
+      final_speed_ms: 8.33        # 30 km/h, the test speed
+      steady_state_time_s: 3.5
+      max_acceleration_mps2: 2.0
+      max_deceleration_mps2: 4.0
+      max_speed_ms: 15.0
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: 20.0, anchor: "junction:0:exit"}
+  fail:
+    - type: collision
+      params: {}
+    - type: timeout
+      params: {timeout_seconds: 60}
+```
+
+The same card with the conflict point found where the paths cross, and
+the impact on the ego's front at 75 % of its width from its right
+(`(75 / 100 - 0.5) * 1.85 m` to the left of its centre line):
+
+```yaml
+    params:
+      meet: paths_cross
+      partner_reference_ahead_m: 2.4     # the ego's front bumper
+      across_partner_m: 0.46             # impact location
+      actor_reference_ahead_m: 2.4       # the target's front
+      final_speed_ms: 8.33
+      steady_state_time_s: 3.5
+      max_acceleration_mps2: 2.0
+```
+
+A CPNA-style pedestrian walks out from the nearside kerb to meet the ego's
+front at its centre line, at 5 km/h over its last 3 m:
+
+```yaml
+version: 1
+id: cpna_like
+title: Pedestrian timed to step in front of the ego
+timeout_seconds: 60
+
+route:
+  segments:
+    - kind: lane
+      length: {min: 200}
+      shape: straight
+  ego_spawn_s: 5.0
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: walker
+    kind: pedestrian
+    spawn: {hidden: true}
+
+actions:
+  - id: walker_enters
+    type: spawn
+    actor: walker
+    trigger:
+      type: route_progress
+      params: {value: 0.0}
+    params:
+      speed_ms: 0.0
+      route_pose: "roadside anchor=start ds=150 side=right kerb_distance=3.0"
+  - id: walker_cross
+    type: routing
+    actor: walker
+    trigger:
+      type: action_state
+      params: {action: walker_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 0.0
+      route_vertices:
+        - {kind: roadside, anchor: start, ds: 150.0, side: right, kerb_distance: 3.0}
+        - {kind: roadside, anchor: start, ds: 150.0, side: left, kerb_distance: 3.0}
+  - id: walker_meets_ego
+    type: arrive_together
+    actor: walker
+    trigger:
+      type: route_progress
+      params: {value: 30.0}
+    params:
+      meet: paths_cross             # where its path crosses the ego's route
+      partner_reference_ahead_m: 2.4
+      final_speed_ms: 1.39          # 5 km/h
+      steady_state_distance_m: 3.0
+      max_acceleration_mps2: 1.0
+      max_deceleration_mps2: 2.0
+      max_speed_ms: 2.5             # what a pedestrian can run
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -2.0, anchor: end}
+  fail:
+    - type: collision
+      params: {}
+    - type: timeout
+      params: {timeout_seconds: 60}
+```
+
+The validator refuses an Arrive Together card with a point missing (unless
+the points are found where the paths cross), with two final speeds or two
+steady states, a steady state without a final speed, a final speed above the
+max speed, the actor as its own partner, and route poses the route search
+cannot give; it warns about a card on an entity no speed-paced *Set Goal*
+card drives, about points or offsets the card does not read, and about
+paths crossing an ego with no route search (its path is then taken as
+straight ahead of it).
+
 ### Entities in a logical scenario
 
 * The **ego** needs no spawn lanelet and, with `ego_goal: true`, no goal: the

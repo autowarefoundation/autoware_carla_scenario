@@ -463,6 +463,136 @@ vary them: a robustness layer's ±2 m/s² on the rate is a different
 `rate_mps2`. A CCRb-style logical scenario is written out in
 [Logical Scenarios from Routes](logical_scenarios.md#braking-and-accelerating-targets).
 
+### Arriving together: timing a road user to reach its point when another reaches its own
+
+A crossing car that must be at the conflict point exactly when the ego is, a
+pedestrian who must step out in front of the ego at a set place however fast
+the ego comes: what such a test fixes is *where* two road users are at one
+moment, not when the scenario started. **`ArriveTogetherAction`** -- the
+**Arrive Together** card, `type: arrive_together` -- times an entity that a
+`RoutingAction` in `follow` or `position` mode drives along a path (no time
+reference, no waypoint conditions) so it reaches its point when its
+**partner** (the ego by default) reaches the partner's, predicted from the
+partner's actual progress. It retimes the run as `FollowSpeedAction` does --
+only how fast the entity goes along its path, never where (no routing, no
+lateral change) -- claims no control domain (no conflict with the run,
+nothing handed back to traffic), and is re-planned on every tick.
+
+**Each tick, until the steady state.** The partner's time of arrival is the
+distance it has left to its point over its measured speed. That distance is
+measured along the scenario route (route s) for the ego in a scenario with a
+route search; along its path for a partner a path run drives; otherwise in a
+straight line (negative once the point is behind it). A partner below
+0.1 m/s has no time of arrival: the entity's pace is left as it is until the
+partner moves. The entity's distance is along its own path (to where its
+point projects onto it), its speed the run's pace. The pace is then planned
+to cover that distance in that time within `max_acceleration_mps2`,
+`max_deceleration_mps2` and `max_speed_ms` (`actions._arrival_plan`):
+
+- with a final speed, **one ramp to it at the gentlest constant rate that
+  arrives on time, then the final speed held** (a ramp of `t` s from `v0` to
+  `vf` covers `vf T + (v0 - vf) t / 2` in `T`, so
+  `t = 2 (D - vf T) / (v0 - vf)`); where that needs more than the rate
+  limit, or no single ramp fits, ramps at the limits about a cruise speed
+  `vc` -- to it, hold it, to `vf` on arrival (`vc` by bisection: the
+  distance covered grows with `vc` wherever both ramps fit). The cruise
+  turns into the single ramp at exactly the limit, so the two agree; a
+  cruise with less than a tick left starts its last ramp at once, over the
+  time left (a little gentler than the limit);
+- without one, a ramp at the limit to the speed that arrives on time, then
+  held: the least change of speed.
+
+Only the first ramp of each plan is applied before the next tick re-plans it,
+which closes the loop on the partner: a partner that speeds up or slows down
+is followed.
+
+**Final speed and steady state.** `final_speed_ms`, or the partner's speed
+plus `final_speed_delta_ms`, or times `final_speed_factor` (read every tick
+until the steady state, then kept), clamped to `[0, max_speed_ms]`. With
+`steady_state_time_s` the steady state begins once the partner's time of
+arrival is that short; with `steady_state_distance_m`, once the entity is
+that near its point. The plan before it aims at where and when the steady
+state begins. From then on the entity holds its final speed to its point
+**whatever the partner does**: Euro NCAP's "assuming no system reaction" --
+the ego braking after that point (its AEB working) does not slow the target.
+A steady state needs a final speed.
+
+**End.** Over when the entity reaches its point: within `tolerance_m` of it
+along its path, or past it. The routing run goes on at the pace it was left
+at (the final speed, say), until its own end. It is also over, with a
+warning, when the partner reaches its point (within `partner_tolerance_m`, or
+past it) before the steady state and before the entity arrives -- they did
+not arrive together -- and when the run cannot be retimed (a timed run). A
+point the limits cannot meet (too far for the time, too near even waiting at
+a standstill, a ramp that does not fit) is flown at the limits, best effort,
+and warned about once the plan has been short for a second. An entity no
+path run drives yet is waited for (said once); one whose run ends before it
+arrives ends the action, said.
+
+**The points.** `meet=MeetingPoint.POSITIONS` (default): `position` (the
+entity's) and `partner_position`, any position a trajectory vertex takes,
+placed once as the action fires -- a route pose (map independent), a
+Lanelet2 pose, a CARLA world pose. A point off the entity's path counts
+where it projects onto the path (more than 3 m off is warned about).
+
+`meet=MeetingPoint.PATHS_CROSS`: the action finds them, on its first tick
+with the entity's run under way and the partner in the scene. The point `C`
+is where the partner's path -- the ego's: the scenario route's reference line
+from where the ego is; another entity's: the path its own path run drives
+it along; else the straight line ahead of it -- **first crosses the entity's
+path**, ahead of both (paths that never cross meet where they come closest,
+warned about). That is the conflict point of a turn across a junction, which
+no route pose names on every map: the ego's path through the junction is a
+curve. Three offsets place the points about `C`:
+
+| Field | Meaning |
+|---|---|
+| `partner_reference_ahead_m` | The partner's point is this far before `C` along its path: its reference point (its front bumper -- half its length ahead of its origin) reaches `C` as it arrives. |
+| `across_partner_m` | The entity's point lies this far to the partner's **left** of `C`, measured square to the partner's heading at `C` (negative: right) -- Euro NCAP's impact location `(p / 100 - 0.5) * vut_width`. The entity's path moves the point `u sin θ` across the partner per `u` metres along it, θ the angle from the partner's heading to the entity's (positive towards the partner's left), so the point is `u = across_partner_m / sin θ` along the entity's path from `C`; `|sin θ|` is taken as at least 0.2 (about 11.5°): a shallower crossing is warned about. |
+| `actor_reference_ahead_m` | Then this far back along the entity's path: the entity's own reference point (a bicycle's front wheel) is the one that arrives. |
+
+`max_acceleration_mps2` (default 3), `max_deceleration_mps2` (6) and
+`max_speed_ms` (30) are this framework's own: a plan needs limits, which
+the points and speeds alone do not give. Give a pedestrian a `max_speed_ms`
+it can walk or run.
+
+In OpenSCENARIO terms this is the `SynchronizeAction`; its attributes map so:
+
+| OpenSCENARIO XML | Here |
+|---|---|
+| `masterEntityRef` | `partner` |
+| `TargetPositionMaster` | `partner_position` |
+| `TargetPosition` | `position` |
+| `targetToleranceMaster` | `partner_tolerance_m` (along the partner's path, not a circle) |
+| `targetTolerance` | `tolerance_m` (along the entity's path, not a circle) |
+| `FinalSpeed/AbsoluteSpeed@value` | `final_speed_ms` |
+| `FinalSpeed/RelativeSpeedToMaster` (`delta` / `factor`) | `final_speed_delta_ms` / `final_speed_factor` |
+| `TargetTimeSteadyState@time` | `steady_state_time_s` |
+| `TargetDistanceSteadyState@distance` | `steady_state_distance_m` |
+
+```python
+from autoware_carla_scenario import (
+    ArriveTogetherAction, MeetingPoint, RoutingAction, RoutingMode,
+)
+
+# A crossing car on a straight path through the junction, standing until
+# timed: it arrives at the ego's path when the ego does, its front 2.4 m
+# past its origin meeting a point 0.45 m left of the ego's centre line, the
+# last 3.5 s at 20 km/h whatever the ego does then.
+self.register_pre_tick(RoutingAction(
+    "crossing", trajectory=crossing_path, mode=RoutingMode.FOLLOW,
+    speed=0.0, label="cross"))
+self.register_pre_tick(ArriveTogetherAction(
+    "crossing", meet=MeetingPoint.PATHS_CROSS,
+    final_speed_ms=20.0 / 3.6, steady_state_time_s=3.5,
+    max_acceleration_mps2=2.0, partner_reference_ahead_m=2.4,
+    across_partner_m=0.45, actor_reference_ahead_m=2.4, label="cross_sync"))
+```
+
+Logical scenarios (a Euro NCAP CCCscp-style crossing car, a CPNA-style
+pedestrian) are written out in
+[Logical Scenarios from Routes](logical_scenarios.md#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own).
+
 ### When a road user leaves: `DespawnAction`
 
 A route's end is where the road user's recording ends, but its driver does not
