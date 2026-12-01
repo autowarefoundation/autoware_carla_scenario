@@ -231,8 +231,9 @@ class TestExpandSweep:
     def test_distinct_keeps_one_case_per_start(self, _matching) -> None:
         sweep = self._three_turns_from_one_approach(_matching)
 
-        cases, picks = expand_module._lanelet_cases(
-            {**sweep, "distinct": ["ego.spawn_lanelet_id", "ego.spawn_s"]}, object()
+        cases, picks = expand_module._distinct_cases(
+            *expand_module._lanelet_cases(sweep, object()),
+            ["ego.spawn_lanelet_id", "ego.spawn_s"],
         )
 
         # The first pick's, which the ODD reads the road of.
@@ -244,6 +245,38 @@ class TestExpandSweep:
             ]
         ]
         assert picks == [1090]
+
+    def test_distinct_keeps_a_start_s_first_case_the_relations_hold_for(
+        self, _matching
+    ) -> None:
+        # Three picks walk back to one start, each leading to a goal of its
+        # own; a relation rules out the first pick's goal.  The start runs as
+        # the next pick's case, not not at all (#2691).
+        _matching(
+            [1090, 1092, 1094],
+            {
+                "ego.spawn_s": lambda lid, m, g: SimpleNamespace(
+                    value=28.6, lanelet_id_override=96
+                ),
+                "ego.goal_lanelet_id": lambda lid, m, g: SimpleNamespace(
+                    value=(lid - 1008) // 2, lanelet_id_override=None
+                ),
+            },
+        )
+
+        cases = expand_sweep(
+            {
+                "constraints": {"ego.spawn_lanelet_id": [{}]},
+                "bindings": {"ego.spawn_s": {}, "ego.goal_lanelet_id": {}},
+                "distinct": ["ego.spawn_lanelet_id", "ego.spawn_s"],
+                "relations": ["ego.goal_lanelet_id != 41"],
+            },
+            lanelet_map=object(),
+        )
+
+        assert cases == [
+            ["ego.spawn_lanelet_id=96", "ego.spawn_s=28.6", "ego.goal_lanelet_id=42"]
+        ]
 
     def test_distinct_on_a_key_a_case_does_not_set_reads_it_as_unset(
         self, _matching

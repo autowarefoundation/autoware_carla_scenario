@@ -171,6 +171,11 @@ def expand_sweep(
     key of the scenario's config (:func:`config_lookup`): what a case holds
     for a key a relation names and the case does not set.
 
+    ``sweep.distinct`` keeps the first lanelet case of each tuple of its
+    keys' values that the relations hold for (:func:`_distinct_cases`):
+    after ``sweep.relations`` drop cases, or, with ``sweep.odd_sample``,
+    before the ODD draws (#2691).
+
     With ``sweep.case_index``, only the case at that (0-based) index is kept.
 
     Raises:
@@ -188,6 +193,9 @@ def expand_sweep(
     odd_sample = sweep.get("odd_sample") or {}
     if odd_sample and odd_sample.get("seed") is None:
         odd_sample = {**odd_sample, "seed": run_seed}
+    relations = parse_relations(sweep.get("relations"))
+    solver = RelationSolver(relations, distributions) if relations else None
+    distinct = _distinct_keys(sweep.get("distinct"))
     if sweep.get("route"):
         if lanelet_constraints:
             raise ValueError(
@@ -201,6 +209,14 @@ def expand_sweep(
         lanelets = [_case_lanelet(case) for case in base_cases]
     elif lanelet_constraints:
         base_cases, picks = _lanelet_cases(sweep, lanelet_map)
+        lanelet_cases = base_cases
+        # sweep.distinct keeps the first case of a start that the relations
+        # hold for (#2691): after them, unless the ODD draws come between,
+        # which put cases of one start apart (a lanelet case may run under
+        # several ODD cases) and draw for each lanelet case.
+        if solver is None or odd_sample:
+            base_cases, picks = _distinct_cases(base_cases, picks, distinct)
+            distinct = []
         # A lanelet case is on its pick, wherever a walk-back moved its
         # spawn (docs/odd.md, "The road a case is on").
         lanelets = list(picks)
@@ -222,12 +238,17 @@ def expand_sweep(
             environment_rules=environment_rules,
             arguments=[*arguments, *composed],
         )
-    relations = parse_relations(sweep.get("relations"))
-    solver = RelationSolver(relations, distributions) if relations else None
     if solver is not None and base_cases:
         base_cases = _with_relations_holding(
             base_cases, solver, [*arguments, *composed], config_value
         )
+        if distinct:
+            # Without ODD draws, the cases kept are lanelet cases, each one
+            # of its own (_lanelet_cases), still for its pick.
+            pick_of = {tuple(c): p for c, p in zip(lanelet_cases, picks)}
+            base_cases = _distinct_cases(
+                base_cases, [pick_of[tuple(c)] for c in base_cases], distinct
+            )[0]
     if distributions and base_cases:
         draw_seed = _draw_seed(sweep.get("seed"))
         base_cases = _with_distribution_draws(
@@ -1056,9 +1077,9 @@ def _lanelet_cases(
     which is the pick it is returned with.  The pick is the lanelet the ODD
     reads the case's road on (docs/odd.md, "The road a case is on"): a
     walk-back moves the target key off it, so the case's overrides do not
-    name it (#2454).  With ``sweep.distinct``, a case holding the values of
-    its keys an earlier case holds is dropped, the first pick's kept: picks
-    that walk back to the same spawn and differ only in where they lead.
+    name it (#2454).  ``sweep.distinct`` is not applied here
+    (:func:`_distinct_cases`): ``sweep.relations`` may drop the first case of
+    a start, and another of its cases must then be kept (#2691).
 
     *sweep* has passed :func:`check_constraint_keys`.
 
@@ -1089,13 +1110,10 @@ def _lanelet_cases(
         for key, b_cfg in (sweep.get("bindings") or {}).items()
     ]
     excluded = _excluded_overrides(sweep)
-    distinct = _distinct_keys(sweep.get("distinct"))
     cases: list[list[str]] = []
     case_picks: list[int] = []
     # Each distinct case, by its overrides, and the picks that end as it.
     picks_of: dict[tuple[str, ...], list[int]] = {}
-    # The values of sweep.distinct's keys each kept case holds, and its pick.
-    kept_by: dict[tuple[str, ...], int] = {}
     # Why picks were skipped, for the warning when every one was.
     binding_failures = 0
     excluded_picks = 0
@@ -1153,23 +1171,6 @@ def _lanelet_cases(
                 excluded_picks += 1
                 continue
             case = [f"{key}={value}" for key, (value, _) in values.items()]
-            if distinct:
-                # A key the case does not set reads as unset, the same for
-                # every case.
-                held = tuple(
-                    values[key][0] if key in values else "" for key in distinct
-                )
-                first = kept_by.get(held)
-                if first is not None and tuple(case) not in picks_of:
-                    logger.info(
-                        "Lanelet %d's case holds the %s lanelet %d's does "
-                        "(sweep.distinct); skipping this lanelet.",
-                        lid,
-                        ", ".join(f"{k}={v}" for k, v in zip(distinct, held)),
-                        first,
-                    )
-                    continue
-                kept_by.setdefault(held, lid)
             # A walk-back can move the target key off the pick, so picks that
             # walk back to the same lanelet can end as the same case: it runs
             # once, as the first pick's (#1950).
@@ -1196,6 +1197,39 @@ def _lanelet_cases(
                 picks[0],
             )
     return cases, case_picks
+
+
+def _distinct_cases(
+    cases: list[list[str]], picks: list[int], distinct: Sequence[str]
+) -> tuple[list[list[str]], list[int]]:
+    """``sweep.distinct``: *cases* (lanelet cases, each for its one of
+    *picks*) but one holding the values of the *distinct* keys an earlier
+    case holds -- picks that walk back to the same spawn and differ only in
+    where they lead -- with the picks of those kept.  A key a case does not
+    set reads as unset, the same for every case."""
+    if not distinct:
+        return cases, picks
+    kept: list[list[str]] = []
+    kept_picks: list[int] = []
+    # The values of the distinct keys each kept case holds, and its pick.
+    kept_by: dict[tuple[str, ...], int] = {}
+    for case, pick in zip(cases, picks):
+        values = {_override_key(o): o.split("=", 1)[1] for o in case}
+        held = tuple(values.get(key, "") for key in distinct)
+        first = kept_by.get(held)
+        if first is not None:
+            logger.info(
+                "Lanelet %d's case holds the %s lanelet %d's does "
+                "(sweep.distinct); skipping this lanelet.",
+                pick,
+                ", ".join(f"{k}={v}" for k, v in zip(distinct, held)),
+                first,
+            )
+            continue
+        kept_by[held] = pick
+        kept.append(case)
+        kept_picks.append(pick)
+    return kept, kept_picks
 
 
 def _excluded_overrides(sweep: Mapping[Any, Any]) -> dict[str, frozenset[str]]:

@@ -225,6 +225,65 @@ def test_an_equality_is_met_by_drawing_one_after_another() -> None:
     assert len({_values(c)["a.y"] for c in cases}) > 1
 
 
+@pytest.mark.parametrize(
+    "distributions, relations, key, value",
+    [
+        # A third is no float: the model value of b, rounded, would pin the
+        # solver to no solution before c is drawn (#2691).
+        (
+            {"a": (0.0, 10.0), "b": (0.0, 10.0), "c": (0.0, 10.0)},
+            ["3 * b == a", "c >= 0"],
+            "a",
+            lambda v: 3 * v["b"],
+        ),
+        (
+            {_EGO: (20.0, 60.0), _GAP: (0.0, 100.0), _OTHER: (0.0, 1.0)},
+            [f"{_GAP} == {_EGO} / 3.6 * 2", f"{_OTHER} <= 1"],
+            _GAP,
+            lambda v: v[_EGO] / 3.6 * 2,
+        ),
+    ],
+)
+def test_an_equality_whose_solution_is_no_float_draws_every_key(
+    distributions: dict[str, tuple[float, float]],
+    relations: list[str],
+    key: str,
+    value: Any,
+) -> None:
+    solver = RelationSolver(
+        parse_relations(relations),
+        {
+            k: UniformDistribution(low=lo, high=hi)
+            for k, (lo, hi) in distributions.items()
+        },
+    )
+    for seed in range(8):
+        drawn = solver.draw({}, random.Random(seed))
+        assert sorted(drawn) == sorted(distributions)
+        assert drawn[key] == pytest.approx(value(drawn), abs=1e-9)
+        for k, (lo, hi) in distributions.items():
+            assert lo <= drawn[k] <= hi
+
+
+def test_a_solver_failure_while_drawing_is_a_value_error_naming_the_relations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import z3
+
+    # Seed 0 takes Z3's model value of b (no float drawn is a third of a).
+    solver = RelationSolver(
+        parse_relations(["3 * b == a", "c >= 0"]),
+        {k: UniformDistribution(low=0.0, high=10.0) for k in "abc"},
+    )
+
+    def fail(self: Any, *args: Any) -> Any:
+        raise z3.Z3Exception("model is not available")
+
+    monkeypatch.setattr(z3.Solver, "model", fail)
+    with pytest.raises(ValueError, match=r"sweep\.relations\[0\] \(3 \* b == a\)"):
+        solver.draw({}, random.Random(0))
+
+
 def test_a_relation_may_name_a_number_the_case_sets() -> None:
     sweep = {
         "constraints": {"a.x": _uniform(0.0, 10.0)},

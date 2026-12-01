@@ -533,7 +533,10 @@ turn lanes of a widening approach each lead out on a lane of their own, so
 each is a case of its own, started at the same place. `sweep.distinct` keeps
 one case for the values of its keys, the first pick's (in the order the
 constraints match), and drops the others; a key a case does not set reads
-the same for every case:
+the same for every case. With `sweep.relations`, it keeps the first case the
+relations hold for, so a start whose first pick a relation drops runs as its
+next pick that passes (with `sweep.odd_sample` too, it keeps the first pick
+before the ODD cases are drawn, and the relations then judge that one):
 
 ```yaml
 sweep:
