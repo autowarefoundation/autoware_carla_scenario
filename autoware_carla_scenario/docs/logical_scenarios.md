@@ -358,6 +358,22 @@ The validator warns about one whose target is `all`, or `ids` naming a
 controlled light; a `route` card's lights are found only when it fires, so it is
 not judged.
 
+### Night: the `environment` card
+
+CARLA has no clock: a night run is a **Set Weather** card (`environment`,
+init phase) with the sun below the horizon -- `sun_altitude_angle: -30` in
+Euro NCAP's night tests. CARLA lights the level's street lights as the sun
+sets; `street_lights` (and `building_lights`) switch them, `unchanged` by
+default, `on` or `off` for the rest of the run (CARLA's day/night cycle is
+turned off). A night test "without street lights":
+
+```yaml
+- id: night
+  type: environment
+  phase: init
+  params: {sun_altitude_angle: -30.0, street_lights: "off"}
+```
+
 ### Bringing an entity in: the `spawn` card
 
 An entity spawned `hidden` is brought into the scene by a **Spawn** card

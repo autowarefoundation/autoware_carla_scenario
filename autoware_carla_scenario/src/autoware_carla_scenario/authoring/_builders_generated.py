@@ -1517,6 +1517,8 @@ def build_environment_action(
         sun_azimuth_angle=params["sun_azimuth_angle"],
         condition=condition,
         timing=timing,
+        street_lights=str(params["street_lights"]),
+        building_lights=str(params["building_lights"]),
         label=compiled.label,
         once=compiled.node.once,
     )

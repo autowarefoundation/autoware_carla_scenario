@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "LIGHT_SWITCHES",
     "EnvironmentAction",
     "apply_tire_friction",
     "apply_weather_grip",
@@ -105,6 +106,10 @@ _QUANTILE_ARGUMENTS: tuple[str, ...] = ("tire_friction_quantile", "visibility_qu
 #: (``odd.probes.CLOUD_COVERS``, which a test holds this to; not imported, so
 #: the action does not load the ODD package).
 _CLOUD_COVERS: tuple[str, ...] = ("clear", "partly_cloudy", "overcast")
+#: What *street_lights* and *building_lights* take: leave the level's lights
+#: as they are (CARLA's own day/night cycle switches them with the sun), or
+#: switch every light of the group on or off and keep it so.
+LIGHT_SWITCHES: tuple[str, ...] = ("unchanged", "on", "off")
 
 
 def _refusal(name: str, value: float) -> str:
@@ -544,6 +549,44 @@ def _set_weather_field(
         raise KeyError(name)
 
 
+def _switch_lights(world: "carla.World", group: int, on: bool) -> int:
+    """Switch every light of the level's light *group* (a
+    ``carla.LightGroup``) *on* or off; return how many there are."""
+    manager = world.get_lightmanager()
+    lights = manager.get_all_lights(group)
+    if on:
+        manager.turn_on(lights)
+    else:
+        manager.turn_off(lights)
+    return len(lights)
+
+
+def _apply_light_switches(
+    world: "carla.World", street_lights: str, building_lights: str
+) -> None:
+    """Switch the street and the building lights as *street_lights* and
+    *building_lights* (:data:`LIGHT_SWITCHES`) say, before the weather is set.
+
+    CARLA's day/night cycle switches the street and building lights with the
+    sun whenever the weather changes, which would undo a switch made here;
+    so a switch first turns the cycle off, for the rest of the episode
+    (every later weather change keeps the lights as switched).  The lights
+    of a group left ``unchanged`` then keep what they are.
+    """
+    if street_lights == "unchanged" and building_lights == "unchanged":
+        return
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    world.get_lightmanager().set_day_night_cycle(False)
+    for name, group, switch in (
+        ("street", int(carla.LightGroup.Street), street_lights),
+        ("building", int(carla.LightGroup.Building), building_lights),
+    ):
+        if switch != "unchanged":
+            count = _switch_lights(world, group, switch == "on")
+            logger.info("Switched %d %s lights %s", count, name, switch)
+
+
 def _weather_inputs(
     world_id: int, weather: "carla.WeatherParameters"
 ) -> dict[str, float]:
@@ -704,6 +747,13 @@ class EnvironmentAction(BaseAction):
             the one an earlier action in the run read it at, else 0.5.  *tire_friction* wins over it.  An ODD sweep
             draws it per case.  Keyword-only.
         visibility_m: How far drivers see, metres.  Keyword-only.
+        street_lights: The level's street lights (``carla.LightGroup.Street``):
+            ``unchanged`` (the default) leaves them to CARLA, whose day/night
+            cycle lights them when the sun sets; ``on`` or ``off`` switches
+            every one of them so and keeps it so for the rest of the episode
+            (the day/night cycle is turned off).  Keyword-only.
+        building_lights: The same for the buildings' lights
+            (``carla.LightGroup.Building``).  Keyword-only.
         condition: Trigger condition (see :class:`BaseCondition`).
         timing: Tick phase.
         label: Human-readable identifier.
@@ -720,7 +770,15 @@ class EnvironmentAction(BaseAction):
             *sun_altitude_angle* is outside [-90, 90] or *sun_azimuth_angle*
             outside [0, 360]; *tire_friction_quantile* is outside
             [0, 1]; or *cloud_cover* is none of its labels.  The message names
-            the argument.
+            the argument.  *street_lights* or *building_lights* is none of
+            :data:`LIGHT_SWITCHES`.
+
+    **Night.**  CARLA has no clock: night is the sun below the horizon, a
+    *sun_altitude_angle* of -6 degrees or less (the ODD's ``night``), -30
+    in Euro NCAP's night tests.  CARLA then lights the street lights; a test
+    run "without street lights" sets *street_lights* to ``off`` too::
+
+        EnvironmentAction(sun_altitude_angle=-30.0, street_lights="off")
     """
 
     _settings: dict[str, float]
@@ -731,6 +789,8 @@ class EnvironmentAction(BaseAction):
     _tire_friction: Optional[float]
     _tire_friction_quantile: Optional[float]
     _visibility_m: Optional[float]
+    _street_lights: str
+    _building_lights: str
 
     def __init__(
         self,
@@ -753,6 +813,8 @@ class EnvironmentAction(BaseAction):
         tire_friction: Optional[float] = None,
         tire_friction_quantile: Optional[float] = None,
         visibility_m: Optional[float] = None,
+        street_lights: str = "unchanged",
+        building_lights: str = "unchanged",
         label: str = "environment",
         once: bool = True,
     ) -> None:
@@ -791,6 +853,17 @@ class EnvironmentAction(BaseAction):
         self._tire_friction = tire_friction
         self._tire_friction_quantile = tire_friction_quantile
         self._visibility_m = visibility_m
+        for name, switch in (
+            ("street_lights", street_lights),
+            ("building_lights", building_lights),
+        ):
+            if switch not in LIGHT_SWITCHES:
+                raise ValueError(
+                    f"EnvironmentAction: {name} must be one of "
+                    f"{list(LIGHT_SWITCHES)}, got {switch!r}"
+                )
+        self._street_lights = street_lights
+        self._building_lights = building_lights
         settings: dict[str, float] = {}
         for name, value in (
             ("cloudiness", cloudiness),
@@ -931,6 +1004,13 @@ class EnvironmentAction(BaseAction):
         return self._visibility_m is not None
 
     @property
+    def sets_lights(self) -> bool:
+        """Whether the action switches the street or the building lights."""
+        return (
+            self._street_lights != "unchanged" or self._building_lights != "unchanged"
+        )
+
+    @property
     def sets_conditions(self) -> bool:
         """Whether the action names a condition the run is set to."""
         return (
@@ -947,6 +1027,7 @@ class EnvironmentAction(BaseAction):
             and not self.sets_tire_friction
             and not self.sets_visibility
             and not self.sets_conditions
+            and not self.sets_lights
         ):
             logger.warning(
                 "EnvironmentAction '%s' sets nothing; the weather is unchanged",
@@ -954,6 +1035,9 @@ class EnvironmentAction(BaseAction):
             )
             return
 
+        # Before the weather: the day/night cycle would switch the lights
+        # with the sun this action sets.
+        _apply_light_switches(world, self._street_lights, self._building_lights)
         weather = world.get_weather()
         applied = self._applied(world.id, weather)
         if len(applied) > 0:

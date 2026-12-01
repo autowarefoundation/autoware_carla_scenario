@@ -620,6 +620,15 @@ _TURN_INDICATOR_STATES: tuple[SelectOption, ...] = (
     SelectOption("HAZARD", "Hazard (both)"),
 )
 
+#: A light the run may switch: ``EnvironmentAction``'s *street_lights* and
+#: *building_lights* (``actions.environment.LIGHT_SWITCHES``, which a test
+#: holds this to).
+_LIGHT_SWITCHES: tuple[SelectOption, ...] = (
+    SelectOption("unchanged", "Unchanged"),
+    SelectOption("on", "On"),
+    SelectOption("off", "Off"),
+)
+
 #: Mirrors ``perception_fault.PerceivedCategory``.
 _PERCEIVED_CATEGORIES: tuple[SelectOption, ...] = (
     SelectOption("ACTUAL", "Actual"),
@@ -1098,12 +1107,37 @@ register_action_spec(
                 maximum=360.0,
                 help="Compass direction of the sun.",
             ),
+            FieldSpec(
+                name="street_lights",
+                label="Street lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_LIGHT_SWITCHES,
+                help=(
+                    "Unchanged: CARLA lights them when the sun sets.  On or "
+                    "Off: every street light so, for the rest of the run.  "
+                    "Night without street lights: Sun altitude -30, Off."
+                ),
+            ),
+            FieldSpec(
+                name="building_lights",
+                label="Building lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_LIGHT_SWITCHES,
+                help="The buildings' lights, as Street lights.",
+            ),
         ),
         description=(
-            "Set the weather and the position of the sun.  Every field left "
-            "empty keeps what the world already has, so a scenario that wants "
-            "rain does not have to restate the time of day and reset it by "
-            "accident.  Time of day is the sun's angle: CARLA has no clock."
+            "Set the weather and the position of the sun, and switch the "
+            "street and building lights.  Every field left empty keeps what "
+            "the world already has, so a scenario that wants rain does not "
+            "have to restate the time of day and reset it by accident.  Time "
+            "of day is the sun's angle: CARLA has no clock; night is a "
+            "negative sun altitude (-30 in Euro NCAP's night tests), and a "
+            "night without street lights also switches them off."
         ),
     )
 )
