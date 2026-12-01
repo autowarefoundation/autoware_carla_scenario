@@ -634,7 +634,10 @@ def build_controllers(
             regulatory elements directly.
 
     Returns:
-        The controllers, in declaration order.
+        The controllers, in declaration order except that a referenced
+        controller comes before every controller offset from it.  The caller
+        ticks them in this order, and a controller whose reference has not yet
+        started in that tick would enter its cycle a tick late (#2699).
     """
     members = _group_members(signal_groups or [])
     built: "dict[str, SignalController]" = {}
@@ -667,4 +670,29 @@ def build_controllers(
             continue
         built[spec.name].reference = reference
 
-    return tuple(built.values())
+    return _references_first(tuple(built.values()))
+
+
+def _references_first(
+    controllers: "tuple[SignalController, ...]",
+) -> "tuple[SignalController, ...]":
+    """*controllers* with each one's reference ahead of it, otherwise in order.
+
+    A stable depth-first order: a controller is placed once the chain it is
+    offset from has been.  A loop of references (which the authoring checks
+    reject) is left where the walk meets it rather than looped over.
+    """
+    ordered: "list[SignalController]" = []
+    placed: "set[int]" = set()
+    for controller in controllers:
+        chain: "list[SignalController]" = []
+        seen: "set[int]" = set()
+        node: "Optional[SignalController]" = controller
+        while node is not None and id(node) not in placed and id(node) not in seen:
+            chain.append(node)
+            seen.add(id(node))
+            node = node.reference
+        for link in reversed(chain):
+            ordered.append(link)
+            placed.add(id(link))
+    return tuple(ordered)

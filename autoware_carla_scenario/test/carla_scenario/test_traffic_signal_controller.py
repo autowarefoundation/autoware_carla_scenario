@@ -764,6 +764,61 @@ class TestBuildingFromTheDocument:
 
         assert second.reference is first
 
+    def test_a_reference_comes_before_the_controllers_offset_from_it(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """Declared after the one offset from it, and still ticked first (#2699).
+
+        The caller ticks the controllers in the order returned: a controller
+        ticked before its reference has started would enter its cycle a tick
+        late, its first phase unseen by a condition for that tick.
+        """
+
+        def spec(name: str, reference: "str | None" = None) -> SignalControllerRef:
+            return SignalControllerRef(
+                name=name,
+                phases=[SignalPhaseRef(name="go", duration_seconds=5.0, states=[])],
+                reference=reference,
+            )
+
+        declared = [
+            spec("third", "second"),
+            spec("free"),
+            spec("second", "first"),
+            spec("first"),
+            spec("also_second", "first"),
+        ]
+
+        built = build_controllers(declared)
+
+        assert [c.name for c in built] == [
+            "first",
+            "second",
+            "third",
+            "free",
+            "also_second",
+        ]
+        world = _World()
+        world.now = 10.0
+        for controller in built:
+            controller.tick(world)
+        assert all(c.current_phase is not None for c in built)
+
+    def test_a_loop_of_references_still_builds_every_controller(self) -> None:
+        """The authoring checks reject a loop; building it must not hang."""
+        declared = [
+            SignalControllerRef(
+                name=name,
+                phases=[SignalPhaseRef(name="go", duration_seconds=5.0, states=[])],
+                reference=reference,
+            )
+            for name, reference in (("a", "b"), ("b", "a"), ("c", None))
+        ]
+
+        built = build_controllers(declared)
+
+        assert sorted(c.name for c in built) == ["a", "b", "c"]
+
     def test_an_unresolvable_reference_drops_the_offset_rather_than_the_run(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
