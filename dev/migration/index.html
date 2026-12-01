@@ -2283,6 +2283,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#t4scenes-follow-tier4t4scenes-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        T4Scenes follow tier4/T4Scene's contract
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-route-poses-d_lane-steps-to-lanes-the-routing-graph-does-not-relate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2582,6 +2593,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#t4scenes-follow-tier4t4scenes-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        T4Scenes follow tier4/T4Scene's contract
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-route-poses-d_lane-steps-to-lanes-the-routing-graph-does-not-relate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2867,6 +2889,48 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="t4scenes-follow-tier4t4scenes-contract">T4Scenes follow tier4/T4Scene's contract<a class="headerlink" href="#t4scenes-follow-tier4t4scenes-contract" title="Permanent link">&para;</a></h2>
+<p>The T4Scenes a run writes (<code>.t4scene.pb</code>) and sends a policy
+(<code>driver.t4_scene</code>) now follow tier4/T4Scene's contract at its <code>v0.0.0</code>
+release, which replaces tier4/e2e-devkit's contract 0.1.0 (#2680,
+<a href="../t4_scene/">T4Scene export</a>). The two are not wire-compatible:</p>
+<ul>
+<li>The Protobuf package is <code>t4scene.protobuf</code>, where it was
+  <code>t4.devkit.experimental.v1</code>, and the fields of <code>EgoSequence</code>, <code>T4Scene</code> and
+  <code>MapReference</code> are renumbered: a scene written by 29.x is misread (or
+  refused) by the new readers, and a scene written now is misread by 29.x's
+  readers and the devkit's.</li>
+<li>The legacy planar fields are gone. <code>T4Scene.global_origin</code> no longer
+  exists (<code>export.scene.global_origin</code> raises <code>AttributeError</code>); a scene is
+  registered with <code>global_origin_3d</code> only, while a <code>MapReference</code> keeps both
+  <code>global_origin</code> and <code>global_origin_3d</code>. The ego's <code>poses</code>, <code>velocities</code>,
+  <code>accelerations</code>, <code>longitudinal_speeds</code> and <code>angular_velocities</code>, which were
+  never written, are gone too: a reader derives the planar ego from
+  <code>poses_3d</code>, <code>velocities_3d</code> and <code>angular_velocities_3d</code>.</li>
+<li>A live scene's goal is <code>goal_poses_3d</code>, a <code>[T, 4, 4]</code> goal-to-scene
+  transform per row, where it was <code>goal_poses</code>' <code>[T, 4]</code> x, y, cos and sin of
+  the yaw. It carries the goal's elevation: a <code>scenario</code> goal's lanelet's,
+  a <code>road_ahead</code> goal the ego's.</li>
+<li><code>CylinderAnnotations</code>' <code>diameters</code> and <code>heights</code> became one <code>[N, 3]</code>
+  <code>dimensions</code> (width, length, height). The writer puts every road user in a
+  box, so this concerns only code that builds or reads cylinders with the
+  vendored bindings.</li>
+</ul>
+<p>A <code>MapResource</code> (<code>.t4scene.map.pb</code>, a map set's <code>t4_map.pb</code>) keeps its fields
+and numbers; the contract only adds the <code>LANELET2_BIN</code> encoding, which the
+writer does not use.</p>
+<p>To migrate, read scenes with T4Scene's <code>t4scene</code> package
+(<code>from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2</code>,
+<a href="../t4_scene/#reading-it-with-t4scene">Reading it with T4Scene</a>), not
+tier4/e2e-devkit's <code>t4_scene_proto</code> (formerly
+<code>t4_e2e_devkit.serialization.protobuf</code>), and re-export
+the scenes written by 29.x from their trajectory logs with
+<code>scenario-t4scene</code>, which writes them in the new contract. A policy reading
+<code>driver.t4_scene</code> needs carla-driver-interface 2.6.0 or later, whose
+<code>T4SceneDriver</code> decodes scenes with the <code>t4scene</code> package, installed beside
+it: the handshake compares only carla-driver-interface's major, so a 2.4 or
+2.5 policy is accepted and decodes the scenes with the devkit's field
+numbers.</p>
 <h2 id="a-route-poses-d_lane-steps-to-lanes-the-routing-graph-does-not-relate">A route pose's <code>d_lane</code> steps to lanes the routing graph does not relate<a class="headerlink" href="#a-route-poses-d_lane-steps-to-lanes-the-routing-graph-does-not-relate" title="Permanent link">&para;</a></h2>
 <p>A <code>lane</code> or <code>crossing</code> pose's <code>d_lane</code> now walks out as a route search counts
 lanes beside: each step takes the routing-graph neighbour, else the lane
@@ -3237,7 +3301,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:33:55 UTC"><span class="timeago" datetime="2026-12-01T03:33:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:33:55 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 05:42:06 UTC"><span class="timeago" datetime="2026-12-01T05:42:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 05:42:06 UTC">2026-12-01</span>
   </span>
 
     
