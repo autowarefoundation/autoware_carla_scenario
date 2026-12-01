@@ -19,6 +19,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import importlib.metadata
+
 import pytest
 
 # tomllib landed in 3.11; tomli is the framework's own dependency on 3.10.
@@ -201,7 +203,7 @@ class TestReservedPackageNames:
             ValueError,
             match=(
                 f"its distribution name '{distribution}' is that of a "
-                f"distribution autoware_carla_scenario depends on"
+                f"distribution autoware_carla_scenario or one of its extras depends on"
             ),
         ):
             resolve_names(package, scenario_name="foo")
@@ -238,10 +240,16 @@ class TestReservedPackageNames:
         # ... and the Codon the static check runs, which typesafe-carla pulls in.
         toolchain = {"typesafe-carla-toolchain"}
         assert _DEPENDENCY_DISTRIBUTION_NAMES == declared | companions | toolchain
-        # The installed metadata covers the floor, extras' requirements too.
+        # The installed metadata covers the floor, extras' requirements too
+        # (read only where the framework is installed, not from a bare tree).
         names = _dependency_distribution_names()
         assert names >= _DEPENDENCY_DISTRIBUTION_NAMES
-        assert "traci" in names
+        try:
+            importlib.metadata.requires("autoware-carla-scenario")
+        except importlib.metadata.PackageNotFoundError:
+            pass
+        else:
+            assert "traci" in names
         assert "autoware-carla-scenario" not in names
 
     @pytest.mark.parametrize("package", ["test_typecheck", "TestTypecheck"])

@@ -355,7 +355,8 @@ def check_package_name(
         msg = (
             f"package name {package_name!r} is reserved: its distribution name "
             f"{distribution!r} is that of a distribution {framework_import} "
-            f"depends on, which installing the package would replace. Pass a "
+            f"or one of its extras depends on, which installing the package "
+            f"would replace. Pass a "
             f"different name."
         )
         raise ValueError(msg)
