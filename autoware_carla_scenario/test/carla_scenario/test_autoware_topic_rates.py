@@ -333,6 +333,52 @@ def test_a_partial_last_window_sets_the_end_of_a_process(tmp_path: Path) -> None
     ]
 
 
+def test_a_last_window_without_a_stamp_keeps_the_end_of_the_one_before(
+    tmp_path: Path,
+) -> None:
+    _one_log(tmp_path, 1, "/long", [(5, False), (100, False)])
+    _one_log(tmp_path, 2, "/early", [(10, False), (20, True)])
+    path = tmp_path / "topic_freq.2.log"
+    unstamped = json.loads(_window([], nodes=("/early",), partial=True))
+    del unstamped["ts_ns"]
+    path.write_text(path.read_text() + json.dumps(unstamped) + "\n")
+    summary = summarize(tmp_path)
+    assert [(e["nodes"], e["behind_s"]) for e in summary["exited"]] == [
+        (["/early"], 80.0)
+    ]
+
+
+def test_without_complete_windows_the_bound_is_the_longest_partial_window(
+    tmp_path: Path,
+) -> None:
+    """Partial windows of 5 s: a process that ended 6 s early is within the
+    bound (2 * 5 + 5 s), one 20 s early is not."""
+    _one_log(tmp_path, 1, "/a", [(3, True), (40, True)])
+    _one_log(tmp_path, 2, "/b", [(3, True), (34, True)])
+    _one_log(tmp_path, 3, "/c", [(3, True), (20, True)])
+    summary = summarize(tmp_path)
+    assert [p["exited"] for p in summary["processes"]] == [False, False, True]
+
+
+def test_an_exited_process_without_a_complete_window_is_warned_as_such(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _one_log(tmp_path, 1, "/planning", [(3, True), (8, False), (100, False)])
+    _one_log(tmp_path, 2, "/once", [(4, True)])
+    _one_log(tmp_path, 3, "/crashed", [(3, True), (8, False), (60, False)])
+    with caplog.at_level(logging.WARNING):
+        write_summary(tmp_path, tmp_path / "s.json", "CutIn")
+    assert (
+        "A process of the CutIn stack (/once) ended 96.0 s before the rest of "
+        "it, before its first complete window: a crash at startup, or a "
+        "short-lived command" in caplog.text
+    )
+    assert (
+        "A process of the CutIn stack (/crashed) ended 40.0 s before the rest "
+        "of it: it crashed or exited early" in caplog.text
+    )
+
+
 def test_a_topic_never_heard_is_not_quiet(tmp_path: Path) -> None:
     """A subscriber that never received anything is reported at 0 Hz, but it
     did not stop: nothing ever came."""

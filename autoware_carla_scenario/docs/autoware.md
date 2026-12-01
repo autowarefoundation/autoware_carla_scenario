@@ -551,13 +551,16 @@ retried attempts never share one:
   a topic whose last complete window was 0 Hz after an earlier one was not --
   a topic that stopped before the stack did; `exited`, each process whose
   last window, partial or not, ends more than twice the longest complete
-  window plus 5 s before the newest one of the stack -- a node that crashed
-  or ended early, even before its first complete window (named by the nodes
-  of its partial one). `pulse-check` leaves such a process out by the same
-  bound, measured between complete windows only, and leaves out one with no
-  complete window. Every process in `processes` says whether it `exited`;
-  and `warns`, the number of windows each rule of `expected` was broken in,
-  by kind and topic.
+  window (the longest partial one when there is none) plus 5 s before the
+  newest one of the stack -- a node that crashed or ended early; and
+  `warns`, the number of windows each rule of `expected` was broken in, by
+  kind and topic. Every process in `processes` says whether it `exited`.
+  One with no complete window (`"windows": 0`, named by the nodes of its
+  partial one) ended before its first: a crash at startup, or a short-lived
+  command of the stack's (`ros2 topic pub --once`, `ros2 lifecycle set`),
+  and its warning says so. `pulse-check` leaves an exited process out by
+  the same bound, measured between complete windows only, and leaves out
+  one with no complete window.
 
 The run's log says the same as it goes: a warning for each topic that went
 quiet, each process that ended early and each rule of the spec that was
@@ -633,10 +636,11 @@ at all. Leave out `status=1` to report without failing the job.
   starts -- the `scenario_bridge` node too. Both launchers set the probed
   processes' `TMPDIR` to the stack's directory, where the probe writes (the
   Docker launcher to its mount in the container, for `ros2 launch` and every
-  process under it): other temporary files the stack makes land there too. A process started before the workspace's
-  `setup.bash` is sourced cannot find a bare library name and runs without
-  it, with a line from `ld.so` in the stack's log; give `library` as an
-  absolute path (`/opt/ros/$ROS_DISTRO/lib/libros2_pulse.so`) to silence it.
+  process under it): other temporary files the stack makes land there too.
+  A process started before the workspace's `setup.bash` is sourced cannot
+  find a bare library name and runs without it, with a line from `ld.so` in
+  the stack's log; give `library` as an absolute path
+  (`/opt/ros/$ROS_DISTRO/lib/libros2_pulse.so`) to silence it.
 
 
 ## CARLA's native Autoware interface

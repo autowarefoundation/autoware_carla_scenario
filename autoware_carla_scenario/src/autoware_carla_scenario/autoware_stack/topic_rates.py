@@ -317,13 +317,16 @@ def summarize(directory: Path) -> dict[str, Any]:
     lowest, mean, highest and last rate (publishes or received messages per
     second, inter- and intra-process together).
 
-    A process whose last window, partial or not, ends more than twice the
-    longest complete window plus 5 s before the newest of the stack's did is
-    ``exited``: it crashed or ended early, its own last window still non-zero,
-    or before it finished a complete window at all.  ``pulse-check`` leaves
-    such a log out by the same bound, measured between complete windows only,
-    and leaves out one with no complete window.  Every process has
-    ``exited``, ``False`` when no log says when it ended.
+    A process whose last window that has a ``ts_ns``, partial or not, ends
+    more than twice the longest complete window (the longest partial one
+    when no log has a complete window) plus 5 s before the newest of the
+    stack's did is ``exited``: it crashed or ended early, its own last window
+    still non-zero.  One with no complete window (``"windows": 0``) ended
+    before its first: a crash at startup, or a short-lived command of the
+    stack's (``ros2 topic pub --once``, ``ros2 lifecycle set``).
+    ``pulse-check`` leaves such a log out by the same bound, measured between
+    complete windows only, and leaves out one with no complete window.  Every
+    process has ``exited``, ``False`` when no log says when it ended.
 
     Returns:
         ``{"processes": [...], "topics": {topic: {"pub": [...], "recv":
@@ -340,6 +343,8 @@ def summarize(directory: Path) -> dict[str, Any]:
     warns: dict[tuple[str, str], int] = {}
     ends: list[Optional[float]] = []
     longest = 0.0
+    # The longest partial window: the bound when no complete window gives one.
+    longest_partial = 0.0
     skipped_lines = 0
     logs = sorted(directory.glob("topic_freq.*.log")) if directory.is_dir() else []
     for path in logs:
@@ -350,6 +355,10 @@ def summarize(directory: Path) -> dict[str, Any]:
             for node in window.get("nodes") or []:
                 if isinstance(node, str) and node not in nodes:
                     nodes.append(node)
+            if window.get("partial") is True:
+                length = _hz(window, "window_s")
+                if length is not None:
+                    longest_partial = max(longest_partial, length)
         series: dict[tuple[str, str], _Series] = {}
         for window in windows:
             for key, hz in _window_rates(window).items():
@@ -362,7 +371,13 @@ def summarize(directory: Path) -> dict[str, Any]:
                     continue
                 key = (str(warn.get("kind", "")), str(warn.get("topic", "")))
                 warns[key] = warns.get(key, 0) + 1
-        ends.append(_window_end_s(every[-1]) if every else None)
+        # The last window that says when it was written.
+        end: Optional[float] = None
+        for window in reversed(every):
+            end = _window_end_s(window)
+            if end is not None:
+                break
+        ends.append(end)
         processes.append({"log": path.name, "nodes": nodes, "windows": len(windows)})
         for (topic, side), one in sorted(series.items()):
             record = {
@@ -380,8 +395,10 @@ def summarize(directory: Path) -> dict[str, Any]:
     exited: list[dict[str, Any]] = []
     known = [end for end in ends if end is not None]
     newest = max(known) if known else None
-    for process, end in zip(processes, ends):
-        behind = None if end is None or newest is None else newest - end
+    if longest == 0.0:
+        longest = longest_partial
+    for process, last in zip(processes, ends):
+        behind = None if last is None or newest is None else newest - last
         process["exited"] = behind is not None and behind > 2 * longest + 5.0
         if process["exited"]:
             exited.append({**process, "behind_s": round(behind or 0.0, 3)})
@@ -451,13 +468,23 @@ def write_summary(
             item["max_hz"],
         )
     for item in record["exited"]:
-        logger.warning(
-            "A process of the %s stack (%s) ended %.1f s before the rest of it: "
-            "it crashed or exited early",
-            stack,
-            ", ".join(item["nodes"]) or item["log"],
-            item["behind_s"],
-        )
+        if item["windows"] == 0:
+            logger.warning(
+                "A process of the %s stack (%s) ended %.1f s before the rest of "
+                "it, before its first complete window: a crash at startup, or "
+                "a short-lived command",
+                stack,
+                ", ".join(item["nodes"]) or item["log"],
+                item["behind_s"],
+            )
+        else:
+            logger.warning(
+                "A process of the %s stack (%s) ended %.1f s before the rest of "
+                "it: it crashed or exited early",
+                stack,
+                ", ".join(item["nodes"]) or item["log"],
+                item["behind_s"],
+            )
     for warn in record["warns"]:
         logger.warning(
             "Topic rates of the %s stack broke the expected spec: %s %s in %d "
