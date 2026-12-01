@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 #: that already have the action in hand.
 __all__ = ["ActionState", "BaseAction", "TickTiming"]
 
+#: How far apart (m) the points of :meth:`BaseAction._path_ahead` are.
+PATH_AHEAD_STEP_M = 0.5
+
 
 class TickTiming(enum.Enum):
     """When the action is evaluated within the tick loop."""
@@ -358,6 +361,35 @@ class BaseAction(ABC):
             (:class:`~._trajectory_run.TrajectoryRun` does).
         """
         return f"{self._control_name} does not drive it along a path"
+
+    def _path_position(
+        self, x: float, y: float, at: float
+    ) -> Optional[tuple[float, float, float]]:
+        """Where the entity this action drives along a path is on it at
+        scenario time *at*, against the CARLA world point ``(x, y)``:
+        ``(metres left to the point along the path, the run's pace in m/s,
+        how far the point lies off the path in m)`` -- what an
+        :class:`~.arrive_together.ArriveTogetherAction` reads of the action
+        holding an entity's longitudinal control.
+
+        Returns:
+            ``None`` by default: the action drives no entity along a path
+            (:class:`~._trajectory_run.TrajectoryRun` does).
+        """
+        return None
+
+    def _path_ahead(self, at: float) -> list[tuple[float, float]]:
+        """The path this action drives its entity along, from where the
+        entity is on it at scenario time *at* to its end (a lap of a closed
+        one), as CARLA world points about :data:`PATH_AHEAD_STEP_M` apart --
+        where an :class:`~.arrive_together.ArriveTogetherAction` looks for
+        the crossing of two paths.
+
+        Returns:
+            No points by default: the action drives no entity along a path.
+        """
+        none: list[tuple[float, float]] = []
+        return none
 
     def _release_control(self) -> None:
         """Give back the domains the action took, as its run ends."""

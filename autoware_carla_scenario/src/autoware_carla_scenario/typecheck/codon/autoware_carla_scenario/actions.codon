@@ -789,6 +789,76 @@ class FollowSpeedAction(BaseAction):
         raise NotImplementedError()
 
 
+@tuple
+class MeetingPoint:
+    value: str
+    POSITIONS: ClassVar[MeetingPoint] = MeetingPoint("positions")
+    PATHS_CROSS: ClassVar[MeetingPoint] = MeetingPoint("paths_cross")
+
+    # Enum's name (#307): Codon has no Enum to give a framework enum one.
+    @property
+    def name(self) -> str:
+        if self == MeetingPoint.POSITIONS:
+            return "POSITIONS"
+        if self == MeetingPoint.PATHS_CROSS:
+            return "PATHS_CROSS"
+        raise ValueError("not a member of MeetingPoint")
+
+    # What `for m in E`, `list(E)` and `E["A"]` read: the checker rewrites
+    # them (#437). Declared in Python's order, as the test checks.
+    @staticmethod
+    def _acs_members() -> List[MeetingPoint]:
+        return [MeetingPoint.POSITIONS, MeetingPoint.PATHS_CROSS]
+
+    @staticmethod
+    def _acs_by_name(name: str) -> MeetingPoint:
+        if name == "POSITIONS":
+            return MeetingPoint.POSITIONS
+        if name == "PATHS_CROSS":
+            return MeetingPoint.PATHS_CROSS
+        raise KeyError(name)
+
+
+class ArriveTogetherAction(BaseAction):
+    def __init__(self, label):
+        compile_error("ArriveTogetherAction(): no constructor takes these arguments "
+                      "(required: entity_name)")
+
+    def __init__(self, entity_name, position = None, partner_position = None,
+                 partner = None, meet: MeetingPoint = MeetingPoint("positions"),
+                 final_speed_ms = None, final_speed_delta_ms = None,
+                 final_speed_factor = None, steady_state_time_s = None,
+                 steady_state_distance_m = None, tolerance_m: float = 0.0,
+                 partner_tolerance_m: float = 0.0, max_acceleration_mps2: float = 3.0,
+                 max_deceleration_mps2: float = 6.0, max_speed_ms: float = 30.0,
+                 partner_reference_ahead_m: float = 0.0, across_partner_m: float = 0.0,
+                 actor_reference_ahead_m: float = 0.0, condition = None,
+                 timing: TickTiming = TickTiming("pre_tick"), *_kw,
+                 label: str = "arrive_together", once: bool = True):
+        _keyword_only(_kw, "ArriveTogetherAction(): label and once")
+        _expect_role(entity_name)
+        if position is not None:
+            _expect_trajectory_position(position)
+        if partner_position is not None:
+            _expect_trajectory_position(partner_position)
+        if partner is not None:
+            _expect_role(partner)
+        _expect_optional_float(final_speed_ms)
+        _expect_optional_float(final_speed_delta_ms)
+        _expect_optional_float(final_speed_factor)
+        _expect_optional_float(steady_state_time_s)
+        _expect_optional_float(steady_state_distance_m)
+        super().__init__(label, condition, timing, once=once)
+
+    @property
+    def partner(self) -> str:
+        raise NotImplementedError()
+
+    @property
+    def in_steady_state(self) -> bool:
+        raise NotImplementedError()
+
+
 class TrafficSignalAction(BaseAction):
     def __init__(self, label):
         compile_error("TrafficSignalAction(): no constructor takes these arguments "

@@ -1,5 +1,6 @@
 """Actions that execute side effects in response to conditions during scenarios."""
 
+from .arrive_together import ArriveTogetherAction, MeetingPoint
 from .base import BaseAction, TickTiming
 from .communication_loss import CommunicationLossAction
 from .despawn import DespawnAction
@@ -28,6 +29,7 @@ from .walk_straight import WalkStraightAction
 
 __all__ = [
     "BaseAction",
+    "ArriveTogetherAction",
     "CommunicationLossAction",
     "DespawnAction",
     "EmergencyAction",
@@ -35,6 +37,7 @@ __all__ = [
     "SpawnAction",
     "EnvironmentAction",
     "LaneChangeAction",
+    "MeetingPoint",
     "LaneChangeDirection",
     "PerceptionFaultInjectionAction",
     "PlayMotionAction",

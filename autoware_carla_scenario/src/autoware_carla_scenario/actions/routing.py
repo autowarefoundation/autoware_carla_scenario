@@ -824,6 +824,24 @@ class RoutingAction(TrajectoryRun):
         # Named, not super(), as _stopped is.
         return TrajectoryRun._retime_path(self, target_speed, rate, at)
 
+    def _path_position(
+        self, x: float, y: float, at: float
+    ) -> Optional[tuple[float, float, float]]:
+        """Where a ``follow``/``position`` run has its entity on its path
+        (:meth:`TrajectoryRun._path_position`); ``None`` in ``driver`` mode,
+        whose driver keeps its own place on the route."""
+        if self._mode is RoutingMode.DRIVER:
+            return None
+        return TrajectoryRun._path_position(self, x, y, at)
+
+    def _path_ahead(self, at: float) -> list[tuple[float, float]]:
+        """The path ahead of a ``follow``/``position`` run's entity
+        (:meth:`TrajectoryRun._path_ahead`); none in ``driver`` mode."""
+        if self._mode is RoutingMode.DRIVER:
+            none: list[tuple[float, float]] = []
+            return none
+        return TrajectoryRun._path_ahead(self, at)
+
     def _gate_opened(self, index: int) -> None:
         """Note when a ``follow``/``position`` waypoint's condition held."""
         pacer = self._pacer

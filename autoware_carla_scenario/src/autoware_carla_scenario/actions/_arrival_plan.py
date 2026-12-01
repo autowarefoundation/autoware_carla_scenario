@@ -1,0 +1,275 @@
+"""The speed to go at now to cover a distance in a time: Arrive Together's plan.
+
+An :class:`~.arrive_together.ArriveTogetherAction` re-plans its entity's pace
+on every tick: from the speed ``v0`` the entity's path run has now, cover the
+``distance`` left to its point in the ``time`` its partner needs to reach its
+own, at most ``max_speed``, changing speed by at most ``max_acceleration`` up
+and ``max_deceleration`` down -- and, given a final speed ``vf``, arriving at
+it.  This module answers with the ramp to start now
+(:class:`~._speed_profile.SpeedRamp`: a target speed and a rate); the next
+tick asks again from where the entity then is, so only the first part of a
+plan is ever followed, and the plan closes the loop on the partner's actual
+progress.
+
+**With a final speed** the profile is, in order of preference:
+
+1. one ramp from ``v0`` to ``vf`` at the gentlest constant rate that covers
+   the distance in the time, then ``vf`` held to the point (a ramp up to a
+   test speed, then constant -- what a Euro NCAP target does).  It covers
+   ``vf T + (v0 - vf) t / 2`` with the ramp ``t`` seconds long, so
+   ``t = 2 (D - vf T) / (v0 - vf)``, taken when ``0 < t <= T`` and the rate
+   ``|vf - v0| / t`` is within its limit;
+2. otherwise three phases at the limits: ramp to a cruise speed ``vc`` at
+   full rate, hold it, ramp to ``vf`` at full rate on arrival.  It covers
+   ``vc T - (vc - v0)|vc - v0| / 2a1 - (vc - vf)|vc - vf| / 2a2``, which
+   grows with ``vc`` wherever the two ramps fit in the time (its slope is the
+   time left to cruise), so ``vc`` is found by bisection.  As the entity
+   cruises on, the single ramp of 1 becomes possible at exactly the limit,
+   which is the second ramp of this profile: the two agree.
+
+Re-planned once a tick, the switch from the cruise to the last ramp would
+fall up to a tick late and need a rate a little above the limit; a cruise
+with less than a tick (*tick*) left starts its last ramp at once instead, a
+little gentler than the limit, spread over the time left.
+
+**Without a final speed** it is a ramp at full rate to the cruise speed that
+covers the distance in the time, then that speed held: the least change of
+speed that arrives on time.
+
+A distance no cruise speed within ``[0, max_speed]`` covers -- too far for the
+time, or too near (the entity would have to wait at a standstill longer than
+it has) -- or ramps that do not fit in the time are planned at the nearest
+limit instead (:attr:`ArrivalPlan.reachable` is then ``False``, by more than
+:data:`ARRIVAL_SLACK_M`).
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Optional
+
+__all__ = ["ARRIVAL_SLACK_M", "ArrivalPlan", "plan_arrival"]
+
+#: How far (m) a plan may miss the point and still be on time: a single
+#: ramp's start falls on a tick, so the profile's distance can be off by the
+#: fraction of a tick it starts late.
+ARRIVAL_SLACK_M = 0.5
+
+#: Bisection steps: 60 halvings take any speed interval to below 1e-15 m/s.
+_BISECTIONS = 60
+
+
+class ArrivalPlan:
+    """What to do now: ramp to :attr:`target` at :attr:`rate`.
+
+    Attributes:
+        target: The speed (m/s) to ramp to now (the speed held, when it is
+            already the entity's).
+        rate: The rate (m/s², > 0) to ramp at.
+        cruise: The speed (m/s) the plan holds before arriving (the final
+            speed, for a single ramp to it).
+        reachable: Whether the plan covers the distance in the time, to
+            within :data:`ARRIVAL_SLACK_M`; ``False`` means it is the best
+            the limits allow.
+        error: How far (m) short of the point the plan arrives at the time
+            (negative: past it).
+    """
+
+    target: float
+    rate: float
+    cruise: float
+    reachable: bool
+    error: float
+
+    def __init__(self, target: float, rate: float, cruise: float, error: float) -> None:
+        self.target = float(target)
+        self.rate = float(rate)
+        self.cruise = float(cruise)
+        self.error = float(error)
+        self.reachable = abs(error) <= ARRIVAL_SLACK_M
+
+    def __repr__(self) -> str:
+        return (
+            f"ArrivalPlan(target={self.target:.3f}, rate={self.rate:.3f}, "
+            f"cruise={self.cruise:.3f}, reachable={self.reachable})"
+        )
+
+
+def _rate(v_from: float, v_to: float, up: float, down: float) -> float:
+    """The rate (m/s²) a change of speed from *v_from* to *v_to* takes."""
+    return up if v_to > v_from else down
+
+
+def _loss(v_from: float, v_to: float, up: float, down: float) -> float:
+    """How much shorter (m) a full-rate ramp from *v_from* to *v_to* goes
+    than *v_to* held for as long: ``(v_to - v_from)|v_to - v_from| / 2a``
+    (negative for a ramp down, which goes further)."""
+    change = v_to - v_from
+    return change * abs(change) / (2.0 * _rate(v_from, v_to, up, down))
+
+
+class _Profile:
+    """The three-phase profile at the limits: its covered distance and how
+    long its ramps take, as functions of the cruise speed."""
+
+    v0: float
+    vf: float
+    has_final: bool
+    time: float
+    up: float
+    down: float
+
+    def __init__(
+        self,
+        v0: float,
+        vf: float,
+        has_final: bool,
+        time: float,
+        up: float,
+        down: float,
+    ) -> None:
+        self.v0 = v0
+        self.vf = vf
+        self.has_final = has_final
+        self.time = time
+        self.up = up
+        self.down = down
+
+    def busy(self, cruise: float) -> float:
+        """How long (s) the ramps to and from *cruise* take, less the time."""
+        took = abs(cruise - self.v0) / _rate(self.v0, cruise, self.up, self.down)
+        if self.has_final:
+            took += abs(self.vf - cruise) / _rate(cruise, self.vf, self.up, self.down)
+        return took - self.time
+
+    def covered(self, cruise: float) -> float:
+        """How far (m) the profile cruising at *cruise* goes in the time."""
+        distance = cruise * self.time - _loss(self.v0, cruise, self.up, self.down)
+        if self.has_final:
+            # The ramp from the cruise to the final speed, ending on arrival:
+            # (vf - vc)|vf - vc| / 2a further than the cruise held.
+            change = self.vf - cruise
+            rate = _rate(cruise, self.vf, self.up, self.down)
+            distance += change * abs(change) / (2.0 * rate)
+        return distance
+
+
+def _edge(profile: _Profile, inside: float, outside: float) -> float:
+    """The cruise speed between *inside* (whose ramps fit in the time) and
+    *outside* (whose do not) where they just fit."""
+    for _ in range(_BISECTIONS):
+        middle = 0.5 * (inside + outside)
+        if profile.busy(middle) <= 0.0:
+            inside = middle
+        else:
+            outside = middle
+    return inside
+
+
+def _ramp_then_hold(v0: float, target: float, rate: float, time: float) -> float:
+    """How far (m) a ramp from *v0* to *target* at *rate*, then *target*
+    held, goes in *time*."""
+    took = abs(target - v0) / rate
+    if took >= time:
+        sign = 1.0 if target > v0 else -1.0
+        return v0 * time + 0.5 * sign * rate * time * time
+    return 0.5 * (v0 + target) * took + target * (time - took)
+
+
+def plan_arrival(
+    speed: float,
+    distance: float,
+    time: float,
+    final_speed: Optional[float],
+    max_acceleration: float,
+    max_deceleration: float,
+    max_speed: float,
+    tick: float = 0.0,
+) -> ArrivalPlan:
+    """The ramp to start now to cover *distance* in *time* (see the module).
+
+    Args:
+        speed: The entity's pace now (m/s; below 0 reads as 0).
+        distance: Metres left to its point (> 0).
+        time: Seconds left until it is to be there (> 0).
+        final_speed: The speed (m/s) to arrive at, or ``None`` for any;
+            clamped into ``[0, max_speed]``.
+        max_acceleration: The most the speed may rise (m/s², > 0).
+        max_deceleration: The most it may fall (m/s², > 0).
+        max_speed: The most it may be (m/s, > 0).
+        tick: How long (s) until the plan is next made: a cruise with less
+            than this left before its last ramp starts that ramp now, at the
+            (slightly gentler) rate that still arrives on time, rather than a
+            tick late at a rate above the limit.
+
+    Returns:
+        The plan; its :attr:`~ArrivalPlan.reachable` says whether it arrives
+        on time.
+    """
+    v0 = max(0.0, speed)
+    up = max_acceleration
+    down = max_deceleration
+    cap = max_speed
+    has_final = final_speed is not None
+    vf = 0.0
+    if final_speed is not None:
+        wanted: float = final_speed
+        vf = min(max(wanted, 0.0), cap)
+    if time <= 1e-9:
+        # No time left: as fast as allowed (or the final speed), late.
+        late = vf if has_final else cap
+        return ArrivalPlan(late, _rate(v0, late, up, down), late, distance)
+    if has_final:
+        # 1. One ramp to the final speed, then the final speed held.
+        if abs(v0 - vf) <= 1e-9:
+            if abs(distance - vf * time) <= 1e-6 * max(1.0, distance):
+                return ArrivalPlan(vf, up, vf, 0.0)
+        else:
+            took = 2.0 * (distance - vf * time) / (v0 - vf)
+            if 1e-9 < took <= time + 1e-9:
+                rate = abs(vf - v0) / took
+                if rate <= _rate(v0, vf, up, down) * (1.0 + 1e-9):
+                    return ArrivalPlan(vf, rate, vf, 0.0)
+    # 2. Ramps at the limits about a cruise speed.
+    profile = _Profile(v0, vf, has_final, time, up, down)
+    best = min(v0, cap)
+    if has_final and profile.busy(vf) < profile.busy(best):
+        best = vf
+    if profile.busy(best) > 0.0:
+        # Not even the change to the final speed fits in the time: made at
+        # full rate, late.
+        target = vf if has_final else best
+        rate = _rate(v0, target, up, down)
+        covered = _ramp_then_hold(v0, target, rate, time)
+        return ArrivalPlan(target, rate, target, distance - covered)
+    high = cap if profile.busy(cap) <= 0.0 else _edge(profile, best, cap)
+    low = 0.0 if profile.busy(0.0) <= 0.0 else _edge(profile, best, 0.0)
+    if distance >= profile.covered(high):
+        cruise = high
+    elif distance <= profile.covered(low):
+        cruise = low
+    else:
+        below, above = low, high
+        for _ in range(_BISECTIONS):
+            middle = 0.5 * (below + above)
+            if profile.covered(middle) < distance:
+                below = middle
+            else:
+                above = middle
+        cruise = 0.5 * (below + above)
+    error = distance - profile.covered(cruise)
+    if math.isclose(cruise, v0, abs_tol=1e-6):
+        if (
+            has_final
+            and not math.isclose(v0, vf, abs_tol=1e-9)
+            and -profile.busy(cruise) <= tick
+        ):
+            # Cruising, its last ramp due within the tick: started now, over
+            # all the time left (within the limit, since the ramp at the
+            # limit fits in it), which goes at most the cruise left times
+            # half the change of speed too far.
+            early = 0.5 * (v0 + vf) * time
+            return ArrivalPlan(vf, abs(vf - v0) / time, vf, distance - early)
+        # Cruising already: held.
+        return ArrivalPlan(v0, up, v0, error)
+    return ArrivalPlan(cruise, _rate(v0, cruise, up, down), cruise, error)
