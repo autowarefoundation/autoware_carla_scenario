@@ -171,6 +171,62 @@ def _field_int(name: str, value: Any) -> int:
         raise ValueError(f"{name} must be a whole number, got {shown(value)}") from None
 
 
+def _raw_cell(cell: Any) -> str:
+    """A stored cell as text, for rows that do not parse: empty for ``None``."""
+    if cell is None:
+        return ""
+    if isinstance(cell, float):
+        return cell_text(cell)
+    if isinstance(cell, str):
+        return cell
+    try:
+        return str(cell)
+    except ValueError:
+        # An integer of more digits than str() writes (#1652).
+        return shown(cell)
+
+
+def _raw_rows_text(value: Any, keys: Sequence[str], route: bool = False) -> str:
+    """The stored *value* as editable text, for rows that do not parse (#2709).
+
+    The inspector shows the error in the summary line above the textarea, and
+    the textarea gives the rows back as they are stored, so they can be
+    corrected: one row per line, a list row's cells comma-separated (``None``
+    as an empty cell), a mapping row's *keys* in order and its other entries
+    as ``key=value`` -- or, for a route vertex (*route*), its kind followed by
+    every entry as ``key=value``.
+    """
+    rows = list(value) if isinstance(value, (list, tuple)) else [value]
+    lines = []
+    for row in rows:
+        if isinstance(row, str):
+            lines.append(row)
+        elif isinstance(row, Mapping):
+            if route:
+                cells = [_raw_cell(row.get("kind"))] if "kind" in row else []
+                cells += [
+                    f"{key}={_raw_cell(cell)}"
+                    for key, cell in row.items()
+                    if key != "kind"
+                ]
+                lines.append(" ".join(cells))
+                continue
+            cells = [_raw_cell(row.get(key)) for key in keys]
+            while cells and not cells[-1]:
+                cells.pop()
+            cells += [
+                f"{key}={_raw_cell(cell)}"
+                for key, cell in row.items()
+                if key not in keys
+            ]
+            lines.append(", ".join(cells))
+        elif isinstance(row, (list, tuple)):
+            lines.append(", ".join(_raw_cell(cell) for cell in row))
+        else:
+            lines.append(_raw_cell(row))
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Vertices, as text and as data
 # ---------------------------------------------------------------------------
@@ -227,11 +283,19 @@ def _row(index: int, row: Any) -> VertexRow:
 
 
 def format_vertices(rows: Any) -> str:
-    """The editor's text for *rows*: one ``x, y[, yaw]`` line per vertex."""
+    """The editor's text for *rows*: one ``x, y[, yaw]`` line per vertex.
+
+    Rows that do not parse come back as they are stored
+    (:func:`_raw_rows_text`), so the inspector can show them to be corrected.
+    """
     if isinstance(rows, str):
         return rows
+    try:
+        parsed = parse_vertices(rows)
+    except ValueError:
+        return _raw_rows_text(rows, _CELLS)
     lines = []
-    for x, y, yaw in parse_vertices(rows):
+    for x, y, yaw in parsed:
         cells = [cell_text(x), cell_text(y), cell_text(yaw)]
         while cells and not cells[-1]:
             cells.pop()
@@ -327,11 +391,19 @@ def _relative_row(index: int, row: Any) -> RelativeVertexRow:
 
 
 def format_relative_vertices(rows: Any) -> str:
-    """The editor's text for *rows*: one ``ds, offset, d_lane[, yaw]`` line each."""
+    """The editor's text for *rows*: one ``ds, offset, d_lane[, yaw]`` line each.
+
+    Rows that do not parse come back as they are stored, as
+    :func:`format_vertices` does.
+    """
     if isinstance(rows, str):
         return rows
+    try:
+        parsed = parse_relative_vertices(rows)
+    except ValueError:
+        return _raw_rows_text(rows, _RELATIVE_CELLS)
     lines = []
-    for ds, offset, d_lane, yaw in parse_relative_vertices(rows):
+    for ds, offset, d_lane, yaw in parsed:
         # ds, offset and d_lane are always written out, so a line reads the
         # same whichever cells follow; only an unstated yaw is dropped.
         cells = [cell_text(ds), cell_text(offset), str(d_lane), cell_text(yaw)]
@@ -469,11 +541,19 @@ def route_pose(row: Mapping[str, Any]) -> Any:
 
 
 def format_route_vertices(rows: Any) -> str:
-    """The editor's text for route *rows*: ``kind key=value ...``, defaults left out."""
+    """The editor's text for route *rows*: ``kind key=value ...``, defaults left out.
+
+    Rows that do not parse come back as they are stored, as
+    :func:`format_vertices` does.
+    """
     if isinstance(rows, str):
         return rows
+    try:
+        parsed = parse_route_vertices(rows)
+    except ValueError:
+        return _raw_rows_text(rows, (), route=True)
     lines = []
-    for row in parse_route_vertices(rows):
+    for row in parsed:
         cls, keys = ROUTE_ROW_FIELDS[row["kind"]]
         defaults = cls()
         cells = [row["kind"]]

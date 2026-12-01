@@ -85,10 +85,23 @@ def text_number(index: int, cell: str, name: str, required: bool) -> Optional[fl
 
 
 def cell_text(value: Optional[float]) -> str:
-    """*value* as the editor writes a cell: empty for ``None``."""
+    """*value* as the editor writes a cell: empty for ``None``.
+
+    The shortest of 15, 16 and 17 significant digits that reads back as
+    *value* exactly (17 always does), so saving a card never rounds its
+    vertices (#2709); a whole number is written without a point (``100``).
+    The text is spelled out by precision rather than with ``repr()`` so that
+    Python and Codon write the same.
+    """
     if value is None:
         return ""
-    return f"{value:.10g}"
+    text = f"{value:.15g}"
+    if float(text) == value:
+        return text
+    text = f"{value:.16g}"
+    if float(text) == value:
+        return text
+    return f"{value:.17g}"
 
 
 def vertex_count_problems(count: int) -> List[str]:

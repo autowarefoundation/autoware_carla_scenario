@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from autoware_carla_scenario import (
@@ -42,6 +43,7 @@ from autoware_carla_scenario.trajectory.authoring import (
     authored_timing,
     authored_trajectory,
     format_relative_vertices,
+    format_route_vertices,
     format_vertices,
     parse_relative_vertices,
     parse_vertices,
@@ -166,6 +168,36 @@ class TestVertexText:
     def test_map_coordinates_keep_their_precision(self) -> None:
         text = format_vertices([[81234.567, 50123.125]])
         assert parse_vertices(text) == [(81234.567, 50123.125, None)]
+
+    def test_full_precision_coordinates_read_back_exactly(self) -> None:
+        # Saving a card writes its text back: no digit may be lost (#2709).
+        rows = [[3712345.678912, 0.1, 0.30000000000000004], [1e-300, 2.5e16]]
+        text = format_vertices(rows)
+        assert text.splitlines() == [
+            "3712345.678912, 0.1, 0.30000000000000004",
+            "1e-300, 2.5e+16",
+        ]
+        assert [list(row) for row in parse_vertices(text)] == [
+            rows[0],
+            [*rows[1], None],
+        ]
+        relative = format_relative_vertices([[123456.78901234567, -0.1, 1]])
+        assert relative == "123456.78901234567, -0.1, 1"
+        assert parse_relative_vertices(relative)[0][:2] == (123456.78901234567, -0.1)
+
+    def test_rows_that_do_not_parse_come_back_as_stored(self) -> None:
+        # The inspector shows the error above and the rows to correct (#2709).
+        assert format_vertices([[100, 200, None, 0.0], [110, 200, None, 1.0]]) == (
+            "100, 200, , 0\n110, 200, , 1"
+        )
+        assert format_vertices([[100, 200], [110, 200, float("inf")]]) == (
+            "100, 200\n110, 200, inf"
+        )
+        assert format_vertices([{"x": 1, "y": 2, "time": 3}]) == "1, 2, time=3"
+        assert format_relative_vertices([[1, 0, 0.5]]) == "1, 0, 0.5"
+        assert format_route_vertices([{"kind": "lane", "ds": 1, "bogus": 2}]) == (
+            "lane ds=1 bogus=2"
+        )
 
     def test_the_summary(self) -> None:
         assert trajectory_summary(_ROWS) == "3 vertices, 20.0 m"
@@ -479,6 +511,36 @@ class TestEditor:
         inspector = client.get(f"/draft/{draft_id}/inspector/{card.id}").text
         assert "3 vertices, 20.0 m" in inspector
         assert "110, 200" in inspector
+
+    def test_stored_rows_that_do_not_parse_are_shown(
+        self, client: TestClient, tmp_path: Path
+    ) -> None:
+        # A card written before the time cell was dropped: the inspector, the
+        # only place to fix it, shows the error and the rows (#2709).
+        response = client.post(
+            "/new", data={"kind": "cut_in", "title": "Cut in"}, follow_redirects=False
+        )
+        draft_id = response.headers["location"].rsplit("/", 1)[-1]
+        store = DraftStore(tmp_path / "drafts")
+        actor = next(e.id for e in _stored(store, draft_id).entities if e.kind != "ego")
+        client.post(
+            f"/draft/{draft_id}/action",
+            data={"type_id": "routing", "actor": actor},
+        )
+        card = next(a for a in _stored(store, draft_id).actions if a.type == "routing")
+        path = store.path_for(draft_id)
+        raw = yaml.safe_load(path.read_text())
+        params = next(a for a in raw["document"]["actions"] if a["id"] == card.id)[
+            "params"
+        ]
+        params["path_source"] = "vertices"
+        params["vertices"] = [[100, 200, None, 0.0], [110, 200, None, 1.0]]
+        path.write_text(yaml.safe_dump(raw))
+
+        response = client.get(f"/draft/{draft_id}/inspector/{card.id}")
+        assert response.status_code == 200
+        assert "a vertex row has no time cell any more" in response.text
+        assert "100, 200, , 0\n110, 200, , 1" in response.text
 
     def test_a_time_cell_in_the_text_is_refused_by_the_form(
         self, client: TestClient, tmp_path: Path
