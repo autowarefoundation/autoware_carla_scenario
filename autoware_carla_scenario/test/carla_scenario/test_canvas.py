@@ -96,6 +96,22 @@ def test_a_batch_names_one_config(canvas: Path, tmp_path: Path) -> None:
     assert apply_canvas(cfg(str(config))) == config
 
 
+def test_two_spellings_of_one_config_are_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compared by the file they resolve to, as use_canvas() does (#2703)."""
+    (tmp_path / "a.yaml").write_text("")
+    monkeypatch.chdir(tmp_path)
+
+    def cfg(path: object) -> Any:
+        return OmegaConf.create({"canvas": {"config": path}})
+
+    assert (
+        canvas_config(cfg("a.yaml"), cfg("./a.yaml"), cfg(str(tmp_path / "a.yaml")))
+        == "a.yaml"
+    )
+
+
 def test_a_process_applies_one_config(canvas: Path, tmp_path: Path) -> None:
     """A Hydra basic sweeper's jobs run in one process, which loads the plugin
     once: ``canvas.config=a.yaml,null`` ran its second job with a.yaml's
@@ -112,3 +128,11 @@ def test_a_process_applies_one_config(canvas: Path, tmp_path: Path) -> None:
         use_canvas(other)
     with pytest.raises(CanvasUnavailableError, match="canvas.config is null"):
         use_canvas(None)
+
+
+def test_a_config_under_an_unknown_home_is_refused_as_a_config_error() -> None:
+    """A ValueError the run reports, not a RuntimeError traceback (#2703)."""
+    with pytest.raises(ValueError, match="canvas.config"):
+        canvas_config(
+            OmegaConf.create({"canvas": {"config": "~no-such-user-2703/a.yaml"}})
+        )

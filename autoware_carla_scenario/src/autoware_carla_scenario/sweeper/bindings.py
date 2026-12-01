@@ -637,6 +637,27 @@ def parse_binding(target_key: str, cfg: dict[str, Any]) -> Binding:
         raise ValueError(f"{binding_type} binding {target_key}: {exc}") from exc
 
 
+def walk_back_sibling(s_key: str) -> Optional[str]:
+    """The lanelet key beside the spawn's ``s`` key *s_key*, or ``None``.
+
+    ``<prefix>.s`` -> ``<prefix>.lanelet_id``, ``<prefix>.spawn_s`` ->
+    ``<prefix>.spawn_lanelet_id`` and ``<prefix>.goal_s`` ->
+    ``<prefix>.goal_lanelet_id``; ``None`` for any other key.  The one table
+    both the walk-back (:func:`_walk_back_lanelet_key`) and the map check
+    (``map_fit``) read.
+    """
+    prefix, _, leaf = s_key.rpartition(".")
+    if leaf == "s":
+        sibling = "lanelet_id"
+    elif leaf == "spawn_s":
+        sibling = "spawn_lanelet_id"
+    elif leaf == "goal_s":
+        sibling = "goal_lanelet_id"
+    else:
+        return None
+    return f"{prefix}.{sibling}" if prefix else sibling
+
+
 def _walk_back_lanelet_key(s_key: str, lanelet_id: int) -> str:
     """The lanelet key of the spawn whose ``s`` a walk-back moved, by *s_key*.
 
@@ -652,12 +673,7 @@ def _walk_back_lanelet_key(s_key: str, lanelet_id: int) -> str:
         ValueError: If *s_key* is none of those, so there is no lanelet key
             to move to *lanelet_id*.
     """
-    prefix, _, leaf = s_key.rpartition(".")
-    sibling = {
-        "s": "lanelet_id",
-        "spawn_s": "spawn_lanelet_id",
-        "goal_s": "goal_lanelet_id",
-    }.get(leaf)
+    sibling = walk_back_sibling(s_key)
     if sibling is None:
         raise ValueError(
             f"sweep.bindings: {s_key} walks back to lanelet {lanelet_id}, but "
@@ -666,4 +682,4 @@ def _walk_back_lanelet_key(s_key: str, lanelet_id: int) -> str:
             "Bind stop_line_offset to a spawn's s, or use an offset that fits "
             "on the pick."
         )
-    return f"{prefix}.{sibling}" if prefix else sibling
+    return sibling

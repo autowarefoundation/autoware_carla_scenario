@@ -232,16 +232,6 @@ def lanelet_refusal(
     )
 
 
-#: The lanelet key beside a spawn's ``s`` key, which a ``stop_line_offset``
-#: binding that walks back off its pick moves too
-#: (``sweeper.bindings._walk_back_lanelet_key``).
-_WALK_BACK_SIBLINGS = {
-    "s": "lanelet_id",
-    "spawn_s": "spawn_lanelet_id",
-    "goal_s": "goal_lanelet_id",
-}
-
-
 def _swept_lanelet_keys(cfg: Any) -> frozenset[str]:
     """The lanelet keys *cfg*'s sweep sets for each of its cases.
 
@@ -266,12 +256,15 @@ def _swept_lanelet_keys(cfg: Any) -> frozenset[str]:
             keys.update(str(key) for key in constraints)
         bindings = sweep.get("bindings")
         if isinstance(bindings, (DictConfig, Mapping)):
+            # Here rather than at the top: the sweeper package loads lanelet2
+            # and Hydra, which a config without bindings need not.
+            from .sweeper.bindings import walk_back_sibling  # noqa: PLC0415
+
             for key in bindings:
-                prefix, _, leaf = str(key).rpartition(".")
                 keys.add(str(key))
-                sibling = _WALK_BACK_SIBLINGS.get(leaf)
+                sibling = walk_back_sibling(str(key))
                 if sibling is not None:
-                    keys.add(f"{prefix}.{sibling}" if prefix else sibling)
+                    keys.add(sibling)
         if sweep.get("route"):
             keys.update(("ego.spawn_lanelet_id", "ego.goal_lanelet_id"))
         return frozenset(keys)

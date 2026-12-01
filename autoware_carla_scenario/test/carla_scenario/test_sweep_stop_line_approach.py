@@ -253,3 +253,21 @@ def test_at_a_fork_the_nearest_stop_line_wins_not_the_fewest_lanelets() -> None:
     assert result.lanelet_id_override is None
     # 20 m of spawn lanelet, 5.7 m of the right branch, the line ~1 m on.
     assert result.value == pytest.approx(11.74, abs=0.05)
+
+
+def test_the_walk_back_sibling_is_one_table_for_the_sweep_and_the_map_check() -> None:
+    """``map_fit`` reads the same table the walk-back moves keys by (#2703)."""
+    from autoware_carla_scenario.sweeper.bindings import (
+        _walk_back_lanelet_key,
+        walk_back_sibling,
+    )
+
+    for key, sibling in (
+        ("s", "lanelet_id"),
+        ("scenario.spawn_overrides.npc.s", "scenario.spawn_overrides.npc.lanelet_id"),
+        ("ego.spawn_s", "ego.spawn_lanelet_id"),
+        ("ego.goal_s", "ego.goal_lanelet_id"),
+    ):
+        assert walk_back_sibling(key) == sibling
+        assert _walk_back_lanelet_key(key, 1) == sibling
+    assert walk_back_sibling("ego.speed") is None
