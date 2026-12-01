@@ -368,6 +368,16 @@ class RoutingAction(TrajectoryRun):
             replayed from a recording waits where it was last seen going.
             A route to a goal is then followed to its end, as a timed one is:
             the run goes on until the vehicle arrives.
+        initial_speed: ``follow``/``position``, with *acceleration*: the
+            speed (m/s) the run's pace ramps from; ``None`` (default) takes
+            the speed the entity has when the run starts.
+        acceleration: ``follow``/``position``, a route with no waypoint
+            times or conditions: ramp the pace from *initial_speed* to
+            *speed* at this rate (m/s², > 0), up or down, instead of going
+            at *speed* from the start (``None``, the default).  A
+            :class:`~.follow_speed.FollowSpeedAction` changes the pace of
+            such a run later (see :class:`~._trajectory_run.TrajectoryRun`,
+            **Speed profile**).
 
     Raises:
         ValueError: Without a goal or a trajectory, with both, with
@@ -375,7 +385,8 @@ class RoutingAction(TrajectoryRun):
             ``driver`` or a positive *initial_distance_offset*, a walking
             speed that is a boolean or not finite and positive, a *speed* or turn-back
             threshold that is negative or not finite (or, a turn-back one, a
-            boolean), or what :class:`~._trajectory_run.TrajectoryRun` refuses.
+            boolean), an *acceleration* or *initial_speed* in ``driver``
+            mode, or what :class:`~._trajectory_run.TrajectoryRun` refuses.
     """
 
     _stop_at_goal: bool
@@ -435,6 +446,8 @@ class RoutingAction(TrajectoryRun):
         speed: Optional[float] = None,
         stop_at_end: bool = True,
         stop_at_goal: bool = False,
+        initial_speed: Optional[float] = None,
+        acceleration: Optional[float] = None,
     ) -> None:
         # NaN passes `< 0.0` and would never trigger a turn back; ``None`` is
         # how a threshold is off.  A boolean speed is refused too: True would
@@ -501,6 +514,16 @@ class RoutingAction(TrajectoryRun):
                 f"{label}: a route to a goal has no trajectory to start along; "
                 "give initial_distance_offset only with a trajectory"
             )
+        if mode is RoutingMode.DRIVER and (
+            acceleration is not None or initial_speed is not None
+        ):
+            # Its driver keeps its own acceleration: the action sets a
+            # target speed, which it may reach however it likes.
+            raise ValueError(
+                f"{label}: a speed profile (acceleration, initial_speed) is "
+                "followed in follow or position mode; driver mode sets its "
+                "driver's target speed only"
+            )
         stops = tuple(waypoints)
         route: Trajectory = _goal_route(label, stops, goal, trajectory)
         if trajectory is not None and stops:
@@ -526,6 +549,8 @@ class RoutingAction(TrajectoryRun):
             control_config=control_config,
             speed=speed,
             stop_at_end=stop_at_end,
+            initial_speed=initial_speed,
+            acceleration=acceleration,
         )
         self._goal = goal
         self._stop_at_goal = bool(stop_at_goal)
@@ -784,6 +809,19 @@ class RoutingAction(TrajectoryRun):
             return
         walker: PedestrianEntity = pedestrian
         self._walk_route(world, walker)
+
+    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+        """Change the pace of a ``follow``/``position`` run under way
+        (:meth:`TrajectoryRun._retime_path`); a ``driver`` run's pace is its
+        driver's, set by a target speed, and is not retimed."""
+        if self._mode is RoutingMode.DRIVER:
+            return (
+                f"{self.label} hands the route to the entity's driver "
+                "(driver mode), which keeps its own pace; use follow or "
+                "position mode"
+            )
+        # Named, not super(), as _stopped is.
+        return TrajectoryRun._retime_path(self, target_speed, rate, at)
 
     def _gate_opened(self, index: int) -> None:
         """Note when a ``follow``/``position`` waypoint's condition held."""

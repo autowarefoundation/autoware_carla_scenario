@@ -4,6 +4,7 @@ from .base import BaseAction, TickTiming
 from .communication_loss import CommunicationLossAction
 from .despawn import DespawnAction
 from .emergency import EmergencyAction
+from .follow_speed import FollowSpeedAction
 from .spawn import SpawnAction
 from .environment import EnvironmentAction
 from .lane_change import LaneChangeAction, LaneChangeDirection
@@ -29,6 +30,7 @@ __all__ = [
     "CommunicationLossAction",
     "DespawnAction",
     "EmergencyAction",
+    "FollowSpeedAction",
     "SpawnAction",
     "EnvironmentAction",
     "LaneChangeAction",
