@@ -39,6 +39,9 @@ every action a vehicle's does; the traffic backends drive it as a motorcycle
 drives it as a `bicycle`, and a Collision card's *With any* can name a
 `Bicycle`.
 
+A pedestrian's blueprint (*vehicle type*) may be `auto:child`, `auto:adult`
+or `auto`: the first walker, by id, of that `age` on the running CARLA.
+
 ## Which map: the Map library
 
 A scenario's map is named by a **source URI** pointing at a git repository, and

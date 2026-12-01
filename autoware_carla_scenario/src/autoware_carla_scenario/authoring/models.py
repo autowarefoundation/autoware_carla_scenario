@@ -49,6 +49,7 @@ __all__ = [
     "CountRange",
     "EgoDriver",
     "AUTO_MODEL",
+    "PEDESTRIAN_AUTO_MODELS",
     "Entity",
     "EntitySize",
     "DEFAULT_MODELS",
@@ -499,6 +500,12 @@ class GoalSpec(LaneletChoice):
 #: motorcycle or a bicycle, whichever motorcycle or bicycle the running CARLA
 #: has.
 AUTO_MODEL = "auto"
+#: A pedestrian's ``vehicle_type`` naming no blueprint: a walker of the
+#: running CARLA chosen by its blueprint's ``age`` when it is spawned -- any
+#: (``auto``), a child's or an adult's -- the first by id, so every run on
+#: one server spawns the same one (``entity.pedestrian_entity.ANY_WALKER``,
+#: ``ANY_CHILD``, ``ANY_ADULT``, which a test holds these to).
+PEDESTRIAN_AUTO_MODELS: tuple[str, ...] = (AUTO_MODEL, "auto:child", "auto:adult")
 
 
 class EntitySize(_Node):
@@ -524,6 +531,10 @@ class Entity(_Node):
     thing it can be asked to do is walk -- so :attr:`vehicle_type` follows the
     kind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform
     are the ones whose spec names its kind.
+
+    A pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or
+    ``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running
+    CARLA of that age, chosen when it is spawned.
 
     A ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint
     (:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does

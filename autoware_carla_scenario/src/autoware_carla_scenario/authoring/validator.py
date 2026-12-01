@@ -18,6 +18,7 @@ from typing import Any, Literal, Optional
 
 from .models import (
     AUTO_MODEL,
+    PEDESTRIAN_AUTO_MODELS,
     SIGNAL_STATE_NAMES,
     ActionNode,
     BindingRef,
@@ -1888,6 +1889,36 @@ def _check_unread_fields(out: _Collector, path: str, entity: Entity) -> None:
         )
 
 
+def _checked_walker_age(out: _Collector, path: str, entity: Entity) -> bool:
+    """Check a ``vehicle_type`` that chooses a pedestrian's walker by its
+    age; return whether *entity* has one (and nothing more is to be checked).
+
+    A pedestrian's ``auto``, ``auto:child`` and ``auto:adult``
+    (:data:`PEDESTRIAN_AUTO_MODELS`) are a walker of the running CARLA of
+    that age, chosen when it is spawned: none takes a size.  No other kind
+    takes ``auto:child`` or ``auto:adult``.
+    """
+    if entity.kind == "pedestrian" and entity.vehicle_type in PEDESTRIAN_AUTO_MODELS:
+        if entity.size is not None:
+            out.error(
+                f"{path}.size",
+                f"A pedestrian of vehicle_type: {entity.vehicle_type} is a "
+                "walker of the server chosen by its age, not by a size, so the "
+                "size would be ignored. Remove it.",
+                entity.id,
+            )
+        return True
+    if entity.vehicle_type in PEDESTRIAN_AUTO_MODELS[1:]:
+        out.error(
+            f"{path}.vehicle_type",
+            f"vehicle_type: {entity.vehicle_type} chooses a pedestrian's walker "
+            f"by its age; a {entity.kind} takes a blueprint or {AUTO_MODEL}.",
+            entity.id,
+        )
+        return True
+    return False
+
+
 def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     """Check the blueprint belongs to the family this kind spawns from.
 
@@ -1902,6 +1933,8 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     motorcycle's only the server can say; it is refused when it is spawned.
     A bicycle's alike.
     """
+    if _checked_walker_age(out, path, entity):
+        return
     wanted = "walker." if entity.kind == "pedestrian" else "vehicle."
     if entity.vehicle_type == AUTO_MODEL:
         if entity.kind in ("motorcycle", "bicycle"):

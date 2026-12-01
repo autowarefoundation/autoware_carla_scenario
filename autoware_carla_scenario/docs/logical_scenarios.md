@@ -564,9 +564,18 @@ card, or an Autoware ego's own indicator commands, keep the beams lit.
   once out of sight to read its box, so the choice follows the server's
   version and assets rather than a table written for one (`entity.fit`).
   With none fitting, or a size that is not finite and positive, it is the
-  kind's default. `auto` on a pedestrian, or
-  without a size, is a validation error, and so is a size on an entity that
-  names its blueprint: nothing would read it.
+  kind's default. `auto` without a size is a validation error, and so is a
+  size on an entity that names its blueprint: nothing would read it.
+* A **pedestrian** names its walker blueprint, or is chosen by its age on the
+  running CARLA: `vehicle_type: auto:child` is the first `walker.pedestrian.*`
+  blueprint, by id, whose `age` attribute is `child` (0049 on CARLA 1.0, of
+  0049-0052), `auto:adult` the first adult's, `auto` the first of any age --
+  the same walker every run on one server. These take no size, and no other
+  kind takes `auto:child` or `auto:adult`.
+
+  ```yaml
+  - {id: child, kind: pedestrian, vehicle_type: "auto:child", spawn: {hidden: true}}
+  ```
 * A `motorcycle` (`kind: motorcycle`) is an NPC vehicle on a motorcycle's
   blueprint (`MotorcycleEntity`) and may do whatever a `vehicle` may. Its
   `vehicle_type` is `auto` by default: whichever motorcycle the running CARLA
