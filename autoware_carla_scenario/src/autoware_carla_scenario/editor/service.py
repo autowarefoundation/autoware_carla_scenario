@@ -810,7 +810,7 @@ class EditorService:
                 except Exception as exc:  # pydantic validation
                     raise EditorError(f"Scenario id: {exc}") from exc
         if "timeout_seconds" in form:
-            document.timeout_seconds = _as_float(
+            document.timeout_seconds = _as_number_or_expression(
                 form["timeout_seconds"], "Timeout", document.timeout_seconds
             )
         if "route_yaml" in form:
@@ -1560,7 +1560,7 @@ class EditorService:
                 # size field to clear it from, so naming the blueprint does.
                 entity.size = None
         if "initial_speed_kmh" in form:
-            entity.initial_speed_kmh = _as_float(
+            entity.initial_speed_kmh = _as_number_or_expression(
                 form["initial_speed_kmh"], "Initial speed", entity.initial_speed_kmh
             )
 
@@ -2177,6 +2177,17 @@ def _check_map_path(value: str, label: str) -> None:
             ) from exc
     except ValueError as exc:
         raise EditorError(f"{label}: {exc}.") from exc
+
+
+def _as_number_or_expression(raw: Any, label: str, fallback: Any) -> Any:
+    """*raw* as a number field that may hold an expression over the
+    document's parameters takes it: a ``${...}`` kept as written (the
+    validator checks it), anything else a number (:func:`_as_float`)."""
+    from ..authoring.parameters import is_expression  # noqa: PLC0415
+
+    if is_expression(raw):
+        return str(raw).strip()
+    return _as_float(raw, label, fallback if isinstance(fallback, float) else 0.0)
 
 
 def _as_float(raw: Any, label: str, fallback: float) -> float:

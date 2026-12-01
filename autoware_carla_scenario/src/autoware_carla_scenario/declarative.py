@@ -141,6 +141,14 @@ class DeclarativeScenarioConfig:
             writes it (:meth:`~autoware_carla_scenario.route.model.RouteMatch.to_config`).
             Empty -- a run that was not expanded -- searches the map the run
             is on and takes the document's ``route.match_index``.
+        params: The document's parameter values, ``{name: value}``
+            (``scenario.params.<name>``), each in place of its default;
+            ``None`` leaves the default.  A case of the document's sweep
+            sets them; an exported package declares every parameter's key,
+            ``null``.
+        case_tags: The tags the case carries (``scenario.case_tags``, which
+            an expansion of a sweep with ``tags`` writes); logged and
+            recorded, read by nothing else.
     """
 
     name: str = "declarative"
@@ -149,6 +157,8 @@ class DeclarativeScenarioConfig:
     spawn_overrides: dict[str, Any] = field(default_factory=dict)
     param_overrides: dict[str, Any] = field(default_factory=dict)
     route: dict[str, Any] = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
+    case_tags: list[str] = field(default_factory=list)
 
 
 class DeclarativeScenario(BaseScenario):
@@ -201,8 +211,22 @@ class DeclarativeScenario(BaseScenario):
         self._apply_param_overrides()
         self._apply_ego_goal()
         # Compiling here (not in setup) surfaces an invalid document before the
-        # runner has spent anything on a CARLA session.
-        self._compiled: CompiledScenario = compile_document(self._document)
+        # runner has spent anything on a CARLA session.  A document with
+        # parameters compiles at the values the run was given; from here on
+        # the scenario runs that concrete document, every expression a number.
+        self._params = _params_setting(self._config.params)
+        self._case_tags = _tags_setting(self._config.case_tags)
+        self._compiled: CompiledScenario = compile_document(
+            self._document, params=self._params
+        )
+        if self._params or self._case_tags:
+            logger.info(
+                "DeclarativeScenario '%s': parameters %s, tags %s",
+                self._document.id,
+                {k: v for k, v in self._params.items() if v is not None},
+                self._case_tags,
+            )
+        self._document = self._compiled.document
         for warning in self._compiled.warnings:
             logger.warning("%s: %s", warning.path, warning.message)
 
@@ -336,8 +360,19 @@ class DeclarativeScenario(BaseScenario):
 
     @property
     def document(self) -> ScenarioDocument:
-        """The document this scenario runs."""
+        """The document this scenario runs: concrete, its case's values in
+        place of every expression."""
         return self._document
+
+    @property
+    def params(self) -> dict[str, Any]:
+        """The parameter values the run was given (``scenario.params``)."""
+        return dict(self._params)
+
+    @property
+    def case_tags(self) -> list[str]:
+        """The tags of the case this run runs (``scenario.case_tags``)."""
+        return list(self._case_tags)
 
     @property
     def compiled(self) -> CompiledScenario:
@@ -805,7 +840,7 @@ class DeclarativeScenario(BaseScenario):
                     role_name=self._compiled.role_of(entity.id),
                     spawn_location=SpawnTransform(self._parking_transform(entity)),
                     vehicle_type=vehicle_type,
-                    initial_speed_kmh=entity.initial_speed_kmh,
+                    initial_speed_kmh=float(entity.initial_speed_kmh),
                     # Parked under the map, in its own waiting spot: nothing
                     # is in the way, and a retry would move it off the spot
                     # the next one is stacked against.
@@ -832,7 +867,7 @@ class DeclarativeScenario(BaseScenario):
                     _hidden_if_asked(entity, declared, self._waiting)
                 ),
                 vehicle_type=vehicle_type,
-                initial_speed_kmh=entity.initial_speed_kmh,
+                initial_speed_kmh=float(entity.initial_speed_kmh),
                 # Under the map nothing is in the way, so no retries either.
                 spawn_retry_max_count=(
                     0 if entity.spawn.hidden else self.ego_config.spawn_retry_max_count
@@ -942,6 +977,36 @@ def _spawn_pose(entity: Entity) -> Lanelet2Pose:
         t=spawn.t,
         heading=spawn.heading,
     )
+
+
+def _tags_setting(value: Any) -> list[str]:
+    """``scenario.case_tags`` as a list of tags.
+
+    Raises:
+        ValueError: When it is not a list, naming the key.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes, Mapping)) or not hasattr(value, "__iter__"):
+        raise ValueError(
+            f"scenario.case_tags must be a list of tags, got {shown(value)}"
+        )
+    return [str(tag) for tag in value]
+
+
+def _params_setting(value: Any) -> dict[str, Any]:
+    """``scenario.params`` as a plain mapping.
+
+    Raises:
+        ValueError: When it is not a mapping, naming the key.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError(
+            f"scenario.params must be a mapping of parameter values, got {shown(value)}"
+        )
+    return {str(name): raw for name, raw in value.items()}
 
 
 def _check_override_mapping(key: str, override: Any) -> None:

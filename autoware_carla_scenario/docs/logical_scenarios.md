@@ -423,6 +423,171 @@ far enough away.
   has. It takes no size; a blueprint it names must be a motorcycle's, which
   the run checks when it spawns it.
 
+## Parameters and the grid
+
+A test protocol is a matrix of cases, not one scenario: Euro NCAP's CCRs runs
+the VUT at every speed from 10 to 80 km/h against a stationary target at every
+impact location across its width, some cells Standard, some Extended, some
+not tested. One document carries the whole matrix:
+
+* `parameters` declare the numbers the scenario is written in;
+* any number of the document may be an **expression** over them, `${...}`;
+* `sweep` lays out the grid -- which values each parameter takes, which
+  combinations are dropped, which are tagged what -- with the sweeper's own
+  sections ([A grid of cases](usage.md#a-grid-of-cases)).
+
+```yaml
+version: 1
+id: ccrs_grid
+title: Car-to-Car Rear stationary (CCRs)
+timeout_seconds: "${(target_distance_m + 40) / (vut_speed_kmh / 3.6) + 10}"
+
+parameters:
+  - {name: vut_speed_kmh, default: 50, unit: km/h, description: VUT test speed, min: 10, max: 80}
+  - {name: impact_location_pct, default: 0, unit: "%", description: "-50 left edge .. 50 right edge", min: -50, max: 50}
+  - {name: vut_width_m, default: 1.8, unit: m, description: VUT width}
+  - {name: target_distance_m, default: 100, unit: m, description: "how far ahead of the VUT the target stands"}
+
+sweep:
+  constraints:                    # parameter -> its one distribution
+    vut_speed_kmh: [{type: values, values: [10, 20, 30, 40, 50, 60, 70, 80]}]
+    impact_location_pct: [{type: values, values: [-50, -25, 0, 25, 50]}]
+  relations:                      # a combination they do not hold for is not tested
+    - "vut_speed_kmh >= 20 or impact_location_pct == 0"
+  tags:                           # each case carries the tags that hold for it
+    standard: "impact_location_pct >= -25 and impact_location_pct <= 25"
+    extended: "impact_location_pct < -25 or impact_location_pct > 25"
+
+route:
+  segments:
+    - {kind: lane, length: {min: 160}, shape: straight, lanes_left: {max: 0}}
+  ego_spawn_s: 0.0
+  ego_goal: true
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware, initial_speed_kmh: "${vut_speed_kmh}"}
+  - id: target
+    kind: vehicle
+    spawn: {hidden: true}
+
+actions:
+  # The target stands in the ego's lane, target_distance_m ahead, offset
+  # across it by the impact location: on the first tick.
+  - id: target_placed
+    type: spawn
+    actor: target
+    trigger:
+      type: route_progress
+      params: {value: 0.0, anchor: start}
+    params:
+      speed_ms: 0.0
+      route_pose: "lane ds=${target_distance_m} offset=${impact_location_pct / 100 * vut_width_m}"
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: "${-target_distance_m / 2}", anchor: end}
+  fail:
+    - type: collision
+      params: {}
+    - type: timeout
+      params: {timeout_seconds: "${(target_distance_m + 40) / (vut_speed_kmh / 3.6) + 10}"}
+```
+
+This expands to 36 cases (8 speeds by 5 locations, 10 km/h at 0 % only), each
+on every route match of the map: `scenario-expand scenario=ccrs_grid
+++sweep.case_tags_filter=[standard]` lists the 22 Standard ones.
+
+### `parameters`
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `name` | text | -- (required) | A lower_snake identifier (`^[a-z][a-z0-9_]*$`), not an expression function's name; unique. Expressions read it; a run sets it with `scenario.params.<name>=<value>`. |
+| `default` | number | `0.0` | Its value when nothing sets another. |
+| `unit` | text | `""` | Shown beside it; nothing reads it (`km/h`, `%`). |
+| `description` | text | `""` | For the person editing the scenario. |
+| `min`, `max` | number or null | `null` | Its range: a default, a `values` entry or a distribution's bound outside it is a validation error. |
+
+### Expressions
+
+A value that is **entirely** `${expr}` is the expression's number (a whole
+number is an int, so an integer field takes it); a `${expr}` **inside** a
+longer text is replaced by the number, formatted (12 significant digits, no
+`.0` on a whole number): `"lane ds=${target_distance_m} offset=${o * w}"`.
+They may be written in
+
+* any parameter of an action or a condition card -- triggers, waypoint
+  conditions (`advance_conditions`), assertions, nested `all` / `any` / `not`
+  trees -- including a route vertex list (rows or the text form) and a spawn
+  card's `route_pose`;
+* an entity's `initial_speed_kmh`, and the document's `timeout_seconds`.
+
+The document stores an expression as written, and the editor shows it so; it
+is replaced by its number when the scenario is compiled for a run
+(`compile_document(document, params=...)`,
+`autoware_carla_scenario.authoring.parameters.resolve_document`).
+
+An expression holds numbers, parameter names, `+ - * / ** %`, a unary `-`,
+parentheses, `abs`, `min`, `max`, `sqrt`, `round`, `floor`, `ceil`, the
+comparisons `< <= > >= == !=` (chained too), `and` / `or` / `not` and
+`a if c else b`. It is parsed with Python's `ast` and walked, never run:
+attribute access (`a.b`), subscripts, strings and any other call are refused.
+A `${...}` that is a dotted key or a resolver (`${map.no_3d_model_lanelet_ids}`,
+`${oc.env:HOME}`) is a Hydra interpolation and left alone.
+
+### `sweep`
+
+The sweeper's sections over the parameters' names
+([A grid of cases](usage.md#a-grid-of-cases),
+[Relations between parameters](usage.md#relations-between-parameters-z3)):
+
+| Key | Meaning |
+|-----|---------|
+| `constraints` | parameter -> `[{type: values, values: [...]}]` (each value a case; several such parameters, their product), `[{type: uniform, low, high}]` or `[{type: normal, mean, std, low?, high?}]` (drawn `samples` times per case). |
+| `derived` | parameter -> an expression (the relations' grammar: `+ - * /`, `abs`, `min`, `max`) over the enumerated parameters, earlier derived ones and the defaults, worked out per combination: Euro NCAP CCRm's target speed tied to the VUT's, `{gvt_speed_kmh: "vut_speed_kmh / 2"}`. Not over a drawn one. |
+| `relations` | conditions every case meets; a combination they do not hold for is dropped (an N/A cell). |
+| `tags` | tag -> condition; a case carries every tag that holds for it, `scenario.case_tags=[standard]`. |
+| `samples`, `seed` | as `sweep.samples` / `sweep.seed`. |
+
+An export renders it into the config's `sweep`, each parameter spelled as its
+key, `scenario.params.<name>`, with the parameters' defaults as
+`sweep.defaults` (what a key a case does not set holds), and declares
+`scenario.params.<name>: null` for each parameter and `scenario.case_tags:
+[]`. Like the route search, it is copied at export time: re-export after
+changing it. Each expanded case runs with its values as
+`scenario.params.<name>=<value>` overrides; the run
+(`DeclarativeScenario`, `scenario.params`) compiles the document at them, a
+parameter no override sets taking its default. The ego's initial speed, which
+the runner reads from `ego.initial_speed_kmh` before the scenario is built,
+reads the run's parameters too: an export writes it
+`${scenario_document:'<id>',ego.initial_speed_kmh,${scenario.params}}`.
+
+`sweep.case_tags_filter` (a run's option, not the document's) keeps the cases
+carrying at least one of the tags it lists, before `sweep.case_index` counts
+them. With a route search, every combination runs on every match:
+`scenario.route.case_count` is then the number of cases on the map, combinations
+times matches, which the gate's case coverage counts against.
+
+### What the validator checks
+
+As written: each parameter's name (pattern, uniqueness, not a function name),
+range (`min <= max`, the default inside it); the sweep's constraints (a
+declared parameter, a well-formed distribution, every value inside the
+parameter's range), derived keys, relations and tags (they parse, and name
+declared parameters); every expression's syntax and names (an undeclared one
+is an error at the field, listing the declared ones). A parameter no
+expression reads is a warning.
+
+Then the document is evaluated at the defaults and at **every combination of
+the grid** the relations keep (up to 5000): an expression with no value there
+(a division by zero, the square root of a negative number) is an error at its
+field, naming the combination (`At vut_speed_kmh=40, impact_location_pct=-50:
+'10 / (vut_speed_kmh - 40)' divides by zero ...`), and the concrete scenario
+each of the first 200 combinations makes is validated as any document is (a
+negative speed, an `all` with one child), an error the defaults' scenario does
+not have named with its combination. A relation that drops every combination
+is an error.
+
 ## Matching semantics
 
 A **match** is a sequence of lanelets, each following the one before in the

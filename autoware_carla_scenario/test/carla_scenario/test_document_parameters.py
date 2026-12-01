@@ -1,0 +1,580 @@
+"""Document parameters, the expressions that read them, and the document's sweep.
+
+A ScenarioDocument declares ``parameters``; any action or condition parameter,
+a route vertex, a spawn card's ``route_pose``, the ego's initial speed and the
+timeout may be ``${expr}`` over them (:mod:`autoware_carla_scenario.authoring.parameters`).
+Its ``sweep`` lays out the grid the sweeper expands, each case a run with
+``scenario.params.<name>`` overrides.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+import typesafe_carla.carla as carla
+import yaml
+from omegaconf import OmegaConf
+
+from autoware_carla_scenario import EgoConfig, Lanelet2Pose, SpawnTransform
+from autoware_carla_scenario.authoring.compiler import (
+    CompilationError,
+    compile_document,
+)
+from autoware_carla_scenario.authoring.hydra_config import (
+    build_scenario_config,
+    document_sweep_dict,
+)
+from autoware_carla_scenario.authoring.models import ScenarioDocument
+from autoware_carla_scenario.authoring.parameters import (
+    ExpressionError,
+    evaluate_expression,
+    format_number,
+    is_expression,
+    parameter_values,
+    parse_expression,
+    resolve_document,
+    substitute,
+)
+from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.declarative import (
+    DeclarativeScenario,
+    DeclarativeScenarioConfig,
+)
+from autoware_carla_scenario.sweeper.expand import expand_sweep
+
+from ._exported_config import registered_document
+
+#: A Euro NCAP CCRs-like document: the target stands still ahead, offset
+#: across the lane by the impact location, the ego approaches at the VUT
+#: speed; the grid is every speed at every location.
+CCRS = """
+id: ccrs_grid
+title: Car-to-Car Rear stationary
+timeout_seconds: "${(target_distance_m + 40) / (vut_speed_kmh / 3.6) + 10}"
+parameters:
+  - {name: vut_speed_kmh, default: 50, unit: km/h, description: VUT speed, min: 10, max: 80}
+  - {name: impact_location_pct, default: 0, unit: "%", min: -50, max: 50}
+  - {name: vut_width_m, default: 1.8, unit: m}
+  - {name: target_distance_m, default: 100, unit: m}
+sweep:
+  constraints:
+    vut_speed_kmh: [{type: values, values: [10, 20, 30, 40, 50, 60, 70, 80]}]
+    impact_location_pct: [{type: values, values: [-50, -25, 0, 25, 50]}]
+  relations:
+    - "vut_speed_kmh >= 20 or impact_location_pct == 0"
+  tags:
+    standard: "impact_location_pct >= -25 and impact_location_pct <= 25"
+    extended: "impact_location_pct < -25 or impact_location_pct > 25"
+route:
+  segments:
+    - {kind: lane, length: {min: 150}, shape: straight}
+entities:
+  - {id: ego, kind: ego, driven_by: autopilot, initial_speed_kmh: "${vut_speed_kmh}"}
+  - id: target
+    kind: vehicle
+    spawn: {hidden: true}
+actions:
+  - id: target_enters
+    type: spawn
+    actor: target
+    trigger:
+      type: any
+      children:
+        - type: route_progress
+          params: {value: "${-target_distance_m}", anchor: end}
+        - type: route_progress
+          params: {value: "${-target_distance_m * 2}", anchor: end}
+    params:
+      speed_ms: 0
+      route_pose: "lane ds=${target_distance_m} offset=${impact_location_pct / 100 * vut_width_m}"
+  - id: target_rolls
+    type: routing
+    actor: target
+    trigger:
+      type: action_state
+      params: {action: target_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: "${vut_speed_kmh / 36}"
+      route_vertices: |
+        lane ds=${target_distance_m} offset=${impact_location_pct / 100 * vut_width_m}
+        lane ds=${target_distance_m + 20}
+    advance_conditions:
+      - vertex: 2
+        condition:
+          type: route_progress
+          params: {value: "${-target_distance_m / 2}", anchor: end}
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -1.0, anchor: end}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: "${(target_distance_m + 40) / (vut_speed_kmh / 3.6) + 10}"}
+"""
+
+
+def _raw(text: str = CCRS) -> dict[str, Any]:
+    return copy.deepcopy(yaml.safe_load(text))
+
+
+def _document(raw: dict[str, Any] | None = None) -> ScenarioDocument:
+    return ScenarioDocument.model_validate(_raw() if raw is None else raw)
+
+
+def _issues(
+    document: ScenarioDocument, severity: str = "error"
+) -> list[tuple[str, str]]:
+    return [
+        (i.path, i.message)
+        for i in validate_document(document).issues
+        if i.severity == severity
+    ]
+
+
+# -- the expression evaluator -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("1 + 2 * 3", 7.0),
+        ("-v / 3.6", -10.0),
+        ("2 ** 3 % 5", 3.0),
+        ("abs(-v) + min(1, 2) + max(1, 2, 3)", 40.0),
+        ("sqrt(16) + round(2.6) + floor(2.6) + ceil(2.1)", 12.0),
+        ("round(3.14159, 2)", 3.14),
+        ("1 if v > 30 else 2", 1.0),
+        ("1 if 0 < v <= 36 and not v == 1 else 2", 1.0),
+    ],
+)
+def test_an_expression_evaluates(text: str, value: float) -> None:
+    assert evaluate_expression(text, {"v": 36.0}) == pytest.approx(value)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("a.b", "attribute access is not allowed"),
+        ("__import__('os')", "may be called"),
+        ("open('x')", "may be called"),
+        ("v[0]", "subscripts are not allowed"),
+        ("'text'", "only numbers"),
+        ("True", "only numbers"),
+        ("abs", "is a function; call it"),
+        ("min()", "takes at least 1"),
+        ("sqrt(1, 2)", "takes 1 argument"),
+        ("abs(x=1)", "keyword arguments"),
+        ("lambda: 1", "not something an expression takes"),
+        ("1 +", "does not parse"),
+        ("", "empty expression"),
+    ],
+)
+def test_an_expression_refuses_what_it_does_not_take(text: str, message: str) -> None:
+    with pytest.raises(ExpressionError, match=message):
+        parse_expression(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("1 / (v - 36)", "divides by zero"),
+        ("v % 0", "divides by zero"),
+        ("sqrt(-v)", "sqrt of a negative"),
+        ("10 ** 10 ** 10", "too large"),
+        ("nope + 1", "names 'nope', which is no parameter"),
+    ],
+)
+def test_an_expression_with_no_value_is_refused(text: str, message: str) -> None:
+    with pytest.raises(ExpressionError, match=message):
+        evaluate_expression(text, {"v": 36.0})
+
+
+def test_substitution_keeps_hydra_references_and_formats_numbers() -> None:
+    values = {"d": 1.5, "o": 0.1}
+    assert substitute("${d * 2}", values) == 3 and isinstance(
+        substitute("${d * 2}", values), int
+    )
+    assert substitute("${o + 0.2}", values) == 0.3
+    assert substitute("lane ds=${-2*d} offset=${o}", values) == "lane ds=-3 offset=0.1"
+    assert substitute("${map.no_3d_model_lanelet_ids}", values) == (
+        "${map.no_3d_model_lanelet_ids}"
+    )
+    assert substitute("${oc.env:HOME}", values) == "${oc.env:HOME}"
+    assert substitute([{"ds": "${d}"}, "x"], values) == [{"ds": 1.5}, "x"]
+    assert not is_expression("${map.a}") and is_expression(" ${d} ")
+    assert format_number(-0.0) == "0" and format_number(1e-7) == "1e-07"
+
+
+# -- the document -------------------------------------------------------------------
+
+
+def test_the_example_is_valid_and_round_trips() -> None:
+    document = _document()
+    assert validate_document(document).ok, _issues(document)
+    assert not _issues(document, "warning")
+    assert document.entities[0].initial_speed_kmh == "${vut_speed_kmh}"
+    again = ScenarioDocument.model_validate(document.to_yaml_dict())
+    assert again == document
+    assert document.to_yaml_dict()["sweep"]["tags"]["standard"].startswith("impact")
+
+
+def test_a_document_with_no_parameters_dumps_as_before() -> None:
+    raw = _raw()
+    for key in ("parameters", "sweep"):
+        raw.pop(key)
+    raw["timeout_seconds"] = 30
+    raw["entities"][0]["initial_speed_kmh"] = "12.5"
+    document = _document(raw)
+    dumped = document.to_yaml_dict()
+    assert "parameters" not in dumped and "sweep" not in dumped
+    assert document.entities[0].initial_speed_kmh == 12.5
+
+
+def test_a_typed_number_refuses_a_word() -> None:
+    raw = _raw()
+    raw["entities"][0]["initial_speed_kmh"] = "fast"
+    with pytest.raises(ValueError):
+        _document(raw)
+
+
+def test_resolution_reaches_every_place_an_expression_is_written() -> None:
+    document = resolve_document(
+        _document(), {"vut_speed_kmh": 36, "impact_location_pct": 50}
+    )
+    assert document.parameters == [] and document.sweep is None
+    assert document.entities[0].initial_speed_kmh == 36
+    assert document.timeout_seconds == pytest.approx(24.0)
+    enters, rolls = document.actions
+    assert enters.params["route_pose"] == "lane ds=100 offset=0.9"
+    assert enters.trigger is not None
+    assert enters.trigger.children[0].params["value"] == -100
+    assert rolls.params["speed_ms"] == 1
+    assert rolls.params["route_vertices"] == "lane ds=100 offset=0.9\nlane ds=120\n"
+    assert rolls.advance_conditions[0].condition.params["value"] == -50
+    assert document.assertions.fail_conditions[0].params[
+        "timeout_seconds"
+    ] == pytest.approx(24.0)
+
+
+def test_the_original_is_left_as_written() -> None:
+    document = _document()
+    resolve_document(document)
+    assert document.actions[1].params["speed_ms"] == "${vut_speed_kmh / 36}"
+
+
+def test_parameter_values_take_overrides_and_refuse_bad_ones() -> None:
+    document = _document()
+    assert (
+        parameter_values(document, {"vut_speed_kmh": "30", "vut_width_m": None})[
+            "vut_speed_kmh"
+        ]
+        == 30.0
+    )
+    cases: list[tuple[dict[str, Any], str]] = [
+        ({"nope": 1}, "scenario.params.nope names no parameter"),
+        ({"vut_speed_kmh": True}, "not a boolean"),
+        ({"vut_speed_kmh": "x"}, "must be a number"),
+        ({"vut_speed_kmh": float("inf")}, "finite"),
+    ]
+    for bad, message in cases:
+        with pytest.raises(ValueError, match=message):
+            parameter_values(document, bad)
+
+
+def test_compile_substitutes_before_the_builders() -> None:
+    compiled = compile_document(_document(), params={"vut_speed_kmh": 72})
+    assert compiled.document.entities[0].initial_speed_kmh == 72
+    rolls = compiled.actions[1]
+    assert rolls.params["speed_ms"] == 2.0
+    assert rolls.params["route_vertices"][0]["ds"] == 100.0
+    assert rolls.params["route_vertices"][0]["offset"] == pytest.approx(0.0)
+    assert rolls.advance_conditions[0][1].params["value"] == -50.0
+
+
+def test_compile_refuses_an_override_that_breaks_the_scenario() -> None:
+    with pytest.raises(CompilationError, match="a speed is never below zero"):
+        compile_document(_document(), params={"vut_speed_kmh": -10})
+
+
+# -- the validator ----------------------------------------------------------------
+
+
+def _with(mutate: Any) -> ScenarioDocument:
+    raw = _raw()
+    mutate(raw)
+    return _document(raw)
+
+
+def test_undefined_names_and_syntax_errors_name_their_field() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["actions"][1]["params"]["speed_ms"] = "${nope / 2}"
+        raw["actions"][0]["trigger"]["children"][0]["params"]["value"] = "${1 +}"
+
+    errors = _issues(_with(mutate))
+    assert (
+        "actions[1].params.speed_ms",
+        "Expression ${nope / 2} names 'nope', which is no declared parameter "
+        "(declared: impact_location_pct, target_distance_m, vut_speed_kmh, "
+        "vut_width_m).",
+    ) in errors
+    assert any(
+        path == "actions[0].trigger.children[0].params.value" and "does not parse" in m
+        for path, m in errors
+    )
+    # The follow-on "must be a number" is left unsaid.
+    assert sum(path == "actions[1].params.speed_ms" for path, _ in errors) == 1
+
+
+def test_a_division_by_zero_at_a_grid_point_is_named_with_its_values() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["actions"][1]["params"]["speed_ms"] = "${10 / (vut_speed_kmh - 40)}"
+
+    errors = _issues(_with(mutate))
+    assert any(
+        path == "actions[1].params.speed_ms"
+        and m.startswith("At vut_speed_kmh=40, impact_location_pct=-50:")
+        and "divides by zero" in m
+        for path, m in errors
+    ), errors
+
+
+def test_a_grid_point_that_makes_an_invalid_scenario_is_named() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["actions"][1]["params"]["speed_ms"] = "${vut_speed_kmh - 15}"
+
+    errors = _issues(_with(mutate))
+    assert any(
+        path.startswith("actions[1]") and m.startswith("At vut_speed_kmh=10")
+        for path, m in errors
+    ), errors
+
+
+def test_parameter_checks() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"].extend(
+            [
+                {"name": "Bad", "default": 1},
+                {"name": "vut_width_m", "default": 1},
+                {"name": "sqrt", "default": 1},
+                {"name": "low", "default": 5, "min": 6},
+                {"name": "flipped", "default": 5, "min": 6, "max": 1},
+            ]
+        )
+
+    document = _with(mutate)
+    errors = _issues(document)
+    assert (
+        "parameters[4].name",
+        "Parameter name 'Bad' must be lower_snake_case "
+        "starting with a letter: expressions read it, and a run sets it with "
+        "scenario.params.<name>=<value>.",
+    ) in errors
+    assert any(p == "parameters[5].name" and "Duplicate" in m for p, m in errors)
+    assert any(
+        p == "parameters[6].name" and "expression function" in m for p, m in errors
+    )
+    assert any(p == "parameters[7].default" and "outside" in m for p, m in errors)
+    assert any(p == "parameters[8].min" and "above max" in m for p, m in errors)
+    warnings = _issues(document, "warning")
+    assert (
+        "parameters[7]",
+        "Parameter 'low' is not read by any expression.",
+    ) in warnings
+
+
+def test_sweep_checks() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        constraints = raw["sweep"]["constraints"]
+        constraints["vut_speed_kmh"][0]["values"].append(90)
+        constraints["nope"] = [{"type": "values", "values": [1]}]
+        constraints["vut_width_m"] = [{"type": "values", "values": []}]
+        raw["sweep"]["relations"].append("ghost > 1")
+        raw["sweep"]["tags"]["broken"] = "1 +"
+        raw["sweep"]["derived"] = {"target_distance_m": "vut_speed_kmh / zero"}
+
+    errors = dict(_issues(_with(mutate)))
+    assert (
+        "90 is outside vut_speed_kmh's range [10, 80]"
+        in errors["sweep.constraints.vut_speed_kmh"]
+    )
+    assert "'nope', which is no declared parameter" in errors["sweep.constraints.nope"]
+    assert "is empty" in errors["sweep.constraints.vut_width_m"]
+    assert "'ghost'" in errors["sweep.relations[1]"]
+    assert "does not parse" in errors["sweep.tags.broken"]
+    assert "'zero'" in errors["sweep.derived.target_distance_m"]
+
+
+def test_relations_that_drop_every_combination_are_an_error() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["sweep"]["relations"] = ["vut_speed_kmh > 100"]
+
+    assert any(p == "sweep.relations" for p, _ in _issues(_with(mutate)))
+
+
+def test_a_grid_point_the_relations_drop_is_not_checked() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        # 10 km/h runs only at impact location 0, so -50 never divides by 0.
+        raw["actions"][1]["params"]["speed_ms"] = (
+            "${1 / (impact_location_pct + 50) if vut_speed_kmh == 10 else 1}"
+        )
+
+    assert validate_document(_with(mutate)).ok
+
+
+# -- the export, the resolver, the expansion ---------------------------------------
+
+
+def test_the_export_declares_the_parameters_and_renders_the_sweep() -> None:
+    document = _document()
+    config = build_scenario_config(document)
+    assert config["scenario"]["params"] == {
+        "vut_speed_kmh": None,
+        "impact_location_pct": None,
+        "vut_width_m": None,
+        "target_distance_m": None,
+    }
+    assert config["scenario"]["case_tags"] == []
+    assert config["ego"]["initial_speed_kmh"] == (
+        "${scenario_document:'ccrs_grid',ego.initial_speed_kmh,${scenario.params}}"
+    )
+    sweep = config["sweep"]
+    assert set(sweep) >= {
+        "route",
+        "exclude",
+        "constraints",
+        "relations",
+        "tags",
+        "defaults",
+    }
+    assert list(sweep["constraints"]) == [
+        "scenario.params.vut_speed_kmh",
+        "scenario.params.impact_location_pct",
+    ]
+    assert sweep["relations"] == [
+        "scenario.params.vut_speed_kmh >= 20 or scenario.params.impact_location_pct == 0"
+    ]
+    assert sweep["defaults"]["scenario.params.vut_width_m"] == 1.8
+
+
+def test_a_document_without_parameters_exports_as_before() -> None:
+    raw = _raw()
+    for key in ("parameters", "sweep"):
+        raw.pop(key)
+    raw["timeout_seconds"] = 30
+    raw["entities"][0]["initial_speed_kmh"] = 10
+    raw["actions"] = []
+    config = build_scenario_config(_document(raw))
+    assert "params" not in config["scenario"]
+    assert config["ego"]["initial_speed_kmh"] == (
+        "${scenario_document:'ccrs_grid',ego.initial_speed_kmh}"
+    )
+    assert set(config["sweep"]) == {"route", "exclude"}
+
+
+def test_the_egos_initial_speed_follows_the_runs_parameters() -> None:
+    document = _document()
+    with registered_document(document):
+        cfg = OmegaConf.create(build_scenario_config(document))
+        assert cfg.ego.initial_speed_kmh == 50.0
+        cfg = OmegaConf.create(build_scenario_config(document))
+        cfg.scenario.params.vut_speed_kmh = 30
+        assert cfg.ego.initial_speed_kmh == 30.0
+        # Not an expression: read as it always was.
+        assert cfg.ego.vehicle_type == "vehicle.mini.cooper"
+
+
+def test_the_rendered_grid_expands_to_its_cases() -> None:
+    sweep = document_sweep_dict(_document())
+    cases = expand_sweep(sweep, None)
+    # 8 speeds x 5 locations, but 10 km/h only at 0 %.
+    assert len(cases) == 36
+    assert cases[0] == [
+        "scenario.params.vut_speed_kmh=10",
+        "scenario.params.impact_location_pct=0",
+        "scenario.case_tags=[standard]",
+    ]
+    extended = expand_sweep({**sweep, "case_tags_filter": ["extended"]}, None)
+    assert len(extended) == 14
+
+
+def test_a_derived_parameter_reads_the_defaults_of_the_others() -> None:
+    raw = _raw()
+    raw["sweep"]["derived"] = {"target_distance_m": "vut_width_m * 10 + vut_speed_kmh"}
+    sweep = document_sweep_dict(_document(raw))
+    case = expand_sweep(sweep, None)[0]
+    assert "scenario.params.target_distance_m=28" in case
+
+
+# -- the run ----------------------------------------------------------------------
+
+
+def _scenario(
+    config: DeclarativeScenarioConfig, document: ScenarioDocument
+) -> DeclarativeScenario:
+    return DeclarativeScenario(
+        EgoConfig(
+            spawn_location=SpawnTransform(
+                carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+            )
+        ),
+        spawn_pose=Lanelet2Pose(lanelet_id=0, s=0.0),
+        config=config,
+        document=document,
+    )
+
+
+def test_a_run_compiles_the_document_at_its_parameters() -> None:
+    scenario = _scenario(
+        DeclarativeScenarioConfig(
+            params={"vut_speed_kmh": 72, "impact_location_pct": None},
+            case_tags=["standard"],
+        ),
+        _document(),
+    )
+    assert scenario.document.entities[0].initial_speed_kmh == 72
+    assert scenario.timeout_seconds == pytest.approx(17.0)
+    assert scenario.params["vut_speed_kmh"] == 72
+    assert scenario.case_tags == ["standard"]
+    assert scenario.compiled.actions[1].params["speed_ms"] == 2.0
+
+
+def test_a_run_without_parameters_takes_the_defaults() -> None:
+    scenario = _scenario(DeclarativeScenarioConfig(), _document())
+    assert scenario.document.entities[0].initial_speed_kmh == 50
+    assert math.isclose(scenario.timeout_seconds, 140 / (50 / 3.6) + 10)
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        (DeclarativeScenarioConfig(params={"nope": 1}), "scenario.params.nope"),
+        (DeclarativeScenarioConfig(params="x"), "scenario.params must be a mapping"),  # type: ignore[arg-type]
+        (DeclarativeScenarioConfig(case_tags="x"), "scenario.case_tags must be a list"),  # type: ignore[arg-type]
+    ],
+)
+def test_a_bad_run_setting_is_refused_naming_its_key(
+    config: DeclarativeScenarioConfig, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _scenario(config, _document())
+
+
+def test_the_docs_example_is_a_valid_document() -> None:
+    """docs/logical_scenarios.md's "Parameters and the grid" example."""
+    docs = Path(__file__).resolve().parents[2] / "docs" / "logical_scenarios.md"
+    text = docs.read_text(encoding="utf-8")
+    section = text.split("## Parameters and the grid", 1)[1]
+    block = section.split("```yaml\n", 1)[1].split("```", 1)[0]
+    document = ScenarioDocument.model_validate(yaml.safe_load(block))
+    report = validate_document(document)
+    assert report.ok, report.errors
+    assert not report.warnings, report.warnings
+    cases = expand_sweep({k: v for k, v in document_sweep_dict(document).items()}, None)
+    assert cases

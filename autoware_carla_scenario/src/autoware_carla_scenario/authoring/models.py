@@ -31,6 +31,7 @@ from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
 from pydantic import (
     AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     field_validator,
@@ -38,6 +39,7 @@ from pydantic import (
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
+from .parameters import is_expression
 from .registry import FieldSpec, LaneletPlace, get_action_spec, read_bool
 
 __all__ = [
@@ -85,6 +87,9 @@ __all__ = [
     "UiNode",
     "VertexCondition",
     "DOCUMENT_FORMAT_VERSION",
+    "DocumentParameter",
+    "DocumentSweep",
+    "NumberOrExpression",
     "new_object_id",
 ]
 
@@ -203,6 +208,37 @@ class _Node(BaseModel):
     model_config = ConfigDict(
         extra="forbid", validate_assignment=True, ser_json_inf_nan="constants"
     )
+
+
+def _number_or_expression(value: Any) -> Any:
+    """Keep a ``${expr}`` text as written; read any other text as a number.
+
+    What a number field that may hold an expression takes
+    (:data:`NumberOrExpression`): a document stores the expression as its
+    author wrote it, and :func:`~.parameters.resolve_document` replaces it
+    with its number when the scenario is compiled.  ``"30"`` is still the
+    number 30, as it was when the field was a plain float; a word that is
+    neither is refused as a float field refuses it.
+    """
+    if isinstance(value, str):
+        if is_expression(value):
+            return value.strip()
+        try:
+            return float(value.strip())
+        except ValueError:
+            # Not float()'s message, which echoes the whole text: pydantic
+            # shows the input itself, cut short.
+            raise ValueError(
+                "Input should be a number, or an expression written ${...}"
+            ) from None
+    return value
+
+
+#: A number, or an expression over the document's parameters written
+#: ``${...}`` (``docs/logical_scenarios.md``, "Parameters and the grid").
+NumberOrExpression = Annotated[
+    Union[float, str], BeforeValidator(_number_or_expression)
+]
 
 
 # ---------------------------------------------------------------------------
@@ -538,7 +574,8 @@ class Entity(_Node):
     vehicle_type: str = "vehicle.mini.cooper"
     #: The box a ``vehicle_type: auto`` vehicle is to fill (a recorded one).
     size: Optional[EntitySize] = None
-    initial_speed_kmh: float = 0.0
+    #: km/h; may be an expression over the document's parameters.
+    initial_speed_kmh: NumberOrExpression = 0.0
     spawn: SpawnSpec = Field(default_factory=SpawnSpec)
     #: Which stack drives the ego.  Only the ego is driven by anything the
     #: document chooses; every other vehicle is the TrafficManager's.
@@ -1506,6 +1543,92 @@ class GateSpec(_Node):
 
 
 # ---------------------------------------------------------------------------
+# Parameters and their sweep
+# ---------------------------------------------------------------------------
+
+
+class DocumentParameter(_Node):
+    """One number a document is written in, which a sweep may vary.
+
+    Expressions (``${...}``) anywhere in the document read it by
+    :attr:`name` (:mod:`.parameters`).  A run takes :attr:`default` unless
+    ``scenario.params.<name>`` sets another value -- as each case of the
+    document's :class:`DocumentSweep` does.
+
+    Attributes:
+        name: A lower_snake identifier (``vut_speed``); the validator refuses
+            any other, and a name two parameters share.
+        default: Its value when no case sets it.
+        unit: Free text shown beside it (``km/h``, ``%``); nothing reads it.
+        description: What it is, for the person editing the scenario.
+        min: The least value it may take, or ``None``: the validator refuses
+            a default, a sweep value or a distribution's bound below it.
+        max: The greatest value it may take, or ``None``.
+    """
+
+    name: str
+    default: float = 0.0
+    unit: str = ""
+    description: str = ""
+    min: Optional[float] = None
+    max: Optional[float] = None
+
+    _not_a_bool = field_validator("default", "min", "max", mode="before")(_refuse_bool)
+
+
+class DocumentSweep(_Node):
+    """The values a sweep runs a document's parameters at: its grid.
+
+    The sweeper's own ``sweep:`` sections (``docs/logical_scenarios.md``,
+    "Parameters and the grid"), written over the document's
+    :class:`DocumentParameter` names; an export renders it into the config's
+    ``sweep`` with each name as its key, ``scenario.params.<name>``
+    (:meth:`to_sweep_dict`), and ``scenario-expand`` and the
+    ``lanelet_constraint`` sweeper expand it as any sweep -- every case one
+    run with ``scenario.params.<name>=<value>`` overrides.  Its contents are
+    checked by the validator, with the sweeper's own parsers.
+
+    Attributes:
+        constraints: Parameter name -> its one distribution, as a list of
+            one: ``{type: values, values: [...]}`` (enumerated: every value
+            is a case, and several such parameters their product),
+            ``{type: uniform, low, high}`` or ``{type: normal, mean, std,
+            low?, high?}`` (drawn ``samples`` times per case).
+        derived: Parameter name -> an expression (the relations' grammar)
+            over other parameters: its value in each case, worked out from
+            the enumerated values and the defaults.  A Euro NCAP CCRm target
+            speed tied to the VUT's.
+        relations: Conditions every case must meet (``sweep.relations``):
+            a combination they do not hold for is dropped.
+        tags: Tag name -> a condition (the relations' grammar): each case
+            carries every tag whose condition holds for it
+            (``scenario.case_tags``), and ``sweep.case_tags_filter`` keeps the
+            cases carrying one of the tags it lists.
+        samples: How many times each case is drawn (``None``: once).
+        seed: The draws' seed (``None``: the run's).
+    """
+
+    constraints: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    derived: dict[str, str] = Field(default_factory=dict)
+    relations: list[str] = Field(default_factory=list)
+    tags: dict[str, str] = Field(default_factory=dict)
+    samples: Optional[int] = None
+    seed: Optional[int] = None
+
+    _counts_not_bools = field_validator("samples", "seed", mode="before")(_refuse_bool)
+
+    @property
+    def empty(self) -> bool:
+        """Whether it says nothing a sweep would read."""
+        return not (self.constraints or self.derived or self.relations or self.tags)
+
+    def to_dict(self) -> dict[str, Any]:
+        """As the document stores it: the sections it has, the others left out."""
+        out = cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True))
+        return {key: value for key, value in out.items() if value not in ({}, [])}
+
+
+# ---------------------------------------------------------------------------
 # Document
 # ---------------------------------------------------------------------------
 
@@ -1517,7 +1640,8 @@ class ScenarioDocument(_Node):
     id: str = "new_scenario"
     title: str = "New scenario"
     description: str = ""
-    timeout_seconds: float = 30.0
+    #: Seconds; may be an expression over :attr:`parameters`.
+    timeout_seconds: NumberOrExpression = 30.0
     map: MapRef = Field(default_factory=MapRef)
     entities: list[Entity] = Field(default_factory=list)
     actions: list[ActionNode] = Field(default_factory=list)
@@ -1528,6 +1652,12 @@ class ScenarioDocument(_Node):
     #: A logical scenario's gate: when it passes over all its runs; ``None``
     #: judges none (``docs/gate.md``).
     gate: Optional[GateSpec] = None
+    #: The numbers the document is written in, which expressions read
+    #: (:mod:`.parameters`); empty for a document with none.
+    parameters: list[DocumentParameter] = Field(default_factory=list)
+    #: The values a sweep runs the parameters at; ``None`` runs the
+    #: defaults only.
+    sweep: Optional[DocumentSweep] = None
     ui: UiLayout = Field(default_factory=UiLayout)
 
     @field_validator("id")
@@ -1548,6 +1678,10 @@ class ScenarioDocument(_Node):
     def action(self, action_id: str) -> Optional[ActionNode]:
         """Return the action with *action_id*, or ``None``."""
         return next((a for a in self.actions if a.id == action_id), None)
+
+    def parameter(self, name: str) -> Optional[DocumentParameter]:
+        """Return the parameter named *name*, or ``None``."""
+        return next((p for p in self.parameters if p.name == name), None)
 
     @property
     def ego(self) -> Optional[Entity]:
@@ -1903,9 +2037,17 @@ class ScenarioDocument(_Node):
 
         A document with no route search says nothing about one, as it did
         before routes existed; a route search leaves its unset bounds out.
-        Likewise a document with no gate, and a gate its unset thresholds.
+        Likewise a document with no gate, and a gate its unset thresholds,
+        and a document with no parameters or no sweep: a document written
+        before they existed dumps (and digests) as it did.
         """
         out = self.model_dump(mode="json", by_alias=True)
+        if not self.parameters:
+            out.pop("parameters", None)
+        if self.sweep is None:
+            out.pop("sweep", None)
+        else:
+            out["sweep"] = self.sweep.to_dict()
         if self.route is None:
             out.pop("route", None)
         else:
