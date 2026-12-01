@@ -104,7 +104,7 @@ num_model_parameters: "200K"            # an integer and a multiplier suffix (K,
 acknowledge_complies_with_closed_loop_requirement: true
 ```
 
-`submission_type` is `SIM_AGENTS_SUBMISSION` unless the file says otherwise; a key left blank is not set.
+`submission_type` is `SIM_AGENTS_SUBMISSION` unless the file says otherwise; a field left blank is left unset (its default).
 A field the message lacks, or a value of the wrong type, is refused.
 
 ## Scenarios and rollouts

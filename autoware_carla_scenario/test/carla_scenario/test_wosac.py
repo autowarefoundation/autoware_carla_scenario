@@ -732,6 +732,8 @@ def test_a_blank_metadata_key_is_not_set(tmp_path: Path) -> None:
     assert submission.submission_type == Submission.SIM_AGENTS_SUBMISSION
     assert submission.account_name == "a"
     assert list(submission.authors) == []
+    with pytest.raises(ValueError, match="the submission's metadata"):
+        build_submission(scenarios, {"acount_name": None})
 
 
 def test_a_rollout_is_written_after_its_sidecar(
