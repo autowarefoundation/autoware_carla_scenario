@@ -1188,6 +1188,52 @@ def test_a_fallen_sumo_mirror_is_taken_back_from_its_backend(
     assert world.destroyed == [5]
 
 
+def test_a_fallen_walker_that_left_the_world_is_forgotten(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#2701: a SUMO person's mirror that fell, then reached its destination
+    (its backend took it out of the world), is not despawned as a fall later,
+    nor warned of as "not in the world"."""
+    walker = _actor(5, "walker.pedestrian.0001", "sumo:p7")
+    world = _RemovableWorld([walker])
+    monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+    fell_at: Optional[float] = None
+    gone: list[tuple[str, int]] = []
+    with caplog.at_level(logging.INFO, logger="autoware_carla_scenario.npc_collisions"):
+        for tick in range(300):
+            t = tick * 0.05
+            if tick < 100:
+                world.poses[5] = (0.0, 0.0, 1.0, 80.0 if tick >= 60 else 0.0)
+            elif tick == 100:  # the backend takes the person out
+                world.actors.remove(walker)
+                world.poses.pop(5)
+            _, falls, despawned = monitor.tick(world, t)  # type: ignore[arg-type]
+            if falls:
+                fell_at = t
+            gone += despawned
+    assert fell_at is not None and fell_at < 5.0
+    assert gone == []
+    assert "not in the world" not in caplog.text
+    assert "removed after 5s" in caplog.text  # the fall's warning
+    assert monitor._down == {}  # noqa: SLF001
+    assert monitor._settled == {}  # noqa: SLF001
+    assert 5 not in monitor._fallen  # noqa: SLF001
+
+
+def test_a_fall_is_warned_as_left_where_it_is_only_without_a_despawn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    walker = _actor(5, "walker.pedestrian.0001", "sumo:p7")
+    monitor = NpcCollisionMonitor(despawn_fallen_after_s=None)
+    with caplog.at_level(
+        logging.WARNING, logger="autoware_carla_scenario.npc_collisions"
+    ):
+        fell_at, out = _fall(_RemovableWorld([walker]), monitor, 5)
+    assert fell_at is not None and out == []
+    assert "left where it is" in caplog.text
+    assert "removed after" not in caplog.text
+
+
 def test_a_fallen_registered_walker_still_goes_through_despawn_entity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

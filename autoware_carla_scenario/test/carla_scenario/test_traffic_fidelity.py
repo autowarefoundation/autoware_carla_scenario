@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
@@ -16,6 +17,13 @@ import pytest
 from autoware_carla_scenario.entity import EgoVehicle, VehicleEntity
 from autoware_carla_scenario.entity._spawn import SpawnPointIndex
 from autoware_carla_scenario.entity.vehicle_entity import VehicleEntityConfig
+from autoware_carla_scenario.perception_fault import (
+    PerceivedCategory,
+    PerceptionFault,
+    perception_fault,
+    reset_perception_faults,
+    set_perception_fault,
+)
 from autoware_carla_scenario.traffic import (
     DrivenEntity,
     NullTrafficBackend,
@@ -57,7 +65,7 @@ def test_a_vehicle_is_microscopic_until_a_backend_says_otherwise() -> None:
 
 def test_an_npc_lets_a_backend_take_its_actor_and_an_ego_does_not() -> None:
     npc = VehicleEntity(VehicleEntityConfig("npc", SpawnPointIndex(0)))
-    npc._vehicle = actor = object()  # type: ignore[assignment]
+    npc._vehicle = actor = SimpleNamespace(id=1)  # type: ignore[assignment]
     npc._lane_change_target = (1, -1)
     assert npc._replace_actor(None)
     assert npc.actor is None
@@ -68,6 +76,28 @@ def test_an_npc_lets_a_backend_take_its_actor_and_an_ego_does_not() -> None:
     ego = EgoVehicle()
     assert not ego._replace_actor(None)
     assert not DrivenEntity()._replace_actor(None)
+
+
+def test_a_perception_fault_follows_the_actor_a_backend_brings_it_back_as() -> None:
+    """#2701: a vehicle that went mesoscopic and came back as another actor is
+    still reported to the policy as its fault says."""
+    reset_perception_faults()
+    try:
+        fault = PerceptionFault(category=PerceivedCategory.BUS)
+        npc = VehicleEntity(VehicleEntityConfig("npc", SpawnPointIndex(0)))
+        npc._vehicle = SimpleNamespace(id=11)  # type: ignore[assignment]
+        set_perception_fault(11, fault)
+        assert npc._replace_actor(None)
+        assert npc._replace_actor(SimpleNamespace(id=12))  # type: ignore[arg-type]
+        assert perception_fault(12) == fault
+        assert perception_fault(11) is None
+        # Another trip out and back: it goes on following.
+        assert npc._replace_actor(None)
+        assert npc._replace_actor(SimpleNamespace(id=13))  # type: ignore[arg-type]
+        assert perception_fault(13) == fault
+        assert perception_fault(12) is None
+    finally:
+        reset_perception_faults()
 
 
 def test_an_entity_asks_its_backend_to_be_microscopic() -> None:

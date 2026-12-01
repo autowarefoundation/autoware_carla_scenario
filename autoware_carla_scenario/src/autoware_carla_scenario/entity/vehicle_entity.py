@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..coordinate.snap import GroundProjectionConfig
 
 from ..entity_role import _refuse_ego_role_name
+from ..perception_fault import move_perception_fault
 from ..seed import check_whole_number
 from ..traffic.base import DrivenEntity
 from ..traffic.driven import BackendDriven
@@ -188,6 +189,7 @@ class VehicleEntity(BackendDriven):
     # attribute from its declaration; to Python it is a bare annotation.
     _config: VehicleEntityConfig
     _vehicle: Optional["carla.Actor"]
+    _left_as: Optional[int]
 
     def __init__(self, config: VehicleEntityConfig) -> None:
         # The config lets "Ego" through because EgoConfig builds on it, but an
@@ -196,6 +198,9 @@ class VehicleEntity(BackendDriven):
         _refuse_ego_role_name(config.role_name, "an NPC vehicle entity")
         self._config = config
         self._vehicle: Optional["carla.Actor"] = None
+        #: The id of the actor a traffic backend took out of the world, until
+        #: it brings the vehicle back (:meth:`_replace_actor`).
+        self._left_as: Optional[int] = None
 
     # ------------------------------------------------------------------
     # Properties
@@ -271,15 +276,29 @@ class VehicleEntity(BackendDriven):
 
         An NPC is the scenario's only by role name, which the backend gives the
         new actor too, so nothing the scenario holds goes stale -- except the
-        lane change in progress, which was the old actor's.
+        lane change in progress, which was the old actor's -- and the
+        perception fault set on it, which the new actor takes over
+        (:func:`~autoware_carla_scenario.perception_fault.move_perception_fault`).
         """
         self.forget_lane_change()
+        old = self._vehicle
+        if old is not None:
+            # A typed local: Codon unwraps the Optional here.
+            leaving: "carla.Actor" = old
+            self._left_as = int(leaving.id)
+        if actor is not None:
+            left = self._left_as
+            if left is not None:
+                back: "carla.Actor" = actor
+                move_perception_fault(int(left), int(back.id))
+                self._left_as = None
         self._vehicle = actor
         return True
 
     def destroy(self) -> None:
         """Destroy the vehicle actor and release resources."""
         self.forget_lane_change()
+        self._left_as = None
         if self._vehicle is not None:
             self._vehicle.destroy()
             self._vehicle = None

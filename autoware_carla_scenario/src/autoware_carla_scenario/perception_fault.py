@@ -24,6 +24,7 @@ from .value_text import shown
 __all__ = [
     "PerceivedCategory",
     "PerceptionFault",
+    "move_perception_fault",
     "perception_fault",
     "perception_faults",
     "renderer_type_id",
@@ -213,6 +214,16 @@ def set_perception_fault(actor_id: int, fault: Optional[PerceptionFault]) -> Non
         _FAULTS.pop(int(actor_id), None)
     else:
         _FAULTS[int(actor_id)] = fault
+
+
+def move_perception_fault(old_id: int, new_id: int) -> None:
+    """Report the actor *new_id* as the actor *old_id* was, and forget
+    *old_id*'s fault: one road user's actor was replaced by another (a
+    vehicle back from a traffic backend's mesoscopic model).  Nothing
+    happens if *old_id* had none."""
+    fault = _FAULTS.pop(int(old_id), None)
+    if fault is not None:
+        _FAULTS[int(new_id)] = fault
 
 
 def perception_fault(actor_id: int) -> Optional[PerceptionFault]:
