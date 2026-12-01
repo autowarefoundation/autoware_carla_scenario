@@ -1008,7 +1008,11 @@ lanelet search, a derived lanelet, a spawn offset, an area, and the OpenDRIVE an
 area's road surface is read from) hold its files to the same roots, so a map that
 is not drawn is not parsed either. Fetching OpenDRIVE from CARLA reads the
 **Map directory** to cache an `.xodr` for it, so a directory outside those roots
-is refused there too.
+is refused there too. So is resolving one at all: finding a directory's map
+lists and reads its files, and the inspector would show the `.osm` it found as
+the Lanelet2 path and the directory's name as the CARLA map name, so a **Map
+directory** outside the roots resolves to no map, its name is not taken, and
+the inspector says it is outside the roots.
 
 That is a bound, not authentication: the editor still has none, so it belongs on
 a network you trust.
