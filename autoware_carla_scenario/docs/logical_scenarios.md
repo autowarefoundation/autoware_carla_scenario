@@ -524,11 +524,11 @@ bounds). One running the other way there is the opposite road, not a lane
 beside. A junction lanelet has only its graph neighbours. The walk outwards
 takes the graph neighbour first and this only where there is none, so a road
 whose lanes share their bounds counts as it always did. `lanes_left`/
-`lanes_right`, the opposite lane, `opposite` poses' `lane` and `roadside`
-poses all walk out this way. `lane` and `crossing` poses' `d_lane` does not:
-it steps through routing-graph neighbours only, so `lanes_right: {min: 1}`
-does not promise that `d_lane: -1` resolves where the lane beside is one the
-graph does not relate.
+`lanes_right`, the opposite lane, `opposite` poses' `lane`, `roadside`
+poses and `lane` and `crossing` poses' `d_lane` all walk out this way, so
+`lanes_right: {min: 1}` promises that `d_lane: -1` resolves abreast of the
+point the count was taken at (the lanelet's middle) whether or not the graph
+relates the lane beside.
 
 ### Opposite lanes
 
