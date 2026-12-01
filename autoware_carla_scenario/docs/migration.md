@@ -1,5 +1,49 @@
 # Migrating
 
+## T4Scenes follow tier4/T4Scene's contract
+
+The T4Scenes a run writes (`.t4scene.pb`) and sends a policy
+(`driver.t4_scene`) now follow tier4/T4Scene's contract at its `v0.0.0`
+release, which replaces tier4/e2e-devkit's contract 0.1.0 (#2680,
+[T4Scene export](t4_scene.md)). The two are not wire-compatible:
+
+- The Protobuf package is `t4scene.protobuf`, where it was
+  `t4.devkit.experimental.v1`, and the fields of `EgoSequence`, `T4Scene` and
+  `MapReference` are renumbered: a scene written by 29.x is misread (or
+  refused) by the new readers, and a scene written now by 29.x's and the
+  devkit's.
+- The legacy planar fields are gone. `T4Scene.global_origin` no longer
+  exists (`export.scene.global_origin` raises `AttributeError`); a scene is
+  registered with `global_origin_3d` only, while a `MapReference` keeps both
+  `global_origin` and `global_origin_3d`. The ego's `poses`, `velocities`,
+  `accelerations`, `longitudinal_speeds` and `angular_velocities`, which were
+  never written, are gone too: a reader derives the planar ego from
+  `poses_3d`, `velocities_3d` and `angular_velocities_3d`.
+- A live scene's goal is `goal_poses_3d`, a `[T, 4, 4]` goal-to-scene
+  transform per row, where it was `goal_poses`' `[T, 4]` x, y, cos and sin of
+  the yaw. It carries the goal's elevation: a `scenario` goal's lanelet's,
+  a `road_ahead` goal the ego's.
+- `CylinderAnnotations`' `diameters` and `heights` became one `[N, 3]`
+  `dimensions` (width, length, height). The writer puts every road user in a
+  box, so this concerns only code that builds or reads cylinders with the
+  vendored bindings.
+
+A `MapResource` (`.t4scene.map.pb`, a map set's `t4_map.pb`) keeps its fields
+and numbers; the contract only adds the `LANELET2_BIN` encoding, which the
+writer does not use.
+
+To migrate, read scenes with T4Scene's `t4scene` package
+(`from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2`,
+[Reading it with T4Scene](t4_scene.md#reading-it-with-t4scene)), not
+tier4/e2e-devkit's `t4_e2e_devkit.serialization.protobuf`, and re-export
+the scenes written by 29.x from their trajectory logs with
+`scenario-t4scene`, which writes them in the new contract. A policy reading
+`driver.t4_scene` needs carla-driver-interface 2.6.0 or later, whose
+`T4SceneDriver` decodes scenes with the `t4scene` package, installed beside
+it: the handshake compares only carla-driver-interface's major, so a 2.4 or
+2.5 policy is accepted and decodes the scenes with the devkit's field
+numbers.
+
 ## A route pose's `d_lane` steps to lanes the routing graph does not relate
 
 A `lane` or `crossing` pose's `d_lane` now walks out as a route search counts

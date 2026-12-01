@@ -1746,7 +1746,7 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
         map_dir="/maps",
         t4_scene=True,
     )
-    entity._goal_in_map = (1.0, 2.0, 0.5)  # noqa: SLF001
+    entity._goal_in_map = (1.0, 2.0, 0.5, 7.0)  # noqa: SLF001
     world = _world_with_route()
     entity.on_scenario_start(world)
     for tick in range(3):
@@ -1766,7 +1766,7 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     assert live.asked[-1]["road_ahead"] == "the road ahead"
     assert live.asked[-1]["road_ahead_origin"] == "where the ego was"
     assert all(road is not None and len(road[1]) for road in sent)
-    assert live.asked[-1]["goal_pose"] == (1.0, 2.0, 0.5)
+    assert live.asked[-1]["goal_pose"] == (1.0, 2.0, 0.5, 7.0)
     entity.on_scenario_end(world)
     assert entity._t4 is None  # noqa: SLF001
 
@@ -1804,12 +1804,28 @@ def test_route_to_keeps_the_routes_roads_and_the_goal_for_the_scenes(
 
     monkeypatch.setattr(module, "_route_lanelets", lambda start, stops: [10, 11, 12])
     monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
-    monkeypatch.setattr(module, "_in_map_frame", lambda pose: (5.0, 6.0, 0.25))
+    monkeypatch.setattr(module, "_in_map_frame", lambda pose: (5.0, 6.0, 0.25, 7.0))
     entity, _ = _entity()
     entity.route_to(_world_with_route(), Lanelet2Pose(lanelet_id=12, s=0.0))
 
     assert entity._route_roads == {"r10", "r11", "r12"}  # noqa: SLF001
-    assert entity._goal_in_map == (5.0, 6.0, 0.25)  # noqa: SLF001
+    assert entity._goal_in_map == (5.0, 6.0, 0.25, 7.0)  # noqa: SLF001
+
+
+def test_the_scenarios_goal_keeps_its_lanelets_elevation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The goal's map-frame z rides along, so a scene does not put it at z 0
+    below an elevated road (#2695)."""
+    from autoware_carla_scenario import coordinate
+    from autoware_carla_scenario.autoware_bridge.base import BridgePose
+    from autoware_carla_scenario.coordinate import Lanelet2Pose
+    from autoware_carla_scenario.entity import carla_driver_entity as module
+
+    placed = BridgePose.from_rpy(x=5.0, y=6.0, z=42.5, roll=0.0, pitch=0.0, yaw=0.25)
+    monkeypatch.setattr(coordinate, "to_map_frame", lambda pose: placed)
+    goal = module._in_map_frame(Lanelet2Pose(lanelet_id=12, s=0.0))  # noqa: SLF001
+    assert goal == pytest.approx((5.0, 6.0, 0.25, 42.5))
 
 
 def test_the_route_line_is_made_once_and_anew_when_the_goal_is_routed_to_again(

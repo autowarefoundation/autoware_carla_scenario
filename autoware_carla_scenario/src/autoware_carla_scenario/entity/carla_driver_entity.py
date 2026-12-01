@@ -246,9 +246,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._route_line: Optional[RouteLine] = None
         #: The road ahead last sent: the ego's pose then and the rig-frame points.
         self._road_ahead: Optional[Tuple[Pose, Any]] = None
-        #: The goal as ``(x, y, yaw)`` in Autoware's ``map`` frame, a T4Scene's
-        #: (``t4_scene_goal: scenario``).
-        self._goal_in_map: Optional[Tuple[float, float, float]] = None
+        #: The goal as ``(x, y, yaw, z)`` in Autoware's ``map`` frame, a
+        #: T4Scene's (``t4_scene_goal: scenario``): ``z`` is its lanelet's
+        #: elevation there.
+        self._goal_in_map: Optional[Tuple[float, float, float, float]] = None
         #: The run so far as T4Scenes (``driver.t4_scene``), while one runs.
         self._t4: Optional["LiveT4Scene"] = None
         self._scene_id: str = ""
@@ -1293,9 +1294,13 @@ def _lanelet_length(lanelet: Any) -> float:
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(points, points[1:]))
 
 
-def _in_map_frame(pose: "Lanelet2Pose") -> Optional[Tuple[float, float, float]]:
-    """*pose* as ``(x, y, yaw)`` in Autoware's ``map`` frame, a T4Scene's;
-    ``None`` when the map cannot place it."""
+def _in_map_frame(
+    pose: "Lanelet2Pose",
+) -> Optional[Tuple[float, float, float, float]]:
+    """*pose* as ``(x, y, yaw, z)`` in Autoware's ``map`` frame, a T4Scene's
+    -- ``z`` the elevation of its lanelet's centre line there, the frame the
+    scene's ego poses carry theirs in; ``None`` when the map cannot place
+    it."""
     from ..coordinate import to_map_frame  # noqa: PLC0415
 
     try:
@@ -1305,7 +1310,12 @@ def _in_map_frame(pose: "Lanelet2Pose") -> Optional[Tuple[float, float, float]]:
         return None
     q = placed.rotation
     yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-    return (float(placed.position.x), float(placed.position.y), yaw)
+    return (
+        float(placed.position.x),
+        float(placed.position.y),
+        yaw,
+        float(placed.position.z),
+    )
 
 
 #: A goal's heading is taken over at least this much road, so a last point
@@ -1315,7 +1325,8 @@ _GOAL_HEADING_SPAN_M = 0.5
 
 def _far_end(points: Any) -> Optional[Tuple[float, float, float]]:
     """``(x, y, yaw)`` at the far end of a road's ``(N, 2)`` points, heading
-    along its last ``_GOAL_HEADING_SPAN_M``; ``None`` for a road shorter."""
+    along its last ``_GOAL_HEADING_SPAN_M``; ``None`` for a road shorter.
+    The road is planar, so a scene puts this goal at the ego's elevation."""
     if points is None or not len(points):
         return None
     end = points[-1]
