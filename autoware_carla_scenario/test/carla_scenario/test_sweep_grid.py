@@ -1,0 +1,281 @@
+"""A sweep's grid: enumerated values, derived keys, defaults and case tags.
+
+``type: values`` in ``sweep.constraints`` enumerates its values (the product
+of several such keys); ``sweep.derived`` sets a key per combination,
+``sweep.defaults`` stands in for a key nothing sets, ``sweep.tags`` labels each
+case and ``sweep.case_tags_filter`` keeps those with a tag
+(:mod:`autoware_carla_scenario.sweeper.grid`).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from autoware_carla_scenario.sweeper.distributions import (
+    ValuesDistribution,
+    enumerate_values,
+    is_distribution,
+    parse_distribution,
+)
+from autoware_carla_scenario.sweeper.expand import check_constraint_keys, expand_sweep
+from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
+from autoware_carla_scenario.sweeper.relations import parse_term, rename_keys
+
+_DATA = Path(__file__).resolve().parents[3] / "data"
+_V = "scenario.params.vut_speed_kmh"
+_O = "scenario.params.impact_location_pct"
+_G = "scenario.params.gvt_speed_kmh"
+
+
+def _values(*values: float) -> list[dict[str, Any]]:
+    return [{"type": "values", "values": list(values)}]
+
+
+def _ccrs(**extra: Any) -> dict[str, Any]:
+    return {
+        "constraints": {_V: _values(10, 20, 30), _O: _values(-25, 0, 125)},
+        **extra,
+    }
+
+
+def _value(case: list[str], key: str) -> str:
+    return next(o for o in case if o.startswith(f"{key}=")).split("=", 1)[1]
+
+
+# -- type: values ----------------------------------------------------------------
+
+
+def test_values_parse_as_an_enumerated_list() -> None:
+    assert is_distribution(_values(1, 2))
+    parsed = parse_distribution("k", _values(1, 2.5))
+    assert isinstance(parsed, ValuesDistribution)
+    assert parsed.values == [1.0, 2.5] and parsed.low == 1.0 and parsed.high == 2.5
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ([], r"sweep.constraints.k.values is empty"),
+        ([1, True], r"sweep.constraints.k.values\[1\]"),
+        ([1, "x"], r"sweep.constraints.k.values\[1\]"),
+        ([1, float("nan")], r"sweep.constraints.k.values\[1\] must be finite"),
+        ([1, 1.0], r"repeats the value 1"),
+        ("1, 2", r"must be a list of numbers"),
+    ],
+)
+def test_a_bad_values_list_is_refused_naming_it(values: Any, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        parse_distribution("k", [{"type": "values", "values": values}])
+
+
+def test_an_unknown_field_of_values_is_refused() -> None:
+    with pytest.raises(ValueError, match="takes values, not 'low'"):
+        parse_distribution("k", [{"type": "values", "values": [1], "low": 0}])
+
+
+def test_the_product_varies_the_first_key_slowest() -> None:
+    combos = enumerate_values(
+        {"a": ValuesDistribution([1, 2]), "b": ValuesDistribution([10, 20])}
+    )
+    assert combos == [
+        {"a": 1, "b": 10},
+        {"a": 1, "b": 20},
+        {"a": 2, "b": 10},
+        {"a": 2, "b": 20},
+    ]
+    assert enumerate_values({}) == [{}]
+
+
+def test_a_grid_alone_expands_to_its_product_without_a_map() -> None:
+    cases = expand_sweep(_ccrs(), None, ["x=1"])
+    assert len(cases) == 9
+    assert cases[0] == [f"{_V}=10", f"{_O}=-25", "x=1"]
+    assert cases[-1] == [f"{_V}=30", f"{_O}=125", "x=1"]
+
+
+def test_samples_above_one_need_a_drawn_distribution() -> None:
+    with pytest.raises(ValueError, match="sweep.samples"):
+        check_constraint_keys(_ccrs(samples=3))
+
+
+def test_drawn_keys_are_drawn_per_enumerated_case() -> None:
+    sweep = _ccrs(samples=2)
+    sweep["constraints"]["scenario.gap_m"] = [{"type": "uniform", "low": 1, "high": 2}]
+    cases = expand_sweep(sweep, None)
+    assert len(cases) == 18
+    gaps = {float(_value(case, "scenario.gap_m")) for case in cases}
+    assert len(gaps) == 18 and all(1 <= gap <= 2 for gap in gaps)
+
+
+def test_the_grid_is_a_product_with_the_lanelet_cases() -> None:
+    lanelet_map = load_lanelet2_map(
+        _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
+    )
+    sweep = {
+        "constraints": {
+            "ego.spawn_lanelet_id": [{"type": "has_traffic_light_stop_line"}],
+            _V: _values(10, 20),
+        }
+    }
+    alone = expand_sweep(
+        {
+            "constraints": {
+                "ego.spawn_lanelet_id": sweep["constraints"]["ego.spawn_lanelet_id"]
+            }
+        },
+        lanelet_map,
+    )
+    cases = expand_sweep(sweep, lanelet_map)
+    assert len(cases) == 2 * len(alone)
+    assert cases[: len(alone)] == [[*case, f"{_V}=10"] for case in alone]
+
+
+# -- derived, defaults, relations ---------------------------------------------------
+
+
+def test_a_derived_key_is_worked_out_per_combination() -> None:
+    cases = expand_sweep(_ccrs(derived={_G: f"{_V} / 2 + 1"}), None)
+    assert [_value(case, _G) for case in cases[::3]] == ["6", "11", "16"]
+
+
+def test_a_derived_key_reads_the_defaults_and_earlier_derived_keys() -> None:
+    sweep = _ccrs(
+        derived={_G: "scenario.params.base + 1", "scenario.params.h": f"{_G} * 2"},
+        defaults={"scenario.params.base": 4},
+    )
+    case = expand_sweep(sweep, None)[0]
+    assert _value(case, _G) == "5" and _value(case, "scenario.params.h") == "10"
+
+
+def test_the_config_wins_over_a_default() -> None:
+    sweep = _ccrs(
+        derived={_G: "scenario.params.base + 1"}, defaults={"scenario.params.base": 4}
+    )
+    case = expand_sweep(
+        sweep, None, config_value=lambda key: 9 if key.endswith("base") else None
+    )[0]
+    assert _value(case, _G) == "10"
+
+
+@pytest.mark.parametrize(
+    ("derived", "message"),
+    [
+        ({_V: "1"}, "is in sweep.constraints too"),
+        ({_G: "scenario.gap_m"}, "reads scenario.gap_m, which is drawn"),
+        ({_G: "scenario.params.h", "scenario.params.h": "1"}, "derived after it"),
+        ({_G: "1 <"}, "does not parse"),
+        ({_G: f"{_V} > 1"}, "where a number is expected"),
+    ],
+)
+def test_a_bad_derived_key_is_refused_before_anything_is_expanded(
+    derived: dict[str, str], message: str
+) -> None:
+    sweep = _ccrs(derived=derived)
+    sweep["constraints"]["scenario.gap_m"] = [{"type": "uniform", "low": 1, "high": 2}]
+    with pytest.raises(ValueError, match=message):
+        check_constraint_keys(sweep)
+
+
+def test_a_derived_key_nothing_holds_a_value_for_is_refused() -> None:
+    with pytest.raises(ValueError, match="reads scenario.params.nope, which no case"):
+        expand_sweep(_ccrs(derived={_G: "scenario.params.nope"}), None)
+
+
+def test_a_derived_division_by_zero_is_refused_naming_it() -> None:
+    with pytest.raises(
+        ValueError, match=r"sweep.derived.scenario.params.gvt_speed_kmh"
+    ):
+        expand_sweep(_ccrs(derived={_G: f"1 / ({_V} - 10)"}), None)
+
+
+def test_relations_filter_the_enumerated_combinations() -> None:
+    sweep = _ccrs(relations=[f"{_V} >= 20 or {_O} == 0"])
+    cases = expand_sweep(sweep, None)
+    assert len(cases) == 7
+    assert [f"{_V}=10", f"{_O}=0"] in cases
+
+
+def test_a_relation_reads_a_derived_key_and_a_default() -> None:
+    sweep = _ccrs(
+        derived={_G: f"{_V} * 2"},
+        defaults={"scenario.params.cap": 40},
+        relations=[f"{_G} <= scenario.params.cap"],
+    )
+    assert {_value(case, _V) for case in expand_sweep(sweep, None)} == {"10", "20"}
+
+
+def test_an_override_may_not_set_a_key_the_grid_sets() -> None:
+    with pytest.raises(ValueError, match="the sweep's grid sets"):
+        expand_sweep(_ccrs(), None, [f"{_V}=50"])
+
+
+# -- tags ------------------------------------------------------------------------
+
+_TAGS = {
+    "standard": f"{_O} >= 0 and {_O} <= 100",
+    "extended": f"{_O} < 0 or {_O} > 100",
+    "fast": f"{_V} >= 30",
+}
+
+
+def test_every_case_carries_the_tags_that_hold_for_it() -> None:
+    cases = expand_sweep(_ccrs(tags=_TAGS), None)
+    assert _value(cases[0], "scenario.case_tags") == "[extended]"
+    assert _value(cases[1], "scenario.case_tags") == "[standard]"
+    assert _value(cases[-1], "scenario.case_tags") == "[extended,fast]"
+
+
+def test_the_tag_filter_keeps_the_cases_with_one_of_its_tags() -> None:
+    cases = expand_sweep(_ccrs(tags=_TAGS, case_tags_filter=["standard"]), None)
+    assert [_value(case, _O) for case in cases] == ["0", "0", "0"]
+    both = expand_sweep(_ccrs(tags=_TAGS, case_tags_filter=["standard", "fast"]), None)
+    assert len(both) == 5
+
+
+def test_case_index_counts_the_cases_the_filter_kept() -> None:
+    cases = expand_sweep(
+        _ccrs(tags=_TAGS, case_tags_filter=["standard"], case_index=2), None
+    )
+    assert cases == [[f"{_V}=30", f"{_O}=0", "scenario.case_tags=[standard,fast]"]]
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ({"tags": {"Bad": "1 < 2"}}, "a tag's name is lowercase"),
+        ({"tags": {"t": "1 +"}}, "does not parse"),
+        ({"tags": _TAGS, "case_tags_filter": ["nope"]}, "names nope, which sweep.tags"),
+        ({"case_tags_filter": "standard"}, "names standard"),
+        ({"tags": "x"}, "sweep.tags must be a mapping"),
+    ],
+)
+def test_bad_tags_are_refused_before_anything_is_expanded(
+    extra: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        check_constraint_keys(_ccrs(**extra))
+
+
+def test_a_filter_keeping_nothing_is_refused() -> None:
+    sweep = _ccrs(tags={"slow": f"{_V} < 0"}, case_tags_filter=["slow"])
+    with pytest.raises(ValueError, match="keeps none of the sweep's 9 case"):
+        expand_sweep(sweep, None)
+
+
+# -- the relations' helpers --------------------------------------------------------
+
+
+def test_a_term_is_a_number_of_its_keys() -> None:
+    term = parse_term("a.b / 2 + max(c, 1)", "t")
+    assert term.keys == frozenset({"a.b", "c"})
+    assert term.value({"a.b": 4, "c": 3}) == 5.0
+    with pytest.raises(ValueError, match="divides by zero"):
+        parse_term("1 / a", "t").value({"a": 0})
+
+
+def test_rename_keys_qualifies_bare_names() -> None:
+    renamed = rename_keys("v >= 20 or abs(o) == 0", {"v": _V, "o": _O})
+    assert renamed == f"{_V} >= 20 or abs({_O}) == 0"

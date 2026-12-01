@@ -834,6 +834,7 @@ sweep:
 |---|---|---|
 | `uniform` | `low`, `high` (`low < high`) | every value in `[low, high]` equally likely |
 | `normal` | `mean`, `std` (`> 0`), optional `low`, `high` | a normal, truncated to `[low, high]` when bounds are given: drawn from its shape inside them, never clipped |
+| `values` | `values` (a list of distinct finite numbers, at least one) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
 
 Each case of the sweep -- a lanelet the constraints match, a route match, a
 case drawn from the ODD, or the one case of a sweep with only distributions,
@@ -968,6 +969,71 @@ sample) is refused, naming the item (`sweep.relations[1]`).
 
 A map quantity the case does not hold as a value (a lanelet's length, its
 speed limit) cannot be named: the constraints only select lanelets by it.
+
+#### A grid of cases
+
+A test protocol is often a matrix rather than a distribution: Euro NCAP runs
+CCRs at every VUT speed from 10 to 80 km/h and every impact location. A key
+whose distribution is `type: values` is **enumerated**: each value is a case,
+and several such keys make the product of their values (the first key varying
+slowest). Beside it, `sweep.derived`, `sweep.defaults`, `sweep.tags` and
+`sweep.case_tags_filter` lay out the rest of the grid
+(`autoware_carla_scenario.sweeper.grid`):
+
+```yaml
+sweep:
+  constraints:
+    scenario.vut_speed_kmh:
+      - {type: values, values: [10, 20, 30, 40, 50, 60, 70, 80]}
+    scenario.impact_location_pct:
+      - {type: values, values: [-50, -25, 0, 25, 50]}
+  derived:                         # set per combination, in this order
+    scenario.target_speed_kmh: "scenario.vut_speed_kmh / 2"
+  defaults:                        # a key no case or config sets holds this
+    scenario.margin_m: 2.0
+  relations:                       # a combination they do not hold for is dropped
+    - scenario.vut_speed_kmh >= 20 or scenario.impact_location_pct == 0
+  tags:                            # each case carries the tags that hold for it
+    standard: "scenario.impact_location_pct >= -25 and scenario.impact_location_pct <= 25"
+    extended: "scenario.impact_location_pct < -25 or scenario.impact_location_pct > 25"
+  case_tags_filter: []             # e.g. [standard]: keep the cases tagged so
+```
+
+- The enumerated cases multiply the sweep's others: every lanelet case, every
+  route match (a document's route search may depend on the values: see
+  [Parameters and the grid](logical_scenarios.md#parameters-and-the-grid)),
+  each with every combination. Drawn distributions (`uniform`, `normal`) are
+  then drawn `sweep.samples` times for each, as above; `sweep.samples` above
+  1 still needs one.
+- `derived` sets a key per combination from an expression in the relations'
+  grammar (numbers and `+ - * /`, `abs`, `min`, `max`) over the enumerated
+  keys, earlier derived keys, `defaults` and the config's own values. It may
+  not read a drawn key (they are drawn after the grid is laid out), nor be a
+  constraint's key too. To tie one parameter to another -- a target speed to
+  the VUT's -- derive it: a relation `a == b` would be met by a drawn value
+  with probability 0.
+- `defaults` stand in for a key that neither the case nor the config holds
+  (a document parameter's `scenario.params.<name>: null`): `derived`, `tags`,
+  `relations` and a route search's expressions read them. A run does not.
+- `relations` filter the combinations as they filter any case, a derived key
+  and a default being the case's constants.
+- `tags` name conditions; every case carries the tags that hold for it as
+  `scenario.case_tags=[standard]` (a config with `sweep.tags` declares
+  `scenario.case_tags: []`, as an exported document does), which the run
+  logs. `case_tags_filter` keeps the cases carrying at least one of the tags it
+  lists, before `sweep.case_index` counts them:
+  `scenario-expand scenario=ccrs ++sweep.case_tags_filter=[standard]`.
+- An override of the run may not set a key the grid sets (refused, naming
+  it); filter the grid instead.
+
+Refused before anything is expanded, naming the key: an empty or non-number
+`values` list or a repeated value, a `derived` that does not parse, is a
+condition, reads a drawn or later derived key, a tag named other than
+`[a-z0-9_]+`, a tag condition that does not parse, a `case_tags_filter` naming
+a tag `sweep.tags` does not define, and a `defaults` value that is no number,
+string or bool. A derived key or tag that reads a key nothing holds, or a
+derived division by zero, is refused when the case is expanded, and so is a
+filter that keeps no case.
 
 ### Resume from a Specific Scenario
 

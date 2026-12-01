@@ -87,9 +87,12 @@ __all__ = [
     "Relation",
     "RelationSolver",
     "RelationsUnsatisfiable",
+    "Term",
     "constant_value",
     "parse_relation",
     "parse_relations",
+    "parse_term",
+    "rename_keys",
 ]
 
 logger = logging.getLogger(__name__)
@@ -539,6 +542,98 @@ def parse_relations(value: Any) -> list[Relation]:
     return [
         parse_relation(text, f"sweep.relations[{i}]") for i, text in enumerate(value)
     ]
+
+
+@dataclass(frozen=True)
+class Term:
+    """A number worked out of other keys' values, in the relations' grammar
+    (keys, numbers, ``+ - * /``, ``abs``/``min``/``max``): what a
+    ``sweep.derived`` key is set to (:mod:`.grid`)."""
+
+    text: str
+    label: str
+    tree: Any = field(repr=False)
+    #: The keys it names.
+    keys: frozenset[str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "keys", _keys(self.tree))
+
+    def value(self, values: Mapping[str, Any]) -> float:
+        """The term's number for *values* (key -> value), every key of it
+        among them.
+
+        Raises:
+            ValueError: Naming the term, if it divides by zero, a value is
+                not a number, or the result is not finite.
+        """
+        try:
+            result = _evaluate(self.tree, values)
+        except ZeroDivisionError:
+            raise ValueError(f"{self.label}: {self.text!r} divides by zero") from None
+        except TypeError:
+            raise ValueError(
+                f"{self.label}: {self.text!r} takes numbers, got "
+                f"{ {key: values.get(key) for key in sorted(self.keys)} }"
+            ) from None
+        if isinstance(result, bool) or not isinstance(result, (int, float)):
+            raise ValueError(
+                f"{self.label}: {self.text!r} is a condition, where a number is "
+                "expected"
+            )
+        number = float(result)
+        if not math.isfinite(number):
+            raise ValueError(f"{self.label}: {self.text!r} is not finite ({number})")
+        return number
+
+
+def parse_term(text: Any, label: str) -> Term:
+    """The term *text* spells (*label* names it in errors, such as
+    ``sweep.derived.<key>``).
+
+    Raises:
+        ValueError: Naming *label*, if *text* is not a non-blank string or a
+            number, does not parse, is not made of the shapes the module's
+            description lists, or is a condition rather than a number.
+    """
+    if isinstance(text, bool) or not isinstance(text, (str, int, float)):
+        raise ValueError(
+            f"{label} must be an expression such as 'a.x / 2 + 1', got {text!r}"
+        )
+    source = str(text).strip()
+    if not source:
+        raise ValueError(f"{label} must be an expression, got a blank")
+    try:
+        parsed = ast.parse(source, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"{label}: {source!r} does not parse: {exc.msg}") from exc
+    tree = _node(parsed.body, label)
+    kind = _type(tree, {}, label)
+    if kind not in (None, NUM):
+        raise ValueError(f"{label}: {source!r} is a {kind}, where a number is expected")
+    return Term(text=source, label=label, tree=tree)
+
+
+class _Renamer(ast.NodeTransformer):
+    def __init__(self, mapping: Mapping[str, str]) -> None:
+        self.mapping = mapping
+
+    def visit_Name(self, node: ast.Name) -> ast.AST:  # noqa: N802 -- ast's name
+        return ast.copy_location(
+            ast.Name(id=self.mapping.get(node.id, node.id), ctx=node.ctx), node
+        )
+
+
+def rename_keys(text: str, mapping: Mapping[str, str]) -> str:
+    """*text* (a relation or a term) with every bare key *mapping* names
+    replaced by its value (``vut_speed`` -> ``scenario.params.vut_speed``).
+    A text that does not parse is returned as written, for the parser to
+    refuse where it is read."""
+    try:
+        tree = ast.parse(str(text).strip(), mode="eval")
+    except SyntaxError:
+        return str(text)
+    return ast.unparse(_Renamer(mapping).visit(tree))
 
 
 # -- Z3 ----------------------------------------------------------------------------
