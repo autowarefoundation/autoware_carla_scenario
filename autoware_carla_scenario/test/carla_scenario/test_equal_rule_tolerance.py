@@ -135,6 +135,39 @@ def test_an_elapsed_time_without_a_tolerance_keeps_1e_6() -> None:
     assert not condition.check(None, 5.05)
 
 
+def _elapsed_warnings(duration: float, tolerance: Optional[float] = None) -> list:
+    trigger = _elapsed(tolerance)
+    trigger["params"]["duration_seconds"] = duration
+    report = validate_document(_document(trigger))
+    assert report.ok, report.summary()
+    return [i.message for i in report.warnings if i.path.endswith(".tolerance")]
+
+
+def test_an_elapsed_time_equal_to_on_a_tick_is_not_warned_about() -> None:
+    """5.0 s is a whole number of 0.05 s ticks: it fires on that tick."""
+    assert _elapsed_warnings(5.0) == []
+    condition = _built(_elapsed())
+    assert not condition.check(None, 5.05)
+    assert _built(
+        {
+            "type": "elapsed_time",
+            "params": {"rule": "equal_to", "duration_seconds": 5.0},
+        }
+    ).check(None, 5.0)
+
+
+def test_an_elapsed_time_equal_to_between_ticks_is_warned_about() -> None:
+    messages = _elapsed_warnings(5.03)
+    assert len(messages) == 1
+    assert "between two ticks" in messages[0]
+    assert "0.02 s" in messages[0] and "5.05 s" in messages[0]
+
+
+def test_an_elapsed_time_tolerance_reaching_a_tick_is_not_warned_about() -> None:
+    assert _elapsed_warnings(5.03, tolerance=0.025) == []
+    assert len(_elapsed_warnings(5.03, tolerance=0.01)) == 1
+
+
 def test_a_negative_elapsed_time_tolerance_is_an_error() -> None:
     report = validate_document(_document(_elapsed(tolerance=-0.1)))
     assert any(i.path.endswith(".tolerance") for i in report.errors)

@@ -193,6 +193,8 @@ class PlaceClearCondition(BaseCondition):
                     y,
                 )
             return None
+        # Read again: a later outage is said too.
+        self._said_unreadable = False
         if blocker >= 0:
             if blocker != self._said_blocker:
                 self._said_blocker = blocker
