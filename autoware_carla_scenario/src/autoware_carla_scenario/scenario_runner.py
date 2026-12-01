@@ -23,6 +23,7 @@ from .entity.registry import (
 )
 from .conditions import (
     EntityExistenceCondition,
+    NotCondition,
     OrCondition,
     ScenarioResult,
     StickyCondition,
@@ -116,13 +117,20 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     - an :class:`OrCondition` with a child that counts -- an OR fires as soon
       as any child does;
     - a :class:`StickyCondition` whose child counts -- it hands on the
-      child's failure as it comes (it latches only a *pass*).
+      child's failure as it comes (it latches only a *pass*);
+    - a :class:`NotCondition` whose child counts, unless it is
+      ``holds_when_pending`` -- the default NOT fires on the tick its child
+      does, turning a timeout's failure into a pass, which is what its
+      docstring recommends it for (#2685).
 
-    Nothing else does, on purpose.  An AND or a NOT holding a timeout fires
-    only on some *other* state of the world, which is a condition on the
-    timeout, not a limit on the run; a :class:`PersistentCondition` resets on
-    every failure its child reports, so around a timeout it never fires at
-    all.
+    Nothing else does, on purpose.  An AND holding a timeout fires only on
+    some *other* state of the world, which is a condition on the timeout,
+    not a limit on the run; a ``holds_when_pending`` NOT is pending once its
+    child has fired, so around a timeout it stops firing when the timeout
+    runs out; a :class:`PersistentCondition` resets on every failure its
+    child reports, so around a bare timeout it never fires at all (around a
+    default NOT of one it fires its window after the timeout, and that does
+    not count either: write the NOT alone for a pass at the timeout).
 
     A :class:`TimeoutCondition` whose timeout is not finite (NaN, or
     infinity) does not count either: it never fires, so it bounds nothing,
@@ -134,6 +142,10 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     if isinstance(condition, OrCondition):
         return any(_bounds_the_run(child) for child in condition._conditions)
     if isinstance(condition, StickyCondition):
+        return _bounds_the_run(condition._condition)
+    if isinstance(condition, NotCondition):
+        if condition._holds_when_pending:
+            return False
         return _bounds_the_run(condition._condition)
     return False
 
@@ -2428,10 +2440,13 @@ class ScenarioRunner:
                                 condition.label,
                                 check.message,
                             )
+                            # The tick the run ends on, not a time the
+                            # condition's result may carry from earlier
+                            # (#2685); its message says what happened when.
                             result = ScenarioResult(
                                 passed=True,
                                 message=check.message,
-                                elapsed_seconds=check.elapsed_seconds,
+                                elapsed_seconds=elapsed,
                                 condition_statuses=_condition_statuses(
                                     scenario, world, elapsed, scenario_name
                                 ),
@@ -2473,12 +2488,16 @@ class ScenarioRunner:
                             result = ScenarioResult(
                                 passed=False,
                                 message=check.message,
-                                elapsed_seconds=check.elapsed_seconds,
+                                # The tick the run ends on, as for a
+                                # pass (#2685): Failure.at, coverage's
+                                # failed_at and the MetricConditions'
+                                # judgement all read it.
+                                elapsed_seconds=elapsed,
                                 condition_statuses=statuses,
                                 failure=_failure(
                                     _status_label("fail", i, condition),
                                     scenario.fail_category(i),
-                                    check.elapsed_seconds,
+                                    elapsed,
                                     check.message,
                                     statuses,
                                 ),

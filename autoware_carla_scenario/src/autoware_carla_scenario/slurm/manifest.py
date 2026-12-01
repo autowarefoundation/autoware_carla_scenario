@@ -531,6 +531,7 @@ _MANIFEST_MEMBERS: tuple[str, ...] = (
     "expand",
     "batch_dir",
     "batch_dir_relative",
+    "scheduler",
 )
 
 #: The members of a case :class:`ManifestCase` holds as their JSON text: what
@@ -898,6 +899,16 @@ class Manifest:
         if key not in _MANIFEST_MEMBERS and self.has(key):
             raise _not_held("manifest", key)
         return str(self.members.value(key))
+
+    def is_flyte(self) -> bool:
+        """Whether the manifest is a ``launcher=flyte`` batch's: its
+        ``scheduler`` is ``"flyte"`` (docs/flyte.md).  A SLURM batch's names
+        none."""
+        if not self.has("scheduler"):
+            return False
+        # str(): only the text "flyte" reads as it, never a list or number.
+        scheduler = json.loads(self._held_text("scheduler"))
+        return isinstance(scheduler, str) and str(scheduler) == "flyte"
 
     def listed_cases(self) -> list[ManifestCase]:
         """The manifest's cases, as ``for case in manifest.get("cases") or

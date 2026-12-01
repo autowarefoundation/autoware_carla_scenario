@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, List, Optional, Sequence
 
-from .base import BaseCondition, ScenarioResult, refuse_post_run
+from .base import BaseCondition, ScenarioResult, _at_tick, refuse_post_run
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -38,6 +38,11 @@ class AndCondition(BaseCondition):
     require one before another, latch the later one on the earlier:
     ``StickyCondition(AndCondition([StickyCondition(a), b]))`` fires once
     ``b`` holds after (or on the same tick as) ``a`` first did.
+
+    The AND's result carries the tick it fires on (``elapsed_seconds``), like
+    every composite's: a child's failure is handed on with its message, which
+    still says when the child's event happened -- a collision at 3 s under an
+    AND that fires at 10 s fails the run at 10 s (#2685).
 
     Args:
         conditions: Child conditions to evaluate.  Must contain at least 2.
@@ -83,8 +88,9 @@ class AndCondition(BaseCondition):
 
         Returns:
             ``None`` if any child is still pending, otherwise the first
-            child's failure (``passed=False``) if any child failed, or a
-            combined ``passed=True`` result if all children passed.
+            child's failure (``passed=False``, stamped with *elapsed*) if any
+            child failed, or a combined ``passed=True`` result if all
+            children passed.
         """
         # Check every child before combining: stopping at the first pending
         # child would leave the later ones unchecked this tick (#663).
@@ -105,7 +111,9 @@ class AndCondition(BaseCondition):
         if pending:
             return None
         if failure is not None:
-            return failure
+            # On this tick, not the child's: a collision the child kept from
+            # earlier fails the run when the AND fires (#2685).
+            return _at_tick(failure, elapsed)
         return ScenarioResult(
             passed=True,
             message=" AND ".join(messages),

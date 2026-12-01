@@ -121,6 +121,12 @@ class RecordedResult(_Result):
         return {key: self.members.value(key) for key in self.members.keys()}
 
 
+#: The command the hints name to run cases again: a SLURM batch's, and a
+#: ``launcher=flyte`` batch's (docs/flyte.md).
+_SLURM_TOOL = "scenario-slurm"
+_FLYTE_TOOL = "scenario-flyte"
+
+
 def _last_submission_of(
     layout: BatchLayout, case: int
 ) -> tuple[int, int, SubmissionRecord] | None:
@@ -244,11 +250,8 @@ def _stopped_before(
     )
 
 
-def _stale_message(reason: str, target: str) -> str:
-    return (
-        f"Stale result: {reason}. "
-        f"Run the case again with: scenario-slurm resubmit {target}"
-    )
+def _stale_message(reason: str, again: str) -> str:
+    return f"Stale result: {reason}. Run the case again with: {again}"
 
 
 #: What a missing case's message advises (#1803), in the order of
@@ -492,13 +495,37 @@ def _error_result(message: str) -> RecordedResult:
     return RecordedResult(members)
 
 
-def _no_verdict_message(layout: BatchLayout, case: int, target: str) -> str:
+def _no_verdict_message(layout: BatchLayout, case: int, again: str) -> str:
     return (
         f"No verdict: {layout.result(case)} holds no result whose `passed` "
         "is true or false, with a string `message`, a number "
         "`elapsed_seconds`, and `condition_statuses` and a `failure` that "
         "can be read. "
-        f"Run the case again with: scenario-slurm resubmit {target}"
+        f"Run the case again with: {again}"
+    )
+
+
+def _flyte_missing_message(layout: BatchLayout, case: int, again: str) -> str:
+    """The message of *case* of a ``launcher=flyte`` batch, which has no
+    outcome (docs/flyte.md): which task of which submission was to run it,
+    and what its status says.  Flyte, not SLURM, runs the tasks, so there is
+    no queue to ask: the batch is collected once the workflow's tasks ended,
+    and a case without an outcome is run again with ``scenario-flyte
+    resubmit``."""
+    where = _last_submission_of(layout, case)
+    if where is None:
+        detail = "it was never submitted"
+    else:
+        index, task, _submission = where
+        status = layout.read_task(index, task)
+        state = "never started" if status is None else status.state_text("?")
+        detail = f"task {task} of submission {index} {state}"
+        error = None if status is None else status.error
+        if error is not None:
+            detail += f": {error}"
+    return (
+        f"No result: the case did not finish under Flyte ({detail}). "
+        f"Run it again with: {again}"
     )
 
 
@@ -539,6 +566,11 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
     manifest = layout.read_manifest()
     # Quoted for the copy-paste hints, as follow's and submit's are (#2601).
     target = shlex.quote(resubmit_target(layout, manifest))
+    # A launcher=flyte batch's tasks are Flyte's (docs/flyte.md): its hints
+    # name scenario-flyte, and ask no SLURM queue.
+    flyte = manifest.is_flyte()
+    # The command that runs cases again, as every hint below names it.
+    again = f"{_FLYTE_TOOL if flyte else _SLURM_TOOL} resubmit {target}"
     labels: list[str] = []
     results: list[RecordedResult] = []
     errored: list[int] = []
@@ -560,6 +592,11 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         record = layout.read_result(index)
         if record is None:
             missing.append(position)
+            if flyte:
+                results.append(
+                    _error_result(_flyte_missing_message(layout, index, again))
+                )
+                continue
             message, kind, about = _missing_message(layout, index, target)
             about_kind = advice.setdefault(kind, set())
             if about is not None:
@@ -570,7 +607,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         reason = stale_reason(layout, index, outcome)
         if reason is not None:
             stale.append(position)
-            results.append(_error_result(_stale_message(reason, target)))
+            results.append(_error_result(_stale_message(reason, again)))
             continue
         # Reported whatever the result holds: the task recorded why (#1726).
         rerun_error = record.rerun_error
@@ -579,7 +616,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         result = record.result()
         if result is None or recorded_verdict(record) is None:
             unreadable.append(position)
-            results.append(_error_result(_no_verdict_message(layout, index, target)))
+            results.append(_error_result(_no_verdict_message(layout, index, again)))
             continue
         results.append(RecordedResult(result))
         if record.errored:
@@ -606,21 +643,25 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         print(  # noqa: T201
             f"{len(unreadable)} case(s) have a result with no verdict: "
             + ", ".join(labels[i] for i in unreadable)
-            + f"\nRun them again with: scenario-slurm resubmit {target}"
+            + f"\nRun them again with: {again}"
         )
     if stale and not quiet_hint:
         print(  # noqa: T201
             f"{len(stale)} case(s) have a stale result (the submission that "
             "was to run them again stopped before it reached them): "
             + ", ".join(labels[i] for i in stale)
-            + f"\nRun them again with: scenario-slurm resubmit {target}"
+            + f"\nRun them again with: {again}"
         )
     if missing and not quiet_hint:
         print(  # noqa: T201
             f"{len(missing)} case(s) have no result: "
             + ", ".join(labels[i] for i in missing)
             + "\n"
-            + _missing_hint(layout, target, advice)
+            + (
+                f"Run them again with: {again}"
+                if flyte
+                else _missing_hint(layout, target, advice)
+            )
         )
     # Written last: the summary and the hints are printed even when the batch
     # directory cannot be written (#1740).  As write_json() writes the object

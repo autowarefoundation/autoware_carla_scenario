@@ -4643,3 +4643,119 @@ class TestMapsScanFollowUps:
     def test_a_src_page_url(self, uri: str, repo_url: str, ref: str, path: str) -> None:
         source = MapSource.parse(uri)
         assert (source.repo_url, source.ref, source.path) == (repo_url, ref, path)
+
+
+def _root_map_repo(path: Path, *xodr: str) -> Path:
+    """A repository holding one map at its root, with the ``.xodr`` *xodr*."""
+    path.mkdir(parents=True)
+    (path / "lanelet2_map.osm").write_text(_OSM)
+    for name in xodr:
+        (path / name).write_text(f"<OpenDRIVE name='{name}'/>")
+    _git(path, "init", "--quiet", "--initial-branch", "main", ".")
+    _git(path, "add", "-A")
+    _git(path, "commit", "--quiet", "-m", "Publish the map at the root")
+    return path
+
+
+class TestARepositoryRootMap:
+    """A map at the root of its repository is named after it (#2681).
+
+    The root is checked out into the cache entry's ``repo`` directory, whose
+    name is the cache's, not the map's: the resolver named the map ``repo``,
+    asked CARLA for a map of that name and kept its OpenDRIVE as
+    ``repo.xodr``, while the catalogue named it after the repository.
+    """
+
+    def test_resolve_map_names_it_after_the_repository(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map")
+        resolved = resolve_map(f"git+file://{repo}@main", cache=cache)
+        assert resolved.directory.name == "repo"
+        assert resolved.name == "town01-map"
+        assert resolved.derived_xodr().name == "town01-map.xodr"
+        assert [
+            entry.name for entry in list_maps(f"git+file://{repo}@main", cache=cache)
+        ] == [resolved.name]
+
+    def test_the_catalogue_and_the_resolver_agree(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map")
+        (entry,) = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert entry.name == "town01-map"
+        assert resolve_map(entry.source, cache=cache).name == entry.name
+
+    def test_cached_map_names_it_after_the_repository(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map")
+        uri = f"git+file://{repo}@main"
+        resolve_map(uri, cache=cache)
+        cached = cached_map(uri, cache=cache)
+        assert cached is not None
+        assert cached.name == "town01-map"
+        assert cached.derived_xodr().name == "town01-map.xodr"
+
+    def test_a_source_naming_the_osm_at_the_root(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map")
+        resolved = resolve_map(f"git+file://{repo}@main#lanelet2_map.osm", cache=cache)
+        assert resolved.name == "town01-map"
+
+    def test_of_several_opendrive_files_the_one_named_after_the_repository(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map", "other.xodr", "town01-map.xodr")
+        uri = f"git+file://{repo}@main"
+        resolved = resolve_map(uri, cache=cache)
+        assert resolved.xodr_path is not None
+        assert resolved.xodr_path.name == "town01-map.xodr"
+        assert not resolved.xodr_is_derived
+        cached = cached_map(uri, cache=cache)
+        assert cached is not None and cached.xodr_path == resolved.xodr_path
+
+    def test_one_named_repo_is_not_taken_for_the_map(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map", "other.xodr", "repo.xodr")
+        with pytest.raises(MapResolutionError, match="none is named town01-map"):
+            resolve_map(f"git+file://{repo}@main", cache=cache)
+
+    def test_the_derived_opendrive_is_found_under_the_repository_name(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map")
+        uri = f"git+file://{repo}@main"
+        first = resolve_map(uri, cache=cache)
+        first.derived.mkdir(parents=True, exist_ok=True)
+        (first.derived / "repo.xodr").write_text("<OpenDRIVE/>")
+        assert resolve_map(uri, cache=cache).xodr_path is None
+        first.derived_xodr().write_text("<OpenDRIVE/>")
+        again = resolve_map(uri, cache=cache)
+        assert again.xodr_path == first.derived / "town01-map.xodr"
+        assert again.xodr_is_derived
+
+    def test_map_paths_take_the_repository_name_and_map_name_still_wins(
+        self, tmp_path: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(CACHE_ROOT_ENV, str(cache.root))
+        repo = _root_map_repo(tmp_path / "town01-map")
+        uri = f"git+file://{repo}@main"
+        assert resolve_map_paths({"source": uri}).name == "town01-map"
+        named = resolve_map_paths({"source": uri, "name": "Town01"})
+        assert named.name == "Town01"
+        assert named.derived_xodr is not None
+        assert named.derived_xodr.name == "Town01.xodr"
+
+    def test_a_map_in_a_directory_is_still_named_after_it(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        assert resolve_map(_uri(origin_repo), cache=cache).name == "TownA"
+        assert (
+            resolve_map(
+                _uri(origin_repo, "autoware_maps/TownA/lanelet2_map.osm"), cache=cache
+            ).name
+            == "TownA"
+        )

@@ -15,9 +15,12 @@ from autoware_carla_scenario.autoware_stack import devcontainer, devcontainer_te
 #: What devcontainer held before the split that now lives in devcontainer_text.
 _MOVED = ("_VARIABLE", "_interpolate", "_mount_target", "_strip_jsonc")
 
+#: What devcontainer_text has gained since (#2664).
+_ADDED = ("_DEVCONTAINER_VARIABLE", "_interpolate_devcontainer")
+
 #: What devcontainer still takes from devcontainer_text: the parsers it calls
 #: (``_VARIABLE`` is only _interpolate's, and no longer imported, #2217).
-_USED = ("_interpolate", "_mount_target", "_strip_jsonc")
+_USED = ("_interpolate", "_interpolate_devcontainer", "_mount_target", "_strip_jsonc")
 
 
 @pytest.mark.parametrize("name", _USED)
@@ -25,8 +28,8 @@ def test_devcontainer_re_exports_each_moved_name(name: str) -> None:
     assert getattr(devcontainer, name) is getattr(devcontainer_text, name)
 
 
-def test_devcontainer_text_exports_exactly_the_moved_names() -> None:
-    assert sorted(devcontainer_text.__all__) == sorted(_MOVED)
+def test_devcontainer_text_exports_exactly_the_moved_and_added_names() -> None:
+    assert sorted(devcontainer_text.__all__) == sorted(_MOVED + _ADDED)
 
 
 # ---------------------------------------------------------------------------
@@ -111,10 +114,67 @@ def test_strip_jsonc_leaves_parseable_json() -> None:
         ("${1A}", {"1A": "x"}, "${1A}"),
         ("${A", {"A": "x"}, "${A"),
         ("${A:+d}", {"A": "x"}, "${A:+d}"),
+        # #2664: `$$` is Compose's escape for a literal `$`.
+        ("$${A}", {"A": "x"}, "${A}"),
+        ("a$$b", {}, "a$b"),
+        ("$$$${A}", {"A": "x"}, "$${A}"),
+        ("$$${A}", {"A": "x"}, "$x"),
+        # A dev container variable is no Compose one.
+        ("${localEnv:A}", {"A": "x"}, "${localEnv:A}"),
     ],
 )
 def test_interpolate(value: str, env: dict[str, str], expected: str) -> None:
     assert devcontainer_text._interpolate(value, env) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "env", "expected"),
+    [
+        # #2664: the dev container specification's ${localEnv:VAR}, empty
+        # when unset, and ${localEnv:VAR:default}, the default when unset.
+        ("${localEnv:A}", {"A": "x"}, "x"),
+        ("${localEnv:A}", {}, ""),
+        ("${localEnv:A}", {"A": ""}, ""),
+        ("${localEnv:A:d}", {}, "d"),
+        ("${localEnv:A:d}", {"A": "x"}, "x"),
+        ("${localEnv:A:d}", {"A": ""}, ""),
+        ("${localEnv:A:}", {}, ""),
+        # The CLI splits on `:`: the default ends at the next one.
+        ("${localEnv:A:b:c}", {}, "b"),
+        ("${localEnv:A:b:c}", {"A": "x"}, "x"),
+        ("${localEnv:A:a/b}", {}, "a/b"),
+        # A name no variable has is unset, as the CLI looks it up.
+        ("${localEnv:}", {}, ""),
+        ("${localEnv:A-B}", {"A-B": "x"}, "x"),
+        ("${localEnv:A-B}", {}, ""),
+        ("${localEnv:A-B:d}", {}, "d"),
+        ("${env:A}", {"A": "x"}, "x"),
+        ("pre-${localEnv:A}-${B}", {"A": "1", "B": "2"}, "pre-1-2"),
+        # One pass: a host value holding a variable is kept as it is.
+        ("${localEnv:A}", {"A": "a${B}b", "B": "x"}, "a${B}b"),
+        # Compose's, as _interpolate has them.
+        ("${A:-d}", {}, "d"),
+        # `$$` is no escape in devcontainer.json, only in a Compose file.
+        ("$${localEnv:A}", {"A": "x"}, "$x"),
+        ("a$$b", {}, "a$$b"),
+        ("plain", {}, "plain"),
+        # What only a dev container tool resolves.
+        ("${containerEnv:PATH}:/x", {"PATH": "/bin"}, None),
+        ("${localWorkspaceFolder}/x", {}, None),
+        ("${containerWorkspaceFolderBasename}", {}, None),
+        ("${devcontainerId}", {}, None),
+        # No name at all: the CLI refuses it.
+        ("${localEnv}", {"localEnv": "x"}, None),
+        ("${env}", {}, None),
+        ("${containerEnv}", {}, None),
+        # A Compose variable that only begins like one is a Compose variable.
+        ("${localWorkspaceFolderX}", {"localWorkspaceFolderX": "x"}, "x"),
+    ],
+)
+def test_interpolate_devcontainer(
+    value: str, env: dict[str, str], expected: object
+) -> None:
+    assert devcontainer_text._interpolate_devcontainer(value, env) == expected
 
 
 # ---------------------------------------------------------------------------

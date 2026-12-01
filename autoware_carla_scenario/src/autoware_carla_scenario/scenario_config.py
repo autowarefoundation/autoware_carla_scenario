@@ -30,6 +30,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from .number_settings import number_setting
 from .seed import check_whole_number
 from .traffic.config import TrafficConfig, TrafficManagerBackendConfig
 from .traffic.parameters import (
@@ -283,6 +284,8 @@ class EgoVehicleConfig:
     #:   contract, configured by the ``driver`` config group.
     #: * ``"ros2"`` -- ROS 2 nodes over DDS, configured by the ``ros2`` config
     #:   group (the ``ros2`` extra).
+    #: * ``"hils"`` -- ECUs under test, through a ``scenario-hils`` bridge
+    #:   configured by the ``hils`` config group (docs/hils.md).
     entity: str = "autopilot"
 
     #: ``entity: autoware`` only: spawn the ego for CARLA 1.0's native
@@ -298,21 +301,19 @@ def _npc_number(key: str, value: float, default: float) -> float:
 
     A config dataclass is not coerced, so ``spawn_s: "abc"`` would reach
     ``math.isfinite()``, whose ``TypeError`` names no key, and ``true`` would
-    be read as 1.0.  Null is *default* (#2143); a bool, a string or anything
-    ``float()`` refuses (a list) is refused, naming *key* (#2193).
+    be read as 1.0.  Null is *default* (#2143); the rest is
+    :func:`~.number_settings.number_setting`'s, the one check of a number
+    setting (#2676): a bool (numpy's ``bool_`` included), a string, an array
+    or anything ``float()`` refuses (a list) is refused, naming *key*
+    (#2193), and so is an integer too big for a float (``10**400``), rather
+    than with ``float()``'s ``OverflowError``.
 
     Raises:
         ValueError: naming *key* and the value.
     """
     if value is None:
         return default
-    if isinstance(value, bool) or isinstance(value, str):
-        raise ValueError(f"{key} must be a number, got {value!r}")
-    try:
-        number = float(value)
-    except TypeError:
-        raise ValueError(f"{key} must be a number, got {value!r}") from None
-    return number
+    return number_setting(key, value)
 
 
 @dataclass

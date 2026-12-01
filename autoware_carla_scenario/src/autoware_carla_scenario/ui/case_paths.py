@@ -334,10 +334,27 @@ def _summary_is_current(directory: Path) -> bool:
     return latest <= summary
 
 
+def _job_of(directory: Path, path: Path) -> Optional[int]:
+    """The case index of *path*, an entry of the multirun session directory
+    *directory*, when it is a job directory :func:`job_dir` opens: named by
+    :func:`job_index`, a directory, and resolving under *directory*
+    (:func:`contained`). A job that is a symbolic link out of the viewer's
+    base is none, so that the session list and the compare page neither
+    count nor read a job the session page refuses (#2667). ``None``
+    otherwise: the one rule every reader of a session's jobs keeps them by."""
+    index = job_index(path.name)
+    if index is None or not path.is_dir() or contained(directory, path.name) is None:
+        return None
+    return index
+
+
 def _job_indices(directory: Path, session_type: str) -> list[int]:
-    """The case indices of a multirun or single session in *directory*."""
+    """The case indices of a multirun or single session in *directory*: a
+    multirun session's jobs (:func:`_job_of`); a single run's one case, 0,
+    when the directory holds one (:func:`_only_case`), none otherwise, as the
+    session list and the session page list it (#2667)."""
     if session_type != "multirun":
-        return [0]
+        return [0] if _only_case(directory) is not None else []
     indices: list[int] = []
     try:
         entries = list(directory.iterdir())
@@ -346,8 +363,8 @@ def _job_indices(directory: Path, session_type: str) -> list[int]:
         # it can show, as _stems_in() finds none (#2183).
         return indices
     for p in entries:
-        index = job_index(p.name)
-        if index is not None and p.is_dir():
+        index = _job_of(directory, p)
+        if index is not None:
             indices.append(index)
     return sorted(indices)
 

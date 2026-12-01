@@ -15,6 +15,21 @@ resolve, onto the lane beside by position. On the nishishinjuku fixture,
 relative to an entity, not to the route) still steps through the routing
 graph only.
 
+## `scenario_hash` leaves `map.no_3d_model_lanelet_ids` out
+
+A run's `scenario_hash` no longer digests `map.no_3d_model_lanelet_ids`:
+only a sweep's constraints read it (`${map.no_3d_model_lanelet_ids}`), and a
+concrete case's picks are already resolved into its config, so nothing
+simulated changes with it (#2676, [WOSAC Rollouts](wosac.md#are-they-rollouts)).
+Every run's hash changes once, since the `scenario` command's config always
+holds the list (`[]` by default, a list of ids under `map=nishishinjuku`): a
+run has another hash than the same run under an earlier release, so
+`scenario-wosac pack` refuses
+rollouts recorded before and after the change as different scenarios:
+record them again with one release. Runs that differ only in that list,
+say one recorded before and one after `detect-no-3d-model` added an id, are
+now rollouts of one scenario.
+
 ## Route searches count lanes the routing graph does not relate
 
 A route search's lanes beside, opposite lane and roadside poses now also

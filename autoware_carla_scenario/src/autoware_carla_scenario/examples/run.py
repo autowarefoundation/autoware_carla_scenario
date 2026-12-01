@@ -2260,7 +2260,7 @@ def _resolve_scenario_glob(pattern: str) -> list[str]:
     viewer's launcher resolves its patterns with the same
     :func:`~autoware_carla_scenario.scenario_glob.resolve_scenario_glob`.
     An invalid pattern (a ``**`` that is not a whole path component, a
-    leading ``/`` or a ``..`` component), like one that matches nothing, is
+    leading or trailing ``/`` or a ``..`` component), like one that matches nothing, is
     reported on stderr, with the closest configs, and exits with status 2, as
     ``scenario-check`` and ``scenario-expand`` report it
     (:func:`~autoware_carla_scenario.examples.compose_errors.resolve_scenarios`).
@@ -3025,8 +3025,18 @@ def check_run_extras(cfg: DictConfig) -> None:
     build_t4_recorder(cfg)
 
 
+#: The launchers that run a batch's cases elsewhere, as the tasks of a SLURM
+#: array (docs/slurm.md) or of a Flyte workflow (docs/flyte.md): each one's
+#: name and the command that runs its cases again.
+_REMOTE_LAUNCHERS: dict[str, tuple[str, str]] = {
+    "slurm": ("SLURM", "scenario-slurm"),
+    "flyte": ("Flyte", "scenario-flyte"),
+}
+
+
 def _batch_launcher(configs: list[DictConfig]) -> str:
-    """``launcher.type`` the batch's configs share: ``local`` or ``slurm``.
+    """``launcher.type`` the batch's configs share: ``local``, ``slurm`` or
+    ``flyte``.
 
     Exits with an error when they differ, name an unknown launcher, or select
     SLURM where there is no ``sbatch``.
@@ -3279,16 +3289,31 @@ def run_batch(
         sys.exit(1)
 
     launcher = _batch_launcher(configs)
-    if resumed is not None and launcher == "slurm":
+    # Its cases run elsewhere, as the tasks of a SLURM array or of a Flyte
+    # workflow: this process only checks and records them.
+    remote_tasks = launcher != "local"
+    if resumed is not None and remote_tasks:
+        name, tool = _REMOTE_LAUNCHERS[launcher]
         print(  # noqa: T201
-            "Error: --resume-into is for a local batch; a SLURM batch's cases "
-            "are run again with scenario-slurm",
+            f"Error: --resume-into is for a local batch; a {name} batch's cases "
+            f"are run again with {tool}",
             file=sys.stderr,
         )
         sys.exit(2)
     if wait is not None and launcher != "slurm":
         print("Error: --no-wait is for launcher=slurm only", file=sys.stderr)  # noqa: T201
         sys.exit(2)
+    flyte_settings = None
+    if launcher == "flyte":
+        # Its launcher settings, before anything is built (docs/flyte.md).
+        from ..flyte.settings import FlyteSettings  # noqa: PLC0415
+        from ..slurm.submit import batch_launcher  # noqa: PLC0415
+
+        try:
+            flyte_settings = FlyteSettings.from_mapping(batch_launcher(configs))
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+            sys.exit(1)
 
     # Before anything is built: a batch asking for Rerun recordings without
     # the extra installed is refused at once (RerunUnavailableError).  Under
@@ -3299,11 +3324,11 @@ def run_batch(
     # T4Scenes at a step that does not fit the tick.
     build_t4_recorder(*configs)
     build_t4scene_exporter(*configs)
-    if rerun is not None and launcher == "slurm":
+    if rerun is not None and remote_tasks:
         rerun.close()
         rerun = None
     # Under SLURM the file is the nodes' (slurm/worker.py): only one is named.
-    if launcher == "slurm":
+    if remote_tasks:
         canvas_config(*configs)
     else:
         apply_canvas(*configs)
@@ -3369,6 +3394,30 @@ def run_batch(
     run_stems = all_stems[len(kept) :]
     kept_errored = [i for i, result in enumerate(kept) if result.errored]
 
+    if flyte_settings is not None:
+        # The cases run as the tasks of a Flyte workflow, each on a CARLA of
+        # its own; nothing is submitted from here (docs/flyte.md).
+        from ..flyte.prepare import prepare_batch  # noqa: PLC0415
+
+        del scenarios
+        sys.exit(
+            prepare_batch(
+                settings=flyte_settings,
+                scenario_names=scenario_names,
+                cases=cases,
+                labels=labels,
+                case_overrides=case_overrides,
+                configs=configs,
+                scenario_classes=scenario_classes,
+                overrides=overrides,
+                expand=expand,
+                output_dir=output_dir,
+                build_scenario_fn=build_scenario_fn,
+                batch_settings=batch_settings_cases(
+                    configs, heavy_metrics=heavy_metrics
+                ),
+            )
+        )
     if launcher == "slurm":
         # The cases run as SLURM array tasks, each on a CARLA of its own, and
         # write their outputs here under the names this batch would give them
@@ -5067,12 +5116,14 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
     scenario_value, remaining = _extract_scenario_override(sys.argv)
     # A SLURM launcher runs a batch, so a single scenario selected with it runs
     # as one too: --multirun's cases, or the scenario once, as SLURM tasks.
-    slurm = launcher_requested_in_argv(remaining) == "slurm"
-    if slurm and scenario_value is None and not asks_for_no_job(sys.argv):
+    # So does a Flyte launcher (docs/flyte.md), which prepares one.
+    requested = launcher_requested_in_argv(remaining)
+    remote = requested in _REMOTE_LAUNCHERS
+    if remote and scenario_value is None and not asks_for_no_job(sys.argv):
         # @hydra.main would compose the default scenario and run it here,
         # ignoring the launcher (#2089).
         print(  # noqa: T201
-            "Error: launcher=slurm runs a batch: name its scenarios with "
+            f"Error: launcher={requested} runs a batch: name its scenarios with "
             "scenario=<name or glob>",
             file=sys.stderr,
         )
@@ -5094,7 +5145,7 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
         scenario_value = names[0]
     if (
         scenario_value is not None
-        and (_is_glob_pattern(scenario_value) or slurm)
+        and (_is_glob_pattern(scenario_value) or remote)
         and not no_job
     ):
         # --multirun runs every case of each scenario's sweep in the batch's

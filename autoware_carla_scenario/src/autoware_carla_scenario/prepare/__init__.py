@@ -91,8 +91,8 @@ class Backend(Protocol):
 
         Args:
             log_dir: Where its output goes; ``None`` keeps its own.
-            gpu: The GPU (``nvidia-smi`` index) it was placed on, for one
-                that needs a GPU.
+            gpu: The GPU (``nvidia-smi`` index, as this process reads it) it
+                was placed on, for one that needs a GPU.
 
         Raises:
             BackendError: If it could not be started or never answered.

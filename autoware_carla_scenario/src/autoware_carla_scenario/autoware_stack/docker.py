@@ -41,6 +41,7 @@ import errno
 import hashlib
 import logging
 import os
+import random
 import shlex
 import socket
 import subprocess
@@ -522,6 +523,7 @@ class DockerAutowareLauncher:
     _prepared: bool
     _episodes: int
     _log_stem: Optional[str]
+    _name_token: str
 
     def __init__(
         self, config: DockerAutowareConfig, *, log_dir: Optional[Path] = None
@@ -535,6 +537,12 @@ class DockerAutowareLauncher:
         self._prepared = False
         self._episodes = 0
         self._log_stem = None
+        # In every container name, after the pid: a killed run's leftover
+        # never holds the name of a later run that comes back with its host
+        # and pid (#2664), nor one launcher's another's in this process.
+        # A generator of its own, seeded from the OS: one a scenario seeded
+        # (random.seed()) would give every run the same token.
+        self._name_token = f"{random.Random().getrandbits(32):08x}"
 
     @property
     def config(self) -> DockerAutowareConfig:
@@ -620,7 +628,7 @@ class DockerAutowareLauncher:
         episode = AutowareEpisode(self._episodes, name, bridge_address)
         self._episodes += 1
         assert self._container is not None  # noqa: S101 - set by prepare()
-        container = f"{self._config.container_prefix}-{os.getpid()}-{episode.index:03d}"
+        container = f"{self._container_stem()}-{episode.index:03d}"
         launch = [fill_placeholders(arg, episode) for arg in self._config.launch]
         if TYPE_CHECKING:
             # bridge_command() takes the ROS parameters as `Mapping[str, Any]`,
@@ -780,6 +788,12 @@ class DockerAutowareLauncher:
         runs nothing (``exited``, ``created``, ``dead``), and only named in a
         warning otherwise.  The owner is looked up in this process's pid
         namespace (see :data:`OWNER_LABEL`).
+
+        One owned by this process's own host and pid reads as live and is
+        kept: from a pid namespace of its own (the packed image run as PID 1),
+        a killed run that had them cannot be told from one running beside
+        this one.  It does not block this run, whose container names carry a
+        token of their own (:meth:`_container_stem`, #2664).
         """
         listed = self._docker(
             "ps",
@@ -792,6 +806,8 @@ class DockerAutowareLauncher:
         )
         ids: list[str] = []
         unknown: list[str] = []
+        own: list[str] = []
+        own_owner = _owner_value()
         for line in listed.stdout.splitlines():
             fields = line.split("\t")
             container = fields[0].strip()
@@ -803,6 +819,9 @@ class DockerAutowareLauncher:
             owner = ""
             if len(fields) > 2:
                 owner = fields[2].strip()
+            if owner == own_owner and state == "running":
+                # Kept, as any live owner's, but named (#2664).
+                own.append(container)
             alive = _owner_alive(owner)
             if alive is None:
                 if state in _STOPPED_STATES:
@@ -820,6 +839,20 @@ class DockerAutowareLauncher:
                 OWNER_LABEL,
                 " ".join(unknown),
             )
+        if own:
+            logger.warning(
+                "Leaving %d running Autoware container(s) labelled with this "
+                "process's own host and pid (%s): %s. Another launcher of this "
+                "process may have started them, or a killed earlier run that "
+                "had this host and pid (a packed image run as PID 1), whose "
+                "stack may still be publishing into this ROS graph. Run the "
+                "image with `--pid host`, or remove them with "
+                "`docker rm --force %s`.",
+                len(own),
+                own_owner,
+                " ".join(own),
+                " ".join(own),
+            )
         if ids:
             logger.warning("Removing %d leftover Autoware container(s)", len(ids))
             # A list, not `*ids`: Codon 0.19 unpacks only a tuple into a call.
@@ -828,7 +861,11 @@ class DockerAutowareLauncher:
     def _resolve_container(self) -> DevContainer:
         config = self._config
         try:
-            container = read_devcontainer(self._workspace, config.devcontainer)
+            # The image named outright, when one is: the dev container's
+            # mount and environment are still its (#2664).
+            container = read_devcontainer(
+                self._workspace, config.devcontainer, image=config.image
+            )
         except ValueError as exc:
             if config.image is None:
                 raise AutowareStackError(str(exc)) from exc
@@ -1006,7 +1043,7 @@ class DockerAutowareLauncher:
         if self._has_image(tag):
             logger.info("Workspace dependencies: %s", tag)
             return tag
-        name = f"{self._config.container_prefix}-{os.getpid()}-deps"
+        name = f"{self._container_stem()}-deps"
         # The image's aw user has password-less sudo, which rosdep uses for
         # apt; unresolvable keys (-r) are logged, not fatal: the dev container
         # runs with them missing as well.
@@ -1103,6 +1140,11 @@ class DockerAutowareLauncher:
             image,
         ]
 
+    def _container_stem(self) -> str:
+        """``<container_prefix>-<pid>-<token>``, what this launcher's
+        container names start with: the token is this launcher's own."""
+        return f"{self._config.container_prefix}-{os.getpid()}-{self._name_token}"
+
     def _container_mount(self) -> str:
         assert self._container is not None  # noqa: S101 - set by _resolve_container()
         return self._container.workspace_mount
@@ -1175,7 +1217,7 @@ class DockerAutowareLauncher:
 
     def _build(self) -> None:
         assert self._container is not None  # noqa: S101 - set by _resolve_container()
-        name = f"{self._config.container_prefix}-{os.getpid()}-build"
+        name = f"{self._container_stem()}-build"
         script = (
             'source "/opt/ros/${ROS_DISTRO}/setup.bash" && '
             f"cd {shlex.quote(self._container.workspace_mount)} && "

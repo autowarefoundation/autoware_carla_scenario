@@ -323,7 +323,11 @@ For the length of the run the action is the entity's only driver. A vehicle is
 taken back from the [traffic backend](traffic_backends.md) first
 (`TrafficBackend.release`); an ego driven by an external stack (Autoware, a
 driver policy) is refused, because two authorities on one vehicle is not a
-scenario anyone wrote.
+scenario anyone wrote: it moves nothing, with one warning, and its run ends as
+an arrived one does (at once, or when its `until` holds).
+An entity with no actor yet (a mesoscopic one its backend keeps out of the
+world) is waited for, with one warning a run, and the run begins on the first
+tick it has one.
 
 The action stays `runningState` until the entity reaches the end of the
 trajectory: the last vertex's time with a timing, the end of the path without
@@ -544,8 +548,13 @@ then). Vertices before the point a run starts from (`initial_distance_offset`)
 are not checked. A repeating action (`once=False`) re-arms every condition at
 the start of each run, and a **closed** path -- which cannot carry times --
 checks its conditions again on every lap, in `POSITION` and `FOLLOW` alike.
-Whatever state a condition object keeps is its own: a latched
-`StickyCondition` stays latched.
+The conditions are reset (`BaseCondition.reset`) where the action's `until`
+is: before each scenario run -- a retry, a second `run_all()` -- and as each
+run of a repeating action after its first begins, so a latch or a hold timed
+in an earlier run is not this one's; they are closed with the action. Within
+a run, whatever state a condition object keeps is its own: a
+`StickyCondition` latched on one lap of a closed path stays latched on the
+next.
 
 ```python
 from autoware_carla_scenario import (

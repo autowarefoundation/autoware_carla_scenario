@@ -425,7 +425,7 @@ def test_the_ros2_config_refuses_a_nan_rear_axle_offset() -> None:
     with pytest.raises(ValueError, match="rear_axle_offset_m must be finite"):
         Ros2EgoConfig(rear_axle_offset_m=_NAN)
     assert Ros2EgoConfig(rear_axle_offset_m=-1.4).rear_axle_offset_m == -1.4
-    assert _source(pair_window_s=0.0).pair_window_s == 0.0
+    assert _source(pair_window_s=0.01).pair_window_s == 0.01
 
 
 @pytest.mark.parametrize("profile", ["default", "visionpilot_safety_island"])

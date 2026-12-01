@@ -212,6 +212,24 @@ def test_where_the_maps_files_sit_is_not_part_of_it() -> None:
     )
 
 
+def test_the_maps_sweep_only_lanelets_are_not_part_of_it() -> None:
+    """``detect-no-3d-model`` adding or reordering an id in a map's config
+    changes nothing a concrete case simulates: only a sweep's constraints
+    read ``map.no_3d_model_lanelet_ids`` (#2676)."""
+    base = _config(map={"name": "NishishinjukuMap"})
+    for ids in ([], [3, 1, 2], [1, 2, 3, 4]):
+        changed = _config(
+            map={"name": "NishishinjukuMap", "no_3d_model_lanelet_ids": ids}
+        )
+        assert scenario_hash(changed, CLASS) == scenario_hash(base, CLASS), ids
+    # Only the map's: the same key elsewhere is the scenario's.
+    assert scenario_hash(
+        _config(scenario={"name": "cut_in", "no_3d_model_lanelet_ids": [1]}), CLASS
+    ) != scenario_hash(
+        _config(scenario={"name": "cut_in", "no_3d_model_lanelet_ids": [2]}), CLASS
+    )
+
+
 def test_where_the_traffic_backend_keeps_its_files_is_not_part_of_it() -> None:
     """A SLURM node with a network cache of its own, another SUMO executable
     or SUMO's floating car data recorded is one scenario (#2620); the

@@ -33,6 +33,13 @@ path (#2481).  The map is told by ``map.name``, and by ``map.source`` and
 is not read here; the run's trajectory log records each map file's SHA-256
 (its ``map`` record, docs/trajectory_log.md).
 
+Nor is :data:`MAP_SWEEP_SETTINGS` -- ``map.no_3d_model_lanelet_ids``, the
+lanelets a sweep's constraints keep its picks off
+(``${map.no_3d_model_lanelet_ids}``) -- which nothing reads at run time: a
+concrete case's picks are already resolved into its config, so
+``detect-no-3d-model`` adding or reordering an id in a map's config changes
+nothing simulated, and leaves the hash as it was (#2676).
+
 Nor are where the traffic backend keeps its files and how it is watched or
 recorded: of ``traffic.options``, :data:`TRAFFIC_LOCAL_OPTIONS` --
 ``cache_dir`` (where converted SUMO networks are cached on this machine),
@@ -71,6 +78,7 @@ from collections.abc import Mapping
 from typing import Any
 
 __all__ = [
+    "MAP_SWEEP_SETTINGS",
     "OTHER_SECTIONS",
     "SCENARIO_SECTIONS",
     "SCENARIO_SETTINGS",
@@ -132,6 +140,12 @@ SCENARIO_SETTINGS: tuple[tuple[str, str], ...] = (("server", "fog_density_scale"
 #: floating car data is recorded (``fcd_output``).  Left out of the digest.
 TRAFFIC_LOCAL_OPTIONS: tuple[str, ...] = ("cache_dir", "binary", "fcd_output")
 
+#: The ``map`` settings read only by a sweep's constraints
+#: (``${map.no_3d_model_lanelet_ids}``, already resolved into a concrete
+#: case) and by the editor: nothing simulated reads them.  Left out of the
+#: digest (#2676).
+MAP_SWEEP_SETTINGS: tuple[str, ...] = ("no_3d_model_lanelet_ids",)
+
 #: Settings named so say where a run connects, not what it simulates.
 _ENDPOINTS = frozenset(("host", "address", "port"))
 
@@ -173,7 +187,8 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
         config: A run's config, resolved, as plain mappings and lists (what
             ``OmegaConf.to_container(cfg, resolve=True)`` returns).  Only its
             :data:`SCENARIO_SECTIONS` are read, without their endpoint
-            settings, the ``map`` section's paths and the
+            settings, the ``map`` section's paths and
+            :data:`MAP_SWEEP_SETTINGS`, the
             :data:`TRAFFIC_LOCAL_OPTIONS` of ``traffic.options``, and the
             :data:`SCENARIO_SETTINGS` set in it; ``seed`` is not one of them.
             A number is digested by its value: ``15`` and ``15.0`` are one,
@@ -191,7 +206,9 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
     map_section = sections.get("map")
     if isinstance(map_section, dict):
         sections["map"] = {
-            key: item for key, item in map_section.items() if not _is_map_path(key)
+            key: item
+            for key, item in map_section.items()
+            if not _is_map_path(key) and key not in MAP_SWEEP_SETTINGS
         }
     traffic = sections.get("traffic")
     if isinstance(traffic, dict):

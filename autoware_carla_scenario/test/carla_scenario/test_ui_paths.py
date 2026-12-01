@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from autoware_carla_scenario.ui import app as app_module
-from autoware_carla_scenario.ui import cases, scanner
+from autoware_carla_scenario.ui import cases, results, scanner
 
 SECRET = "TOP-SECRET-LOG-CONTENT"
 
@@ -152,6 +152,37 @@ def test_a_multirun_job_symlinked_out_of_the_base_is_not_read(base: Path) -> Non
     assert scanner.load_session(base, "multirun", "2026-01-01", "00-00-00") == []
     assert scanner.load_scenario(base, "multirun", "2026-01-01", "00-00-00", 0) is None
     assert cases.case_files(base, "multirun", "2026-01-01", "00-00-00", 0) is None
+
+
+def test_a_multirun_job_symlinked_out_of_the_base_is_neither_listed_nor_compared(
+    base: Path,
+) -> None:
+    """The session list and the compare/ODD pages keep only the jobs the
+    session page opens (#2667)."""
+    session = base / "multirun" / "2026-01-01" / "00-00-00"
+    (session / "0").mkdir(parents=True)
+    (session / "0" / "Cut_result.json").write_text(
+        json.dumps({"scenario": "cut_in", "passed": True, "message": ""})
+    )
+    (session / "1").symlink_to(base.parent / "0", target_is_directory=True)
+
+    (summary,) = scanner.scan_sessions(base)
+    assert (summary.total_count, summary.passed_count, summary.pending_count) == (
+        1,
+        1,
+        0,
+    )
+    assert summary.scenario_name == "cut_in"
+    found = results.load_results(base, "multirun", "2026-01-01", "00-00-00")
+    assert [r.index for r in found] == [0]
+    assert results.pending_count(found) == 0
+    assert SECRET not in str(
+        results.session_scenarios(base, "multirun", "2026-01-01", "00-00-00")
+    )
+    assert [
+        it.index
+        for it in scanner.load_session(base, "multirun", "2026-01-01", "00-00-00")
+    ] == [0]
 
 
 @pytest.mark.parametrize("session_type", ["single", "batch", "multirun"])

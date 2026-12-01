@@ -14,6 +14,7 @@ The package provides these CLI commands:
 | [`scenario-setup`](installation.md) | argparse | Download a CARLA server (CARLA 1.0 by default) for the runner to launch |
 | [`scenario-check`](typecheck.md) | Hydra compose | Compile scenarios with Codon without running them (the static check the runner makes before a run) |
 | [`scenario-slurm`](slurm.md#following-collecting-resubmitting) | argparse | Follow, collect, resubmit or cancel a batch run as SLURM array jobs (`launcher=slurm`) |
+| [`scenario-flyte`](flyte.md#scenario-flyte) | argparse | List, run, collect or resubmit the tasks of a batch prepared for a Flyte workflow (`launcher=flyte`) |
 | [`scenario-gate`](gate.md#judging-scenario-gate) | argparse | Judge logical scenarios' gates (runs, success rate, coverage, trajectory consistency) from their runs' gate records, or compare a baseline's runs with a candidate's for regressions |
 | [`scenario-odd`](odd.md#checking-an-odd) | argparse | Check an ODD and show its buckets; `scenario-odd route` checks scenarios' planned routes against it on the Lanelet2 map |
 | [`scenario-coverage`](coverage.md) | argparse | Merge the coverage files of scenario runs into an ODD/scenario coverage report |
@@ -113,7 +114,8 @@ them. A trailing `**` means everything below it and is read as `**/*`, so
 `scenario/`. A `**` inside a component (`lane_change/**left`) is refused with
 an error naming the pattern, and so is a pattern that could reach outside
 `scenario/`: one starting with `/` (`/lane_change/*`) or with a `..` component
-(`../*`). A pattern that matches no config is refused too, naming the closest
+(`../*`). One ending in `/` (`lane_change/**/`) names a directory, not
+configs, and is refused as well: write `lane_change/**`. A pattern that matches no config is refused too, naming the closest
 ones and listing every config, as `scenario-check` and `scenario-expand`
 refuse it; both exit 2 before anything runs. Only files are selected, and nothing hidden: a dangling symlink, or a
 path with a component below `scenario/` that starts with `.` (an editor's
@@ -1530,8 +1532,9 @@ xodr_path: ${oc.env:NISHISHINJUKU_XODR_PATH,path/to/default.xodr}
 
 In the parameter tables below, **Default** is the value a key takes when the
 scenario's YAML omits it (the dataclass default in `examples/configs.py`), and
-**Shipped** is the value the shipped config (`examples/conf/scenario/...`) sets,
-or — when it ships the default. Every shipped config lists every key of its
+**Shipped** is the value the shipped config (`examples/conf/scenario/...`) sets
+(`null` where it sets one), or "per config" where the shipped configs differ
+(see the table of configs above it). Every shipped config lists every key of its
 config class, so a `scenario.<key>=` override reaches any of them without `+`.
 
 A run or batch refuses a value out of its key's bounds before anything starts,
@@ -1547,9 +1550,9 @@ compares against -- `min_speed_kmh`, `speed_check_delay_seconds`,
 never fire, or always hold, and the run pass or fail on nothing. Speeds and
 margins that may be 0 -- `npc_initial_speed_kmh`, `npc_speed_kmh`,
 `ego_speed_kmh`, `speed_threshold`, `standstill_speed_mps`,
-`stop_line_tolerance_m`, `pass_beyond_m`, `turn_back_within_m`,
-`turn_back_ttc_s` and `turn_back_distance_m` -- must be finite and not
-negative, and `stop_zone_min_m` must not be past `stop_zone_max_m`. A
+`stop_line_tolerance_m`, `stop_line_distance_m`, `pass_beyond_m`,
+`turn_back_within_m`, `turn_back_ttc_s` and `turn_back_distance_m` -- must be
+finite and not negative, `npc_ahead_m` must be finite, and `stop_zone_min_m` must not be past `stop_zone_max_m`. A
 `null` still turns an optional check off.
 
 Each of these numbers must be a number: an int (Hydra reads
@@ -1557,7 +1560,12 @@ Each of these numbers must be a number: an int (Hydra reads
 as 1 or 0, a quoted string (`'10'`) or a `null` where no check is optional is
 refused, naming the key (`Error: scenario.timeout_seconds must be a number,
 got None`, #1818); `max_steering_reversals` and `max_turn_indicator_changes`
-must be whole numbers. The scenario's word settings are checked too: `cut_in`'s `side`
+must be whole numbers, and so must the lanelet ids `npc_lanelet_id` and each
+of `expected_route_lanelet_ids` (`true` would name lanelet 1). The switches
+-- `pass_on_last_lanelet`, `opposite_turn_indicator_fails`,
+`fail_on_leaving_lane`, `fail_on_any_collision`, `red_light` and
+`nade_challenge_npcs` -- must be `true` or `false`: a quoted `'false'` is
+text, which would read as true (#2672). The scenario's word settings are checked too: `cut_in`'s `side`
 must be `left` or `right`, and `intersection_passing`'s `turn_direction`
 `left`, `right`, `straight` or `null` (straight through, with no turn
 action). The check builds the scenario's config class with the keys it
@@ -1570,10 +1578,10 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 | Config | `turn_direction` | `timeout_seconds` | `min_speed_kmh` | Description |
 |--------|------------------|-------------------|-----------------|-------------|
 | `intersection_passing/straight` | `straight` | `15.0` | `3.0` | Drive straight through intersection |
-| `intersection_passing/left_turn` | `left` | `20.0` | — | Left turn at intersection |
-| `intersection_passing/right_turn` | `right` | `20.0` | — | Right turn at intersection |
-| `intersection_passing/right_turn_sweep` | `right` | `60.0` | — | Right turn from a standstill; its sweep takes right turns behind a traffic-light stop line |
-| `intersection_passing/straight_3npc` | — (`null`) | `10.0` | — | Straight with 3 NPC vehicles, no `TurnAction` |
+| `intersection_passing/left_turn` | `left` | `20.0` | `null` | Left turn at intersection |
+| `intersection_passing/right_turn` | `right` | `20.0` | `null` | Right turn at intersection |
+| `intersection_passing/right_turn_sweep` | `right` | `60.0` | `null` | Right turn from a standstill; its sweep takes right turns behind a traffic-light stop line |
+| `intersection_passing/straight_3npc` | `null` | `10.0` | `null` | Straight with 3 NPC vehicles, no `TurnAction` |
 
 **Scenario-specific parameters:**
 
@@ -1583,14 +1591,14 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 | `scenario.pass_on_last_lanelet` | bool | `false` | `false` | Pass only once the ego is on the route's last lanelet itself (its lane, and so its direction), not anywhere on that lanelet's road; `false` lets a turn onto the oncoming lane of the right road pass |
 | `scenario.timeout_seconds` | float | `5.0` | per config (above) | Maximum scenario duration |
 | `scenario.min_speed_kmh` | float \| null | null | per config (above) | Minimum ego speed (fail if below; positive). `null` disables check |
-| `scenario.speed_check_delay_seconds` | float | `0.3` | — | Grace period before speed check starts |
+| `scenario.speed_check_delay_seconds` | float | `0.3` | `0.3` | Grace period before speed check starts |
 | `scenario.turn_direction` | str \| null | null | per config (above) | `"left"`, `"right"` or `"straight"` registers a `TurnAction` for that direction; `null` registers none |
-| `scenario.turn_indicator_before_m` | float \| null | null | — | From this many metres before the junction (the stop line at the start of the route's first lanelet) until it is on that lanelet, the ego must show the indicator of `turn_direction` (`left` or `right`); it fails once it has not for `turn_indicator_grace_seconds`. Must be finite and positive. `null` disables the check |
-| `scenario.turn_indicator_grace_seconds` | float | `0.5` | — | How long the indicator may be wrong before the run fails |
-| `scenario.max_steering_reversals` | int \| null | null | — | Fail once the steering has turned back this many times since the start (the `steering_reversals` metric, [metrics.md](metrics.md#weaving)). `null` disables the check |
-| `scenario.max_turn_indicator_changes` | int \| null | null | — | Fail once the turn indicators have changed this many times since the start, counted apart from the steering (the `turn_indicator_changes` metric). `null` disables the check |
-| `scenario.opposite_turn_indicator_fails` | bool | `false` | — | Fail once the ego, not yet on the road of the route's last lanelet (any of its lanes), has shown the other side's indicator for `turn_indicator_grace_seconds`: a left turn signalled right. Out of the junction, the other side's indicator is the next turn's. Needs a `turn_direction` of `left` or `right` |
-| `scenario.npc_vehicles` | list | `[]` | 3 vehicles (`straight_3npc`), else — | NPC vehicle configurations (see below) |
+| `scenario.turn_indicator_before_m` | float \| null | null | null | From this many metres before the junction (the stop line at the start of the route's first lanelet) until it is on that lanelet, the ego must show the indicator of `turn_direction` (`left` or `right`); it fails once it has not for `turn_indicator_grace_seconds`. Must be finite and positive. `null` disables the check |
+| `scenario.turn_indicator_grace_seconds` | float | `0.5` | `0.5` | How long the indicator may be wrong before the run fails |
+| `scenario.max_steering_reversals` | int \| null | null | null | Fail once the steering has turned back this many times since the start (the `steering_reversals` metric, [metrics.md](metrics.md#weaving)). `null` disables the check |
+| `scenario.max_turn_indicator_changes` | int \| null | null | null | Fail once the turn indicators have changed this many times since the start, counted apart from the steering (the `turn_indicator_changes` metric). `null` disables the check |
+| `scenario.opposite_turn_indicator_fails` | bool | `false` | `false` | Fail once the ego, not yet on the road of the route's last lanelet (any of its lanes), has shown the other side's indicator for `turn_indicator_grace_seconds`: a left turn signalled right. Out of the junction, the other side's indicator is the next turn's. Needs a `turn_direction` of `left` or `right` |
+| `scenario.npc_vehicles` | list | `[]` | 3 vehicles (`straight_3npc`), else `[]` | NPC vehicle configurations (see below) |
 
 **NPC vehicle configuration:**
 
@@ -1662,16 +1670,16 @@ Tests that the ego vehicle correctly stops at a red light and proceeds after gre
 |-----------|------|---------|---------|-------------|
 | `scenario.light_switch_delay_seconds` | float | `3.0` | `5.0` | Delay before switching red to green |
 | `scenario.timeout_seconds` | float | `5.0` | `8.0` | Maximum scenario duration; ignored when `timeout_after_green_seconds` is set. Must be above `light_switch_delay_seconds` plus 0.5 s (`GREEN_DEPARTURE_CHECK_SECONDS`), when the run can first pass |
-| `scenario.timeout_after_green_seconds` | float \| null | null | — | The timeout counted from the green instead: `light_switch_delay_seconds` plus this, in place of `timeout_seconds`, overrides included. Must be above 0.5 s (`GREEN_DEPARTURE_CHECK_SECONDS`). `null` uses `timeout_seconds` |
-| `scenario.stop_line_distance_m` | float \| null | null | — | Moves the ego along its lane so that its front bumper starts this many metres before the stop line ahead. `null` leaves the spawn pose as it is |
+| `scenario.timeout_after_green_seconds` | float \| null | null | null | The timeout counted from the green instead: `light_switch_delay_seconds` plus this, in place of `timeout_seconds`, overrides included. Must be above 0.5 s (`GREEN_DEPARTURE_CHECK_SECONDS`). `null` uses `timeout_seconds` |
+| `scenario.stop_line_distance_m` | float \| null | null | null | Moves the ego along its lane so that its front bumper starts this many metres before the stop line ahead. `null` leaves the spawn pose as it is |
 | `scenario.stop_zone_min_m` | float | `0.0` | `0.0` | Near end of the stop zone: metres before the stop line, as the `stop_line_distance_m` measure reads it |
 | `scenario.stop_zone_max_m` | float | `3.0` | `3.0` | Far end of the stop zone; standing still farther back until the green fails the run |
 | `scenario.stop_line_tolerance_m` | float | `0.0` | `0.0` | How far the front bumper may pass the stop line on red before the run fails for running the red; that far past counts as at the line for the stop zone |
 | `scenario.standstill_seconds` | float | `0.5` | `0.5` | How long the ego has to stand still in the stop zone, before the green, for it to count as stopped there (latched once it has) |
 | `scenario.standstill_speed_mps` | float | `0.1` | `0.1` | Speed (m/s) at or below which the ego stands still |
 | `scenario.departure_speed_kmh` | float \| null | null | `10.0` | Speed (km/h) the ego must reach after green to pass; `null` uses `moving_speed_kmh` |
-| `scenario.moving_speed_kmh` | float | `1.0` | — | The departure speed when `departure_speed_kmh` is `null`; no longer judges the red phase |
-| `scenario.merging_time_seconds` | float | `0.5` | — | Deprecated and unused; kept so configs that set it still load |
+| `scenario.moving_speed_kmh` | float | `1.0` | `1.0` | The departure speed when `departure_speed_kmh` is `null`; no longer judges the red phase |
+| `scenario.merging_time_seconds` | float | `0.5` | `0.5` | Deprecated and unused; kept so configs that set it still load |
 
 **Behavior:**
 - Sets all traffic lights to RED initially
@@ -1726,7 +1734,7 @@ ahead and placing NPC1 by the measured gap).
 | `scenario.side` | str | `"left"` | per config (above) | The side of the ego NPC1 comes from: `"left"` or `"right"` |
 | `scenario.npc_lanelet_id` | int | `0` | per config (above) | The lanelet beside the ego's spawn lanelet NPC1 starts on; a sweep binds it to the lane beside the pick |
 | `scenario.npc_ahead_m` | float | `10.0` | `10.0` | How far ahead of the ego NPC1 starts, along its lanelet (m) |
-| `scenario.npc_gap_m` | float \| null | null | — | The starting gap as `vehicle_ahead_gap_m` measures it (bumper to bumper, m); replaces `npc_ahead_m` when set |
+| `scenario.npc_gap_m` | float \| null | null | null | The starting gap as `vehicle_ahead_gap_m` measures it (bumper to bumper, m); replaces `npc_ahead_m` when set |
 | `scenario.npc_vehicle_type` | str | `"vehicle.mini.cooper"` | `"vehicle.mini.cooper"` | NPC1's blueprint |
 | `scenario.npc_initial_speed_kmh` | float | `30.0` | `30.0` | NPC1's starting speed (km/h) |
 | `scenario.cut_in_after_seconds` | float | `2.0` | `2.0` | NPC1 changes into the ego's lane this long after the start |
@@ -1764,8 +1772,8 @@ which also covers the pedestrian who turns back).
 | `scenario.pedestrian_offset_m` | float | `3.0` | `3.0` | The pedestrian's distance from the lane's centreline, on its kerb side (m; the sign is ignored; not 0) |
 | `scenario.trigger_distance_m` | float | `20.0` | `20.0` | The pedestrian steps out once the ego is this close to it (m) |
 | `scenario.walk_speed_ms` | float | `2.0` | `2.0` | Walking speed into the road (m/s) |
-| `scenario.turn_back_ttc_s` | float \| null | null | — | Turn back to the kerb when a vehicle's time to collision with the pedestrian is at most this (s); `null`: not by TTC |
-| `scenario.turn_back_distance_m` | float \| null | null | — | Turn back when a vehicle is at most this far from the pedestrian along the road (m); `null`: not by distance |
+| `scenario.turn_back_ttc_s` | float \| null | null | null | Turn back to the kerb when a vehicle's time to collision with the pedestrian is at most this (s); `null`: not by TTC |
+| `scenario.turn_back_distance_m` | float \| null | null | null | Turn back when a vehicle is at most this far from the pedestrian along the road (m); `null`: not by distance |
 | `scenario.turn_back_within_m` | float | `1.0` | `1.0` | How far onto the road, from the kerb, the pedestrian may be and still turn back (m) |
 | `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint |
 | `scenario.pass_beyond_m` | float | `10.0` | `10.0` | The run passes once the ego is this far past the pedestrian's crossing line, on its own lanelet (m) |
@@ -1874,15 +1882,20 @@ On a pass, `message` is the message of the pass condition that fired -- here
 an `AndCondition` of two `StickyCondition`s, which joins its children's
 messages with ` AND ` -- or `Scenario completed successfully` when
 `is_done()` ended the run. When a fail condition ends the run, it is that
-condition's message.
+condition's message. `elapsed_seconds` (and a failure's `at`) is the tick the
+run ended on, though the message may name an earlier time: a collision at
+3 s under an `AndCondition` that fires at 10 s ends the run at 10 s, its
+message still saying 3 s.
 
 `condition_statuses` has one entry per registered condition (none when the
 ego gave up before the tick loop began, as no condition was checked), pass
 conditions first, each labelled `pass[i](label)` or `fail[i](label)`: whether it was
-satisfied when the run ended, its message (`not triggered` for a fail
+satisfied -- had fired, so `true` for a fail condition that triggered --
+when the run ended, its message (`not triggered` for a fail
 condition that was not, `not yet satisfied` for a pass condition), its class,
 its role, and its `details` (an `AndCondition`'s are its children's statuses,
-cut short here). A run of `intersection_passing/straight`:
+cut short here, whose `satisfied` says the same of each child on its last
+check, with an empty `message` when it had not fired). A run of `intersection_passing/straight`:
 
 ```json
 {

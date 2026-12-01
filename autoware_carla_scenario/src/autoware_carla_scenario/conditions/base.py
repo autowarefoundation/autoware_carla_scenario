@@ -95,7 +95,9 @@ class ConditionStatus:
 
     Attributes:
         label: Human-readable identifier (e.g. ``"pass[0](elapsed_time_30s)"``).
-        satisfied: Whether the condition was satisfied at snapshot time.
+        satisfied: Whether the condition fired (returned a result) at
+            snapshot time -- a fail condition that fired is ``True``, though
+            its result is a failure.
         message: Human-readable description of the state.
         condition_type: Class name of the condition (e.g. ``"TimeoutCondition"``).
         role: Whether this is a ``"pass"`` or ``"fail"`` condition.
@@ -191,6 +193,30 @@ class ScenarioResult:
         return json.dumps(data, **kwargs)
 
 
+def _at_tick(result: ScenarioResult, elapsed: float) -> ScenarioResult:
+    """*result* as a wrapper reports it on the tick *elapsed* it fires on.
+
+    A composite condition (AND, OR, NOT, sticky) fires on the tick it is
+    checked, which can be later than the tick its child's result was made:
+    a :class:`~.collision.CollisionCondition` keeps its collision's result,
+    and an AND holding it fires only once its other children have too
+    (#2685).  The runner reads ``elapsed_seconds`` as when the run ended
+    (``Failure.at``, coverage's ``failed_at``, the MetricConditions judged
+    against it), so a composite's result carries the tick it fired on; the
+    child's verdict, message and the rest are kept -- the message still says
+    when the child's event happened.  A copy: the child's own result (a
+    cached one) is not changed.
+    """
+    return ScenarioResult(
+        passed=result.passed,
+        message=result.message,
+        elapsed_seconds=elapsed,
+        condition_statuses=list(result.condition_statuses),
+        rerun_recording=result.rerun_recording,
+        failure=result.failure,
+    )
+
+
 class BaseCondition(ABC):
     """Abstract base class for scenario pass/fail conditions."""
 
@@ -222,10 +248,17 @@ class BaseCondition(ABC):
                 _orig: Any = original,
             ) -> Optional[ScenarioResult]:
                 result = _orig(self, world, elapsed)
+                # Whether it fired, as the runner's own ConditionStatus says
+                # of a registered condition: a fail-type child that fired (a
+                # timeout, a collision) reports passed=False, and is shown
+                # satisfied as the top-level status is.  A check that has not
+                # fired clears the message, so a failure reported once (an
+                # entity not found) is not shown after it no longer holds
+                # (#2685).
                 if result is not None:
-                    self._last_satisfied = result.passed
+                    self._last_satisfied = True
                     self._last_message = result.message
-                elif getattr(self, "_last_satisfied", False):
+                else:
                     self._last_satisfied = False
                     self._last_message = ""
                 return result

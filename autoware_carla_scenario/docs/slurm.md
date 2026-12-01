@@ -20,6 +20,10 @@ of the default config: a run that does not name it composes the same config as
 before, and the batch runs here, exactly as it always has. `launcher=local`
 says the same explicitly.
 
+To run the cases as the tasks of a Flyte workflow on Kubernetes instead, see
+[Flyte](flyte.md): `launcher=flyte` prepares the same batch, and its tasks run
+the same worker.
+
 The batch writes what a local batch writes, where a local batch writes it
 (`outputs/<date>/<time>/`), under the same names: every case's
 `{Scenario}_result.json`, `{Scenario}.trajectory.jsonl`, coverage, ODD archive,

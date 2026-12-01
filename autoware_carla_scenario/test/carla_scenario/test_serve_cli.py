@@ -524,11 +524,12 @@ def test_serve_cli_exports_the_same_names() -> None:
         ("localhost.localdomain", False),
         ("x.localhost", False),
         ("[localhost]", False),
-        # IPv4: all of 127.0.0.0/8, written as ipaddress reads it only.
+        # IPv4: all of 127.0.0.0/8, in every spelling inet_aton reads
+        # (#2656), short and octal ones too.
         ("127.255.255.255", True),
         ("128.0.0.1", False),
-        ("127.1", False),
-        ("127.0.0.01", False),
+        ("127.1", True),
+        ("127.0.0.01", True),
         (" 127.0.0.1", False),
         ("127.0.0.1 ", False),
         # Brackets are stripped from either end, however many.
@@ -552,6 +553,116 @@ def test_serve_cli_exports_the_same_names() -> None:
 )
 def test_is_loopback_reads_hosts_as_before(host: str, loopback: bool) -> None:
     assert is_loopback(host) is loopback
+
+
+#: IPv4 literals as ``inet_aton`` reads them, and strings it does not read
+#: (``None``): what binding a ``--host`` reads it as (#2656).
+_IPV4_SPELLINGS: list[tuple[str, int | None]] = [
+    ("0", 0),
+    ("0.0", 0),
+    ("0.0.0", 0),
+    ("0.0.0.0", 0),  # noqa: S104
+    ("00.0.0.0", 0),
+    ("0x0", 0),
+    ("0X0", 0),
+    ("0x00000000", 0),
+    ("0.0x0", 0),
+    ("0x0.0x0.0x0.0x0", 0),
+    ("127.0.0.1", 0x7F000001),
+    ("127.1", 0x7F000001),
+    ("127.0.1", 0x7F000001),
+    ("0177.0.0.1", 0x7F000001),
+    ("0x7f.1", 0x7F000001),
+    ("0X7F.0.0.1", 0x7F000001),
+    ("0x7f000001", 0x7F000001),
+    ("2130706433", 0x7F000001),
+    ("017700000001", 0x7F000001),
+    ("127.0.0.01", 0x7F000001),
+    ("127.16777215", 0x7FFFFFFF),
+    ("127.0.65535", 0x7F00FFFF),
+    ("1.2.3.4", 0x01020304),
+    ("255.255.255.255", 0xFFFFFFFF),
+    ("4294967295", 0xFFFFFFFF),
+    ("0xffffffff", 0xFFFFFFFF),
+    ("0xAbCdEf01", 0xABCDEF01),
+    ("4294967296", None),
+    ("0x100000000", None),
+    ("99999999999999999999999", None),
+    ("127.16777216", None),
+    ("127.0.65536", None),
+    ("1.2.3.256", None),
+    ("256.0.0.1", None),
+    ("0x100.0.0.1", None),
+    ("0x", None),
+    ("0X", None),
+    ("0x.1", None),
+    ("0xg", None),
+    ("08", None),
+    ("09.0.0.1", None),
+    ("1.2.3.4.5", None),
+    ("0.0.0.0.0", None),
+    ("0.0.0.0.", None),
+    ("127.0.0.1.", None),
+    (".0", None),
+    ("0..0", None),
+    (".", None),
+    ("", None),
+    (" ", None),
+    (" 127.0.0.1", None),
+    ("+1", None),
+    ("-1", None),
+    ("1e3", None),
+    ("\u0661", None),
+    ("localhost", None),
+    ("::1", None),
+]
+
+
+@pytest.mark.parametrize(("host", "number"), _IPV4_SPELLINGS)
+def test_ipv4_number_reads_a_literal_as_inet_aton_does(
+    host: str, number: int | None
+) -> None:
+    from autoware_carla_scenario.serve_bind import ipv4_number
+
+    assert ipv4_number(host) == number
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="glibc's inet_aton is the reference"
+)
+@pytest.mark.parametrize(("host", "number"), _IPV4_SPELLINGS)
+def test_the_expected_table_is_glibc_inet_aton(host: str, number: int | None) -> None:
+    """The table is what glibc reads.  Not a string with a space: glibc's
+    inet_aton ignores what follows one, getaddrinfo, which the bind goes
+    through, does not."""
+    if " " in host:
+        pytest.skip("inet_aton ignores what follows a space; getaddrinfo does not")
+    try:
+        packed = socket.inet_aton(host)
+    except (OSError, UnicodeError):
+        assert number is None
+    else:
+        assert number == int.from_bytes(packed, "big")
+
+
+@pytest.mark.parametrize(
+    "host", ["127.1", "0177.0.0.1", "0x7f.1", "0x7f000001", "2130706433", "127.0x1"]
+)
+def test_every_spelling_of_a_loopback_address_is_loopback(
+    host: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--host 127.1`` binds loopback, so it is no exposure (#2656)."""
+    assert is_loopback(host)
+    assert is_loopback(f"[{host}]")
+    warn_if_exposed("prog", host, 1234, "edit drafts")
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    "host", ["128.1", "0200.0.0.1", "0x80.1", "0x7f", "127.0.0.1.", "0x7f.", "08.1"]
+)
+def test_another_ipv4_spelling_is_not_loopback(host: str) -> None:
+    assert not is_loopback(host)
 
 
 @pytest.mark.parametrize(

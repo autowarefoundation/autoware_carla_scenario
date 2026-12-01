@@ -1401,8 +1401,32 @@ class TestTheDefaultTimeout:
         # And it does fail the run when the timeout does.
         assert sticky.check(MagicMock(), 20.0) is not None
 
-    @pytest.mark.parametrize("wrapper", ["and", "not", "persistent"])
+    @pytest.mark.parametrize("side", ["pass", "fail"])
+    def test_a_timeout_inside_a_not_counts(self, side):
+        """The default NOT fires on the tick its timeout does, turning its
+        failure into a pass, as its docstring recommends: it bounds the run,
+        and a shorter default would fail the run first (#2685)."""
+        from autoware_carla_scenario import NotCondition, TimeoutCondition
+        from autoware_carla_scenario.scenario_runner import _register_default_timeout
+
+        condition = NotCondition(TimeoutCondition(20.0, label="t"))
+        scenario = (
+            self._scenario(passes=[condition])
+            if side == "pass"
+            else self._scenario(condition)
+        )
+        assert _register_default_timeout(scenario, 12.0, "S") is False
+        assert all(c.label != "default_timeout" for c in scenario._fail_conditions)
+        # And it does end the run when the timeout runs out.
+        assert condition.check(MagicMock(), 19.9) is None
+        fired = condition.check(MagicMock(), 20.0)
+        assert fired is not None and fired.passed
+
+    @pytest.mark.parametrize("wrapper", ["and", "not_holds_when_pending", "persistent"])
     def test_a_timeout_that_does_not_bound_the_run_does_not_count(self, wrapper):
+        """An AND fires only on its other children too; a NOT that holds
+        while its child is pending stops firing once the timeout runs out; a
+        PersistentCondition never fires around one."""
         from autoware_carla_scenario import (
             AndCondition,
             NotCondition,
@@ -1414,7 +1438,9 @@ class TestTheDefaultTimeout:
         timeout = TimeoutCondition(20.0, label="t")
         condition = {
             "and": lambda: AndCondition([_never("other"), timeout]),
-            "not": lambda: NotCondition(timeout),
+            "not_holds_when_pending": lambda: NotCondition(
+                timeout, holds_when_pending=True
+            ),
             "persistent": lambda: PersistentCondition(timeout, duration=0.1),
         }[wrapper]()
         scenario = self._scenario(condition)

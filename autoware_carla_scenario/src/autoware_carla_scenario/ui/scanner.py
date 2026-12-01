@@ -13,6 +13,8 @@ from ..scenario_glob import scenario_names
 from . import cases
 from .case_paths import (
     MAX_INDEX,
+    _job_of,
+    _only_case,
     _stat,
     job_index,
     own_file,
@@ -238,12 +240,14 @@ def _scan_multirun_session(
     session_dir: Path, date: str, time: str
 ) -> SessionSummary | None:
     """Scan a single multirun session directory."""
-    # Multirun directories contain numbered subdirectories (0, 1, 2, ...)
+    # Multirun directories contain numbered subdirectories (0, 1, 2, ...):
+    # those the session page opens (case_paths._job_of), not one that is a
+    # symbolic link out of the base (#2667).
     entries = _listing(session_dir)
     if entries is None:
         return None
     job_dirs = sorted(
-        (d for d in entries if job_index(d.name) is not None and d.is_dir()),
+        (d for d in entries if _job_of(session_dir, d) is not None),
         key=lambda d: int(d.name),
     )
     if not job_dirs:
@@ -304,10 +308,13 @@ def _scan_outputs_session(
 
     # Single run: look for *_result.json
     result_file = result_path(session_dir)
-    if result_file is None:
-        return None  # Skip directories with no result
+    if result_file is None and _only_case(session_dir) is None:
+        return None  # Skip directories that hold no case at all
 
-    data = _read_result_json(result_file)
+    # A case without a result (a run still going, one that crashed before
+    # writing it, a rerun X-1 beside X's result, #2416) is pending, as a
+    # multirun job's is (#2667).
+    data = _read_result_json(result_file) if result_file is not None else None
     passed = bool(_passed(data.get("passed"))) if has_result(data) else False
     scenario_name = _extract_scenario_name(data, session_dir)
     return SessionSummary(
@@ -317,8 +324,8 @@ def _scan_outputs_session(
         scenario_name=scenario_name,
         passed_count=1 if passed else 0,
         total_count=1,
-        # An unreadable result: without a result, as the session page
-        # counts it (#2285).
+        # A missing or unreadable result: without a result, as the session
+        # page counts it (#2285, #2667).
         pending_count=0 if has_result(data) else 1,
     )
 
@@ -406,7 +413,9 @@ def load_session(
             # Not cached: it is read again once it can be.
             return items
         indices = sorted(
-            int(d.name) for d in entries if job_index(d.name) is not None and d.is_dir()
+            index
+            for index in (_job_of(directory, d) for d in entries)
+            if index is not None
         )
         for index in indices:
             job = cases.job_dir(base_path, date, time, index)
@@ -508,6 +517,23 @@ def load_session(
                         pending=True,
                     )
                 )
+        elif _only_case(directory) is not None:
+            # A case without a result file (a run still going, one that
+            # crashed before writing it, a rerun X-1 beside X's result,
+            # #2416): pending, as a multirun job's is (#2667); a directory
+            # that holds no case at all is not listed.
+            final = False
+            items.append(
+                SessionItem(
+                    index=0,
+                    scenario_name=_extract_scenario_name(None, directory),
+                    passed=None,
+                    elapsed_seconds=None,
+                    overrides=overrides,
+                    message="No result file found",
+                    pending=True,
+                )
+            )
 
     # A SLURM batch still running is read again each time; a final one is
     # kept until its files change (a resubmission, a new collect).  So is a

@@ -334,12 +334,19 @@ fail conditions count as its own:
 - an `OrCondition` with a child that counts (an OR fires as soon as any child
   does);
 - a `StickyCondition` whose child counts (it hands on the child's failure as it
-  comes; it latches only a pass).
+  comes; it latches only a pass);
+- a default `NotCondition` whose child counts (it fires on the tick its child
+  does, turning a timeout's failure into a pass:
+  `register_pass_condition(NotCondition(TimeoutCondition(20.0)))` passes at
+  20 s, #2685).
 
-A timeout under an `AndCondition` or a `NotCondition` does not count — it fires
-only on some other state of the world, so it does not bound the run — and
-neither does one under a `PersistentCondition`, which resets on every failure
-its child reports and so never fires around a timeout.
+A timeout under an `AndCondition` does not count — it fires only on some other
+state of the world, so it does not bound the run — nor does one under a
+`NotCondition(..., holds_when_pending=True)`, which stops firing once its
+child has fired, nor one under a `PersistentCondition`, which resets on every
+failure its child reports and so never fires around a bare timeout (around a
+default NOT of one it fires its window later, which does not count either:
+write the NOT alone for a pass at the timeout).
 
 The run's default — `ScenarioRunner(timeout_seconds=...)`,
 `run_scenario(timeout_seconds=...)`, `ScenarioQueue.add(timeout_seconds=...)`,
@@ -1290,6 +1297,8 @@ graph LR
 ```
 
 **`MapManager`** is a singleton that holds the `LaneletMap`, `RoadNetwork`, and a precomputed z-offset (averaged from CARLA spawn points, leaving out those matched to a lanelet on another level of stacked roads). It is initialized once per `ScenarioQueue.start()` when both `xodr_path` and `lanelet2_path` are provided.
+
+Where roads are stacked -- an overpass and the road beneath it -- a `CarlaWorldPose` is read on the lanelet or road at its height: `to_lanelet2()`, `on_lanelet()` and `to_opendrive()` (its brute-force search, used without a CARLA map) weigh height before plan distance. A lanelet or road more than `STACKED_HEIGHT_TOLERANCE_M` (1 m) farther from the pose's elevation than another within 2 m of it in plan view comes after that one, so a pose on a deck just past its lanelet's bound is on the deck, not on the road beneath whose outline it is inside (#2678). Where nothing is stacked the nearest in plan view is read, as before.
 
 `to_carla_world()` returns a `CarlaWorldPose`; `to_carla_location()` takes any of the three (or a `carla.Location`) and returns the `carla.Location` of its `CarlaWorldPose`.
 

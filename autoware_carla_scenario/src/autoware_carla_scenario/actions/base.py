@@ -350,6 +350,17 @@ class BaseAction(ABC):
         """Give back the domains the action took, as its run ends."""
         _SLOTS.release(self)
 
+    def _hold_for_the_trigger_tick(self) -> None:
+        """Hold the domains the run took for the tick it fired on alone, now
+        that it is over the moment it was commanded: taken as one that runs
+        on (it has an *until*, or was waiting for something), the run turned
+        out to end on its trigger's call -- what it waited for is already
+        there -- so it holds them as an instantaneous action does, rather
+        than into the tick its *until* is next asked on (#2658, #2687).
+        Called from :meth:`execute` on the trigger's call; nothing for an
+        action that took no domain."""
+        _SLOTS.hold_for_the_tick(self)
+
     def close(self) -> None:
         """Close the action's trigger and its *until* condition, at the run's
         end (:meth:`BaseCondition.close`), and give back what it controls."""
@@ -589,6 +600,14 @@ class _ControlSlots:
         """Give back what *owner* took."""
         for key in [k for k, hold in self._holds.items() if hold.owner is owner]:
             del self._holds[key]
+
+    def hold_for_the_tick(self, owner: BaseAction) -> None:
+        """Hold what *owner* took for the tick it took it at alone, rather
+        than until it is released.  For an action that commands nothing
+        after that tick: one that goes on reissuing would do so unheld."""
+        for key in [k for k, hold in self._holds.items() if hold.owner is owner]:
+            held = self._holds[key]
+            self._holds[key] = _Hold(owner, held.at, False)
 
     def holder(
         self, entity: str, domain: ControlDomain, at: float

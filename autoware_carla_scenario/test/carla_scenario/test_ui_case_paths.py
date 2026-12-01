@@ -255,7 +255,21 @@ def test_job_indices_are_the_numbered_directories_in_number_order(
         (tmp_path / name).mkdir()
     (tmp_path / "3").write_text("not a directory")
     assert case_paths._job_indices(tmp_path, "multirun") == [0, 2, 10]
+    # A single run's one case, once its directory holds one (#2667).
+    assert case_paths._job_indices(tmp_path, "single") == []
+    (tmp_path / "Cut.trajectory.jsonl").write_text("")
     assert case_paths._job_indices(tmp_path, "single") == [0]
+
+
+def test_a_job_symlinked_out_of_the_session_is_no_job(tmp_path: Path) -> None:
+    """Only the jobs job_dir() opens (#2667)."""
+    session = tmp_path / "session"
+    (session / "0").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    (session / "1").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    assert case_paths._job_indices(session, "multirun") == [0]
+    assert case_paths._job_of(session, session / "1") is None
+    assert case_paths._job_of(session, session / "0") == 0
 
 
 def test_a_session_directory_it_cannot_read_has_no_job(

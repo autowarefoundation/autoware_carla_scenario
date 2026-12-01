@@ -17,7 +17,7 @@ from __future__ import annotations
 import ipaddress
 from urllib.parse import urlsplit
 
-from .serve_bind import DEFAULT_HOST, is_loopback
+from .serve_bind import DEFAULT_HOST, ipv4_number, is_loopback
 
 __all__ = [
     "STATE_CHANGING_METHODS",
@@ -47,17 +47,12 @@ def _normalize_host(name: str) -> str:
 def _is_zero_ipv4(name: str) -> bool:
     """Whether *name* is an IPv4 literal ``inet_aton`` reads as ``0.0.0.0``.
 
-    One to four dot-separated parts, each of nothing but zeros (``0``,
-    ``0.0``, ``00.0.0.0``): an empty part is no literal, and the resolver
-    would look a name like that up instead.
+    Any spelling :func:`~.serve_bind.ipv4_number` reads as zero: one to four
+    dot-separated parts, decimal, octal or hex (``0``, ``0.0``, ``00.0.0.0``,
+    ``0x0``, ``0.0x0``).  An empty part is no literal, and the resolver would
+    look a name like that up instead.
     """
-    parts = name.split(".")
-    if len(parts) > 4:
-        return False
-    for part in parts:
-        if not part or any(c != "0" for c in part):
-            return False
-    return True
+    return ipv4_number(name) == 0
 
 
 def _is_zero_ipv6(name: str) -> bool:
@@ -80,7 +75,8 @@ def is_wildcard(host: str) -> bool:
     """Whether *host* is an address that binds every interface (``0.0.0.0``, ``::``).
 
     Every numeric spelling of the unspecified address counts -- ``0``,
-    ``0.0``, ``::0``, ``0:0:0:0:0:0:0:0`` bind every interface as well -- and
+    ``0.0``, hex ``0x0`` or ``0.0x0``, ``::0``, ``0:0:0:0:0:0:0:0`` bind every
+    interface as well -- and
     an empty host, which uvicorn binds as ``0.0.0.0``.  Nothing else does: a
     string that is no IP literal (``0.0.0.0.0``, ``:::``) is looked up as a
     host name, which may resolve to one interface, so its ``Host`` is checked.
