@@ -877,6 +877,8 @@ class RelationSolver:
         Raises:
             RelationsUnsatisfiable: If the relations have no solution for
                 the case.
+            ValueError: If the solver finds no value for a key while drawing
+                them one after another (#2691), naming the relations.
         """
         case = self._case(values)
         if not self.related:
@@ -912,7 +914,7 @@ class RelationSolver:
         """An error that drawing the related keys failed for *why*, naming
         the relations."""
         return (
-            f"sweep.relations could not be drawn for one after another "
+            f"sweep.relations could not be drawn one after another "
             f"({', '.join(self.related)}): {why}; the relations: "
             + "; ".join(f"{r.label} ({r.text})" for r in self.relations)
         )

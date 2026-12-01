@@ -251,7 +251,7 @@ class TestExpandSweep:
     ) -> None:
         # Three picks walk back to one start, each leading to a goal of its
         # own; a relation rules out the first pick's goal.  The start runs as
-        # the next pick's case, not not at all (#2691).
+        # the next pick's case, rather than not at all (#2691).
         _matching(
             [1090, 1092, 1094],
             {
