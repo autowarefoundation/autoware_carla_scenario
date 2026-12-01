@@ -212,12 +212,12 @@ vehicle parameters are a driver's and never reach a bicycle:
 | Field | Meaning | `traffic_manager` | `sumo` | Default |
 | --- | --- | --- | --- | --- |
 | `max_speed_mps` | Speed on a free road, m/s (mean at least 0.5) | — | `desiredMaxSpeed` and `maxSpeed` | 5.56 (20 km/h), with SUMO's spread of 0.1 |
-| `accel` | Acceleration, m/s² | — | `accel` | 1.2 |
-| `decel` | Braking, m/s² | — | `decel` | 3 |
+| `accel` | Acceleration, m/s² (mean at least 0.05) | — | `accel` | 1.2 |
+| `decel` | Braking, m/s² (mean at least 0.05) | — | `decel` | 3 |
 | `min_gap_m` | Gap to the one ahead when standing, m | — | `minGap` | 0.5 |
 | `reaction_time_s` | Reaction time, s | — | `tau` | 1 |
 | `imperfection` | Rider imperfection, 0-1 | — | `sigma` | 0.5 |
-| `max_lateral_speed_mps` | Most lateral speed, m/s | — | `maxSpeedLat` | 1 |
+| `max_lateral_speed_mps` | Most lateral speed, m/s (mean at least 0.05) | — | `maxSpeedLat` | 1 |
 | `red_light_violation_s` | Ride on through a light red for less than this, s | — | `jmDriveAfterRedTime` | stop at red |
 
 SUMO's default bicycle type (`DEFAULT_BIKETYPE`) is redefined as a
