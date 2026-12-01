@@ -177,11 +177,21 @@ def test_a_missing_task_is_reported_and_resubmit_runs_only_its_cases(
     # The second task's cases, and any of the first's that raised (ERROR).
     chosen = unfinished_cases(layout)
     assert {3, 4, 5} <= set(chosen)
+    # Task 1 has no record: resubmit cannot tell it from one a map_task has
+    # yet to start, and refuses without --force, dry run or not (#2693).
+    capsys.readouterr()
+    for extra in ([], ["--dry-run"]):
+        assert flyte_cli.main(["resubmit", str(batch), *extra]) == 1
+        assert "task(s) 1 have not started" in capsys.readouterr().err
+    assert layout.submissions() == [0]
     # A dry run records nothing.
-    assert flyte_cli.main(["resubmit", str(batch), "--dry-run"]) == 0
+    assert flyte_cli.main(["resubmit", str(batch), "--dry-run", "--force"]) == 0
     assert layout.submissions() == [0]
     capsys.readouterr()
-    assert flyte_cli.main(["resubmit", str(batch), "--cases-per-task", "2"]) == 0
+    assert (
+        flyte_cli.main(["resubmit", str(batch), "--cases-per-task", "2", "--force"])
+        == 0
+    )
     plan = json.loads(capsys.readouterr().out)
     assert plan["submission"] == 1
     chunks = [chosen[i : i + 2] for i in range(0, len(chosen), 2)]
@@ -266,6 +276,124 @@ def test_a_directory_holding_a_batch_is_refused(
             expand=False,
             output_dir=batch,
         )
+
+
+# ---------------------------------------------------------------------------
+# run-task's working directory, resubmit's in-flight guard (#2693)
+# ---------------------------------------------------------------------------
+
+
+def _flyte_batch(batch: Path, cwd: str, chunks: list[list[int]]) -> BatchLayout:
+    """A Flyte batch prepared from *cwd*, its first submission split into
+    *chunks* of cases labelled ``c<i>``, none of which has run."""
+    cases = sorted({i for chunk in chunks for i in chunk})
+    _batch(
+        batch,
+        scheduler="flyte",
+        launcher={"type": "flyte"},
+        cwd=cwd,
+        cases=[{"index": i, "label": f"c{i}", "stem": f"c{i}"} for i in cases],
+        chunks=chunks,
+    )
+    layout = BatchLayout(batch)
+    (layout.root / "tasks").mkdir()
+    (layout.root / "results").mkdir()
+    return layout
+
+
+def _fake_worker(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int, int]]:
+    """Replace the worker ``run-task`` runs with one recording where it ran
+    and which task of which submission."""
+    from autoware_carla_scenario.slurm import worker
+
+    calls: list[tuple[str, int, int]] = []
+
+    def run_task(manifest: Path, submission: int, task: int) -> int:
+        calls.append((str(Path.cwd()), submission, task))
+        return 0
+
+    monkeypatch.setattr(worker, "run_task", run_task)
+    return calls
+
+
+def test_run_task_runs_in_the_directory_the_batch_was_prepared_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the SLURM job script cds to the manifest's cwd: a case's relative
+    paths resolve there, not in the pod's working directory."""
+    prepared = tmp_path / "prepared"
+    prepared.mkdir()
+    pod = tmp_path / "pod"
+    pod.mkdir()
+    _flyte_batch(tmp_path / "batch", str(prepared), [[0], [1]])
+    calls = _fake_worker(monkeypatch)
+    monkeypatch.chdir(pod)
+    assert flyte_cli.main(["run-task", "../batch", "1"]) == 0
+    assert calls == [(str(prepared.resolve()), 0, 1)]
+
+
+def test_run_task_refuses_a_working_directory_the_pod_does_not_have(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    missing = tmp_path / "not-mounted"
+    _flyte_batch(tmp_path / "batch", str(missing), [[0]])
+    calls = _fake_worker(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    assert flyte_cli.main(["run-task", str(tmp_path / "batch"), "0"]) == 1
+    err = capsys.readouterr().err
+    assert f"cannot change to the batch's working directory {missing}" in err
+    assert "Every pod must see it" in err
+    # Nothing ran, here or anywhere else.
+    assert calls == []
+    assert Path.cwd() == tmp_path
+
+
+@pytest.mark.parametrize(
+    ("records", "said"),
+    [
+        ({}, "task(s) 0, 1 have not started"),
+        ({0: "done"}, "task(s) 1 have not started"),
+        ({0: "done", 1: "running"}, "task(s) 1 have not ended"),
+        ({0: "starting", 1: "building"}, "task(s) 0, 1 have not ended"),
+    ],
+)
+def test_resubmit_refuses_while_a_task_of_the_latest_submission_has_not_ended(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    records: dict[int, str],
+    said: str,
+) -> None:
+    """A task of submission 0 started after a resubmit would, without
+    --submission, run submission 1's chunk, or none."""
+    layout = _flyte_batch(tmp_path, str(tmp_path), [[0], [1]])
+    for task, state in records.items():
+        write_json(layout.task(0, task), {"task": task, "state": state})
+    for extra in ([], ["--dry-run"], ["--cases", "c0"]):
+        assert flyte_cli.main(["resubmit", str(tmp_path), *extra]) == 1
+        err = capsys.readouterr().err
+        assert f"Error: of submission 0 of this batch, {said}" in err
+        assert "--force" in err
+    assert layout.submissions() == [0]
+    assert flyte_cli.main(["resubmit", str(tmp_path), "--force"]) == 0
+    assert layout.submissions() == [0, 1]
+    # Only the latest submission counts: submission 1's tasks have not
+    # started either.
+    capsys.readouterr()
+    assert flyte_cli.main(["resubmit", str(tmp_path)]) == 1
+    assert "of submission 1 of this batch" in capsys.readouterr().err
+
+
+def test_resubmit_runs_once_every_task_of_the_latest_submission_has_ended(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _flyte_batch(tmp_path, str(tmp_path), [[0], [1], [2]])
+    for task, state in enumerate(["done", "failed", "cancelled"]):
+        write_json(layout.task(0, task), {"task": task, "state": state})
+    capsys.readouterr()
+    assert flyte_cli.main(["resubmit", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["submission"] == 1
 
 
 # ---------------------------------------------------------------------------
