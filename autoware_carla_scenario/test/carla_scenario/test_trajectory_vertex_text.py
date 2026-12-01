@@ -236,7 +236,16 @@ def test_a_whole_number_too_big_for_a_float_is_not_a_finite_number(cell: int) ->
     [None, 0.0, -0.0, 1.0, 0.1, 1 / 3, 123456789.123456789, 1e-12, 1e20, -2.5, 1e300],
 )
 def test_cell_text(value: Optional[float]) -> None:
-    assert vertex_text.cell_text(value) == _master_cell(value)
+    # The text reads back as the value exactly (#2709); where the master's ten
+    # digits already did, it is the master's text.
+    text = vertex_text.cell_text(value)
+    if value is None:
+        assert text == _master_cell(value)
+        return
+    assert float(text) == value
+    assert math.copysign(1.0, float(text)) == math.copysign(1.0, value)
+    if float(_master_cell(value)) == value:
+        assert text == _master_cell(value)
 
 
 @pytest.mark.parametrize("count", [0, 1, 2, 3, 10])
