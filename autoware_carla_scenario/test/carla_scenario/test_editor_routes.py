@@ -1822,6 +1822,50 @@ class TestScenarioMetadata:
         assert document.map == before
         assert document.title == "Cut in"
 
+    def test_a_map_directory_outside_the_map_roots_is_not_resolved(
+        self,
+        client: TestClient,
+        store: DraftStore,
+        draft_id: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Resolving a typed directory globs it and reads its files, and the
+        inspector shows what it found: held to the map roots (#2707)."""
+        from autoware_carla_scenario.editor import map_preview
+
+        roots = tmp_path / "roots"
+        inside = roots / "insidemap"
+        outside = tmp_path / "outside" / "secretdir"
+        inside.mkdir(parents=True)
+        outside.mkdir(parents=True)
+        (inside / "inside_name.osm").write_text("<osm/>", encoding="utf-8")
+        (outside / "private_name.osm").write_text("<osm/>", encoding="utf-8")
+        monkeypatch.setenv(map_preview.MAP_ROOTS_ENV, str(roots))
+
+        response = client.post(
+            f"/draft/{draft_id}/scenario", data={"map_directory": str(outside)}
+        )
+        assert response.status_code == 200
+        document = _document(store, draft_id)
+        assert document.map.directory == str(outside)
+        # The directory's name is not taken for the CARLA map name.
+        assert document.map.name != "secretdir"
+        assert map_preview.map_paths(document).lanelet2_path is None
+        page = html.unescape(client.get(f"/draft/{draft_id}").text)
+        assert "private_name" not in page
+        assert 'value="secretdir"' not in page
+        assert "outside the editor's map roots" in page
+
+        # Inside the roots the same directory is resolved and named after.
+        client.post(f"/draft/{draft_id}/scenario", data={"map_directory": str(inside)})
+        document = _document(store, draft_id)
+        assert document.map.name == "insidemap"
+        assert map_preview.map_paths(document).lanelet2_path == (
+            inside / "inside_name.osm"
+        )
+        assert "inside_name.osm" in client.get(f"/draft/{draft_id}").text
+
     def test_a_map_directory_that_cannot_be_stat_ed_leaves_the_draft_usable(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:
@@ -6176,6 +6220,27 @@ class TestTheGate:
         )
         assert "Gate:" in response.text
         assert _document(store, draft_id).gate is None
+
+    def test_a_cover_item_name_already_listed_is_refused(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Stored, the second row is only the validator's "named twice"
+        error: refused at edit time, as a taken signal group name is (#2707)."""
+        self._on(client, draft_id, gate_item_new="gap")
+        response = self._on(
+            client,
+            draft_id,
+            gate_item_name_0="gap",
+            gate_item_on_0="1",
+            gate_item_min_0="80",
+            gate_item_new="gap",
+        )
+        assert "Gate: there is already a cover item called 'gap'." in html.unescape(
+            response.text
+        )
+        gate = _document(store, draft_id).gate
+        assert gate is not None
+        assert [(e.item, e.min) for e in gate.coverage_items] == [("gap", 1.0)]
 
     def test_a_cover_item_name_with_a_space_is_refused(
         self, client: TestClient, store: DraftStore, draft_id: str

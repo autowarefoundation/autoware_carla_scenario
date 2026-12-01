@@ -253,6 +253,13 @@ def map_paths(
         stays usable without a map, and reports the reason where the map would
         have been.
     """
+    directory = (document.map.directory or "").strip()
+    if directory and _inside_map_roots(Path(directory)) is None:
+        # Resolving globs the typed directory and reads its files, and what it
+        # finds is shown in the inspector: held to the roots every other map
+        # read is held to, so a directory outside them resolves to nothing and
+        # missing_map_reason() says why (#2707).
+        return MapPaths(name=document.map.name)
     try:
         return resolve_map_paths(document.map, allow_fetch=allow_fetch, refresh=refresh)
     except (MapSourceError, MapCacheError, MapResolutionError):

@@ -262,6 +262,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     command = launch_command(agent, first_prompt(agent, args.skill, args.request))
+    # Absolute before the chdir: found through a relative PATH entry, the
+    # path names the agent only from the directory it was looked up in.
+    executable = os.path.abspath(executable)
     os.chdir(repository)
     # Hand the terminal over to the agent: its session replaces this process.
     os.execv(executable, command)

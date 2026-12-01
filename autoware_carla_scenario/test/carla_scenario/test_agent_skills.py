@@ -200,6 +200,35 @@ def test_install_only_does_not_start_the_agent(
     assert calls == [(["claude"], tmp_path)]
 
 
+def test_an_agent_found_through_a_relative_path_entry_is_launched_absolute(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``shutil.which`` answers a relative PATH entry with a relative path,
+    which names nothing once main() has changed to the repository (#2707)."""
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    agent = bin_dir / "claude"
+    agent.write_text("#!/bin/sh\n", encoding="utf-8")
+    agent.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    executed: list[tuple[str, list[str]]] = []
+
+    def fake_execv(path: str, argv: list[str]) -> None:
+        executed.append((path, list(argv)))
+
+    monkeypatch.setattr(cli, "find_repository_root", lambda _: repository)
+    monkeypatch.setattr(cli, "install", lambda agents, root: [])
+    monkeypatch.setattr(cli.os, "execv", fake_execv)
+    cli.main(["claude", "--skill", cli.available_skills()[0]])
+    assert len(executed) == 1
+    path, _ = executed[0]
+    assert Path(path).is_absolute()
+    assert Path(path) == agent
+
+
 def _hand_written_skill(repository: Path, agent_dir: str, name: str) -> Path:
     skill_dir = repository / agent_dir / "skills" / name
     skill_dir.mkdir(parents=True)

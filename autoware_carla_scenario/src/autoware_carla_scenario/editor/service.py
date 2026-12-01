@@ -1292,6 +1292,13 @@ class EditorService:
         if document.map.xodr_path == before.xodr_path:
             document.map.xodr_path = None
         if document.map.name == before.name and document.map.directory:
+            from . import map_preview  # noqa: PLC0415 -- imports this module back
+
+            # Resolving reads the directory, which is typed: held to the map
+            # roots, so the name of a directory outside them is not taken
+            # from it -- the inspector says why the map is missing (#2707).
+            if map_preview._inside_map_roots(Path(document.map.directory)) is None:
+                return
             try:
                 document.map.name = resolve_directory(document.map.directory).name
             except MapResolutionError:
@@ -2283,6 +2290,10 @@ def parse_gate_form(
             raise EditorError(
                 f"Gate: a cover item's name has no spaces, got {added!r}."
             )
+        # Refused here, as a taken signal group name is (_refuse_taken_name):
+        # stored, the second row is only the validator's "named twice" error.
+        if any(item["item"] == added for item in items):
+            raise EditorError(f"Gate: there is already a cover item called {added!r}.")
         items.append({"item": added, "min": GATE_ITEM_FIELD.default / 100.0})
     raw["coverage_items"] = items
     try:
