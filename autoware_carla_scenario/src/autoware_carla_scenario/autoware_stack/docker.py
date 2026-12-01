@@ -70,12 +70,21 @@ from .launcher import (
     AutowareEpisode,
     AutowareStackError,
     ProcessGroup,
+    _TopicRatesRun,
     _check_argument_list,
     _safe_name,
     _check_stop_timeout_s,
     episode_log_path,
     fill_placeholders,
+    _finish_topic_rates,
+    _start_topic_rates,
 )
+from .topic_rates import TopicRates, probe_environment
+
+#: Where a stack's topic rates directory (:mod:`.topic_rates`) is mounted in
+#: its container, and its ``expected`` spec.
+TOPIC_RATES_MOUNT = "/tmp/acs-topic-rates"
+TOPIC_RATES_EXPECTED_MOUNT = "/tmp/acs-topic-rates-expected.yaml"
 
 logger = logging.getLogger(__name__)
 
@@ -354,6 +363,23 @@ def _package_manifests(source: Path) -> list[str]:
     return sorted(found)
 
 
+def _probe_prefix(settings: TopicRates, expected: Optional[str]) -> str:
+    """``env VAR=value ... `` that preloads the probe into the command after it.
+
+    The probe's library goes in front of the ``LD_PRELOAD`` the container has
+    (expanded by the container's shell); its logs go to the mounted directory
+    (:data:`TOPIC_RATES_MOUNT`), *expected* is the spec's path in the
+    container or ``None``.
+    """
+    words = [
+        "env",
+        f"LD_PRELOAD={shlex.quote(settings.library)}" '"${LD_PRELOAD:+:$LD_PRELOAD}"',
+    ]
+    for key, value in probe_environment(settings, TOPIC_RATES_MOUNT, expected).items():
+        words.append(shlex.quote(f"{key}={value}"))
+    return " ".join(words) + " "
+
+
 @dataclass(frozen=True)
 class DockerAutowareConfig:
     """How to build and start an Autoware workspace in its dev container.
@@ -404,6 +430,11 @@ class DockerAutowareConfig:
         stop_timeout_s: How long stopping waits after each signal, positive
             and finite.
         container_prefix: Container names start with this.
+        topic_rates: Record each stack's topic rates with ros2_pulse
+            (:mod:`.topic_rates`): the probe is preloaded into the
+            ``ros2 launch`` only (not the ``scenario_bridge`` node), its logs
+            written to ``autoware-<...>.topic_rates/`` beside the stack's log,
+            mounted in the container; ``None`` records none.
 
     Raises:
         ValueError: Naming the field, when ``build`` is not a
@@ -444,6 +475,7 @@ class DockerAutowareConfig:
     docker: str = "docker"
     stop_timeout_s: float = 20.0
     container_prefix: str = "acs-autoware"
+    topic_rates: Optional[TopicRates] = None
 
     def __post_init__(self) -> None:
         if self.build not in ("auto", "always", "never"):
@@ -523,6 +555,7 @@ class DockerAutowareLauncher:
     _prepared: bool
     _episodes: int
     _log_stem: Optional[str]
+    _rates: Optional[_TopicRatesRun]
     _name_token: str
 
     def __init__(
@@ -537,6 +570,7 @@ class DockerAutowareLauncher:
         self._prepared = False
         self._episodes = 0
         self._log_stem = None
+        self._rates = None
         # In every container name, after the pid: a killed run's leftover
         # never holds the name of a later run that comes back with its host
         # and pid (#2664), nor one launcher's another's in this process.
@@ -640,23 +674,37 @@ class DockerAutowareLauncher:
                 episode.bridge_address,
                 self._config.bridge_parameters,
             )
+        log_path = episode_log_path(self._log_dir, episode, self._log_stem)
+        mount = f"{_BRIDGE_PYTHON_ROOT}/autoware_carla_scenario/autoware_bridge"
+        volumes = {str(bridge_package_dir()): f"{mount}:ro"}
+        probe = ""
+        rates: Optional[_TopicRatesRun] = None
+        if self._config.topic_rates is not None:
+            rates = _start_topic_rates(self._config.topic_rates, log_path, episode.name)
+        if rates is not None:
+            volumes[str(rates.directory)] = TOPIC_RATES_MOUNT
+            expected: Optional[str] = None
+            if rates.expected is not None:
+                volumes[str(rates.expected)] = f"{TOPIC_RATES_EXPECTED_MOUNT}:ro"
+                expected = TOPIC_RATES_EXPECTED_MOUNT
+            probe = _probe_prefix(rates.settings, expected)
         # The bridge node runs beside the launch, in the background: it goes
-        # with the container when the launch ends.
+        # with the container when the launch ends.  The probe, when there is
+        # one, is preloaded into the launch alone.
         script = (
             f"source {shlex.quote(self._setup_script_in_container())} && "
             f"({bridge} &) && "
-            f"exec ros2 launch {shlex.join(launch)}"
+            f"exec {probe}ros2 launch {shlex.join(launch)}"
         )
         extra_env = {"AUTOWARE_BRIDGE_ADDRESS": episode.bridge_address}
         if self._config.ros_domain_ids:
             ids = self._config.ros_domain_ids
             extra_env["ROS_DOMAIN_ID"] = str(ids[episode.index % len(ids)])
-        mount = f"{_BRIDGE_PYTHON_ROOT}/autoware_carla_scenario/autoware_bridge"
         argv = [
             *self._run_argv(
                 name=container,
                 extra_env=extra_env,
-                volumes={str(bridge_package_dir()): f"{mount}:ro"},
+                volumes=volumes,
             ),
             "bash",
             "-c",
@@ -675,9 +723,10 @@ class DockerAutowareLauncher:
         self._process = ProcessGroup(
             argv,
             env=self._run_env(extra_env),
-            log_path=episode_log_path(self._log_dir, episode, self._log_stem),
+            log_path=log_path,
             stop_timeout_s=self._config.stop_timeout_s,
         )
+        self._rates = rates
         return episode
 
     def poll(self) -> Optional[int]:
@@ -703,6 +752,12 @@ class DockerAutowareLauncher:
             if self._container_name is not None:
                 self._docker("rm", "--force", self._container_name, check=False)
                 self._container_name = None
+            # Once the container is gone: every process in it has written its
+            # last window.
+            rates = self._rates
+            self._rates = None
+            if rates is not None:
+                _finish_topic_rates(rates)
 
     def close(self) -> None:
         self.stop()

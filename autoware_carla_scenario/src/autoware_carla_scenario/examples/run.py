@@ -728,7 +728,7 @@ def build_autoware_launcher(cfg: DictConfig) -> AutowareLauncher | None:
     known = (
         {"type"}
         | docker_fields
-        | {"command", "env", "stop_timeout_s", "bridge_parameters"}
+        | {"command", "env", "stop_timeout_s", "bridge_parameters", "topic_rates"}
     )
     unknown = sorted(set(settings) - known)
     if unknown:
@@ -807,10 +807,12 @@ def build_autoware_launcher(cfg: DictConfig) -> AutowareLauncher | None:
         options["ros_domain_ids"] = _launcher_ros_domain_ids(settings)
         options["stop_timeout_s"] = stop_timeout_s
         options["bridge_parameters"] = _launcher_bridge_parameters(settings)
+        options["topic_rates"] = _launcher_topic_rates(settings)
     else:
         argv = _launcher_str_list("command", settings.get("command"))
         env = _launcher_str_mapping("env", settings.get("env"))
         bridge_parameters = _launcher_bridge_parameters(settings)
+        topic_rates = _launcher_topic_rates(settings)
     try:
         if kind == "docker":
             launcher = DockerAutowareLauncher(DockerAutowareConfig(**options))
@@ -820,6 +822,7 @@ def build_autoware_launcher(cfg: DictConfig) -> AutowareLauncher | None:
                 env=env,
                 stop_timeout_s=stop_timeout_s,
                 bridge_parameters=bridge_parameters,
+                topic_rates=topic_rates,
             )
     except ValueError as exc:
         # The configs' own refusals name the field; this is the group.
@@ -999,6 +1002,54 @@ def _launcher_bridge_parameters(settings: dict[str, Any]) -> dict[str, Any]:
     except ValueError as exc:
         raise ValueError(f"autoware.launcher.bridge_parameters.{exc}") from None
     return parameters
+
+
+#: The keys of ``autoware.launcher.topic_rates`` besides ``enabled``: the
+#: fields of :class:`~autoware_carla_scenario.autoware_stack.TopicRates`.
+_TOPIC_RATES_KEYS = ("library", "period_s", "expected")
+
+
+def _launcher_topic_rates(settings: dict[str, Any]) -> Any:
+    """``autoware.launcher.topic_rates`` of *settings*: a
+    :class:`~autoware_carla_scenario.autoware_stack.TopicRates` when
+    ``enabled`` is set, ``None`` otherwise (null or absent included), for
+    both launcher types.  A null ``library`` or ``period_s`` is the default.
+
+    Raises:
+        ValueError: naming the key, for a value that is no mapping, a key
+            :class:`TopicRates` has no field for, an ``enabled`` that is no
+            flag, or a value it refuses.
+    """
+    from autoware_carla_scenario.autoware_stack import TopicRates  # noqa: PLC0415
+
+    value = settings.get("topic_rates")
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(
+            "autoware.launcher.topic_rates must be a mapping, not "
+            f"{type(value).__name__} {value!r}"
+        )
+    unknown = sorted(set(value) - {"enabled", *_TOPIC_RATES_KEYS})
+    if unknown:
+        raise ValueError(
+            "Unknown autoware.launcher.topic_rates key(s): "
+            f"{[f'autoware.launcher.topic_rates.{name}' for name in unknown]}. "
+            f"Known keys: {['enabled', *_TOPIC_RATES_KEYS]}"
+        )
+    if not check_flag(
+        "autoware.launcher.topic_rates.enabled", value.get("enabled", False)
+    ):
+        return None
+    options = {
+        key: value[key]
+        for key in _TOPIC_RATES_KEYS
+        if key in value and (value[key] is not None or key == "expected")
+    }
+    try:
+        return TopicRates(**options)
+    except ValueError as exc:
+        raise ValueError(f"autoware.launcher.topic_rates.{exc}") from None
 
 
 def _launcher_ros_domain_ids(settings: dict[str, Any]) -> tuple[int, ...]:

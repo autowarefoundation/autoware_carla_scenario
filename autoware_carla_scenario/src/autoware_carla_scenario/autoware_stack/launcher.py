@@ -51,6 +51,15 @@ from typing import (
 
 from ..utils.process_group import signal_group
 from .bridge_node import bridge_command, host_python_root
+from .topic_rates import (
+    TopicRates,
+    preload,
+    probe_environment,
+    reset_directory,
+    summary_path,
+    topic_rates_dir,
+    write_summary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -420,6 +429,74 @@ class ProcessGroup:
             self._log = None
 
 
+@dataclass(frozen=True)
+class _TopicRatesRun:
+    """Where one stack's topic rates go (:func:`_start_topic_rates`).
+
+    Attributes:
+        settings: What the launcher was given.
+        directory: The probe logs' directory, ``X.topic_rates/`` (host path).
+        summary: Their summary, ``X.topic_rates.json`` (host path).
+        expected: The spec, ``~`` expanded; ``None`` without one.
+        stack: The scenario's name, for messages.
+    """
+
+    settings: TopicRates
+    directory: Path
+    summary: Path
+    expected: Optional[Path]
+    stack: str
+
+
+def _start_topic_rates(
+    settings: TopicRates, log_path: Optional[Path], stack: str
+) -> Optional[_TopicRatesRun]:
+    """Make the probe logs' directory of the stack whose log is *log_path*,
+    empty: what an attempt retried under the same stem left there goes.
+
+    ``None``, with a warning, without a log: there is nowhere to put them.
+
+    Raises:
+        AutowareStackError: If the ``expected`` spec is not a file, or the
+            directory cannot be made.
+    """
+    if log_path is None:
+        logger.warning(
+            "Not recording the topic rates of the %s stack: its launcher has "
+            "no log directory",
+            stack,
+        )
+        return None
+    expected = settings.expected_path()
+    if expected is not None:
+        if not expected.is_file():
+            raise AutowareStackError(f"topic_rates.expected is not a file: {expected}")
+        expected = expected.resolve()
+    directory = topic_rates_dir(log_path)
+    summary = summary_path(log_path)
+    try:
+        reset_directory(directory, summary)
+    except OSError as exc:
+        raise AutowareStackError(
+            f"Could not make the topic rates directory {directory}: {exc}"
+        ) from exc
+    return _TopicRatesRun(settings, directory.resolve(), summary, expected, stack)
+
+
+def _finish_topic_rates(rates: _TopicRatesRun) -> None:
+    """Summarize what the stopped stack's probe logged (:func:`write_summary`).
+
+    Never raises.
+    """
+    if TYPE_CHECKING:
+        # write_summary() reads the probe's jsonl logs into dicts of mixed
+        # value types, which Codon cannot express (typecheck/library.py:
+        # UNCALLED).
+        pass
+    else:
+        write_summary(rates.directory, rates.summary, rates.stack)
+
+
 @dataclass
 class CommandAutowareLauncher:
     """Start each scenario's stack by running a command on this host.
@@ -459,6 +536,12 @@ class CommandAutowareLauncher:
         bridge_parameters: ROS parameters of the ``scenario_bridge`` node
             besides its address (``auto_engage``, ``initialize_localization``,
             ``require_localization_initialized``, ...).
+        topic_rates: Record each stack's topic rates with ros2_pulse
+            (:mod:`.topic_rates`): the probe is preloaded into the command
+            (``LD_PRELOAD``, every process it starts, ``scenario_bridge``
+            node included) and writes into ``autoware-<...>.topic_rates/``
+            beside the stack's log, its ``TMPDIR``; ``None`` records none.
+            Needs a ``log_dir``.
 
     Raises:
         ValueError: Naming the field, when ``argv`` is a ``str`` (or
@@ -473,10 +556,12 @@ class CommandAutowareLauncher:
     bridge_parameters: Mapping[str, Any] = field(
         default_factory=lambda: dict(DEFAULT_BRIDGE_PARAMETERS)
     )
+    topic_rates: Optional[TopicRates] = None
 
     _process: Optional[ProcessGroup] = field(default=None, init=False, repr=False)
     _episodes: int = field(default=0, init=False, repr=False)
     _log_stem: Optional[str] = field(default=None, init=False, repr=False)
+    _rates: Optional[_TopicRatesRun] = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         # Checked here, not when the first stack is stopped.
@@ -521,13 +606,28 @@ class CommandAutowareLauncher:
         # its shell-safe form.
         # Without NUL, which no environment can hold.
         env["AUTOWARE_SCENARIO_NAME"] = episode.name.replace("\0", "")
+        log_path = episode_log_path(self.log_dir, episode, self._log_stem)
+        rates: Optional[_TopicRatesRun] = None
+        if self.topic_rates is not None:
+            rates = _start_topic_rates(self.topic_rates, log_path, episode.name)
+        if rates is not None:
+            expected = rates.expected
+            env.update(
+                probe_environment(
+                    rates.settings,
+                    str(rates.directory),
+                    None if expected is None else str(expected),
+                )
+            )
+            env["LD_PRELOAD"] = preload(env.get("LD_PRELOAD"), rates.settings.library)
         logger.info("Starting the Autoware stack for %s: %s", episode.name, argv)
         self._process = ProcessGroup(
             argv,
             env=env,
-            log_path=episode_log_path(self.log_dir, episode, self._log_stem),
+            log_path=log_path,
             stop_timeout_s=self.stop_timeout_s,
         )
+        self._rates = rates
         return episode
 
     def poll(self) -> Optional[int]:
@@ -543,6 +643,10 @@ class CommandAutowareLauncher:
             # Cleared whatever happened, so the next start() is not refused
             # as "already running" (#2561).
             self._process = None
+            rates = self._rates
+            self._rates = None
+            if rates is not None:
+                _finish_topic_rates(rates)
 
     def close(self) -> None:
         self.stop()

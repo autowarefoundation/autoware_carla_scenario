@@ -240,6 +240,18 @@ autoware:
     # in AUTOWARE_SCENARIO_NAME, for a script to quote: "$AUTOWARE_SCENARIO_NAME".
     command: []
     stop_timeout_s: 20.0
+    # Record each stack's topic rates with ros2_pulse (docs/autoware.md, "Topic
+    # rates"): installed with the stack (apt install ros-$ROS_DISTRO-ros2-pulse),
+    # preloaded into it, its logs in autoware-<stem>.topic_rates/ beside the
+    # stack's log and summarized in autoware-<stem>.topic_rates.json.
+    topic_rates:
+      enabled: false
+      # The probe's library: a name the stack's environment resolves, or a path.
+      library: libros2_pulse.so
+      # The window rates are reported over, in wall-clock seconds.
+      period_s: 5.0
+      # A pulse-check spec (host path) each window is judged against; null: none.
+      expected: null
 
 ego:
   vehicle_type: vehicle.mini.cooper

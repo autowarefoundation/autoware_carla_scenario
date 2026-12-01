@@ -1853,6 +1853,66 @@ def test_docker_launcher_starts_and_removes_a_container_per_scenario(
     assert not (tmp_path / "out" / "autoware-003-cut_in.log").exists()
 
 
+def test_docker_launcher_preloads_the_probe_into_the_launch_alone(
+    tmp_path: Path, fake_docker, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``topic_rates``: the stack's probe logs directory and the spec are
+    mounted, and the probe is preloaded into ``ros2 launch``, not the
+    ``scenario_bridge`` node; the logs are summarized once it is removed."""
+    from autoware_carla_scenario.autoware_stack import TopicRates
+
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    spec = tmp_path / "expected.yaml"
+    spec.write_text("topics: {}\n")
+    launcher = _docker_launcher(
+        ws, docker, gpus=None, topic_rates=TopicRates(expected=str(spec))
+    )
+    launcher.prepare(log_dir=tmp_path / "out")
+    launcher.use_log_stem("CutIn")
+
+    with caplog.at_level(logging.WARNING):
+        launcher.start(name="cut_in", bridge_address="localhost:50052")
+        _wait_for(lambda: len(_stack_runs(calls())) == 1)
+        launcher.stop()
+
+    run = _stack_runs(calls())[0]
+    directory = (tmp_path / "out" / "autoware-CutIn.topic_rates").resolve()
+    assert f"{directory}:/tmp/acs-topic-rates" in run
+    assert f"{spec.resolve()}:/tmp/acs-topic-rates-expected.yaml:ro" in run
+    assert run[-1].endswith(
+        '&) && exec env LD_PRELOAD=libros2_pulse.so"${LD_PRELOAD:+:$LD_PRELOAD}" '
+        "TMPDIR=/tmp/acs-topic-rates ROS_TOPIC_STATS_FORMAT=jsonl "
+        "ROS_TOPIC_STATISTICS_PUBLISH_PERIOD=5.0 ROS_TOPIC_STATS_MAX_BYTES=0 "
+        "ROS_PULSE_EMIT_IDLE=1 ROS_TOPIC_STATS_QUIET=1 "
+        "ROS_TOPIC_STATS_EXPECTED=/tmp/acs-topic-rates-expected.yaml "
+        "ros2 launch autoware_launch e2e_simulator.launch.xml "
+        "bridge_address:=localhost:50052"
+    )
+    # The fake stack ran no probe: an empty summary, and a warning saying so.
+    summary = json.loads(
+        (tmp_path / "out" / "autoware-CutIn.topic_rates.json").read_text()
+    )
+    assert summary["processes"] == []
+    assert "left no topic rates" in caplog.text
+
+
+def test_docker_launcher_without_topic_rates_preloads_nothing(
+    tmp_path: Path, fake_docker
+) -> None:
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    launcher = _docker_launcher(ws, docker, gpus=None)
+    launcher.prepare(log_dir=tmp_path / "out")
+    launcher.start(name="cut_in", bridge_address="localhost:50052")
+    _wait_for(lambda: len(_stack_runs(calls())) == 1)
+    launcher.stop()
+    run = _stack_runs(calls())[0]
+    assert "LD_PRELOAD" not in run[-1]
+    assert not any("acs-topic-rates" in arg for arg in run)
+    assert not list((tmp_path / "out").glob("*.topic_rates*"))
+
+
 def test_launcher_env_values_reach_the_container_but_not_the_command_line(
     tmp_path: Path,
     fake_docker,
