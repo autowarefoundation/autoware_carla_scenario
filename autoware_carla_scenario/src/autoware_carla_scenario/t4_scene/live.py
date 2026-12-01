@@ -318,9 +318,12 @@ class LiveT4Scene:
             road_ahead_origin: Where the ego was, map frame, as the policy
                 was told when the road ahead was sent; by default the
                 current row's pose.
-            goal_pose: ``(x, y, yaw)`` in the map frame, sent as every row's
-                goal-to-scene transform (``goal_poses_3d``) with ``z`` 0 and
-                no roll or pitch.
+            goal_pose: ``(x, y, yaw)`` or ``(x, y, yaw, z)`` in the map
+                frame, sent as every row's goal-to-scene transform
+                (``goal_poses_3d``) with no roll or pitch.  Without ``z`` the
+                goal is at the ego's elevation on the latest row it is on
+                (``0`` when it is on none), never at ``z`` 0 below an
+                elevated road.
         """
         if self._stopped:
             return None
@@ -363,13 +366,13 @@ class LiveT4Scene:
         if route_lanelet_ids is not None:
             _route_on_every_row(scene, _route_data(route_lanelet_ids), rows)
         if goal_pose is not None:
-            x, y, yaw = (float(v) for v in goal_pose)
+            x, y, yaw, *elevation = (float(v) for v in goal_pose)
             goal = np.eye(4)
             goal[:2, :2] = [
                 [math.cos(yaw), -math.sin(yaw)],
                 [math.sin(yaw), math.cos(yaw)],
             ]
-            goal[:2, 3] = (x, y)
+            goal[:3, 3] = (x, y, elevation[0] if elevation else _ego_z(scene.ego))
             scene.goal_poses_3d.CopyFrom(_array(np.tile(goal, (rows, 1, 1)), "f8"))
         return scene
 
@@ -480,6 +483,22 @@ class LiveT4Scene:
         )
         if self.wheel_base_m is not None:
             ego.shape.wheel_base = float(self.wheel_base_m)
+
+
+def _ego_z(ego: pb.EgoSequence) -> float:
+    """The map-frame elevation of the ego's ``base_link`` on the latest row it
+    is on, from its ``poses_3d``; ``0`` when it is on none."""
+    rows = int(ego.poses_3d.shape[0]) if ego.HasField("poses_3d") else 0
+    if not rows:
+        return 0.0
+    z = np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)[:, 2, 3]
+    on = (
+        np.frombuffer(ego.available.data, dtype="?")
+        if ego.HasField("available")
+        else np.ones(rows, dtype=bool)
+    )
+    present = np.flatnonzero(on)
+    return float(z[present[-1]]) if len(present) else 0.0
 
 
 def _local_map(log: _Log, lanelet2_path: Path) -> Optional[_Map]:

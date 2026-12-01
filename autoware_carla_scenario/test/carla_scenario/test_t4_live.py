@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
-from autoware_carla_scenario.t4_scene.convert import _Log, log_to_scene
+from autoware_carla_scenario.t4_scene.convert import _array, _Log, log_to_scene
 from autoware_carla_scenario.t4_scene.live import (
     EgoExtras,
     LiveT4Scene,
@@ -42,13 +42,15 @@ class _Actor:
 class _ActorSnapshot:
     """An actor's state on one tick, facing CARLA's +y (yaw 90)."""
 
-    def __init__(self, actor_id: int, x: float, vx: float, wz: float = 0.0) -> None:
+    def __init__(
+        self, actor_id: int, x: float, vx: float, wz: float = 0.0, z: float = 0.0
+    ) -> None:
         self.id = actor_id
-        self._x, self._vx, self._wz = x, vx, wz
+        self._x, self._vx, self._wz, self._z = x, vx, wz, z
 
     def get_transform(self) -> SimpleNamespace:
         return SimpleNamespace(
-            location=_vec(self._x, 1.0, 0.0),
+            location=_vec(self._x, 1.0, self._z),
             rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=90.0),
         )
 
@@ -105,16 +107,20 @@ def _planar_x(ego: pb.EgoSequence) -> np.ndarray:
 
 
 def _run(
-    ticks: int, history_rows: int = 3, extras: bool = True, wz: float = 0.0
+    ticks: int,
+    history_rows: int = 3,
+    extras: bool = True,
+    wz: float = 0.0,
+    z: float = 0.0,
 ) -> LiveT4Scene:
     """The ego driving +x at 10 m/s, a tick (0.05 s) at a time, turning at
-    *wz* (CARLA's deg/s)."""
+    *wz* (CARLA's deg/s), its origin *z* metres up."""
     world = _World()
     live = LiveT4Scene(history_rows, wheel_base_m=2.85)
     live.start(world)
     for tick in range(ticks):
         world.frame = 100 + tick
-        world.snapshot = [_ActorSnapshot(1, 0.5 * tick, 10.0, wz)]
+        world.snapshot = [_ActorSnapshot(1, 0.5 * tick, 10.0, wz, z)]
         live.record(
             world,
             0.05 * tick,
@@ -271,6 +277,46 @@ def test_the_current_sweep_route_and_goal_ride_along() -> None:
         ],
         atol=1e-12,
     )
+
+
+def test_the_goal_is_at_the_egos_elevation_on_an_elevated_road() -> None:
+    """A planar goal (the far end of the road ahead) is put where the ego's
+    road is, not at z 0 metres below it (#2695)."""
+    scene = _run(ticks=5, z=10.5).scene("run", goal_pose=(10.0, 20.0, 0.0))
+    assert scene is not None
+    ego_z = _numeric(scene.ego.poses_3d)[:, 2, 3]
+    assert ego_z[-1] == pytest.approx(10.5, abs=0.5)
+    goals = _numeric(scene.goal_poses_3d)
+    np.testing.assert_allclose(goals[:, 2, 3], ego_z[-1], atol=1e-12)
+    # Moved into the ego's frame, the goal is level with it.
+    in_ego = np.linalg.inv(_numeric(scene.ego.poses_3d)[-1]) @ goals[-1]
+    assert in_ego[2, 3] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_goal_with_its_own_elevation_keeps_it() -> None:
+    """A goal on a lanelet (``(x, y, yaw, z)``, the scenario's) is at that
+    lanelet's elevation, whatever the ego's."""
+    scene = _run(ticks=5, z=10.5).scene("run", goal_pose=(10.0, 20.0, 0.0, 14.25))
+    assert scene is not None
+    np.testing.assert_allclose(
+        _numeric(scene.goal_poses_3d)[:, :3, 3], [[10.0, 20.0, 14.25]] * 3
+    )
+
+
+def test_the_goal_takes_the_latest_row_the_ego_is_on() -> None:
+    """With the ego unavailable on the current row, the goal is at its
+    elevation on the latest row it is on, not at the masked row's zero."""
+    from autoware_carla_scenario.t4_scene.live import _ego_z
+
+    ego = pb.EgoSequence()
+    poses = np.tile(np.eye(4), (3, 1, 1))
+    poses[:, 2, 3] = (3.0, 4.0, 0.0)
+    ego.poses_3d.CopyFrom(_array(poses, "f8"))
+    ego.available.CopyFrom(_array([True, True, False], "?"))
+    assert _ego_z(ego) == 4.0
+    ego.available.CopyFrom(_array([False] * 3, "?"))
+    assert _ego_z(ego) == 0.0
+    assert _ego_z(pb.EgoSequence()) == 0.0
 
 
 def _drives(

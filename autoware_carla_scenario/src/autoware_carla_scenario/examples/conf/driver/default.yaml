@@ -68,7 +68,8 @@ driver:
   # Every drive also carries the run so far as a tier4/T4Scene T4Scene, for a
   # policy that plans from scenes (carla_driver_interface's T4SceneDriver); its
   # map goes into the map set as the `t4` format. Needs map_dir and
-  # send_renderer_data, and carla-driver-interface 2.4 (docs/t4_scene.md).
+  # send_renderer_data, and carla-driver-interface 2.6.0 or later
+  # (docs/t4_scene.md).
   t4_scene: false
   # How far back a scene reaches, the current 0.1 s row aside.
   t4_scene_history_s: 3.0

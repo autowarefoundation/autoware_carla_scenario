@@ -583,7 +583,7 @@ class DriverClientConfig:
     is told of it, the road users near it, the lights, the current LiDAR
     sweep, the route and the goal. Its map, the run's Lanelet2 map, is written into the map set once as
     the ``t4`` format. Needs :attr:`send_renderer_data` and :attr:`map_dir`,
-    and carla-driver-interface 2.4 or later. Every other observation is sent as
+    and carla-driver-interface 2.6.0 or later. Every other observation is sent as
     before.
     """
 
@@ -597,9 +597,10 @@ class DriverClientConfig:
 
     t4_scene_goal: str = "scenario"
     """The scenes' goal: ``scenario``, where the scenario routes the ego
-    (none without a ``route_to``); ``road_ahead``, the far end of the road
-    ahead the policy is sent (``route_horizon_m``), where a policy reading
-    the egodriver observations has its goal."""
+    (none without a ``route_to``), at its lanelet's elevation there;
+    ``road_ahead``, the far end of the road ahead the policy is sent
+    (``route_horizon_m``), where a policy reading the egodriver observations
+    has its goal, at the ego's elevation (the road ahead is planar)."""
 
     t4_scene_map: str = "run"
     """The map the scenes are on: ``run``, the run's own Lanelet2 map;
