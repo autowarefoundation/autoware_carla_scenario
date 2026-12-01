@@ -2866,8 +2866,8 @@ over gRPC, so a scenario becomes a test of that policy rather than of TrafficMan
 <a href="https://github.com/hakuturu583/carla_driver_interface"><strong><code>carla-driver-interface</code></strong></a>
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires <code>carla-driver-interface&gt;=2.4.2,&lt;3</code>, so a policy and a scenario
-package can share an environment when the policy accepts 2.4.2 or a later 2.x.</p>
+framework requires <code>carla-driver-interface&gt;=2.6.0,&lt;3</code>, so a policy and a scenario
+package can share an environment when the policy accepts 2.6.0 or a later 2.x.</p>
 <p>A policy run as a separate process may be on another major. Each side declares the
 <strong>contract revision</strong> it speaks (carla-driver-interface's major) in gRPC metadata, and
 the framework declares its cameras in the policy's revision:</p>
@@ -3906,7 +3906,7 @@ are not compiled here: carla-driver-interface vendors their <code>.proto</code> 
 the Python modules and checks them, and the framework imports them from
 <code>carla_driver_interface.protocol</code>. Its own documentation gives their provenance.</p>
 <p><code>autoware_carla_scenario/scripts/compile_protos.py</code> compiles only the contracts this
-repository owns or vendors itself -- <code>AutowareBridge</code>, tier4/e2e-devkit's T4Scene and
+repository owns or vendors itself -- <code>AutowareBridge</code>, tier4/T4Scene's T4Scene contract and
 <code>PedestrianMotion</code> -- and <code>test_proto_generated.py</code> fails if their committed modules
 drift from the <code>.proto</code> files (<code>compile_protos.py --check</code> runs the same check). See
 <code>autoware_carla_scenario/proto/README.md</code>.</p>
@@ -3960,7 +3960,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 29, 2026 17:23:52 UTC"><span class="timeago" datetime="2026-11-29T17:23:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 29, 2026 17:23:52 UTC">2026-11-29</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:55:35 UTC"><span class="timeago" datetime="2026-12-01T03:55:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:55:35 UTC">2026-12-01</span>
   </span>
 
     

@@ -1930,10 +1930,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#reading-it-with-the-devkit" class="md-nav__link">
+  <a href="#reading-it-with-t4scene" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Reading it with the devkit
+        Reading it with T4Scene
       
     </span>
   </a>
@@ -2495,10 +2495,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#reading-it-with-the-devkit" class="md-nav__link">
+  <a href="#reading-it-with-t4scene" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Reading it with the devkit
+        Reading it with T4Scene
       
     </span>
   </a>
@@ -2538,9 +2538,10 @@
 
 <h1 id="t4-scene">T4 Scene<a class="headerlink" href="#t4-scene" title="Permanent link">&para;</a></h1>
 <p>A run's <a href="../trajectory_log/">trajectory log</a> can be written as a <strong>T4Scene</strong>:
-the Protobuf exchange contract of tier4/e2e-devkit, TIER IV's repository (not
-public; <code>t4_scene.proto</code>, contract 0.1.0), which the devkit decodes into its
-<code>T4Scene</code> -- the scene its data lists, scorers and visualisations work on. It
+the Protobuf exchange contract of <a href="https://github.com/tier4/T4Scene">tier4/T4Scene</a>
+(<code>t4_scene.proto</code>, release <code>v0.0.0</code>), which its <code>t4scene</code> package decodes into
+a <code>T4Scene</code> -- the scene a planner, a training pipeline or an evaluation tool
+works on. It
 is not the <a href="../t4_dataset/">T4 dataset</a>, the nuScenes-style directory of
 sensor data <code>t4.enabled</code> writes during a run: a T4Scene is written from the
 run's log alone, holds no sensor data, and needs neither CARLA nor any extra.</p>
@@ -2590,8 +2591,9 @@ stands.</p>
 <p>With <code>driver.t4_scene=true</code> (<code>ego.entity=carla_driver</code>), every drive also
 carries the run so far as a T4Scene, in <code>CarlaRendererData.t4_scene</code>
 (carla-driver-interface 2.4 and later), for a policy that plans from scenes --
-<code>carla_driver_interface</code>'s <code>T4SceneDriver</code>, which hands it to a devkit driver
-(<code>t4_e2e_devkit.driver.AbstractT4Driver</code>):</p>
+<code>carla_driver_interface</code>'s <code>T4SceneDriver</code>, which decodes it with the
+<code>t4scene</code> package and hands it to a T4 driver (tier4/e2e-devkit's
+<code>t4_e2e_devkit.driver.T4Driver</code>):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>cut_in/left<span class="w"> </span>ego.entity<span class="o">=</span>carla_driver<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">    </span>driver.map_dir<span class="o">=</span>/tmp/maps<span class="w"> </span>driver.t4_scene<span class="o">=</span><span class="nb">true</span>
 </code></pre></div>
@@ -2729,7 +2731,7 @@ always has the map it names beside it.</p>
 <tbody>
 <tr>
 <td><code>scene_metadata</code></td>
-<td><code>scene_id</code>: the log's stem; <code>recording_id</code>: the world's <code>episode</code>; <code>tags</code> (each <code>key:value</code>, as the devkit requires): <code>source:autoware_carla_scenario</code>, <code>map:{name}</code>, and <code>result:passed</code> (the result's <code>passed</code> is JSON <code>true</code>) or <code>result:failed</code> (anything else) when the run reached a verdict</td>
+<td><code>scene_id</code>: the log's stem; <code>recording_id</code>: the world's <code>episode</code>; <code>tags</code> (each <code>key:value</code>, as T4Scene requires): <code>source:autoware_carla_scenario</code>, <code>map:{name}</code>, and <code>result:passed</code> (the result's <code>passed</code> is JSON <code>true</code>) or <code>result:failed</code> (anything else) when the run reached a verdict</td>
 </tr>
 <tr>
 <td><code>timestamps_ns</code>, <code>frame_indices</code></td>
@@ -2741,7 +2743,7 @@ always has the map it names beside it.</p>
 </tr>
 <tr>
 <td><code>ego</code></td>
-<td>The actor whose role is <code>ego</code> or <code>hero</code>, its motion in the contract's 3D fields, all in the scene's axes: <code>poses_3d</code> at its <code>base_link</code>, <code>velocities_3d</code> of its <code>base_link</code> (below), <code>angular_velocities_3d</code> (rad/s, from the ticks' <code>angular_velocity</code>); the devkit derives the planar pose, velocity and longitudinal speed from them, and refuses the legacy <code>poses</code>, <code>velocities</code>, <code>accelerations</code>, <code>longitudinal_speeds</code> and <code>angular_velocities</code>, which are left unset. Then <code>available</code>, <code>turn_indicators</code> (the log's <code>turn_indicators</code> records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its <code>shape</code></td>
+<td>The actor whose role is <code>ego</code> or <code>hero</code>, its motion in the contract's 3D fields, all in the scene's axes: <code>poses_3d</code> at its <code>base_link</code>, <code>velocities_3d</code> of its <code>base_link</code> (below), <code>angular_velocities_3d</code> (rad/s, from the ticks' <code>angular_velocity</code>); a reader derives the planar pose, velocity and longitudinal speed from them (the contract has no planar ego fields). Then <code>available</code>, <code>turn_indicators</code> (the log's <code>turn_indicators</code> records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its <code>shape</code></td>
 </tr>
 <tr>
 <td><code>annotations</code></td>
@@ -2791,8 +2793,9 @@ always has the map it names beside it.</p>
 <li>The scene's axes are Autoware's <code>map</code> frame, the Lanelet2 map's, converted
   from CARLA's as the <a href="../trajectory_log/#frames-units-and-time">trajectory log</a>
   says, with the <code>mgrs_offset</code> and <code>z_offset</code> of its <code>map</code> record. Both the
-  scene and the map are registered at the identity (<code>global_origin</code>,
-  <code>global_origin_3d</code>), so the devkit draws and scores one against the other.</li>
+  scene and the map are registered at the identity (the scene's
+  <code>global_origin_3d</code>, the map reference's <code>global_origin</code> and
+  <code>global_origin_3d</code>), so a reader draws and scores one against the other.</li>
 <li>The ego's <code>base_link</code> is its <strong>rear axle</strong>, as in T4 data: where the run
   took it to be, which the log's <code>rear_axle</code> record says (where the ego put
   it: the driver policy's rig origin, the ROS 2 ego's odometry or the
@@ -2834,32 +2837,33 @@ projection the run read it with, and written in the contract's one profile,
 <code>LANELET2_OSM</code> in <code>LOCAL_METERS</code>: OSM XML whose nodes carry their exact map
 coordinates as <code>local_x</code>/<code>local_y</code>/<code>ele</code>, with auxiliary <code>lat</code>/<code>lon</code> that are
 not a geolocation. Its SHA-256 is over the encoding, the projection and those
-bytes. This is the devkit's own encoding (<code>t4_e2e_devkit.maps.io.osm_bytes</code>),
-reimplemented on Lanelet2 so that writing a scene needs neither the devkit nor
-its torch; the devkit's <code>MapResourceStore.register</code> verifies it.</p>
-<h2 id="reading-it-with-the-devkit">Reading it with the devkit<a class="headerlink" href="#reading-it-with-the-devkit" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">t4_e2e_devkit.serialization.protobuf</span><span class="w"> </span><span class="kn">import</span> <span class="n">MapResourceStore</span><span class="p">,</span> <span class="n">from_proto</span><span class="p">,</span> <span class="n">t4_scene_pb2</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">t4_e2e_devkit.viz</span><span class="w"> </span><span class="kn">import</span> <span class="n">figure_to_rgb</span><span class="p">,</span> <span class="n">plot_bev_frame</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">store</span> <span class="o">=</span> <span class="n">MapResourceStore</span><span class="p">()</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">store</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">MapResource</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.map.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()))</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">scene</span> <span class="o">=</span> <span class="n">from_proto</span><span class="p">(</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">T4Scene</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()),</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="n">map_resources</span><span class="o">=</span><span class="n">store</span><span class="p">,</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="p">)</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">figure</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">plot_bev_frame</span><span class="p">(</span><span class="n">scene</span><span class="p">,</span> <span class="p">{</span><span class="s2">"ground_truth"</span><span class="p">:</span> <span class="kc">None</span><span class="p">})</span>  <span class="c1"># the BEV at current_index</span>
+bytes. This is T4Scene's own encoding (<code>t4scene.protobuf._lanelet.osm_bytes</code>),
+reimplemented on Lanelet2 so that writing a scene needs no <code>t4scene</code> install;
+its <code>MapResourceStore.register</code> verifies it.</p>
+<h2 id="reading-it-with-t4scene">Reading it with T4Scene<a class="headerlink" href="#reading-it-with-t4scene" title="Permanent link">&para;</a></h2>
+<p>The <code>t4scene</code> package (with its <code>maps</code> extra for the map) reads both files.
+It is not on PyPI; install it from the release tag
+(<code>pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v0.0.0"</code>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">t4scene.protobuf</span><span class="w"> </span><span class="kn">import</span> <span class="n">MapResourceStore</span><span class="p">,</span> <span class="n">from_proto</span><span class="p">,</span> <span class="n">t4_scene_pb2</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">store</span> <span class="o">=</span> <span class="n">MapResourceStore</span><span class="p">()</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">store</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">MapResource</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.map.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()))</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">scene</span> <span class="o">=</span> <span class="n">from_proto</span><span class="p">(</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">T4Scene</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()),</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="n">map_resources</span><span class="o">=</span><span class="n">store</span><span class="p">,</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="p">)</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">frame</span> <span class="o">=</span> <span class="n">scene</span><span class="o">.</span><span class="n">current_frame</span>  <span class="c1"># the row at current_index</span>
 </code></pre></div>
-<p><code>dataclasses.replace(scene, current_index=i)</code> moves the anchor, so a video of
-the run is one <code>plot_bev_frame</code> per row (the devkit's <code>FFmpegVideoWriter</code>
-encodes them).</p>
+<p><code>scene.frame_at(i)</code> reads any other row.</p>
 <h2 id="the-contract">The contract<a class="headerlink" href="#the-contract" title="Permanent link">&para;</a></h2>
-<p><code>proto/t4_e2e_devkit/t4_scene.proto</code> is the devkit's <code>proto/t4_scene.proto</code>,
-copied byte for byte; its Python modules are generated into
+<p><code>proto/t4scene/t4_scene.proto</code> is tier4/T4Scene's <code>t4scene/proto/t4_scene.proto</code>
+at the <code>v0.0.0</code> release, copied byte for byte (Apache-2.0, its <code>LICENSE</code> beside
+it); its Python modules are generated into
 <code>t4_scene/_proto/</code> by <code>scripts/compile_protos.py</code> (<a href="https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md">proto/README.md</a>).
-Its descriptor keeps the devkit's name, <code>t4_scene.proto</code>, and package,
-<code>t4.devkit.experimental.v1</code>, so the devkit's bindings and these load into one
-process. The contract is experimental on the devkit's side: when it moves,
-copy the file again and regenerate.</p>
+Its descriptor keeps T4Scene's name, <code>t4_scene.proto</code>, and package,
+<code>t4scene.protobuf</code>, so the <code>t4scene</code> package's bindings and these load into
+one process. When T4Scene releases a new contract, copy the file again from
+that release and regenerate.</p>
 
 
 
@@ -2882,7 +2886,7 @@ copy the file again and regenerate.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 27, 2026 11:49:42 UTC"><span class="timeago" datetime="2026-11-27T11:49:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 27, 2026 11:49:42 UTC">2026-11-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:55:35 UTC"><span class="timeago" datetime="2026-12-01T03:55:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:55:35 UTC">2026-12-01</span>
   </span>
 
     
