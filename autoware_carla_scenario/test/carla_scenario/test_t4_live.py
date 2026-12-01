@@ -192,15 +192,6 @@ def test_the_ego_carries_what_the_policy_was_told() -> None:
     np.testing.assert_allclose(
         _numeric(ego.angular_velocities_3d)[-1], [0.0, 0.0, 0.1], atol=1e-12
     )
-    # None of the legacy planar fields, which the devkit refuses.
-    for legacy in (
-        "poses",
-        "velocities",
-        "accelerations",
-        "longitudinal_speeds",
-        "angular_velocities",
-    ):
-        assert not ego.HasField(legacy), legacy
     np.testing.assert_allclose(_numeric(ego.tire_steering_angles), 0.02)
     assert list(_numeric(ego.odometry_timestamps_ns)) == list(
         _numeric(scene.timestamps_ns)
@@ -269,8 +260,16 @@ def test_the_current_sweep_route_and_goal_ride_along() -> None:
         [list(seg.lane_ids) for seg in route.segments] for route in scene.routes.rows
     ] == [[[11], [12]]]
     np.testing.assert_array_equal(_numeric(scene.routes.indices), [0] * rows)
+    # The goal (10, 20) at a yaw of pi/2, as a goal-to-scene transform.
     np.testing.assert_allclose(
-        _numeric(scene.goal_poses)[-1], [10.0, 20.0, 0.0, 1.0], atol=1e-12
+        _numeric(scene.goal_poses_3d)[-1],
+        [
+            [0.0, -1.0, 0.0, 10.0],
+            [1.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        atol=1e-12,
     )
 
 

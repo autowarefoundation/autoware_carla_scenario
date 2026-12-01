@@ -8,8 +8,8 @@ The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
 [**`carla-driver-interface`**](https://github.com/hakuturu583/carla_driver_interface)
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires `carla-driver-interface>=2.4.2,<3`, so a policy and a scenario
-package can share an environment when the policy accepts 2.4.2 or a later 2.x.
+framework requires `carla-driver-interface>=2.6.0,<3`, so a policy and a scenario
+package can share an environment when the policy accepts 2.6.0 or a later 2.x.
 
 A policy run as a separate process may be on another major. Each side declares the
 **contract revision** it speaks (carla-driver-interface's major) in gRPC metadata, and
@@ -967,7 +967,7 @@ the Python modules and checks them, and the framework imports them from
 `carla_driver_interface.protocol`. Its own documentation gives their provenance.
 
 `autoware_carla_scenario/scripts/compile_protos.py` compiles only the contracts this
-repository owns or vendors itself -- `AutowareBridge`, tier4/e2e-devkit's T4Scene and
+repository owns or vendors itself -- `AutowareBridge`, tier4/T4Scene's T4Scene contract and
 `PedestrianMotion` -- and `test_proto_generated.py` fails if their committed modules
 drift from the `.proto` files (`compile_protos.py --check` runs the same check). See
 `autoware_carla_scenario/proto/README.md`.

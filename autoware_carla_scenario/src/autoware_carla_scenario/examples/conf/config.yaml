@@ -93,7 +93,7 @@ metrics:
   heavy: null
 
 # Write each run's trajectory log as a T4Scene, the scene exchange format of
-# tier4/e2e-devkit, as the run ends: {Scenario}.t4scene.pb, and the Lanelet2
+# tier4/T4Scene, as the run ends: {Scenario}.t4scene.pb, and the Lanelet2
 # map it names as {Scenario}.t4scene.map.pb (docs/t4_scene.md). Needs no extra;
 # `scenario-t4scene <output dir>` does the same after a run. Best effort: a log
 # that cannot be converted is logged, the run's verdict stands.
