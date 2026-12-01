@@ -3144,21 +3144,21 @@ vehicle parameters are a driver's and never reach a bicycle:</p>
 <tbody>
 <tr>
 <td><code>max_speed_mps</code></td>
-<td>Speed on a free road, m/s</td>
+<td>Speed on a free road, m/s (mean at least 0.5)</td>
 <td>—</td>
 <td><code>desiredMaxSpeed</code> and <code>maxSpeed</code></td>
 <td>5.56 (20 km/h), with SUMO's spread of 0.1</td>
 </tr>
 <tr>
 <td><code>accel</code></td>
-<td>Acceleration, m/s²</td>
+<td>Acceleration, m/s² (mean at least 0.05)</td>
 <td>—</td>
 <td><code>accel</code></td>
 <td>1.2</td>
 </tr>
 <tr>
 <td><code>decel</code></td>
-<td>Braking, m/s²</td>
+<td>Braking, m/s² (mean at least 0.05)</td>
 <td>—</td>
 <td><code>decel</code></td>
 <td>3</td>
@@ -3186,7 +3186,7 @@ vehicle parameters are a driver's and never reach a bicycle:</p>
 </tr>
 <tr>
 <td><code>max_lateral_speed_mps</code></td>
-<td>Most lateral speed, m/s</td>
+<td>Most lateral speed, m/s (mean at least 0.05)</td>
 <td>—</td>
 <td><code>maxSpeedLat</code></td>
 <td>1</td>
@@ -3385,7 +3385,7 @@ person: SUMO reads <code>jmDriveAfterRedTime</code> off the type only, and TraCI
 set it on a person. <code>traffic.options.pedestrians</code> says how many SUMO
 generates; <code>traffic.pedestrians</code> how they walk.</p>
 <ul>
-<li><code>walking_speed_mps</code> — spread, m/s, mean <code>&gt; 0</code><ul>
+<li><code>walking_speed_mps</code> — spread, m/s, mean <code>&gt;= 0.05</code><ul>
 <li>The speed a person walks at (SUMO's <code>maxSpeed</code>, with SUMO's own spread
   <code>speedDev</code> set to 0 so the draw is the speed). Unset, SUMO's 1.39 m/s
   with its spread of 0.1.</li>
@@ -4957,7 +4957,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 11:45:11 UTC"><span class="timeago" datetime="2026-11-28T11:45:11+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 11:45:11 UTC">2026-11-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 15:03:23 UTC"><span class="timeago" datetime="2026-12-01T15:03:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 15:03:23 UTC">2026-12-01</span>
   </span>
 
     
