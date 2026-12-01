@@ -81,8 +81,9 @@ files) resolve as they did when the batch was prepared and checked. Run
 `prepare` from a directory every task's image has at the same path (the
 image's working directory, when both run one image built on the same base),
 or from the shared volume. Where it does not exist, `run-task` runs nothing:
-it prints `Error: cannot change to the batch's working directory ...` and
-exits 1, a failed task.
+it prints `Error: cannot change to the batch's working directory ...`,
+records the task as `failed` with that error (which `collect` reports for
+its cases) and exits 1, a failed task.
 
 ```python
 import functools

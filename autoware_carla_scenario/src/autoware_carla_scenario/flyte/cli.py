@@ -20,11 +20,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from ..slurm.collect import collect, unfinished_cases
-from ..slurm.manifest import BatchLayout
+from ..slurm.manifest import BatchLayout, write_json
 from ..slurm.status import named_cases
 from .prepare import add_submission, is_flyte_batch, task_plan, unfinished_tasks
 from .settings import FlyteSettings
@@ -105,12 +107,54 @@ def _enter_batch_cwd(layout: BatchLayout) -> str | None:
     return None
 
 
+def _record_failed_task(
+    layout: BatchLayout, submission: int, task: int, error: str
+) -> None:
+    """Record task *task* of submission *submission* as failed with *error*,
+    in the fields the worker records a failed task with (``slurm.worker``'s
+    ``_Task``): ``collect`` then says why its cases have no outcome, and
+    ``resubmit`` sees that it ended.  Nothing for a task the submission does
+    not have (the worker refuses it, exit 2, recording nothing too)."""
+    record = layout.submission_record(submission)
+    if record is None:
+        return
+    chunks = record.chunk_list()
+    if not 0 <= task < len(chunks):
+        return
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    try:
+        write_json(
+            layout.task(submission, task),
+            {
+                "submission": submission,
+                "task": task,
+                "job_id": None,
+                "array_job_id": None,
+                "host": socket.gethostname(),
+                "pid": os.getpid(),
+                "state": "failed",
+                "started": now,
+                "cases": [int(i) for i in chunks[task]],
+                "done": [],
+                "current": None,
+                "updated": now,
+                "finished": now,
+                "error": error,
+            },
+        )
+    except OSError as exc:
+        print(  # noqa: T201
+            f"Warning: could not record the task as failed: {exc}", file=sys.stderr
+        )
+
+
 def _run_task(args: argparse.Namespace) -> int:
     layout = _flyte_layout(args.batch_dir)
     index = _submission(layout, args.submission)
     reason = _enter_batch_cwd(layout)
     if reason is not None:
         print(f"Error: {reason}", file=sys.stderr)  # noqa: T201
+        _record_failed_task(layout, index, args.task, reason)
         return 1
     # Imported here: the worker imports the runner, CARLA's client among it.
     from ..slurm.worker import run_task  # noqa: PLC0415

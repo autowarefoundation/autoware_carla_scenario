@@ -301,15 +301,17 @@ def _flyte_batch(batch: Path, cwd: str, chunks: list[list[int]]) -> BatchLayout:
     return layout
 
 
-def _fake_worker(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int, int]]:
-    """Replace the worker ``run-task`` runs with one recording where it ran
-    and which task of which submission."""
+def _fake_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, str, int, int]]:
+    """Replace the worker ``run-task`` runs with one recording where it ran,
+    the manifest it was given, and which task of which submission."""
     from autoware_carla_scenario.slurm import worker
 
-    calls: list[tuple[str, int, int]] = []
+    calls: list[tuple[str, str, int, int]] = []
 
     def run_task(manifest: Path, submission: int, task: int) -> int:
-        calls.append((str(Path.cwd()), submission, task))
+        calls.append((str(Path.cwd()), str(manifest), submission, task))
         return 0
 
     monkeypatch.setattr(worker, "run_task", run_task)
@@ -323,13 +325,16 @@ def test_run_task_runs_in_the_directory_the_batch_was_prepared_from(
     paths resolve there, not in the pod's working directory."""
     prepared = tmp_path / "prepared"
     prepared.mkdir()
-    pod = tmp_path / "pod"
-    pod.mkdir()
-    _flyte_batch(tmp_path / "batch", str(prepared), [[0], [1]])
+    # Deeper than the prepared directory: a batch directory given relative to
+    # the pod's working directory resolves there, not after the chdir.
+    pod = tmp_path / "pod" / "work" / "dir"
+    pod.mkdir(parents=True)
+    layout = _flyte_batch(tmp_path / "batch", str(prepared), [[0], [1]])
     calls = _fake_worker(monkeypatch)
     monkeypatch.chdir(pod)
-    assert flyte_cli.main(["run-task", "../batch", "1"]) == 0
-    assert calls == [(str(prepared.resolve()), 0, 1)]
+    assert flyte_cli.main(["run-task", "../../../batch", "1"]) == 0
+    manifest = str(layout.manifest.resolve())
+    assert calls == [(str(prepared.resolve()), manifest, 0, 1)]
 
 
 def test_run_task_refuses_a_working_directory_the_pod_does_not_have(
@@ -348,6 +353,43 @@ def test_run_task_refuses_a_working_directory_the_pod_does_not_have(
     # Nothing ran, here or anywhere else.
     assert calls == []
     assert Path.cwd() == tmp_path
+
+
+def test_a_task_that_cannot_enter_the_working_directory_is_recorded_failed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Recorded as the worker records a failed task: collect says why its
+    cases have no outcome, and resubmit sees that it ended."""
+    batch = tmp_path / "batch"
+    missing = tmp_path / "not-mounted"
+    layout = _flyte_batch(batch, str(missing), [[0], [1]])
+    _fake_worker(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    assert flyte_cli.main(["run-task", str(batch), "1"]) == 1
+    record = layout.read_task(0, 1)
+    assert record is not None
+    assert record.get("state") == "failed"
+    assert record.get("cases") == [1]
+    assert record.get("finished")
+    assert "cannot change to the batch's working directory" in record.get("error")
+    # A task the submission does not have is recorded nowhere.
+    assert flyte_cli.main(["run-task", str(batch), "7"]) == 1
+    assert not layout.task(0, 7).exists()
+    write_json(layout.task(0, 0), {"task": 0, "state": "done"})
+
+    capsys.readouterr()
+    flyte_cli.main(["collect", str(batch)])
+    out = capsys.readouterr().out
+    assert (
+        "task 1 of submission 0 failed: cannot change to the batch's working "
+        f"directory {missing}"
+    ) in out
+    assert "never started" not in out
+    capsys.readouterr()
+    assert flyte_cli.main(["resubmit", str(batch)]) == 0
+    assert layout.submissions() == [0, 1]
 
 
 @pytest.mark.parametrize(

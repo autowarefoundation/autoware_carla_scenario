@@ -17,6 +17,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..slurm.collect import _STOPPED_TASK_STATES
 from ..slurm.manifest import BatchLayout, read_json, write_json
 from ..slurm.queue import _chunks
 from ..slurm.submit import (
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from omegaconf import DictConfig
 
 __all__ = [
+    "ENDED_STATES",
     "add_submission",
     "is_flyte_batch",
     "prepare_batch",
@@ -42,7 +44,7 @@ __all__ = [
 #: The states a task's record ends in (``slurm.worker``'s ``run_task``): any
 #: other is a task still running, or one whose pod was killed before it
 #: could say how it ended.
-ENDED_STATES = frozenset({"done", "failed", "cancelled"})
+ENDED_STATES = frozenset({"done"}) | _STOPPED_TASK_STATES
 
 
 def is_flyte_batch(layout: BatchLayout) -> bool:
