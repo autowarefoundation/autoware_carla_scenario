@@ -827,10 +827,11 @@ class RelationSolver:
         )
 
     def _ranges(
-        self, case: _Case, keys: Sequence[str], fixed: Mapping[str, float]
+        self, case: _Case, keys: Sequence[str], fixed: Mapping[str, Any]
     ) -> dict[str, tuple[float, float]]:
         """Each of *keys*: the interval the relations leave it, with the
-        *fixed* values and within its distribution's bounds.  One
+        *fixed* values (key -> its Z3 value, exact) and within its
+        distribution's bounds.  One
         ``Optimize`` holds the relations; each bound is one objective of its
         own (``push``/``pop``).  Not Z3's box mode, which several objectives
         could share: z3 4.15 answers it with wrong bounds."""
@@ -839,7 +840,7 @@ class RelationSolver:
         opt.set("timeout", 10_000)
         opt.add(*case.relaxed, *case.bounds)
         for key, value in fixed.items():
-            opt.add(case.env[key] == z3.RealVal(_exact(value)))
+            opt.add(case.env[key] == value)
 
         def bound(key: str, sense: str) -> float | None:
             opt.push()
@@ -876,6 +877,8 @@ class RelationSolver:
         Raises:
             RelationsUnsatisfiable: If the relations have no solution for
                 the case.
+            ValueError: If the solver finds no value for a key while drawing
+                them one after another (#2691), naming the relations.
         """
         case = self._case(values)
         if not self.related:
@@ -899,35 +902,84 @@ class RelationSolver:
                 MAX_REJECTIONS,
                 ", ".join(self.related),
             )
-        return self._draw_sequentially(case, rng)
+        z3 = _z3()
+        try:
+            return self._draw_sequentially(case, rng)
+        except z3.Z3Exception as exc:
+            # Not a refusal of the case (step 1 found a solution): Z3 failed
+            # on the way.  Name the relations rather than leave its error.
+            raise ValueError(self._failed(f"Z3 failed ({exc})")) from exc
+
+    def _failed(self, why: str) -> str:
+        """An error that drawing the related keys failed for *why*, naming
+        the relations."""
+        return (
+            f"sweep.relations could not be drawn one after another "
+            f"({', '.join(self.related)}): {why}; the relations: "
+            + "; ".join(f"{r.label} ({r.text})" for r in self.relations)
+        )
 
     def _draw_sequentially(self, case: _Case, rng: random.Random) -> dict[str, float]:
         """Step 4: each related key in turn, drawn within the range the
         relations leave it given the keys drawn before it; one solver, a
-        value tried at a time (``push``/``pop``)."""
+        value tried at a time (``push``/``pop``).
+
+        The solver holds each key's value as Z3 has it: a float drawn is
+        exact (a dyadic rational), but Z3's model value, taken when no draw
+        fits, may not be (``3 * b == a`` gives ``b`` a third), and pinning its
+        float would leave no solution for the keys after it (#2691).  The
+        case gets the float.
+
+        Raises:
+            ValueError: Naming the relations, if Z3 finds no value for a key
+                (it gave up: a non-linear relation, say).
+        """
         z3 = _z3()
         solver = z3.Solver()
         solver.add(*case.formulas, *case.bounds)
-        fixed: dict[str, float] = {}
+        drawn: dict[str, float] = {}
+        # Each drawn key's value in the solver, exact.
+        pinned: dict[str, Any] = {}
         for key in self.related:
             low, high = (
-                case.ranges[key] if not fixed else self._ranges(case, [key], fixed)[key]
+                case.ranges[key]
+                if not pinned
+                else self._ranges(case, [key], pinned)[key]
             )
             for _ in range(_SEQUENTIAL_RETRIES):
                 candidate = _draw_in(self.distributions[key], low, high, rng)
+                exact = z3.RealVal(_exact(candidate))
                 solver.push()
-                solver.add(case.env[key] == z3.RealVal(_exact(candidate)))
+                solver.add(case.env[key] == exact)
                 fits = solver.check() == z3.sat
                 solver.pop()
                 if fits:
                     value = candidate
                     break
             else:
-                solver.check()
-                found = _as_float(
-                    z3, solver.model().eval(case.env[key], model_completion=True)
-                )
+                result = solver.check()
+                if result != z3.sat:
+                    raise ValueError(
+                        self._failed(
+                            f"Z3 found no value for {key} "
+                            f"({result}: {solver.reason_unknown()})"
+                        )
+                    )
+                exact = solver.model().eval(case.env[key], model_completion=True)
+                found = _as_float(z3, exact)
                 value = low if found is None else found
-            fixed[key] = value
-            solver.add(case.env[key] == z3.RealVal(_exact(value)))
-        return fixed
+                if found is None:
+                    exact = z3.RealVal(_exact(value))
+                else:
+                    # The float when it is a solution as well: a value Z3
+                    # gives exactly as a float pins the keys after it as before.
+                    solver.push()
+                    solver.add(case.env[key] == z3.RealVal(_exact(value)))
+                    rounded = solver.check() == z3.sat
+                    solver.pop()
+                    if rounded:
+                        exact = z3.RealVal(_exact(value))
+            drawn[key] = value
+            pinned[key] = exact
+            solver.add(case.env[key] == exact)
+        return drawn
