@@ -5481,6 +5481,7 @@ register_condition_spec(
                     SelectOption("ANY", "Anything"),
                     SelectOption("VEHICLE", "Vehicle"),
                     SelectOption("PEDESTRIAN", "Pedestrian"),
+                    SelectOption("BICYCLE", "Bicycle"),
                     SelectOption("STATIC", "Static object"),
                 ),
                 required=False,

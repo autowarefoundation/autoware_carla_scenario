@@ -44,7 +44,9 @@ from .coordinate import (
 from .entity._spawn import SpawnTransform
 from .entity.pedestrian_entity import PedestrianEntity, PedestrianEntityConfig
 from .entity.vehicle_entity import (
+    ANY_BICYCLE,
     ANY_MOTORCYCLE,
+    BicycleEntity,
     MotorcycleEntity,
     VehicleEntity,
     VehicleEntityConfig,
@@ -86,7 +88,14 @@ _HIDDEN_GAP_M = 1.0
 _WAITING_LENGTH_M: dict[str, float] = {
     "pedestrian": 1.0,
     "motorcycle": 3.0,
+    "bicycle": 2.0,
     "vehicle": 14.0,
+}
+#: The NPC entity class an entity of a kind other than a plain vehicle is
+#: spawned as: one that picks the server's blueprint of its kind.
+_NPC_CLASSES: dict[str, type[VehicleEntity]] = {
+    "motorcycle": MotorcycleEntity,
+    "bicycle": BicycleEntity,
 }
 #: How much longer (m) than the size it is to fill a ``vehicle_type: auto``
 #: vehicle is taken to be: the nearest one the server has may be longer.
@@ -794,9 +803,10 @@ class DeclarativeScenario(BaseScenario):
 
     def _build_npc(self, entity: Entity, world: "object") -> VehicleEntity:
         """Return the :class:`VehicleEntity` for *entity*, snapped to the road:
-        a :class:`MotorcycleEntity` for a ``motorcycle``."""
+        a :class:`MotorcycleEntity` for a ``motorcycle``, a
+        :class:`BicycleEntity` for a ``bicycle``."""
         vehicle_type = _vehicle_type(entity, world)
-        npc_class = MotorcycleEntity if entity.kind == "motorcycle" else VehicleEntity
+        npc_class = _NPC_CLASSES.get(entity.kind, VehicleEntity)
         role = self._compiled.role_of(entity.id)
         if self._parked(entity):
             self._declared[role] = self._parked_declared(entity, world)
@@ -855,6 +865,9 @@ def _vehicle_type(entity: Entity, world: "object") -> str:
     if entity.kind == "motorcycle":
         # MotorcycleEntity picks the server's motorcycle when it spawns.
         return ANY_MOTORCYCLE
+    if entity.kind == "bicycle":
+        # BicycleEntity picks the server's bicycle when it spawns.
+        return ANY_BICYCLE
     from .entity.fit import fitted_vehicle  # noqa: PLC0415
 
     size = entity.size

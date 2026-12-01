@@ -168,7 +168,10 @@ class CollisionTargetType(enum.Enum):
     Attributes:
         ANY: No restriction -- any collision counts.  The default, and what
             the condition meant before it could be told otherwise.
-        VEHICLE: Cars, vans, motorcycles.
+        VEHICLE: Cars, vans, motorcycles, bicycles: every ``vehicle.``.
+        BICYCLE: Bicycles alone: vehicles whose blueprint's ``base_type`` is
+            ``bicycle``, as CARLA's bicycles' is (a bicycle's id names no
+            class).  Its value is that base type, not a prefix.
         PEDESTRIAN: Walkers.
         STATIC: Street furniture, barriers, props: actors whose blueprint id
             starts ``static.``.  Map geometry (a wall, a kerb) is no actor,
@@ -179,13 +182,18 @@ class CollisionTargetType(enum.Enum):
     VEHICLE = "vehicle."
     PEDESTRIAN = "walker."
     STATIC = "static."
+    BICYCLE = "bicycle"
 
-    def matches(self, type_id: Optional[str]) -> bool:
-        """Whether a CARLA blueprint id belongs to this class."""
+    def matches(self, type_id: Optional[str], base_type: str = "") -> bool:
+        """Whether a CARLA blueprint id belongs to this class; *base_type*
+        is the blueprint's ``base_type`` attribute (empty when it has none),
+        which :attr:`BICYCLE` reads."""
         if self is CollisionTargetType.ANY:
             return True
         if type_id is None:
             return False
+        if self is CollisionTargetType.BICYCLE:
+            return type_id.startswith("vehicle.") and base_type.lower() == self.value
         return type_id.startswith(self.value)
 
 
@@ -644,7 +652,11 @@ class CollisionCondition(BaseCondition):
             # The ego under any of its role names (canonical_role_name).
             target: str = self._target
             return _role_name(other) == canonical_role_name(target)
-        return self._target_type.matches(other.type_id)
+        # Not attributes.get(), which Codon's dict needs a default of the
+        # value type for.
+        attributes = other.attributes
+        base_type = attributes["base_type"] if "base_type" in attributes else ""
+        return self._target_type.matches(other.type_id, base_type)
 
     def _on_collision(
         self, event: "carla.CollisionEvent", generation: Optional[int] = None

@@ -53,7 +53,7 @@ from .coordinate import (CarlaWorldPose, CoordinateFrame, FrameMismatchError,
                          to_map_frame, to_opendrive)
 from .driver.egodriver_client import EgoDriverGrpcClient
 from .entity import (CarlaDriverEntity, EgoVehicle, EmergencyVehicleEntity, EmergencyVehicleEntityConfig,
-                     MotorcycleEntity, MotorcycleEntityConfig,
+                     MotorcycleEntity, MotorcycleEntityConfig, BicycleEntity, BicycleEntityConfig,
                      PedestrianEntity, PedestrianEntityConfig, SpawnLocation,
                      SpawnPointIndex, SpawnTransform, VehicleEntity, VehicleEntityConfig)
 from .entity_role import EntityRole

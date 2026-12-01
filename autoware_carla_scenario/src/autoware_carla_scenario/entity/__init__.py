@@ -46,8 +46,11 @@ from .registry import (
     unregister_entity,
 )
 from .vehicle_entity import (
+    ANY_BICYCLE,
     ANY_EMERGENCY_VEHICLE,
     ANY_MOTORCYCLE,
+    BicycleEntity,
+    BicycleEntityConfig,
     EmergencyVehicleEntity,
     EmergencyVehicleEntityConfig,
     MotorcycleEntity,
@@ -68,6 +71,9 @@ __all__ = [
     "ANY_MOTORCYCLE",
     "MotorcycleEntity",
     "MotorcycleEntityConfig",
+    "ANY_BICYCLE",
+    "BicycleEntity",
+    "BicycleEntityConfig",
     "PedestrianEntity",
     "PedestrianEntityConfig",
     "clear_entities",

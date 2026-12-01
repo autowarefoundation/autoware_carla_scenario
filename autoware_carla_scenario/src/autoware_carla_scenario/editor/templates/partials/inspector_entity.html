@@ -8,7 +8,7 @@
 <form hx-post="/draft/{{ draft.id }}/entity/{{ target.id }}" novalidate
       hx-trigger="change delay:200ms" hx-target="#editor-body" hx-swap="innerHTML">
   <input type="hidden" name="draft_revision" value="{{ draft.revision }}">
-  <p class="ed-kicker">{{ {'ego': 'Ego vehicle', 'motorcycle': 'Motorcycle', 'pedestrian': 'Pedestrian'}.get(target.kind, 'Vehicle') }}</p>
+  <p class="ed-kicker">{{ {'ego': 'Ego vehicle', 'motorcycle': 'Motorcycle', 'bicycle': 'Bicycle', 'pedestrian': 'Pedestrian'}.get(target.kind, 'Vehicle') }}</p>
   <h3 class="ed-heading">{{ target.display_name }}</h3>
 
   <div class="ed-field">

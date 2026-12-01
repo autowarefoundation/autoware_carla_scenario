@@ -1303,7 +1303,7 @@ mirrored. `traffic.options.net_path` runs on an existing `.net.xml` instead.
 | Scenario pedestrians (`PedestrianEntity`, e.g. `WalkStraightAction`) | CARLA (`scenario_pedestrians=traffic_manager`, default), or SUMO (`scenario_pedestrians=sumo`) | published, or walked |
 | Other CARLA pedestrians (`walker.pedestrian.*`) | CARLA | published as SUMO persons (`publish_walkers`, on by default) |
 | SUMO's pedestrians (`randomTrips.py --pedestrians`, `pedestrians.enabled`) | SUMO | native; mirrored into CARLA as walkers near the ego |
-| Scenario bicycles (a vehicle whose blueprint's `base_type` is `bicycle`) | as the scenario's other vehicles | published or driven, as a SUMO `bicycle` |
+| Scenario bicycles (`BicycleEntity`, or any vehicle whose blueprint's `base_type` is `bicycle`) | as the scenario's other vehicles | published or driven, as a SUMO `bicycle` |
 | SUMO's bicycles (`randomTrips.py --vclass bicycle`, `bicycles.enabled`) | SUMO | native; mirrored into CARLA as bicycles near the ego |
 | Scenario motorcycles (`MotorcycleEntity`, or any vehicle whose blueprint's `base_type` is `motorcycle`) | as the scenario's other vehicles | published or driven, as a SUMO `motorcycle` |
 | Scenario emergency vehicles (`EmergencyVehicleEntity`, or any vehicle whose blueprint's `special_type` is `emergency`) | as the scenario's other vehicles | published or driven, as a SUMO `emergency` vehicle with a bluelight device |

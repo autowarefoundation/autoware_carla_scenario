@@ -572,6 +572,15 @@ card, or an Autoware ego's own indicator commands, keep the beams lit.
   `vehicle_type` is `auto` by default: whichever motorcycle the running CARLA
   has. It takes no size; a blueprint it names must be a motorcycle's, which
   the run checks when it spawns it.
+* A `bicycle` (`kind: bicycle`) is the same on a bicycle's blueprint
+  (`BicycleEntity`, `base_type` `bicycle`): whichever bicycle the running
+  CARLA has by default, every action a `vehicle` may (a route follow along
+  route poses, Spawn/Despawn, Set Speed, ...), and a `collision` condition's
+  `target_type: BICYCLE` is a collision with one.
+
+  ```yaml
+  - {id: cyclist, kind: bicycle, spawn: {hidden: true}}
+  ```
 
 ## Matching semantics
 
