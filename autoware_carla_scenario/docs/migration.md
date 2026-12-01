@@ -10,8 +10,8 @@ release, which replaces tier4/e2e-devkit's contract 0.1.0 (#2680,
 - The Protobuf package is `t4scene.protobuf`, where it was
   `t4.devkit.experimental.v1`, and the fields of `EgoSequence`, `T4Scene` and
   `MapReference` are renumbered: a scene written by 29.x is misread (or
-  refused) by the new readers, and a scene written now by 29.x's and the
-  devkit's.
+  refused) by the new readers, and a scene written now is misread by 29.x's
+  readers and the devkit's.
 - The legacy planar fields are gone. `T4Scene.global_origin` no longer
   exists (`export.scene.global_origin` raises `AttributeError`); a scene is
   registered with `global_origin_3d` only, while a `MapReference` keeps both
@@ -35,7 +35,8 @@ writer does not use.
 To migrate, read scenes with T4Scene's `t4scene` package
 (`from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2`,
 [Reading it with T4Scene](t4_scene.md#reading-it-with-t4scene)), not
-tier4/e2e-devkit's `t4_e2e_devkit.serialization.protobuf`, and re-export
+tier4/e2e-devkit's `t4_scene_proto` (formerly
+`t4_e2e_devkit.serialization.protobuf`), and re-export
 the scenes written by 29.x from their trajectory logs with
 `scenario-t4scene`, which writes them in the new contract. A policy reading
 `driver.t4_scene` needs carla-driver-interface 2.6.0 or later, whose
