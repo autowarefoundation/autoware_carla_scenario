@@ -211,7 +211,7 @@ vehicle parameters are a driver's and never reach a bicycle:
 
 | Field | Meaning | `traffic_manager` | `sumo` | Default |
 | --- | --- | --- | --- | --- |
-| `max_speed_mps` | Speed on a free road, m/s | — | `desiredMaxSpeed` and `maxSpeed` | 5.56 (20 km/h), with SUMO's spread of 0.1 |
+| `max_speed_mps` | Speed on a free road, m/s (mean at least 0.5) | — | `desiredMaxSpeed` and `maxSpeed` | 5.56 (20 km/h), with SUMO's spread of 0.1 |
 | `accel` | Acceleration, m/s² | — | `accel` | 1.2 |
 | `decel` | Braking, m/s² | — | `decel` | 3 |
 | `min_gap_m` | Gap to the one ahead when standing, m | — | `minGap` | 0.5 |
@@ -364,7 +364,7 @@ person: SUMO reads `jmDriveAfterRedTime` off the type only, and TraCI cannot
 set it on a person. `traffic.options.pedestrians` says how many SUMO
 generates; `traffic.pedestrians` how they walk.
 
-- `walking_speed_mps` — spread, m/s, mean `> 0`
+- `walking_speed_mps` — spread, m/s, mean `>= 0.05`
     - The speed a person walks at (SUMO's `maxSpeed`, with SUMO's own spread
       `speedDev` set to 0 so the draw is the speed). Unset, SUMO's 1.39 m/s
       with its spread of 0.1.

@@ -1529,6 +1529,24 @@ class TestWhatAScenarioInjects:
         assert backend.port == 8123
 
 
+def test_an_entity_changing_lanes_again_is_listed_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """close() resets each entity once, however many lanes it changed (#2713)."""
+    import autoware_carla_scenario.traffic.traffic_manager as tm_module
+
+    no_road = SimpleNamespace(get_waypoint=lambda *args, **kwargs: None)
+    monkeypatch.setattr(tm_module, "run_carla_map", lambda world: no_road)
+    backend = TrafficManagerBackend()
+    entity: Any = SimpleNamespace()
+    actor: Any = SimpleNamespace(get_location=lambda: None)
+
+    for direction in (LaneChangeDirection.LEFT, LaneChangeDirection.RIGHT) * 2:
+        backend._aim_lane_change(entity, actor, _World(), direction)
+
+    assert backend._lane_changed == [entity]
+
+
 class TestEntityDelegation:
     def test_every_intent_reaches_the_backend(self) -> None:
         vehicle, backend = _Vehicle(), _Recording()
