@@ -953,3 +953,50 @@ class TestAdvanceOnAMissingVertex:
                 vertices=_ROWS,
                 advance={index: TrajectoryTimeCondition(1.0)},
             )
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        5,
+        {"x": 1, "y": 2},
+        {"kind": "lane", "ds": 1},
+        [["1,5", 2], [3, 4]],
+        [[1, "0, 1"]],
+        ["# x\n5, 6"],
+        [{"kind": "lane ds=3", "ds": 1}],
+    ],
+)
+def test_unparsable_stored_rows_shown_are_refused_when_saved_unchanged(
+    stored: Any,
+) -> None:
+    """The text shown for rows that do not parse is not new data (#2709).
+
+    Saving the inspector's form unchanged sends that text back: a cell or row
+    that would read as other cells or rows is quoted, and a value that is no
+    list of rows is shown as such, so the save is refused rather than storing
+    something the document never said.
+    """
+    from autoware_carla_scenario.trajectory import authoring
+
+    for format_rows, parse_rows, summary in (
+        (
+            authoring.format_vertices,
+            authoring.parse_vertices,
+            authoring.trajectory_summary,
+        ),
+        (
+            authoring.format_relative_vertices,
+            authoring.parse_relative_vertices,
+            authoring.relative_trajectory_summary,
+        ),
+        (
+            authoring.format_route_vertices,
+            authoring.parse_route_vertices,
+            authoring.route_trajectory_summary,
+        ),
+    ):
+        text = format_rows(stored)
+        with pytest.raises(ValueError):
+            parse_rows(text)
+        assert summary(stored)

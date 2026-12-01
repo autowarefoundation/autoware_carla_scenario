@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import math
 import operator
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Sequence
 
 from ..number_settings import finite_number_setting, number_setting
 from ..value_text import shown
@@ -116,6 +116,10 @@ def _rows(value: Any) -> list[Any]:
         return []
     if isinstance(value, str):
         return text_rows(value)
+    if isinstance(value, Mapping) or not isinstance(value, Iterable):
+        # A stored scalar or a lone mapping is no list of rows: refused, as
+        # the inspector reports a bad row, rather than a TypeError (#2709).
+        raise ValueError(f"expected a list of rows, got {shown(value)}")
     return list(value)
 
 
@@ -178,7 +182,9 @@ def _raw_cell(cell: Any) -> str:
     if isinstance(cell, float):
         return cell_text(cell)
     if isinstance(cell, str):
-        return cell
+        # Quoted where it would read back as other cells or rows, so saving
+        # the shown text unchanged is refused rather than taken as new data.
+        return shown(cell) if any(c in cell for c in ",=\n\r") else cell
     try:
         return str(cell)
     except ValueError:
@@ -196,11 +202,13 @@ def _raw_rows_text(value: Any, keys: Sequence[str], route: bool = False) -> str:
     as ``key=value`` -- or, for a route vertex (*route*), its kind followed by
     every entry as ``key=value``.
     """
-    rows = list(value) if isinstance(value, (list, tuple)) else [value]
+    if not isinstance(value, (list, tuple)):
+        # Not a list of rows at all: shown whole, as text no row reads.
+        return f"not a list of rows: {shown(value)}"
     lines = []
-    for row in rows:
+    for row in value:
         if isinstance(row, str):
-            lines.append(row)
+            lines.append(shown(row) if "\n" in row or "\r" in row else row)
         elif isinstance(row, Mapping):
             if route:
                 cells = [_raw_cell(row.get("kind"))] if "kind" in row else []
@@ -531,7 +539,7 @@ def parse_route_vertices(value: Any) -> list[dict[str, Any]]:
             if line.strip() and not line.strip().startswith("#")
         ]
         return [_route_row(i, line) for i, line in enumerate(lines, start=1)]
-    return [_route_row(i, row) for i, row in enumerate(list(value), start=1)]
+    return [_route_row(i, row) for i, row in enumerate(_rows(value), start=1)]
 
 
 def route_pose(row: Mapping[str, Any]) -> Any:
