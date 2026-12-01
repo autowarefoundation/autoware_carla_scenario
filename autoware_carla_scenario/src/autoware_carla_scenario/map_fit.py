@@ -202,9 +202,11 @@ def lanelet_refusal(
     """Say which lanelets *cfg* names that *map_paths*' map does not have.
 
     Each lanelet id *cfg* names (:func:`config_lanelet_ids`), but those of the
-    keys in *ignore*, is looked up among the lanelets of *map_paths*' Lanelet2
-    file (:func:`map_lanelet_ids`).  ``None`` when every one is there, or the
-    map has no Lanelet2 file this can read (nothing to check against).
+    keys in *ignore* and those the run places itself
+    (:func:`_route_placed_lanelet_keys`), is looked up among the lanelets of
+    *map_paths*' Lanelet2 file (:func:`map_lanelet_ids`).  ``None`` when every
+    one is there, or the map has no Lanelet2 file this can read (nothing to
+    check against).
 
     Raises:
         ValueError: naming the key, when a value is not a lanelet id.
@@ -213,6 +215,7 @@ def lanelet_refusal(
     known = map_lanelet_ids(lanelet2_path)
     if known is None:
         return None
+    ignore = ignore | _route_placed_lanelet_keys(cfg)
     missing = [
         (key, lanelet_id)
         for key, lanelet_id in config_lanelet_ids(cfg)
@@ -230,6 +233,38 @@ def lanelet_refusal(
         "the config names lanelets of another map.  Run it on the map its "
         "lanelet ids were written for (map=<group>), or name lanelets of this one"
     )
+
+
+def _route_placed_lanelet_keys(cfg: Any) -> frozenset[str]:
+    """The lanelet keys of *cfg* a run places itself: ``ego.spawn_lanelet_id``
+    of a logical scenario's run that was not expanded.
+
+    Such a run (a ``sweep.route``, and no match in ``scenario.route.lanelet_ids``)
+    searches the loaded map for the route and spawns the ego on the match
+    ``route.match_index`` picks (``DeclarativeScenario._prepare_route``):
+    the ego's spawn lanelet the config writes is the document's, ``0`` for an
+    ego the route places, and no lanelet of any map.  An expanded case
+    carries its match and the spawn on it, which are checked.  Empty for
+    anything else, and for what cannot be read (the run reports it).
+    """
+    try:
+        if isinstance(cfg, DictConfig):
+            route = OmegaConf.select(cfg, "sweep.route")
+            matched = OmegaConf.select(cfg, "scenario.route.lanelet_ids")
+        elif isinstance(cfg, Mapping):
+            sweep = cfg.get("sweep")
+            route = sweep.get("route") if isinstance(sweep, Mapping) else None
+            scenario = cfg.get("scenario")
+            placed = scenario.get("route") if isinstance(scenario, Mapping) else None
+            matched = placed.get("lanelet_ids") if isinstance(placed, Mapping) else None
+        else:
+            return frozenset()
+        if not route or matched:
+            return frozenset()
+        return frozenset(("ego.spawn_lanelet_id",))
+    except Exception:  # noqa: BLE001 -- an interpolation, ...: the run reports it
+        logger.debug("cannot read the route search", exc_info=True)
+        return frozenset()
 
 
 def _swept_lanelet_keys(cfg: Any) -> frozenset[str]:
