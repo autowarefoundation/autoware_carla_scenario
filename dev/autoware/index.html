@@ -3454,7 +3454,16 @@ clears its route (<code>/api/routing/clear_route</code>) unless it is UNSET, ini
 localization again at the new initial pose (the ego is spawned there afresh;
 with <code>initialize_localization:=false</code>, the stack's own localization follows
 it), routes the new mission, engages, and reports in and ready to the new
-session, within its <code>ready_timeout_ticks</code>. Only a new
+session, within its <code>ready_timeout_ticks</code>. Every <code>ReportReadiness</code> carries
+the <code>session_id</code> of the mission the node holds, and the server refuses a report
+for a session other than its own with <code>FAILED_PRECONDITION</code> (logging a warning
+once per stale session): a node whose <code>GetMission</code> failed while the next
+session's server came up still reports for the last mission, and that
+readiness -- for a route Autoware is still driving -- must not end the new
+session's boot or mark it ready. The node takes the refused report as not sent,
+so it keeps ticking, polls <code>GetMission</code> on its next tick, meets the new session
+and starts over for it. The field is optional: a report without one,
+from a node that predates it, is accepted by any session. Only a new
 version within a session is a re-route. Once Autoware is ready, the node sees
 the next session only through its re-route watch: with <code>route_watch_period_s</code>
 of 0 or less it never asks again and never starts the next scenario, so keep
@@ -3515,7 +3524,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 06:44:26 UTC"><span class="timeago" datetime="2026-12-01T06:44:26+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 06:44:26 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 22:52:32 UTC"><span class="timeago" datetime="2026-12-01T22:52:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 22:52:32 UTC">2026-12-01</span>
   </span>
 
     
