@@ -61,10 +61,12 @@ class GetMissionResponse(_message.Message):
     def __init__(self, available: bool = ..., initial_pose: _Optional[_Union[Pose, _Mapping]] = ..., goal: _Optional[_Union[Pose, _Mapping]] = ..., waypoints: _Optional[_Iterable[_Union[Pose, _Mapping]]] = ..., mission_version: _Optional[int] = ..., session_id: _Optional[str] = ...) -> None: ...
 
 class ReportReadinessRequest(_message.Message):
-    __slots__ = ("ready",)
+    __slots__ = ("ready", "session_id")
     READY_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     ready: bool
-    def __init__(self, ready: bool = ...) -> None: ...
+    session_id: str
+    def __init__(self, ready: bool = ..., session_id: _Optional[str] = ...) -> None: ...
 
 class ReportReadinessResponse(_message.Message):
     __slots__ = ()

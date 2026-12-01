@@ -1154,8 +1154,11 @@ class ScenarioBridgeNode(Node):
                 return
             self._booted_inflight = True
             generation = self._session_generation
+            session = self._mission.session
         try:
-            self._client.report_readiness(False, timeout=self._rpc_timeout_s)
+            self._client.report_readiness(
+                False, timeout=self._rpc_timeout_s, session=session
+            )
         except grpc.RpcError as error:
             with self._lock:
                 if generation == self._session_generation:
@@ -1173,7 +1176,7 @@ class ScenarioBridgeNode(Node):
             "Autoware can be routed; told the scenario it has booted"
         )
 
-    def _claim_readiness_report(self) -> Optional[int]:
+    def _claim_readiness_report(self) -> Optional[tuple[int, str]]:
         """Latch and claim the readiness report for this caller.
 
         The ``_readiness_inflight`` latch (set under the lock) stops two overlapping
@@ -1181,7 +1184,10 @@ class ScenarioBridgeNode(Node):
         "don't send".
 
         Returns:
-            The session generation the claim is for, or ``None`` for no claim.
+            The session generation the claim is for and the held mission's
+            bridge session (which the report carries, so a server that has
+            moved on to another session ignores it, #2715), or ``None`` for no
+            claim.
         """
         with self._lock:
             if self._readiness_reported or self._readiness_inflight:
@@ -1193,7 +1199,8 @@ class ScenarioBridgeNode(Node):
             if not self._aggregator.ready:
                 return None
             self._readiness_inflight = True
-            return self._session_generation
+            session = self._mission.session if self._mission is not None else ""
+            return self._session_generation, session
 
     def _maybe_report_ready(self) -> None:
         """Push ``ReportReadiness(True)`` once Autoware is ready, retrying on failure.
@@ -1202,11 +1209,14 @@ class ScenarioBridgeNode(Node):
         independently of AD API state changes, which go quiescent once Autoware is
         ready.
         """
-        generation = self._claim_readiness_report()
-        if generation is None:
+        claim = self._claim_readiness_report()
+        if claim is None:
             return
+        generation, session = claim
         try:
-            self._client.report_readiness(True, timeout=self._rpc_timeout_s)
+            self._client.report_readiness(
+                True, timeout=self._rpc_timeout_s, session=session
+            )
         except grpc.RpcError as error:
             with self._lock:
                 if generation == self._session_generation:

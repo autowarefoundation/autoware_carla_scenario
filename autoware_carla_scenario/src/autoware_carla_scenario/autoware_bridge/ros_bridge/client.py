@@ -102,18 +102,26 @@ class ScenarioBridgeClient:
             session=str(response.session_id),
         )
 
-    def report_readiness(self, ready: bool, timeout: Optional[float] = None) -> None:
+    def report_readiness(
+        self, ready: bool, timeout: Optional[float] = None, session: str = ""
+    ) -> None:
         """Push the readiness flag to the scenario framework.
 
         Args:
             ready: ``True`` once Autoware is initialized, routed, engaged, driving.
             timeout: Per-RPC timeout in seconds.
+            session: The :attr:`Mission.session` this readiness is for.  The
+                server ignores a report for a session other than its own, so a
+                client that still holds the last session's mission cannot
+                latch its readiness for the next (#2715).  Empty, as from a
+                client that predates it, is accepted by any session.
 
         Raises:
             grpc.RpcError: If the server cannot be reached.
         """
         self._stub.ReportReadiness(
-            pb2.ReportReadinessRequest(ready=ready), timeout=timeout
+            pb2.ReportReadinessRequest(ready=ready, session_id=session),
+            timeout=timeout,
         )
 
     def report_turn_indicators(

@@ -128,6 +128,15 @@ message ReportReadinessRequest {
   // before it is ready; the framework counts its ready timeout from the first
   // report, either value.
   bool ready = 1;
+
+  // The session_id of the mission this readiness is for (the GetMission
+  // answer the client acts on). A client that outlives a session can report
+  // for the mission it still holds after the server has started the next one
+  // -- its last GetMission failed in the gap -- and the server ignores a
+  // report whose non-empty session_id is not its own, so the previous
+  // session's readiness is never latched for the new one. Optional: empty is
+  // a client that predates this field, and the server accepts its report.
+  string session_id = 2;
 }
 message ReportReadinessResponse {}
 

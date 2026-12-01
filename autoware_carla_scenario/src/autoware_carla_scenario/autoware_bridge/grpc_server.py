@@ -23,7 +23,10 @@ initiates, the three RPCs are direction-inverted from a "framework pushes" model
   :class:`~autoware_carla_scenario.entity.autoware_entity.AutowareEgoEntity`.
   The ``scenario_bridge`` node also reports ``ready=False`` once, as soon as
   Autoware can be routed (localization INITIALIZED), which is how the
-  scenario knows the stack has booted.
+  scenario knows the stack has booted.  Each report carries the
+  ``session_id`` of the mission it is for; one for another session -- a
+  client still holding the last session's mission -- is ignored, and an empty
+  one (an older client) is accepted.
 * ``ReportTurnIndicators`` - the client pushes Autoware's turn-indicator command
   when it changes; :meth:`take_turn_indicators` hands the newest to the entity,
   which lights the ego's indicators.
@@ -109,7 +112,7 @@ class _AutowareBridgeServicer(pb2_grpc.AutowareBridgeServicer):
         return self._bridge._mission_response()
 
     def ReportReadiness(self, request, context):  # noqa: N802, ANN001 - gRPC signature
-        self._bridge._record_readiness(bool(request.ready))
+        self._bridge._record_readiness(bool(request.ready), str(request.session_id))
         return pb2.ReportReadinessResponse()
 
     def ReportTurnIndicators(self, request, context):  # noqa: N802, ANN001 - gRPC signature
@@ -324,8 +327,15 @@ class GrpcAutowareBridgeServer(AutowareBridge):
             session_id=session_id,
         )
 
-    def _record_readiness(self, ready: bool) -> None:
+    def _record_readiness(self, ready: bool, session_id: str = "") -> None:
         """Latch the readiness the client reported: once ready, stay ready.
+
+        A report carrying another session's ``session_id`` is ignored -- neither
+        readiness nor contact: a client that outlives a session (a node started
+        by hand) can still report for the last session's mission after
+        :meth:`start` has begun the next, when its ``GetMission`` failed in the
+        gap (#2715).  An empty ``session_id`` is a client that predates the
+        field, and is accepted.
 
         Reporting is order-tolerant: a transient ``ready=False`` arriving after a
         ``True`` (e.g. the Autoware readiness aggregator briefly regressing) must
@@ -334,11 +344,21 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         sides consistent and robust to report ordering.
         """
         with self._lock:
-            first = not self._contacted
-            self._contacted = True
-            if self._ready:
-                return
-            self._ready = ready
+            current = self._session_id
+            stale = bool(session_id) and session_id != current
+            if not stale:
+                first = not self._contacted
+                self._contacted = True
+                if self._ready:
+                    return
+                self._ready = ready
+        if stale:
+            logger.debug(
+                "Ignored a ReportReadiness for session %s; this session is %s",
+                session_id,
+                current,
+            )
+            return
         if ready:
             logger.info("Autoware reported ready via ReportReadiness")
         elif first:

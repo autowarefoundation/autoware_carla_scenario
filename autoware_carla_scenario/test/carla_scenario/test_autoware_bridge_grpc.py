@@ -27,6 +27,9 @@ from autoware_carla_scenario.autoware_bridge._proto import (
     autoware_bridge_pb2_grpc as pb2_grpc,
 )
 from autoware_carla_scenario.autoware_bridge.grpc_server import server_options
+from autoware_carla_scenario.autoware_bridge.ros_bridge.client import (
+    ScenarioBridgeClient,
+)
 
 _INITIAL = BridgePose.from_yaw(x=1.0, y=2.0, z=0.5, yaw=0.5)
 _GOAL = BridgePose.from_yaw(x=10.0, y=20.0, z=3.0, yaw=1.5)
@@ -116,6 +119,59 @@ def test_report_readiness_false_keeps_not_ready(
             pb2.ReportReadinessRequest(ready=False), timeout=_RPC_TIMEOUT_S
         )
     assert bridge.is_ready() is False
+
+
+def _restarted_bridge() -> GrpcAutowareBridgeServer:
+    """A bridge on a port of its own, which its restart binds again."""
+    probe = GrpcAutowareBridgeServer(AutowareBridgeConfig(address="localhost:0"))
+    port = probe.port
+    probe.close()
+    return GrpcAutowareBridgeServer(
+        AutowareBridgeConfig(address=f"localhost:{port}"), autostart=False
+    )
+
+
+def test_a_report_for_the_previous_session_is_ignored() -> None:
+    """#2715: a client that still holds session A's mission -- its GetMission
+    failed while the server restarted -- reports for A; session B ignores it,
+    neither ready nor contacted, and takes B's (or an older client's) report."""
+    bridge = _restarted_bridge()
+    bridge.start()
+    client = ScenarioBridgeClient(f"localhost:{bridge.port}")
+    try:
+        bridge.configure(_INITIAL, _GOAL)
+        held = client.get_mission(timeout=_RPC_TIMEOUT_S)
+        assert held is not None and held.session
+        bridge.close()
+        bridge.start()  # session B, which the client never polled
+        bridge.configure(_INITIAL, _GOAL)
+
+        client.report_readiness(True, timeout=_RPC_TIMEOUT_S, session=held.session)
+        assert bridge.is_ready() is False
+        assert bridge.client_connected is False
+
+        current = client.get_mission(timeout=_RPC_TIMEOUT_S)
+        assert current is not None and current.session != held.session
+        client.report_readiness(False, timeout=_RPC_TIMEOUT_S, session=current.session)
+        assert bridge.client_connected is True
+        assert bridge.is_ready() is False
+        client.report_readiness(True, timeout=_RPC_TIMEOUT_S, session=current.session)
+        assert bridge.is_ready() is True
+    finally:
+        client.close()
+        bridge.close()
+
+
+def test_a_report_without_a_session_is_accepted(
+    bridge: GrpcAutowareBridgeServer,
+) -> None:
+    """A client that predates ReportReadinessRequest.session_id sends none."""
+    with _client(bridge) as stub:
+        stub.ReportReadiness(
+            pb2.ReportReadinessRequest(ready=True), timeout=_RPC_TIMEOUT_S
+        )
+    assert bridge.is_ready() is True
+    assert bridge.client_connected is True
 
 
 def test_readiness_latches_against_a_later_false(

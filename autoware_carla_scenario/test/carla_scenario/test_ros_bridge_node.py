@@ -900,9 +900,9 @@ def _readiness_reports(
     landed: list[bool] = []
     send = node._client.report_readiness  # noqa: SLF001
 
-    def _report(ready: bool, timeout: Any = None) -> None:
+    def _report(ready: bool, timeout: Any = None, session: str = "") -> None:
         sent.append(ready)
-        send(ready, timeout=timeout)
+        send(ready, timeout=timeout, session=session)
         landed.append(ready)
 
     monkeypatch.setattr(node._client, "report_readiness", _report)  # noqa: SLF001
@@ -1062,11 +1062,11 @@ def test_a_failed_report_in_is_retried(
     send = node._client.report_readiness  # noqa: SLF001
     attempts: list[bool] = []
 
-    def _report(ready: bool, timeout: Any = None) -> None:
+    def _report(ready: bool, timeout: Any = None, session: str = "") -> None:
         attempts.append(ready)
         if len(attempts) == 1:
             raise _RpcError()
-        send(ready, timeout=timeout)
+        send(ready, timeout=timeout, session=session)
 
     monkeypatch.setattr(node._client, "report_readiness", _report)  # noqa: SLF001
     node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
@@ -1493,6 +1493,29 @@ def test_a_new_bridge_session_gets_its_own_mission_and_readiness(
         assert len(node.clients[_STOP_SERVICE].calls) == 1
     finally:
         second.close()
+
+
+def test_readiness_reports_carry_the_held_missions_session(
+    node_module: types.ModuleType,
+    bridge: GrpcAutowareBridgeServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2715: both reports name the session of the mission the node acts on,
+    so a server that has moved on to another session can tell them apart."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    sessions: list[str] = []
+    send = node._client.report_readiness  # noqa: SLF001
+
+    def _report(ready: bool, timeout: Any = None, session: str = "") -> None:
+        sessions.append(session)
+        send(ready, timeout=timeout, session=session)
+
+    monkeypatch.setattr(node._client, "report_readiness", _report)  # noqa: SLF001
+    _drive_to_ready(node)
+    assert bridge.is_ready()
+    assert len(sessions) == 2  # booted, then ready
+    assert sessions == [bridge._session_id] * 2  # noqa: SLF001
 
 
 def test_a_retried_attempt_restarts_from_localization_init(
