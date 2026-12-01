@@ -96,6 +96,22 @@ def test_a_batch_names_one_config(canvas: Path, tmp_path: Path) -> None:
     assert apply_canvas(cfg(str(config))) == config
 
 
+def test_two_spellings_of_one_config_are_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compared by the file they resolve to, as use_canvas() does (#2703)."""
+    (tmp_path / "a.yaml").write_text("")
+    monkeypatch.chdir(tmp_path)
+
+    def cfg(path: object) -> Any:
+        return OmegaConf.create({"canvas": {"config": path}})
+
+    assert (
+        canvas_config(cfg("a.yaml"), cfg("./a.yaml"), cfg(str(tmp_path / "a.yaml")))
+        == "a.yaml"
+    )
+
+
 def test_a_process_applies_one_config(canvas: Path, tmp_path: Path) -> None:
     """A Hydra basic sweeper's jobs run in one process, which loads the plugin
     once: ``canvas.config=a.yaml,null`` ran its second job with a.yaml's

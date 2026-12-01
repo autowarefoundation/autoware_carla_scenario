@@ -2059,20 +2059,23 @@ def canvas_config(*cfgs: DictConfig) -> str | None:
         ValueError: naming ``canvas.config``, for a value that is no path;
             and when they name more than one: a process loads one.
     """
-    names: set[str] = set()
+    # By the file they resolve to, as use_canvas() compares them: ``a.yaml``
+    # and ``./a.yaml`` are one file (#2703).  The first spelling is returned.
+    names: dict[Path, str] = {}
     for cfg in cfgs:
         value = (cfg.get("canvas") or {}).get("config")
         if value is None:
             continue
         if not isinstance(value, str) or value.strip() == "":
             raise ValueError(f"canvas.config must be a file path, got {value!r}")
-        names.add(value)
+        names.setdefault(Path(value).expanduser().resolve(), value)
     if len(names) > 1:
         raise ValueError(
-            f"the cases name {len(names)} canvas.config files ({sorted(names)}); "
+            f"the cases name {len(names)} canvas.config files "
+            f"({sorted(names.values())}); "
             "the sensors of one process are rendered by one"
         )
-    return next(iter(names), None)
+    return next(iter(names.values()), None)
 
 
 def apply_canvas(*cfgs: DictConfig) -> Path | None:
