@@ -550,10 +550,14 @@ retried attempts never share one:
   `endpoints`, summed per topic and side); `quiet`, each process and side of
   a topic whose last complete window was 0 Hz after an earlier one was not --
   a topic that stopped before the stack did; `exited`, each process whose
-  last complete window ends more than twice the longest window plus 5 s
-  before the newest one of the stack -- a node that crashed or ended early,
-  which `pulse-check` leaves out by the same rule; and `warns`, the number
-  of windows each rule of `expected` was broken in, by kind and topic.
+  last window, partial or not, ends more than twice the longest complete
+  window plus 5 s before the newest one of the stack -- a node that crashed
+  or ended early, even before its first complete window (named by the nodes
+  of its partial one). `pulse-check` leaves such a process out by the same
+  bound, measured between complete windows only, and leaves out one with no
+  complete window. Every process in `processes` says whether it `exited`;
+  and `warns`, the number of windows each rule of `expected` was broken in,
+  by kind and topic.
 
 The run's log says the same as it goes: a warning for each topic that went
 quiet, each process that ended early and each rule of the spec that was
@@ -626,9 +630,10 @@ at all. Leave out `status=1` to report without failing the job.
   launch` alone, and mounts the stack's directory (and the spec) into its
   container. The command launcher cannot tell the launch from the rest of
   its command, so it preloads the probe into every process the command
-  starts -- the `scenario_bridge` node too -- and sets their `TMPDIR` to the
-  stack's directory, where the probe writes: other temporary files the stack
-  makes land there too. A process started before the workspace's
+  starts -- the `scenario_bridge` node too. Both launchers set the probed
+  processes' `TMPDIR` to the stack's directory, where the probe writes (the
+  Docker launcher to its mount in the container, for `ros2 launch` and every
+  process under it): other temporary files the stack makes land there too. A process started before the workspace's
   `setup.bash` is sourced cannot find a bare library name and runs without
   it, with a line from `ld.so` in the stack's log; give `library` as an
   absolute path (`/opt/ros/$ROS_DISTRO/lib/libros2_pulse.so`) to silence it.

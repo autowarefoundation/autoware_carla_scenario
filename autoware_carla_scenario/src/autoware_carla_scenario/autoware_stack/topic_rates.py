@@ -225,18 +225,22 @@ def _hz(entry: Any, *keys: str) -> Optional[float]:
     return total if seen else None
 
 
-def _read_log(path: Path) -> tuple[list[dict[str, Any]], int]:
-    """The complete windows of the probe log *path* and the count of lines
-    that are not one (unreadable, or the partial first and last windows)."""
+def _read_log(
+    path: Path,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """The complete windows of the probe log *path*, every window it holds
+    (the partial first and last ones too), and the count of lines that are
+    not a complete window (unreadable, or partial)."""
     import json  # noqa: PLC0415
 
     windows: list[dict[str, Any]] = []
+    every: list[dict[str, Any]] = []
     skipped = 0
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         logger.warning("Could not read the topic rates %s: %s", path, exc)
-        return windows, skipped
+        return windows, every, skipped
     for line in text.splitlines():
         if not line.strip():
             continue
@@ -245,11 +249,15 @@ def _read_log(path: Path) -> tuple[list[dict[str, Any]], int]:
         except ValueError:
             skipped += 1
             continue
-        if not isinstance(window, dict) or window.get("partial") is True:
+        if not isinstance(window, dict):
+            skipped += 1
+            continue
+        every.append(window)
+        if window.get("partial") is True:
             skipped += 1
             continue
         windows.append(window)
-    return windows, skipped
+    return windows, every, skipped
 
 
 def _window_rates(window: dict[str, Any]) -> dict[tuple[str, str], float]:
@@ -301,17 +309,21 @@ def _window_end_s(window: dict[str, Any]) -> Optional[float]:
 def summarize(directory: Path) -> dict[str, Any]:
     """What the probe logs in *directory* say of the stack's topics.
 
-    Only complete windows count: the first after the probe attached and the
-    last, at exit, are partial (``"partial": true``).  Each process
-    (``topic_freq.<pid>.log``) is reported on its own, by the nodes it ran,
-    on each side of each topic it had an endpoint on (``endpoints[]``): the
-    number of windows, the lowest, mean, highest and last rate (publishes or
-    received messages per second, inter- and intra-process together).
+    Only complete windows count for the rates: the first after the probe
+    attached and the last, at exit, are partial (``"partial": true``).  Each
+    process (``topic_freq.<pid>.log``) is reported on its own, by the nodes it
+    ran (in any window, partial ones too), on each side of each topic it had
+    an endpoint on (``endpoints[]``): the number of complete windows, the
+    lowest, mean, highest and last rate (publishes or received messages per
+    second, inter- and intra-process together).
 
-    A process whose last complete window ends more than twice the longest
-    window plus 5 s before the newest of the stack's did is ``exited``: it
-    crashed or ended early, its own last window still non-zero -- the rule
-    ``pulse-check`` leaves such a log out by.
+    A process whose last window, partial or not, ends more than twice the
+    longest complete window plus 5 s before the newest of the stack's did is
+    ``exited``: it crashed or ended early, its own last window still non-zero,
+    or before it finished a complete window at all.  ``pulse-check`` leaves
+    such a log out by the same bound, measured between complete windows only,
+    and leaves out one with no complete window.  Every process has
+    ``exited``, ``False`` when no log says when it ended.
 
     Returns:
         ``{"processes": [...], "topics": {topic: {"pub": [...], "recv":
@@ -331,14 +343,15 @@ def summarize(directory: Path) -> dict[str, Any]:
     skipped_lines = 0
     logs = sorted(directory.glob("topic_freq.*.log")) if directory.is_dir() else []
     for path in logs:
-        windows, skipped = _read_log(path)
+        windows, every, skipped = _read_log(path)
         skipped_lines += skipped
         nodes: list[str] = []
-        series: dict[tuple[str, str], _Series] = {}
-        for window in windows:
+        for window in every:
             for node in window.get("nodes") or []:
                 if isinstance(node, str) and node not in nodes:
                     nodes.append(node)
+        series: dict[tuple[str, str], _Series] = {}
+        for window in windows:
             for key, hz in _window_rates(window).items():
                 series.setdefault(key, _Series()).add(hz)
             length = _hz(window, "window_s")
@@ -349,7 +362,7 @@ def summarize(directory: Path) -> dict[str, Any]:
                     continue
                 key = (str(warn.get("kind", "")), str(warn.get("topic", "")))
                 warns[key] = warns.get(key, 0) + 1
-        ends.append(_window_end_s(windows[-1]) if windows else None)
+        ends.append(_window_end_s(every[-1]) if every else None)
         processes.append({"log": path.name, "nodes": nodes, "windows": len(windows)})
         for (topic, side), one in sorted(series.items()):
             record = {
@@ -366,13 +379,12 @@ def summarize(directory: Path) -> dict[str, Any]:
                 quiet.append({"topic": topic, "side": side, **record})
     exited: list[dict[str, Any]] = []
     known = [end for end in ends if end is not None]
-    if known:
-        newest = max(known)
-        for process, end in zip(processes, ends):
-            behind = None if end is None else newest - end
-            process["exited"] = behind is not None and behind > 2 * longest + 5.0
-            if process["exited"]:
-                exited.append({**process, "behind_s": round(behind or 0.0, 3)})
+    newest = max(known) if known else None
+    for process, end in zip(processes, ends):
+        behind = None if end is None or newest is None else newest - end
+        process["exited"] = behind is not None and behind > 2 * longest + 5.0
+        if process["exited"]:
+            exited.append({**process, "behind_s": round(behind or 0.0, 3)})
     return {
         "processes": processes,
         "topics": dict(sorted(topics.items())),

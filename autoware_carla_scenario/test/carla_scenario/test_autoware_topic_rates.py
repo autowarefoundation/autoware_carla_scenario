@@ -270,6 +270,69 @@ def test_a_process_that_ended_early_is_exited(
     assert "A process of the CutIn stack (/crashed) ended 16.0 s before" in caplog.text
 
 
+def _one_log(
+    directory: Path, pid: int, node: str, windows: list[tuple[int, bool]]
+) -> None:
+    """A log of *node*'s windows, each ``(at_s, partial)``."""
+    endpoints = [_endpoint("/x", "pub", 1.0, node)]
+    lines = [
+        _window([], nodes=(node,), endpoints=endpoints, at_s=at_s, partial=partial)
+        for at_s, partial in windows
+    ]
+    (directory / f"topic_freq.{pid}.log").write_text("\n".join(lines) + "\n")
+
+
+def test_a_process_with_only_a_partial_window_is_exited_and_named(
+    tmp_path: Path,
+) -> None:
+    """A node that crashed at start wrote only its partial first window: it is
+    still named, and exited, though it has no rates."""
+    _one_log(tmp_path, 1, "/planning", [(3, True), (8, False), (100, False)])
+    _one_log(tmp_path, 2, "/crashed", [(4, True)])
+    summary = summarize(tmp_path)
+    assert summary["processes"][1] == {
+        "log": "topic_freq.2.log",
+        "nodes": ["/crashed"],
+        "windows": 0,
+        "exited": True,
+    }
+    assert [(e["nodes"], e["behind_s"]) for e in summary["exited"]] == [
+        (["/crashed"], 96.0)
+    ]
+    assert summary["topics"]["/x"]["pub"][0]["nodes"] == ["/planning"]
+    assert len(summary["topics"]["/x"]["pub"]) == 1
+
+
+def test_every_process_says_whether_it_exited_without_complete_windows(
+    tmp_path: Path,
+) -> None:
+    _one_log(tmp_path, 1, "/a", [(3, True), (40, True)])
+    _one_log(tmp_path, 2, "/b", [(4, True)])
+    _one_log(tmp_path, 3, "/c", [(3, True), (41, True)])
+    summary = summarize(tmp_path)
+    assert [(p["nodes"], p["exited"]) for p in summary["processes"]] == [
+        (["/a"], False),
+        (["/b"], True),
+        (["/c"], False),
+    ]
+    assert [e["nodes"] for e in summary["exited"]] == [["/b"]]
+
+
+def test_a_partial_last_window_sets_the_end_of_a_process(tmp_path: Path) -> None:
+    """A process that exits cleanly writes a partial last window: that is when
+    it ended, so the one whose last complete window is long before it but
+    which ended with the rest is not exited, and the one that did not is."""
+    _one_log(tmp_path, 1, "/long", [(5, False), (100, False)])
+    # Complete windows end at 10 s, but it ran until 98 s.
+    _one_log(tmp_path, 2, "/slow", [(10, False), (98, True)])
+    _one_log(tmp_path, 3, "/early", [(10, False), (20, True)])
+    summary = summarize(tmp_path)
+    assert [p["exited"] for p in summary["processes"]] == [False, False, True]
+    assert [(e["nodes"], e["behind_s"]) for e in summary["exited"]] == [
+        (["/early"], 80.0)
+    ]
+
+
 def test_a_topic_never_heard_is_not_quiet(tmp_path: Path) -> None:
     """A subscriber that never received anything is reported at 0 Hz, but it
     did not stop: nothing ever came."""

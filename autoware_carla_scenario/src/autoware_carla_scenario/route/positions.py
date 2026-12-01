@@ -206,9 +206,11 @@ def _shift(
         x, y = _point_at(_centreline(lanelet), along)
         found = features.neighbour(lanelet, side)
         if found is None:
-            found = features.beside_by_position(
-                features.abreast(lanelet, x, y), side, x, y
-            )
+            # Not MapFeatures.beside(): only the lane found by position is
+            # walked to the lanelet abreast of the point, not the neighbour.
+            # (x, y) is on *lanelet*'s centreline, so *lanelet* is the one of
+            # its own lane abreast of it.
+            found = features.beside_by_position(lanelet, side, x, y)
             if found is not None:
                 by_position: ConstLanelet = found
                 found = features.abreast(by_position, x, y)
