@@ -1641,6 +1641,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Topic rates with ros2_pulse">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-stack-leaves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a stack leaves
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#judging-the-stacks-with-pulse-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Judging the stacks with pulse-check
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#caveats" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Caveats
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2482,6 +2521,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Topic rates with ros2_pulse">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-stack-leaves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a stack leaves
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#judging-the-stacks-with-pulse-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Judging the stacks with pulse-check
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#caveats" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Caveats
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3042,6 +3120,11 @@ such a <code>stop_timeout_s</code>, <code>DockerAutowareConfig</code> such a dom
 <td><code>acs-autoware</code></td>
 <td>Container names start with this; <code>null</code> is the default</td>
 </tr>
+<tr>
+<td><code>topic_rates</code></td>
+<td><code>{enabled: false, ...}</code></td>
+<td>Record each stack's topic rates with ros2_pulse (<a href="#topic-rates-with-ros2_pulse">Topic rates with ros2_pulse</a>); for both launcher types</td>
+</tr>
 </tbody>
 </table>
 <p><code>ros_domain_ids</code> moves each scenario's stack to another ROS domain, so it does
@@ -3118,51 +3201,110 @@ ends it anyway.</p>
 from the scenario's side, like any other failure.
 <a href="https://github.com/TanayK07/ros2_pulse">ros2_pulse</a> tells them apart: preloaded
 into the stack (<code>LD_PRELOAD</code>), it counts what every Autoware process publishes
-and receives, per topic, from the tracetools hooks rclcpp already calls. It
-adds no subscriber and needs no rebuild. Each probed process writes a window
-of rates every 5 s to <code>$TMPDIR/topic_freq.&lt;pid&gt;.log</code>, and its <code>pulse-check</code>
-judges those logs against a spec and exits non-zero when a rule does not hold.</p>
-<p>Nothing in the framework changes for it: the <code>command</code> launcher
-(<a href="#autoware-on-the-host">above</a>) hands the probe and a directory of their own
-to each stack. Install ros2_pulse 0.9.1 or later where Autoware runs (<code>ros-humble-ros2-pulse</code>,
-or from source in the Autoware workspace) and write down what must keep
-flowing, in <a href="https://github.com/TanayK07/ros2_pulse/blob/main/doc/alerting.md">its spec format</a>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># expected.yaml</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nt">topics</span><span class="p">:</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">/sensing/lidar/top/pointcloud_before_sync</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">/sensing/imu/tamagawa/imu_raw</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nt">/localization/kinematic_state</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span><span class="nt">/perception/object_recognition/objects</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span><span class="nt">/planning/trajectory</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">  </span><span class="nt">/control/command/control_cmd</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+and receives, per topic, from the tracetools hooks rclcpp and rcl already
+call. It adds no subscriber and needs no rebuild. Each probed process writes a
+window of rates every 5 s to <code>$TMPDIR/topic_freq.&lt;pid&gt;.log</code>, and its
+<code>pulse-check</code> judges those logs against a spec.</p>
+<p><code>autoware.launcher.topic_rates</code> has both launchers do the wiring: they preload
+the probe into each stack they start, give each stack a directory of its own
+and, once the stack has stopped, summarize what it logged. Install ros2_pulse
+0.9.1 or later where Autoware runs (<code>apt install ros-$ROS_DISTRO-ros2-pulse</code>,
+or from source in the Autoware workspace), then turn it on:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="s1">'scenario=intersection_passing/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>town10hd_opt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span>ego.entity<span class="o">=</span>autoware<span class="w"> </span>autoware.launcher.type<span class="o">=</span>docker<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span>autoware.launcher.workspace<span class="o">=</span><span class="nv">$HOME</span>/autoware<span class="w"> </span><span class="s1">'autoware.launcher.launch=[...]'</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span>autoware.launcher.topic_rates.enabled<span class="o">=</span><span class="nb">true</span>
 </code></pre></div>
-<p><code>side: recv</code> counts a topic in whichever Autoware process subscribes to it, so
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td><code>false</code></td>
+<td>Record the topic rates; a flag as <a href="../usage/#the-switches">the run's switches</a> take</td>
+</tr>
+<tr>
+<td><code>library</code></td>
+<td><code>libros2_pulse.so</code></td>
+<td>The probe's library: a name the stack's environment resolves (once its <code>setup.bash</code> is sourced) or an absolute path; <code>null</code> is the default</td>
+</tr>
+<tr>
+<td><code>period_s</code></td>
+<td><code>5.0</code></td>
+<td>The window rates are reported over, in wall-clock seconds above 0; <code>null</code> is the default</td>
+</tr>
+<tr>
+<td><code>expected</code></td>
+<td><code>null</code></td>
+<td>A spec (host path, <a href="https://github.com/TanayK07/ros2_pulse/blob/main/doc/alerting.md">ros2_pulse's format</a>) each window is judged against as it is written; what a window broke is in its <code>warns</code>, logged and counted in the summary. A path that is no file is refused when the stack starts</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-a-stack-leaves">What a stack leaves<a class="headerlink" href="#what-a-stack-leaves" title="Permanent link">&para;</a></h3>
+<p>Each stack's probe logs go beside the stack's own log (<code>autoware-&lt;stem&gt;.log</code>
+in a batch or a SLURM task, <code>autoware-&lt;index&gt;-&lt;name&gt;.log</code> otherwise), so
+the stacks of a sweep, of SLURM tasks sharing an output directory and of
+retried attempts never share one:</p>
+<ul>
+<li><code>autoware-&lt;stem&gt;.topic_rates/</code> holds one <code>topic_freq.&lt;pid&gt;.log</code> (jsonl)
+  per process. It is emptied when the stack starts, so an attempt retried
+  under the same stem leaves only its own logs.</li>
+<li><code>autoware-&lt;stem&gt;.topic_rates.json</code>, written once the stack has stopped,
+  summarizes them: for each topic, each process (by the nodes it ran) on each
+  side it has an endpoint on (<code>pub</code>, <code>recv</code>), the number of complete windows
+  and the lowest, mean, highest and last rate (from the probe's
+  <code>endpoints</code>, summed per topic and side); <code>quiet</code>, each process and side of
+  a topic whose last complete window was 0 Hz after an earlier one was not --
+  a topic that stopped before the stack did; <code>exited</code>, each process whose
+  last complete window ends more than twice the longest window plus 5 s
+  before the newest one of the stack -- a node that crashed or ended early,
+  which <code>pulse-check</code> leaves out by the same rule; and <code>warns</code>, the number
+  of windows each rule of <code>expected</code> was broken in, by kind and topic.</li>
+</ul>
+<p>The run's log says the same as it goes: a warning for each topic that went
+quiet, each process that ended early and each rule of the spec that was
+broken, and one when a stack left no
+logs at all (the library was not found: <code>ld.so</code> says so in the stack's log,
+and runs the stack without the probe).</p>
+<h3 id="judging-the-stacks-with-pulse-check">Judging the stacks with pulse-check<a class="headerlink" href="#judging-the-stacks-with-pulse-check" title="Permanent link">&para;</a></h3>
+<p>To fail a CI job on what must keep flowing, write it down in a spec:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># expected.yaml</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nt">topics</span><span class="p">:</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">/sensing/lidar/top/pointcloud_before_sync</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">/sensing/imu/tamagawa/imu_raw</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">  </span><span class="nt">/localization/kinematic_state</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span><span class="nt">/perception/object_recognition/objects</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="nt">/planning/trajectory</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min_hz</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="nt"> side</span><span class="p">:</span><span class="w"> </span><span class="nv">recv</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p><code>side: recv</code> counts a topic in whichever probed process subscribes to it, so
 a rule holds whoever publishes, CARLA 1.0's server (which publishes the
 sensors itself and is not probed) included. The sensor topics are
 <code>autoware_carla_interface</code>'s (its <code>config/sensor_mapping.yaml</code>); use your
-sensor kit's. Then run the scenarios with the probe on <code>ros2 launch</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PULSE_DIR</span><span class="o">=</span><span class="nv">$PWD</span>/pulse
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="s1">'scenario=intersection_passing/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>town10hd_opt<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span>ego.entity<span class="o">=</span>autoware<span class="w"> </span>autoware.launcher.type<span class="o">=</span><span class="nb">command</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="s1">'autoware.launcher.command=[bash,-c,"source ~/autoware/install/setup.bash &amp;&amp; ({scenario_bridge} &amp;) &amp;&amp; mkdir -p $PULSE_DIR/{index}-{name}-$$ &amp;&amp; TMPDIR=$PULSE_DIR/{index}-{name}-$$ ROS_TOPIC_STATS_FORMAT=jsonl LD_PRELOAD=libros2_pulse.so exec ros2 launch autoware_launch e2e_simulator.launch.xml simulator_type:=carla scenario_mode:=true ..."]'</span>
-</code></pre></div>
-<p>The variables are set for <code>ros2 launch</code> alone, so every node it starts is
-probed and the <code>scenario_bridge</code> node is not. Each stack writes into a
-directory of its own, <code>&lt;index&gt;-&lt;name&gt;-&lt;pid&gt;</code>: the pid of the stack's shell
-keeps apart the stacks of different processes (the jobs of a sweep, SLURM
-tasks), which each count their stacks from 0. Other temporary files the
-stack makes land there too. Once the run is over, judge each stack:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nb">source</span><span class="w"> </span>/opt/ros/humble/setup.bash
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nv">status</span><span class="o">=</span><span class="m">0</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="k">for</span><span class="w"> </span>stack<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PULSE_DIR</span><span class="s2">"</span>/*/<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span>!<span class="w"> </span>ros2<span class="w"> </span>run<span class="w"> </span>ros2_pulse<span class="w"> </span>pulse-check<span class="w"> </span>--spec<span class="w"> </span>expected.yaml<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">      </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>topic_freq.*.log<span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>pulse-check.txt<span class="p">;</span><span class="w"> </span><span class="k">then</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="nv">status</span><span class="o">=</span><span class="m">1</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span>cat<span class="w"> </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>pulse-check.txt
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span><span class="k">fi</span>
-<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="k">done</span>
-<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="nb">exit</span><span class="w"> </span><span class="nv">$status</span>
+sensor kit's. Give it as <code>expected</code> to have each window judged as the stack
+runs, and judge each stack's last complete window after the run:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nb">source</span><span class="w"> </span>~/autoware/install/setup.bash<span class="w">   </span><span class="c1"># where ros2_pulse is installed or built</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nb">shopt</span><span class="w"> </span>-s<span class="w"> </span>nullglob
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="nv">out</span><span class="o">=</span>outputs/...<span class="w">                        </span><span class="c1"># the run's output directory</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="nv">status</span><span class="o">=</span><span class="m">0</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="k">for</span><span class="w"> </span>stack<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$out</span><span class="s2">"</span>/autoware-*.topic_rates/<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span><span class="nv">logs</span><span class="o">=(</span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>topic_freq.*.log<span class="o">)</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="si">${#</span><span class="nv">logs</span><span class="p">[@]</span><span class="si">}</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">: no logs (the stack never came up, or ran without the probe)"</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">    </span><span class="nv">status</span><span class="o">=</span><span class="m">1</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">  </span><span class="k">elif</span><span class="w"> </span>!<span class="w"> </span>ros2<span class="w"> </span>run<span class="w"> </span>ros2_pulse<span class="w"> </span>pulse-check<span class="w"> </span>--spec<span class="w"> </span>expected.yaml<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">logs</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">      </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">stack</span><span class="p">%/</span><span class="si">}</span><span class="s2">.pulse-check.txt"</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="w">    </span><span class="nv">status</span><span class="o">=</span><span class="m">1</span>
+<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$stack</span><span class="s2">"</span>
+<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="w">    </span>cat<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">stack</span><span class="p">%/</span><span class="si">}</span><span class="s2">.pulse-check.txt"</span>
+<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="w">  </span><span class="k">fi</span>
+<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="k">done</span>
+<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a><span class="nb">exit</span><span class="w"> </span><span class="nv">$status</span>
 </code></pre></div>
 <p><code>pulse-check</code> reads all of a stack's logs at once and judges each process's
 last complete window (jsonl marks the short ones written at start and exit).
@@ -3171,8 +3313,8 @@ hz=0.000000 expected=[1,inf]</code>) and exits 1, and exits 0 when every rule ho
 A process that did not live through one complete window, or one that exited
 long before the rest of the stack, gets a note on stderr and is left out, so a
 topic only it counted reads 0 Hz. It exits 2 when there is nothing to judge
-at all, such as a stack that never came up. Leave out <code>status=1</code> to report
-without failing the job.</p>
+at all. Leave out <code>status=1</code> to report without failing the job.</p>
+<h3 id="caveats">Caveats<a class="headerlink" href="#caveats" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Rates are wall-clock.</strong> The probe counts in wall-clock time, and the world
   ticks as fast as the server allows unless <code>server.max_tick_rate_hz</code> caps it
@@ -3180,19 +3322,19 @@ without failing the job.</p>
   10 Hz of simulated time can read higher or lower here. A floor of 1 Hz (the
   <code>error_rate</code> of Autoware's own <code>component_state_monitor</code>) only says that a
   topic still flows; tighten it on a run paced to real time.</li>
-<li><strong>The last window is the state at the end.</strong> It shows a topic that is down
-  when the scenario ends, not one that stalled and came back. To see those,
-  set <code>ROS_TOPIC_STATS_EXPECTED</code> to the spec's absolute path beside
-  <code>LD_PRELOAD</code>: each process then lists the rules a window broke, on topics it
-  subscribes to, in that window's <code>warns</code>
-  (<code>grep -h '"warns":\[{' "$PULSE_DIR"/*/topic_freq.*.log</code>).</li>
-<li><strong>The Docker launcher</strong> can set <code>LD_PRELOAD</code> and <code>TMPDIR</code> through
-  <code>autoware.launcher.env</code>, with ros2_pulse in its image or built in the
-  workspace and a <code>mounts</code> entry for the directory. Its <code>env</code> takes no
-  placeholders, though, and is also set in the container that builds the
-  workspace, and every container numbers its processes from 1, so the stacks
-  of a batch can write the same <code>topic_freq.&lt;pid&gt;.log</code> files: give each run
-  of one scenario a directory of its own there.</li>
+<li><strong>The last window is the state at the end.</strong> <code>pulse-check</code> shows a topic
+  that is down when the scenario ends, not one that stalled and came back;
+  <code>expected</code>'s <code>warns</code>, in the logs and the summary, show those.</li>
+<li><strong>Who is probed.</strong> The Docker launcher preloads the probe into <code>ros2
+  launch</code> alone, and mounts the stack's directory (and the spec) into its
+  container. The command launcher cannot tell the launch from the rest of
+  its command, so it preloads the probe into every process the command
+  starts -- the <code>scenario_bridge</code> node too -- and sets their <code>TMPDIR</code> to the
+  stack's directory, where the probe writes: other temporary files the stack
+  makes land there too. A process started before the workspace's
+  <code>setup.bash</code> is sourced cannot find a bare library name and runs without
+  it, with a line from <code>ld.so</code> in the stack's log; give <code>library</code> as an
+  absolute path (<code>/opt/ros/$ROS_DISTRO/lib/libros2_pulse.so</code>) to silence it.</li>
 </ul>
 <h2 id="carlas-native-autoware-interface">CARLA's native Autoware interface<a class="headerlink" href="#carlas-native-autoware-interface" title="Permanent link">&para;</a></h2>
 <p>A CARLA 1.0 server started with <code>-ros2</code> drives Autoware without a bridge
@@ -3364,7 +3506,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 03:03:13 UTC"><span class="timeago" datetime="2026-11-30T03:03:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 03:03:13 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:33:52 UTC"><span class="timeago" datetime="2026-12-01T03:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:33:52 UTC">2026-12-01</span>
   </span>
 
     
