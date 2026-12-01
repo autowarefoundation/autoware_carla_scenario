@@ -360,6 +360,37 @@ class TestPlaceClear:
         assert looked == [(30.0, 0.0, 45.0), (32.0, 0.0, 45.0)]
 
 
+class _UnreadableWorld:
+    """A world every call on which times out, as a stalled simulator's."""
+
+    id = 1
+
+    def __getattr__(self, name: str) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("time-out of 10000ms while waiting for the simulator")
+
+        return call
+
+
+class TestPlaceClearUnreadableWorld:
+    """#2717: a world that cannot be read is not a clear place."""
+
+    def test_an_unreadable_world_is_not_clear_said_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        pose = CarlaWorldPose(x=0.0, y=0.0, z=0.0, yaw=0.0)
+        condition = PlaceClearCondition(pose, 5.0, 2.0, label="pc")
+        world: Any = _UnreadableWorld()
+        with caplog.at_level(logging.WARNING, logger=place_module.__name__):
+            assert condition.check(world, 1.0) is None
+            assert condition.check(world, 1.05) is None
+        said = [
+            r.getMessage() for r in caplog.records if r.name == place_module.__name__
+        ]
+        assert len(said) == 1
+        assert "could not be read" in said[0]
+
+
 class TestEntityPositionDistance:
     @staticmethod
     def _near(position: Any = _AHEAD) -> EntityPositionDistanceCondition:

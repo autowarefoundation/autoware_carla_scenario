@@ -37,6 +37,7 @@ _TOLERANT = (
     "acceleration",
     "relative_speed",
     "metric",
+    "elapsed_time",
 )
 
 
@@ -108,6 +109,35 @@ def test_a_speed_equal_to_with_a_tolerance_fires_near_the_value() -> None:
     assert condition.check(_world(10.04), 0.05)
     assert not condition.check(_world(9.9), 0.1)
     assert not condition.check(_world(10.3), 0.15)
+
+
+def _elapsed(tolerance: Optional[float] = None) -> dict:
+    params: dict[str, Any] = {"rule": "equal_to", "duration_seconds": 5.03}
+    if tolerance is not None:
+        params["tolerance"] = tolerance
+    return {"type": "elapsed_time", "params": params}
+
+
+def test_an_elapsed_time_equal_to_with_a_tolerance_fires_on_a_tick() -> None:
+    """#2717: on a 0.05 s tick the clock reads 5.00 and 5.05, never 5.03."""
+    report = validate_document(_document(_elapsed(tolerance=0.025)))
+    assert report.ok, report.summary()
+    condition = _built(_elapsed(tolerance=0.025))
+    assert condition.get_details()["tolerance"] == 0.025
+    assert not condition.check(None, 5.0)
+    assert condition.check(None, 5.05)
+    assert not condition.check(None, 5.1)
+
+
+def test_an_elapsed_time_without_a_tolerance_keeps_1e_6() -> None:
+    condition = _built(_elapsed())
+    assert condition.get_details()["tolerance"] == registry.EQUAL_TO_DEFAULT_TOLERANCE
+    assert not condition.check(None, 5.05)
+
+
+def test_a_negative_elapsed_time_tolerance_is_an_error() -> None:
+    report = validate_document(_document(_elapsed(tolerance=-0.1)))
+    assert any(i.path.endswith(".tolerance") for i in report.errors)
 
 
 def test_a_document_without_a_tolerance_still_loads_and_keeps_1e_6() -> None:

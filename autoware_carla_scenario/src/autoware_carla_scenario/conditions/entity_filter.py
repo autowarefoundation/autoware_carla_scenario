@@ -31,7 +31,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Optional, Sequence
 
 from ..coordinate.poses import CarlaWorldPose
-from ..entity_role import _role_name_in, canonical_role_name
+from ..entity_role import _raw_role_name_in, _role_name_in, canonical_role_name
 from ..utils.clearance import HIDDEN_BELOW_M
 
 if TYPE_CHECKING:
@@ -81,7 +81,11 @@ class EntityFilter:
 
     Attributes:
         names: Role-name patterns, any of which a name must match (``*``: any
-            run of characters, ``?``: any one); empty takes every name.
+            run of characters, ``?``: any one); empty takes every name.  A
+            pattern matches an actor by its canonical role name or by the
+            one it was spawned under: the ego by ``Ego`` and, spawned as
+            ``hero``, by ``hero`` too
+            (:func:`~autoware_carla_scenario.entity_role.canonical_role_name`).
         kind: Vehicles, pedestrians, or both.
         reference: The entity the relative bounds are measured from; the
             ego under any of its role names (``ego``, ``hero``:
@@ -259,7 +263,14 @@ class EntityFilter:
         if name == self._reference_name() and not self.include_reference:
             return None
         if not self.takes_name(name):
-            return None
+            # The role name it was spawned under, where that is another
+            # (the ego's ``hero``, read as "Ego"): a pattern may name it so.
+            raw = _raw_role_name_in(world, actor)
+            if raw is None:
+                return None
+            spawned: str = raw
+            if spawned == name or not self.takes_name(spawned):
+                return None
         transform = actor.get_transform()
         location = transform.location
         if float(location.z) < HIDDEN_BELOW_M:

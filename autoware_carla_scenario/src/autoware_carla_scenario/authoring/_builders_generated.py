@@ -923,6 +923,7 @@ def build_elapsed_time_condition(
     return ElapsedTimeCondition(
         duration_seconds=params["duration_seconds"],
         rule=ComparisonRule[str(params["rule"]).upper()],
+        tolerance=params["tolerance"],
         label=compiled.label,
     )
 
