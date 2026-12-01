@@ -29,6 +29,7 @@ from .models import (
     RouteSearch,
     ScenarioDocument,
     actor_kind,
+    can_be_disabled,
     condition_refs,
 )
 from ..route.model import anchor_problem, parse_anchor, parse_cross, parse_route_search
@@ -81,6 +82,7 @@ from .registry import (
     ConditionSpec,
     ConstraintSpec,
     FieldSpec,
+    field_holders,
     get_action_spec,
     get_binding_spec,
     get_condition_spec,
@@ -2701,8 +2703,16 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
         or document.sweep is not None
         or _holds_expressions(document)
     ):
-        return _validate_parameterised(document)
-    return _validate_concrete(document)
+        report = _validate_parameterised(document)
+    else:
+        report = _validate_concrete(document)
+    # On the document as written: which ``enabled`` may be false is a
+    # statement about every case, which no one case's scenario holds.
+    switches = _Collector()
+    _check_enabled(switches, document)
+    if not switches.issues:
+        return report
+    return ValidationReport(issues=report.issues + tuple(switches.issues))
 
 
 def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
@@ -3170,6 +3180,139 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
                     issue.path, f"{point.label}: {issue.message}", issue.object_id
                 )
     return ValidationReport(issues=tuple(out.issues))
+
+
+# ---------------------------------------------------------------------------
+# Actions and entities only some cases have (``enabled``)
+# ---------------------------------------------------------------------------
+
+
+def _enabled_text(value: "bool | str") -> str:
+    """An ``enabled`` as a message quotes it."""
+    if isinstance(value, bool):
+        return "false" if not value else "true"
+    return value
+
+
+def _reference_sites(
+    document: ScenarioDocument,
+) -> "list[tuple[str, Optional[ActionNode], str, str]]":
+    """Every place that names an action or an entity, as ``(path, owner,
+    kind, id)``: *kind* ``"action"`` or ``"entity"``, *owner* the action
+    whose trigger, waypoint condition or parameter it is (``None`` in an
+    assertion).  A condition is reported at its own node's path."""
+    found: list[tuple[str, Optional[ActionNode], str, str]] = []
+
+    def walk(path: str, owner: Optional[ActionNode], node: ConditionNode) -> None:
+        for kind in ("action", "entity"):
+            for ref in condition_refs(node, kind):
+                found.append((path, owner, kind, ref))
+        for index, child in enumerate(node.children):
+            walk(f"{path}.children[{index}]", owner, child)
+
+    for index, action in enumerate(document.actions):
+        path = f"actions[{index}]"
+        spec = get_action_spec(action.type)
+        if spec is not None:
+            for field_spec, holder in field_holders(spec.fields, action.params):
+                value = holder.get(field_spec.name)
+                if field_spec.kind == "entity" and value:
+                    found.append(
+                        (
+                            f"{path}.params.{field_spec.name}",
+                            action,
+                            "entity",
+                            str(value),
+                        )
+                    )
+        if action.trigger is not None:
+            walk(f"{path}.trigger", action, action.trigger)
+        for gate_index, gate in enumerate(action.advance_conditions):
+            walk(
+                f"{path}.advance_conditions[{gate_index}].condition",
+                action,
+                gate.condition,
+            )
+    for index, node in enumerate(document.assertions.pass_conditions):
+        walk(f"assertions.pass[{index}]", None, node)
+    for index, node in enumerate(document.assertions.fail_conditions):
+        walk(f"assertions.fail[{index}]", None, node)
+    return found
+
+
+def _switches(
+    document: ScenarioDocument, action: ActionNode
+) -> "frozenset[bool | str]":
+    """The ``enabled`` values that leave *action* out of a case: its own and
+    its entity's, those that can be false."""
+    values: set[bool | str] = set()
+    if can_be_disabled(action.enabled):
+        values.add(action.enabled)
+    entity = document.entity(action.actor) if action.actor else None
+    if entity is not None and can_be_disabled(entity.enabled):
+        values.add(entity.enabled)
+    return frozenset(values)
+
+
+def _check_enabled(out: _Collector, document: ScenarioDocument) -> None:
+    """Check the ``enabled`` switches of the entities and the actions.
+
+    The ego is never disabled: every run has it.  A disabled action is not
+    built, and a disabled entity is not spawned, so whatever else names one
+    that can be disabled -- an ``action_state`` condition waiting on the
+    action, a collision or a distance condition watching the entity -- is
+    warned of: in the cases that leave it out, the condition sees an action
+    that never started (``standbyState``) or no such actor.  A reference left
+    out with it -- in the entity's own actions, or in an action switched by
+    the same ``enabled`` -- is not.
+    """
+    for index, entity in enumerate(document.entities):
+        if entity.kind == "ego" and can_be_disabled(entity.enabled):
+            out.error(
+                f"entities[{index}].enabled",
+                "The ego cannot be disabled: every run has it.",
+                entity.id,
+            )
+    disabled_actions = {
+        a.id: switches for a in document.actions if (switches := _switches(document, a))
+    }
+    disabled_entities = {
+        e.id: e.enabled
+        for e in document.entities
+        if e.kind != "ego" and can_be_disabled(e.enabled)
+    }
+    if not disabled_actions and not disabled_entities:
+        return
+    for path, owner, kind, ref in _reference_sites(document):
+        owner_switches = _switches(document, owner) if owner else frozenset()
+        if kind == "action" and ref in disabled_actions:
+            if owner is not None and (
+                owner.id == ref or disabled_actions[ref] <= owner_switches
+            ):
+                continue
+            target = document.action(ref)
+            name = (target.title or ref) if target is not None else ref
+            when = ", ".join(sorted(map(_enabled_text, disabled_actions[ref])))
+            out.warn(
+                path,
+                f"This waits on {name!r}, which is disabled in some cases "
+                f"(enabled: {when}). Where it is, the action is never built and "
+                "this condition sees it never started (standbyState).",
+                owner.id if owner is not None else None,
+            )
+        elif kind == "entity" and ref in disabled_entities:
+            switch = disabled_entities[ref]
+            if owner is not None and (owner.actor == ref or switch in owner_switches):
+                continue
+            named = document.entity(ref)
+            name = named.display_name if named is not None else ref
+            out.warn(
+                path,
+                f"This names {name!r}, which is disabled in some cases (enabled: "
+                f"{_enabled_text(switch)}). Where it is, it is not spawned and "
+                "this condition sees no such actor.",
+                owner.id if owner is not None else None,
+            )
 
 
 def _condition_ids(path: str, node: ConditionNode) -> list[tuple[str, str, str]]:

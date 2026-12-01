@@ -27,6 +27,7 @@ from .authoring.compiler import BuildContext, CompiledScenario, compile_document
 from .authoring.models import Entity, ScenarioDocument
 from .authoring.persistence import load_document
 from .authoring.registry import get_action_spec, get_condition_spec
+from .action_state import ActionState
 from .actions.base import TickTiming
 from .conditions import TimeoutCondition
 from .signals import (
@@ -103,6 +104,22 @@ _SIZE_MARGIN_M = 4.0
 #: Where hidden entities wait: ``(x, y, z, radius)`` in CARLA world, the
 #: radius (m) of the circle each one's footprint fits in, whatever its yaw.
 WaitingSpots = list[tuple[float, float, float, float]]
+
+
+class _NotBuiltAction:
+    """What an action a case leaves out (``enabled`` false) stands as, for
+    the conditions that name it: an action that never started.
+
+    It is never registered, so nothing ticks it; an ``action_state``
+    condition (:class:`~autoware_carla_scenario.conditions.ActionStateCondition`)
+    reads its :attr:`state`, which stays ``standbyState`` for the whole run:
+    one waiting on ``completeState`` never holds, one on ``standbyState``
+    always does.
+    """
+
+    def __init__(self, action_id: str) -> None:
+        self.label = action_id
+        self.state = ActionState.STANDBY
 
 
 def document_digest(document: ScenarioDocument) -> str:
@@ -621,6 +638,23 @@ class DeclarativeScenario(BaseScenario):
         self._start_signal_controllers()
 
         ctx = BuildContext(scenario=self)
+        # An action this case leaves out (``enabled`` false, or its entity's)
+        # is not built; a condition naming it sees it never started.
+        for action_id in self._compiled.disabled_actions:
+            ctx.actions[action_id] = _NotBuiltAction(action_id)
+        for entity_id in self._compiled.disabled_entities:
+            logger.info(
+                "DeclarativeScenario '%s': %s is disabled in this case: not spawned",
+                self._document.id,
+                entity_id,
+            )
+        for action_id in self._compiled.disabled_actions:
+            logger.info(
+                "DeclarativeScenario '%s': action %s is disabled in this case: "
+                "not built",
+                self._document.id,
+                action_id,
+            )
 
         for compiled_action in self._compiled.actions:
             action = instantiate_action(compiled_action, ctx)

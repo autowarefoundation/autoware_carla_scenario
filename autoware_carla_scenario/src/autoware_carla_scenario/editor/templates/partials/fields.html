@@ -546,3 +546,33 @@
     {{ fields(spec.fields, binding.params if binding else {}, document, 'binding_', draft) }}
   {% endif %}
 {% endmacro %}
+
+
+{# The Enabled switch of an entity's or an action's card: a checkbox, and --
+   in a document with parameters -- an expression that takes its place, so
+   one document can have an action or an actor in some cases only
+   (Euro NCAP CCCscp's obstruction cars, in its Standard Range only). #}
+{% macro enabled_field(target, document) %}
+  {%- set expression = target.enabled if target.enabled is string else '' -%}
+  <input type="hidden" name="enabled_shown" value="1">
+  <div class="ed-field">
+    <label class="ed-check">
+      <input type="checkbox" name="enabled" value="on"
+             {% if target.enabled is not sameas false %}checked{% endif %}>
+      <span>Enabled{% if expression %} <span class="ed-help">(when the expression below is cleared)</span>{% endif %}</span>
+    </label>
+    {% if document.parameters or expression %}
+    <label class="ed-labelled" style="margin-top:6px"><span class="ed-label">Enabled when</span>
+    <input type="text" name="enabled_when" class="ed-input mono" value="{{ expression }}"
+           placeholder="${obstructed == 1}"></label>
+    {% endif %}
+    <p class="ed-help">
+      {% if expression %}
+        In the cases where the expression is 0 it is left out{% if not document.is_enabled(target) %} -- as it is at the parameters' defaults{% endif %}.
+      {% elif target.enabled is sameas false %}
+        Left out of every run.
+      {% endif %}
+      A disabled {{ 'action is not built' if target.type is defined else 'entity is not spawned, nor are its actions built' }}; a condition naming it sees {{ 'it never started' if target.type is defined else 'no such actor' }}.
+    </p>
+  </div>
+{% endmacro %}

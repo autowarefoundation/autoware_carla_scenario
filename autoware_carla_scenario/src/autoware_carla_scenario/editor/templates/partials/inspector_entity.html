@@ -35,6 +35,8 @@
   </div>
   {% endif %}
 
+  {% if target.kind != 'ego' %}{{ f.enabled_field(target, document) }}{% endif %}
+
   <h4 class="ed-subheading">{{ ic.icon('target', 12) }} Spawn</h4>
   <div class="ed-field">
     <label class="ed-label" for="pick-spawn_lanelet_id">Lanelet ID</label>

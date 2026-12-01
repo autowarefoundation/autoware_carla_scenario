@@ -253,6 +253,14 @@ def _cases() -> Iterator[tuple[str, str, str, Mutation, Mutation]]:
             _set(driven_by="autoware"),
         )
         yield (kind, "goal", "carried" if ego else "refused", _nothing, goal)
+        # A disabled entity is not built; the ego is in every run.
+        yield (
+            kind,
+            "enabled",
+            "refused" if ego else "carried",
+            _nothing,
+            _set(enabled=False),
+        )
         yield (
             kind,
             "spawn.lanelet_id",

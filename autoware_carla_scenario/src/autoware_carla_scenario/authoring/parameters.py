@@ -7,9 +7,9 @@ width.  A :class:`~.models.ScenarioDocument` is written once for all of them:
 * ``parameters`` declare the numbers the scenario is written in
   (:class:`~.models.DocumentParameter`: a name, a default, a unit, a range);
 * any action or condition parameter, a route vertex, a spawn card's
-  ``route_pose``, an entity's initial speed, the timeout and the route
-  search's distances and lengths may be an **expression** over them,
-  written ``${...}``;
+  ``route_pose``, an entity's initial speed, an entity's or an action's
+  ``enabled``, the timeout and the route search's distances and lengths may
+  be an **expression** over them, written ``${...}``;
 * the document's ``sweep`` (:class:`~.models.DocumentSweep`) says which
   values a sweep runs them at -- the grid -- with the sweeper's own
   machinery (``docs/logical_scenarios.md``, "Parameters and the grid").
@@ -512,12 +512,14 @@ def parameter_values(
 def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, Any]]:
     """Every place of *document* an expression may be written, as
     ``(path, value)`` with the validator's paths: the timeout, each entity's
-    initial speed, each action's and condition's params (triggers, waypoint
+    initial speed and ``enabled``, each action's ``enabled``, each action's
+    and condition's params (triggers, waypoint
     conditions and assertions, nested ones too), and the route search's
     distances and lengths."""
     sites: list[tuple[str, Any]] = [("timeout_seconds", document.timeout_seconds)]
     for index, entity in enumerate(document.entities):
         sites.append((f"entities[{index}].initial_speed_kmh", entity.initial_speed_kmh))
+        sites.append((f"entities[{index}].enabled", entity.enabled))
 
     def condition(path: str, node: Any) -> None:
         for key, value in node.params.items():
@@ -527,6 +529,7 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
 
     for index, action in enumerate(document.actions):
         path = f"actions[{index}]"
+        sites.append((f"{path}.enabled", action.enabled))
         for key, value in action.params.items():
             sites.append((f"{path}.params.{key}", value))
         if action.trigger is not None:
@@ -627,10 +630,15 @@ def resolve_document(
     A document with no expression and no parameter is returned as a copy all
     the same.
 
+    An ``enabled`` expression (an entity's, an action's) becomes ``True``
+    where its value is not 0 and ``False`` where it is; the disabled entity
+    or action stays in the document, for the compiler to leave out
+    (:func:`~.compiler.compile_document`).
+
     With *strict* off (the validator's), an expression that does not
     evaluate is left as written, and a typed number field holding one (an
-    entity's initial speed, the timeout) is set to ``nan``, a route
-    distance to 0 and a route length's bound left open:
+    entity's initial speed, the timeout) is set to ``nan``, an ``enabled``
+    to ``True``, a route distance to 0 and a route length's bound left open:
     the validator reports the expression itself.
 
     Raises:
@@ -659,12 +667,21 @@ def resolve_document(
                 raise
             return fallback
 
+    def flag(value: Any) -> Any:
+        # An ``enabled``: true where the expression is not 0.  One that does
+        # not evaluate (not strict) is enabled: the validator reports it.
+        if not is_expression(value):
+            return value
+        resolved = number(value, 1)
+        return bool(resolved != 0)
+
     data = document.model_dump(mode="python", by_alias=True)
     data["parameters"] = []
     data["sweep"] = None
     data["timeout_seconds"] = number(data["timeout_seconds"])
     for entity in data["entities"]:
         entity["initial_speed_kmh"] = number(entity["initial_speed_kmh"])
+        entity["enabled"] = flag(entity["enabled"])
 
     def condition(node: dict[str, Any]) -> None:
         node["params"] = sub(node["params"])
@@ -672,6 +689,7 @@ def resolve_document(
             condition(child)
 
     for action in data["actions"]:
+        action["enabled"] = flag(action["enabled"])
         action["params"] = sub(action["params"])
         if action.get("trigger") is not None:
             condition(action["trigger"])

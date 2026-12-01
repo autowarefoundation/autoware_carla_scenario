@@ -85,6 +85,7 @@ NOT_RUNTIME = {
     "trigger": "a condition, built and checked by the condition builders",
     "searches": "how a lanelet parameter is chosen, resolved before the build",
     "advance_conditions": "waypoint conditions, checked by the trajectory tests",
+    "enabled": "whether the action is built at all, checked by test_document_enabled",
 }
 
 #: Every other field, with the values it may take other than its default.
