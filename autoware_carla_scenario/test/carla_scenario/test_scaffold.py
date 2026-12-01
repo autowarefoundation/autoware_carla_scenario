@@ -175,6 +175,99 @@ class TestReservedPackageNames:
         # ... and an optional extra (``sumo``'s ``traci``) is not a dependency.
         assert "traci" not in names
 
+    @pytest.mark.parametrize(
+        ("package", "distribution"),
+        [
+            ("simple_lanelet2", "simple-lanelet2"),
+            ("hydra_core", "hydra-core"),
+            ("pyyaml", "pyyaml"),
+            ("openodd_py", "openodd-py"),
+            ("protobuf", "protobuf"),
+            ("grpcio", "grpcio"),
+            ("opencv_python_headless", "opencv-python-headless"),
+            ("python_dotenv", "python-dotenv"),
+            ("typesafe_carla_toolchain", "typesafe-carla-toolchain"),
+            ("autoware_carla_scenario_rerun", "autoware-carla-scenario-rerun"),
+            ("autoware-carla-scenario-t4", "autoware-carla-scenario-t4"),
+        ],
+    )
+    def test_dependency_distribution_name_raises(
+        self, package: str, distribution: str
+    ) -> None:
+        # The import name differs (``simple-lanelet2`` installs ``lanelet2``),
+        # but a package of this distribution name replaces the dependency
+        # once installed (#2711).
+        with pytest.raises(
+            ValueError,
+            match=(
+                f"its distribution name '{distribution}' is that of a "
+                f"distribution autoware_carla_scenario depends on"
+            ),
+        ):
+            resolve_names(package, scenario_name="foo")
+
+    def test_distribution_floor_follows_the_pyproject(self) -> None:
+        from autoware_carla_scenario.scaffold.generator import (  # noqa: PLC0415
+            _DEPENDENCY_DISTRIBUTION_NAMES,
+            _dependency_distribution_names,
+        )
+        from autoware_carla_scenario.scaffold.names import (  # noqa: PLC0415
+            _normalise_distribution,
+        )
+        from packaging.requirements import Requirement  # noqa: PLC0415
+
+        project = tomllib.loads(
+            (Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(
+                encoding="utf-8"
+            )
+        )["project"]
+        declared = {
+            _normalise_distribution(Requirement(spec).name)
+            for spec in project["dependencies"]
+        }
+        # The framework's own companion distributions its extras pull in.
+        companions = {
+            _normalise_distribution(Requirement(spec).name)
+            for specs in project["optional-dependencies"].values()
+            for spec in specs
+            if _normalise_distribution(Requirement(spec).name).startswith(
+                "autoware-carla-scenario-"
+            )
+        }
+        assert companions
+        # ... and the Codon the static check runs, which typesafe-carla pulls in.
+        toolchain = {"typesafe-carla-toolchain"}
+        assert _DEPENDENCY_DISTRIBUTION_NAMES == declared | companions | toolchain
+        # The installed metadata covers the floor, extras' requirements too.
+        names = _dependency_distribution_names()
+        assert names >= _DEPENDENCY_DISTRIBUTION_NAMES
+        assert "traci" in names
+        assert "autoware-carla-scenario" not in names
+
+    @pytest.mark.parametrize("package", ["test_typecheck", "TestTypecheck"])
+    def test_generated_test_module_name_raises(self, package: str) -> None:
+        # pytest imports tests/test_typecheck.py as the top-level module
+        # ``test_typecheck``, which would shadow the package (#2711).
+        with pytest.raises(
+            ValueError,
+            match="'test_typecheck' is reserved: the generated package already "
+            "has a top-level module 'test_typecheck' outside its import package",
+        ):
+            resolve_names(package, scenario_name="foo")
+
+    def test_generated_module_names_follow_the_manifest(self) -> None:
+        from autoware_carla_scenario.scaffold.generator import (  # noqa: PLC0415
+            _FILE_MANIFEST,
+            _PACKAGE_DIR,
+        )
+        from autoware_carla_scenario.scaffold.names import (  # noqa: PLC0415
+            generated_module_names,
+        )
+
+        assert generated_module_names(_FILE_MANIFEST, _PACKAGE_DIR) == {
+            "test_typecheck"
+        }
+
     def test_cli_reports_cleanly(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -189,7 +282,15 @@ class TestReservedPackageNames:
         assert list(tmp_path.iterdir()) == []
 
     @pytest.mark.parametrize(
-        "package", ["my_json_pkg", "openodd_scenarios_pkg", "carla_pkg", "lanes"]
+        "package",
+        [
+            "my_json_pkg",
+            "openodd_scenarios_pkg",
+            "carla_pkg",
+            "lanes",
+            "simple_lanelet2_scenarios",
+            "test_typecheck_pkg",
+        ],
     )
     def test_ordinary_names_still_work(self, tmp_path: Path, package: str) -> None:
         result = create_scenario_package(package, output_dir=tmp_path)

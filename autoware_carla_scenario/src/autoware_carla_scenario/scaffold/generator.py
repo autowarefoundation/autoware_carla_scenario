@@ -37,6 +37,7 @@ from .names import (
     _validate_scenario_name,
     check_package_name,
     check_scenario_name,
+    generated_module_names,
     reserved_scenario_names,
     scenario_class_names,
 )
@@ -46,6 +47,7 @@ from .names import (
 # scaffold.names holds with the rules that read them; re-exported here, where
 # they have always been imported from (the same objects).
 from .names import BUILTIN_SCENARIO_NAMES as BUILTIN_SCENARIO_NAMES
+from .names import _DEPENDENCY_DISTRIBUTION_NAMES as _DEPENDENCY_DISTRIBUTION_NAMES
 from .names import _DEPENDENCY_IMPORT_NAMES as _DEPENDENCY_IMPORT_NAMES
 from .names import _FRAMEWORK_TOP_LEVEL_MODULES as _FRAMEWORK_TOP_LEVEL_MODULES
 from .names import _is_framework_name as _is_framework_name
@@ -302,13 +304,40 @@ def _dependency_import_names() -> frozenset[str]:
     return frozenset(names)
 
 
+@functools.cache
+def _dependency_distribution_names() -> frozenset[str]:
+    """Return the PEP 503-normalised distribution names of the framework's
+    dependencies.
+
+    Every ``Requires-Dist`` of the installed framework, its extras' included
+    (a package of an extra's distribution name replaces it once the extra is
+    installed), the framework's own name left out, joined with
+    :data:`_DEPENDENCY_DISTRIBUTION_NAMES`, so a bare source tree still
+    refuses the known ones (#2711).
+    """
+    from packaging.requirements import Requirement  # noqa: PLC0415
+
+    names = set(_DEPENDENCY_DISTRIBUTION_NAMES)
+    try:
+        requires = importlib.metadata.requires(_FRAMEWORK_DISTRIBUTION) or []
+    except importlib.metadata.PackageNotFoundError:
+        return frozenset(names)
+    for spec in requires:
+        name = _normalise_distribution(Requirement(spec).name)
+        if not _is_framework_name(name):
+            names.add(name)
+    return frozenset(names)
+
+
 def _check_package_name(package_name: str) -> None:
     """Refuse a package name that would clash once the package is installed.
 
     A package named after the framework depends on itself and replaces the
     installed framework on ``uv pip install -e``; one named after another
     top-level module the framework ships (``hydra_plugins``, #2031), a stdlib
-    module or a dependency of the framework shadows it (#1451).
+    module or a dependency of the framework shadows it (#1451); one whose
+    distribution name is a dependency's replaces that dependency, and one
+    named after a generated test module is shadowed by it (#2711).
 
     The rules are the checked :func:`.names.check_package_name`'s (#2364).
     """
@@ -316,6 +345,8 @@ def _check_package_name(package_name: str) -> None:
         package_name,
         stdlib_names=sys.stdlib_module_names,
         dependency_names=_dependency_import_names(),
+        dependency_distributions=_dependency_distribution_names(),
+        generated_modules=generated_module_names(_FILE_MANIFEST, _PACKAGE_DIR),
     )
 
 
