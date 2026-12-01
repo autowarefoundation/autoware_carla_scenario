@@ -521,7 +521,10 @@ def build_submission(
             (``account_name``, ``unique_method_name``, ``authors``,
             ``uses_lidar_data``, ``num_model_parameters``, ...), as JSON
             would hold them.  ``submission_type`` is
-            ``SIM_AGENTS_SUBMISSION`` unless it names another.
+            ``SIM_AGENTS_SUBMISSION`` unless it names another.  A key left
+            blank (``null``) is left unset, at its default, rather than
+            cleared: a template's empty ``submission_type:`` stays
+            ``SIM_AGENTS_SUBMISSION``.
 
     Raises:
         ValueError: If *metadata* names a field the message lacks, gives one
@@ -533,8 +536,19 @@ def build_submission(
     if metadata:
         if "scenario_rollouts" in metadata or "scenarioRollouts" in metadata:
             raise ValueError("the metadata cannot set scenario_rollouts")
+        # A blank key of the message's own is left at its default; any other
+        # key, blank or not, goes to ParseDict, which refuses it.
+        descriptor = pb.SimAgentsChallengeSubmission.DESCRIPTOR
+        fields = set(descriptor.fields_by_name) | set(
+            descriptor.fields_by_camelcase_name
+        )
+        given = {
+            key: value
+            for key, value in metadata.items()
+            if value is not None or key not in fields
+        }
         try:
-            json_format.ParseDict(dict(metadata), submission)
+            json_format.ParseDict(given, submission)
         except json_format.ParseError as error:
             raise ValueError(f"the submission's metadata: {error}") from error
     submission.scenario_rollouts.extend(scenario_rollouts)
