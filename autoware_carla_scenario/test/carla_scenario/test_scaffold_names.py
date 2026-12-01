@@ -122,6 +122,7 @@ def test_the_generator_re_exports_the_moved_names() -> None:
         "_is_framework_name",
         "_FRAMEWORK_TOP_LEVEL_MODULES",
         "_DEPENDENCY_IMPORT_NAMES",
+        "_DEPENDENCY_DISTRIBUTION_NAMES",
     ):
         assert getattr(generator, name) is getattr(names, name), name
 
@@ -183,7 +184,9 @@ def test_validate_scenario_name_names_the_hydra_grammar() -> None:
 
 
 def _old_check_package_name(package_name: str) -> None:
-    """``generator._check_package_name`` as it was before #2364."""
+    """``generator._check_package_name`` as it was before #2364, with the
+    refusals #2711 added (a generated test module's name, a dependency's
+    distribution name)."""
     framework_import = names._FRAMEWORK_DISTRIBUTION.replace("-", "_")
     if names._is_framework_name(package_name):
         msg = (
@@ -202,6 +205,15 @@ def _old_check_package_name(package_name: str) -> None:
             f"different name."
         )
         raise ValueError(msg)
+    if package_name in ("test_typecheck",):
+        msg = (
+            f"package name {package_name!r} is reserved: the generated package "
+            f"already has a top-level module {package_name!r} outside its import "
+            f"package (a test pytest imports by that name, which would shadow "
+            f"the package; generated modules: test_typecheck). Pass a "
+            f"different name."
+        )
+        raise ValueError(msg)
     if package_name in sys.stdlib_module_names:
         msg = (
             f"package name {package_name!r} is reserved: it would shadow the "
@@ -212,6 +224,16 @@ def _old_check_package_name(package_name: str) -> None:
         msg = (
             f"package name {package_name!r} is reserved: it would shadow "
             f"{package_name!r}, which {framework_import} depends on. Pass a "
+            f"different name."
+        )
+        raise ValueError(msg)
+    distribution = names._normalise_distribution(package_name)
+    if distribution in generator._dependency_distribution_names():
+        msg = (
+            f"package name {package_name!r} is reserved: its distribution name "
+            f"{distribution!r} is that of a distribution {framework_import} "
+            f"or one of its extras depends on, which installing the package "
+            f"would replace. Pass a "
             f"different name."
         )
         raise ValueError(msg)
@@ -316,6 +338,11 @@ def _package_name_cases() -> list[str]:
             "my_scenario_package",
             *sorted(sys.stdlib_module_names),
             *generator._dependency_import_names(),
+            *(
+                name.replace("-", "_")
+                for name in generator._dependency_distribution_names()
+            ),
+            "test_typecheck",
             *(_random_name(rng) for _ in range(500)),
         }
     )
@@ -354,6 +381,10 @@ def test_a_package_name_is_refused_as_before() -> None:
                 n,
                 stdlib_names=sys.stdlib_module_names,
                 dependency_names=generator._dependency_import_names(),
+                dependency_distributions=generator._dependency_distribution_names(),
+                generated_modules=names.generated_module_names(
+                    generator._FILE_MANIFEST, generator._PACKAGE_DIR
+                ),
             ),
             name,
         )

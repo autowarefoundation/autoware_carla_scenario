@@ -209,11 +209,89 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
 )
 
 
+#: Distribution names (PEP 503-normalised) of the framework's direct run-time
+#: dependencies (``[project] dependencies`` in its ``pyproject.toml``;
+#: ``test_scaffold.py`` checks the two agree), of the framework's own
+#: companion distributions its extras pull in (``autoware-carla-scenario-rerun``
+#: of ``rerun``/``rerun-lidar``/``viewer``, ``autoware-carla-scenario-t4`` of
+#: ``t4``) and of ``typesafe-carla-toolchain`` (the Codon the static check
+#: runs, which ``typesafe-carla`` pulls in), kept as a floor under what
+#: ``scaffold.generator._dependency_distribution_names()`` reads off the
+#: installed metadata.  A scaffolded package whose distribution name is one of
+#: these replaces that distribution on ``uv pip install -e`` (or cannot be
+#: resolved beside it), although its import name may differ
+#: (``simple_lanelet2`` installs ``lanelet2``, #2711).
+_DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
+    {
+        "autoware-carla-scenario-rerun",
+        "autoware-carla-scenario-t4",
+        "carla-driver-interface",
+        "fastapi",
+        "grpcio",
+        "hydra-core",
+        "jinja2",
+        "lxml",
+        "mypy",
+        "numpy",
+        "omegaconf",
+        "opencv-python-headless",
+        "openodd-py",
+        "orjson",
+        "packaging",
+        "protobuf",
+        "pydantic",
+        "pytest",
+        "python-dotenv",
+        "python-multipart",
+        "pyxodr",
+        "pyyaml",
+        "scipy",
+        "sentry-sdk",
+        "simple-lanelet2",
+        "starlette",
+        "tomli",
+        "tqdm",
+        "typesafe-carla",
+        "typesafe-carla-toolchain",
+        "uvicorn",
+        "z3-solver",
+    }
+)
+
+
+def generated_module_names(
+    manifest: dict[str, str], package_dir: str
+) -> frozenset[str]:
+    """Return the top-level modules the generated package has outside its
+    import package.
+
+    Every entry of *manifest* (``template name -> output path template``)
+    that writes a Python file outside *package_dir* (``tests/test_typecheck.py``)
+    claims its file's stem: pytest imports a test file as a top-level module
+    of that name (its prepend import mode), so an import package of the same
+    name is shadowed by the test, whose ``from <package>.configs import ...``
+    then imports itself (#2711).  One named after a template variable
+    (``{...}``) cannot collide.
+    """
+    reserved: set[str] = set()
+    for out_template in manifest.values():
+        if out_template.startswith(package_dir) or not out_template.endswith(".py"):
+            continue
+        stem = out_template.rsplit("/", 1)[-1]
+        # str.removesuffix(".py"), which Codon's str lacks.
+        stem = stem[: len(stem) - len(".py")]
+        if "{" not in stem:
+            reserved.add(stem)
+    return frozenset(reserved)
+
+
 def check_package_name(
     package_name: str,
     *,
     stdlib_names: frozenset[str],
     dependency_names: frozenset[str],
+    dependency_distributions: frozenset[str],
+    generated_modules: frozenset[str],
 ) -> None:
     """Refuse a package name that would clash once the package is installed.
 
@@ -222,7 +300,12 @@ def check_package_name(
     top-level module the framework ships (``hydra_plugins``, #2031), a stdlib
     module (one of *stdlib_names*, ``sys.stdlib_module_names``) or a
     dependency of the framework (one of *dependency_names*, the import names
-    the generator reads off the installed metadata) shadows it (#1451).
+    the generator reads off the installed metadata) shadows it (#1451).  One
+    whose distribution name, PEP 503-normalised, is a dependency's (one of
+    *dependency_distributions*, normalised) replaces that dependency on
+    ``uv pip install -e``, and one named after a Python file the generated
+    package has outside its import package (one of *generated_modules*,
+    :func:`generated_module_names`) is shadowed by it under pytest (#2711).
 
     Raises:
         ValueError: The name is reserved, saying why.
@@ -245,6 +328,15 @@ def check_package_name(
             f"different name."
         )
         raise ValueError(msg)
+    if package_name in generated_modules:
+        msg = (
+            f"package name {package_name!r} is reserved: the generated package "
+            f"already has a top-level module {package_name!r} outside its import "
+            f"package (a test pytest imports by that name, which would shadow "
+            f"the package; generated modules: "
+            f"{', '.join(sorted(generated_modules))}). Pass a different name."
+        )
+        raise ValueError(msg)
     if package_name in stdlib_names:
         msg = (
             f"package name {package_name!r} is reserved: it would shadow the "
@@ -255,6 +347,16 @@ def check_package_name(
         msg = (
             f"package name {package_name!r} is reserved: it would shadow "
             f"{package_name!r}, which {framework_import} depends on. Pass a "
+            f"different name."
+        )
+        raise ValueError(msg)
+    distribution = _normalise_distribution(package_name)
+    if distribution in dependency_distributions:
+        msg = (
+            f"package name {package_name!r} is reserved: its distribution name "
+            f"{distribution!r} is that of a distribution {framework_import} "
+            f"or one of its extras depends on, which installing the package "
+            f"would replace. Pass a "
             f"different name."
         )
         raise ValueError(msg)

@@ -582,10 +582,17 @@ make the package depend on itself and replace the framework on
 `uv pip install -e`; another top-level module the framework ships
 (`hydra_plugins`, a namespace package: a regular package of that name hides
 the framework's Hydra searchpath plugin and sweeper once installed); a
-standard-library module (`json`, `typing`, ...); and the
+standard-library module (`json`, `typing`, ...); the
 import name of one of the framework's run-time dependencies (`openodd`,
-`lanelet2`, `typesafe_carla`, `hydra`, `numpy`, ...). A name that only contains
-one of them, such as `openodd_scenarios_pkg`, is fine.
+`lanelet2`, `typesafe_carla`, `hydra`, `numpy`, ...); the distribution name of
+one of them or of an extra's, compared as PEP 503 normalises it
+(`simple_lanelet2`, `hydra_core`, `pyyaml`, `openodd_py`,
+`autoware_carla_scenario_rerun`, ...), which `uv pip install -e` would put in
+place of the dependency (#2711); and the name of a Python file the package
+gets outside `src/<package>/` (`test_typecheck`: pytest imports
+`tests/test_typecheck.py` as the top-level module of that name, which would
+shadow the package in its own test). A name that only contains one of them,
+such as `openodd_scenarios_pkg`, is fine.
 
 A `--description` goes into `pyproject.toml` on one line: its line breaks
 (`\n`, `\r`, U+2028, ...) are folded into spaces, since `project.description`
