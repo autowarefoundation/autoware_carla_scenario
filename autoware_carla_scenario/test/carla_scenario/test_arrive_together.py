@@ -1,0 +1,885 @@
+"""Arrive Together: an entity timed to reach its point when its partner
+reaches its own (``ArriveTogetherAction``).
+
+The plan on its own (:func:`plan_arrival`) and the geometry of crossing paths
+(:mod:`._path_crossing`); then closed loops: a ``RoutingAction`` in
+``position`` mode (placed on its profile exactly) or ``follow`` mode (the
+simulated MKZ of ``test_routing_trajectory_action``) drives the entity, and a
+fake partner drives up at a constant speed, at one that changes before the
+steady state, or brakes after it; then the card, its builder and the
+validator.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+import math
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+
+from autoware_carla_scenario import (
+    ArriveTogetherAction,
+    CarlaWorldPose,
+    MeetingPoint,
+    RoutingAction,
+    RoutingMode,
+    Trajectory,
+    TrajectoryVertex,
+)
+from autoware_carla_scenario.action_state import ActionState
+from autoware_carla_scenario.actions._arrival_plan import plan_arrival
+from autoware_carla_scenario.actions._path_crossing import (
+    find_crossing,
+    meeting_offset,
+    point_along,
+)
+from autoware_carla_scenario.authoring import registry
+from autoware_carla_scenario.authoring.builders import instantiate_action
+from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
+from autoware_carla_scenario.authoring.models import (
+    ActionNode,
+    Assertions,
+    ConditionNode,
+    Entity,
+    ScenarioDocument,
+    SpawnSpec,
+)
+from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.entity.registry import register_entity, unregister_entity
+from autoware_carla_scenario.route.active import clear_scenario_route
+
+from .test_route_positions import loaded, road, straight  # noqa: F401 -- fixtures
+from .test_routing_trajectory_action import _DT, _Actor, _Entity, _World
+
+#: World ids, so the role-name cache of one test's world is not another's.
+_WORLD_IDS = itertools.count(10_000)
+
+
+class _Scene(_World):
+    """A world that lists its actors, as a role-name lookup asks."""
+
+    def __init__(self, actors: list[_Actor]) -> None:
+        self.id = next(_WORLD_IDS)
+        self.actors = actors
+
+    def get_actors(self) -> list[_Actor]:
+        return list(self.actors)
+
+    def get_actor(self, actor_id: int) -> Optional[_Actor]:
+        for actor in self.actors:
+            if actor.id == actor_id:
+                return actor
+        return None
+
+
+def _line(length: float = 400.0) -> Trajectory:
+    """A straight untimed path along CARLA +x from the origin."""
+    return Trajectory(
+        "line",
+        [
+            TrajectoryVertex(CarlaWorldPose(0.0, 0.0, 0.0, yaw=0.0)),
+            TrajectoryVertex(CarlaWorldPose(length, 0.0, 0.0, yaw=0.0)),
+        ],
+    )
+
+
+#: The entity's point, 100 m along its path; the partner's, 150 m ahead of
+#: it, crossing the entity's path there.
+_POINT = CarlaWorldPose(100.0, 0.0, 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _no_route() -> Iterator[None]:
+    clear_scenario_route()
+    yield
+    clear_scenario_route()
+
+
+@pytest.fixture
+def car() -> Iterator[_Entity]:
+    registered = _Entity(_Actor())
+    register_entity("npc1", registered)
+    yield registered
+    unregister_entity("npc1")
+
+
+def _partner(speed: float = 10.0, start: float = -150.0) -> _Actor:
+    """The ego, driving up CARLA +y towards (100, 0) from *start*."""
+    ego = _Actor(x=100.0, y=start, yaw=90.0, speed=speed)
+    ego.attributes = {"role_name": "ego"}
+    return ego
+
+
+class _Run:
+    """What a closed loop recorded: when each reached its point, the
+    entity's pace every tick."""
+
+    def __init__(self) -> None:
+        self.entity_at: Optional[float] = None
+        self.partner_at: Optional[float] = None
+        self.paces: list[tuple[float, float]] = []
+
+
+def _loop(
+    route: RoutingAction,
+    sync: ArriveTogetherAction,
+    car: _Actor,
+    partner: _Actor,
+    seconds: float,
+    speed: Callable[[float], float] = lambda t: 10.0,
+    *,
+    driven: bool = False,
+    point: float = 100.0,
+) -> _Run:
+    """Tick the entity's run, the card and the world for *seconds*: the
+    partner drives up +y at ``speed(t)``.  Each reaches its point (the
+    entity *point* m along its path, the partner y = 0) at the first time
+    recorded past it."""
+    world = _Scene([car, partner])
+    run = _Run()
+    elapsed = 0.0
+    for _ in range(int(round(seconds / _DT))):
+        route.tick(world, elapsed)
+        sync.tick(world, elapsed)
+        car.step(_DT, driven=driven)
+        v = speed(elapsed)
+        partner.vy = v
+        partner.y += v * _DT
+        elapsed += _DT
+        along = route._distance if not driven else car.x
+        run.paces.append((elapsed, route._pace()))
+        if run.entity_at is None and along >= point - 1e-9:
+            run.entity_at = elapsed
+        if run.partner_at is None and partner.y >= -1e-9:
+            run.partner_at = elapsed
+    return run
+
+
+def _arrive(**kwargs: Any) -> ArriveTogetherAction:
+    kwargs.setdefault("position", _POINT)
+    kwargs.setdefault("partner_position", _POINT)
+    kwargs.setdefault("max_acceleration_mps2", 2.0)
+    return ArriveTogetherAction("npc1", **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# The plan
+# ---------------------------------------------------------------------------
+
+
+class TestPlanArrival:
+    def test_one_gentle_ramp_to_the_final_speed(self) -> None:
+        # 0 -> 8 m/s, 60 m in 10 s: a ramp of t s covers 8 * 10 - 8 t / 2.
+        plan = plan_arrival(0.0, 60.0, 10.0, 8.0, 2.0, 6.0, 30.0)
+        took = 2.0 * (60.0 - 80.0) / (0.0 - 8.0)
+        assert plan.target == 8.0 and plan.reachable
+        assert plan.rate == pytest.approx(8.0 / took)
+
+    def test_ramps_at_the_limits_about_a_cruise(self) -> None:
+        # At 8 already, 60 m in 10 s, arriving at 8: slow down and back up.
+        plan = plan_arrival(8.0, 60.0, 10.0, 8.0, 2.0, 2.0, 30.0)
+        assert plan.reachable and plan.target < 8.0
+        assert plan.rate == 2.0
+        vc = plan.cruise
+        # vc T + (8 - vc)^2 / 2a (down) + (8 - vc)^2 / 2a (back up)
+        assert vc * 10.0 + (8.0 - vc) ** 2 / 2.0 == pytest.approx(60.0)
+
+    def test_without_a_final_speed_the_least_change_that_arrives(self) -> None:
+        plan = plan_arrival(0.0, 100.0, 15.0, None, 2.0, 6.0, 30.0)
+        vc = plan.cruise
+        assert plan.reachable and plan.rate == 2.0
+        assert vc * 15.0 - vc * vc / 4.0 == pytest.approx(100.0)
+
+    def test_on_pace_it_holds(self) -> None:
+        plan = plan_arrival(10.0, 100.0, 10.0, None, 2.0, 6.0, 30.0)
+        assert plan.target == pytest.approx(10.0) and plan.reachable
+
+    def test_too_far_is_flown_at_the_max_speed(self) -> None:
+        plan = plan_arrival(5.0, 500.0, 10.0, None, 2.0, 6.0, 20.0)
+        assert plan.target == pytest.approx(20.0)
+        assert not plan.reachable and plan.error > 0.0
+
+    def test_too_near_waits_at_a_standstill(self) -> None:
+        # 10 m/s, 5 m from the point with 30 s to go, no stopping in time
+        # at 1 m/s².
+        plan = plan_arrival(10.0, 5.0, 30.0, None, 1.0, 1.0, 30.0)
+        assert plan.target == pytest.approx(0.0)
+        assert not plan.reachable and plan.error < 0.0
+
+    def test_a_final_speed_the_time_cannot_ramp_to(self) -> None:
+        plan = plan_arrival(0.0, 5.0, 1.0, 20.0, 2.0, 6.0, 30.0)
+        assert plan.target == 20.0 and plan.rate == 2.0
+        assert not plan.reachable
+
+    def test_a_cruise_due_to_ramp_within_the_tick_starts_now(self) -> None:
+        # At 4 m/s, ramping to 8 at 2 m/s² takes 2 s (12 m); 0.03 s of
+        # cruise left before it.
+        distance = 4.0 * 0.03 + 12.0
+        held = plan_arrival(4.0, distance, 2.03, 8.0, 2.0, 6.0, 30.0)
+        assert held.target == pytest.approx(4.0)
+        started = plan_arrival(4.0, distance, 2.03, 8.0, 2.0, 6.0, 30.0, 0.05)
+        assert started.target == 8.0 and started.rate == pytest.approx(4.0 / 2.03)
+        assert started.reachable
+
+
+# ---------------------------------------------------------------------------
+# Crossing paths
+# ---------------------------------------------------------------------------
+
+
+def _ray(x: float, y: float, heading_deg: float, length: float = 200.0):
+    angle = math.radians(heading_deg)
+    return [
+        (x + d * math.cos(angle), y + d * math.sin(angle))
+        for d in (0.0, length / 2.0, length)
+    ]
+
+
+def _arc(cx: float, cy: float, radius: float, start: float, end: float):
+    """An arc about (cx, cy) from heading-angle *start* to *end* (deg)."""
+    steps = 60
+    return [
+        (
+            cx + radius * math.cos(math.radians(start + (end - start) * k / steps)),
+            cy + radius * math.sin(math.radians(start + (end - start) * k / steps)),
+        )
+        for k in range(steps + 1)
+    ]
+
+
+class TestPathCrossing:
+    @pytest.mark.parametrize("angle", [90.0, 60.0, 30.0, -45.0, 135.0])
+    def test_straight_paths_cross_where_they_meet(self, angle: float) -> None:
+        # The partner along +x through the origin; the entity heading
+        # *angle* from it, through (50, 0).
+        angle_rad = math.radians(angle)
+        start = (50.0 - 40.0 * math.cos(angle_rad), -40.0 * math.sin(angle_rad))
+        crossing = find_crossing(_ray(*start, angle), _ray(-20.0, 0.0, 0.0))
+        assert crossing.crosses
+        assert (crossing.x, crossing.y) == pytest.approx((50.0, 0.0), abs=1e-6)
+        assert crossing.along == pytest.approx(40.0)
+        assert crossing.partner_along == pytest.approx(70.0)
+        # The partner's left is CARLA -y: an entity heading there is +sin.
+        assert crossing.sine == pytest.approx(-math.sin(angle_rad))
+
+    @pytest.mark.parametrize("angle", [90.0, 60.0, 30.0, -60.0])
+    def test_a_point_across_the_partner_lies_that_far_to_its_left(
+        self, angle: float
+    ) -> None:
+        angle_rad = math.radians(angle)
+        start = (50.0 - 40.0 * math.cos(angle_rad), -40.0 * math.sin(angle_rad))
+        path = _ray(*start, angle)
+        crossing = find_crossing(path, _ray(-20.0, 0.0, 0.0))
+        u = meeting_offset(crossing, 1.5)
+        x, y, _hx, _hy = point_along(path, crossing.along + u)
+        # 1.5 m to the left of a partner heading +x is y = -1.5.
+        assert y == pytest.approx(-1.5, abs=1e-6)
+        assert u == pytest.approx(1.5 / -math.sin(angle_rad))
+
+    def test_a_curved_partner_path_crosses_a_straight_one(self) -> None:
+        # The ego turning left through a junction: a quarter circle of
+        # radius 20 m about (0, -20) from heading +x towards -y (CARLA's
+        # left); the entity straight along +y... the other way, along -y,
+        # at x = 14.
+        partner = [(-30.0, 0.0)] + _arc(0.0, -20.0, 20.0, 90.0, 0.0)
+        entity = _ray(14.0, 30.0, -90.0, 100.0)
+        crossing = find_crossing(entity, partner)
+        assert crossing.crosses
+        # On the arc where x = 14: y = -20 + sqrt(400 - 196).
+        assert crossing.x == pytest.approx(14.0, abs=1e-6)
+        assert crossing.y == pytest.approx(-20.0 + math.sqrt(204.0), abs=0.05)
+        # The arc's heading there is square to its radius.
+        rx, ry = 14.0, crossing.y + 20.0
+        heading = (ry / 20.0, -rx / 20.0)
+        assert (crossing.partner_heading_x, crossing.partner_heading_y) == (
+            pytest.approx(heading, abs=0.03)
+        )
+        u = meeting_offset(crossing, 1.0)
+        x, y, _hx, _hy = point_along(entity, crossing.along + u)
+        left = (heading[1], -heading[0])
+        assert (x - crossing.x) * left[0] + (y - crossing.y) * left[1] == (
+            pytest.approx(1.0, abs=0.05)
+        )
+
+    def test_paths_that_never_cross_meet_where_closest(self) -> None:
+        crossing = find_crossing(_ray(0.0, 5.0, 0.0, 50.0), _ray(60.0, 0.0, 0.0, 50.0))
+        assert not crossing.crosses
+        assert crossing.gap == pytest.approx(math.hypot(10.0, 5.0), abs=1e-6)
+
+    def test_the_first_crossing_along_the_partners_path(self) -> None:
+        # The entity's path zig-zags across the partner's line twice.
+        entity = [(0.0, -10.0), (10.0, 10.0), (20.0, -10.0)]
+        crossing = find_crossing(entity, _ray(-5.0, 0.0, 0.0, 50.0))
+        assert crossing.x == pytest.approx(5.0)
+
+    def test_a_shallow_crossing_is_taken_at_the_least_angle(self) -> None:
+        crossing = find_crossing(_ray(0.0, 1.0, -2.0), _ray(0.0, 0.0, 0.0))
+        assert meeting_offset(crossing, 1.0) == pytest.approx(5.0)
+
+
+# ---------------------------------------------------------------------------
+# The action
+# ---------------------------------------------------------------------------
+
+
+class TestConstruction:
+    def test_both_points_are_needed_at_given_positions(self) -> None:
+        with pytest.raises(ValueError, match="partner_position"):
+            ArriveTogetherAction("npc1", position=_POINT)
+
+    def test_points_where_paths_cross_need_none(self) -> None:
+        action = ArriveTogetherAction("npc1", meet=MeetingPoint.PATHS_CROSS)
+        assert action.partner == "Ego"
+        assert action._control_claims() == []
+        assert action.needs_tick_loop
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"final_speed_ms": 5.0, "final_speed_factor": 1.0}, "one final speed"),
+            (
+                {
+                    "final_speed_ms": 5.0,
+                    "steady_state_time_s": 1.0,
+                    "steady_state_distance_m": 5.0,
+                },
+                "not both",
+            ),
+            ({"steady_state_time_s": 3.5}, "give one"),
+            ({"final_speed_ms": 40.0}, "above max_speed_ms"),
+            ({"final_speed_ms": -1.0}, "final_speed_ms"),
+            ({"final_speed_factor": -0.5}, "final_speed_factor"),
+            ({"final_speed_ms": 5.0, "steady_state_time_s": 0.0}, "steady_state"),
+            ({"tolerance_m": -1.0}, "tolerance_m"),
+            ({"max_acceleration_mps2": 0.0}, "max_acceleration"),
+            ({"max_speed_ms": math.nan}, "max_speed_ms"),
+            ({"final_speed_ms": True}, "final_speed_ms"),
+        ],
+    )
+    def test_inconsistent_or_out_of_range_is_refused(
+        self, kwargs: dict[str, Any], match: str
+    ) -> None:
+        with pytest.raises(ValueError, match=match):
+            _arrive(**kwargs)
+
+
+class TestClosedLoop:
+    @pytest.mark.parametrize("mode", [RoutingMode.POSITION, RoutingMode.FOLLOW])
+    def test_it_arrives_when_a_steady_partner_does(
+        self, car: _Entity, mode: RoutingMode
+    ) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=mode, speed=0.0)
+        sync = _arrive()
+        run = _loop(
+            route, sync, car.actor, _partner(), 20.0, driven=mode is RoutingMode.FOLLOW
+        )
+        assert run.partner_at == pytest.approx(15.0, abs=_DT)
+        assert run.entity_at is not None
+        assert run.entity_at == pytest.approx(run.partner_at, abs=1.5 * _DT)
+        assert sync.state is ActionState.COMPLETE
+        # The run goes on, at the pace it was left at.
+        assert route.state is ActionState.RUNNING
+        assert run.paces[-1][1] == pytest.approx(run.paces[-40][1])
+
+    @pytest.mark.parametrize("mode", [RoutingMode.POSITION, RoutingMode.FOLLOW])
+    def test_a_partner_that_slows_before_the_steady_state_is_followed(
+        self, car: _Entity, mode: RoutingMode
+    ) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=mode, speed=0.0)
+        sync = _arrive(final_speed_ms=8.0, steady_state_time_s=3.5)
+        run = _loop(
+            route,
+            sync,
+            car.actor,
+            _partner(),
+            25.0,
+            lambda t: 10.0 if t < 4.0 else 7.0,
+            driven=mode is RoutingMode.FOLLOW,
+        )
+        assert run.partner_at == pytest.approx(4.0 + 110.0 / 7.0, abs=_DT)
+        assert run.entity_at is not None
+        assert run.entity_at == pytest.approx(run.partner_at, abs=2.5 * _DT)
+
+    def test_the_final_speed_is_held_through_the_steady_state(
+        self, car: _Entity
+    ) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(final_speed_ms=8.0, steady_state_time_s=3.5)
+        run = _loop(route, sync, car.actor, _partner(), 16.0)
+        assert run.entity_at == pytest.approx(15.0, abs=_DT)
+        steady = [pace for t, pace in run.paces if 15.0 - 3.4 <= t <= 15.0]
+        assert steady and all(pace == pytest.approx(8.0) for pace in steady)
+        assert sync.state is ActionState.COMPLETE
+
+    def test_a_partner_braking_in_the_steady_state_does_not_slow_it(
+        self, car: _Entity
+    ) -> None:
+        # The ego brakes hard 1 s into the steady state (Euro NCAP: the
+        # target goes on "assuming no system reaction").
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(final_speed_ms=8.0, steady_state_time_s=3.5)
+
+        def braking(t: float) -> float:
+            return 10.0 if t < 12.5 else max(0.0, 10.0 - 8.0 * (t - 12.5))
+
+        run = _loop(route, sync, car.actor, _partner(), 18.0, braking)
+        assert sync.in_steady_state
+        # Arrives when the partner would have, at its final speed.
+        assert run.entity_at == pytest.approx(15.0, abs=_DT)
+        assert run.partner_at is None  # stopped short
+        late = [pace for t, pace in run.paces if 12.0 <= t <= 15.0]
+        assert all(pace == pytest.approx(8.0) for pace in late)
+
+    def test_a_steady_state_by_distance(self, car: _Entity) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(final_speed_ms=5.0, steady_state_distance_m=20.0)
+        run = _loop(route, sync, car.actor, _partner(), 16.0)
+        assert run.entity_at == pytest.approx(15.0, abs=_DT)
+        steady = [pace for t, pace in run.paces if 15.0 - 3.9 <= t <= 15.0]
+        assert all(pace == pytest.approx(5.0) for pace in steady)
+
+    def test_a_final_speed_relative_to_the_partner(self, car: _Entity) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(final_speed_factor=0.6, steady_state_time_s=2.0)
+        run = _loop(route, sync, car.actor, _partner(), 16.0)
+        assert run.entity_at == pytest.approx(15.0, abs=_DT)
+        assert sync._kept_final == pytest.approx(6.0)
+        delta = _arrive(final_speed_delta_ms=-3.0)
+        assert delta._final(10.0) == pytest.approx(7.0)
+        assert delta._final(1.0) == 0.0
+
+    def test_a_tolerance_ends_it_short_of_the_point(self, car: _Entity) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(tolerance_m=10.0)
+        run = _loop(route, sync, car.actor, _partner(), 14.5)
+        assert sync.state is ActionState.COMPLETE
+        assert 89.0 < route._distance < 100.0
+        assert run.entity_at is None
+
+    def test_too_far_for_its_limits_is_flown_at_them(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(max_speed_ms=4.0)
+        with caplog.at_level(logging.WARNING):
+            run = _loop(route, sync, car.actor, _partner(), 16.0)
+        assert "cannot reach its point" in caplog.text
+        assert run.paces[-1][1] == pytest.approx(4.0)
+        # The partner arrived first: over, said.
+        assert sync.state is ActionState.COMPLETE
+        assert "did not arrive together" in caplog.text
+
+    def test_a_partner_past_its_point_ends_it(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive()
+        with caplog.at_level(logging.WARNING):
+            _loop(route, sync, car.actor, _partner(start=5.0), 0.2)
+        assert sync.state is ActionState.COMPLETE
+        assert "did not arrive together" in caplog.text
+
+    def test_a_standing_partner_leaves_the_pace_as_it_is(self, car: _Entity) -> None:
+        car.actor.vx = car.actor.speed = 5.0
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive()
+        run = _loop(route, sync, car.actor, _partner(speed=0.0), 2.0, lambda t: 0.0)
+        assert all(pace == pytest.approx(5.0) for _t, pace in run.paces)
+        assert sync.state is ActionState.RUNNING
+
+    def test_without_a_path_run_it_waits_saying_so(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        sync = _arrive()
+        world = _Scene([car.actor, _partner()])
+        with caplog.at_level(logging.WARNING):
+            for k in range(5):
+                sync.tick(world, k * _DT)
+        assert sync.state is ActionState.RUNNING
+        assert caplog.text.count("driven along no path") == 1
+
+    def test_a_driver_run_is_not_one_to_time(self, car: _Entity) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), speed=5.0)
+        assert route._path_position(0.0, 0.0, 0.0) is None
+        assert route._path_ahead(0.0) == []
+
+    def test_a_partner_on_the_scenario_route_is_measured_along_it(
+        self, car: _Entity, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A route along CARLA +y through x = 100: route s is y + 150.
+        import autoware_carla_scenario.conditions.route_progress as progress
+        import autoware_carla_scenario.route.active as active
+
+        monkeypatch.setattr(active, "scenario_route", lambda: object())
+        monkeypatch.setattr(
+            progress,
+            "route_s_of_carla_point",
+            lambda x, y, near=None: (y + 150.0, abs(x - 100.0)),
+        )
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        # The partner's point given off the route, abreast of y = 0.
+        sync = _arrive(partner_position=CarlaWorldPose(103.0, 0.0, 0.0))
+        run = _loop(route, sync, car.actor, _partner(), 20.0)
+        assert run.entity_at == pytest.approx(15.0, abs=1.5 * _DT)
+        assert sync._partner_target_s == pytest.approx(150.0)
+
+
+class TestWherePathsCross:
+    def test_it_meets_a_partner_on_a_curved_path(self) -> None:
+        # The partner (npc2) turns along a quarter circle in POSITION mode at
+        # 10 m/s; the entity crosses it straight along -y at x = 14, its
+        # front 2 m ahead of its origin, its point 1 m to the partner's left;
+        # the partner's front 2.4 m ahead of its origin.
+        arc = [(-130.0, 0.0)] + _arc(0.0, -20.0, 20.0, 90.0, 0.0) + [(20.0, -120.0)]
+        partner_path = Trajectory(
+            "turn", [TrajectoryVertex(CarlaWorldPose(x, y, 0.0)) for x, y in arc]
+        )
+        crossing_path = Trajectory(
+            "crossing",
+            [
+                TrajectoryVertex(CarlaWorldPose(14.0, 120.0, 0.0)),
+                TrajectoryVertex(CarlaWorldPose(14.0, -200.0, 0.0)),
+            ],
+        )
+        car = _Actor(x=14.0, y=120.0, yaw=-90.0)
+        other = _Actor(x=-130.0, y=0.0, speed=10.0)
+        other.attributes = {"role_name": "npc2"}
+        register_entity("npc1", _Entity(car))
+        register_entity("npc2", _Entity(other))
+        try:
+            mine = RoutingAction(
+                "npc1", trajectory=crossing_path, mode=RoutingMode.POSITION
+            )
+            theirs = RoutingAction(
+                "npc2", trajectory=partner_path, mode=RoutingMode.POSITION
+            )
+            sync = ArriveTogetherAction(
+                "npc1",
+                partner="npc2",
+                meet=MeetingPoint.PATHS_CROSS,
+                final_speed_ms=6.0,
+                steady_state_time_s=2.0,
+                partner_reference_ahead_m=2.4,
+                across_partner_m=1.0,
+                actor_reference_ahead_m=2.0,
+            )
+            world = _Scene([car, other])
+            elapsed = 0.0
+            partner_left: Optional[float] = None
+            for _ in range(int(round(20.0 / _DT))):
+                for action in (theirs, mine, sync):
+                    action.tick(world, elapsed)
+                if partner_left is None and sync._outcome.done:
+                    found = theirs._path_position(
+                        sync._partner_x, sync._partner_y, elapsed
+                    )
+                    assert found is not None
+                    partner_left = found[0]
+                car.step(_DT, driven=False)
+                other.step(_DT, driven=False)
+                elapsed += _DT
+            # The crossing, on the arc at x = 14, and the partner's heading
+            # there (square to the radius, turning towards -y).
+            cy = -20.0 + math.sqrt(204.0)
+            hx = (cy + 20.0) / 20.0
+            # The entity heads (0, -1): sin θ = hx; its point 1 / sin θ on
+            # along -y, then its front's 2 m back.
+            u = 1.0 / hx
+            assert sync._x == pytest.approx(14.0, abs=1e-6)
+            assert sync._y == pytest.approx(cy - u + 2.0, abs=0.05)
+            # 1 m to the partner's left, (hy, -hx), of the crossing.
+            assert (sync._y - 2.0 - cy) * -hx == pytest.approx(1.0, abs=0.05)
+            # The partner's point: 2.4 m back along the arc (towards 90°).
+            angle = math.atan2(cy + 20.0, 14.0) + 2.4 / 20.0
+            assert sync._partner_x == pytest.approx(20.0 * math.cos(angle), abs=0.05)
+            assert sync._partner_y == pytest.approx(
+                -20.0 + 20.0 * math.sin(angle), abs=0.05
+            )
+            # Together: as the entity reaches its point, so does the partner.
+            assert partner_left is not None
+            assert abs(partner_left) <= 1.5 * 10.0 * _DT
+        finally:
+            unregister_entity("npc1")
+            unregister_entity("npc2")
+
+
+# ---------------------------------------------------------------------------
+# The document: spec, builder, validator
+# ---------------------------------------------------------------------------
+
+_ROWS = [[100.0, 200.0, None], [110.0, 200.0, None], [400.0, 200.0, None]]
+
+
+def _document(card: dict[str, Any], routing: Optional[dict[str, Any]] = None):
+    params = {
+        "path_source": "vertices",
+        "vertices": _ROWS,
+        "time_domain": "none",
+        "mode": "position",
+    }
+    params.update(routing or {})
+    return ScenarioDocument(
+        id="s",
+        entities=[
+            Entity(id="ego", kind="ego", spawn=SpawnSpec(lanelet_id=1)),
+            Entity(id="cross", kind="vehicle", spawn=SpawnSpec(lanelet_id=2)),
+        ],
+        actions=[
+            ActionNode(
+                id="cross_drive",
+                type="routing",
+                actor="cross",
+                phase="pre_tick",
+                params=params,
+            ),
+            ActionNode(
+                id="cross_sync",
+                type="arrive_together",
+                actor="cross",
+                params=card,
+            ),
+        ],
+        assertions=Assertions.model_validate(
+            {
+                "pass": [
+                    ConditionNode(type="elapsed_time", params={"duration_seconds": 9.0})
+                ],
+                "fail": [
+                    ConditionNode(type="timeout", params={"timeout_seconds": 20.0})
+                ],
+            }
+        ),
+    )
+
+
+def _issues(document: ScenarioDocument) -> tuple[list[str], list[str]]:
+    report = validate_document(document)
+    return (
+        [f"{i.path}: {i.message}" for i in report.errors],
+        [f"{i.path}: {i.message}" for i in report.warnings],
+    )
+
+
+def _built(document: ScenarioDocument) -> Any:
+    compiled = compile_document(document)
+    (card,) = [a for a in compiled.actions if a.node.id == "cross_sync"]
+    return instantiate_action(card, BuildContext(scenario=None))
+
+
+_CROSSING = {"meet": "paths_cross"}
+
+
+class TestSpec:
+    def test_the_card_is_registered(self) -> None:
+        spec = registry.get_action_spec("arrive_together")
+        assert spec is not None
+        assert spec.title == "Arrive Together"
+        assert spec.actor_kinds == ("vehicle", "pedestrian")
+        names = [f.name for f in spec.fields]
+        for name in (
+            "partner",
+            "meet",
+            "position",
+            "partner_position",
+            "final_speed_ms",
+            "steady_state_time_s",
+            "steady_state_distance_m",
+            "tolerance_m",
+            "partner_tolerance_m",
+            "max_acceleration_mps2",
+            "across_partner_m",
+        ):
+            assert name in names
+        assert {o.value for o in spec.fields[1].options} == {
+            m.value for m in MeetingPoint
+        }
+
+    def test_it_builds_where_the_paths_cross(self) -> None:
+        document = _document(
+            {
+                **_CROSSING,
+                "final_speed_ms": 8.33,
+                "steady_state_time_s": 3.5,
+                "max_acceleration_mps2": 2.0,
+                "across_partner_m": 0.45,
+                "partner_reference_ahead_m": 2.4,
+            }
+        )
+        errors, warnings = _issues(document)
+        assert errors == [] and warnings == [
+            "actions[1].meet: Where the paths cross, the ego's path is the "
+            "scenario route; without a route search it is taken as straight "
+            "ahead of the ego."
+        ]
+        action = _built(document)
+        assert isinstance(action, ArriveTogetherAction)
+        assert action.partner == "Ego"
+        assert action._meet is MeetingPoint.PATHS_CROSS
+        assert action._at is None and action._partner_at is None
+        assert action._final_speed == 8.33 and action._steady_time == 3.5
+        assert action._across == 0.45 and action._partner_ahead == 2.4
+
+    def test_it_builds_at_lanelet_positions(self) -> None:
+        document = _document(
+            {
+                "lanelet_id": 2,
+                "s": 10.0,
+                "partner_lanelet_id": 1,
+                "partner_s": 30.0,
+                "final_speed_factor": 0.5,
+                "steady_state_distance_m": 10.0,
+            }
+        )
+        errors, _ = _issues(document)
+        assert errors == []
+        action = _built(document)
+        assert action._at is not None and action._partner_at is not None
+        assert action._final_factor == 0.5 and action._steady_distance == 10.0
+
+
+class TestValidator:
+    def test_positions_are_needed_unless_found(self) -> None:
+        errors, _ = _issues(_document({}))
+        assert any("actions[1].position" in e and "its point" in e for e in errors)
+        assert any("actions[1].partner_position" in e for e in errors)
+
+    @pytest.mark.parametrize(
+        ("card", "match"),
+        [
+            ({"final_speed_ms": 5.0, "final_speed_factor": 1.0}, "one final speed"),
+            (
+                {
+                    "final_speed_ms": 5.0,
+                    "steady_state_time_s": 1.0,
+                    "steady_state_distance_m": 5.0,
+                },
+                "not both",
+            ),
+            ({"steady_state_time_s": 3.5}, "give a final speed"),
+            ({"final_speed_ms": 40.0}, "above the max speed"),
+            ({"partner": "cross"}, "with itself"),
+            ({"partner": "nobody"}, "unknown entity"),
+        ],
+    )
+    def test_inconsistent_fields_are_errors(
+        self, card: dict[str, Any], match: str
+    ) -> None:
+        errors, _ = _issues(_document({**_CROSSING, **card}))
+        assert any(match in e for e in errors), errors
+
+    def test_a_route_pose_needs_a_route_search(self) -> None:
+        errors, _ = _issues(
+            _document(
+                {
+                    "position": "lane anchor=junction:0:entry ds=-5",
+                    "partner_position": "lane anchor=junction:0:entry",
+                }
+            )
+        )
+        assert any(
+            e.startswith("actions[1].position") and "no route search" in e
+            for e in errors
+        )
+
+    def test_an_entity_no_paced_path_drives_is_a_warning(self) -> None:
+        _, warnings = _issues(_document(_CROSSING, {"mode": "driver"}))
+        assert any(
+            w.startswith("actions[1].actor") and "Arrive Together" in w
+            for w in warnings
+        )
+
+    def test_unread_fields_are_warnings(self) -> None:
+        _, warnings = _issues(
+            _document(
+                {
+                    "lanelet_id": 2,
+                    "partner_lanelet_id": 1,
+                    "across_partner_m": 1.0,
+                }
+            )
+        )
+        assert any("actions[1].across_partner_m" in w for w in warnings)
+        _, warnings = _issues(_document({**_CROSSING, "lanelet_id": 2}))
+        assert any("actions[1].position" in w and "not read" in w for w in warnings)
+
+
+@pytest.mark.parametrize("scenario_id", ["cccscp_like", "cpna_like"])
+def test_the_documented_scenarios_are_valid_documents(scenario_id: str) -> None:
+    """docs/logical_scenarios.md's Arrive Together examples validate and
+    compile, without a warning."""
+    import yaml
+
+    docs = Path(__file__).resolve().parents[2] / "docs" / "logical_scenarios.md"
+    blocks = docs.read_text(encoding="utf-8").split("```yaml\n")[1:]
+    (block,) = [b.split("```", 1)[0] for b in blocks if f"id: {scenario_id}\n" in b]
+    document = ScenarioDocument.model_validate(yaml.safe_load(block))
+    report = validate_document(document)
+    assert report.ok, report.errors
+    assert not report.warnings, report.warnings
+    compile_document(document)
+
+
+class TestOnTheScenarioRoute:
+    """On the synthetic crossroads of ``test_route_positions``: the ego on
+    the route straight through the junction (CARLA y = 1.75, heading +x),
+    a car crossing from its right along the S road's northbound lane (CARLA
+    x = 1.75, heading -y), the paths crossing at (1.75, 1.75), route s
+    71.75."""
+
+    @pytest.mark.usefixtures("loaded")
+    def test_the_ego_route_crosses_a_crossing_path(self) -> None:
+        from autoware_carla_scenario import RouteCrossingPose
+
+        crossing = Trajectory(
+            "crossing",
+            [
+                TrajectoryVertex(
+                    RouteCrossingPose(approach="right", turn="straight", distance=d)
+                )
+                for d in (-40.0, 40.0)
+            ],
+        )
+        car = _Actor(x=1.75, y=50.0, yaw=-90.0)
+        ego = _Actor(x=-70.0, y=1.75, yaw=0.0, speed=8.0)
+        ego.attributes = {"role_name": "ego"}
+        register_entity("npc1", _Entity(car))
+        try:
+            route = RoutingAction(
+                "npc1", trajectory=crossing, mode=RoutingMode.POSITION
+            )
+            sync = ArriveTogetherAction(
+                "npc1",
+                meet=MeetingPoint.PATHS_CROSS,
+                final_speed_ms=8.0,
+                steady_state_time_s=2.0,
+                partner_reference_ahead_m=2.4,
+                across_partner_m=0.5,
+                actor_reference_ahead_m=2.0,
+            )
+            world = _Scene([car, ego])
+            elapsed = 0.0
+            ego_left: Optional[float] = None
+            for _ in range(int(round(12.0 / _DT))):
+                route.tick(world, elapsed)
+                sync.tick(world, elapsed)
+                if ego_left is None and sync._outcome.done:
+                    ego_left = sync._partner_x - ego.x
+                car.step(_DT, driven=False)
+                ego.x += 8.0 * _DT
+                elapsed += _DT
+        finally:
+            unregister_entity("npc1")
+        # The ego's front reaches the crossing: its origin 2.4 m short.
+        assert (sync._partner_x, sync._partner_y) == pytest.approx(
+            (1.75 - 2.4, 1.75), abs=0.05
+        )
+        assert sync._partner_target_s == pytest.approx(71.75 - 2.4, abs=0.05)
+        # The car's point 0.5 m to the ego's left (CARLA -y), its front 2 m
+        # ahead of its origin.
+        assert (sync._x, sync._y) == pytest.approx((1.75, 1.75 - 0.5 + 2.0), abs=0.05)
+        assert ego_left is not None
+        assert abs(ego_left) <= 1.5 * 8.0 * _DT
