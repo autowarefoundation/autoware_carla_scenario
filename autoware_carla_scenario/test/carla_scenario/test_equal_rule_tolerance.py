@@ -168,6 +168,19 @@ def test_an_elapsed_time_tolerance_reaching_a_tick_is_not_warned_about() -> None
     assert len(_elapsed_warnings(5.03, tolerance=0.01)) == 1
 
 
+def test_the_tolerance_an_elapsed_time_warning_names_does_fire() -> None:
+    """Rounded up, so the value it names silences it (#2717)."""
+    (message,) = _elapsed_warnings(5.0123456)
+    assert "at least 0.013 s" in message
+    assert _elapsed_warnings(5.0123456, tolerance=0.013) == []
+
+
+def test_an_elapsed_time_below_the_first_tick_names_no_tick_below_it() -> None:
+    """The clock is first checked a tick in: 0 s is no tick beside 0.01 s."""
+    (message,) = _elapsed_warnings(0.01)
+    assert "0.05 s" in message and "other tick" not in message
+
+
 def test_a_negative_elapsed_time_tolerance_is_an_error() -> None:
     report = validate_document(_document(_elapsed(tolerance=-0.1)))
     assert any(i.path.endswith(".tolerance") for i in report.errors)

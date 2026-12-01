@@ -1532,13 +1532,22 @@ def _check_elapsed_equal(
     allowed = (0.0 if tolerance is None else tolerance) + 1e-9
     if gap <= allowed:
         return
+    # Rounded up, to the millisecond, so the tolerance it names does fire.
+    needed = math.ceil(gap * 1000.0 - 1e-6) / 1000.0
+    other = nearest - tick if duration < nearest else nearest + tick
+    # The clock is first checked a tick in: no tick below it is "beside".
+    beside = (
+        f" -- one of {math.ceil((tick - gap) * 1000.0 - 1e-6) / 1000.0:g} s "
+        f"or more fires on the other tick beside it ({other:g} s) too --"
+        if other >= tick - 1e-9
+        else ""
+    )
     out.warn(
         f"{path}.tolerance",
         f'Elapsed time "=" {duration:g} s falls between two ticks of the '
         f"scenario clock ({tick:g} s steps), so the rule would never fire: "
-        f"give a tolerance of at least {gap:.3g} s to fire on the nearest "
-        f"tick ({nearest:g} s) alone -- one of {tick - gap:.3g} s or more "
-        f"fires on the other tick beside it too -- or use ≥.",
+        f"give a tolerance of at least {needed:g} s to fire on the nearest "
+        f"tick ({nearest:g} s) alone{beside} or use ≥.",
         node.id,
     )
 
