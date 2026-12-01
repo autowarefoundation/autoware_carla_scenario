@@ -923,3 +923,59 @@ def test_forget_all_forgets_every_walker_without_calling_the_server() -> None:
     assert _walker_ai._DRIVEN == {}
     assert _walker_ai._GIVING_WAY == {}
     assert _walker_ai._WALKING._placed == {}
+
+
+class _Stale:
+    """A condition whose result carries a time earlier than the tick it is
+    returned on (#2685)."""
+
+    def __init__(self, passed: bool) -> None:
+        self.label = "stale"
+        self._passed = passed
+
+    def check(self, world: Any, elapsed: float) -> Any:
+        from autoware_carla_scenario.conditions import ScenarioResult
+
+        del world, elapsed
+        return ScenarioResult(
+            passed=self._passed, message="happened at 0.01s", elapsed_seconds=0.01
+        )
+
+    def get_details(self) -> dict[str, Any]:
+        return {}
+
+    def reset(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_pass_ends_the_run_on_the_tick_it_fired_on(tmp_path: Path) -> None:
+    """The run's time is the tick it ended on, not a time the condition's
+    result carries from earlier; its message is kept (#2685)."""
+    _runner, _world, _write, result = _stand_in_run(
+        tmp_path, pass_conditions=[_Stale(passed=True)]
+    )
+    assert result is not None and result.passed
+    assert result.elapsed_seconds == pytest.approx(0.05)
+    assert result.message == "happened at 0.01s"
+
+
+def test_a_failure_is_at_the_tick_it_fired_on(tmp_path: Path) -> None:
+    """``Failure.at`` and the result's time -- what coverage's ``failed_at``
+    and the MetricConditions' judgement read -- are the tick's (#2685)."""
+    scenarios: list[Any] = []
+    stale = _Stale(passed=False)
+
+    def setup() -> None:
+        scenarios[0]._fail_conditions.append(stale)
+
+    _runner, _world, _write, result = _stand_in_run(
+        tmp_path, setup=setup, scenario_out=scenarios
+    )
+    assert result is not None and not result.passed
+    assert result.message == "happened at 0.01s"
+    assert result.elapsed_seconds == pytest.approx(0.05)
+    assert result.failure is not None
+    assert result.failure.at == pytest.approx(0.05)

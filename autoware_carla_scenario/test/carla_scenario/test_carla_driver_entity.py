@@ -1812,6 +1812,42 @@ def test_route_to_keeps_the_routes_roads_and_the_goal_for_the_scenes(
     assert entity._goal_in_map == (5.0, 6.0, 0.25)  # noqa: SLF001
 
 
+def test_the_route_line_is_made_once_and_anew_when_the_goal_is_routed_to_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.coordinate import Lanelet2Pose
+    from autoware_carla_scenario.entity import carla_driver_entity as module
+
+    routes = iter([[10, 11, 12], [10, 20, 21]])
+    monkeypatch.setattr(module, "_route_lanelets", lambda start, stops: next(routes))
+    monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
+    made: list = []
+
+    def route_line(carla_map: Any, ids: list) -> str:
+        made.append(ids)
+        return f"line{ids}"
+
+    sent: list = []
+
+    def road_ahead(*args: Any, **kwargs: Any) -> np.ndarray:
+        sent.append(kwargs["route_line"])
+        return np.zeros((0, 3))
+
+    monkeypatch.setattr(module, "_route_line", route_line)
+    monkeypatch.setattr(module, "route_waypoints_in_rig", road_ahead)
+    entity, _ = _entity()
+    world = _world_with_route()
+    entity.route_to(world, Lanelet2Pose(lanelet_id=12, s=0.0))
+    entity.on_scenario_start(world)
+    entity._submit_route(entity.actor, MagicMock())  # noqa: SLF001
+    # The goal overridden: the route is made again, from the ego's pose now.
+    entity.route_to(world, Lanelet2Pose(lanelet_id=21, s=0.0))
+    entity._submit_route(entity.actor, MagicMock())  # noqa: SLF001
+
+    assert made == [[10, 11, 12], [10, 20, 21]]
+    assert sent[-1] == "line[10, 20, 21]" and sent[-2] == "line[10, 11, 12]"
+
+
 def test_the_road_aheads_far_end_heads_along_its_last_half_metre() -> None:
     from autoware_carla_scenario.entity.carla_driver_entity import _far_end
 

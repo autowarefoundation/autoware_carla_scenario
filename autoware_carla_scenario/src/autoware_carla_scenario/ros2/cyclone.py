@@ -187,8 +187,10 @@ def _source_drain(
         return drain_newest
 
     window_s = source.pair_window_s
+    # At least 1 ns: a positive window below half a nanosecond would round
+    # to zero, which never pairs two halves written apart (#2664).
     pairer = SteerAccelPairer(
-        None if window_s is None else int(round(window_s * 1_000_000_000))
+        None if window_s is None else max(1, int(round(window_s * 1_000_000_000)))
     )
     steering = _reader(participant, source.steering_topic, msg.Float64, _PAIRED_DEPTH)
     acceleration = _reader(

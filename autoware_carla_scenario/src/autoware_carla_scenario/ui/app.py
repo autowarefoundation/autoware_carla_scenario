@@ -200,7 +200,8 @@ def _resolve_scenario_names(scenario: str) -> list[str]:
 
     Raises:
         ValueError: *scenario* is not a valid pattern (a ``**`` that is not a
-            whole path component, a leading ``/`` or a ``..`` component);
+            whole path component, a leading or trailing ``/`` or a ``..``
+            component);
             :func:`run_scenarios` answers it with an error response.
     """
     if is_scenario_glob(scenario):
@@ -453,7 +454,9 @@ async def scenario_detail(
     _session_dir_or_404(session_type, date, time)
     # Also load session items for navigation context
     items = scanner.load_session(_base_path(), session_type, date, time)
-    # A single run is its directory, listed only once its result is there.
+    # A single run is its directory, listed once it holds a case (with a
+    # result or pending, #2667); one that crashed before it wrote any file
+    # of its case is still served, its log and overrides.
     if not any(it.index == index for it in items) and not (
         session_type == "single" and index == 0
     ):

@@ -14,6 +14,7 @@ workspace is mounted where it was built.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,11 +25,14 @@ import yaml
 # The text parsers live in the checked devcontainer_text.
 from .devcontainer_text import (
     _interpolate,
+    _interpolate_devcontainer,
     _mount_target,
     _strip_jsonc,
 )
 
 __all__ = ["DevContainer", "DevContainerError", "read_devcontainer"]
+
+logger = logging.getLogger(__name__)
 
 #: Where Autoware's dev containers mount the workspace.
 DEFAULT_WORKSPACE_MOUNT: str = "/home/aw/autoware"
@@ -132,19 +136,51 @@ def _workspace_mount(
     for volume in service.get("volumes") or ():
         if isinstance(volume, Mapping):
             source, target = volume.get("source"), volume.get("target")
+            if not source or not target:
+                continue
+            source = _interpolate(str(source), env)
+            target = _interpolate(str(target), env)
         else:
+            # Interpolated once, as a whole: the `$` a `$$` gives is not
+            # resolved again (#2664).
             parts = _interpolate(str(volume), env).split(":")
             if len(parts) < 2:
                 continue
             source, target = parts[0], parts[1]
-        if not source or not target:
-            continue
-        source_path = Path(_interpolate(str(source), env)).expanduser()
+            if not source or not target:
+                continue
+        source_path = Path(str(source)).expanduser()
         if not source_path.is_absolute():
             source_path = compose_dir / source_path
         if source_path.resolve() == workspace.resolve():
-            return _interpolate(str(target), env)
+            return str(target)
     return None
+
+
+def _container_env(
+    raw: Any, config_path: Path, env: Mapping[str, str]
+) -> dict[str, str]:
+    """A ``devcontainer.json``'s ``containerEnv``, resolved.
+
+    ``${localEnv:VAR}`` takes the host's value (:func:`_interpolate_devcontainer`).
+    An entry naming a variable only a dev container tool resolves
+    (``${containerEnv:VAR}``, ``${localWorkspaceFolder}``) is left out, with a
+    warning, rather than passed to the stack as that text (#2664).
+    """
+    pairs: dict[str, str] = {}
+    for key, value in (raw or {}).items():
+        resolved = _interpolate_devcontainer(str(value), env)
+        if resolved is None:
+            logger.warning(
+                "Not passing %s=%s from the containerEnv of %s: it names an "
+                "unresolvable or malformed dev container variable",
+                key,
+                value,
+                config_path,
+            )
+            continue
+        pairs[str(key)] = resolved
+    return pairs
 
 
 def read_devcontainer(
@@ -152,19 +188,27 @@ def read_devcontainer(
     variant: str,
     *,
     env: Optional[Mapping[str, str]] = None,
+    image: Optional[str] = None,
 ) -> DevContainer:
     """Read ``<workspace>/.devcontainer/<variant>/devcontainer.json``.
 
     Its ``image`` is taken as is; otherwise its ``dockerComposeFile`` and
     ``service`` are followed to the service's ``image``.  Compose variables
     resolve against *env* (this process's environment by default), as
-    ``docker compose`` would resolve them.
+    ``docker compose`` would resolve them; in ``devcontainer.json``'s own
+    ``image`` and ``containerEnv``, ``${localEnv:VAR}`` and
+    ``${localEnv:VAR:default}`` do too, as the dev container CLI resolves
+    them.  *image*, when given, is the image instead of the dev container's,
+    which is then not needed: one that names an unresolvable variable, or a
+    Compose service that is built rather than pulled, is no error.
 
     Raises:
         DevContainerError: If the variant does not exist, cannot be read or
             is not a JSON object, or names no image -- one built by Compose
             from a Dockerfile, say, which has to be named as ``image`` in the
-            configuration instead.
+            configuration instead --, or when no *image* is given, if its
+            ``image`` names an unresolvable or malformed dev container
+            variable.
     """
     env = dict(os.environ if env is None else env)
     config_dir = workspace / ".devcontainer" / variant
@@ -198,17 +242,23 @@ def read_devcontainer(
         folder = None
     if config.get("image"):
         mount_spec = config.get("workspaceMount")
+        resolved = image
+        if resolved is None:
+            resolved = _interpolate_devcontainer(str(config["image"]), env)
+        if resolved is None:
+            raise DevContainerError(
+                f"The image of {config_path}, {config['image']!r}, names an "
+                "unresolvable or malformed dev container variable; set the "
+                "image explicitly."
+            )
         return DevContainer(
-            image=_interpolate(str(config["image"]), env),
+            image=resolved,
             workspace_mount=str(
                 (_mount_target(str(mount_spec)) if mount_spec else None)
                 or folder
                 or DEFAULT_WORKSPACE_MOUNT
             ),
-            environment={
-                str(k): _interpolate(str(v), env)
-                for k, v in (config.get("containerEnv") or {}).items()
-            },
+            environment=_container_env(config.get("containerEnv"), config_path, env),
         )
 
     compose_files = config.get("dockerComposeFile")
@@ -241,15 +291,17 @@ def read_devcontainer(
         raise DevContainerError(
             f"No service {service_name!r} in {compose_files} (from {config_path})."
         )
-    image = service.get("image")
-    if not image:
+    service_image = service.get("image")
+    if not service_image and image is None:
         raise DevContainerError(
             f"Service {service_name!r} is built rather than pulled; build it and "
             "set the image explicitly."
         )
+    if image is None:
+        image = _interpolate(str(service_image), env)
     mount = _workspace_mount(service, compose_dir, workspace, env)
     return DevContainer(
-        image=_interpolate(str(image), env),
+        image=image,
         workspace_mount=str(mount or folder or DEFAULT_WORKSPACE_MOUNT),
         environment=_environment(service.get("environment"), env),
     )

@@ -20,6 +20,7 @@ __all__ = [
     "Gpu",
     "HostResources",
     "assign_gpus",
+    "gpu_uuids",
     "probe_host",
     "visible_gpu_devices",
 ]
@@ -30,7 +31,10 @@ class Gpu:
     """One GPU this process may use.
 
     Attributes:
-        index: Its index, as ``nvidia-smi`` and ``docker --gpus`` count.
+        index: Its index, as ``nvidia-smi`` counts in this process -- which
+            ``docker --gpus`` counts alike only outside a SLURM job whose
+            cgroup renumbers its GPUs from 0; under ``CUDA_VISIBLE_DEVICES``
+            docker is handed its UUID instead (:func:`gpu_uuids`, #2669).
         uuid: Its UUID.
         free_mb: Memory free on it, MiB.
     """
@@ -325,6 +329,27 @@ def visible_gpu_devices() -> Optional[list[str]]:
         if item not in devices:
             devices.append(item)
     return devices
+
+
+def gpu_uuids() -> Optional[dict[int, str]]:
+    """Each GPU's UUID by its ``nvidia-smi`` index, for ``docker run --gpus
+    device=`` to name a GPU by, or ``None`` when ``CUDA_VISIBLE_DEVICES`` is
+    unset.
+
+    Set (SLURM sets it for a job's GPUs), the indices this process reads --
+    those :func:`assign_gpus` checks and places on -- may be the job's own,
+    renumbered from 0 by its cgroup, while the docker daemon runs outside the
+    job and would read the same index as another GPU of the host; a UUID
+    names the same GPU everywhere, as :func:`visible_gpu_devices` names them
+    (#2584, #2669).  Unset, an index is the host's and is passed on as it is.
+    Empty without ``nvidia-smi``.
+    """
+    if os.environ.get("CUDA_VISIBLE_DEVICES") is None:
+        return None
+    uuids: dict[int, str] = {}
+    for gpu in _gpus():
+        uuids[gpu.index] = gpu.uuid
+    return uuids
 
 
 def _visible_one(gpus: tuple[Gpu, ...], item: str) -> Optional[Gpu]:

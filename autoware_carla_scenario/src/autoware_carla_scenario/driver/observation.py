@@ -18,7 +18,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import numpy as np
 
@@ -38,6 +38,7 @@ __all__ = [
     "ego_observation",
     "lidar_points_to_rig",
     "rear_axle_offset",
+    "RouteLine",
     "route_reference_trajectory",
     "route_waypoints_in_rig",
     "sensor_pose_in_rig",
@@ -60,6 +61,25 @@ _SAME_POINT_M: float = 0.25
 
 #: Fallback when a fork in the road offers no continuation within the horizon.
 _MIN_ROUTE_POINTS: int = 2
+
+#: How far (metres) from the ego a junction lane may run and still be the one
+#: it is driving: about half a lane, and the ego off its centre.
+_JUNCTION_LANE_REACH_M: float = 2.5
+
+#: How far (degrees) a junction lane may head from the ego and still be the
+#: one it is driving: lanes crossing it, or the way back, are not.
+_JUNCTION_LANE_HEADING_DEG: float = 60.0
+
+#: How far (metres) behind where the ego last was on a route line it may be
+#: found again: it does not go back along a route, but a step can overshoot.
+_ROUTE_LINE_BACK_M: float = 5.0
+
+#: Points of a route line closer than this (metres) are one: where a lanelet
+#: ends, the next begins.
+_ROUTE_LINE_SAME_M: float = 1e-3
+
+#: Spacing (metres) of the points a junction lane is searched at for the ego.
+_JUNCTION_LANE_STEP_M: float = 1.0
 
 
 def to_local_vector(
@@ -431,6 +451,63 @@ def _leads_onto(
     return False
 
 
+def _on_the_route_through_a_junction(
+    waypoint: "carla.Waypoint",
+    actor: "carla.Actor",
+    roads: set[str],
+    reach_m: float,
+) -> "carla.Waypoint":
+    """The point of the junction lane the ego is driving that comes out on one
+    of *roads*, in place of *waypoint* when that lane does not.
+
+    In a junction its lanes overlap -- at its mouth the ones straight on, to
+    the left and to the right all start at the same point -- and
+    ``get_waypoint`` takes the nearest, whichever way it goes: walked from
+    there, the road ahead would leave the route the ego was being led along
+    and swing to another exit the moment the ego crossed into the junction.
+    Of the junction's lanes that come out on *roads*, the one passing nearest
+    the ego, within ``_JUNCTION_LANE_REACH_M`` and heading within
+    ``_JUNCTION_LANE_HEADING_DEG`` of it, is taken.  *waypoint* is kept when it
+    is not in a junction, already leads onto *roads*, or no such lane runs
+    there: the ego has left the route, and the road ahead is where it is.
+    """
+    step = _JUNCTION_LANE_STEP_M
+    if not waypoint.is_junction or _leads_onto(waypoint, roads, step, reach_m):
+        return waypoint
+    try:
+        junction = waypoint.get_junction()
+        lanes = (
+            [] if junction is None else list(junction.get_waypoints(waypoint.lane_type))
+        )
+    except Exception:  # noqa: BLE001 - a map without its junctions keeps the lane
+        logger.debug("Could not read the junction's lanes", exc_info=True)
+        return waypoint
+    transform = actor.get_transform()
+    here = transform.location
+    heading = transform.rotation.yaw
+    best = waypoint
+    best_distance = _JUNCTION_LANE_REACH_M
+    for start, _end in lanes:
+        if not _leads_onto(start, roads, step, reach_m):
+            continue
+        point = start
+        walked = 0.0
+        while point.is_junction and walked <= reach_m:
+            location = point.transform.location
+            distance = math.hypot(location.x - here.x, location.y - here.y)
+            turned = abs(
+                (point.transform.rotation.yaw - heading + 180.0) % 360.0 - 180.0
+            )
+            if distance < best_distance and turned <= _JUNCTION_LANE_HEADING_DEG:
+                best, best_distance = point, distance
+            ahead = point.next(step)
+            if not ahead:
+                break
+            point = ahead[0]
+            walked += step
+    return best
+
+
 def _in_rig(
     waypoint: "carla.Waypoint", to_rig: Pose
 ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
@@ -493,6 +570,101 @@ def _passes_through(
     return False
 
 
+class RouteLine:
+    """The centre line of a route's lanes, in the local frame, and how far
+    along it the ego has come.
+
+    A mission route is fixed: the road ahead the policy is shown runs along
+    it, whichever lane the ego is nearest -- through a junction, where the
+    lanes straight on, to the left and to the right overlap, or wide of or
+    inside a turn -- rather than along the lane CARLA finds the ego on.
+    *end* is the lane point at the route's end, from which the road ahead is
+    walked on past it.
+    """
+
+    points: List[Tuple[float, float, float]]
+    stations: List[float]
+    end: "Optional[carla.Waypoint]"
+    #: How far along the line the ego was last found.
+    progress_m: float
+
+    def __init__(
+        self,
+        points: List[Tuple[float, float, float]],
+        end: "Optional[carla.Waypoint]" = None,
+    ) -> None:
+        kept: List[Tuple[float, float, float]] = []
+        stations: List[float] = []
+        for point in points:
+            if not kept:
+                kept.append(point)
+                stations.append(0.0)
+                continue
+            last = kept[-1]
+            step = math.hypot(point[0] - last[0], point[1] - last[1])
+            if step > _ROUTE_LINE_SAME_M:
+                kept.append(point)
+                stations.append(stations[-1] + step)
+        self.points = kept
+        self.stations = stations
+        self.end = end
+        self.progress_m = 0.0
+
+    @property
+    def length_m(self) -> float:
+        return self.stations[-1]
+
+    def locate(self, x: float, y: float) -> float:
+        """How far along the line the point nearest local ``(x, y)`` is, no
+        more than ``_ROUTE_LINE_BACK_M`` behind where the ego last was; it is
+        where the ego is now."""
+        best_distance = math.inf
+        best = self.progress_m
+        for i in range(len(self.points) - 1):
+            x0, y0, _z0 = self.points[i]
+            x1, y1, _z1 = self.points[i + 1]
+            along = self.stations[i + 1] - self.stations[i]
+            fraction = ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / (along * along)
+            fraction = min(max(fraction, 0.0), 1.0)
+            station = self.stations[i] + fraction * along
+            if station < self.progress_m - _ROUTE_LINE_BACK_M:
+                continue
+            distance = math.hypot(
+                x0 + fraction * (x1 - x0) - x, y0 + fraction * (y1 - y0) - y
+            )
+            if distance < best_distance:
+                best_distance = distance
+                best = station
+        self.progress_m = best
+        return best
+
+    def at(self, station: float) -> Tuple[float, float, float]:
+        """The line's point *station* along it, clamped onto its ends."""
+        if station <= 0.0 or len(self.points) == 1:
+            return self.points[0]
+        for i in range(len(self.points) - 1):
+            if station <= self.stations[i + 1]:
+                x0, y0, z0 = self.points[i]
+                x1, y1, z1 = self.points[i + 1]
+                f = (station - self.stations[i]) / (
+                    self.stations[i + 1] - self.stations[i]
+                )
+                return (x0 + f * (x1 - x0), y0 + f * (y1 - y0), z0 + f * (z1 - z0))
+        return self.points[-1]
+
+    def between(
+        self, from_m: float, to_m: float, step_m: float
+    ) -> List[Tuple[float, float, float]]:
+        """The line's points every *step_m* from *from_m* to *to_m*, as far as
+        it runs."""
+        points: List[Tuple[float, float, float]] = []
+        station = from_m
+        while station <= min(to_m, self.length_m) + 1e-9:
+            points.append(self.at(station))
+            station += step_m
+        return points
+
+
 def route_waypoints_in_rig(
     carla_map: "carla.Map",
     actor: "carla.Actor",
@@ -500,8 +672,13 @@ def route_waypoints_in_rig(
     horizon_m: float = 80.0,
     resolution_m: float = 2.0,
     route_roads: Optional[set[str]] = None,
+    route_line: Optional[RouteLine] = None,
 ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
     """Return the road ahead of *actor* as waypoints in the rig frame.
+
+    With a *route_line* the road ahead is that route's lanes, from level with
+    the rig, and past the route's end it is walked on as below: see
+    :class:`RouteLine`.
 
     Walks CARLA's road graph forward from the ego's current waypoint, the lane
     point level with the rig (the rear axle, *ego_pose*'s origin): the first
@@ -512,6 +689,8 @@ def route_waypoints_in_rig(
     route the scenario sends the ego along, outside its junctions -- or, into a
     junction, the lane through it that comes out on one; the first one when none
     does, or without a route: a lane-following route without a global planner.
+    In a junction, the ego is placed on the lane through it that comes out on
+    one of *route_roads* rather than on whichever overlapping lane is nearest.
 
     Args:
         carla_map: The map to walk.  Pass a cached ``world.get_map()`` -- CARLA rebuilds
@@ -526,10 +705,18 @@ def route_waypoints_in_rig(
     Returns:
         An ``(N, 3)`` array in the rig frame.  Empty when the ego is off-road.
     """
+    if route_line is not None:
+        return _along_the_route_line(
+            route_line, ego_pose, horizon_m, resolution_m, route_roads
+        )
     waypoint = carla_map.get_waypoint(actor.get_location())
     if waypoint is None:
         logger.warning("Ego is not on a drivable waypoint; sending an empty route")
         return np.zeros((0, 3))
+    if route_roads is not None:
+        waypoint = _on_the_route_through_a_junction(
+            waypoint, actor, route_roads, horizon_m
+        )
     on_lane = waypoint
     waypoint, back_m = _back_to_the_rig(waypoint, ego_pose)
 
@@ -565,6 +752,59 @@ def route_waypoints_in_rig(
     if not points:
         return np.zeros((0, 3))
     return ego_pose.inverse().transform_points(np.stack(points))
+
+
+def _along_the_route_line(
+    route_line: RouteLine,
+    ego_pose: Pose,
+    horizon_m: float,
+    resolution_m: float,
+    route_roads: Optional[set[str]],
+) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    """:func:`route_waypoints_in_rig` along *route_line*: its points from
+    level with the rig for *horizon_m*, walked on from its end when it ends
+    sooner."""
+    step = max(resolution_m, 0.1)
+    rig = ego_pose.transform_points(np.zeros((1, 3)))[0]
+    here = route_line.locate(float(rig[0]), float(rig[1]))
+    points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = [
+        np.array([x, y, z])
+        for x, y, z in route_line.between(here, here + horizon_m, step)
+    ]
+    left_m = horizon_m - step * (len(points) - 1)
+    if route_line.end is not None and left_m > step:
+        points.extend(_walked_on(route_line.end, left_m, step, route_roads))
+    if not points:
+        return np.zeros((0, 3))
+    return ego_pose.inverse().transform_points(np.stack(points))
+
+
+def _walked_on(
+    start: "carla.Waypoint",
+    length_m: float,
+    step: float,
+    route_roads: Optional[set[str]],
+) -> List[np.ndarray[tuple[int], np.dtype[np.float64]]]:
+    """The road on from *start*, the end of a route line: local-frame points
+    every *step* for *length_m* past it, taking the way onto *route_roads* at
+    a fork, else the first."""
+    points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
+    current = start
+    travelled = 0.0
+    while travelled < length_m:
+        following = list(current.next(step))
+        if not following:
+            break
+        current = following[0]
+        if route_roads is not None and len(following) > 1:
+            for way in following:
+                if _leads_onto(way, route_roads, step, length_m):
+                    current = way
+                    break
+        travelled += step
+        location = current.transform.location
+        points.append(to_local_vector(location.x, location.y, location.z))
+    return points
 
 
 def route_reference_trajectory(

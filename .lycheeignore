@@ -60,3 +60,7 @@ file://.*
 # filled in from the installed rerun), not links (#572).
 ^https://unpkg\.com/@rerun-io/web-viewer@(%7B|\{)version(%7D|\})$
 ^https://registry\.npmjs\.org/@rerun-io/web-viewer/(%7B|\{)version(%7D|\})$
+# The prefix CARLA's nightlies are downloaded from (carla_install.py's
+# NIGHTLY_DIR_URL): a bucket path with no listing, so it answers 404 while
+# every <YYYYMMDD>_<commit>.tar.gz under it downloads (#2648).
+^https://downloads\.carlasim\.com/Linux/Dev/$

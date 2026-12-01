@@ -1033,6 +1033,61 @@ class TestOnLaneletStacked:
             )
             assert on_lanelet(pose, lanelet.id), lanelet.id
 
+    @pytest.mark.parametrize("t", [1.7, 1.75, 1.8])
+    def test_a_point_on_the_deck_just_past_its_bound_is_on_the_deck(
+        self, map_manager, t
+    ):
+        """Height decides before plan distance (#2678).
+
+        Just past the overpass lanelet's bound the point is inside the outline
+        of the road beneath -- nearer in plan -- but at the deck's height.
+        """
+        pose = to_carla_world(
+            Lanelet2Pose(lanelet_id=_OVERPASS, s=lanelet_length(_OVERPASS) / 2, t=t)
+        )
+        assert on_lanelet(pose, _UNDERPASS, by_height=False)
+        assert not on_lanelet(pose, _OVERPASS, by_height=False)
+        assert to_lanelet2(pose).lanelet_id == _OVERPASS
+        assert not on_lanelet(pose, _UNDERPASS)
+        # The OpenDRIVE road read there is the deck's, not the one beneath.
+        od = transform._carla_to_opendrive_bruteforce(pose, map_manager)
+        assert abs(to_carla_world(od).z - pose.z) < 1.0
+
+    def test_the_same_point_on_the_road_beneath_is_on_it(self, map_manager):
+        deck = to_carla_world(
+            Lanelet2Pose(lanelet_id=_OVERPASS, s=lanelet_length(_OVERPASS) / 2, t=1.7)
+        )
+        pose = CarlaWorldPose(x=deck.x, y=deck.y, z=deck.z - _CLEARANCE_M, yaw=deck.yaw)
+        assert to_lanelet2(pose).lanelet_id == _UNDERPASS
+        assert on_lanelet(pose, _UNDERPASS)
+
+
+class TestBruteForceOpenDriveStacked:
+    """The brute-force CARLA -> OpenDRIVE search weighs height first (#2678)."""
+
+    @pytest.mark.parametrize(
+        ("lanelet_id", "fraction"),
+        [(3002002, f) for f in (0.1, 0.3, 0.5, 0.7, 0.9)] + [(552, 0.4)],
+    )
+    def test_a_point_reads_the_road_at_its_level(
+        self, map_manager, lanelet_id, fraction
+    ):
+        pose = to_carla_world(
+            Lanelet2Pose(lanelet_id=lanelet_id, s=fraction * lanelet_length(lanelet_id))
+        )
+        od = transform._carla_to_opendrive_bruteforce(pose, map_manager)
+        assert abs(to_carla_world(od).z - pose.z) < 1.0, od.road_id
+
+    def test_two_cars_on_the_road_beneath_are_measured(self, map_manager):
+        from autoware_carla_scenario.coordinate.lane_distance import lane_separation
+
+        length = lanelet_length(_UNDERPASS)
+        follower = to_carla_world(Lanelet2Pose(lanelet_id=_UNDERPASS, s=0.3 * length))
+        leader = to_carla_world(Lanelet2Pose(lanelet_id=_UNDERPASS, s=0.4 * length))
+        separation = lane_separation(follower, leader)
+        assert separation is not None
+        assert separation == pytest.approx(0.1 * length, abs=0.5)
+
 
 # ---------------------------------------------------------------------------
 # TestProjectToCenterline – the foot of the perpendicular, not a vertex

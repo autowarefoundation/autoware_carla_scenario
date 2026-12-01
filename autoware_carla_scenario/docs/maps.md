@@ -28,6 +28,12 @@ Only the repository is required. `@REF` selects a branch, tag or commit and
 defaults to the repository's own default branch; `#PATH` selects the directory
 holding the map and defaults to the repository root.
 
+A map is named after its directory (`#autoware_maps/Town10HD_Opt` is
+`Town10HD_Opt`), and a map at the repository root after the repository
+(`git+https://host/org/town01-map@main` is `town01-map`). The editor's map
+library, the run and the OpenDRIVE cache all use that name; `map.name`
+overrides it.
+
 How the string is split:
 
 1. A leading `git+` is dropped.
@@ -138,7 +144,8 @@ autoware_maps/Town10HD_Opt
 Only the files this framework reads are pulled out of git-lfs — the `.osm`, the
 `.xodr` if there is one, and the YAML beside them. A directory may hold
 several `.osm` if one is `lanelet2_map.osm`, and several `.xodr` if one is
-named after the directory (`Town10HD_Opt/Town10HD_Opt.xodr`): that is the one
+named after the directory (`Town10HD_Opt/Town10HD_Opt.xodr`; at the
+repository root, after the repository): that is the one
 `map.overwrite_xodr` installs into CARLA. Otherwise the map is ambiguous and
 refused, naming the files, rather than read from whichever sorts first. The point cloud stays a
 pointer file of a few hundred bytes, which is what keeps fetching a 2 MB map
@@ -382,9 +389,16 @@ as the map's path in it, so two repositories that both keep their map at
 out of CARLA, so it belongs to the CARLA town rather than to a revision of the
 repository, and a branch that moves does not have it fetched again (fetch it
 again with **Fetch OpenDRIVE** when the town itself changed). Only
-`<MAP_NAME>.xodr` is read from there -- the map directory's name, or
-`map.name` when that differs -- never any other `.xodr` lying beside it.
-A cache written before this layout is simply fetched again.
+`<MAP_NAME>.xodr` is read from there -- the map directory's name (the
+repository's for a map at its root), or `map.name` when that differs --
+never any other `.xodr` lying beside it.
+A cache written before this layout is simply fetched again. So is the
+OpenDRIVE of a map at a repository root that was captured before such a
+map was named after its repository: it was kept as
+`.derived/<repository>-<hash>/root/repo.xodr`, which is no longer read
+unless `map.name` is `repo`, and can be deleted (#2681). A scenario the editor
+saved before then still carries `map.name: repo`: fetch its map again (or set
+`map.name`) to take the repository's name.
 
 **You do not need it to write a scenario.** A scenario is written against
 Lanelet2 — a spawn, a goal and a constraint search all name lanelets — so the
@@ -531,7 +545,7 @@ without one. A map whose CARLA assets need it installed is run with
 | `does not name a directory in the repository` | The `#path` is wrong for that ref. Browse the repository in the Map library. |
 | `is not a usable map path` | The `#path` has a control character, or an empty, `.` or `..` component. Write it as `DIR/SUBDIR`. |
 | `names a link to a directory outside the repository` | The `#path` is a symlink leading out of the checkout. Point it at the real directory. |
-| `holds several Lanelet2 files` / `holds several OpenDRIVE files` | The map directory has several `.osm` and none is `lanelet2_map.osm`, or several `.xodr` and none is named after the directory. Point the source at one `.osm`; keep one `.xodr`, or name the map's own after the directory. |
+| `holds several Lanelet2 files` / `holds several OpenDRIVE files` | The map directory has several `.osm` and none is `lanelet2_map.osm`, or several `.xodr` and none is named after the directory (after the repository, for a map at its root). Point the source at one `.osm`; keep one `.xodr`, or name the map's own after the directory. |
 | `<name>.osm does not exist` / `<name>.osm is a link out of its directory` | The `#path` names a `.osm` the map directory does not have (renamed upstream, a typo), or one that is a symlink out of it. It is never swapped for another `.osm` beside it. Point the source at the map's real file, or at its directory. |
 | `map directory cannot be read` | The `#path` names a directory the process cannot look at under the map root: a path component longer than the file system allows, a permission it lacks, or an I/O error. The editor shows the map as not downloaded. |
 | A map's `.xodr` or `map_projector_info.yaml` is ignored (for the descriptor, `Ignoring .../map_projector_info.yaml` in the log) | It is a symlink to a file outside the map directory, a dangling link, or a link to a directory. Copy the file into the map directory. |

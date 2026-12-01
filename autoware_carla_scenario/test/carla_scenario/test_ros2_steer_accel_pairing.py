@@ -239,3 +239,16 @@ def test_a_fixed_window_that_fits_pairs_every_cycle(
             got += rig.drain()
     assert got == _expected(1, 2, 3, 4, 5)
     assert not caplog.records
+
+
+def test_a_window_below_half_a_nanosecond_is_one_nanosecond(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #2664: a positive pair_window_s that rounds to 0 ns would pair no two
+    # halves written apart; it is taken as the smallest window, 1 ns.
+    rig = _Rig(monkeypatch, 1, pair_window_s=1e-10)
+    got: List[Tuple[float, float]] = []
+    for k in range(1, 4):
+        rig.cycle(k)
+        got += rig.drain()
+    assert got == _expected(1, 2, 3)

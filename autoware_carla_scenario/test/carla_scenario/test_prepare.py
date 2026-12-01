@@ -692,6 +692,126 @@ class TestDockerBackend:
         (run,) = [c for c in recorded.calls if c[1] == "run"]
         assert run[run.index("--gpus") + 1] == "all"
 
+    @pytest.mark.parametrize(
+        ("settings", "visible", "args"),
+        [
+            # ARDY's defaults: auto, placed on the job's GPU 0 -- host GPU 3.
+            ({}, "0", "device=GPU-host3"),
+            ({"gpus": "device=0"}, "0", "device=GPU-host3"),
+            ({"gpus": 1}, "0", "device=GPU-host3"),
+            ({"gpus": "count=1"}, "0", "device=GPU-host3"),
+            ({"gpus": '"device=0,1"'}, "0,1", '"device=GPU-host3,GPU-host5"'),
+            ({"gpus": 2}, "0,1", '"device=GPU-host3,GPU-host5"'),
+            ({"gpus": '"device=1"'}, "GPU-host5", "device=GPU-host5"),
+        ],
+    )
+    def test_a_placed_gpu_reaches_docker_by_uuid_under_cuda_visible_devices(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        settings: dict[str, Any],
+        visible: str,
+        args: str,
+    ) -> None:
+        """#2669: in a SLURM job whose cgroup renumbers host GPUs 3 and 5 as
+        0 and 1, the GPU checked and placed on (the job's 0) was handed docker
+        as ``device=0`` -- which the daemon, outside the job, reads as host
+        GPU 0, another job's."""
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        monkeypatch.setattr(
+            host_module,
+            "_gpus",
+            lambda: (Gpu(0, "GPU-host3", 40000), Gpu(1, "GPU-host5", 40000)),
+        )
+        monkeypatch.setattr(host_module, "_available_memory_mb", lambda: 10**6)
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
+        pool = BackendPool({"ardy": settings})
+        try:
+            pool._prepare((_Answering,), None)
+        finally:
+            pool.close()
+        (run,) = [c for c in recorded.calls if c[1] == "run"]
+        assert run[run.index("--gpus") + 1] == args
+        assert run.count("--gpus") == 1
+
+    @pytest.mark.parametrize(
+        ("settings", "args"),
+        [
+            ({}, "device=1"),
+            ({"gpus": "device=1"}, "device=1"),
+            ({"gpus": 2, "gpu_memory_mb": 500}, "2"),
+            ({"gpus": '"device=0,1"', "gpu_memory_mb": 500}, '"device=0,1"'),
+        ],
+    )
+    def test_without_cuda_visible_devices_a_gpu_keeps_its_host_index(
+        self, monkeypatch: pytest.MonkeyPatch, settings: dict[str, Any], args: str
+    ) -> None:
+        """Unset, nvidia-smi's index is the host's: docker gets it as before."""
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        monkeypatch.setattr(
+            host_module,
+            "_gpus",
+            lambda: (Gpu(0, "GPU-a", 1000), Gpu(1, "GPU-b", 40000)),
+        )
+        monkeypatch.setattr(host_module, "_available_memory_mb", lambda: 10**6)
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+        pool = BackendPool({"ardy": settings})
+        try:
+            pool._prepare((_Answering,), None)
+        finally:
+            pool.close()
+        (run,) = [c for c in recorded.calls if c[1] == "run"]
+        assert run[run.index("--gpus") + 1] == args
+
+    @pytest.mark.parametrize(
+        ("gpus", "placed", "uuids", "args"),
+        [
+            ("auto", 0, {0: "GPU-x"}, ["--gpus", "device=GPU-x"]),
+            ("device=1", 1, {0: "GPU-x", 1: "GPU-y"}, ["--gpus", "device=GPU-y"]),
+            ("2", 0, {0: "GPU-x", 1: "GPU-y"}, ["--gpus", '"device=GPU-x,GPU-y"']),
+            # An index nvidia-smi does not list (or no nvidia-smi): as given.
+            ("auto", 0, {}, ["--gpus", "device=0"]),
+            ('"device=0,1"', 0, {0: "GPU-x"}, ["--gpus", '"device=0,1"']),
+            # What names no index is untouched; none is none.
+            ("device=GPU-z", None, {0: "GPU-x"}, ["--gpus", "device=GPU-z"]),
+            ("none", None, {0: "GPU-x"}, []),
+        ],
+    )
+    def test_an_index_is_named_by_uuid_when_one_is_known(
+        self,
+        gpus: str,
+        placed: Optional[int],
+        uuids: dict[int, str],
+        args: list[str],
+    ) -> None:
+        assert docker_module._gpu_args(gpus, placed, None, uuids) == args
+
+    def test_a_gpu_uuid_map_is_read_only_under_cuda_visible_devices(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            host_module, "_gpus", lambda: (Gpu(0, "GPU-a", 1), Gpu(2, "GPU-c", 1))
+        )
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+        assert host_module.gpu_uuids() is None
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
+        assert host_module.gpu_uuids() == {0: "GPU-a", 2: "GPU-c"}
+
+    @pytest.mark.parametrize("hf_home", ["hf_cache", "./hf_cache", "sub/../hf_cache"])
+    def test_a_relative_mount_is_mounted_from_the_working_directory(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, hf_home: str
+    ) -> None:
+        """#2669: ``hf_home: hf_cache`` was handed docker as ``hf_cache:/hf``,
+        a named volume, and ``./hf_cache`` as a relative path docker refuses."""
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        monkeypatch.chdir(tmp_path)
+        _Answering.from_settings({"hf_home": hf_home, "gpus": "none"}).start()
+        (run,) = [c for c in recorded.calls if c[1] == "run"]
+        mount = run[run.index("--volume") + 1]
+        assert mount == f"{os.path.realpath(tmp_path / 'hf_cache')}:/hf"
+
     def test_a_missing_image_is_pulled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         recorded = _Docker(image_present=False)
         monkeypatch.setattr(docker_module.subprocess, "run", recorded)

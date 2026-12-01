@@ -272,6 +272,8 @@ and joined the domain:
 * `stale_s`, `pair_window_s`, `steering_sign`, `speed_horizon_s`, `jerk_mps3`,
   `rear_axle_offset_m` and a camera's numeric fields are numbers, an int or a float
   (not a bool or a quoted string), and finite, within the bounds above.
+* A source's `pair_window_s`, when set, is positive: a zero window never pairs two
+  halves written apart, so the source would never drive.
 * A source's `speed_horizon_s` is positive: zero would pin a `steer_accel` target
   speed to the current speed, and a negative horizon would turn a request to
   accelerate into braking.
@@ -289,7 +291,7 @@ and joined the domain:
 ## The Open AD Kit safety-island demo
 
 `ros2=visionpilot_safety_island` is the bench side of the Open AD Kit CES 2027 demo
-([openadkit#157](https://github.com/autowarefoundation/openadkit/issues/157)):
+([openadkit-rcar-x5h#2](https://github.com/autowarefoundation/openadkit-rcar-x5h/issues/2)):
 VisionPilot steers and accelerates, and a fresh command from the safety island (the
 CR52, restamped onto domain 1) overrides it.
 

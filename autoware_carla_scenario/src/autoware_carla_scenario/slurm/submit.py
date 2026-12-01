@@ -14,6 +14,7 @@ the ``scenario-slurm`` commands import this without CARLA.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shlex
@@ -112,7 +113,14 @@ def callable_path(fn: Callable[..., Any]) -> str:
 
 
 def _resolved(cfg: "DictConfig") -> dict[str, Any] | None:
-    """*cfg* resolved to plain data, or ``None`` when it does not resolve here."""
+    """*cfg* resolved to plain data, or ``None`` when it does not resolve here.
+
+    The data is in JSON's own types, as the manifest holds it (``write_json``
+    writes it with ``json``): a mapping key that is not a string (YAML
+    ``speeds: {1: 10}`` keeps the int ``1``) is the string JSON makes of it,
+    so the manifest's ``files``, computed from it, name a path under such a
+    key as the worker looks it up (#2674).
+    """
     from omegaconf import OmegaConf  # noqa: PLC0415
 
     try:
@@ -120,7 +128,9 @@ def _resolved(cfg: "DictConfig") -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001 - only the worker's cross-check is lost
         logger.warning("A case's config does not resolve here", exc_info=True)
         return None
-    return cast(dict[str, Any], container) if isinstance(container, dict) else None
+    if not isinstance(container, dict):
+        return None
+    return cast(dict[str, Any], json.loads(json.dumps(container, ensure_ascii=False)))
 
 
 def submit_batch(
@@ -148,19 +158,78 @@ def submit_batch(
     (``examples.run.batch_settings_cases``): every task decides them from
     those, as a local batch does, whichever cases it runs.
     """
-    from omegaconf import OmegaConf  # noqa: PLC0415
-
     layout = BatchLayout(output_dir)
+    refuse_existing_batch(layout)
+    settings = SlurmSettings.from_mapping(batch_launcher(configs))
+    if wait is not None:
+        settings = settings.replace(wait=wait)
+
+    cwd = os.getcwd()
+    remote: dict[str, Any] = {}
+    if settings.remote_cwd is not None:
+        remote["batch_dir_relative"] = relative_batch_dir(output_dir, cwd)
+    else:
+        # Refused before anything is written, not at sbatch (#2601).
+        _sbatch_output_dir(layout.logs)
+    manifest = batch_manifest(
+        # Version 1 unless the jobs need what version 2 adds (remote_cwd).
+        version=MANIFEST_VERSION if remote else 1,
+        output_dir=output_dir,
+        remote=remote,
+        cwd=cwd,
+        scenario_names=scenario_names,
+        overrides=overrides,
+        expand=expand,
+        build_scenario_fn=build_scenario_fn,
+        launcher=settings.to_dict(),
+        env=snapshot_environment(
+            settings.env_passthrough, explicit=settings.env.keys()
+        ),
+        batch_settings=batch_settings,
+        cases=manifest_cases(
+            cases=cases,
+            labels=labels,
+            case_overrides=case_overrides,
+            configs=configs,
+            scenario_classes=scenario_classes,
+        ),
+    )
+    # Only the user's: it holds the recorded environment (write_json, 0600).
+    write_json(layout.manifest, manifest)
+    index = submit_cases(layout, manifest, settings, list(range(len(labels))))
+    return after_submit(layout, index, settings)
+
+
+def refuse_existing_batch(
+    layout: BatchLayout, kind: str = "SLURM", tool: str = "scenario-slurm"
+) -> None:
+    """Refuse a directory that holds a batch already; *kind* and *tool* are
+    the launcher's name and command, as the error names them.
+
+    Raises:
+        FileExistsError: *layout* has a manifest: a fresh batch only.
+    """
     if layout.manifest.exists():
         # A fresh batch only: a resubmit adds a submission to the existing
         # manifest (submit_cases), and never comes here.  Writing over another
         # batch's manifest would hand its tasks this batch's cases (#1223).
+        output_dir = layout.batch_dir
         target = shlex.quote(str(output_dir))
         raise FileExistsError(
-            f"{output_dir} already holds a SLURM batch ({layout.manifest}); "
+            f"{output_dir} already holds a {kind} batch ({layout.manifest}); "
             "a new batch needs a directory of its own (to run some of that "
-            f"batch's cases again: scenario-slurm resubmit {target})"
+            f"batch's cases again: {tool} resubmit {target})"
         )
+
+
+def batch_launcher(configs: Sequence["DictConfig"]) -> dict[str, Any]:
+    """The ``launcher`` settings every case of the batch shares, resolved
+    (``{}`` when they have none, or none that is a mapping).
+
+    Raises:
+        ValueError: The cases' launcher settings differ.
+    """
+    from omegaconf import OmegaConf  # noqa: PLC0415
 
     launchers = [
         OmegaConf.to_container(cfg.launcher, resolve=True) if "launcher" in cfg else {}
@@ -171,29 +240,70 @@ def submit_batch(
             "batch scenarios must share their launcher settings; set launcher.* "
             "on the command line rather than in a scenario's config"
         )
-    raw = launchers[0]
-    settings = SlurmSettings.from_mapping(
-        cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
-    )
-    if wait is not None:
-        settings = settings.replace(wait=wait)
+    first = launchers[0]
+    return cast(dict[str, Any], first) if isinstance(first, dict) else {}
 
+
+def manifest_cases(
+    *,
+    cases: Sequence[tuple[str, list[str]]],
+    labels: list[str],
+    case_overrides: list[list[str]],
+    configs: Sequence["DictConfig"],
+    scenario_classes: list[str],
+) -> list[dict[str, Any]]:
+    """The manifest's ``cases``: each case's scenario, overrides, label, file
+    stem and resolved config, and the files that config names."""
     stems = sequential_stems(scenario_classes)
     resolved = [_resolved(cfg) for cfg in configs]
     digests: dict[str, str] = {}
-    cwd = os.getcwd()
-    remote: dict[str, Any] = {}
-    if settings.remote_cwd is not None:
-        remote["batch_dir_relative"] = relative_batch_dir(output_dir, cwd)
-    else:
-        # Refused before anything is written, not at sbatch (#2601).
-        _sbatch_output_dir(layout.logs)
-    manifest: dict[str, Any] = {
-        # Version 1 unless the jobs need what version 2 adds (remote_cwd).
-        "version": MANIFEST_VERSION if remote else 1,
+    return [
+        {
+            "index": index,
+            "label": label,
+            "scenario": name,
+            "overrides": list(case),
+            "case_overrides": list(own),
+            "scenario_class": scenario_class,
+            "stem": stem,
+            "config": config,
+            # The files the config names, by content: a node may see them
+            # at other paths (worker._check_same_config).
+            "files": config_files(config, digests),
+        }
+        for index, ((name, case), label, own, scenario_class, stem, config) in (
+            enumerate(
+                zip(cases, labels, case_overrides, scenario_classes, stems, resolved)
+            )
+        )
+    ]
+
+
+def batch_manifest(
+    *,
+    version: int,
+    output_dir: Path,
+    cwd: str,
+    scenario_names: list[str],
+    overrides: list[str],
+    expand: bool,
+    build_scenario_fn: Callable[..., Any] | None,
+    launcher: dict[str, Any],
+    env: dict[str, str],
+    batch_settings: dict[str, Any] | None,
+    cases: list[dict[str, Any]],
+    remote: dict[str, Any] | None = None,
+    scheduler: str | None = None,
+) -> dict[str, Any]:
+    """The batch's manifest (``slurm/manifest.json``, docs/slurm.md): what
+    every task reads.  *scheduler* is ``flyte`` for a ``launcher=flyte`` batch
+    (docs/flyte.md), ``None`` for a SLURM one, whose manifest names none."""
+    return {
+        "version": version,
+        **({} if scheduler is None else {"scheduler": scheduler}),
         "created": _now(),
         "batch_dir": str(output_dir),
-        **remote,
+        **(remote or {}),
         "cwd": cwd,
         "python": sys.executable,
         "argv": list(sys.argv),
@@ -206,41 +316,14 @@ def submit_batch(
         # The submitting process checked every case (once a config shape); the
         # tasks build the same configs and do not check them again.
         "typechecked": True,
-        "launcher": settings.to_dict(),
-        "env": snapshot_environment(
-            settings.env_passthrough, explicit=settings.env.keys()
-        ),
+        "launcher": launcher,
+        "env": env,
         # Which cases decide the batch's queue, Rerun converter, canvas and
         # metrics (examples.run.batch_settings_cases).  An older worker
         # ignores it, and decides them from its own cases as it always did.
         **({} if batch_settings is None else {"batch_settings": batch_settings}),
-        "cases": [
-            {
-                "index": index,
-                "label": label,
-                "scenario": name,
-                "overrides": list(case),
-                "case_overrides": list(own),
-                "scenario_class": scenario_class,
-                "stem": stem,
-                "config": config,
-                # The files the config names, by content: a node may see them
-                # at other paths (worker._check_same_config).
-                "files": config_files(config, digests),
-            }
-            for index, ((name, case), label, own, scenario_class, stem, config) in (
-                enumerate(
-                    zip(
-                        cases, labels, case_overrides, scenario_classes, stems, resolved
-                    )
-                )
-            )
-        ],
+        "cases": cases,
     }
-    # Only the user's: it holds the recorded environment (write_json, 0600).
-    write_json(layout.manifest, manifest)
-    index = submit_cases(layout, manifest, settings, list(range(len(labels))))
-    return after_submit(layout, index, settings)
 
 
 def _script_inputs(
@@ -310,6 +393,36 @@ def _collect_command(
     return scripts._collect_command(layout, inputs, settings, job, script)
 
 
+def new_submission(
+    case_indices: list[int],
+    chunks: list[list[int]],
+    launcher: dict[str, Any],
+    **extra: Any,
+) -> dict[str, Any]:
+    """A submission's record before its index is reserved: its cases, the
+    chunk each task runs, the launcher settings, and no job yet; *extra*
+    after them (a Flyte submission's ``scheduler``, docs/flyte.md)."""
+    return {
+        "index": None,
+        "created": _now(),
+        "submitted_at": time.time(),
+        "cases": list(case_indices),
+        "chunks": chunks,
+        "launcher": launcher,
+        "job_id": None,
+        "collect_job_id": None,
+        **extra,
+    }
+
+
+def make_task_dirs(layout: BatchLayout) -> None:
+    """The directories a batch's tasks write into: their logs, their
+    statuses and their cases' outcomes."""
+    layout.logs.mkdir(parents=True, exist_ok=True)
+    (layout.root / "tasks").mkdir(parents=True, exist_ok=True)
+    (layout.root / "results").mkdir(parents=True, exist_ok=True)
+
+
 def submit_cases(
     layout: BatchLayout,
     manifest: dict[str, Any] | Manifest,
@@ -352,16 +465,7 @@ def submit_cases(
             f"({limit}) allows: set launcher.cases_per_task to at least {least}, "
             "or unset it to have the cases spread within the limit (docs/slurm.md)"
         )
-    submission: dict[str, Any] = {
-        "index": None,
-        "created": _now(),
-        "submitted_at": time.time(),
-        "cases": list(case_indices),
-        "chunks": chunks,
-        "launcher": settings.to_dict(),
-        "job_id": None,
-        "collect_job_id": None,
-    }
+    submission = new_submission(case_indices, chunks, settings.to_dict())
     # Written before sbatch: a task that starts at once reads its chunk here.
     # Created exclusively, which reserves the index; job_id None until
     # sbatch returns marks it in flight (manifest.sbatch_in_flight).
@@ -369,9 +473,7 @@ def submit_cases(
     try:
         script = layout.job_script(index)
         _write_script(script, job_script(layout, manifest, settings, index))
-        layout.logs.mkdir(parents=True, exist_ok=True)
-        (layout.root / "tasks").mkdir(parents=True, exist_ok=True)
-        (layout.root / "results").mkdir(parents=True, exist_ok=True)
+        make_task_dirs(layout)
         if before_sbatch is not None:
             before_sbatch(index)
         command = sbatch_command(layout, settings, script, len(chunks))

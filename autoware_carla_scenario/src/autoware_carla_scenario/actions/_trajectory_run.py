@@ -121,7 +121,11 @@ class TrajectoryRun(BaseAction):
     driver: a vehicle is taken back from the traffic backend first (see
     :meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.release`), and
     an ego driven by an external stack (Autoware, a driver policy) is refused,
-    because two authorities on one vehicle is not a scenario anyone wrote.
+    because two authorities on one vehicle is not a scenario anyone wrote: it
+    moves nothing, with one warning, and its run ends as an arrived one does
+    (at once, or when its *until* holds).  An entity with no
+    actor (yet) is waited for, the run begun on the first tick that finds
+    one, and said once a run.
     When the run ends a vehicle is braked to a stop (unless *stop_at_end* is
     off) and a walker stood still, where the trajectory ended.
 
@@ -247,6 +251,9 @@ class TrajectoryRun(BaseAction):
     _elapsed: float
     _finished: bool
     _warned_missing: bool
+    _warned_no_actor: bool
+    _refused: bool
+    _ends_on_arrival: bool
     _start_time: float
     _clock_shift: float
     _clock_start: float
@@ -328,6 +335,9 @@ class TrajectoryRun(BaseAction):
         )
         self._entity_name = entity_name
         self._trajectory = trajectory
+        # Whether the run ends on the entity reaching the end, which the
+        # action knows itself, rather than on an *until* given to it.
+        self._ends_on_arrival = until is None
         self._time_reference = time_reference
         self._following_mode = following_mode
         self._initial_distance_offset = float(initial_distance_offset)
@@ -350,6 +360,8 @@ class TrajectoryRun(BaseAction):
         # Per run.
         self._finished = False
         self._warned_missing = False
+        self._warned_no_actor = False
+        self._refused = False
         self._start_time = 0.0
         self._clock_shift = 0.0
         self._clock_start = 0.0
@@ -375,6 +387,8 @@ class TrajectoryRun(BaseAction):
         self._elapsed = 0.0
         self._finished = False
         self._warned_missing = False
+        self._warned_no_actor = False
+        self._refused = False
         self._start_time = 0.0
         self._clock_shift = 0.0
         self._clock_start = 0.0
@@ -384,6 +398,27 @@ class TrajectoryRun(BaseAction):
         self._released = False
         self._hidden = False
         self._begun = False
+        # A gate latched, or a hold timed, in an earlier run is not this one's.
+        self._reset_gates()
+
+    def _gates(self) -> list[BaseCondition]:
+        """The vertices' departure conditions other than times
+        (:attr:`~autoware_carla_scenario.TrajectoryVertex.gate`), which the
+        action asks every tick as it asks its *until*."""
+        gates: list[BaseCondition] = []
+        for vertex in self._trajectory.vertices:
+            gate = vertex.gate
+            if gate is not None:
+                found: BaseCondition = gate
+                gates.append(found)
+        return gates
+
+    def _reset_gates(self) -> None:
+        """Reset the vertices' departure conditions, as the *until* is reset:
+        before a scenario run (:meth:`reset`) and as a repeating action's next
+        run begins."""
+        for gate in self._gates():
+            gate.reset()
 
     # ------------------------------------------------------------------
     # Public state
@@ -437,7 +472,8 @@ class TrajectoryRun(BaseAction):
 
     def execute(self, world: "carla.World") -> None:
         """Move the entity one tick along the trajectory."""
-        if self.state is ActionState.STANDBY:
+        fired = self.state is ActionState.STANDBY
+        if fired:
             # The trigger's call: a new run begins, on the first call that
             # finds the entity (and, for a relative trajectory, its references).
             self._begun = False
@@ -445,11 +481,24 @@ class TrajectoryRun(BaseAction):
             # references must not end on the last run's arrival.
             self._finished = False
             self._warned_missing = False
+            self._warned_no_actor = False
+            self._refused = False
+            if self._done:
+                # A repeating action's next run: its gates start afresh, as
+                # its *until* does (BaseAction.tick); the first run's were
+                # reset with the action (reset).
+                self._reset_gates()
             if self._trajectory.is_relative:
                 # Placed against where the reference entities are now, at
                 # every start of a run rather than once for all of them.
                 self._resolved = None
         self._drive_target(world)
+        if fired and self._finished and self._ends_on_arrival:
+            # Over on the trigger's call (an untimed route handed to the
+            # entity's driver, a refused run, a timed one already past its
+            # end): taken as a run that goes on, it holds control for this
+            # tick alone, as an action over the moment it is commanded does.
+            self._hold_for_the_trigger_tick()
 
     def _drive_target(self, world: "carla.World") -> None:
         """Move what this action drives one tick: the entity its role names."""
@@ -492,16 +541,29 @@ class TrajectoryRun(BaseAction):
         if hasattr(entity, "actor"):
             maybe_actor = entity.actor
         if maybe_actor is None:
-            logger.warning("%s: '%s' has no actor", self.label, str(self._entity_name))
+            # Waited for -- an entity a backend keeps out of the world (a
+            # mesoscopic one, far off) may get an actor later -- and said once
+            # a run, not every tick.
+            if not self._warned_no_actor:
+                self._warned_no_actor = True
+                logger.warning(
+                    "%s: '%s' has no actor; waiting for it",
+                    self.label,
+                    str(self._entity_name),
+                )
             return
         actor: carla.Actor = maybe_actor
         if hasattr(entity, "use_autopilot") and entity.use_autopilot is False:
-            logger.warning(
-                "%s: '%s' is driven by an external stack and "
-                "cannot also follow a trajectory",
-                self.label,
-                str(self._entity_name),
-            )
+            # Refused, once: the run ends, and moves nothing.
+            if not self._refused:
+                self._refused = True
+                logger.warning(
+                    "%s: '%s' is driven by an external stack and "
+                    "cannot also follow a trajectory; the run ends",
+                    self.label,
+                    str(self._entity_name),
+                )
+            self._finished = True
             return
         if self._resolved is None:
             self._resolved = self._resolve(world)
@@ -579,8 +641,13 @@ class TrajectoryRun(BaseAction):
         Defined here, and not only inherited, because a subclass overrides it
         (:meth:`RoutingAction.close`): Codon 0.19 dispatches a call on a
         ``TrajectoryRun`` through a thunk typed for ``TrajectoryRun``, which
-        refuses ``BaseAction``'s method, two classes up from the override."""
+        refuses ``BaseAction``'s method, two classes up from the override.
+
+        The vertices' departure conditions are closed too, as the *until* is:
+        one that holds a resource (a sensor) gives it back."""
         super().close()
+        for gate in self._gates():
+            gate.close()
 
     def _advance(self, world: "carla.World", actor: "carla.Actor") -> None:
         """Move *actor* one tick along the trajectory of the run begun."""

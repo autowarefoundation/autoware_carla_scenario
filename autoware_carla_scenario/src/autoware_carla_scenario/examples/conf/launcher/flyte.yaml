@@ -1,0 +1,28 @@
+# Prepare a batch's cases as the tasks of a Flyte workflow, each on a CARLA of
+# its own (docs/flyte.md). Off unless selected:
+#
+#   uv run scenario --multirun 'scenario=cut_in/*' +sweep.odd_sample.count=24 \
+#     launcher=flyte hydra.sweep.dir=/mnt/acs/run-1
+#
+# Nothing is submitted: `scenario-flyte tasks <dir>` lists the tasks a
+# map_task runs (`scenario-flyte run-task <dir> <task>` each), and
+# `scenario-flyte collect <dir>` collects the batch. How many tasks run at
+# once, the pods' resources and node pool are the workflow's.
+type: flyte
+
+# Cases one task runs, one after another on its CARLA (which takes ~50 s to
+# start, and a policy as long to load); null: one case a task.
+cases_per_task: null
+# Without cases_per_task, the cases spread over no more tasks than this: your
+# Flyte deployment's limit on a map task's size.
+max_tasks: 5000
+# Unset DISPLAY in the task, so CARLA renders off-screen.
+headless: true
+# No task of the batch starts sooner than this after another did (a lock in
+# the batch's directory); 0: as Flyte starts them.
+start_stagger_seconds: 0
+# Each task's ports: a slot of 10 from port_base, one no other task on the
+# node holds. Only pods on the host's network share them.
+port_base: 20000
+port_slots: 1000
+port_lock_dir: null

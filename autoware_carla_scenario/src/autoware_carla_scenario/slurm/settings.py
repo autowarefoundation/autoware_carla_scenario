@@ -2,7 +2,9 @@
 
 ``launcher.type`` is ``local`` -- the batch runs its cases one after another in
 this process, on one CARLA, which is what a config with no ``launcher`` at all
-means -- or ``slurm``, which runs them as the tasks of a SLURM array job.  The
+means -- ``slurm``, which runs them as the tasks of a SLURM array job, or
+``flyte``, which prepares them as the tasks of a Flyte workflow (docs/flyte.md,
+:mod:`..flyte`).  The
 ``launcher`` group is not part of the default config: nothing changes unless a
 run selects it (``launcher=slurm``, or ``launcher.type: slurm`` in a config).
 
@@ -42,7 +44,7 @@ __all__ = [
 MAX_SIGNAL_GRACE_SECONDS = 65535
 
 #: What ``launcher.type`` may be.
-LAUNCHER_TYPES = ("local", "slurm")
+LAUNCHER_TYPES = ("local", "slurm", "flyte")
 
 #: The variables of the submitting shell a job sets again, as they were when
 #: the batch was submitted, whatever the shell a resubmit runs from has: the

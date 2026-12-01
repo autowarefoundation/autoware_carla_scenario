@@ -266,6 +266,28 @@ class TestCompare:
         ]
         assert not result.warnings
 
+    @pytest.mark.parametrize(
+        ("splits", "missing"),
+        [
+            # A record without a split is one of the split cases of its
+            # lanelets, as the case coverage counts it (#2662).
+            (((), (1, 2), (2, 1)), 2),
+            (((), (1, 2)), 1),
+            (((),), 1),
+            (((1, 2), (2, 1)), 2),
+        ],
+    )
+    def test_missing_cases_are_counted_as_the_case_coverage_counts_them(
+        self, splits: tuple[tuple[int, ...], ...], missing: int
+    ) -> None:
+        from autoware_carla_scenario.gate.criteria import _case_coverage
+
+        baseline = [_rec(lanelets=(1, 2, 3), split=split) for split in splits]
+        candidate = [_rec(lanelets=(7,))]
+        result = compare(baseline, candidate)
+        assert result.warnings == [f"{missing} case(s) the baseline ran did not run"]
+        assert _case_coverage(baseline)[1].startswith(f"{missing} of ")
+
     def test_cases_split_differently_over_the_same_lanelets_stay_apart(
         self,
     ) -> None:

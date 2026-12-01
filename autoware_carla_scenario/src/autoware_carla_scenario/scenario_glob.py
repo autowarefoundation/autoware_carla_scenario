@@ -64,13 +64,20 @@ def _glob_pattern(pattern: str) -> str:
     """*pattern* as :meth:`pathlib.Path.glob` reads it alike on every Python.
 
     A trailing ``**`` component becomes ``**/*`` (everything below).  A
-    pattern that starts with ``/`` or has a ``..`` component, or a ``**``
-    that is not a whole component, raises :class:`ValueError`.
+    pattern that starts or ends with ``/`` or has a ``..`` component, or a
+    ``**`` that is not a whole component, raises :class:`ValueError`: a
+    trailing ``/`` (``lane_change/**/``) would leave a last component no
+    config file name matches.
     """
     if pattern.startswith("/"):
         raise ValueError(
             f"invalid scenario pattern {pattern!r}: it must be relative to "
             "'scenario/' (e.g. 'lane_change/*'), not start with '/'"
+        )
+    if pattern.endswith("/"):
+        raise ValueError(
+            f"invalid scenario pattern {pattern!r}: it names config files, not "
+            f"a directory; drop the trailing '/' (e.g. {pattern.rstrip('/')!r})"
         )
     parts = pattern.split("/")
     for part in parts:
@@ -116,7 +123,8 @@ def resolve_scenario_glob(pattern: str, conf_dirs: list[Path]) -> list[str]:
     Raises:
         ValueError: *pattern* has a ``**`` that is not a whole path
             component (``lane_change/**left``), starts with ``/``
-            (``/lane_change/*``) or has a ``..`` component (``../*``).
+            (``/lane_change/*``), ends with ``/`` (``lane_change/**/``) or
+            has a ``..`` component (``../*``).
     """
     glob = _glob_pattern(pattern)
     names: set[str] = set()

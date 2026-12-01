@@ -24,7 +24,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -5200,6 +5200,74 @@ def test_a_file_at_another_path_with_the_same_content_is_the_same_config(
                 {"odd": str(there), "maps": [str(there), "x"], "name": "b"}
             ),
         )
+
+
+def _submitted_case(tmp_path: Path, cfg: Any) -> dict[str, Any]:
+    """The case of *cfg* as a task reads it from the manifest: its config
+    and ``files`` as submit_batch() records them, through write_json()."""
+    from autoware_carla_scenario.slurm import submit
+    from autoware_carla_scenario.slurm.manifest import (
+        config_files,
+        read_json,
+        write_json,
+    )
+
+    config = submit._resolved(cfg)
+    files = config_files(config)
+    path = tmp_path / "manifest.json"
+    write_json(path, {"label": "s#1", "config": config, "files": files})
+    return cast(dict[str, Any], read_json(path))
+
+
+def test_a_config_with_keys_that_are_not_strings_is_the_same_config(
+    tmp_path: Path,
+) -> None:
+    """A mapping with int, float or bool keys is the same config on the node
+    as where it was submitted, although JSON makes them strings (#2674)."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.slurm.worker import _check_same_config
+
+    speeds: dict[int, float] = {1: 10.0, 2: 20.0}
+    data = {
+        "scenario": {
+            "speeds": speeds,
+            "gains": {1.5: 2, 0.25: [1, {3: "x"}]},
+            "flags": {True: "on", False: "off"},
+        }
+    }
+    case = _submitted_case(tmp_path, OmegaConf.create(data))
+    _check_same_config(case, OmegaConf.create(data))
+
+    # A value that differs under such a key is still found, and named as
+    # the manifest names its key.
+    speeds[2] = 30.0
+    with pytest.raises(RuntimeError) as refused:
+        _check_same_config(case, OmegaConf.create(data))
+    assert "at scenario.speeds.2. " in str(refused.value)
+
+
+def test_a_file_under_an_int_key_is_found_by_its_content(tmp_path: Path) -> None:
+    """The manifest's ``files`` name a path under an int key as the worker
+    looks it up, so a file at another path with the same content is the
+    same config, and one whose content differs is named (#2674)."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.slurm.manifest import file_sha256
+    from autoware_carla_scenario.slurm.worker import _check_same_config
+
+    there = tmp_path / "submit" / "odd.yaml"
+    here = tmp_path / "node" / "odd.yaml"
+    for path in (there, here):
+        path.parent.mkdir(parents=True)
+        path.write_text("odd: 1\n")
+    case = _submitted_case(tmp_path, OmegaConf.create({"maps": {1: str(there)}}))
+    assert case["files"] == {"maps.1": file_sha256(there)}
+    _check_same_config(case, OmegaConf.create({"maps": {1: str(here)}}))
+
+    here.write_text("odd: 2\n")
+    with pytest.raises(RuntimeError, match=r"at maps\.1 \(.*content differs\)"):
+        _check_same_config(case, OmegaConf.create({"maps": {1: str(here)}}))
 
 
 def test_the_submitting_directory_seen_from_the_job_s_is_the_same_config(

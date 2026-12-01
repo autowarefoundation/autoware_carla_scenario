@@ -299,6 +299,14 @@ def test_a_double_star_inside_a_component_is_refused(
     assert repr(pattern) in str(excinfo.value)
 
 
+@pytest.mark.parametrize("pattern", ["lane_change/**/", "lane_change/*/", "**/"])
+def test_a_trailing_slash_is_refused(star_star_conf: Path, pattern: str) -> None:
+    # Path.glob would read an empty last component, which no config matches.
+    with pytest.raises(ValueError, match="drop the trailing '/'") as excinfo:
+        resolve_scenario_glob(pattern, [star_star_conf])
+    assert repr(pattern) in str(excinfo.value)
+
+
 @pytest.mark.parametrize("pattern", _MALFORMED)
 def test_the_cli_reports_a_malformed_pattern(
     pattern: str, capsys: pytest.CaptureFixture[str]

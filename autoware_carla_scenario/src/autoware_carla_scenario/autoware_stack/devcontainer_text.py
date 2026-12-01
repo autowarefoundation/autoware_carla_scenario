@@ -1,8 +1,9 @@
 """The text a dev container's configuration is written in.
 
 JSONC's comments and trailing commas (:func:`_strip_jsonc`), Compose's
-``${VAR}`` interpolation (:func:`_interpolate`) and the ``target`` of a
-devcontainer ``workspaceMount`` (:func:`_mount_target`).
+``${VAR}`` interpolation (:func:`_interpolate`), a ``devcontainer.json``
+value's, which adds ``${localEnv:VAR}`` (:func:`_interpolate_devcontainer`),
+and the ``target`` of a devcontainer ``workspaceMount`` (:func:`_mount_target`).
 
 Split out of ``autoware_stack.devcontainer``, which re-exports every name here
 and keeps what needs yaml and the ``Any``-typed documents, so that the library
@@ -15,7 +16,14 @@ import re
 from collections.abc import Mapping
 from typing import Optional
 
-__all__ = ["_VARIABLE", "_interpolate", "_mount_target", "_strip_jsonc"]
+__all__ = [
+    "_DEVCONTAINER_VARIABLE",
+    "_VARIABLE",
+    "_interpolate",
+    "_interpolate_devcontainer",
+    "_mount_target",
+    "_strip_jsonc",
+]
 
 
 def _strip_jsonc(text: str) -> str:
@@ -84,26 +92,105 @@ def _drop_trailing_commas(text: str) -> str:
     return "".join(out)
 
 
+#: A Compose variable -- ``${VAR}``, ``${VAR:-default}``, ``${VAR-default}``
+#: -- or ``$$``, Compose's escape for a literal ``$``.
 _VARIABLE = re.compile(
-    r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}"
+    r"\$\$|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}"
+)
+
+#: What a dev container's ``devcontainer.json`` may name, in the order tried:
+#: ``${localEnv:VAR}`` / ``${localEnv:VAR:default}`` (``env`` is the dev
+#: container CLI's other name for ``localEnv``), which resolve against the
+#: host -- the CLI splits the variable on ``:``, so *VAR* is any text up to
+#: the next ``:`` and the default the text from there up to the one after,
+#: the rest ignored --; the variables only a dev container tool resolves, or
+#: a ``localEnv`` with no ``:`` at all, which the CLI refuses
+#: (``unresolved``); and Compose's, as :data:`_VARIABLE`, without its ``$$``
+#: escape, which ``devcontainer.json`` does not have.
+_DEVCONTAINER_VARIABLE = re.compile(
+    r"\$\{(?:localEnv|env):(?P<local>[^}:]*)"
+    r"(?P<colon>:(?P<fallback>[^}:]*)[^}]*)?\}"
+    r"|\$\{(?P<unresolved>containerEnv(?::[^}]*)?|localEnv|env"
+    r"|localWorkspaceFolder|localWorkspaceFolderBasename"
+    r"|containerWorkspaceFolder|containerWorkspaceFolderBasename"
+    r"|devcontainerId)\}"
+    r"|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}"
 )
 
 
+def _compose_value(
+    whole: str, name: str, op: str, default: str, env: Mapping[str, str]
+) -> str:
+    """What a :data:`_VARIABLE` match stands for in *env*: *whole* is the
+    match, the rest its groups ("" for one that did not take part)."""
+    if whole == "$$":
+        return "$"
+    if op == ":-":
+        return env.get(name) or default
+    if op == "-":
+        return env[name] if name in env else default
+    return env.get(name, "")
+
+
 def _interpolate(value: str, env: Mapping[str, str]) -> str:
-    """Resolve Compose's ``${VAR}``, ``${VAR:-default}`` and ``${VAR-default}``."""
+    """Resolve Compose's ``${VAR}``, ``${VAR:-default}`` and ``${VAR-default}``,
+    and its ``$$`` escape, which stands for a literal ``$`` (#2664)."""
 
     def _replace(match: re.Match[str]) -> str:
         # One group per call: Codon's Match.group takes a single group.
-        name = match.group("name")
-        op = match.group("op")
-        default = match.group("default")
-        if op == ":-":
-            return env.get(name) or default
-        if op == "-":
-            return env[name] if name in env else default
-        return env.get(name, "")
+        return _compose_value(
+            match.group(0) or "",
+            match.group("name") or "",
+            match.group("op") or "",
+            match.group("default") or "",
+            env,
+        )
 
     return _VARIABLE.sub(_replace, value)
+
+
+def _interpolate_devcontainer(value: str, env: Mapping[str, str]) -> Optional[str]:
+    """Resolve a ``devcontainer.json`` value; None when it names a variable
+    that cannot be resolved here, or a malformed one.
+
+    ``${localEnv:VAR}`` is the host's *VAR*, empty when unset, and
+    ``${localEnv:VAR:default}`` *default* when unset, as the dev container
+    CLI resolves them (#2664): *VAR* and *default* each end at the next
+    ``:``, so ``${localEnv:A:b:c}`` defaults to ``b``, and a name no
+    variable can have (``${localEnv:}``, ``${localEnv:A-B}``) is unset.
+    Compose's variables resolve as :func:`_interpolate` resolves them, but
+    ``$$`` is kept: it is no escape in ``devcontainer.json``.
+    ``${containerEnv:VAR}``, ``${localWorkspaceFolder}`` and the like name
+    what only exists once a dev container tool runs the container, and a
+    ``${localEnv}`` with no name is refused by the CLI, so the value is None
+    rather than text holding them.  One pass: a host value holding ``${X}``
+    is kept as it is.
+    """
+    out: list[str] = []
+    pos = 0
+    for match in _DEVCONTAINER_VARIABLE.finditer(value):
+        if match.start("unresolved") != -1:
+            return None
+        out.append(value[pos : match.start()])
+        if match.start("local") != -1:
+            name = match.group("local") or ""
+            if name in env:
+                out.append(env[name])
+            elif match.start("colon") != -1:
+                out.append(match.group("fallback") or "")
+        else:
+            out.append(
+                _compose_value(
+                    match.group(0) or "",
+                    match.group("name") or "",
+                    match.group("op") or "",
+                    match.group("default") or "",
+                    env,
+                )
+            )
+        pos = match.end()
+    out.append(value[pos:])
+    return "".join(out)
 
 
 def _mount_target(spec: str) -> Optional[str]:

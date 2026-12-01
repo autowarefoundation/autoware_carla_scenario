@@ -42,8 +42,10 @@ package's top, ``Carla-1.0-Linux-Shipping/CarlaUnreal.sh``, then 0.10's in
 _STAMP = ".download.json"
 """What the install was downloaded from, to tell whether it is still current."""
 
-_UNPACKED_PER_PACKED = 2.0
-"""The nightly unpacks to about twice its archive."""
+_UNPACKED_PER_PACKED = 2.5
+"""Room needed unpacked per byte of archive: the 1.0 release unpacks its
+~14 GB to ~30 GB (about 2.14 to one), and a margin on top, so a disk that
+passes the check does not run out late in the unpack (#2669)."""
 
 _SCHEME = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://|file:)", re.IGNORECASE)
 """The ``scheme://`` (or ``file:``, which urllib takes without ``//``) that tells

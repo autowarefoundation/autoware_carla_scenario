@@ -278,7 +278,25 @@ def test_a_request_is_refused_as_before(seed: int) -> None:
 
 
 @pytest.mark.parametrize(
-    "bound", ["0", "0.0", "0.0.0", "::0", "0::", "0:0:0:0:0:0:0:0", "[::0]", "00.0.0.0"]
+    "bound",
+    [
+        "0",
+        "0.0",
+        "0.0.0",
+        "::0",
+        "0::",
+        "0:0:0:0:0:0:0:0",
+        "[::0]",
+        "00.0.0.0",
+        # Hex, which inet_aton reads too (#2656).
+        "0x0",
+        "0X0",
+        "0x00000000",
+        "0.0x0",
+        "0x0.0.0.0",
+        "0x0.0x0.0x0.0x0",
+        "[0x0]",
+    ],
 )
 def test_every_spelling_of_the_unspecified_address_is_a_wildcard(bound: str) -> None:
     """``--host 0`` binds every interface as ``0.0.0.0`` does: it must check no
@@ -310,6 +328,13 @@ def test_every_spelling_of_the_unspecified_address_is_a_wildcard(bound: str) -> 
         "::%eth0",
         "0.",
         "0.0.0.0.",
+        "0x",
+        "0x.0",
+        "0x0.",
+        "0x1",
+        "0.0x1",
+        "08",
+        "0x0.0.0.0.0",
     ],
 )
 def test_an_address_with_anything_but_zeros_is_no_wildcard(bound: str) -> None:

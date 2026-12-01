@@ -128,7 +128,21 @@ class SetSpeedAction(BaseAction):
     tick, so the vehicle keeps following the other's speed; such an action
     never arrives, and runs until the scenario ends (or its *until* holds).
     A reference that is not in the scene (not spawned yet, or parked out of
-    sight) gives no target: nothing is commanded until it is.
+    sight) gives no target: nothing is commanded until it is.  On the tick
+    loop an immediate relative change (no *rate_kmh_s*, not *continuous*, no
+    *until*) is therefore held
+    :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING`, and
+    tried again every tick, until the reference's speed has been read and the
+    target commanded once -- a walker's first read gives none, since its speed
+    is measured from a move -- and then completes as an absolute immediate
+    change does (#2658).  While it waits it keeps the vehicle's longitudinal
+    control, so another speed action on the vehicle that does not
+    *overrides* conflicts with it meanwhile.  Registered for initialization
+    it gets one try in that phase, as an absolute immediate change does:
+    commanded if the reference has a speed then, else nothing.
+    With an explicit *reissue* it does not wait: ``reissue=False`` gets one
+    try, and ``reissue=True`` is sent again for its run as an absolute
+    immediate change is, whether or not the reference had a speed.
 
     ``duration`` is deliberately not offered.  A transition stated as a time
     would have to be interpolated open-loop, and a TrafficManager that could
@@ -158,7 +172,8 @@ class SetSpeedAction(BaseAction):
             vehicle being within :data:`ARRIVAL_TOLERANCE_KMH` of the target
             for a rate-limited change, and to nothing at all for an immediate
             one -- there is no manoeuvre to wait for when the target is simply
-            handed over.
+            handed over (an immediate relative one waits for its target to be
+            read and commanded once, above).
         reissue: Overrides whether the command is re-sent every tick.  It is
             the injection point for an *immediate* change, whose single call a
             backend that does not hold its target would need repeated.  A
@@ -196,6 +211,7 @@ class SetSpeedAction(BaseAction):
     _continuous: bool
     _resolved: _ResolvedTarget
     _velocities: WalkerVelocities
+    _awaits: Optional[BaseCondition]
 
     def __init__(
         self,
@@ -287,6 +303,7 @@ class SetSpeedAction(BaseAction):
                 "read and re-sent every tick: reissue=False would send it once"
             )
         resolved = _ResolvedTarget()
+        awaits: Optional[BaseCondition] = None
         if until is None and follows:
             # It follows the reference for the rest of the run: an action with
             # no *until* would be over on the tick after it fired.
@@ -308,6 +325,14 @@ class SetSpeedAction(BaseAction):
                     label=f"{label}_arrived",
                 )
                 until = arrived
+        elif until is None and relative_to is not None and reissue is None:
+            # An immediate relative change: its target is not known until the
+            # reference has a speed (#2658), so the run is held open -- the
+            # *until* is dropped once the target is commanded (`execute`) and
+            # put back for the next run (`_take_control`, `reset`).
+            waiting: BaseCondition = NeverCondition(label=f"{label}_commanded")
+            awaits = waiting
+            until = waiting
 
         super().__init__(
             label=label,
@@ -328,12 +353,21 @@ class SetSpeedAction(BaseAction):
         self._resolved = resolved
         # A walker reference's speed, measured from where it moved.
         self._velocities = WalkerVelocities()
+        # The *until* an immediate relative change waits on, else ``None``.
+        self._awaits = awaits
 
     def reset(self) -> None:
         """Back to standby (:meth:`BaseAction.reset`), forgetting the walkers
         measured: the next scenario run measures its own."""
+        self._rearm()
         super().reset()
         self._velocities.clear()
+
+    def _rearm(self) -> None:
+        """Put back the *until* an immediate relative change waits on, which
+        its last run dropped when it commanded the target."""
+        if self._awaits is not None:
+            self._until = self._awaits
 
     # ------------------------------------------------------------------
     # BaseAction interface
@@ -344,7 +378,14 @@ class SetSpeedAction(BaseAction):
         """With an *until* -- a rate's arrival, or one given: the target is
         walked to (or waited for) a tick at a time -- or reissued: the
         command is sent again every tick.  An immediate change with neither is
-        one call, which the initialization phase can make."""
+        one call, which the initialization phase can make.  An immediate
+        relative one is that too: the waiting for its reference to have a
+        speed is the tick loop's, and in the initialization phase it gets its
+        one try (:meth:`_settle_start`)."""
+        if self._awaits is not None:
+            # Its *until* and its retries are only the waiting, which is the
+            # tick loop's alone: in the initialization phase it gets one try.
+            return False
         return self._until is not None or self.reissues_while_running
 
     def _reissues_by_default(self) -> bool:
@@ -353,9 +394,29 @@ class SetSpeedAction(BaseAction):
         sent again every tick.
 
         An immediate change is one call: ``set_desired_speed`` holds what it was
-        given, and repeating it would say the same thing again.
+        given, and repeating it would say the same thing again.  An immediate
+        relative one is tried again only until that call has been made: until
+        then the reference had no speed to give it.  It is waiting while its
+        *until* is in place, which `execute` drops once it has commanded.
         """
-        return self._rate_kmh_s is not None or self._continuous
+        if self._rate_kmh_s is not None or self._continuous:
+            return True
+        return self._awaits is not None and self._until is not None
+
+    def _settle_start(self, world: "carla.World", elapsed: float) -> None:
+        """:meth:`BaseAction._settle_start`, for the initialization phase,
+        which gives an action one try: an immediate relative change that
+        commanded nothing there stops waiting, rather than be left running
+        with nothing ticking it."""
+        if self._awaits is not None:
+            self._until = None
+        super()._settle_start(world, elapsed)
+
+    def _take_control(self, world: "carla.World", at: float) -> None:
+        """:meth:`BaseAction._take_control`, as a run begins with its *until*
+        back in place: whether the run holds control depends on it."""
+        self._rearm()
+        super()._take_control(world, at)
 
     def _target_kmh(self, world: "carla.World") -> Optional[float]:
         """The target this tick: the absolute one, or the one relative to the
@@ -412,6 +473,17 @@ class SetSpeedAction(BaseAction):
 
         if self._rate_kmh_s is None:
             entity.set_desired_speed(world, target_kmh)
+            if self._awaits is not None:
+                # Commanded: nothing more to wait for, so the run ends on this
+                # tick's check (or the next, from the trigger) as an absolute
+                # immediate change does.
+                self._until = None
+                if self._lifecycle is not ActionState.RUNNING:
+                    # Held for the trigger tick alone, as an absolute
+                    # immediate change is: the run took control while its
+                    # target was unknown, for as long as it waited, and the
+                    # target is commanded on the tick it fired.
+                    self._hold_for_the_trigger_tick()
             if not self._continuous:
                 logger.info(
                     "SetSpeedAction: '%s' commanded to %.1f km/h%s",

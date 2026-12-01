@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Optional
 
-from .base import BaseCondition, ScenarioResult, refuse_post_run
+from .base import BaseCondition, ScenarioResult, _at_tick, refuse_post_run
 from ..failure import FailureCategory
 
 if TYPE_CHECKING:
@@ -19,7 +19,9 @@ class StickyCondition(BaseCondition):
 
     Once the wrapped condition returns a :class:`ScenarioResult` with
     ``passed=True``, the result is stored and returned on every subsequent
-    call — the inner condition is never re-evaluated.
+    call — the inner condition is never re-evaluated.  Each call's result
+    carries the tick it is returned on (``elapsed_seconds``), as every
+    composite's does (#2685); its message still says when it latched.
 
     This is useful for verifying that an entity *visited* a state at some point,
     even if it has since moved on.  Combine multiple sticky conditions with
@@ -90,10 +92,11 @@ class StickyCondition(BaseCondition):
 
         Returns:
             The latched :class:`ScenarioResult` if the child previously passed,
-            otherwise the child's current result (which may be ``None``).
+            otherwise the child's current result (which may be ``None``),
+            stamped with *elapsed*.
         """
         if self._latched_result is not None:
-            return self._latched_result
+            return _at_tick(self._latched_result, elapsed)
 
         result = self._condition.check(world, elapsed)
         if result is not None and result.passed:
@@ -102,4 +105,6 @@ class StickyCondition(BaseCondition):
                 "StickyCondition: latched — %s",
                 result.message,
             )
-        return result
+        if result is None:
+            return None
+        return _at_tick(result, elapsed)

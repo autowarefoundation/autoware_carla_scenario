@@ -30,7 +30,7 @@ from ..utils.owner_label import owner_alive
 from ..utils.owner_label import owner_value as _owner
 from ..value_text import shown
 from . import BackendError, Resources
-from .host import visible_gpu_devices
+from .host import gpu_uuids, visible_gpu_devices
 
 logger = logging.getLogger(__name__)
 
@@ -80,12 +80,16 @@ class DockerSettings:
             ``"none"`` passes none.  Any other value is
             checked on the GPUs docker gives the container: every one for
             ``"all"``, those listed for ``device=``, and the first *N* for a
-            count *N* (docker's ``--gpus N``).
+            count *N* (docker's ``--gpus N``).  An index is ``nvidia-smi``'s
+            in this process; under ``CUDA_VISIBLE_DEVICES`` the GPUs an index
+            names (and the one ``"auto"`` is placed on) are handed docker by
+            UUID, as a SLURM job may renumber its GPUs (#2669).
         env: Environment variables set in the container.
         pass_env: Variables passed on from this process when it has them
             (a token, a proxy).
         mounts: ``host:container[:ro]`` volumes; ``~`` in the host path is
-            expanded.
+            expanded, and a relative one is taken from the working directory
+            (docker would read ``name:/dir`` as a named volume).
         docker_args: More ``docker run`` arguments, before the image.
         pull: ``missing`` (pull when the host lacks the image), ``always``
             or ``never``.
@@ -401,6 +405,7 @@ class DockerBackend:
                 settings.gpus,
                 gpu,
                 visible_gpu_devices() if _every_gpu(settings.gpus, gpu) else None,
+                None if _gpu_request(settings.gpus)[0] == _NONE else gpu_uuids(),
             ),
         ]
         for key, value in settings.env.items():
@@ -410,7 +415,11 @@ class DockerBackend:
                 argv += ["--env", key]
         for mount in settings.mounts:
             host, _, rest = mount.partition(":")
-            argv += ["--volume", f"{os.path.expanduser(host)}:{rest}"]
+            # Absolute: docker reads a host part that is not a path (``hf_cache``)
+            # as a named volume, and refuses a relative one (``./hf_cache``),
+            # #2669.  Resolved as the Autoware stack's mounts are.
+            path = os.path.realpath(os.path.expanduser(host))
+            argv += ["--volume", f"{path}:{rest}"]
         argv += [*settings.docker_args, settings.image]
         logger.info("Starting backend '%s': %s", self.name, " ".join(argv))
         # docker run often creates the container and then fails to start it
@@ -799,7 +808,10 @@ def _every_gpu(gpus: str, placed: Optional[int]) -> bool:
 
 
 def _gpu_args(
-    gpus: str, placed: Optional[int], visible: Optional[list[str]] = None
+    gpus: str,
+    placed: Optional[int],
+    visible: Optional[list[str]] = None,
+    uuids: Optional[dict[int, str]] = None,
 ) -> list[str]:
     """``docker run``'s ``--gpus`` for a ``gpus`` setting, read as
     :func:`_gpu_request` reads it: around its surrounding spaces (#2263).
@@ -808,23 +820,58 @@ def _gpu_args(
     ``CUDA_VISIBLE_DEVICES``), or ``None`` for every one: a setting that
     gives the container every GPU (:func:`_every_gpu`) gives it those alone,
     not ``--gpus all`` -- the GPUs a SLURM job was not allocated with them
-    (#2584) -- and none when there are none.  A list of several is quoted, as
-    docker takes it (``"device=GPU-a,GPU-b"``): an argument of its own, with
-    no shell to take the quotes off.
+    (#2584) -- and none when there are none.
+
+    *uuids* is each GPU's UUID by the index this process reads
+    (:func:`~.host.gpu_uuids`), or ``None`` when ``CUDA_VISIBLE_DEVICES`` is
+    unset: a GPU named by index -- the one ``auto`` was placed on,
+    ``device=N``, ``"device=N,M"``, a count *N*'s first *N* -- is then
+    handed docker by its UUID, the GPU the check was made on, since the
+    daemon outside a SLURM job would read a renumbered index as another GPU
+    of the host (#2669).  When it lacks one of them (no ``nvidia-smi``), the
+    setting is passed on as it is.
+
+    A list of several is quoted, as docker takes it
+    (``"device=GPU-a,GPU-b"``): an argument of its own, with no shell to take
+    the quotes off.
     """
     text = gpus.strip()
     if text == _NONE:
         return []
     if visible is not None and _every_gpu(text, placed):
-        if not visible:
-            return []
-        devices = ",".join(visible)
-        if len(visible) == 1:
-            return ["--gpus", f"device={devices}"]
-        return ["--gpus", f'"device={devices}"']
+        return _device_args(visible)
+    indices: list[int] = []
+    if text == _AUTO:
+        if placed is not None:
+            indices.append(placed)
+    else:
+        kind, devices = _gpu_request(text)
+        if kind == _DEVICES:
+            indices = devices
+    if uuids is not None and indices:
+        known: dict[int, str] = uuids
+        names: list[str] = []
+        for index in indices:
+            if index not in known:
+                names = []
+                break
+            names.append(known[index])
+        if names:
+            return _device_args(names)
     if text == _AUTO:
         return ["--gpus", "all" if placed is None else f"device={placed}"]
     return ["--gpus", text]
+
+
+def _device_args(devices: list[str]) -> list[str]:
+    """``--gpus`` for *devices* (indices or UUIDs): none for none, one bare,
+    several quoted as docker takes a list."""
+    if not devices:
+        return []
+    joined = ",".join(devices)
+    if len(devices) == 1:
+        return ["--gpus", f"device={joined}"]
+    return ["--gpus", f'"device={joined}"']
 
 
 def _free_port() -> int:

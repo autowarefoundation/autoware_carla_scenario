@@ -395,7 +395,11 @@ def _check_same_config(
     expected = case.get("config")
     if expected is None:
         return  # it did not resolve where it was submitted: nothing to compare
-    actual = OmegaConf.to_container(cfg, resolve=True)
+    # In JSON's own types, as the manifest holds the submitted one: a key
+    # that is not a string (YAML ``speeds: {1: 10}``) is "1" there (#2674).
+    actual = json.loads(
+        json.dumps(OmegaConf.to_container(cfg, resolve=True), ensure_ascii=False)
+    )
     same = SameFiles(dict(case.get("files") or {}), submit_cwd)
     differing = _differences(expected, actual, same=same)
     if differing:
@@ -668,6 +672,17 @@ def repro_overrides(case: dict[str, Any], cfg: Any = None) -> list[str]:
     )
 
 
+def _task_settings(launcher: Any) -> SlurmSettings:
+    """What a task reads of the batch's ``launcher`` settings: a SLURM
+    batch's as they are, a Flyte batch's (``launcher.type: flyte``,
+    docs/flyte.md) as the fields a task reads (``FlyteSettings.task_settings``)."""
+    from ..flyte.settings import FlyteSettings, is_flyte_launcher  # noqa: PLC0415
+
+    if is_flyte_launcher(launcher):
+        return FlyteSettings.from_mapping(launcher).task_settings()
+    return SlurmSettings.from_mapping(launcher)
+
+
 def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int:
     """Run task *task_index* of submission *submission_index*; its exit status."""
     layout = BatchLayout(manifest_path.resolve().parent.parent)
@@ -690,7 +705,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         return 2
     chunk = [int(i) for i in chunks[task_index]]
     cases = [manifest["cases"][i] for i in chunk]
-    settings = SlurmSettings.from_mapping(manifest["launcher"])
+    settings = _task_settings(manifest["launcher"])
     batch_dir = layout.batch_dir
 
     task = _Task(layout, submission_index, task_index)

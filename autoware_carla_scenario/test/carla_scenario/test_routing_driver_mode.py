@@ -22,8 +22,12 @@ from autoware_carla_scenario import (
     RouteProgressCondition,
     RoutingAction,
     RoutingMode,
+    TurnAction,
+    TurnDirection,
 )
 from autoware_carla_scenario.action_state import ActionState
+from autoware_carla_scenario.actions.base import control_holder
+from autoware_carla_scenario.control_domain import ControlConflictError, ControlDomain
 from autoware_carla_scenario.actions._route_pacing import (
     HOLD_MARGIN_M,
     PaceMark,
@@ -62,6 +66,19 @@ class _Never(BaseCondition):
 
     def check(self, world: Any, elapsed: float) -> Optional[ScenarioResult]:
         return None
+
+
+class _Switch(BaseCondition):
+    """A condition the test turns on."""
+
+    def __init__(self) -> None:
+        super().__init__(label="switch")
+        self.on = False
+
+    def check(self, world: Any, elapsed: float) -> Optional[ScenarioResult]:
+        if not self.on:
+            return None
+        return ScenarioResult(passed=True, message="on", elapsed_seconds=elapsed)
 
 
 class _Progress(RouteProgressCondition):
@@ -310,6 +327,35 @@ class TestDriverMode:
         assert vehicle.speeds == []
         assert action.state in (ActionState.END_TRANSITION, ActionState.COMPLETE)
 
+    def test_an_entity_with_no_actor_is_warned_about_once_a_run(
+        self, vehicle: _Vehicle, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A trajectory given in world coordinates has to be placed in the
+        # world, so the route waits for the entity's actor -- and says so once
+        # a run, not every tick.
+        from autoware_carla_scenario import CarlaWorldPose
+        from autoware_carla_scenario.trajectory.model import (
+            Trajectory,
+            TrajectoryVertex,
+        )
+
+        action = RoutingAction(
+            "npc1",
+            trajectory=Trajectory(
+                name="world",
+                vertices=[
+                    TrajectoryVertex(CarlaWorldPose(0.0, 0.0, 0.0, yaw=0.0)),
+                    TrajectoryVertex(CarlaWorldPose(10.0, 0.0, 0.0, yaw=0.0)),
+                ],
+            ),
+        )
+        with caplog.at_level("WARNING"):
+            for i in range(5):
+                action.tick(_WORLD, 0.05 * i)
+        warned = [r for r in caplog.records if "has no actor" in r.getMessage()]
+        assert len(warned) == 1
+        assert vehicle.routes == []
+
     def test_a_cruise_speed_is_set_once(self, vehicle: _Vehicle) -> None:
         action = RoutingAction("npc1", Lanelet2Pose(3, 7.0), speed=10.0)
         action.tick(_WORLD, 0.0)
@@ -342,6 +388,122 @@ class TestDriverMode:
     def test_a_route_needs_a_goal_or_a_trajectory(self) -> None:
         with pytest.raises(ValueError, match="goal"):
             RoutingAction("npc1")
+
+
+class TestControlOfARouteOverOnItsTrigger:
+    """A ``driver`` run over on its trigger's call holds control for that
+    tick alone, as an action over the moment it is commanded does (#2687)."""
+
+    def test_an_untimed_route_holds_the_lateral_domain_for_its_tick(
+        self, vehicle: _Vehicle
+    ) -> None:
+        action = RoutingAction("npc1", Lanelet2Pose(3, 7.0))
+        action.tick(_WORLD, 0.0)
+        assert control_holder("npc1", ControlDomain.LATERAL, 0.0) == (
+            "RoutingAction 'routing'"
+        )
+        assert control_holder("npc1", ControlDomain.LATERAL, 0.05) is None
+
+    def test_a_turn_commanded_on_the_next_tick_does_not_conflict(
+        self, vehicle: _Vehicle
+    ) -> None:
+        turns: list[Any] = []
+        vehicle.turn_at_junction = lambda world, direction, **_: turns.append(  # type: ignore[attr-defined]
+            direction
+        )
+        route = RoutingAction("npc1", Lanelet2Pose(3, 7.0))
+        route.tick(_WORLD, 0.0)
+        TurnAction("npc1", TurnDirection.LEFT).tick(_WORLD, 0.05)
+        assert turns == [TurnDirection.LEFT]
+        route.tick(_WORLD, 0.05)
+        assert route.state is ActionState.END_TRANSITION
+
+    def test_a_turn_commanded_on_the_same_tick_still_conflicts(
+        self, vehicle: _Vehicle
+    ) -> None:
+        RoutingAction("npc1", Lanelet2Pose(3, 7.0)).tick(_WORLD, 0.0)
+        with pytest.raises(ControlConflictError):
+            TurnAction("npc1", TurnDirection.LEFT).tick(_WORLD, 0.0)
+
+    def test_a_cruise_speed_holds_the_movement_for_its_tick(
+        self, vehicle: _Vehicle
+    ) -> None:
+        RoutingAction("npc1", Lanelet2Pose(3, 7.0), speed=10.0).tick(_WORLD, 0.0)
+        for domain in (ControlDomain.LONGITUDINAL, ControlDomain.LATERAL):
+            assert control_holder("npc1", domain, 0.0) is not None
+            assert control_holder("npc1", domain, 0.05) is None
+
+    def test_an_external_stack_s_route_holds_its_domains_for_its_tick(
+        self, vehicle: _Vehicle
+    ) -> None:
+        from autoware_carla_scenario.trajectory.model import (
+            Trajectory,
+            TrajectoryVertex,
+        )
+
+        vehicle.use_autopilot = False
+        gated = Trajectory(
+            "r",
+            [
+                TrajectoryVertex(Lanelet2Pose(1, 0.0)),
+                TrajectoryVertex(Lanelet2Pose(3, 7.0), _Never()),
+            ],
+        )
+        action = RoutingAction("npc1", trajectory=gated)
+        action.tick(_WORLD, 0.0)
+        assert control_holder("npc1", ControlDomain.LONGITUDINAL, 0.0) is not None
+        assert control_holder("npc1", ControlDomain.LONGITUDINAL, 0.05) is None
+        assert control_holder("npc1", ControlDomain.LATERAL, 0.05) is None
+
+    def test_its_lifecycle_is_unchanged(self, vehicle: _Vehicle) -> None:
+        action = RoutingAction("npc1", Lanelet2Pose(3, 7.0))
+        states = []
+        for n in range(3):
+            action.tick(_WORLD, n * 0.05)
+            states.append(action.state)
+        assert states == [
+            ActionState.START_TRANSITION,
+            ActionState.END_TRANSITION,
+            ActionState.COMPLETE,
+        ]
+
+    def test_a_route_given_an_until_holds_its_domain_for_the_run(
+        self, vehicle: _Vehicle
+    ) -> None:
+        action = RoutingAction("npc1", Lanelet2Pose(3, 7.0), until=_Never())
+        action.tick(_WORLD, 0.0)
+        assert control_holder("npc1", ControlDomain.LATERAL, 0.05) is not None
+
+
+class TestARouteGivenAnUntil:
+    """A ``driver`` route given an *until* waits on it on the tick loop (#2687)."""
+
+    def test_it_needs_the_tick_loop(self, vehicle: _Vehicle) -> None:
+        assert RoutingAction(
+            "npc1", Lanelet2Pose(3, 7.0), until=_Never()
+        ).needs_tick_loop
+
+    def test_without_one_an_untimed_route_does_not(self, vehicle: _Vehicle) -> None:
+        assert not RoutingAction("npc1", Lanelet2Pose(3, 7.0)).needs_tick_loop
+
+    def test_registered_for_init_it_completes_on_its_until(
+        self, vehicle: _Vehicle
+    ) -> None:
+        from .test_init_phase_tick_loop import _scenario
+
+        until = _Switch()
+        action = RoutingAction("npc1", Lanelet2Pose(3, 7.0), until=until)
+        scenario = _scenario()
+        scenario.register_init(action)
+        assert action in scenario._pre_tick_actions
+        assert action not in scenario._init_actions
+        action.tick(_WORLD, 0.0)
+        action.tick(_WORLD, 0.05)
+        assert action.state is ActionState.RUNNING
+        until.on = True
+        action.tick(_WORLD, 0.1)
+        action.tick(_WORLD, 0.15)
+        assert action.state is ActionState.COMPLETE
 
 
 class TestTheCardIsGone:

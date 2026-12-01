@@ -963,6 +963,67 @@ def test_wall_clock_lidar_revolutions_are_dated_by_their_measurement(
         receiver.close()
 
 
+@pytest.mark.parametrize("first_arc", [0, 2**24 + 2])
+def test_wall_clock_lidar_arc_ids_stay_exact_and_start_over_on_attach(
+    world: _World, first_arc: int
+) -> None:
+    # Ids past 2**24 (some ten days of arcs) rounded in a float32 column: the
+    # revolution was dropped, or its points took another arc's time (#2662).
+    url = _mem()
+    receiver = hilspy.open(url, "lidar:vlp16", frame="packet")
+    bridge = _bridge(
+        {
+            "clock": "wall",
+            "devices": {
+                "lidar": {
+                    "url": url,
+                    "codec": "lidar:vlp16",
+                    "sensor": {
+                        "blueprint": "sensor.lidar.ray_cast",
+                        "transform": {"z": 2.0},
+                        "attributes": {"rotation_frequency": 10, "channels": 16},
+                    },
+                }
+            },
+        },
+        world,
+    )
+    try:
+        world.tick()
+        bridge.step()
+        [device] = bridge._sensors
+        device._next_arc = first_arc
+        [sensor] = world.sensors
+        assert sensor.callback is not None
+        packets: List[Any] = []
+        for revolution in range(2):
+            for half in range(2):
+                sensor.callback(
+                    _lidar_measurement(0.05 * (2 * revolution + half + 1), 500, half)
+                )
+                world.tick()
+                bridge.step()
+            deadline = time.time() + 2.0
+            while (
+                sum(len(p["x"]) for p in packets) < 1000 * (revolution + 1)
+                and time.time() < deadline
+            ):
+                packets.extend(_drain(receiver))
+        assert sum(len(p["x"]) for p in packets) == 2000
+        assert device._failures._count == 0
+        # The last arc of a revolution stays for the next; arcs before go.
+        assert list(device._arcs) == [first_arc + 3]
+        # A sensor attached again starts its arcs over.
+        ego = bridge.ego
+        bridge._finish()
+        bridge._begin(ego, "")
+        assert bridge.active and device.attached
+        assert device._arcs == {} and device._next_arc == 0
+    finally:
+        bridge.close()
+        receiver.close()
+
+
 class _BrokenListen(Exception):
     pass
 
@@ -3547,6 +3608,62 @@ def test_no_command_follows_ended(world: _World, dbc: Path) -> None:
     # A command merged after the end is not forwarded.
     bridge._on_input(steering, types.SimpleNamespace(name="Steer", fields={"S": 0.3}))
     assert [m["type"] for m in link.sent] == ["command", "ended"]
+
+
+def test_a_scenario_starts_without_the_command_merged_before_it(
+    world: _World, dbc: Path
+) -> None:
+    # A command merged between scenarios (a last one as an ECU powers down)
+    # must not reach the next run at ``ready``: it would read as fresh, and be
+    # held for the run with on_stale=hold (#2662).
+    from autoware_carla_scenario.hils.config import InputSource, InputSpec
+
+    document = _hils_config(_mem(), dbc, lifecycle={})
+    bridge = _bridge(document, world)
+    steering = types.SimpleNamespace(
+        inputs=[InputSpec("Steer", {"steer": InputSource(field="S")})]
+    )
+    sent: List[dict[str, Any]] = []
+    bridge._link = types.SimpleNamespace(send=sent.append, close=lambda: None)
+    run_steps = bridge._run_steps
+    during_warmup: List[float] = []
+
+    def steps(phase: str, strict: bool) -> None:
+        run_steps(phase, strict)
+        for steer in during_warmup if phase == "warmup" else []:
+            bridge._on_input(
+                steering, types.SimpleNamespace(name="Steer", fields={"S": steer})
+            )
+
+    bridge._run_steps = steps
+    try:
+        bridge._on_input(
+            steering, types.SimpleNamespace(name="Steer", fields={"S": 0.7})
+        )
+        bridge._handle(("start", {"ego_id": 1, "scenario": "one"}))
+        assert [m["type"] for m in sent] == ["ready"]
+        bridge._handle(("end", {}))
+        bridge._on_input(
+            steering, types.SimpleNamespace(name="Steer", fields={"S": 0.5})
+        )
+        assert bridge.command == {"steer": 0.5}
+        sent.clear()
+        bridge._handle(("start", {"ego_id": 1, "scenario": "two"}))
+        assert [m["type"] for m in sent] == ["ready"]
+        assert bridge.command == {}
+        # What the ECUs send during the start and warmup goes out at ready.
+        bridge._handle(("end", {}))
+        bridge._on_input(
+            steering, types.SimpleNamespace(name="Steer", fields={"S": 0.5})
+        )
+        during_warmup.extend([0.1, 0.2])
+        sent.clear()
+        bridge._handle(("start", {"ego_id": 1, "scenario": "three"}))
+        assert [m["type"] for m in sent] == ["ready", "command"]
+        assert _fields(sent[-1]) == {"steer": 0.2}
+        bridge._handle(("end", {}))
+    finally:
+        bridge.close()
 
 
 # -- a peer sending what is not a message (#1367) ----------------------------------

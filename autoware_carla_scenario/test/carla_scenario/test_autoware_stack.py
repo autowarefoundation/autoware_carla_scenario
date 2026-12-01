@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import errno
 import json
+import random
+import re
 import logging
 import os
 import signal
@@ -189,6 +191,124 @@ def test_devcontainer_image_named_directly(tmp_path: Path) -> None:
 
     assert container.image == "example/autoware:dev"
     assert container.workspace_mount == "/ws"
+
+
+def test_devcontainer_local_env_resolves_in_the_image_and_container_env(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #2664: `${localEnv:VAR}` is the usual way to fill containerEnv; passed
+    # on as that text, rcl refuses ROS_DOMAIN_ID and no node starts.  An
+    # entry naming what only a dev container tool resolves is left out.
+    ws = tmp_path / "ws"
+    (ws / ".devcontainer" / "custom").mkdir(parents=True)
+    (ws / ".devcontainer" / "custom" / "devcontainer.json").write_text(
+        json.dumps(
+            {
+                "image": "example/autoware:${localEnv:TAG:dev}",
+                "containerEnv": {
+                    "ROS_DOMAIN_ID": "${localEnv:ROS_DOMAIN_ID}",
+                    "MIDDLEWARE": "${localEnv:MIDDLEWARE:cyclonedds}",
+                    "UNSET": "${localEnv:NOT_SET}",
+                    # No escape in devcontainer.json: only Compose's.
+                    "DOLLARS": "$${HOME}",
+                    "PATH": "${containerEnv:PATH}:/opt/x",
+                    "WS": "${localWorkspaceFolder}",
+                },
+            }
+        )
+    )
+
+    container = read_devcontainer(
+        ws, "custom", env={"ROS_DOMAIN_ID": "7", "HOME": "/h"}
+    )
+
+    assert container.image == "example/autoware:dev"
+    assert dict(container.environment) == {
+        "ROS_DOMAIN_ID": "7",
+        "MIDDLEWARE": "cyclonedds",
+        "UNSET": "",
+        "DOLLARS": "$/h",
+    }
+    assert "PATH=${containerEnv:PATH}" in caplog.text
+    assert "WS=${localWorkspaceFolder}" in caplog.text
+
+
+def test_a_devcontainer_image_naming_an_unresolvable_variable_is_an_error(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "ws"
+    (ws / ".devcontainer" / "custom").mkdir(parents=True)
+    (ws / ".devcontainer" / "custom" / "devcontainer.json").write_text(
+        '{"image": "example/${localWorkspaceFolderBasename}:dev"}'
+    )
+
+    with pytest.raises(DevContainerError, match="set the image explicitly"):
+        read_devcontainer(ws, "custom", env={})
+
+
+def test_an_image_named_outright_keeps_the_devcontainers_mount_and_env(
+    tmp_path: Path, fake_docker
+) -> None:
+    # #2664: a devcontainer image naming what cannot be resolved here is no
+    # error when the launcher names the image itself, and the dev
+    # container's workspace mount and containerEnv are still used.
+    docker, _calls = fake_docker
+    ws = tmp_path / "ws"
+    (ws / ".devcontainer" / "universe-devel-cuda").mkdir(parents=True)
+    (ws / ".devcontainer" / "universe-devel-cuda" / "devcontainer.json").write_text(
+        json.dumps(
+            {
+                "image": "example/${localWorkspaceFolderBasename}:dev",
+                "workspaceFolder": "/ws",
+                "containerEnv": {"ROS_DOMAIN_ID": "3"},
+            }
+        )
+    )
+    launcher = _docker_launcher(ws, docker, image="example/autoware:mine")
+
+    container = launcher._resolve_container()
+
+    assert container.image == "example/autoware:mine"
+    assert container.workspace_mount == "/ws"
+    assert dict(container.environment) == {"ROS_DOMAIN_ID": "3"}
+
+
+def test_an_image_named_outright_stands_in_for_a_built_compose_service(
+    tmp_path: Path,
+) -> None:
+    ws = _workspace(tmp_path)
+    compose = ws / "docker" / "devcontainer" / "universe-devel-cuda.compose.yaml"
+    text = compose.read_text()
+    line = "    image: ghcr.io/autowarefoundation/autoware:universe-devel-cuda-${ROS_DISTRO:-jazzy}\n"
+    assert line in text
+    compose.write_text(text.replace(line, "    build: .\n"))
+
+    container = read_devcontainer(
+        ws, "universe-devel-cuda", env={}, image="example/autoware:mine"
+    )
+
+    assert container.image == "example/autoware:mine"
+    assert container.workspace_mount == "/home/aw/autoware"
+    assert container.environment["HOST_UID"] == "1000"
+
+
+def test_compose_dollar_dollar_is_a_literal_dollar(tmp_path: Path) -> None:
+    # #2664: `$$` is Compose's escape, in an environment value and in a
+    # volume, which is not interpolated a second time.
+    ws = _workspace(tmp_path)
+    compose = ws / "docker" / "devcontainer" / "universe-devel-cuda.compose.yaml"
+    text = compose.read_text()
+    line = "      - CMAKE_CUDA_ARCHITECTURES=86;89\n"
+    assert line in text
+    mount = "      - ../..:/home/aw/autoware\n"
+    assert mount in text
+    text = text.replace(line, line + "      - PROMPT=$${HOME}\n")
+    compose.write_text(text.replace(mount, "      - ../..:/home/aw/$${HOME}\n"))
+
+    container = read_devcontainer(ws, "universe-devel-cuda", env={"HOME": "/h"})
+
+    assert container.environment["PROMPT"] == "${HOME}"
+    assert container.workspace_mount == "/home/aw/${HOME}"
 
 
 def test_missing_devcontainer_variant_lists_the_ones_there(tmp_path: Path) -> None:
@@ -1127,6 +1247,72 @@ def test_docker_launcher_removes_leftover_containers(
         ["rm", "--force", "dead01", "other2", "legacy1", "legacy3", "legacy4"]
     ]
     assert "other1 legacy2 legacy5 legacy6 other3" in caplog.text
+
+
+def test_container_names_carry_a_token_of_the_launchers_own(
+    tmp_path: Path, fake_docker
+) -> None:
+    # #2664: a killed run's leftover, named after a host and pid a later run
+    # comes back with (the packed image as PID 1), must not hold that run's
+    # names: each launcher's names carry a random token after the pid.
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    names: list[str] = []
+    for _ in range(2):
+        # A scenario's global seed does not repeat the token.
+        random.seed(0)
+        launcher = _docker_launcher(ws, docker)
+        launcher.start(name="x", bridge_address="localhost:1")
+        try:
+            _wait_for(lambda: len(_stack_runs(calls())) == len(names) + 1)
+        finally:
+            launcher.close()
+        run = _stack_runs(calls())[-1]
+        names.append(run[run.index("--name") + 1])
+    for name in names:
+        assert re.fullmatch(rf"acs-autoware-{os.getpid()}-[0-9a-f]{{8}}-000", name)
+    assert names[0] != names[1]
+
+
+def test_running_containers_of_this_processs_own_owner_are_named_not_removed(
+    tmp_path: Path,
+    fake_docker,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # #2664: one labelled with this process's own host and pid may be a
+    # killed earlier run's stack (the packed image as PID 1) still
+    # publishing, or another launcher's of this process: kept, but a running
+    # one is named in a warning.
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    owner = f"{socket.gethostname()}:{os.getpid()}"
+    monkeypatch.setenv(
+        "FAKE_DOCKER_PS",
+        "\n".join(
+            [
+                f"mine01\trunning\t{owner}",
+                f"mine02\trunning\t{owner}",
+                f"mine03\texited\t{owner}",
+            ]
+        ),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        _docker_launcher(ws, docker).prepare()
+
+    assert not [
+        c
+        for c in calls()
+        if c[:2] == ["rm", "--force"] and any(a.startswith("mine") for a in c)
+    ]
+    (warning,) = [
+        r.getMessage() for r in caplog.records if "own host and pid" in r.getMessage()
+    ]
+    assert "mine01 mine02" in warning
+    assert "mine03" not in warning
+    assert "--pid host" in warning
+    assert "docker rm --force mine01 mine02" in warning
 
 
 def test_docker_launcher_labels_its_containers_with_their_owner(

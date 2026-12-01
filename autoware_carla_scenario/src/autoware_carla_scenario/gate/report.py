@@ -217,7 +217,10 @@ def case_changes(
     for lanelets, b_splits in base_splits.items():
         old_baseline = any(not split for split in b_splits)
         if lanelets not in cand_splits:
-            missing += 1 if old_baseline else len(b_splits)
+            # A record without a split is one of the split cases of its
+            # lanelets, if any, as the case coverage counts it
+            # (``criteria._case_coverage``, #2662).
+            missing += len({split for split in b_splits if split}) or 1
             continue
         c_splits = cand_splits[lanelets]
         if old_baseline or any(not split for split in c_splits):

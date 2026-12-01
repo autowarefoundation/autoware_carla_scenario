@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from decimal import Decimal
 import logging
 import math
 import os
@@ -632,6 +633,30 @@ def test_the_settings_refuse_a_bad_value(field: str, value: Any, message: str) -
     with pytest.raises(ValueError, match=re.escape(message)):
         cr_session.configure_commonroad_metrics(**{field: value})
     assert cr_session.commonroad_settings() is before
+
+
+def test_numpy_settings_reach_the_worker_as_json() -> None:
+    """A numpy scalar (a sweep's draw) is kept as a Python float, so the
+    worker's ``init`` request, which is JSON, can be sent."""
+    settings = cr_session.CommonRoadSettings(
+        dt=np.float32(0.1),  # type: ignore[arg-type]
+        radius_m=np.float32(50.0),  # type: ignore[arg-type]
+        horizon_s=np.float64(3.0),  # type: ignore[arg-type]
+        period_s=np.float32(0.5),  # type: ignore[arg-type]
+        metric_periods_s={"crime_ttc_s": Decimal("0.5")},  # type: ignore[dict-item]
+    )
+    sent = json.loads(json.dumps(settings.worker_settings()))
+    assert sent["dt"] == pytest.approx(0.1)
+    assert sent["radius_m"] == 50.0
+    assert sent["horizon_steps"] == 30
+    for value in (
+        settings.dt,
+        settings.radius_m,
+        settings.horizon_s,
+        settings.period_s,
+        settings.period_for("crime_ttc_s"),
+    ):
+        assert type(value) is float
 
 
 def test_none_settings_are_their_defaults() -> None:

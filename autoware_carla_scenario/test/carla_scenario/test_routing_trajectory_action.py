@@ -575,6 +575,74 @@ class TestWho:
         assert driven.actor.teleports == 0
         assert driven.released == 0
 
+    @pytest.mark.parametrize("mode", [RoutingMode.POSITION, RoutingMode.FOLLOW])
+    def test_a_refused_run_ends_with_one_warning(
+        self, mode: RoutingMode, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # #2687: it warned every tick and held the ego's movement for ever.
+        from autoware_carla_scenario.actions.base import control_holder
+        from autoware_carla_scenario.control_domain import ControlDomain
+
+        driven = _Entity(_Actor(), use_autopilot=False)
+        register_entity("ego", driven)
+        try:
+            action = _route("ego", _line(), TrajectoryTiming(), mode=mode)
+            with caplog.at_level("WARNING"):
+                action.tick(_World(), 0.0)
+                assert action.finished
+                # Over on its trigger's call: the ego's movement is held for
+                # that tick alone.
+                assert control_holder("ego", ControlDomain.LATERAL, 0.0) is not None
+                assert control_holder("ego", ControlDomain.LATERAL, _DT) is None
+                _run(action, driven.actor, 0.5, start=_DT)
+        finally:
+            unregister_entity("ego")
+        assert action.state is ActionState.COMPLETE
+        refused = [r for r in caplog.records if "external stack" in r.getMessage()]
+        assert len(refused) == 1
+        assert driven.actor.teleports == 0
+        assert driven.released == 0
+
+    def test_a_repeating_refused_run_warns_once_a_run(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        driven = _Entity(_Actor(), use_autopilot=False)
+        register_entity("ego", driven)
+        try:
+            action = _route("ego", _line(), TrajectoryTiming(), once=False)
+            with caplog.at_level("WARNING"):
+                # Fires at 0, ends, back to standby, fires again at 0.15.
+                _run(action, driven.actor, 0.2)
+        finally:
+            unregister_entity("ego")
+        refused = [r for r in caplog.records if "external stack" in r.getMessage()]
+        assert len(refused) == 2
+
+    def test_an_entity_without_an_actor_is_waited_for_and_warned_about_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # #2687: a mesoscopic entity far off has no actor; it was warned
+        # about every tick.  It may get one later, so the run waits.
+        waiting = _Entity(_Actor())
+        actor = waiting.actor
+        waiting.actor = None  # type: ignore[assignment]
+        register_entity("npc8", waiting)
+        try:
+            action = _route("npc8", _line(), TrajectoryTiming())
+            with caplog.at_level("WARNING"):
+                _run(action, actor, 0.5)
+                assert action.state is ActionState.RUNNING
+                assert not action.finished
+                waiting.actor = actor
+                _run(action, actor, 2.5, start=0.5)
+        finally:
+            unregister_entity("npc8")
+        no_actor = [r for r in caplog.records if "has no actor" in r.getMessage()]
+        assert len(no_actor) == 1
+        # Begun when it got its actor, and followed to the end.
+        assert action.state is ActionState.COMPLETE
+        assert actor.x == pytest.approx(20.0)
+
     def test_a_walker_is_placed_by_its_middle_and_animated(self) -> None:
         walker = _Entity(_Actor(type_id="walker.pedestrian.0001"))
         register_entity("walker1", walker)

@@ -162,6 +162,10 @@ through `NISHISHINJUKU_XODR_PATH` has the same hash. The map is told by
 `map.name`, and by `map.source` and `map.pack`, which name a revision; what
 the files held is in each run's trajectory log, whose
 [`map`](trajectory_log.md#records) record has each map file's SHA-256.
+Nor is `map.no_3d_model_lanelet_ids` (`MAP_SWEEP_SETTINGS`): only a sweep's
+constraints read it, and a concrete case's picks are already resolved into
+its config, so `detect-no-3d-model` adding or reordering an id in a map's
+config leaves every case's hash as it was (#2676).
 Likewise, of `traffic.options`, where the traffic backend caches its SUMO
 networks on this machine (`cache_dir`), the SUMO executable it runs
 (`binary`) and whether it records SUMO's floating car data (`fcd_output`)

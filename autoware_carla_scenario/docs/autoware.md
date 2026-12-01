@@ -90,6 +90,16 @@ What happens:
       Compose service it names -- the same image and the same path
       (`/home/aw/autoware`) VS Code uses. colcon writes absolute paths into
       `install/`, so a workspace built in VS Code runs here, and the reverse.
+      Compose's variables (`${VAR}`, `${VAR:-default}`, `${VAR-default}`)
+      resolve against the launcher's environment, and in a Compose file
+      `$$` is a literal `$`. A `devcontainer.json` that names its `image`
+      and `containerEnv` itself resolves `${localEnv:VAR}` and
+      `${localEnv:VAR:default}` there too, as the dev container CLI does (the
+      default ends at the next `:`), and keeps `$$` as it is. A
+      `containerEnv` entry naming a variable that cannot be resolved here
+      (`${containerEnv:VAR}`, `${localWorkspaceFolder}`) or a malformed one
+      (`${localEnv}`) is left out, with a warning; an `image` naming one is
+      an error unless `autoware.launcher.image` names the image instead.
     - What the stack needs is installed into an image of its own, made from
       the dev container's and tagged `autoware-carla-scenario-deps:<digest>`:
       the `scenario_bridge` node's `python3-grpcio` and `python3-protobuf`
@@ -166,7 +176,21 @@ What happens:
       in the launcher's pid namespace, so the runs on a host are assumed to
       share it: a run inside a container of its own (a pid namespace of its
       own) that keeps the host's name could take another run's live stack
-      for a leftover. Two of your own runs on one
+      for a leftover. A leftover whose owner is the launcher's own host and
+      pid -- left by a killed run that came back with both, as the
+      [packed image](docker.md) run as PID 1 with `--network host` does --
+      reads as live and is not removed: from a pid namespace of its own, a
+      dead run cannot be told from another one running beside it. Its nodes
+      keep publishing into the ROS graph of the runs after it, so the
+      launcher names each such container that is still running in a
+      warning. Run such
+      an image with `--pid host` as well, so that pids are the host's, or
+      remove the leftovers by hand:
+      `docker ps --all --filter label=autoware_carla_scenario.owner=<host>:<pid>`
+      lists them and `docker rm --force <id>...` removes them. They do not
+      block a later run: a container's name is
+      `<container_prefix>-<pid>-<token>-<nnn>` (`-deps`, `-build`), the token a
+      random one of the launcher's own. Two of your own runs on one
       host each need ports and ROS domains of their own, which SLURM tasks are
       given ([slurm.md](slurm.md#ros-domains)) and two local batches are not.
     - Every docker call the launcher makes for its answer (`docker ps`,
@@ -665,7 +689,7 @@ From Python, `AutowareEgoEntity(config, bridge=..., native_autoware_interface=Tr
 On CARLA 1.0 the server itself publishes the sensors and the vehicle status
 and applies Autoware's control commands, so the Python bridge of
 `autoware_carla_interface` is not needed.
-[`autoware_carla_interface_v2`](https://github.com/hakuturu583/autoware_carla_interface_v2)
+[`autoware_carla_interface_v2`](https://github.com/autowarefoundation/autoware_carla_interface_v2)
 is the rclpy node that is left; its `autoware_carla_scenario.launch.xml` starts
 Autoware (`e2e_simulator.launch.xml` with `launch_simulator_interface:=false`)
 and the node in scenario mode, which attaches to the scenario's ego and spawns

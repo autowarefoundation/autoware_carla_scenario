@@ -69,10 +69,11 @@ a backend is said to take (backends.<name>.gpu_memory_mb / memory_mb).
 The GPU memory is checked on the GPUs `docker run` gives the container:
 
 - `gpus: auto`: the GPU the preparer places it on, and it is started with
-  `--gpus device=<that GPU>`. Each of these, the largest first, is placed on
-  the GPU with the most room left. When that leaves one without room, the
-  other ways to place them are tried, and the run is refused only when none
-  fits them all; the message then names the ones the first placement left out;
+  `--gpus device=<that GPU>` (by UUID under `CUDA_VISIBLE_DEVICES`). Each of
+  these, the largest first, is placed on the GPU with the most room left.
+  When that leaves one without room, the other ways to place them are tried,
+  and the run is refused only when none fits them all; the message then names
+  the ones the first placement left out;
 - `gpus: device=N`: GPU `N`;
 - `gpus: '"device=N,M"'` (quoted, as `docker run --gpus` takes a list): each
   GPU listed. Without the quotes (`gpus: device=N,M`) it is refused before
@@ -98,9 +99,18 @@ what others are about to take:
 - Another run on the same host that has started a backend that is still
   loading has not taken its GPU memory yet. Two runs that prepare at the same
   time can both pass the check and run out of GPU memory when they load.
-- `CUDA_VISIBLE_DEVICES` is read as `nvidia-smi`'s indices or UUIDs. Where
-  SLURM renumbers a job's GPUs from 0, set `gpus: device=N` to the host's index
-  instead.
+- `CUDA_VISIBLE_DEVICES` is read as `nvidia-smi`'s indices or UUIDs, and a
+  GPU index -- the one `auto` is placed on, `device=N`, `"device=N,M"`, a
+  count's `0` to `N-1` -- is `nvidia-smi`'s as this process sees it. Inside a
+  SLURM job whose cgroup renumbers its GPUs from 0, that is the job's own
+  numbering (host GPU 3 seen as 0: `gpus: device=0`, not `device=3`), while
+  the docker daemon runs outside the job and counts the host's. So with
+  `CUDA_VISIBLE_DEVICES` set, every GPU named by index reaches docker by the
+  UUID `nvidia-smi` gives it (`--gpus device=GPU-...`, or
+  `--gpus '"device=GPU-a,GPU-b"'` for several) -- the GPU the memory was
+  checked on (#2669). Without `CUDA_VISIBLE_DEVICES` the indices are the
+  host's and are passed on as they are (`--gpus device=N`, `--gpus N`), as
+  they are when `nvidia-smi` does not list one.
 - With `CUDA_VISIBLE_DEVICES` set, `gpus: all` (and `auto` with
   `gpu_memory_mb: 0`) gives the container the visible GPUs alone, by the
   UUIDs `nvidia-smi` gives them (`--gpus device=GPU-...`, or
@@ -180,6 +190,10 @@ The settings every container backend shares:
   above 0;
 - `gpu_memory_mb` and `memory_mb` are whole numbers, not negative;
 - `docker_args` is a list (`[--shm-size=8g]`), never a string.
+
+A mount's host path (ARDY's `hf_home`) has `~` expanded and a relative one
+taken from the working directory, so `hf_home: hf_cache` mounts
+`$PWD/hf_cache`, not a docker named volume called `hf_cache` (#2669).
 
 ARDY's own settings: `model` and `hf_home` are non-empty text, and
 `acceleration` is `none`, `compile` or `trt`. A `false`, a number or `''` is

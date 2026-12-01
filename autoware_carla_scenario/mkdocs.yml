@@ -105,6 +105,7 @@ nav:
   - Logical Scenarios from Routes: logical_scenarios.md
   - Gates for Logical Scenarios: gate.md
   - Running a Batch on SLURM: slurm.md
+  - Running a Batch on Flyte: flyte.md
   - Crash Reports: crash_reports.md
   - Coverage: coverage.md
   - ODD: odd.md
