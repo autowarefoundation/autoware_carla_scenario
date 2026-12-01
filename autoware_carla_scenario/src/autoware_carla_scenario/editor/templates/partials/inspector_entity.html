@@ -20,6 +20,19 @@
     <input type="text" name="vehicle_type" class="ed-input mono" style="font-size:11.5px"
            value="{{ target.vehicle_type }}"></label>
   </div>
+  {# Paint is a vehicle blueprint's attribute; a walker has none, so the
+     field shows on a pedestrian only to clear a value the validator refuses. #}
+  {% if target.kind != 'pedestrian' or target.color %}
+  <div class="ed-field">
+    <label class="ed-labelled"><span class="ed-label">Colour</span>
+    <input type="text" name="color" class="ed-input mono" value="{{ target.color or '' }}"
+           list="entity-colors" placeholder="the blueprint's own"></label>
+    <datalist id="entity-colors">
+      {% for name in named_colors %}<option value="{{ name }}">{% endfor %}
+    </datalist>
+    <p class="ed-help">R,G,B (0-255), e.g. 50,50,50, or a name: {{ named_colors|join(', ') }}. Set as the blueprint's color attribute when it spawns.</p>
+  </div>
+  {% endif %}
   {# A pedestrian has no initial speed -- a walk card sets how fast it goes --
      so the field is shown for one only to clear a value the validator refuses. #}
   {% if target.kind != 'pedestrian' or target.initial_speed_kmh %}

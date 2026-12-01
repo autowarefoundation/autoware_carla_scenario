@@ -95,7 +95,10 @@ __all__ = [
     "DocumentSweep",
     "NumberOrExpression",
     "FlagOrExpression",
+    "NAMED_COLORS",
+    "COLOR_KINDS",
     "can_be_disabled",
+    "color_attribute",
     "new_object_id",
 ]
 
@@ -580,6 +583,55 @@ AUTO_MODEL = "auto"
 PEDESTRIAN_AUTO_MODELS: tuple[str, ...] = (AUTO_MODEL, "auto:child", "auto:adult")
 
 
+#: The colours an entity's :attr:`Entity.color` may name, and the ``R,G,B``
+#: (0-255) each is.  Euro NCAP's obstruction vehicles are "of a dark colour"
+#: (AEB C2C protocol, Appendix B): ``black`` or ``dark_grey`` say so.
+NAMED_COLORS: dict[str, tuple[int, int, int]] = {
+    "black": (10, 10, 10),
+    "dark_grey": (50, 50, 50),
+    "grey": (128, 128, 128),
+    "silver": (192, 192, 192),
+    "white": (245, 245, 245),
+    "red": (200, 20, 20),
+    "dark_red": (100, 10, 10),
+    "blue": (20, 40, 200),
+    "dark_blue": (10, 20, 80),
+    "green": (20, 160, 40),
+    "dark_green": (10, 60, 20),
+    "yellow": (230, 200, 20),
+    "orange": (240, 120, 20),
+}
+#: The kinds of entity a colour is applied to: those spawned from a vehicle
+#: blueprint, whose ``color`` attribute it sets.
+COLOR_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle"})
+
+
+def color_attribute(text: str) -> str:
+    """The blueprint ``color`` attribute *text* (an :attr:`Entity.color`)
+    stands for: ``"R,G,B"``, each 0-255.
+
+    *text* is ``"R,G,B"`` -- three whole numbers 0-255, spaces allowed -- or a
+    name of :data:`NAMED_COLORS`, in any case, with ``-`` or a space for
+    ``_`` and ``gray`` for ``grey``.
+
+    Raises:
+        ValueError: When it is neither, saying what it should be.
+    """
+    raw = str(text).strip()
+    name = raw.lower().replace("-", "_").replace(" ", "_").replace("gray", "grey")
+    if name in NAMED_COLORS:
+        return ",".join(str(c) for c in NAMED_COLORS[name])
+    parts = [part.strip() for part in raw.split(",")]
+    if len(parts) == 3 and all(part.isdigit() for part in parts):
+        channels = [int(part) for part in parts]
+        if all(0 <= c <= 255 for c in channels):
+            return ",".join(str(c) for c in channels)
+    raise ValueError(
+        f"{raw!r} is no colour: write it R,G,B (three whole numbers 0-255, "
+        "e.g. 50,50,50) or one of " + ", ".join(sorted(NAMED_COLORS)) + "."
+    )
+
+
 class EntitySize(_Node):
     """The size of the box an entity is to fill, in metres."""
 
@@ -637,6 +689,11 @@ class Entity(_Node):
     #: only an ``autoware`` ego is a validation error for: it plans its own
     #: route and will not move without one.
     goal: Optional[GoalSpec] = None
+    #: The vehicle's colour: ``"R,G,B"`` (0-255) or a name of
+    #: :data:`NAMED_COLORS`, set as its blueprint's ``color`` attribute when
+    #: it spawns (:func:`color_attribute`).  ``None`` leaves the blueprint's
+    #: own.  Only for a kind of :data:`COLOR_KINDS`.
+    color: Optional[str] = None
     #: Whether the entity takes part in the run: ``false`` (or an expression
     #: that is 0 for the case) and it is not spawned, and its actions are not
     #: built.  Never false for the ego, which every run has.
@@ -2209,8 +2266,9 @@ class ScenarioDocument(_Node):
         A document with no route search says nothing about one, as it did
         before routes existed; a route search leaves its unset bounds out.
         Likewise a document with no gate, and a gate its unset thresholds,
-        and a document with no parameters or no sweep, and an entity or an
-        action that is ``enabled`` (the default): a document written before
+        and a document with no parameters or no sweep, an entity with no
+        colour, and an entity or an action that is ``enabled`` (the default):
+        a document written before
         they existed dumps (and digests) as it did.
         """
         out = self.model_dump(mode="json", by_alias=True)
@@ -2219,6 +2277,8 @@ class ScenarioDocument(_Node):
         for entity in out["entities"]:
             if entity.get("enabled") is True:
                 entity.pop("enabled")
+            if entity.get("color") is None:
+                entity.pop("color", None)
         for action in out["actions"]:
             if action.get("enabled") is True:
                 action.pop("enabled")

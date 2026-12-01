@@ -260,6 +260,8 @@ class DeclarativeScenario(BaseScenario):
                 self._case_tags,
             )
         self._document = self._compiled.document
+        # After validation, which refuses a colour that is none.
+        self._apply_ego_color()
         for warning in self._compiled.warnings:
             logger.warning("%s: %s", warning.path, warning.message)
 
@@ -402,6 +404,18 @@ class DeclarativeScenario(BaseScenario):
         if self.goal_pose is not None or ego is None or ego.goal is None:
             return
         self.goal_pose = Lanelet2Pose(lanelet_id=ego.goal.lanelet_id, s=ego.goal.s)
+
+    def _apply_ego_color(self) -> None:
+        """Paint the ego the colour the document names, unless the run's ego
+        config names one.
+
+        The runner spawns the ego from :attr:`ego_config` after
+        :meth:`setup`, so the colour lands there, as the goal does.
+        """
+        ego = self._document.ego
+        if ego is None or ego.color is None or self.ego_config.color is not None:
+            return
+        self.ego_config.color = entity_color(ego)
 
     @property
     def document(self) -> ScenarioDocument:
@@ -917,6 +931,7 @@ class DeclarativeScenario(BaseScenario):
                     spawn_retry_t_step=self.ego_config.spawn_retry_t_step,
                     spawn_retry_z_step=self.ego_config.spawn_retry_z_step,
                     ground_projection=self._ground_projection,
+                    color=entity_color(entity),
                 )
             )
         pose = _spawn_pose(entity)
@@ -944,8 +959,20 @@ class DeclarativeScenario(BaseScenario):
                 spawn_retry_t_step=self.ego_config.spawn_retry_t_step,
                 spawn_retry_z_step=self.ego_config.spawn_retry_z_step,
                 ground_projection=self._ground_projection,
+                color=entity_color(entity),
             )
         )
+
+
+def entity_color(entity: Entity) -> Optional[str]:
+    """*entity*'s colour as its blueprint's ``color`` attribute takes it,
+    ``"R,G,B"``: its :attr:`~.authoring.models.Entity.color` read by
+    :func:`~.authoring.models.color_attribute`; ``None`` for none."""
+    from .authoring.models import color_attribute  # noqa: PLC0415
+
+    if entity.color is None:
+        return None
+    return color_attribute(entity.color)
 
 
 def _vehicle_type(entity: Entity, world: "object") -> str:

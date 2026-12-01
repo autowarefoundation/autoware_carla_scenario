@@ -1571,6 +1571,10 @@ class EditorService:
                 # refuses one beside a named blueprint; the inspector has no
                 # size field to clear it from, so naming the blueprint does.
                 entity.size = None
+        if "color" in form:
+            # Stored as written -- the validator says what a colour is --
+            # and blank for the blueprint's own.
+            entity.color = str(form["color"]).strip() or None
         if "initial_speed_kmh" in form:
             entity.initial_speed_kmh = _as_number_or_expression(
                 form["initial_speed_kmh"], "Initial speed", entity.initial_speed_kmh

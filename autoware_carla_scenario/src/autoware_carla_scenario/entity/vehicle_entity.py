@@ -88,6 +88,10 @@ class VehicleEntityConfig:
     #: Accepted for compatibility and unused: the spawn retries shift the
     #: resolved spawn transform rather than re-snapping it to the ground.
     ground_projection: Optional["GroundProjectionConfig"] = None
+    #: The vehicle's paint, ``"R,G,B"`` (0-255), set as its blueprint's
+    #: ``color`` attribute when it spawns (:func:`~._spawn.spawn_vehicle_actor`);
+    #: ``None`` leaves the blueprint's own.
+    color: Optional[str] = None
 
     def __post_init__(self) -> None:
         # Stored as a string: CARLA's role_name is one, every reader converts
@@ -133,6 +137,7 @@ def _same_vehicle_config(a: VehicleEntityConfig, b: VehicleEntityConfig) -> bool
         and a.spawn_retry_z_step == b.spawn_retry_z_step
         and a.od_pose == b.od_pose
         and a.ground_projection == b.ground_projection
+        and a.color == b.color
     )
 
 
@@ -159,7 +164,8 @@ def _vehicle_config_repr_fields(config: VehicleEntityConfig) -> str:
         f"spawn_retry_t_step={config.spawn_retry_t_step!r}, "
         f"spawn_retry_z_step={config.spawn_retry_z_step!r}, "
         f"od_pose={config.od_pose!r}, "
-        f"ground_projection={config.ground_projection!r}"
+        f"ground_projection={config.ground_projection!r}, "
+        f"color={config.color!r}"
     )
 
 
@@ -279,6 +285,7 @@ class VehicleEntity(BackendDriven):
             spawn_retry_t_step=self._config.spawn_retry_t_step,
             spawn_retry_z_step=self._config.spawn_retry_z_step,
             ground_projection=self._config.ground_projection,
+            color=self._config.color,
         )
         return self._vehicle
 
@@ -416,6 +423,7 @@ class MotorcycleEntityConfig(VehicleEntityConfig):
         spawn_retry_z_step: float = 0.5,
         od_pose: Optional["OpenDrivePose"] = None,
         ground_projection: Optional["GroundProjectionConfig"] = None,
+        color: Optional[str] = None,
     ) -> None:
         super().__init__(
             role_name=role_name,
@@ -427,6 +435,7 @@ class MotorcycleEntityConfig(VehicleEntityConfig):
             spawn_retry_z_step=spawn_retry_z_step,
             od_pose=od_pose,
             ground_projection=ground_projection,
+            color=color,
         )
         # Never the ego, so not ``Ego`` either (#2046).
         _refuse_ego_role_name(self.role_name, "a motorcycle")
@@ -637,6 +646,7 @@ class EmergencyVehicleEntityConfig(VehicleEntityConfig):
         od_pose: Optional["OpenDrivePose"] = None,
         ground_projection: Optional["GroundProjectionConfig"] = None,
         emergency: bool = False,
+        color: Optional[str] = None,
     ) -> None:
         super().__init__(
             role_name=role_name,
@@ -648,6 +658,7 @@ class EmergencyVehicleEntityConfig(VehicleEntityConfig):
             spawn_retry_z_step=spawn_retry_z_step,
             od_pose=od_pose,
             ground_projection=ground_projection,
+            color=color,
         )
         # Never the ego, so not ``Ego`` either (#2046).
         _refuse_ego_role_name(self.role_name, "an emergency vehicle")

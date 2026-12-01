@@ -948,6 +948,18 @@ straight ahead of it).
   ```yaml
   - {id: child, kind: pedestrian, vehicle_type: "auto:child", spawn: {hidden: true}}
   ```
+* `color` paints a vehicle, the ego or a motorcycle: `"R,G,B"` (three whole
+  numbers 0-255, `"50,50,50"`) or a name -- `black`, `dark_grey`, `grey`,
+  `silver`, `white`, `red`, `dark_red`, `blue`, `dark_blue`, `green`,
+  `dark_green`, `yellow`, `orange` (`NAMED_COLORS`; any case, `gray` for
+  `grey`). It is set as the blueprint's `color` attribute when the vehicle
+  spawns, directly, whatever colours the blueprint recommends; a blueprint
+  with no such attribute spawns in its own colour, which the run warns of
+  once per blueprint. Unset, the blueprint's own. Euro NCAP's obstruction
+  vehicles are "of a dark colour" (Appendix B): `color: dark_grey`. A
+  malformed colour, or one on a pedestrian (a walker has none), is a
+  validation error. The ego's lands on the run's ego config
+  (`EgoConfig.color`) unless the run already set one.
 * A `motorcycle` (`kind: motorcycle`) is an NPC vehicle on a motorcycle's
   blueprint (`MotorcycleEntity`) and may do whatever a `vehicle` may. Its
   `vehicle_type` is `auto` by default: whichever motorcycle the running CARLA
@@ -1187,6 +1199,7 @@ entities:
   - {id: gvt, kind: vehicle, spawn: {hidden: true}}
   - id: obstruction_1
     kind: vehicle
+    color: dark_grey               # Appendix B: "of a dark colour"
     enabled: "${obstructed == 1}"  # spawned in the Standard Range only
     spawn: {hidden: true}
   # obstruction_2, obstruction_3 alike

@@ -100,7 +100,7 @@ class TestASubclassComparesItsOwnState:
             "spawn_location=SpawnPointIndex(value=1), vehicle_type='', "
             "initial_speed_kmh=0.0, spawn_retry_max_count=0, "
             "spawn_retry_t_step=0.1, spawn_retry_z_step=0.5, od_pose=None, "
-            "ground_projection=None, emergency=True)"
+            "ground_projection=None, color=None, emergency=True)"
         )
 
     def test_the_emergency_config_still_compares_its_vehicle_fields(self) -> None:

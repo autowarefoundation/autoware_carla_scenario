@@ -843,6 +843,13 @@ defaults leave out is drawn greyed on the canvas, its expression (`if
 ${obstructed == 1}`) or `disabled` beside its title; an action is greyed with
 its entity.
 
+Every entity card but a pedestrian's has a *Colour* field: `R,G,B` (0-255,
+`50,50,50`) or a name it offers (`dark_grey`, `black`, ...), set as the
+vehicle blueprint's `color` attribute when it spawns; blank keeps the
+blueprint's own ([Entities in a logical
+scenario](logical_scenarios.md#entities-in-a-logical-scenario)). What it holds
+is stored as written and judged by the validator.
+
 ## Ego: who drives, and where to
 
 The ego's inspector opens with **Driven by** — the stack that drives it, exported

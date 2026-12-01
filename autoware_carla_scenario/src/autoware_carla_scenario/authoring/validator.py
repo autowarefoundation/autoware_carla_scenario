@@ -19,6 +19,7 @@ from typing import Any, Literal, Optional
 from .models import (
     AUTO_MODEL,
     PEDESTRIAN_AUTO_MODELS,
+    COLOR_KINDS,
     SIGNAL_STATE_NAMES,
     ActionNode,
     BindingRef,
@@ -30,6 +31,7 @@ from .models import (
     ScenarioDocument,
     actor_kind,
     can_be_disabled,
+    color_attribute,
     condition_refs,
 )
 from ..route.model import anchor_problem, parse_anchor, parse_cross, parse_route_search
@@ -1821,6 +1823,7 @@ def _check_entity(
     _check_entity_numbers(out, path, entity)
     _check_goal(out, path, entity, routed=routed_goal)
     _check_model(out, path, entity)
+    _check_color(out, path, entity)
     _check_unread_fields(out, path, entity)
     spawn = entity.spawn
     if routed and (entity.kind == "ego" or spawn.hidden):
@@ -1977,6 +1980,31 @@ def _checked_walker_age(out: _Collector, path: str, entity: Entity) -> bool:
         )
         return True
     return False
+
+
+def _check_color(out: _Collector, path: str, entity: Entity) -> None:
+    """Check an entity's colour: ``R,G,B`` or a known name, on a kind spawned
+    from a vehicle blueprint (whose ``color`` attribute it sets).
+
+    A walker blueprint has no colour to set, so one on a pedestrian would be
+    dropped in silence; it is refused instead.  Whether the blueprint the run
+    spawns has the attribute only the server can say: the run warns when it
+    has not (``entity._spawn.spawn_vehicle_actor``).
+    """
+    if entity.color is None:
+        return
+    if entity.kind not in COLOR_KINDS:
+        out.error(
+            f"{path}.color",
+            f"A {entity.kind} has no colour to set: a colour is a vehicle "
+            "blueprint's color attribute. Remove it.",
+            entity.id,
+        )
+        return
+    try:
+        color_attribute(entity.color)
+    except ValueError as exc:
+        out.error(f"{path}.color", str(exc), entity.id)
 
 
 def _check_model(out: _Collector, path: str, entity: Entity) -> None:

@@ -146,10 +146,31 @@ def built_entities(document: ScenarioDocument) -> dict[str, Any]:
     return built
 
 
+def _ego_config(document: ScenarioDocument) -> str:
+    """The ego config a run of *document* spawns the ego from, after the
+    scenario has put its own on it (the colour)."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario import EgoConfig, SpawnTransform
+    from autoware_carla_scenario.declarative import DeclarativeScenario
+
+    scenario = DeclarativeScenario(
+        EgoConfig(spawn_location=SpawnTransform(carla.Transform())),
+        spawn_pose=Lanelet2Pose(lanelet_id=242, s=0.0),
+        document=document,
+    )
+    return repr(scenario.ego_config.color)
+
+
 def _runtime(document: ScenarioDocument) -> dict[str, Any]:
     """Everything of *document* that reaches a run."""
     export = resolved_config(document)
-    return {"export": export, "ego": _ego_spawn(export), "built": _built(document)}
+    return {
+        "export": export,
+        "ego": _ego_spawn(export),
+        "ego_config": _ego_config(document),
+        "built": _built(document),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -253,6 +274,14 @@ def _cases() -> Iterator[tuple[str, str, str, Mutation, Mutation]]:
             _set(driven_by="autoware"),
         )
         yield (kind, "goal", "carried" if ego else "refused", _nothing, goal)
+        # A vehicle blueprint's colour attribute; a walker has none.
+        yield (
+            kind,
+            "color",
+            "refused" if walker else "carried",
+            _nothing,
+            _set(color="dark_grey"),
+        )
         # A disabled entity is not built; the ego is in every run.
         yield (
             kind,
