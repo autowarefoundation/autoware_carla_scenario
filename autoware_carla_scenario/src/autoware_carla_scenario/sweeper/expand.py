@@ -229,7 +229,13 @@ def expand_sweep(
                 "expanded by one of them"
             )
         base_cases = _route_cases(
-            sweep, grid, combos, lanelet_map, [*arguments, *composed], config_value
+            sweep,
+            grid,
+            combos,
+            lanelet_map,
+            [*arguments, *composed],
+            config_value,
+            distributions,
         )
         # A route case is on its spawn.
         lanelets = [_case_lanelet(case) for case in base_cases]
@@ -368,16 +374,83 @@ def _route_cases(
     lanelet_map: Any,
     arguments: Sequence[str],
     config_value: Callable[[str], Any] | None,
+    drawn: Mapping[str, Any],
 ) -> list[list[str]]:
     """Every combination of the grid on every route match of the map:
     combinations outer, each followed by its matches.  Every case says how
     many there are in all (``scenario.route.case_count``): the cases of the
     logical scenario on this map, which a gate's case coverage counts
-    against."""
+    against.
+
+    A route search written with expressions over a document's parameters
+    (``length: {min: "${vut_speed_kmh / 3.6 * 6}"}``,
+    :mod:`autoware_carla_scenario.authoring.parameters`) is evaluated for
+    each combination, each name read as the key ``scenario.params.<name>``
+    -- the combination's value, else the run's override, the config's or
+    ``sweep.defaults``' -- and searched once per distinct search it gives.
+
+    Raises:
+        ValueError: If an expression names a parameter a distribution draws
+            (drawn after the grid is laid out) or one nothing holds a number
+            for, or has no value for a combination (naming it).
+    """
+    from ..authoring.parameters import (  # noqa: PLC0415 -- pure, no pydantic
+        PARAMS_KEY,
+        ExpressionError,
+        expression_names,
+        has_expression,
+        resolve_route_dict,
+    )
+
     route = sweep["route"]
-    matches = expand_route(route, lanelet_map, exclude=sweep.get("exclude"))
+    exclude = sweep.get("exclude")
+    if not has_expression(route):
+        matches = expand_route(route, lanelet_map, exclude=exclude)
+        searches = [matches for _ in combos]
+    else:
+        names = sorted(expression_names(route))
+        keys = {name: f"{PARAMS_KEY}.{name}" for name in names}
+        late = sorted(key for key in keys.values() if key in drawn)
+        if late:
+            raise ValueError(
+                f"sweep.route reads {', '.join(late)}, which a distribution "
+                "draws after the route is searched; enumerate it (type: values) "
+                "or derive it instead"
+            )
+        found: dict[str, list[list[str]]] = {}
+        searches = []
+        for combo in combos:
+            value_of = case_values(
+                list(keys.values()), [*combo, *arguments], config_value
+            )
+            values: dict[str, float] = {}
+            for name, key in keys.items():
+                held = constant_value(value_of(key))
+                if isinstance(held, bool) or not isinstance(held, float):
+                    raise ValueError(
+                        f"sweep.route reads {name} ({key}), which no case, "
+                        "override, config value or sweep.defaults holds a "
+                        "number for"
+                    )
+                values[name] = held
+            try:
+                resolved = resolve_route_dict(route, values)
+            except ExpressionError as exc:
+                where = " ".join(combo) or "the defaults"
+                raise ValueError(f"sweep.route at {where}: {exc}") from None
+            identity = repr(sorted(resolved.items(), key=lambda item: item[0]))
+            if identity not in found:
+                found[identity] = expand_route(resolved, lanelet_map, exclude=exclude)
+            searches.append(found[identity])
+        logger.info(
+            "sweep.route: %d combination(s) searched as %d distinct route search(es).",
+            len(combos),
+            len(found),
+        )
     cases = [
-        [*combo, *_without_case_count(match)] for combo in combos for match in matches
+        [*combo, *_without_case_count(match)]
+        for combo, matches in zip(combos, searches)
+        for match in matches
     ]
     count = f"scenario.route.case_count={len(cases)}"
     return [[*case, count] for case in cases]

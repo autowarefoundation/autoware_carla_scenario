@@ -76,7 +76,9 @@ expression over them, reads them too (:func:`document_ref` with
 config's (:func:`document_sweep_dict`), each parameter name spelled as its key,
 ``scenario.params.<name>``, with the parameters' defaults as
 ``sweep.defaults``: what the sweeper and ``scenario-expand`` read, copied at
-export time like the searches.
+export time like the searches.  A route search written with expressions keeps
+them in ``sweep.route`` as written, escaped (``\\${...}``) so Hydra leaves
+them; the expansion evaluates them per case.
 
 Map group
 ---------
@@ -385,6 +387,20 @@ def document_sweep_dict(document: ScenarioDocument) -> dict[str, Any]:
         out["seed"] = sweep.seed
     out["defaults"] = {_param_key(p.name): p.default for p in document.parameters}
     return out
+
+
+def _escaped(tree: Any) -> Any:
+    """*tree* with every ``${`` escaped (``\\${``), so OmegaConf leaves a
+    route search's expressions as written: the expansion evaluates them per
+    case (:mod:`autoware_carla_scenario.sweeper.expand`), and they name the
+    document's parameters, not config keys."""
+    if isinstance(tree, dict):
+        return {key: _escaped(value) for key, value in tree.items()}
+    if isinstance(tree, list):
+        return [_escaped(value) for value in tree]
+    if isinstance(tree, str) and "${" in tree:
+        return tree.replace("${", "\\${")
+    return tree
 
 
 def _merge_sweeps(base: dict[str, Any], grid: dict[str, Any]) -> dict[str, Any]:
@@ -941,7 +957,7 @@ def build_scenario_config(
         }
         config["sweep"] = _merge_sweeps(
             {
-                "route": document.route.to_sweep_dict(),
+                "route": _escaped(document.route.to_sweep_dict()),
                 "exclude": {key: MAP_EXCLUSION_REF for key in ROUTE_EXCLUDED_KEYS},
             },
             document_sweep_dict(document),

@@ -1000,9 +1000,11 @@ sweep:
 ```
 
 - The enumerated cases multiply the sweep's others: every lanelet case, every
-  route match (a document's route search may depend on the values: see
-  [Parameters and the grid](logical_scenarios.md#parameters-and-the-grid)),
-  each with every combination. Drawn distributions (`uniform`, `normal`) are
+  route match, each with every combination. A `sweep.route` whose distances
+  and lengths are expressions over `scenario.params.<name>` (an exported
+  document's, [Route search expressions](logical_scenarios.md#route-search-expressions))
+  is searched per combination, once per distinct route, each combination
+  running on its own matches. Drawn distributions (`uniform`, `normal`) are
   then drawn `sweep.samples` times for each, as above; `sweep.samples` above
   1 still needs one.
 - `derived` sets a key per combination from an expression in the relations'

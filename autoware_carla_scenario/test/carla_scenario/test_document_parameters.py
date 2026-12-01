@@ -578,3 +578,141 @@ def test_the_docs_example_is_a_valid_document() -> None:
     assert not report.warnings, report.warnings
     cases = expand_sweep({k: v for k, v in document_sweep_dict(document).items()}, None)
     assert cases
+
+
+# -- expressions in the route search --------------------------------------------------
+
+#: A grid whose route search follows the case: the faster the VUT, the longer
+#: the approach it needs before the junction.
+ROUTED = """
+id: routed_grid
+title: Approach length per speed
+parameters:
+  - {name: vut_speed_kmh, default: 30, unit: km/h, min: 10, max: 120}
+  - {name: run_up_s, default: 6, unit: s}
+sweep:
+  constraints:
+    vut_speed_kmh: [{type: values, values: [10, 30, 54, 90]}]
+route:
+  segments:
+    - kind: lane
+      length: {min: "${vut_speed_kmh / 3.6 * run_up_s}"}
+    - {kind: junction, turn: left}
+  ego_spawn_s: "${min(5, vut_speed_kmh / 10)}"
+entities:
+  - {id: ego, kind: ego, driven_by: autopilot, initial_speed_kmh: "${vut_speed_kmh}"}
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -1.0, anchor: end}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+"""
+
+
+def _routed(**route: Any) -> ScenarioDocument:
+    raw = yaml.safe_load(ROUTED)
+    raw["route"].update(route)
+    return ScenarioDocument.model_validate(raw)
+
+
+def test_a_route_search_holds_expressions_as_written() -> None:
+    document = _routed()
+    assert validate_document(document).ok, _issues(document)
+    segment = document.route.segments[0]  # type: ignore[union-attr]
+    assert segment.length.min == "${vut_speed_kmh / 3.6 * run_up_s}"
+    assert document.route.ego_spawn_s == "${min(5, vut_speed_kmh / 10)}"  # type: ignore[union-attr]
+    assert "${vut_speed_kmh / 3.6 * run_up_s}" in segment.summary()
+    again = ScenarioDocument.model_validate(document.to_yaml_dict())
+    assert again == document
+
+
+def test_a_route_expression_is_resolved_with_the_runs_values() -> None:
+    resolved = resolve_document(_routed(), {"vut_speed_kmh": 90})
+    assert resolved.route is not None
+    assert resolved.route.segments[0].length.min == 150
+    assert resolved.route.ego_spawn_s == 5
+
+
+def test_a_route_value_its_field_refuses_is_named_with_its_grid_point() -> None:
+    errors = _issues(_routed(ego_spawn_s="${vut_speed_kmh - 20}"))
+    assert (
+        "route.ego_spawn_s",
+        "At vut_speed_kmh=10: Input should be greater than or equal to 0.",
+    ) in errors
+
+
+def test_a_route_bound_min_above_max_is_named_with_its_grid_point() -> None:
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][0]["length"]["max"] = 60
+    errors = _issues(ScenarioDocument.model_validate(raw))
+    assert any(m.startswith("At vut_speed_kmh=54") for _, m in errors), errors
+
+
+def test_a_route_expression_naming_no_parameter_is_an_error() -> None:
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][0]["length"]["min"] = "${nope}"
+    errors = _issues(ScenarioDocument.model_validate(raw))
+    assert any(p == "route.segments[0].length.min" and "'nope'" in m for p, m in errors)
+
+
+def test_the_export_keeps_the_route_expressions_escaped() -> None:
+    document = _routed()
+    config = build_scenario_config(document)
+    route = config["sweep"]["route"]
+    assert (
+        route["segments"][0]["length"]["min"] == "\\${vut_speed_kmh / 3.6 * run_up_s}"
+    )
+    resolved = OmegaConf.to_container(OmegaConf.create({"route": route}), resolve=True)
+    assert isinstance(resolved, dict)
+    assert resolved["route"]["ego_spawn_s"] == "${min(5, vut_speed_kmh / 10)}"
+
+
+def test_each_combination_runs_on_its_own_routes_matches() -> None:
+    from . import _route_maps as rm
+
+    exported = {
+        k: v
+        for k, v in build_scenario_config(_routed())["sweep"].items()
+        if k != "exclude"
+    }
+    sweep = OmegaConf.to_container(OmegaConf.create(exported), resolve=True)
+    assert isinstance(sweep, dict)
+    cases = expand_sweep(sweep, rm.crossroads())
+    by_speed: dict[str, int] = {}
+    for case in cases:
+        speed = next(o for o in case if o.startswith("scenario.params.vut_speed_kmh="))
+        by_speed[speed] = by_speed.get(speed, 0) + 1
+    # 10 and 30 km/h need 17 m and 50 m of approach, 54 km/h 90 m: fewer of
+    # the crossroads' approaches are that long; 90 km/h (150 m) none.
+    assert by_speed == {
+        "scenario.params.vut_speed_kmh=10": 4,
+        "scenario.params.vut_speed_kmh=30": 4,
+        "scenario.params.vut_speed_kmh=54": 3,
+    }
+    assert all(f"scenario.route.case_count={len(cases)}" in case for case in cases)
+    spawn = {o for o in cases[0] if o.startswith("ego.spawn_s=")}
+    assert spawn
+
+
+def test_a_route_reading_a_drawn_parameter_is_refused() -> None:
+    from . import _route_maps as rm
+
+    raw = yaml.safe_load(ROUTED)
+    raw["sweep"]["constraints"]["run_up_s"] = [{"type": "uniform", "low": 4, "high": 8}]
+    exported = build_scenario_config(ScenarioDocument.model_validate(raw))["sweep"]
+    exported.pop("exclude")
+    sweep = OmegaConf.to_container(OmegaConf.create(exported), resolve=True)
+    assert isinstance(sweep, dict)
+    with pytest.raises(ValueError, match="sweep.route reads scenario.params.run_up_s"):
+        expand_sweep(sweep, rm.crossroads())
+
+
+def test_an_unexpanded_run_searches_with_its_parameters() -> None:
+    document = _routed()
+    scenario = _scenario(
+        DeclarativeScenarioConfig(params={"vut_speed_kmh": 54}), document
+    )
+    assert scenario.document.route is not None
+    assert scenario.document.route.segments[0].length.min == 90

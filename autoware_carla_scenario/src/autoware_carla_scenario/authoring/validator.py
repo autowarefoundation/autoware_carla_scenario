@@ -2539,6 +2539,31 @@ def _check_expressions(
     return bad
 
 
+def _resolved(
+    out: _Collector, document: ScenarioDocument, values: dict[str, float], label: str
+) -> Optional[ScenarioDocument]:
+    """*document* at *values* (:func:`~.parameters.resolve_document`, not
+    strict), or ``None`` when a value an expression gives is one its field
+    refuses -- a negative route length -- which is reported at the field,
+    with *label*."""
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    try:
+        return resolve_document(document, values=values, strict=False)
+    except ValidationError as exc:
+        for error in exc.errors():
+            if error["type"] == "string_type":
+                # The expression branch of a number-or-expression field.
+                continue
+            path = ".".join(
+                f"[{part}]" if isinstance(part, int) else str(part)
+                for part in error["loc"]
+                if part not in ("constrained-float", "str")
+            ).replace(".[", "[")
+            out.error(path, f"{label}: {error['msg']}.")
+        return None
+
+
 def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
     """Every problem of a *document* with parameters, a sweep or expressions.
 
@@ -2561,14 +2586,17 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
         )
 
     defaults = {p.name: float(p.default) for p in document.parameters}
-    base = _validate_concrete(
-        resolve_document(document, values=defaults, strict=False)
-    ).issues
+    resolved = _resolved(out, document, defaults, "At the defaults")
+    if resolved is None:
+        return ValidationReport(issues=tuple(out.issues))
+    base = _validate_concrete(resolved).issues
     out.issues.extend(issue for issue in base if not follows(issue))
     seen = {(issue.path, issue.message) for issue in base}
     if not bad:
         for point in points[:_CONCRETE_POINTS]:
-            concrete = resolve_document(document, values=point.values, strict=False)
+            concrete = _resolved(out, document, point.values, point.label)
+            if concrete is None:
+                continue
             for issue in _validate_concrete(concrete).errors:
                 if (issue.path, issue.message) in seen:
                     continue

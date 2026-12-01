@@ -520,7 +520,10 @@ They may be written in
   conditions (`advance_conditions`), assertions, nested `all` / `any` / `not`
   trees -- including a route vertex list (rows or the text form) and a spawn
   card's `route_pose`;
-* an entity's `initial_speed_kmh`, and the document's `timeout_seconds`.
+* an entity's `initial_speed_kmh`, and the document's `timeout_seconds`;
+* the route search's `ego_spawn_s`, `ego_goal_margin` and every length
+  bound: a segment's `length.min` / `length.max` and a junction path's
+  `before` / `after` bounds ([Route search expressions](#route-search-expressions)).
 
 The document stores an expression as written, and the editor shows it so; it
 is replaced by its number when the scenario is compiled for a run
@@ -567,6 +570,45 @@ carrying at least one of the tags it lists, before `sweep.case_index` counts
 them. With a route search, every combination runs on every match:
 `scenario.route.case_count` is then the number of cases on the map, combinations
 times matches, which the gate's case coverage counts against.
+
+### Route search expressions
+
+A protocol run at 10 to 130 km/h needs a straight of some 40 m at the low end
+and over 200 m at the high one: a fixed `length.min` either drops every fast
+case or lets slow cases start where no test track would. So a route search's
+distances and lengths may be expressions too:
+
+```text
+route:
+  segments:
+    - kind: lane
+      length: {min: "${vut_speed_kmh / 3.6 * 6 + target_distance_m}", max: 300}
+  ego_spawn_s: "${min(5, vut_speed_kmh / 10)}"
+```
+
+* **A run** compiles the document at its parameters, so a run that was not
+  expanded searches its map with the route its values make.
+* **The expansion** (`scenario-expand`, the `lanelet_constraint` sweeper)
+  evaluates the export's `sweep.route` for each combination of the grid --
+  each name read as `scenario.params.<name>`: the combination's value, else the
+  run's override, the config's or `sweep.defaults`' -- and searches the map
+  once per distinct route the combinations give (a speed tied route searched
+  once per speed, whatever the impact locations). Each combination then runs
+  on each of *its* matches: cases are combinations times their own matches,
+  and a combination whose route the map does not have runs nowhere (the log
+  says how many searches there were). `scenario.route.case_count` is the
+  number of all those cases on the map.
+* **The export** keeps the expressions in `sweep.route` as written, escaped
+  (`\${...}`) so that Hydra does not take them for interpolations; they
+  name the document's parameters, not config keys.
+
+A route expression may not read a parameter a distribution draws (`uniform`,
+`normal`): the draws are made after the route is searched (refused when the
+sweep is expanded). The validator evaluates the route at the defaults and at
+each grid point like every other expression; a value its field refuses -- a
+negative length, a `min` above the `max` -- is an error at the field naming the
+point (`route.ego_spawn_s: At vut_speed_kmh=10: Input should be greater than
+or equal to 0.`).
 
 ### What the validator checks
 
