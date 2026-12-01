@@ -244,10 +244,6 @@ def _swept_lanelet_keys(cfg: Any) -> frozenset[str]:
     cases run with.  Empty when the sweep is not a mapping (the run refuses
     it itself).
     """
-    # Here rather than at the top: sweeper.bindings imports lanelet2, which a
-    # run that sweeps nothing need not load.
-    from .sweeper.bindings import walk_back_sibling  # noqa: PLC0415
-
     try:
         sweep = OmegaConf.select(cfg, "sweep") if isinstance(cfg, DictConfig) else None
         if sweep is None and isinstance(cfg, Mapping):
@@ -260,6 +256,10 @@ def _swept_lanelet_keys(cfg: Any) -> frozenset[str]:
             keys.update(str(key) for key in constraints)
         bindings = sweep.get("bindings")
         if isinstance(bindings, (DictConfig, Mapping)):
+            # Here rather than at the top: the sweeper package loads lanelet2
+            # and Hydra, which a config without bindings need not.
+            from .sweeper.bindings import walk_back_sibling  # noqa: PLC0415
+
             for key in bindings:
                 keys.add(str(key))
                 sibling = walk_back_sibling(str(key))

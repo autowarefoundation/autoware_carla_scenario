@@ -2068,7 +2068,11 @@ def canvas_config(*cfgs: DictConfig) -> str | None:
             continue
         if not isinstance(value, str) or value.strip() == "":
             raise ValueError(f"canvas.config must be a file path, got {value!r}")
-        names.setdefault(Path(value).expanduser().resolve(), value)
+        try:
+            resolved = Path(value).expanduser().resolve()
+        except RuntimeError as exc:  # ~nouser/...: no such home directory
+            raise ValueError(f"canvas.config {value!r}: {exc}") from exc
+        names.setdefault(resolved, value)
     if len(names) > 1:
         raise ValueError(
             f"the cases name {len(names)} canvas.config files "

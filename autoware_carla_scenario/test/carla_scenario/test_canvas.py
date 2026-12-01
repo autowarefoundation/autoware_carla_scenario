@@ -128,3 +128,11 @@ def test_a_process_applies_one_config(canvas: Path, tmp_path: Path) -> None:
         use_canvas(other)
     with pytest.raises(CanvasUnavailableError, match="canvas.config is null"):
         use_canvas(None)
+
+
+def test_a_config_under_an_unknown_home_is_refused_as_a_config_error() -> None:
+    """A ValueError the run reports, not a RuntimeError traceback (#2703)."""
+    with pytest.raises(ValueError, match="canvas.config"):
+        canvas_config(
+            OmegaConf.create({"canvas": {"config": "~no-such-user-2703/a.yaml"}})
+        )
