@@ -612,6 +612,14 @@ def rule_symbol(rule: object) -> str:
     return wanted
 
 
+#: What each of a vehicle's lights is set to: ``VehicleLightsAction``'s
+#: (``utils.vehicles.LIGHT_SETTINGS``, which a test holds this to).
+_VEHICLE_LIGHT_SETTINGS: tuple[SelectOption, ...] = (
+    SelectOption("unchanged", "Unchanged"),
+    SelectOption("on", "On"),
+    SelectOption("off", "Off"),
+)
+
 #: A vehicle's turn indicators, by ``TurnIndicatorState`` member.
 _TURN_INDICATOR_STATES: tuple[SelectOption, ...] = (
     SelectOption("OFF", "Off"),
@@ -1207,6 +1215,58 @@ register_action_spec(
         description=(
             "Light the vehicle's turn indicators (or hazard lights, or neither); "
             "they stay so until set again."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="vehicle_lights",
+        title="Vehicle Lights",
+        category="Vehicle / Lights",
+        builder="build_vehicle_lights_action",
+        target="..actions:VehicleLightsAction",
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="low_beam",
+                label="Low beams",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="high_beam",
+                label="High beams",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="position",
+                label="Position lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="fog",
+                label="Fog lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+                help="Front and rear: CARLA has one fog light switch.",
+            ),
+        ),
+        description=(
+            "Switch a vehicle's (the ego's too) low beams, high beams, "
+            "position and fog lights; Unchanged leaves a light as it is.  The "
+            "turn indicators are left as they are, and keep the beams as they "
+            "are; the lights stay so until set again."
         ),
     )
 )

@@ -14,7 +14,7 @@ from .actions import (ConstructionSettings, ConstructionZoneAction, URBAN_CONSTR
                       PerceivedCategory, PerceptionFaultInjectionAction,
                       RunTrafficRuleAction, StopCrossingAction, RoutingAction, RoutingMode,
                       SetSpeedAction, FollowSpeedAction, StalledObjectAction, TickTiming, collision_objects, TrafficLightTarget, TrafficSignalAction,
-                      TrafficSignalControllerAction, TurnAction, TurnIndicatorAction,
+                      TrafficSignalControllerAction, TurnAction, TurnIndicatorAction, VehicleLightsAction,
                       WalkStraightAction, PlayMotionAction, SmartPedestrianControllerAction, TimedPrompt, WalkWaypoint,
                       TrafficParametersAction, TrafficSourceAction, TrafficSinkAction)
 from ._bridge_pose import BridgePose

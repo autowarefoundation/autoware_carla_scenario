@@ -2459,6 +2459,7 @@ class TestEnvironmentTrack:
             "set_speed",
             "turn",
             "turn_indicator",
+            "vehicle_lights",
         }
         assert offers[""] == {
             "adversarial_traffic",

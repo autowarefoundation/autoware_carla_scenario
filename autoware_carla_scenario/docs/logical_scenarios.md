@@ -526,6 +526,22 @@ speed without an acceleration, a rate that is not positive and a speed that
 is negative, and warns about a Change Path Speed card on an entity no such
 card drives.
 
+### A vehicle's lights: the `vehicle_lights` card
+
+A vehicle's own lights -- the ego's too -- are a **Vehicle Lights** card
+(`vehicle_lights`): `low_beam`, `high_beam`, `position` and `fog`, each
+`unchanged` (the default), `on` or `off`. They share CARLA's light state with
+the turn indicators, and neither puts the other out: a `turn_indicator`
+card, or an Autoware ego's own indicator commands, keep the beams lit.
+
+```yaml
+- id: target_dipped_beams
+  type: vehicle_lights
+  actor: target
+  phase: init
+  params: {low_beam: "on", position: "on"}
+```
+
 ### Entities in a logical scenario
 
 * The **ego** needs no spawn lanelet and, with `ego_goal: true`, no goal: the

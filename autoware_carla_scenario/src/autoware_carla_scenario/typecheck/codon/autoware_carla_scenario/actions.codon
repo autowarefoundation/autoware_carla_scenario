@@ -512,6 +512,24 @@ class TurnIndicatorAction(BaseAction):
         super().__init__(label, condition, timing, once=once)
 
 
+class VehicleLightsAction(BaseAction):
+    def __init__(self, label):
+        compile_error("VehicleLightsAction(): no constructor takes these arguments "
+                      "(required: entity_name)")
+
+    def __init__(self, entity_name, low_beam: str = "unchanged", high_beam: str = "unchanged",
+                 position: str = "unchanged", fog: str = "unchanged", condition = None,
+                 timing: TickTiming = TickTiming("pre_tick"), *_kw,
+                 label: str = "vehicle_lights", once: bool = True, overrides: bool = False):
+        _keyword_only(_kw, "VehicleLightsAction(): label, once and overrides")
+        _expect_role(entity_name)
+        super().__init__(label, condition, timing, once=once)
+
+    @property
+    def settings(self) -> Dict[str, str]:
+        raise NotImplementedError()
+
+
 class EmergencyAction(BaseAction):
     def __init__(self, label):
         compile_error("EmergencyAction(): no constructor takes these arguments "
