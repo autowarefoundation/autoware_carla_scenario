@@ -2529,8 +2529,10 @@ platform that runs it, and calls the commands below.</p>
 </ol>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span><span class="nt">"batch_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/mnt/acs/run-1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"submission"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="mi">24</span><span class="p">,</span><span class="w"> </span><span class="nt">"tasks"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="err">...</span><span class="p">]}</span>
 </code></pre></div>
-<p>and each task runs <code>scenario-flyte run-task &lt;dir&gt; &lt;task&gt;</code>: it takes a slot
-   of ports, composes its cases' configs from the manifest (refusing one that
+<p>and each task runs <code>scenario-flyte run-task &lt;dir&gt; &lt;task&gt; --submission &lt;k&gt;</code>,
+   with the <code>submission</code> the plan names: it changes to the directory the batch
+   was prepared from (the manifest's <code>cwd</code>), as the SLURM job script does,
+   takes a slot of ports, composes its cases' configs from the manifest (refusing one that
    no longer resolves to the config it was prepared with), starts a CARLA,
    runs its cases one after another and records each one's outcome
    (<code>slurm/results/&lt;case&gt;.json</code>) and its own progress
@@ -2545,70 +2547,92 @@ platform that runs it, and calls the commands below.</p>
 <p>A task's exit status is non-zero when the task itself failed (it could not
 take ports, start CARLA, or was signalled); a case that runs and fails its
 scenario is a result, not a failed task. Flyte's <code>retries</code> run a failed task
-again: the cases it had not reached run, and a case it runs again replaces
-its earlier outputs.</p>
+again, and a task run again runs its whole chunk: every case of it, those
+the failed attempt had finished among them, runs again and replaces its
+earlier outcome and outputs, so a finished case's verdict can change.</p>
 <h2 id="the-workflow">The workflow<a class="headerlink" href="#the-workflow" title="Permanent link">&para;</a></h2>
 <p>Every pod of the workflow mounts the batch's directory <strong>at the same path</strong>
 (an EFS or FSx for Lustre volume through a PVC, say): the manifest records the
 batch's absolute path, and the tasks write their outputs and records into it,
 as SLURM's nodes do on shared storage.</p>
+<p>Every task's pod must also see <strong>the directory <code>prepare</code> ran <code>scenario</code>
+from</strong>, at the same path: the manifest records it (<code>cwd</code>), and <code>run-task</code>
+changes to it before anything else, as the SLURM job script does, so that a
+case's relative paths (<code>map.lanelet2_path=data/x.osm</code>, a scenario package's
+files) resolve as they did when the batch was prepared and checked. Run
+<code>prepare</code> from a directory every task's image has at the same path (the
+image's working directory, when both run one image built on the same base),
+or from the shared volume. Where it does not exist, <code>run-task</code> runs nothing:
+it prints <code>Error: cannot change to the batch's working directory ...</code>,
+records the task as <code>failed</code> with that error (which <code>collect</code> reports for
+its cases) and exits 1, a failed task.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">functools</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">subprocess</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">flytekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">Resources</span><span class="p">,</span> <span class="n">map_task</span><span class="p">,</span> <span class="n">task</span><span class="p">,</span> <span class="n">workflow</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">BATCH_ROOT</span> <span class="o">=</span> <span class="s2">"/mnt/acs"</span>  <span class="c1"># the shared volume, mounted here in every pod</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">NamedTuple</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">flytekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">Resources</span><span class="p">,</span> <span class="n">map_task</span><span class="p">,</span> <span class="n">task</span><span class="p">,</span> <span class="n">workflow</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">BATCH_ROOT</span> <span class="o">=</span> <span class="s2">"/mnt/acs"</span>  <span class="c1"># the shared volume, mounted here in every pod</span>
 <a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="nd">@task</span><span class="p">(</span><span class="n">requests</span><span class="o">=</span><span class="n">Resources</span><span class="p">(</span><span class="n">cpu</span><span class="o">=</span><span class="s2">"2"</span><span class="p">,</span> <span class="n">mem</span><span class="o">=</span><span class="s2">"4Gi"</span><span class="p">),</span> <span class="n">pod_template</span><span class="o">=</span><span class="n">shared_volume</span><span class="p">)</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="k">def</span><span class="w"> </span><span class="nf">prepare</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">overrides</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="n">batch_dir</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">BATCH_ROOT</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>    <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
-<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>        <span class="p">[</span><span class="s2">"scenario"</span><span class="p">,</span> <span class="s2">"--multirun"</span><span class="p">,</span> <span class="o">*</span><span class="n">overrides</span><span class="p">,</span> <span class="s2">"launcher=flyte"</span><span class="p">,</span>
-<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>         <span class="sa">f</span><span class="s2">"hydra.sweep.dir=</span><span class="si">{</span><span class="n">batch_dir</span><span class="si">}</span><span class="s2">"</span><span class="p">],</span>
-<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>        <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>    <span class="p">)</span>
-<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
-<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a>        <span class="p">[</span><span class="s2">"scenario-flyte"</span><span class="p">,</span> <span class="s2">"tasks"</span><span class="p">,</span> <span class="n">batch_dir</span><span class="p">],</span>
-<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a>        <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">capture_output</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>    <span class="p">)</span>
-<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>    <span class="k">return</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">plan</span><span class="o">.</span><span class="n">stdout</span><span class="p">)[</span><span class="s2">"tasks"</span><span class="p">]</span>
-<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>
-<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a>
-<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a><span class="nd">@task</span><span class="p">(</span>
-<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a>    <span class="n">requests</span><span class="o">=</span><span class="n">Resources</span><span class="p">(</span><span class="n">cpu</span><span class="o">=</span><span class="s2">"8"</span><span class="p">,</span> <span class="n">mem</span><span class="o">=</span><span class="s2">"24Gi"</span><span class="p">,</span> <span class="n">gpu</span><span class="o">=</span><span class="s2">"1"</span><span class="p">),</span>
-<a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a>    <span class="n">pod_template</span><span class="o">=</span><span class="n">carla_gpu_pool</span><span class="p">,</span>  <span class="c1"># amd64 node selector, GPU toleration, the volume</span>
-<a id="__codelineno-2-29" name="__codelineno-2-29" href="#__codelineno-2-29"></a>    <span class="n">retries</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
-<a id="__codelineno-2-30" name="__codelineno-2-30" href="#__codelineno-2-30"></a><span class="p">)</span>
-<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a><span class="k">def</span><span class="w"> </span><span class="nf">run_task</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">task_index</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
-<a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a>    <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
-<a id="__codelineno-2-33" name="__codelineno-2-33" href="#__codelineno-2-33"></a>        <span class="p">[</span><span class="s2">"scenario-flyte"</span><span class="p">,</span> <span class="s2">"run-task"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">BATCH_ROOT</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">task_index</span><span class="p">)],</span>
-<a id="__codelineno-2-34" name="__codelineno-2-34" href="#__codelineno-2-34"></a>        <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-2-35" name="__codelineno-2-35" href="#__codelineno-2-35"></a>    <span class="p">)</span>
-<a id="__codelineno-2-36" name="__codelineno-2-36" href="#__codelineno-2-36"></a>    <span class="k">return</span> <span class="n">task_index</span>
-<a id="__codelineno-2-37" name="__codelineno-2-37" href="#__codelineno-2-37"></a>
-<a id="__codelineno-2-38" name="__codelineno-2-38" href="#__codelineno-2-38"></a>
-<a id="__codelineno-2-39" name="__codelineno-2-39" href="#__codelineno-2-39"></a><span class="nd">@task</span><span class="p">(</span><span class="n">requests</span><span class="o">=</span><span class="n">Resources</span><span class="p">(</span><span class="n">cpu</span><span class="o">=</span><span class="s2">"2"</span><span class="p">,</span> <span class="n">mem</span><span class="o">=</span><span class="s2">"4Gi"</span><span class="p">),</span> <span class="n">pod_template</span><span class="o">=</span><span class="n">shared_volume</span><span class="p">)</span>
-<a id="__codelineno-2-40" name="__codelineno-2-40" href="#__codelineno-2-40"></a><span class="k">def</span><span class="w"> </span><span class="nf">collect</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
-<a id="__codelineno-2-41" name="__codelineno-2-41" href="#__codelineno-2-41"></a><span class="w">    </span><span class="sd">"""Whether every case passed; a batch that cannot be collected fails."""</span>
-<a id="__codelineno-2-42" name="__codelineno-2-42" href="#__codelineno-2-42"></a>    <span class="n">batch_dir</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">BATCH_ROOT</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span>
-<a id="__codelineno-2-43" name="__codelineno-2-43" href="#__codelineno-2-43"></a>    <span class="n">done</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">([</span><span class="s2">"scenario-flyte"</span><span class="p">,</span> <span class="s2">"collect"</span><span class="p">,</span> <span class="n">batch_dir</span><span class="p">],</span> <span class="n">check</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-<a id="__codelineno-2-44" name="__codelineno-2-44" href="#__codelineno-2-44"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">batch_dir</span><span class="si">}</span><span class="s2">/batch_results.json"</span><span class="p">):</span>
-<a id="__codelineno-2-45" name="__codelineno-2-45" href="#__codelineno-2-45"></a>        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">batch_dir</span><span class="si">}</span><span class="s2"> could not be collected"</span><span class="p">)</span>
-<a id="__codelineno-2-46" name="__codelineno-2-46" href="#__codelineno-2-46"></a>    <span class="k">return</span> <span class="n">done</span><span class="o">.</span><span class="n">returncode</span> <span class="o">==</span> <span class="mi">0</span>
-<a id="__codelineno-2-47" name="__codelineno-2-47" href="#__codelineno-2-47"></a>
-<a id="__codelineno-2-48" name="__codelineno-2-48" href="#__codelineno-2-48"></a>
-<a id="__codelineno-2-49" name="__codelineno-2-49" href="#__codelineno-2-49"></a><span class="nd">@workflow</span>
-<a id="__codelineno-2-50" name="__codelineno-2-50" href="#__codelineno-2-50"></a><span class="k">def</span><span class="w"> </span><span class="nf">scenario_batch</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">overrides</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
-<a id="__codelineno-2-51" name="__codelineno-2-51" href="#__codelineno-2-51"></a>    <span class="n">tasks</span> <span class="o">=</span> <span class="n">prepare</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">overrides</span><span class="o">=</span><span class="n">overrides</span><span class="p">)</span>
-<a id="__codelineno-2-52" name="__codelineno-2-52" href="#__codelineno-2-52"></a>    <span class="n">done</span> <span class="o">=</span> <span class="n">map_task</span><span class="p">(</span>
-<a id="__codelineno-2-53" name="__codelineno-2-53" href="#__codelineno-2-53"></a>        <span class="n">functools</span><span class="o">.</span><span class="n">partial</span><span class="p">(</span><span class="n">run_task</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">),</span> <span class="n">concurrency</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span> <span class="n">min_success_ratio</span><span class="o">=</span><span class="mf">0.01</span>
-<a id="__codelineno-2-54" name="__codelineno-2-54" href="#__codelineno-2-54"></a>    <span class="p">)(</span><span class="n">task_index</span><span class="o">=</span><span class="n">tasks</span><span class="p">)</span>
-<a id="__codelineno-2-55" name="__codelineno-2-55" href="#__codelineno-2-55"></a>    <span class="n">passed</span> <span class="o">=</span> <span class="n">collect</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">)</span>
-<a id="__codelineno-2-56" name="__codelineno-2-56" href="#__codelineno-2-56"></a>    <span class="n">done</span> <span class="o">&gt;&gt;</span> <span class="n">passed</span>
-<a id="__codelineno-2-57" name="__codelineno-2-57" href="#__codelineno-2-57"></a>    <span class="k">return</span> <span class="n">passed</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="k">class</span><span class="w"> </span><span class="nc">Plan</span><span class="p">(</span><span class="n">NamedTuple</span><span class="p">):</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="n">submission</span><span class="p">:</span> <span class="nb">int</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>    <span class="n">tasks</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span>
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="nd">@task</span><span class="p">(</span><span class="n">requests</span><span class="o">=</span><span class="n">Resources</span><span class="p">(</span><span class="n">cpu</span><span class="o">=</span><span class="s2">"2"</span><span class="p">,</span> <span class="n">mem</span><span class="o">=</span><span class="s2">"4Gi"</span><span class="p">),</span> <span class="n">pod_template</span><span class="o">=</span><span class="n">shared_volume</span><span class="p">)</span>
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="k">def</span><span class="w"> </span><span class="nf">prepare</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">overrides</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">Plan</span><span class="p">:</span>
+<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a>    <span class="n">batch_dir</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">BATCH_ROOT</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span>
+<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a>    <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a>        <span class="p">[</span><span class="s2">"scenario"</span><span class="p">,</span> <span class="s2">"--multirun"</span><span class="p">,</span> <span class="o">*</span><span class="n">overrides</span><span class="p">,</span> <span class="s2">"launcher=flyte"</span><span class="p">,</span>
+<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>         <span class="sa">f</span><span class="s2">"hydra.sweep.dir=</span><span class="si">{</span><span class="n">batch_dir</span><span class="si">}</span><span class="s2">"</span><span class="p">],</span>
+<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>        <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>    <span class="p">)</span>
+<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a>        <span class="p">[</span><span class="s2">"scenario-flyte"</span><span class="p">,</span> <span class="s2">"tasks"</span><span class="p">,</span> <span class="n">batch_dir</span><span class="p">],</span>
+<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a>        <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">capture_output</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a>    <span class="p">)</span>
+<a id="__codelineno-2-29" name="__codelineno-2-29" href="#__codelineno-2-29"></a>    <span class="n">tasks</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">plan</span><span class="o">.</span><span class="n">stdout</span><span class="p">)</span>
+<a id="__codelineno-2-30" name="__codelineno-2-30" href="#__codelineno-2-30"></a>    <span class="k">return</span> <span class="n">Plan</span><span class="p">(</span><span class="n">submission</span><span class="o">=</span><span class="n">tasks</span><span class="p">[</span><span class="s2">"submission"</span><span class="p">],</span> <span class="n">tasks</span><span class="o">=</span><span class="n">tasks</span><span class="p">[</span><span class="s2">"tasks"</span><span class="p">])</span>
+<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a>
+<a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a>
+<a id="__codelineno-2-33" name="__codelineno-2-33" href="#__codelineno-2-33"></a><span class="nd">@task</span><span class="p">(</span>
+<a id="__codelineno-2-34" name="__codelineno-2-34" href="#__codelineno-2-34"></a>    <span class="n">requests</span><span class="o">=</span><span class="n">Resources</span><span class="p">(</span><span class="n">cpu</span><span class="o">=</span><span class="s2">"8"</span><span class="p">,</span> <span class="n">mem</span><span class="o">=</span><span class="s2">"24Gi"</span><span class="p">,</span> <span class="n">gpu</span><span class="o">=</span><span class="s2">"1"</span><span class="p">),</span>
+<a id="__codelineno-2-35" name="__codelineno-2-35" href="#__codelineno-2-35"></a>    <span class="n">pod_template</span><span class="o">=</span><span class="n">carla_gpu_pool</span><span class="p">,</span>  <span class="c1"># amd64 node selector, GPU toleration, the volume</span>
+<a id="__codelineno-2-36" name="__codelineno-2-36" href="#__codelineno-2-36"></a>    <span class="n">retries</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+<a id="__codelineno-2-37" name="__codelineno-2-37" href="#__codelineno-2-37"></a><span class="p">)</span>
+<a id="__codelineno-2-38" name="__codelineno-2-38" href="#__codelineno-2-38"></a><span class="k">def</span><span class="w"> </span><span class="nf">run_task</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">submission</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">task_index</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<a id="__codelineno-2-39" name="__codelineno-2-39" href="#__codelineno-2-39"></a>    <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+<a id="__codelineno-2-40" name="__codelineno-2-40" href="#__codelineno-2-40"></a>        <span class="p">[</span><span class="s2">"scenario-flyte"</span><span class="p">,</span> <span class="s2">"run-task"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">BATCH_ROOT</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">task_index</span><span class="p">),</span>
+<a id="__codelineno-2-41" name="__codelineno-2-41" href="#__codelineno-2-41"></a>         <span class="s2">"--submission"</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">submission</span><span class="p">)],</span>
+<a id="__codelineno-2-42" name="__codelineno-2-42" href="#__codelineno-2-42"></a>        <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-2-43" name="__codelineno-2-43" href="#__codelineno-2-43"></a>    <span class="p">)</span>
+<a id="__codelineno-2-44" name="__codelineno-2-44" href="#__codelineno-2-44"></a>    <span class="k">return</span> <span class="n">task_index</span>
+<a id="__codelineno-2-45" name="__codelineno-2-45" href="#__codelineno-2-45"></a>
+<a id="__codelineno-2-46" name="__codelineno-2-46" href="#__codelineno-2-46"></a>
+<a id="__codelineno-2-47" name="__codelineno-2-47" href="#__codelineno-2-47"></a><span class="nd">@task</span><span class="p">(</span><span class="n">requests</span><span class="o">=</span><span class="n">Resources</span><span class="p">(</span><span class="n">cpu</span><span class="o">=</span><span class="s2">"2"</span><span class="p">,</span> <span class="n">mem</span><span class="o">=</span><span class="s2">"4Gi"</span><span class="p">),</span> <span class="n">pod_template</span><span class="o">=</span><span class="n">shared_volume</span><span class="p">)</span>
+<a id="__codelineno-2-48" name="__codelineno-2-48" href="#__codelineno-2-48"></a><span class="k">def</span><span class="w"> </span><span class="nf">collect</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<a id="__codelineno-2-49" name="__codelineno-2-49" href="#__codelineno-2-49"></a><span class="w">    </span><span class="sd">"""Whether every case passed; a batch that cannot be collected fails."""</span>
+<a id="__codelineno-2-50" name="__codelineno-2-50" href="#__codelineno-2-50"></a>    <span class="n">batch_dir</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">BATCH_ROOT</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span>
+<a id="__codelineno-2-51" name="__codelineno-2-51" href="#__codelineno-2-51"></a>    <span class="n">done</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">([</span><span class="s2">"scenario-flyte"</span><span class="p">,</span> <span class="s2">"collect"</span><span class="p">,</span> <span class="n">batch_dir</span><span class="p">],</span> <span class="n">check</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-2-52" name="__codelineno-2-52" href="#__codelineno-2-52"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">batch_dir</span><span class="si">}</span><span class="s2">/batch_results.json"</span><span class="p">):</span>
+<a id="__codelineno-2-53" name="__codelineno-2-53" href="#__codelineno-2-53"></a>        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">batch_dir</span><span class="si">}</span><span class="s2"> could not be collected"</span><span class="p">)</span>
+<a id="__codelineno-2-54" name="__codelineno-2-54" href="#__codelineno-2-54"></a>    <span class="k">return</span> <span class="n">done</span><span class="o">.</span><span class="n">returncode</span> <span class="o">==</span> <span class="mi">0</span>
+<a id="__codelineno-2-55" name="__codelineno-2-55" href="#__codelineno-2-55"></a>
+<a id="__codelineno-2-56" name="__codelineno-2-56" href="#__codelineno-2-56"></a>
+<a id="__codelineno-2-57" name="__codelineno-2-57" href="#__codelineno-2-57"></a><span class="nd">@workflow</span>
+<a id="__codelineno-2-58" name="__codelineno-2-58" href="#__codelineno-2-58"></a><span class="k">def</span><span class="w"> </span><span class="nf">scenario_batch</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">overrides</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<a id="__codelineno-2-59" name="__codelineno-2-59" href="#__codelineno-2-59"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">prepare</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">overrides</span><span class="o">=</span><span class="n">overrides</span><span class="p">)</span>
+<a id="__codelineno-2-60" name="__codelineno-2-60" href="#__codelineno-2-60"></a>    <span class="n">done</span> <span class="o">=</span> <span class="n">map_task</span><span class="p">(</span>
+<a id="__codelineno-2-61" name="__codelineno-2-61" href="#__codelineno-2-61"></a>        <span class="n">functools</span><span class="o">.</span><span class="n">partial</span><span class="p">(</span><span class="n">run_task</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">submission</span><span class="o">=</span><span class="n">plan</span><span class="o">.</span><span class="n">submission</span><span class="p">),</span>
+<a id="__codelineno-2-62" name="__codelineno-2-62" href="#__codelineno-2-62"></a>        <span class="n">concurrency</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span>
+<a id="__codelineno-2-63" name="__codelineno-2-63" href="#__codelineno-2-63"></a>        <span class="n">min_success_ratio</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span>
+<a id="__codelineno-2-64" name="__codelineno-2-64" href="#__codelineno-2-64"></a>    <span class="p">)(</span><span class="n">task_index</span><span class="o">=</span><span class="n">plan</span><span class="o">.</span><span class="n">tasks</span><span class="p">)</span>
+<a id="__codelineno-2-65" name="__codelineno-2-65" href="#__codelineno-2-65"></a>    <span class="n">passed</span> <span class="o">=</span> <span class="n">collect</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">)</span>
+<a id="__codelineno-2-66" name="__codelineno-2-66" href="#__codelineno-2-66"></a>    <span class="n">done</span> <span class="o">&gt;&gt;</span> <span class="n">passed</span>
+<a id="__codelineno-2-67" name="__codelineno-2-67" href="#__codelineno-2-67"></a>    <span class="k">return</span> <span class="n">passed</span>
 </code></pre></div>
 <p><code>pyflyte run workflow.py scenario_batch --name run-1 --overrides '[...]'</code> runs it
 (locally, without the <code>pod_template</code>s, as well as on a cluster). It returns
@@ -2617,6 +2641,9 @@ failed workflow; <code>collect</code> fails only when the batch cannot be collec
 <ul>
 <li><code>run_task</code> returns its index rather than nothing: a <code>map_task</code> tolerates a
   failed task only when the task has an output.</li>
+<li><code>run_task</code> passes the plan's <code>submission</code>: without <code>--submission</code>,
+  <code>run-task</code> runs the latest submission as the task starts, which is another
+  one if the batch was resubmitted after the plan was printed.</li>
 <li><code>min_success_ratio=0.01</code> lets the batch be collected when some tasks failed
   (at least one must succeed): their cases are reported as <code>ERROR</code>, and
   <code>scenario-flyte resubmit</code> runs them again. flytekit's local execution reads
@@ -2668,7 +2695,7 @@ failed workflow; <code>collect</code> fails only when the batch cannot be collec
 <tr>
 <td><code>tasks</code>, <code>run-task</code></td>
 <td><code>--submission K</code></td>
-<td>the submission, by its index (<code>slurm/submissions/&lt;K&gt;.json</code>; <code>0</code> is the first); default: the latest</td>
+<td>the submission, by its index (<code>slurm/submissions/&lt;K&gt;.json</code>; <code>0</code> is the first); default: the latest when the command starts. A workflow passes <code>run-task</code> the <code>submission</code> that <code>tasks</code> (or <code>resubmit</code>) printed</td>
 </tr>
 <tr>
 <td><code>resubmit</code></td>
@@ -2687,8 +2714,13 @@ failed workflow; <code>collect</code> fails only when the batch cannot be collec
 </tr>
 <tr>
 <td><code>resubmit</code></td>
+<td><code>--force</code></td>
+<td>record it even while a task of the latest submission has not ended</td>
+</tr>
+<tr>
+<td><code>resubmit</code></td>
 <td><code>--dry-run</code></td>
-<td>print the cases it would run again, recording nothing</td>
+<td>print the cases it would run again, recording nothing; it still exits 1 where <code>resubmit</code> would refuse</td>
 </tr>
 </tbody>
 </table>
@@ -2697,6 +2729,17 @@ or a stale one, and those that raised on every attempt (<code>--failed</code> ad
 that ran and failed), and prints its tasks as <code>tasks</code> does; run the workflow's
 <code>map_task</code> over them (<code>run-task --submission K</code>), then <code>collect</code>. With nothing
 to run again it says so and exits 0.</p>
+<p><code>resubmit</code> refuses (<code>Error: ...</code>, exit 1), as <code>scenario-slurm resubmit</code>
+refuses a batch with a job queued or running, while a task of the latest
+submission has not ended: one with no record yet (not started, a <code>map_task</code>
+still starting it) or whose record (<code>slurm/tasks/&lt;K&gt;-&lt;task&gt;.json</code>) is in no
+final state (<code>done</code>, <code>failed</code>, <code>cancelled</code>). A task started after the new
+submission was recorded would otherwise, without <code>--submission</code>, run the new
+one's chunk, or none. Wait for the workflow to end, or stop it; a task whose
+pod never started, or was killed outright (its record still says <code>running</code>),
+keeps it refusing, so once nothing of the workflow runs or will start, pass
+<code>--force</code>. A failed task Flyte is about to retry looks ended until its retry
+starts: resubmit once the workflow has ended.</p>
 <p>Each command refuses a SLURM batch, and <code>scenario-slurm</code> refuses a Flyte
 batch but for <code>collect</code>: a Flyte batch has no SLURM job to follow, resubmit or
 cancel. A batch directory that cannot be read is one <code>Error: ...</code> line, exit 1.
@@ -2771,7 +2814,7 @@ and how many a lost task takes with it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 08:23:35 UTC"><span class="timeago" datetime="2026-11-30T08:23:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 08:23:35 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 04:48:25 UTC"><span class="timeago" datetime="2026-12-01T04:48:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 04:48:25 UTC">2026-12-01</span>
   </span>
 
     
