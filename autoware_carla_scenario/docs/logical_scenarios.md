@@ -1092,6 +1092,10 @@ is replaced by its number when the scenario is compiled for a run
 
 An expression holds numbers, parameter names, `+ - * / ** %`, a unary `-`,
 parentheses, `abs`, `min`, `max`, `sqrt`, `round`, `floor`, `ceil`, the
+trigonometry `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`,
+`hypot(x, y)` -- angles in radians, as the document's headings are --
+`radians` and `degrees` to convert a protocol's degrees
+(`${sin(radians(crossing_angle_deg)) * gap_m}`), the constant `pi`, the
 comparisons `< <= > >= == !=` (chained too), `and` / `or` / `not` and
 `a if c else b`. It is parsed with Python's `ast` and walked, never run:
 attribute access (`a.b`), subscripts, strings and any other call are refused.

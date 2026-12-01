@@ -152,6 +152,17 @@ def _issues(
         ("round(3.14159, 2)", 3.14),
         ("1 if v > 30 else 2", 1.0),
         ("1 if 0 < v <= 36 and not v == 1 else 2", 1.0),
+        # Trigonometry, in radians; radians() and degrees() convert.
+        ("sin(radians(30))", 0.5),
+        ("cos(pi)", -1.0),
+        ("tan(pi / 4)", 1.0),
+        ("degrees(asin(0.5))", 30.0),
+        ("degrees(acos(0))", 90.0),
+        ("degrees(atan(1))", 45.0),
+        ("degrees(atan2(1, -1))", 135.0),
+        ("hypot(3, 4)", 5.0),
+        ("radians(180) - pi", 0.0),
+        ("v * sin(radians(90))", 36.0),
     ],
 )
 def test_an_expression_evaluates(text: str, value: float) -> None:
@@ -170,6 +181,9 @@ def test_an_expression_evaluates(text: str, value: float) -> None:
         ("abs", "is a function; call it"),
         ("min()", "takes at least 1"),
         ("sqrt(1, 2)", "takes 1 argument"),
+        ("atan2(1)", "takes 2 argument"),
+        ("hypot(1, 2, 3)", "takes 2 argument"),
+        ("sin", "is a function; call it"),
         ("abs(x=1)", "keyword arguments"),
         ("lambda: 1", "not something an expression takes"),
         ("1 +", "does not parse"),
@@ -187,6 +201,8 @@ def test_an_expression_refuses_what_it_does_not_take(text: str, message: str) ->
         ("1 / (v - 36)", "divides by zero"),
         ("v % 0", "divides by zero"),
         ("sqrt(-v)", "sqrt of a negative"),
+        ("asin(2)", "asin of a number outside -1..1"),
+        ("acos(-v)", "acos of a number outside -1..1"),
         ("10 ** 10 ** 10", "too large"),
         ("nope + 1", "names 'nope', which is no parameter"),
     ],
@@ -194,6 +210,20 @@ def test_an_expression_refuses_what_it_does_not_take(text: str, message: str) ->
 def test_an_expression_with_no_value_is_refused(text: str, message: str) -> None:
     with pytest.raises(ExpressionError, match=message):
         evaluate_expression(text, {"v": 36.0})
+
+
+def test_pi_is_a_constant_not_a_parameter() -> None:
+    assert parse_expression("2 * pi * r").names == frozenset({"r"})
+    assert evaluate_expression("pi", {}) == pytest.approx(math.pi)
+
+
+def test_a_parameter_may_not_be_named_pi() -> None:
+    document = _document()
+    document.parameters[0].name = "pi"
+    assert any(
+        e.path == "parameters[0].name" and "expression constant" in e.message
+        for e in validate_document(document).errors
+    )
 
 
 def test_substitution_keeps_hydra_references_and_formats_numbers() -> None:

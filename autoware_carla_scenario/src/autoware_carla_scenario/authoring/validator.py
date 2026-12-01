@@ -58,6 +58,7 @@ from ._builders_generated import (
 )
 from .span_checks import check_spans, check_vertex_times
 from .parameters import (
+    EXPRESSION_CONSTANTS,
     EXPRESSION_FUNCTIONS,
     PARAMETER_NAME_PATTERN,
     ExpressionError,
@@ -2862,6 +2863,11 @@ def _check_parameters(out: _Collector, document: ScenarioDocument) -> None:
             out.error(
                 f"{path}.name",
                 f"Parameter name {name!r} is the name of an expression function.",
+            )
+        elif name in EXPRESSION_CONSTANTS:
+            out.error(
+                f"{path}.name",
+                f"Parameter name {name!r} is the name of an expression constant.",
             )
         if name in seen:
             out.error(

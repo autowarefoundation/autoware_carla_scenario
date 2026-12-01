@@ -19,8 +19,9 @@ A value that is entirely one ``${expr}`` is that expression's number; a
 replaced by the number, formatted (:func:`format_number`).  An expression is
 parsed with :mod:`ast` and walked here -- never ``eval``-ed -- and may hold
 numbers, parameter names, ``+ - * / ** %``, a unary ``-`` or ``+``,
-parentheses, the functions of :data:`EXPRESSION_FUNCTIONS`, the comparisons
-``< <= > >= == !=`` (chained too), ``and`` / ``or`` / ``not`` and
+parentheses, the functions of :data:`EXPRESSION_FUNCTIONS` (trigonometry in
+radians among them) and the constant ``pi`` (:data:`EXPRESSION_CONSTANTS`),
+the comparisons ``< <= > >= == !=`` (chained too), ``and`` / ``or`` / ``not`` and
 ``a if c else b``.  Anything else -- an attribute (``a.b``), a subscript, a
 call to another function, a string -- is refused, naming it.
 
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PARAMS_KEY",
+    "EXPRESSION_CONSTANTS",
     "EXPRESSION_FUNCTIONS",
     "Expression",
     "ExpressionError",
@@ -108,6 +110,19 @@ def _round(value: float, digits: float = 0) -> float:
     return float(round(value, int(digits)))
 
 
+def _inverse(name: str, function: Callable[[float], float]) -> Callable[[float], float]:
+    """*function* (``asin``, ``acos``), refusing a value outside [-1, 1]."""
+
+    def inverse(value: float) -> float:
+        if not -1.0 <= value <= 1.0:
+            raise ExpressionError(
+                f"{name} of a number outside -1..1 ({format_number(value)})"
+            )
+        return function(value)
+
+    return inverse
+
+
 #: The functions an expression may call, by name.
 EXPRESSION_FUNCTIONS: dict[str, Callable[..., float]] = {
     "abs": lambda value: float(abs(value)),
@@ -117,7 +132,22 @@ EXPRESSION_FUNCTIONS: dict[str, Callable[..., float]] = {
     "round": _round,
     "floor": lambda value: float(math.floor(value)),
     "ceil": lambda value: float(math.ceil(value)),
+    # Angles in radians, as the document's headings are; radians() and
+    # degrees() convert a protocol's degrees.
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "asin": _inverse("asin", math.asin),
+    "acos": _inverse("acos", math.acos),
+    "atan": math.atan,
+    "atan2": math.atan2,
+    "hypot": math.hypot,
+    "radians": math.radians,
+    "degrees": math.degrees,
 }
+#: The constants an expression may name, by name.  A parameter may not be
+#: named so.
+EXPRESSION_CONSTANTS: dict[str, float] = {"pi": math.pi}
 #: How many arguments each takes: ``(least, most)``, ``None`` for any.
 _ARITY: dict[str, tuple[int, Optional[int]]] = {
     "abs": (1, 1),
@@ -127,6 +157,16 @@ _ARITY: dict[str, tuple[int, Optional[int]]] = {
     "round": (1, 2),
     "floor": (1, 1),
     "ceil": (1, 1),
+    "sin": (1, 1),
+    "cos": (1, 1),
+    "tan": (1, 1),
+    "asin": (1, 1),
+    "acos": (1, 1),
+    "atan": (1, 1),
+    "atan2": (2, 2),
+    "hypot": (2, 2),
+    "radians": (1, 1),
+    "degrees": (1, 1),
 }
 
 _BINARY: dict[type, Callable[[float, float], float]] = {
@@ -176,7 +216,8 @@ def _check(node: ast.AST, text: str, names: set[str]) -> None:
     if isinstance(node, ast.Name):
         if node.id in EXPRESSION_FUNCTIONS:
             raise _refuse(node, text, f"{node.id} is a function; call it")
-        names.add(node.id)
+        if node.id not in EXPRESSION_CONSTANTS:
+            names.add(node.id)
         return
     if isinstance(node, ast.UnaryOp) and isinstance(
         node.op, (ast.USub, ast.UAdd, ast.Not)
@@ -273,6 +314,8 @@ def _evaluate(node: ast.AST, values: Mapping[str, float], text: str) -> Any:
     if isinstance(node, ast.Constant):
         return float(cast(float, node.value))
     if isinstance(node, ast.Name):
+        if node.id in EXPRESSION_CONSTANTS:
+            return EXPRESSION_CONSTANTS[node.id]
         if node.id not in values:
             raise ExpressionError(f"{text!r} names {node.id!r}, which is no parameter")
         return float(values[node.id])
