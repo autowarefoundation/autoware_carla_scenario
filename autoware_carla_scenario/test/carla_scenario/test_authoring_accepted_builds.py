@@ -953,6 +953,10 @@ def document_errors(document: ScenarioDocument) -> list[Any]:
         # A negative impulse threshold is refused at construction (#1501).
         ({"type": "collision", "params": {"min_impulse": -1.0}}, "min_impulse"),
         (
+            {"type": "collision", "params": {"min_relative_speed_kmh": -1.0}},
+            "min_relative_speed_kmh",
+        ),
+        (
             {"type": "entity_count", "params": {"min_distance_m": -1.0}},
             "min_distance_m",
         ),

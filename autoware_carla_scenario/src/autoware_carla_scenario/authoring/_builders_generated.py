@@ -907,6 +907,7 @@ def build_collision_condition(
         target=(str(params["target"]) if params["target"] is not None else None),
         target_type=CollisionTargetType[str(params["target_type"])],
         label=compiled.label,
+        min_relative_speed_kmh=params["min_relative_speed_kmh"],
     )
 
 

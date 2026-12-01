@@ -5317,6 +5317,21 @@ register_condition_spec(
                     "asserting one thing twice."
                 ),
             ),
+            FieldSpec(
+                name="min_relative_speed_kmh",
+                label="Minimum relative speed",
+                kind="number",
+                default=0.0,
+                minimum=0.0,
+                unit="km/h",
+                required=False,
+                help=(
+                    "Ignore an impact slower than this: the ego's speed along "
+                    "its own axis less the other's along it (Euro NCAP's "
+                    "relative impact speed), either way.  0 counts every "
+                    "collision."
+                ),
+            ),
         ),
         description=(
             "The ego vehicle collided.  Unrestricted it fires on hitting "

@@ -13,12 +13,19 @@ from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole, _role_name, canonical_role_name
 from .base import BaseCondition, ScenarioResult
 from ..failure import FailureCategory
+from ..impact import MPS_TO_KMH, ImpactMeasurement, measure_impact
+from ..utils.polygon import ground_box
 
 __all__ = ["CollisionCondition", "CollisionTargetType"]
 
 #: What the details and the message name when the other side of the collision
 #: is not an actor (``CollisionEvent.other_actor`` is ``None``).
 _NOT_AN_ACTOR = "not an actor"
+
+#: The speeds a collision event measures (:meth:`CollisionCondition._read_speeds`):
+#: the ego's, the other's, and the ego's relative to it along its own axis
+#: (m/s).
+_Speeds = tuple[float, float, float]
 
 
 class CollisionTargetType(enum.Enum):
@@ -75,6 +82,28 @@ class CollisionCondition(BaseCondition):
     targeted one: it is neither the entity named nor of a type named.  Its
     details then say ``other_actor_type: "not an actor"``.
 
+    The collision it latches is measured as it happens, from the ego and the
+    other actor the event names (:mod:`autoware_carla_scenario.impact`), and
+    its details say what it found -- Euro NCAP's impact measurements:
+
+    * ``ego_speed_mps`` and ``ego_speed_kmh``: the ego's speed (*Vimpact*);
+    * ``other_speed_mps`` and ``other_speed_kmh``: the other actor's;
+    * ``relative_speed_mps`` and ``relative_speed_kmh``: the ego's velocity
+      along its own axis less the other's along it (*Vrel_impact*), negative
+      when the other runs into the ego from behind faster than it goes;
+    * ``impact_face``: the face of the ego hit, ``front``, ``rear``,
+      ``left`` or ``right``;
+    * ``impact_location_pct``: Euro NCAP's impact location, across the ego's
+      width from its right edge (``0``) to its left (``100``) on the front or
+      the rear, along its length from its rear (``0``) to its front
+      (``100``) on a side; and ``impact_lateral_pct`` and
+      ``impact_longitudinal_pct``, the point both ways.
+
+    With map geometry the other's speed is ``0``, and the face and the
+    location are ``None``.  An event that cannot be measured (no ego on it,
+    or an actor that cannot be read) latches all the same, without them; one
+    whose speeds can be read and the location not, with the speeds only.
+
     Args:
         min_impulse: Minimum collision impulse magnitude (in N·s) required to
             trigger the condition.  Collisions below this threshold are ignored.
@@ -86,9 +115,16 @@ class CollisionCondition(BaseCondition):
         target_type: A class of object the ego must hit.  Defaults to
             :attr:`CollisionTargetType.ANY`.
         label: Human-readable identifier for this condition.
+        min_relative_speed_kmh: Ignore a collision whose relative speed
+            (``relative_speed_kmh`` above, either way: its magnitude) is
+            below this, in km/h: "fail on an impact faster than 10 km/h".
+            Such a collision does not consume the latch, as one below
+            *min_impulse* does not.  A collision that cannot be measured
+            counts.  Defaults to ``0.0``: every collision counts.
 
     Raises:
         ValueError: If *min_impulse* is negative or not finite.
+        ValueError: If *min_relative_speed_kmh* is negative or not finite.
         ValueError: If both *target* and a *target_type* other than
             :attr:`~CollisionTargetType.ANY` are given.  OpenSCENARIO's
             ``CollisionCondition`` takes an ``EntityRef`` *or* a ``ByType``,
@@ -107,6 +143,7 @@ class CollisionCondition(BaseCondition):
 
     # Declared for the static check (docs/typecheck.md).
     _min_impulse: float
+    _min_relative_speed_kmh: float
     _target: Optional[str]
     _target_type: CollisionTargetType
     _sensor: Optional["carla.Actor"]
@@ -117,6 +154,8 @@ class CollisionCondition(BaseCondition):
     _collided: bool
     _other_type_id: Optional[str]
     _other_is_actor: bool
+    _speeds: Optional[_Speeds]
+    _impact: Optional[ImpactMeasurement]
     _last_attach_attempt: float
     _cached_result: Optional[ScenarioResult]
 
@@ -127,6 +166,7 @@ class CollisionCondition(BaseCondition):
         target_type: CollisionTargetType = CollisionTargetType.ANY,
         *,
         label: str,
+        min_relative_speed_kmh: float = 0.0,
     ) -> None:
         if target is not None and target_type is not CollisionTargetType.ANY:
             raise ValueError(
@@ -139,6 +179,9 @@ class CollisionCondition(BaseCondition):
         if not math.isfinite(min_impulse) or min_impulse < 0.0:
             raise ValueError("min_impulse must be non-negative and finite")
         self._min_impulse = float(min_impulse)
+        if not math.isfinite(min_relative_speed_kmh) or min_relative_speed_kmh < 0.0:
+            raise ValueError("min_relative_speed_kmh must be non-negative and finite")
+        self._min_relative_speed_kmh = float(min_relative_speed_kmh)
         self._target = str(target) if target is not None else None
         self._target_type = target_type
         self._sensor: Optional["carla.Actor"] = None
@@ -154,6 +197,8 @@ class CollisionCondition(BaseCondition):
         self._collided = False
         self._other_type_id: Optional[str] = None
         self._other_is_actor = True
+        self._speeds = None
+        self._impact = None
         self._last_attach_attempt: float = -math.inf
         self._cached_result: Optional[ScenarioResult] = None
 
@@ -163,6 +208,8 @@ class CollisionCondition(BaseCondition):
 
     def get_details(self) -> dict[str, Any]:
         details: dict[str, Any] = {"min_impulse": self._min_impulse}
+        if self._min_relative_speed_kmh > 0.0:
+            details["min_relative_speed_kmh"] = self._min_relative_speed_kmh
         if self._target is not None:
             details["target"] = self._target
         if self._target_type is not CollisionTargetType.ANY:
@@ -173,7 +220,83 @@ class CollisionCondition(BaseCondition):
                 details["collision_elapsed_seconds"] = (
                     self._cached_result.elapsed_seconds
                 )
+            speeds = self._speeds
+            if speeds is not None:
+                ego_speed, other_speed, relative = speeds
+                details["ego_speed_mps"] = ego_speed
+                details["ego_speed_kmh"] = ego_speed * MPS_TO_KMH
+                details["other_speed_mps"] = other_speed
+                details["other_speed_kmh"] = other_speed * MPS_TO_KMH
+                details["relative_speed_mps"] = relative
+                details["relative_speed_kmh"] = relative * MPS_TO_KMH
+                impact = self._impact
+                if impact is None:
+                    details["impact_face"] = None
+                    details["impact_location_pct"] = None
+                    details["impact_lateral_pct"] = None
+                    details["impact_longitudinal_pct"] = None
+                else:
+                    details["impact_face"] = impact.face
+                    details["impact_location_pct"] = impact.location_pct
+                    details["impact_lateral_pct"] = impact.lateral_pct
+                    details["impact_longitudinal_pct"] = impact.longitudinal_pct
         return details
+
+    @staticmethod
+    def _event_ego(event: "carla.CollisionEvent") -> Optional["carla.Actor"]:
+        """The ego the collision *event* is of (its sensor's parent), ``None``
+        when the event names none."""
+        try:
+            return event.actor
+        except AttributeError:
+            return None
+
+    @staticmethod
+    def _read_speeds(
+        ego: "carla.Actor", other: Optional["carla.Actor"]
+    ) -> Optional[_Speeds]:
+        """The speeds of a collision of *ego* with *other* (``None``: map
+        geometry, which stands still), :data:`_Speeds`; ``None`` when an actor
+        cannot be read.
+
+        CARLA calls the listener from its own thread; the transforms and
+        velocities read here are those of the client's last snapshot, the
+        frame of the collision or the one before it.
+        """
+        try:
+            velocity = ego.get_velocity()
+            heading = math.radians(float(ego.get_transform().rotation.yaw))
+            vx, vy = float(velocity.x), float(velocity.y)
+            other_vx, other_vy = 0.0, 0.0
+            if other is not None:
+                hit: "carla.Actor" = other
+                other_velocity = hit.get_velocity()
+                other_vx, other_vy = float(other_velocity.x), float(other_velocity.y)
+        except Exception:
+            return None
+        forward_x, forward_y = math.cos(heading), math.sin(heading)
+        relative = (vx - other_vx) * forward_x + (vy - other_vy) * forward_y
+        return (math.hypot(vx, vy), math.hypot(other_vx, other_vy), relative)
+
+    @staticmethod
+    def _locate(
+        ego: "carla.Actor", other: "carla.Actor"
+    ) -> Optional[ImpactMeasurement]:
+        """Where *other* hit *ego* (:func:`~autoware_carla_scenario.impact.measure_impact`),
+        ``None`` when an actor cannot be read."""
+        try:
+            transform = ego.get_transform()
+            velocity = ego.get_velocity()
+            other_velocity = other.get_velocity()
+            return measure_impact(
+                ground_box(ego, transform),
+                float(transform.rotation.yaw),
+                (float(velocity.x), float(velocity.y)),
+                ground_box(other, other.get_transform()),
+                (float(other_velocity.x), float(other_velocity.y)),
+            )
+        except Exception:
+            return None
 
     def _other_description(self) -> str:
         """What the latched collision was with, for the details and the message."""
@@ -227,6 +350,21 @@ class CollisionCondition(BaseCondition):
             if not self._wanted(actor):
                 return
             type_id = actor.type_id
+        speeds: Optional[_Speeds] = None
+        impact: Optional[ImpactMeasurement] = None
+        on_event = self._event_ego(event)
+        if on_event is not None:
+            # Annotated, so Codon unwraps its Optional (docs/typecheck.md).
+            ego: "carla.Actor" = on_event
+            speeds = self._read_speeds(ego, other)
+            if other is not None:
+                hit: "carla.Actor" = other
+                impact = self._locate(ego, hit)
+        if speeds is not None and self._min_relative_speed_kmh > 0.0:
+            measured: _Speeds = speeds
+            # An impact too slow to count, either way: not latched.
+            if abs(measured[2]) * MPS_TO_KMH < self._min_relative_speed_kmh:
+                return
         with self._lock:
             if generation is not None and generation != self._generation:
                 return
@@ -234,6 +372,8 @@ class CollisionCondition(BaseCondition):
                 self._collided = True
                 self._other_is_actor = other is not None
                 self._other_type_id = type_id
+                self._speeds = speeds
+                self._impact = impact
 
     def _on_sensor_data(
         self,
@@ -373,6 +513,8 @@ class CollisionCondition(BaseCondition):
             self._collided = False
             self._other_type_id = None
             self._other_is_actor = True
+            self._speeds = None
+            self._impact = None
         self._cached_result = None
         self._last_attach_attempt = -math.inf
         self._closed = False
