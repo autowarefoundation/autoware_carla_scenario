@@ -2793,6 +2793,53 @@ register_action_spec(
 
 register_action_spec(
     ActionSpec(
+        type_id="follow_speed",
+        title="Change Path Speed",
+        category="Vehicle / Motion",
+        builder="build_follow_speed_action",
+        target="..actions:FollowSpeedAction",
+        actor_kinds=("ego", "vehicle", "pedestrian"),
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="target_speed_ms",
+                label="Target speed",
+                kind="number",
+                minimum=0.0,
+                default=0.0,
+                unit="m/s",
+                help=(
+                    "The speed its path is driven at from here on; 0 stops "
+                    "it on its path, where it stays."
+                ),
+            ),
+            FieldSpec(
+                name="rate_mps2",
+                label="Rate",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=4.0,
+                unit="m/s²",
+                help=(
+                    "How fast the speed changes, up or down: exactly this "
+                    "much every second, from the speed its path has now."
+                ),
+            ),
+        ),
+        description=(
+            "Retime the path a Set Goal card in Follow or Position mode "
+            "drives this entity along (a route with no waypoint times or "
+            "conditions), from when this card fires: its speed ramps at the "
+            "rate to the target and holds it -- a lead car braking at "
+            "-4 m/s² to a standstill on its path, say. The Set Goal card "
+            "keeps the entity: nothing is handed back to traffic. On an "
+            "entity no such card drives it warns and changes nothing."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
         type_id="set_relative_speed",
         title="Set Relative Speed",
         category="Vehicle / Motion",
@@ -3058,7 +3105,11 @@ register_action_spec(
         category="Vehicle / Motion",
         builder="build_routing_action",
         target="..actions:RoutingAction",
-        argmap=(("speed_ms", "speed"),),
+        argmap=(
+            ("speed_ms", "speed"),
+            ("initial_speed_ms", "initial_speed"),
+            ("acceleration_mps2", "acceleration"),
+        ),
         actor_kinds=("ego", "vehicle", "pedestrian"),
         visual_kind="continuous",
         vertex_conditions=True,
@@ -3299,6 +3350,35 @@ register_action_spec(
                     "reference, and after a waypoint condition once the next "
                     "time has passed. Empty: its driver's own speed (Driver), "
                     "the speed it has when the action starts (Follow, Position)."
+                ),
+            ),
+            FieldSpec(
+                name="acceleration_mps2",
+                label="Acceleration",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=None,
+                required=False,
+                unit="m/s²",
+                help=(
+                    "Follow and Position, no time reference and no waypoint "
+                    "conditions: ramp from the start speed to the speed above "
+                    "at this rate, up or down, rather than go at it from the "
+                    "start. Empty: no ramp."
+                ),
+            ),
+            FieldSpec(
+                name="initial_speed_ms",
+                label="Start speed",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="m/s",
+                help=(
+                    "Where the acceleration ramps from (0: pull away from a "
+                    "standstill). Empty: the speed it has when the action "
+                    "starts. Needs an acceleration."
                 ),
             ),
             FieldSpec(

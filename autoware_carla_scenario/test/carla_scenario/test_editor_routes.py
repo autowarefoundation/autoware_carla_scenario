@@ -2415,6 +2415,7 @@ class TestEnvironmentTrack:
             offers[actor.group(1)] = set(re.findall(r'<option value="([^"]+)"', form))
         assert offers["ego"] == {
             "communication_loss",
+            "follow_speed",
             "lane_change",
             "routing",
             "set_relative_speed",
@@ -2487,7 +2488,14 @@ class TestEnvironmentTrack:
             "walk_straight",
         }
         # Misreported to the ego's driver, as a vehicle can be.
-        shared = {"despawn", "perception_fault_injection", "routing", "spawn"}
+        # And has the pace of the path it is walked along changed.
+        shared = {
+            "despawn",
+            "follow_speed",
+            "perception_fault_injection",
+            "routing",
+            "spawn",
+        }
         assert offers["walker1"] == shared | pedestrian_only
         assert not pedestrian_only & offers["ego"]
 
