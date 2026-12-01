@@ -13,7 +13,12 @@ from typing import Any, Optional
 import pytest
 
 from autoware_carla_scenario import ComparisonRule, MetricCondition
-from autoware_carla_scenario.impact import measure_impact
+from autoware_carla_scenario.impact import (
+    CONTACT_DEPTH_M,
+    first_contact,
+    measure_impact,
+    sweep_to_contact,
+)
 from autoware_carla_scenario.metric_batch import FrameRecorder, evaluate_metrics
 from autoware_carla_scenario.metrics import (
     BUILT_IN_METRICS,
@@ -41,6 +46,7 @@ _KEYS = [
     IMPACT_LOCATION_PCT,
     IMPACT_FACE,
 ]
+
 
 #: The ego's box: 4.6 m by 2 m at the origin, heading +x.
 _EGO = oriented_box(0.0, 0.0, 0.0, 2.3, 1.0)
@@ -212,14 +218,117 @@ class TestRelativeSpeed:
 
 
 # ---------------------------------------------------------------------------
+# First contact: measured from the frame before the impact
+# ---------------------------------------------------------------------------
+
+#: A Euro NCAP target car's half length and half width (a GVT, 4.4 m by 1.8
+#: m), narrower than the ego.
+_GVT = (2.2, 0.9)
+
+
+def _gvt_ahead(cell_pct: float, gap: float, yaw_deg: float = 0.0) -> Any:
+    """A target car ahead of the ego, square behind it but for *yaw_deg*,
+    its rear *gap* m off the ego's bumper, its rear centre at Euro NCAP's
+    impact location *cell_pct* of the ego's width (0 its right edge, +1 m
+    in y; 100 its left)."""
+    y = 1.0 - cell_pct / 100.0 * 2.0
+    return _box(2.3 + gap + _GVT[0], y, yaw_deg, half=_GVT)
+
+
+class TestSweep:
+    def test_a_gap_closed_at_the_relative_speed(self) -> None:
+        # 1 m between the bumper and the car's rear, closed at 10 m/s.
+        swept = sweep_to_contact(_EGO, (10.0, 0.0), _gvt_ahead(50.0, 1.0), (0.0, 0.0))
+        assert swept is not None
+        assert swept[0] == pytest.approx(0.1)
+        # They pass through each other after 1 + 4.6 + 4.4 m.
+        assert swept[1] == pytest.approx(1.0)
+
+    def test_only_the_relative_motion_counts(self) -> None:
+        swept = sweep_to_contact(_EGO, (15.0, 0.0), _gvt_ahead(50.0, 1.0), (5.0, 0.0))
+        assert swept is not None
+        assert swept[0] == pytest.approx(0.1)
+
+    def test_boxes_already_overlapping_entered_in_the_past(self) -> None:
+        swept = sweep_to_contact(_EGO, (10.0, 0.0), _gvt_ahead(50.0, -0.2), (0.0, 0.0))
+        assert swept is not None
+        assert swept[0] == pytest.approx(-0.02)
+
+    def test_boxes_moving_apart_met_only_in_the_past(self) -> None:
+        swept = sweep_to_contact(_EGO, (-1.0, 0.0), _gvt_ahead(50.0, 1.0), (0.0, 0.0))
+        assert swept is not None and swept[1] < 0.0
+        assert (
+            first_contact(_EGO, 0.0, (-1.0, 0.0), _gvt_ahead(50.0, 1.0), (0.0, 0.0))
+            is None
+        )
+
+    def test_boxes_that_never_meet(self) -> None:
+        # Abreast, and side by side at one speed.
+        assert sweep_to_contact(_EGO, (10.0, 0.0), _box(10.0, 3.0), (0.0, 0.0)) is None
+        assert sweep_to_contact(_EGO, (10.0, 0.0), _box(0.0, 3.0), (10.0, 0.0)) is None
+
+
+class TestFirstContact:
+    def test_the_speeds_are_the_frame_s_before_the_impact(self) -> None:
+        found = first_contact(_EGO, 0.0, (5.5, 0.0), _gvt_ahead(50.0, 0.2), (0.0, 0.0))
+        assert found is not None
+        assert found.ego_speed_kmh == pytest.approx(19.8)
+        assert found.relative_speed_kmh == pytest.approx(19.8)
+        assert found.contact_time_s == pytest.approx(0.2 / 5.5)
+        assert found.face == "front"
+        assert found.location_pct == pytest.approx(50.0)
+
+    def test_a_target_turned_a_fraction_reads_its_overlap_not_a_corner(self) -> None:
+        # CCRs at 75 %, the target turned 0.3 degrees, 20 cm ahead in the
+        # frame before: the nearest point is one corner of the overlap, but
+        # the faces meet over the whole of it (-1.0..0.4 m across: 65 %).
+        target = _gvt_ahead(75.0, 0.2, yaw_deg=0.3)
+        apart = measure_impact(_EGO, 0.0, (5.5, 0.0), target, (0.0, 0.0))
+        found = first_contact(_EGO, 0.0, (5.5, 0.0), target, (0.0, 0.0))
+        assert found is not None
+        assert abs(apart.location_pct - 65.0) > 10.0
+        assert found.location_pct == pytest.approx(65.0, abs=1.5)
+
+    def test_the_contact_is_a_crush_depth_past_first_touch(self) -> None:
+        # A pedestrian crossing from the right: at first touch its box's
+        # corner, at the crush depth the stretch it covers.
+        walker = _box(2.3 + 0.3 + 0.25, 0.5, -90.0, half=(0.3, 0.25))
+        found = first_contact(_EGO, 0.0, (11.0, 0.0), walker, (0.0, -1.4))
+        assert found is not None
+        assert found.face == "front"
+        t = 0.3 / 11.0 + CONTACT_DEPTH_M / math.hypot(11.0, 1.4)
+        # The walker's centre then, across the bumper.
+        y = 0.5 - 1.4 * t
+        assert found.location_pct == pytest.approx((1.0 - y) / 2.0 * 100.0, abs=0.5)
+
+    def test_boxes_already_met_read_nothing_unless_allowed(self) -> None:
+        target = _gvt_ahead(50.0, -0.05)
+        assert first_contact(_EGO, 0.0, (5.5, 0.0), target, (0.0, 0.0)) is None
+        found = first_contact(
+            _EGO, 0.0, (5.5, 0.0), target, (0.0, 0.0), earliest_s=-0.05
+        )
+        assert found is not None
+        assert found.contact_time_s == pytest.approx(-0.05 / 5.5)
+
+    def test_no_contact_along_the_motion_reads_nothing(self) -> None:
+        assert first_contact(_EGO, 0.0, (5.5, 0.0), _box(10.0, 3.0), (0.0, 0.0)) is None
+        assert (
+            first_contact(
+                _EGO, 0.0, (5.5, 0.0), _gvt_ahead(50.0, 1.0), (0.0, 0.0), latest_s=0.1
+            )
+            is None
+        )
+
+
+# ---------------------------------------------------------------------------
 # The metrics, from a run's recorded frames
 # ---------------------------------------------------------------------------
 
 
-def _replay(worlds: list[Any]) -> dict[str, list[Optional[float]]]:
+def _replay(worlds: list[Any], dt: float = 0.1) -> dict[str, list[Optional[float]]]:
     recorder = FrameRecorder()
     for i, world in enumerate(worlds):
-        recorder.record(world, i * 0.1, None)  # type: ignore[arg-type]
+        recorder.record(world, i * dt, None)  # type: ignore[arg-type]
     series = evaluate_metrics(recorder.frames, _TWO_WAY, _KEYS)
     return {key: series[key].values for key in _KEYS}
 
@@ -256,11 +365,12 @@ def test_a_braking_ego_hitting_a_stationary_car() -> None:
     assert values[SPEED_REDUCTION_KMH][:3] == [None, None, None]
     assert values[IMPACT_LOCATION_PCT][:3] == [None, None, None]
     assert values[IMPACT_FACE][:3] == [None, None, None]
-    # The ego's front at 2.8 meets the car's rear at 2.7: the impact at 6 m/s,
-    # held to the end though the ego slows on.
-    assert values[IMPACT_SPEED_KMH][3:] == pytest.approx([21.6, 21.6])
-    assert values[RELATIVE_IMPACT_SPEED_KMH][3:] == pytest.approx([21.6, 21.6])
-    assert values[SPEED_REDUCTION_KMH][3:] == pytest.approx([(15.0 - 6.0) * 3.6] * 2)
+    # The ego's front at 2.8 meets the car's rear at 2.7: the impact, measured
+    # from the frame before (8 m/s, the ego's front at 0.3), held to the end
+    # though the ego slows on.
+    assert values[IMPACT_SPEED_KMH][3:] == pytest.approx([28.8, 28.8])
+    assert values[RELATIVE_IMPACT_SPEED_KMH][3:] == pytest.approx([28.8, 28.8])
+    assert values[SPEED_REDUCTION_KMH][3:] == pytest.approx([(15.0 - 8.0) * 3.6] * 2)
     assert values[IMPACT_LOCATION_PCT][3:] == pytest.approx([25.0, 25.0])
     assert values[IMPACT_FACE][3:] == [IMPACT_FACE_FRONT, IMPACT_FACE_FRONT]
 
@@ -335,3 +445,109 @@ def test_a_metric_condition_fails_on_a_fast_relative_impact() -> None:
     # NG from the frame of the impact.
     assert result is not None and result.passed
     assert result.elapsed_seconds == pytest.approx(0.1)
+
+
+def _ticks(
+    ego: list[tuple[float, float]],
+    target: _Actor,
+    target_at: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> list[Any]:
+    """One world a tick: the ego at ``(x, speed)`` along +x, *target* at
+    ``((x, y), (vx, vy))``."""
+    worlds = []
+    for (x, speed), (at, velocity) in zip(ego, target_at):
+        placed = _Actor(
+            target.id,
+            target.type_id,
+            at,
+            yaw=target._yaw,
+            extent=(target.bounding_box.extent.x, target.bounding_box.extent.y),
+        )
+        placed.velocity = _v(*velocity)
+        world = _world(placed, at=(x, 0.0))
+        world._actors[0].velocity = _v(speed, 0.0)
+        worlds.append(world)
+    return worlds
+
+
+def _ccrs(cell: float) -> dict[str, list[Optional[float]]]:
+    """CCRs at 19.8 km/h into a target car standing at Euro NCAP's impact
+    location *cell*, ticked at 20 Hz, the ego's bumper 5 cm short of it on
+    the last tick before the impact.  On the tick the boxes meet CARLA has
+    applied the impact: the ego is down to 7.5 km/h, the target pushed on at
+    9 km/h (as recorded in a CARLA run)."""
+    v = 19.8 / 3.6
+    dt = 0.05
+    rear = 2.3 + 3 * v * dt + 0.05
+    y = 1.0 - cell / 100.0 * 2.0
+    centre = rear + _GVT[0]
+    target = _Actor(2, "vehicle.npc", (centre, y), extent=_GVT)
+    ego = [
+        (0.0, v),
+        (v * dt, v),
+        (2 * v * dt, v),
+        (3 * v * dt, v),
+        (3 * v * dt + 0.12, 7.5 / 3.6),
+    ]
+    standing = ((centre, y), (0.0, 0.0))
+    pushed = ((centre + 0.02, y), (9.0 / 3.6, 0.0))
+    return _replay(_ticks(ego, target, [standing] * 4 + [pushed]), dt=dt)
+
+
+def test_the_impact_is_measured_before_the_physics_applied_it() -> None:
+    # Read on the tick the boxes meet, the impact was 7.5 km/h and -1.6 km/h
+    # relative: the speeds after CARLA exchanged the momentum.
+    values = _ccrs(50.0)
+    assert values[IMPACT_SPEED_KMH][:4] == [0.0] * 4
+    assert values[IMPACT_SPEED_KMH][4] == pytest.approx(19.8)
+    assert values[RELATIVE_IMPACT_SPEED_KMH][4] == pytest.approx(19.8)
+    assert values[SPEED_REDUCTION_KMH][4] == pytest.approx(0.0)
+    assert values[IMPACT_FACE][4] == IMPACT_FACE_FRONT
+    assert values[IMPACT_LOCATION_PCT][4] == pytest.approx(50.0)
+
+
+@pytest.mark.parametrize(
+    ("cell", "overlap"),
+    [(-25.0, 10.0), (0.0, 22.5), (50.0, 50.0), (75.0, 65.0), (125.0, 90.0)],
+)
+def test_the_location_is_the_overlap_at_first_touch(
+    cell: float, overlap: float
+) -> None:
+    # The middle of the stretch of the bumper the target car covers (Euro
+    # NCAP's cell is its rear centre), where they first touch.
+    values = _ccrs(cell)
+    assert values[IMPACT_LOCATION_PCT][4] == pytest.approx(overlap)
+    # Nothing before the impact.
+    assert values[IMPACT_LOCATION_PCT][:4] == [None] * 4
+
+
+def test_a_pushed_pedestrian_is_located_where_it_was_hit() -> None:
+    # 40 km/h into a pedestrian crossing from the ego's right at 5 km/h, at
+    # 75 % on first touch.  On the tick the boxes meet the walker has been
+    # thrown on ahead and further left.
+    v, walk, dt = 40 / 3.6, 5 / 3.6, 0.05
+    half = (0.3, 0.25)  # along its heading (-y), across it
+    # The walker's centre at first touch: 0.5 m to the ego's left.
+    t_touch = 3 * dt + 0.1 / v
+    y_touch = -0.5
+    y0 = y_touch + walk * t_touch
+    x = 2.3 + 3 * v * dt + 0.1 + half[1]
+    walker = _Actor(2, "walker.pedestrian.0001", (x, y0), yaw=-90.0, extent=half)
+    at = [((x, y0 - walk * i * dt), (0.0, -walk)) for i in range(4)]
+    thrown = ((x + 0.2, y0 - walk * 4 * dt - 0.2), (8.0, -2.0))
+    ego = [(i * v * dt, v) for i in range(4)] + [(4 * v * dt - 0.05, 30 / 3.6)]
+    values = _replay(_ticks(ego, walker, at + [thrown]), dt=dt)
+    assert values[IMPACT_SPEED_KMH][4] == pytest.approx(40.0)
+    assert values[RELATIVE_IMPACT_SPEED_KMH][4] == pytest.approx(40.0)
+    # 75 % at first touch; the crush depth moves it 0.6 cm.
+    assert values[IMPACT_LOCATION_PCT][4] == pytest.approx(75.0, abs=0.5)
+
+
+def test_an_impact_with_no_frame_before_is_measured_as_seen() -> None:
+    # The first frame already meets the car: nothing to measure from but it.
+    target = _car(2, (4.5, 1.0))
+    world = _world(target)
+    world._actors[0].velocity = _v(6.0, 0.0)
+    values = _replay([world])
+    assert values[IMPACT_SPEED_KMH] == pytest.approx([21.6])
+    assert values[IMPACT_LOCATION_PCT] == pytest.approx([25.0])

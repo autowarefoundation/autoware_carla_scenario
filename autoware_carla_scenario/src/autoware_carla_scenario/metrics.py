@@ -77,7 +77,7 @@ from typing import TYPE_CHECKING, Callable, Optional
 from .constants import EGO_ROLE_NAME
 from .entity_role import find_actor_in_world
 from .failure import FailureCategory
-from .impact import MPS_TO_KMH, ImpactMeasurement, measure_impact
+from .impact import MPS_TO_KMH, ImpactMeasurement, first_contact, measure_impact
 from .utils.clearance import HIDDEN_BELOW_M, actor_vertical_span, level_gap
 from .utils.polygon import (
     Box,
@@ -858,6 +858,38 @@ class _Reversals:
             self.heading, self.extreme = -self.heading, value
 
 
+class _Before:
+    """A frame looked for the ego's impact in, which had none: the ego's box,
+    heading and velocity, the box and velocity of each road user on its
+    level of road by actor id, and the ego's highest speed up to it.
+
+    The frame an impact is first seen in comes after it: the physics has
+    already exchanged the impact's momentum, and the ego has lost most of its
+    speed.  The impact is measured from this one, the last before the boxes
+    met (:func:`_impact_in`).
+    """
+
+    ego_box: Box
+    ego_yaw: float
+    ego_velocity: tuple[float, float]
+    max_speed_mps: float
+    others: dict[int, tuple[Box, tuple[float, float]]]
+
+    def __init__(
+        self,
+        ego_box: Box,
+        ego_yaw: float,
+        ego_velocity: tuple[float, float],
+        max_speed_mps: float,
+        others: dict[int, tuple[Box, tuple[float, float]]],
+    ) -> None:
+        self.ego_box = ego_box
+        self.ego_yaw = ego_yaw
+        self.ego_velocity = ego_velocity
+        self.max_speed_mps = max_speed_mps
+        self.others = others
+
+
 class _Motion:
     """The ego's motion through the run so far (:func:`track_ego_motion`).
 
@@ -886,6 +918,11 @@ class _Motion:
     max_speed_mps: float
     impact: Optional[ImpactMeasurement]
     impact_looked_at: Optional[float]
+    #: The ego's highest speed before the impact (m/s), once it happened.
+    impact_max_speed_mps: float
+    #: The last frame looked for the impact in, which had none: what the
+    #: impact is measured from (:func:`_impact_in`).
+    before: Optional[_Before]
 
     def __init__(self) -> None:
         self.ego_id = -1
@@ -899,6 +936,8 @@ class _Motion:
         self.max_speed_mps = 0.0
         self.impact = None
         self.impact_looked_at = None
+        self.impact_max_speed_mps = 0.0
+        self.before = None
 
     def wobble(self) -> Optional[float]:
         """The RMS of :attr:`lateral` over the window about the straight line
@@ -1167,17 +1206,103 @@ def _velocity(actor: "carla.Actor") -> tuple[float, float]:
     return (float(velocity.x), float(velocity.y))
 
 
-def _impact_in(frame: _Frame) -> Optional[ImpactMeasurement]:
-    """The ego's impact in *frame*: with the road user whose box meets its
-    own (on its level of road, as :data:`COLLISION_ANY` reads it), the one on
-    its front before one on its rear before one on a side, and the nearest
-    of those; ``None`` when it meets none."""
+def _before(frame: _Frame, max_speed_mps: float) -> Optional[_Before]:
+    """*frame* as :class:`_Before` keeps it; ``None`` without an ego."""
     on_frame = frame.ego
     if on_frame is None or not frame.has_ego:
         return None
     # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     ego: "carla.Actor" = on_frame
-    best: Optional[ImpactMeasurement] = None
+    others: dict[int, tuple[Box, tuple[float, float]]] = {}
+    for i, other in enumerate(frame.others):
+        if i >= len(frame.others_actor) or frame.others_gap[i] > 0.0:
+            continue
+        actor = frame.others_actor[i]
+        others[int(actor.id)] = (other, _velocity(actor))
+    return _Before(frame.ego_box, frame.ego_yaw, _velocity(ego), max_speed_mps, others)
+
+
+class _Found:
+    """An impact :func:`_impact_in` measured: the measurement and the ego's
+    highest speed before it (m/s)."""
+
+    impact: ImpactMeasurement
+    max_speed_mps: float
+
+    def __init__(self, impact: ImpactMeasurement, max_speed_mps: float) -> None:
+        self.impact = impact
+        self.max_speed_mps = max_speed_mps
+
+
+def _measure(
+    swept: Optional[tuple[Box, Box]],
+    seen: tuple[Box, Box],
+    ego_yaw: float,
+    velocities: tuple[tuple[float, float], tuple[float, float]],
+) -> ImpactMeasurement:
+    """The impact swept from the boxes of the frame before, *swept*, to
+    their first touch, or failing that (no frame before, or their motion
+    does not bring them together) in the boxes as *seen*, either at
+    *velocities* (the ego's, the other's)."""
+    if swept is not None:
+        boxes: tuple[Box, Box] = swept
+        found = first_contact(boxes[0], ego_yaw, velocities[0], boxes[1], velocities[1])
+        if found is not None:
+            return found
+    return measure_impact(seen[0], ego_yaw, velocities[0], seen[1], velocities[1])
+
+
+def _measure_from(
+    frame: _Frame,
+    ego: "carla.Actor",
+    i: int,
+    before: Optional[_Before],
+    max_speed_mps: float,
+) -> _Found:
+    """The ego's impact with the *i*-th road user of *frame*, whose box meets
+    the ego's.
+
+    Measured from *before*, the frame before, when the road user was in it:
+    its speeds, and the boxes moved on from it to the instant they first
+    touch (:func:`~autoware_carla_scenario.impact.first_contact`).  When
+    their motion does not bring them together, the speeds are still that
+    frame's and the location *frame*'s; with no frame before (an impact in
+    the first frame, a road user just spawned) all are *frame*'s.
+    """
+    actor = frame.others_actor[i]
+    seen = (frame.ego_box, frame.others[i])
+    ego_yaw = frame.ego_yaw
+    velocities = (_velocity(ego), _velocity(actor))
+    swept: Optional[tuple[Box, Box]] = None
+    if before is not None:
+        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+        pre: _Before = before
+        key = int(actor.id)
+        if key in pre.others:
+            pre_box, pre_velocity = pre.others[key]
+            velocities = (pre.ego_velocity, pre_velocity)
+            max_speed_mps = pre.max_speed_mps
+            ego_yaw = pre.ego_yaw
+            swept = (pre.ego_box, pre_box)
+    impact = _measure(swept, seen, ego_yaw, velocities)
+    return _Found(impact, max_speed_mps)
+
+
+def _impact_in(
+    frame: _Frame, before: Optional[_Before], max_speed_mps: float
+) -> Optional[_Found]:
+    """The ego's impact in *frame*: with the road user whose box meets its
+    own (on its level of road, as :data:`COLLISION_ANY` reads it), the one on
+    its front before one on its rear before one on a side, and the nearest
+    of those; ``None`` when it meets none.  It is measured from *before*, the
+    frame before (:func:`_measure_from`); *max_speed_mps* is the ego's
+    highest speed so far, for an impact with no frame before."""
+    on_frame = frame.ego
+    if on_frame is None or not frame.has_ego:
+        return None
+    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+    ego: "carla.Actor" = on_frame
+    best: Optional[_Found] = None
     best_face = math.inf
     best_apart = math.inf
     for i, other in enumerate(frame.others):
@@ -1185,15 +1310,9 @@ def _impact_in(frame: _Frame) -> Optional[ImpactMeasurement]:
             continue
         if i >= len(frame.others_actor):
             continue
-        found = measure_impact(
-            frame.ego_box,
-            frame.ego_yaw,
-            _velocity(ego),
-            other,
-            _velocity(frame.others_actor[i]),
-        )
+        found = _measure_from(frame, ego, i, before, max_speed_mps)
         centre = frame.others_centre[i]
-        face = _FACE_CODES[found.face]
+        face = _FACE_CODES[found.impact.face]
         apart = math.hypot(
             centre[0] - frame.ego_centre[0], centre[1] - frame.ego_centre[1]
         )
@@ -1210,8 +1329,9 @@ def _impact(world: "carla.World") -> Optional[_Motion]:
 
     The replay reads every metric every frame, in order, so the first frame
     an impact metric reads the ego's box meeting another road user's is the
-    frame of its first impact; it is measured then, and held to the end of
-    the run.
+    frame of its first impact.  That frame is after the impact, so the
+    impact is measured from the frame before it, kept as each frame without
+    one is looked at (:func:`_impact_in`), and held to the end of the run.
     """
     tracked = _tracked(world)
     if tracked is None:
@@ -1221,7 +1341,16 @@ def _impact(world: "carla.World") -> Optional[_Motion]:
     motion: _Motion = tracked
     if motion.impact is None and motion.impact_looked_at != motion.at:
         motion.impact_looked_at = motion.at
-        motion.impact = _impact_in(_frame(world))
+        frame = _frame(world)
+        found = _impact_in(frame, motion.before, motion.max_speed_mps)
+        if found is None:
+            motion.before = _before(frame, motion.max_speed_mps)
+        else:
+            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+            impact: _Found = found
+            motion.impact = impact.impact
+            motion.impact_max_speed_mps = impact.max_speed_mps
+            motion.before = None
     return motion
 
 
@@ -1260,8 +1389,9 @@ def _speed_reduction_kmh(world: "carla.World") -> Optional[float]:
     if impact is None:
         return None
     found: ImpactMeasurement = impact
-    # The motion _first_impact read the impact from (_tracked).
-    highest = _MOTION[0].max_speed_mps
+    # The motion _first_impact read the impact from (_tracked): the ego's
+    # highest speed before the impact.
+    highest = _MOTION[0].impact_max_speed_mps
     return max(highest - found.ego_speed_mps, 0.0) * MPS_TO_KMH
 
 

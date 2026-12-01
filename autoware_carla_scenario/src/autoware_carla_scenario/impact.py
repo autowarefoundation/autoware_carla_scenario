@@ -33,6 +33,18 @@ overlap, the middle of the overlap.  Where they do not quite touch -- CARLA's
 collision sensor reports the vehicles' meshes, not their boxes -- the point is
 the one of the ego's outline nearest the other box, and the face the one it is
 on.
+
+The frame a collision is seen in is the wrong one to measure: by then the
+physics has exchanged the momentum of the impact, the ego has lost most of
+its speed and the other road user has been pushed on, while Euro NCAP's
+*Vimpact* is the speed the two first touch at.  :func:`first_contact`
+measures from the last frame *before* the contact: it sweeps the two boxes
+from there along their motion to the instant they first touch (in closed
+form, by the separating axes of the two boxes,
+:func:`sweep_to_contact`), takes that frame's speeds, and the contact point
+a bumper's crush (:data:`CONTACT_DEPTH_M`) past first touch, so that two
+faces meeting square still read the middle of their overlap and not the one
+corner that touches first.
 """
 
 from __future__ import annotations
@@ -44,10 +56,13 @@ from typing import Optional
 from .utils.polygon import Box, Point, boxes_meet, segment_meets_box
 
 __all__ = [
+    "CONTACT_DEPTH_M",
     "IMPACT_FACES",
     "ImpactMeasurement",
     "MPS_TO_KMH",
+    "first_contact",
     "measure_impact",
+    "sweep_to_contact",
 ]
 
 #: Metres a second to kilometres an hour.
@@ -56,6 +71,13 @@ MPS_TO_KMH = 3.6
 #: The faces of the ego a road user can hit, in the order a corner hit is
 #: given to: the front, then the rear, then a side.
 IMPACT_FACES: tuple[str, ...] = ("front", "rear", "left", "right")
+
+#: How far (m), along their relative motion, the boxes are pushed into each
+#: other past first touch to read the contact point (:func:`first_contact`):
+#: a real bumper crushes that much in a millisecond.  Enough to take in the
+#: whole of two faces meeting square though one is turned a degree or so to
+#: the other (at 1 degree, the far end of a 2 m face is 3.5 cm behind).
+CONTACT_DEPTH_M = 0.05
 
 #: The ego's frame: its box's centre, and its forward and right unit vectors.
 _Axes = tuple[Point, Point, Point]
@@ -89,6 +111,10 @@ class ImpactMeasurement:
         contact_x_m: The contact point ahead of the centre of the ego's box
             (m).
         contact_y_m: The contact point to the right of it (m).
+        contact_time_s: Seconds from the frame measured to the instant the
+            boxes first touch (:func:`first_contact`; negative when they
+            already met in it); ``None`` when measured in the frame as it
+            is (:func:`measure_impact`).
     """
 
     ego_speed_mps: float
@@ -100,6 +126,7 @@ class ImpactMeasurement:
     longitudinal_pct: float
     contact_x_m: float
     contact_y_m: float
+    contact_time_s: Optional[float] = None
 
     @property
     def ego_speed_kmh(self) -> float:
@@ -236,21 +263,14 @@ def measure_impact(
     The ego's axes are its box's, *ego_yaw_deg* only where the box has no
     length.  The boxes need not meet: apart, the contact is the point of the
     ego's outline nearest the other box (module docstring).
-    """
-    front = _mid(ego_box[0], ego_box[1])
-    rear = _mid(ego_box[2], ego_box[3])
-    length = math.hypot(front[0] - rear[0], front[1] - rear[1])
-    width = math.hypot(ego_box[1][0] - ego_box[0][0], ego_box[1][1] - ego_box[0][1])
-    yaw = math.radians(ego_yaw_deg)
-    forward: Point = (math.cos(yaw), math.sin(yaw))
-    if length > 0.0:
-        forward = ((front[0] - rear[0]) / length, (front[1] - rear[1]) / length)
-    # CARLA's frame is left-handed: the right of +x is +y.
-    right = (-forward[1], forward[0])
-    centre = _centre(ego_box)
-    half_length, half_width = length / 2.0, width / 2.0
 
-    axes: _Axes = (centre, forward, right)
+    The boxes and velocities are taken as they are: in the frame a collision
+    is seen in, the impact has already happened (:func:`first_contact`
+    measures from the frame before it).
+    """
+    axes, half_length, half_width = _frame_of(ego_box, ego_yaw_deg)
+    forward = axes[1]
+    length, width = 2.0 * half_length, 2.0 * half_width
 
     if boxes_meet(ego_box, other_box):
         face, contact = _overlap_contact(ego_box, other_box, axes)
@@ -274,6 +294,148 @@ def measure_impact(
         longitudinal_pct=longitudinal_pct,
         contact_x_m=contact[0],
         contact_y_m=contact[1],
+    )
+
+
+def _frame_of(ego_box: Box, ego_yaw_deg: float) -> tuple[_Axes, float, float]:
+    """The ego's frame (:data:`_Axes`), its half length and its half width,
+    from its box; its axes from *ego_yaw_deg* only where the box has no
+    length."""
+    front = _mid(ego_box[0], ego_box[1])
+    rear = _mid(ego_box[2], ego_box[3])
+    length = math.hypot(front[0] - rear[0], front[1] - rear[1])
+    width = math.hypot(ego_box[1][0] - ego_box[0][0], ego_box[1][1] - ego_box[0][1])
+    yaw = math.radians(ego_yaw_deg)
+    forward: Point = (math.cos(yaw), math.sin(yaw))
+    if length > 0.0:
+        forward = ((front[0] - rear[0]) / length, (front[1] - rear[1]) / length)
+    # CARLA's frame is left-handed: the right of +x is +y.
+    right: Point = (-forward[1], forward[0])
+    axes: _Axes = (_centre(ego_box), forward, right)
+    return (axes, length / 2.0, width / 2.0)
+
+
+def _moved(box: Box, velocity: tuple[float, float], t: float) -> Box:
+    return [(p[0] + velocity[0] * t, p[1] + velocity[1] * t) for p in box]
+
+
+def _axes_of(box: Box) -> list[Point]:
+    """The normals of *box*'s edges (not of unit length)."""
+    count = len(box)
+    found: list[Point] = []
+    for i in range(count):
+        p, q = box[i], box[(i + 1) % count]
+        found.append((-(q[1] - p[1]), q[0] - p[0]))
+    return found
+
+
+def _span(box: Box, axis: Point) -> tuple[float, float]:
+    values = [p[0] * axis[0] + p[1] * axis[1] for p in box]
+    return (min(values), max(values))
+
+
+def sweep_to_contact(
+    ego_box: Box,
+    ego_velocity: tuple[float, float],
+    other_box: Box,
+    other_velocity: tuple[float, float],
+) -> Optional[tuple[float, float]]:
+    """When the two boxes, each moving on at its velocity (``(vx, vy)``,
+    m/s) without turning, touch: the seconds ``(t_enter, t_exit)`` from now
+    they first meet and last do; ``None`` when they never do.
+
+    *t_enter* is negative when they already overlap, and ``-inf`` (and
+    *t_exit* ``inf``) when they overlap and do not move apart.  The
+    separating axis theorem over time: on each axis of the two boxes, the
+    times their shadows overlap, and the times all do.
+    """
+    vx = other_velocity[0] - ego_velocity[0]
+    vy = other_velocity[1] - ego_velocity[1]
+    t_enter, t_exit = -math.inf, math.inf
+    for axis in _axes_of(ego_box) + _axes_of(other_box):
+        if abs(axis[0]) <= 1e-12 and abs(axis[1]) <= 1e-12:
+            # An edge of no length (a box of no extent) has no normal.
+            continue
+        ego_low, ego_high = _span(ego_box, axis)
+        other_low, other_high = _span(other_box, axis)
+        rate = vx * axis[0] + vy * axis[1]
+        if abs(rate) <= 1e-12:
+            if other_low > ego_high or other_high < ego_low:
+                return None
+            continue
+        # Overlap while other_low + rate t <= ego_high and
+        # other_high + rate t >= ego_low.
+        first = (ego_low - other_high) / rate
+        last = (ego_high - other_low) / rate
+        if first > last:
+            first, last = last, first
+        t_enter = max(t_enter, first)
+        t_exit = min(t_exit, last)
+        if t_enter > t_exit:
+            return None
+    return (t_enter, t_exit)
+
+
+def first_contact(
+    ego_box: Box,
+    ego_yaw_deg: float,
+    ego_velocity: tuple[float, float],
+    other_box: Box,
+    other_velocity: tuple[float, float],
+    *,
+    earliest_s: float = 0.0,
+    latest_s: float = math.inf,
+) -> Optional[ImpactMeasurement]:
+    """The impact of the ego with another road user, measured where their
+    boxes first touch: the boxes and velocities those of the last frame
+    *before* the contact (arguments as :func:`measure_impact`'s).
+
+    Both boxes are moved on at their velocities, without turning, to the
+    instant they first touch (:func:`sweep_to_contact`), which must be
+    between *earliest_s* and *latest_s* seconds from the frame: by default
+    from it on.  The speeds are the frame's -- those before the impact,
+    Euro NCAP's -- and the contact point (the middle of the overlap, as
+    :func:`measure_impact` reads it) :data:`CONTACT_DEPTH_M` along their
+    relative motion past first touch (half-way through their overlap if they
+    cross in less).  :attr:`ImpactMeasurement.contact_time_s` is the instant
+    of first touch.
+
+    ``None`` when the boxes do not touch in that window along their motion:
+    they already overlap from before *earliest_s*, or their motion does not
+    bring them together (a road user that turned into the ego, an ego that
+    sped up); the caller then measures a frame as it is
+    (:func:`measure_impact`).
+    """
+    swept = sweep_to_contact(ego_box, ego_velocity, other_box, other_velocity)
+    if swept is None:
+        return None
+    t_enter, t_exit = swept
+    if not (earliest_s <= t_enter <= latest_s):
+        return None
+    relative = math.hypot(
+        other_velocity[0] - ego_velocity[0], other_velocity[1] - ego_velocity[1]
+    )
+    t_contact = t_enter
+    if relative > 0.0:
+        t_contact = min(t_enter + CONTACT_DEPTH_M / relative, (t_enter + t_exit) / 2.0)
+    found = measure_impact(
+        _moved(ego_box, ego_velocity, t_contact),
+        ego_yaw_deg,
+        ego_velocity,
+        _moved(other_box, other_velocity, t_contact),
+        other_velocity,
+    )
+    return ImpactMeasurement(
+        ego_speed_mps=found.ego_speed_mps,
+        other_speed_mps=found.other_speed_mps,
+        relative_speed_mps=found.relative_speed_mps,
+        face=found.face,
+        location_pct=found.location_pct,
+        lateral_pct=found.lateral_pct,
+        longitudinal_pct=found.longitudinal_pct,
+        contact_x_m=found.contact_x_m,
+        contact_y_m=found.contact_y_m,
+        contact_time_s=t_enter,
     )
 
 
