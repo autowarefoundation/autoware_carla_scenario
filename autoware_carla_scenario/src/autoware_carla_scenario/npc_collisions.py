@@ -5,7 +5,10 @@ everyone else's go unremarked, though a scenario whose NPCs crash into each
 other, or knock a pedestrian over, is not the scenario that was written.
 :class:`NpcCollisionMonitor` makes them visible without judging them: each is
 logged as a warning and written to the trajectory log (``collision`` and
-``walker_fallen`` records), and nothing is removed or put right.
+``walker_fallen`` records).  Nothing is put right: a crashed vehicle is left
+where it is, and a fallen walker is taken out of the world once it has lain
+``despawn_fallen_after_s`` seconds (:data:`FALLEN_DESPAWN_S` by default), or
+left where it is when that is ``None``.
 
 **Collisions** are heard the way the ego's condition hears its own: a
 ``sensor.other.collision`` on each vehicle other than the ego, attached as
@@ -328,6 +331,7 @@ class NpcCollisionMonitor:
             _release(sensed.sensor)
         self._walkers.pop(actor_id, None)
         self._heights.pop(actor_id, None)
+        self._settled.pop(actor_id, None)
         # Not despawned again as a fall: an actor that comes back under its
         # role is another one.
         self._down.pop(actor_id, None)
@@ -452,7 +456,7 @@ class NpcCollisionMonitor:
                 # Gone between the listing and now: a backend took it out of
                 # CARLA (SUMO's mesoscopic far traffic does, every few ticks).
                 # Not a reason to stop logging the others; a vehicle still
-                # there is sensed on the next tick.
+                # there is sensed at the next scan (SCAN_EVERY_TICKS).
                 present.discard(actor.id)
                 continue
             parent = actor.id
@@ -463,6 +467,11 @@ class NpcCollisionMonitor:
         for gone in [i for i in self._walkers if i not in present]:
             del self._walkers[gone]
             self._heights.pop(gone, None)
+            self._settled.pop(gone, None)
+            # A fallen one that left the world (a SUMO pedestrian that
+            # reached its destination) is not despawned as a fall.
+            self._down.pop(gone, None)
+            self._fallen.discard(gone)
 
     def _on_sensor_data(
         self, parent: int, data: Union["carla.CollisionEvent", "carla.SensorData"]
@@ -583,13 +592,18 @@ class NpcCollisionMonitor:
                 continue
             self._fallen.add(walker_id)
             role = self._names.get(walker_id, str(walker_id))
+            after = self._despawn_fallen_after
+            if after is None:
+                fate = "left where it is"
+            else:
+                fate = f"removed after {float(after):g}s"
             logger.warning(
-                "Walker '%s' fell at %.2fs (dropped %.2f m, tipped %.0f deg); "
-                "left where it is",
+                "Walker '%s' fell at %.2fs (dropped %.2f m, tipped %.0f deg); %s",
                 role,
                 elapsed,
                 drop,
                 tilt,
+                fate,
             )
             out.append(
                 WalkerFallen(

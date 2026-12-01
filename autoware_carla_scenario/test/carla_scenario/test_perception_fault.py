@@ -22,6 +22,7 @@ from autoware_carla_scenario.entity.registry import (
 )
 from autoware_carla_scenario.perception_fault import (
     PerceptionFault,
+    move_perception_fault,
     perception_fault,
     renderer_type_id,
     reset_perception_faults,
@@ -109,6 +110,16 @@ def test_a_fault_that_changes_nothing_clears_the_one_set() -> None:
     assert perception_fault(2) == PerceptionFault(visible=False)
     set_perception_fault(2, PerceptionFault())
     assert perception_fault(2) is None
+
+
+def test_a_fault_moves_to_the_actor_that_replaced_its_road_users() -> None:
+    """#2701: an actor replaced by another takes its fault along."""
+    set_perception_fault(2, PerceptionFault(visible=False))
+    move_perception_fault(2, 3)
+    assert perception_fault(2) is None
+    assert perception_fault(3) == PerceptionFault(visible=False)
+    move_perception_fault(4, 5)  # none set: nothing to move
+    assert perception_fault(5) is None
 
 
 def test_categories_map_to_the_t4_labels_and_type_id_prefixes() -> None:
