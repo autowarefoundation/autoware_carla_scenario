@@ -900,9 +900,9 @@ def _readiness_reports(
     landed: list[bool] = []
     send = node._client.report_readiness  # noqa: SLF001
 
-    def _report(ready: bool, timeout: Any = None) -> None:
+    def _report(ready: bool, timeout: Any = None, session: str = "") -> None:
         sent.append(ready)
-        send(ready, timeout=timeout)
+        send(ready, timeout=timeout, session=session)
         landed.append(ready)
 
     monkeypatch.setattr(node._client, "report_readiness", _report)  # noqa: SLF001
@@ -1062,11 +1062,11 @@ def test_a_failed_report_in_is_retried(
     send = node._client.report_readiness  # noqa: SLF001
     attempts: list[bool] = []
 
-    def _report(ready: bool, timeout: Any = None) -> None:
+    def _report(ready: bool, timeout: Any = None, session: str = "") -> None:
         attempts.append(ready)
         if len(attempts) == 1:
             raise _RpcError()
-        send(ready, timeout=timeout)
+        send(ready, timeout=timeout, session=session)
 
     monkeypatch.setattr(node._client, "report_readiness", _report)  # noqa: SLF001
     node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
@@ -1491,6 +1491,92 @@ def test_a_new_bridge_session_gets_its_own_mission_and_readiness(
         _watch_active_until(node, lambda: True)  # the same session: nothing new
         assert _change_calls(node) == []
         assert len(node.clients[_STOP_SERVICE].calls) == 1
+    finally:
+        second.close()
+
+
+def test_readiness_reports_carry_the_held_missions_session(
+    node_module: types.ModuleType,
+    bridge: GrpcAutowareBridgeServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2715: both reports name the session of the mission the node acts on,
+    so a server that has moved on to another session can tell them apart."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    sessions: list[str] = []
+    send = node._client.report_readiness  # noqa: SLF001
+
+    def _report(ready: bool, timeout: Any = None, session: str = "") -> None:
+        sessions.append(session)
+        send(ready, timeout=timeout, session=session)
+
+    monkeypatch.setattr(node._client, "report_readiness", _report)  # noqa: SLF001
+    _drive_to_ready(node)
+    assert bridge.is_ready()
+    assert len(sessions) == 2  # booted, then ready
+    assert sessions == [bridge._session_id] * 2  # noqa: SLF001
+
+
+def test_a_report_refused_for_the_last_session_is_sent_again_to_the_next(
+    node_module: types.ModuleType,
+    fixed_bridge: GrpcAutowareBridgeServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2715: the node holds session A's mission, its report failed, and the
+    server restarts as session B while its GetMission fails too: its report
+    for A is refused, and on a following tick it polls B's mission and
+    reports to B with B's session."""
+    fixed_bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, fixed_bridge)
+    reports: list[tuple[str, str]] = []  # (session, outcome)
+    send = node._client.report_readiness  # noqa: SLF001
+    first_fails = [True]
+
+    def _report(ready: bool, timeout: Any = None, session: str = "") -> None:
+        if first_fails and first_fails.pop():
+            reports.append((session, "UNAVAILABLE"))
+            raise _RpcError()
+        try:
+            send(ready, timeout=timeout, session=session)
+        except grpc.RpcError as error:
+            reports.append((session, str(error.code())))
+            raise
+        reports.append((session, "OK"))
+
+    monkeypatch.setattr(node._client, "report_readiness", _report)  # noqa: SLF001
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    _tick_until(node, lambda: reports)  # session A's mission, the failed report
+    held = node._mission  # noqa: SLF001
+    assert held is not None and reports == [(held.session, "UNAVAILABLE")]
+
+    port = fixed_bridge.port
+    assert port is not None
+    fixed_bridge.close()
+    second = _bridge_on(port)
+    try:
+        second.configure(_INITIAL, _GOAL)
+        poll = node._client.get_mission  # noqa: SLF001
+        polls_fail = [True]
+
+        def _get_mission(timeout: Any = None) -> Any:
+            if polls_fail and polls_fail.pop():
+                raise _RpcError()  # the poll fails in the gap
+            return poll(timeout=timeout)
+
+        monkeypatch.setattr(node._client, "get_mission", _get_mission)  # noqa: SLF001
+        node._tick()  # noqa: SLF001
+        refused = (held.session, str(grpc.StatusCode.FAILED_PRECONDITION))
+        assert reports[-1] == refused
+        assert not second.client_connected and not second.is_ready()
+        assert node._mission is held  # noqa: SLF001 - not taken as reported
+
+        _tick_until(
+            node,
+            lambda: reports[-1] == (second._session_id, "OK"),  # noqa: SLF001
+        )
+        assert node._mission.session == second._session_id  # noqa: SLF001
+        assert second.client_connected and not second.is_ready()
     finally:
         second.close()
 

@@ -23,7 +23,11 @@ initiates, the three RPCs are direction-inverted from a "framework pushes" model
   :class:`~autoware_carla_scenario.entity.autoware_entity.AutowareEgoEntity`.
   The ``scenario_bridge`` node also reports ``ready=False`` once, as soon as
   Autoware can be routed (localization INITIALIZED), which is how the
-  scenario knows the stack has booted.
+  scenario knows the stack has booted.  Each report carries the
+  ``session_id`` of the mission it is for; one for another session -- a
+  client still holding the last session's mission -- fails with
+  ``FAILED_PRECONDITION`` and latches nothing, and an empty one (an older
+  client) is accepted.
 * ``ReportTurnIndicators`` - the client pushes Autoware's turn-indicator command
   when it changes; :meth:`take_turn_indicators` hands the newest to the entity,
   which lights the ego's indicators.
@@ -109,7 +113,11 @@ class _AutowareBridgeServicer(pb2_grpc.AutowareBridgeServicer):
         return self._bridge._mission_response()
 
     def ReportReadiness(self, request, context):  # noqa: N802, ANN001 - gRPC signature
-        self._bridge._record_readiness(bool(request.ready))
+        refusal = self._bridge._record_readiness(
+            bool(request.ready), str(request.session_id)
+        )
+        if refusal is not None:
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, refusal)
         return pb2.ReportReadinessResponse()
 
     def ReportTurnIndicators(self, request, context):  # noqa: N802, ANN001 - gRPC signature
@@ -158,6 +166,9 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         self._mission_version: int = 0
         #: Drawn afresh by every start(); empty before the first.
         self._session_id: str = ""
+        #: The other sessions a refused ReportReadiness named in this session,
+        #: each warned about once; cleared by every start().
+        self._stale_sessions_warned: set[str] = set()
         self._ready: bool = False
         self._contacted: bool = False
         #: time.monotonic() of the newest GetMission; None before the first.
@@ -204,6 +215,7 @@ class GrpcAutowareBridgeServer(AutowareBridge):
             return
         with self._lock:
             self._session_id = uuid.uuid4().hex
+            self._stale_sessions_warned = set()
             self._mission = None
             self._ready = False
             self._contacted = False
@@ -324,27 +336,56 @@ class GrpcAutowareBridgeServer(AutowareBridge):
             session_id=session_id,
         )
 
-    def _record_readiness(self, ready: bool) -> None:
+    def _record_readiness(self, ready: bool, session_id: str = "") -> Optional[str]:
         """Latch the readiness the client reported: once ready, stay ready.
+
+        A report carrying another session's ``session_id`` is refused -- neither
+        readiness nor contact: a client that outlives a session (a node started
+        by hand) can still report for the last session's mission after
+        :meth:`start` has begun the next, when its ``GetMission`` failed in the
+        gap (#2715).  The servicer fails that RPC with ``FAILED_PRECONDITION``,
+        so the client does not take it as reported: it reports again, and polls
+        the mission, on its next tick, where it meets this session.  It is
+        warned about once per session it names.  An empty ``session_id`` is a
+        client that predates the field, and is accepted.
 
         Reporting is order-tolerant: a transient ``ready=False`` arriving after a
         ``True`` (e.g. the Autoware readiness aggregator briefly regressing) must
         not clear a readiness the tick loop may not have observed yet.  The entity
         already treats ``is_ready()`` as sticky, so latching here keeps the two
         sides consistent and robust to report ordering.
+
+        Returns:
+            Why the report was refused, for the RPC's status details, or
+            ``None`` when it was taken.
         """
         with self._lock:
-            first = not self._contacted
-            self._contacted = True
-            if self._ready:
-                return
-            self._ready = ready
+            current = self._session_id
+            if session_id and session_id != current:
+                warn = session_id not in self._stale_sessions_warned
+                self._stale_sessions_warned.add(session_id)
+                refusal = (
+                    f"ReportReadiness for bridge session {session_id}, but this "
+                    f"is session {current}: poll GetMission for its mission"
+                )
+            else:
+                refusal = None
+                first = not self._contacted
+                self._contacted = True
+                if self._ready:
+                    return None
+                self._ready = ready
+        if refusal is not None:
+            if warn:
+                logger.warning("Refused a stale report: %s", refusal)
+            return refusal
         if ready:
             logger.info("Autoware reported ready via ReportReadiness")
         elif first:
             logger.info(
                 "Autoware reported in via ReportReadiness (localized, not ready yet)"
             )
+        return None
 
     def _record_turn_indicators(self, command: int) -> None:
         """Keep the newest turn-indicator command for the tick loop to take.

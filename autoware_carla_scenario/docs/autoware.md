@@ -756,7 +756,16 @@ clears its route (`/api/routing/clear_route`) unless it is UNSET, initializes
 localization again at the new initial pose (the ego is spawned there afresh;
 with `initialize_localization:=false`, the stack's own localization follows
 it), routes the new mission, engages, and reports in and ready to the new
-session, within its `ready_timeout_ticks`. Only a new
+session, within its `ready_timeout_ticks`. Every `ReportReadiness` carries
+the `session_id` of the mission the node holds, and the server refuses a report
+for a session other than its own with `FAILED_PRECONDITION` (logging a warning
+once per stale session): a node whose `GetMission` failed while the next
+session's server came up still reports for the last mission, and that
+readiness -- for a route Autoware is still driving -- must not end the new
+session's boot or mark it ready. The node takes the refused report as not sent,
+so it keeps ticking, polls `GetMission` on its next tick, meets the new session
+and starts over for it. The field is optional: a report without one,
+from a node that predates it, is accepted by any session. Only a new
 version within a session is a re-route. Once Autoware is ready, the node sees
 the next session only through its re-route watch: with `route_watch_period_s`
 of 0 or less it never asks again and never starts the next scenario, so keep
