@@ -10,21 +10,25 @@ directory, on storage every pod of the workflow mounts at the same path::
     scenario-flyte resubmit /mnt/acs/run-1        # a new submission: the cases
                                                   # with no result
 
-``run-task`` is the SLURM launcher's worker (``slurm.worker``), unchanged;
-``collect`` its collector.  Light but for ``run-task``: no CARLA, no Hydra.
+``run-task`` is the SLURM launcher's worker (``slurm.worker``), unchanged,
+run in the directory the batch was prepared from, as the SLURM job script
+runs it; ``collect`` its collector.  Light but for ``run-task``: no CARLA, no Hydra.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import socket
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from ..slurm.collect import collect, unfinished_cases
-from ..slurm.manifest import BatchLayout
+from ..slurm.manifest import BatchLayout, write_json
 from ..slurm.status import named_cases
-from .prepare import add_submission, is_flyte_batch, task_plan
+from .prepare import add_submission, is_flyte_batch, task_plan, unfinished_tasks
 from .settings import FlyteSettings
 
 __all__ = ["main"]
@@ -76,13 +80,114 @@ def _tasks(args: argparse.Namespace) -> int:
     return 0
 
 
+def _enter_batch_cwd(layout: BatchLayout) -> str | None:
+    """Change to the manifest's ``cwd``, the directory the batch was
+    prepared from, as the SLURM job script does (``cd <cwd> || exit 1``):
+    the cases' relative paths (``map.lanelet2_path=data/x.osm``) resolve
+    against it, as they did when the batch was prepared and checked.
+
+    Returns:
+        Why it could not (the directory does not exist in this pod, say):
+        the task then runs nothing, rather than open those paths, or other
+        files at them, from wherever the pod started.  ``None`` once it has,
+        and for a manifest that records no ``cwd``.
+    """
+    cwd = layout.read_manifest().get("cwd")
+    if cwd is None:
+        return None
+    try:
+        os.chdir(str(cwd))
+    except OSError as exc:
+        return (
+            f"cannot change to the batch's working directory {cwd} (the "
+            f"manifest's cwd, where `scenario ... launcher=flyte` ran): "
+            f"{exc.strerror or exc}. Every pod must see it at that path, as "
+            "it sees the batch's directory (docs/flyte.md)"
+        )
+    return None
+
+
+def _record_failed_task(
+    layout: BatchLayout, submission: int, task: int, error: str
+) -> None:
+    """Record task *task* of submission *submission* as failed with *error*,
+    in the fields the worker records a failed task with (``slurm.worker``'s
+    ``_Task``): ``collect`` then says why its cases have no outcome, and
+    ``resubmit`` sees that it ended.  Nothing for a task the submission does
+    not have (the worker refuses it, exit 2, recording nothing too)."""
+    record = layout.submission_record(submission)
+    if record is None:
+        return
+    chunks = record.chunk_list()
+    if not 0 <= task < len(chunks):
+        return
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    try:
+        write_json(
+            layout.task(submission, task),
+            {
+                "submission": submission,
+                "task": task,
+                "job_id": None,
+                "array_job_id": None,
+                "host": socket.gethostname(),
+                "pid": os.getpid(),
+                "state": "failed",
+                "started": now,
+                "cases": [int(i) for i in chunks[task]],
+                "done": [],
+                "current": None,
+                "updated": now,
+                "finished": now,
+                "error": error,
+            },
+        )
+    except OSError as exc:
+        print(  # noqa: T201
+            f"Warning: could not record the task as failed: {exc}", file=sys.stderr
+        )
+
+
 def _run_task(args: argparse.Namespace) -> int:
     layout = _flyte_layout(args.batch_dir)
     index = _submission(layout, args.submission)
+    reason = _enter_batch_cwd(layout)
+    if reason is not None:
+        print(f"Error: {reason}", file=sys.stderr)  # noqa: T201
+        _record_failed_task(layout, index, args.task, reason)
+        return 1
     # Imported here: the worker imports the runner, CARLA's client among it.
     from ..slurm.worker import run_task  # noqa: PLC0415
 
     return run_task(layout.manifest, index, args.task)
+
+
+def _busy(layout: BatchLayout) -> str | None:
+    """Why the batch cannot be resubmitted now, if it cannot: a task of its
+    latest submission has not ended (as ``scenario-slurm resubmit`` refuses
+    while a job of the batch is queued or running).  A new submission would
+    become the latest, and a task of the earlier one started after it,
+    without ``--submission``, would run the new one's chunk, or none."""
+    submissions = layout.submissions()
+    if not submissions:
+        return None
+    index = submissions[-1]
+    never, running = unfinished_tasks(layout, index)
+    if not never and not running:
+        return None
+    parts = []
+    if running:
+        parts.append(
+            f"task(s) {', '.join(map(str, running))} have not ended (running, "
+            "or their pod was killed before they could say so)"
+        )
+    if never:
+        parts.append(f"task(s) {', '.join(map(str, never))} have not started")
+    return (
+        f"of submission {index} of this batch, {'; '.join(parts)}. Wait for "
+        "the workflow to end, or stop it in the Flyte console; once nothing "
+        "of it runs or will start, pass --force"
+    )
 
 
 def _resubmit(args: argparse.Namespace) -> int:
@@ -93,6 +198,10 @@ def _resubmit(args: argparse.Namespace) -> int:
     settings = FlyteSettings.from_mapping(manifest["launcher"]).replace(
         cases_per_task=args.cases_per_task
     )
+    reason = None if args.force else _busy(layout)
+    if reason is not None:
+        print(f"Error: {reason}", file=sys.stderr)  # noqa: T201
+        return 1
     if args.cases:
         # An unknown entry is said there.
         picked = named_cases(manifest, args.cases)
@@ -126,7 +235,8 @@ def _parser() -> argparse.ArgumentParser:
     batch_help = "the batch's output directory (its hydra.sweep.dir)"
     submission_help = (
         "the submission, by its index k (slurm/submissions/<k>.json; 0 is the "
-        "first); default: the latest"
+        "first); default: the latest when the command starts (a workflow "
+        "passes the one `tasks` printed)"
     )
 
     tasks = commands.add_parser(
@@ -167,9 +277,16 @@ def _parser() -> argparse.ArgumentParser:
         "default: the batch's launcher.cases_per_task",
     )
     resubmit.add_argument(
+        "--force",
+        action="store_true",
+        help="record it even while a task of the latest submission has not "
+        "ended (running, killed outright, or not started)",
+    )
+    resubmit.add_argument(
         "--dry-run",
         action="store_true",
-        help="print the cases it would run again, recording nothing",
+        help="print the cases it would run again, recording nothing; it "
+        "still exits 1 where resubmit would refuse",
     )
     return parser
 

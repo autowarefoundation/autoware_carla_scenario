@@ -43,8 +43,10 @@ platform that runs it, and calls the commands below.
    {"batch_dir": "/mnt/acs/run-1", "submission": 0, "cases": 24, "tasks": [0, 1, 2, ...]}
    ```
 
-   and each task runs `scenario-flyte run-task <dir> <task>`: it takes a slot
-   of ports, composes its cases' configs from the manifest (refusing one that
+   and each task runs `scenario-flyte run-task <dir> <task> --submission <k>`,
+   with the `submission` the plan names: it changes to the directory the batch
+   was prepared from (the manifest's `cwd`), as the SLURM job script does,
+   takes a slot of ports, composes its cases' configs from the manifest (refusing one that
    no longer resolves to the config it was prepared with), starts a CARLA,
    runs its cases one after another and records each one's outcome
    (`slurm/results/<case>.json`) and its own progress
@@ -60,8 +62,9 @@ platform that runs it, and calls the commands below.
 A task's exit status is non-zero when the task itself failed (it could not
 take ports, start CARLA, or was signalled); a case that runs and fails its
 scenario is a result, not a failed task. Flyte's `retries` run a failed task
-again: the cases it had not reached run, and a case it runs again replaces
-its earlier outputs.
+again, and a task run again runs its whole chunk: every case of it, those
+the failed attempt had finished among them, runs again and replaces its
+earlier outcome and outputs, so a finished case's verdict can change.
 
 ## The workflow
 
@@ -70,19 +73,37 @@ Every pod of the workflow mounts the batch's directory **at the same path**
 batch's absolute path, and the tasks write their outputs and records into it,
 as SLURM's nodes do on shared storage.
 
+Every task's pod must also see **the directory `prepare` ran `scenario`
+from**, at the same path: the manifest records it (`cwd`), and `run-task`
+changes to it before anything else, as the SLURM job script does, so that a
+case's relative paths (`map.lanelet2_path=data/x.osm`, a scenario package's
+files) resolve as they did when the batch was prepared and checked. Run
+`prepare` from a directory every task's image has at the same path (the
+image's working directory, when both run one image built on the same base),
+or from the shared volume. Where it does not exist, `run-task` runs nothing:
+it prints `Error: cannot change to the batch's working directory ...`,
+records the task as `failed` with that error (which `collect` reports for
+its cases) and exits 1, a failed task.
+
 ```python
 import functools
 import json
 import os
 import subprocess
+from typing import NamedTuple
 
 from flytekit import Resources, map_task, task, workflow
 
 BATCH_ROOT = "/mnt/acs"  # the shared volume, mounted here in every pod
 
 
+class Plan(NamedTuple):
+    submission: int
+    tasks: list[int]
+
+
 @task(requests=Resources(cpu="2", mem="4Gi"), pod_template=shared_volume)
-def prepare(name: str, overrides: list[str]) -> list[int]:
+def prepare(name: str, overrides: list[str]) -> Plan:
     batch_dir = f"{BATCH_ROOT}/{name}"
     subprocess.run(
         ["scenario", "--multirun", *overrides, "launcher=flyte",
@@ -93,7 +114,8 @@ def prepare(name: str, overrides: list[str]) -> list[int]:
         ["scenario-flyte", "tasks", batch_dir],
         check=True, capture_output=True, text=True,
     )
-    return json.loads(plan.stdout)["tasks"]
+    tasks = json.loads(plan.stdout)
+    return Plan(submission=tasks["submission"], tasks=tasks["tasks"])
 
 
 @task(
@@ -101,9 +123,10 @@ def prepare(name: str, overrides: list[str]) -> list[int]:
     pod_template=carla_gpu_pool,  # amd64 node selector, GPU toleration, the volume
     retries=2,
 )
-def run_task(name: str, task_index: int) -> int:
+def run_task(name: str, submission: int, task_index: int) -> int:
     subprocess.run(
-        ["scenario-flyte", "run-task", f"{BATCH_ROOT}/{name}", str(task_index)],
+        ["scenario-flyte", "run-task", f"{BATCH_ROOT}/{name}", str(task_index),
+         "--submission", str(submission)],
         check=True,
     )
     return task_index
@@ -121,10 +144,12 @@ def collect(name: str) -> bool:
 
 @workflow
 def scenario_batch(name: str, overrides: list[str]) -> bool:
-    tasks = prepare(name=name, overrides=overrides)
+    plan = prepare(name=name, overrides=overrides)
     done = map_task(
-        functools.partial(run_task, name=name), concurrency=16, min_success_ratio=0.01
-    )(task_index=tasks)
+        functools.partial(run_task, name=name, submission=plan.submission),
+        concurrency=16,
+        min_success_ratio=0.01,
+    )(task_index=plan.tasks)
     passed = collect(name=name)
     done >> passed
     return passed
@@ -137,6 +162,9 @@ failed workflow; `collect` fails only when the batch cannot be collected.
 
 - `run_task` returns its index rather than nothing: a `map_task` tolerates a
   failed task only when the task has an output.
+- `run_task` passes the plan's `submission`: without `--submission`,
+  `run-task` runs the latest submission as the task starts, which is another
+  one if the batch was resubmitted after the plan was printed.
 - `min_success_ratio=0.01` lets the batch be collected when some tasks failed
   (at least one must succeed): their cases are reported as `ERROR`, and
   `scenario-flyte resubmit` runs them again. flytekit's local execution reads
@@ -182,17 +210,30 @@ scenario-flyte resubmit /mnt/acs/run-1         # a new submission: the cases wit
 
 | Command | Option | |
 |---|---|---|
-| `tasks`, `run-task` | `--submission K` | the submission, by its index (`slurm/submissions/<K>.json`; `0` is the first); default: the latest |
+| `tasks`, `run-task` | `--submission K` | the submission, by its index (`slurm/submissions/<K>.json`; `0` is the first); default: the latest when the command starts. A workflow passes `run-task` the `submission` that `tasks` (or `resubmit`) printed |
 | `resubmit` | `--failed` | also the cases that ran and failed |
 | `resubmit` | `--cases a,b` | these cases instead, by label or index; a case named twice runs once |
 | `resubmit` | `--cases-per-task N` | cases a task runs (at least 1); default: the batch's `launcher.cases_per_task` |
-| `resubmit` | `--dry-run` | print the cases it would run again, recording nothing |
+| `resubmit` | `--force` | record it even while a task of the latest submission has not ended |
+| `resubmit` | `--dry-run` | print the cases it would run again, recording nothing; it still exits 1 where `resubmit` would refuse |
 
 `resubmit` records a new submission of the cases with no outcome, no verdict
 or a stale one, and those that raised on every attempt (`--failed` adds those
 that ran and failed), and prints its tasks as `tasks` does; run the workflow's
 `map_task` over them (`run-task --submission K`), then `collect`. With nothing
 to run again it says so and exits 0.
+
+`resubmit` refuses (`Error: ...`, exit 1), as `scenario-slurm resubmit`
+refuses a batch with a job queued or running, while a task of the latest
+submission has not ended: one with no record yet (not started, a `map_task`
+still starting it) or whose record (`slurm/tasks/<K>-<task>.json`) is in no
+final state (`done`, `failed`, `cancelled`). A task started after the new
+submission was recorded would otherwise, without `--submission`, run the new
+one's chunk, or none. Wait for the workflow to end, or stop it; a task whose
+pod never started, or was killed outright (its record still says `running`),
+keeps it refusing, so once nothing of the workflow runs or will start, pass
+`--force`. A failed task Flyte is about to retry looks ended until its retry
+starts: resubmit once the workflow has ended.
 
 Each command refuses a SLURM batch, and `scenario-slurm` refuses a Flyte
 batch but for `collect`: a Flyte batch has no SLURM job to follow, resubmit or

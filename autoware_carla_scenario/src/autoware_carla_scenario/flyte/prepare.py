@@ -17,6 +17,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..slurm.collect import _STOPPED_TASK_STATES
 from ..slurm.manifest import BatchLayout, read_json, write_json
 from ..slurm.queue import _chunks
 from ..slurm.submit import (
@@ -31,7 +32,19 @@ from .settings import FLYTE, FlyteSettings
 if TYPE_CHECKING:
     from omegaconf import DictConfig
 
-__all__ = ["add_submission", "is_flyte_batch", "prepare_batch", "task_plan"]
+__all__ = [
+    "ENDED_STATES",
+    "add_submission",
+    "is_flyte_batch",
+    "prepare_batch",
+    "task_plan",
+    "unfinished_tasks",
+]
+
+#: The states a task's record ends in (``slurm.worker``'s ``run_task``): any
+#: other is a task still running, or one whose pod was killed before it
+#: could say how it ended.
+ENDED_STATES = frozenset({"done"}) | _STOPPED_TASK_STATES
 
 
 def is_flyte_batch(layout: BatchLayout) -> bool:
@@ -103,6 +116,36 @@ def task_plan(layout: BatchLayout, index: int) -> dict[str, Any]:
     }
 
 
+def unfinished_tasks(layout: BatchLayout, index: int) -> tuple[list[int], list[int]]:
+    """The tasks of submission *index* that have not ended: those with no
+    record of their own it can read (never started, or not yet: a
+    ``map_task`` still starting them), and those whose record is in no state of
+    :data:`ENDED_STATES` (running, or killed outright, a pod's OOM kill or
+    its node lost, before it could say so).
+
+    A task Flyte is about to retry has ended (``failed``) until its retry
+    starts: these files cannot tell it from one Flyte gave up on.
+
+    Raises:
+        ValueError: The submission's record is missing or cannot be read.
+    """
+    record = layout.submission_record(index)
+    if record is None:
+        raise ValueError(
+            f"the submission record {layout.submission(index)} is missing or "
+            "cannot be read"
+        )
+    never: list[int] = []
+    running: list[int] = []
+    for task in range(len(record.chunk_list())):
+        status = layout.read_task(index, task)
+        if status is None:
+            never.append(task)
+        elif status.state_text("") not in ENDED_STATES:
+            running.append(task)
+    return never, running
+
+
 def prepare_batch(
     *,
     settings: FlyteSettings,
@@ -155,7 +198,7 @@ def prepare_batch(
     )
     # Only the user's, as a SLURM batch's (write_json, 0600).
     write_json(layout.manifest, manifest)
-    add_submission(layout, settings, list(range(len(labels))))
+    index = add_submission(layout, settings, list(range(len(labels))))
     size = settings.chunk_size(len(labels))
     tasks = -(-len(labels) // size)
     target = shlex.quote(str(layout.batch_dir))
@@ -163,7 +206,8 @@ def prepare_batch(
         f"Flyte batch: {len(labels)} case(s) in {tasks} task(s) of up to {size} "
         f"case(s); outputs in {layout.batch_dir}\n"
         f"  tasks to map over: scenario-flyte tasks {target}\n"
-        f"  run task N:        scenario-flyte run-task {target} N\n"
+        f"  run task N:        scenario-flyte run-task {target} N "
+        f"--submission {index}\n"
         f"  then collect:      scenario-flyte collect {target}",
         file=sys.stderr,
         flush=True,
