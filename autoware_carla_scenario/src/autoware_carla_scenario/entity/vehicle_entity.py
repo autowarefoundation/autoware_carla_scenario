@@ -298,6 +298,7 @@ class VehicleEntity(BackendDriven):
     def destroy(self) -> None:
         """Destroy the vehicle actor and release resources."""
         self.forget_lane_change()
+        self._left_as = None
         if self._vehicle is not None:
             self._vehicle.destroy()
             self._vehicle = None

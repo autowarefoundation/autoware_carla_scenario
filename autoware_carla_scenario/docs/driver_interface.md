@@ -871,7 +871,8 @@ user again -- one with every argument at its default reports it as it is --
 or the run ends; each run starts with no fault. A scenario vehicle a traffic
 backend takes out of the world and brings back as a new actor
 (`traffic.mesoscopic` with `scenario_vehicles`) keeps its fault: the new actor
-takes it over. The ego cannot be faulted
+takes it over. An action that fires while the vehicle is out of the world
+finds no actor to fault: it warns and sets nothing. The ego cannot be faulted
 (a `ValueError`): it is not reported to its own policy.
 
 Nothing else changes. The world is not touched, and the trajectory log, the
