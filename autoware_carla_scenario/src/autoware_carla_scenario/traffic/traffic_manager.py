@@ -937,8 +937,9 @@ class TrafficManagerBackend(TrafficBackend):
             return None  # The spot is taken; the caller tries elsewhere.
         self._background[handle] = actor
         if speed_kmh is not None:
-            # Before its first draw (put on autopilot below during the run):
-            # no speed factor lifts the cap.
+            # Capped: no later draw lifts the cap.  During the run the first
+            # draw (in _autopilot() below) still sends a speed difference;
+            # _give_speed() then sets the cap, which wins (#2713).
             self._capped.add(int(actor.id))
         frame = _frame_of(world)
         if frame >= 0:
@@ -1168,7 +1169,9 @@ class TrafficManagerBackend(TrafficBackend):
             lane: "carla.Waypoint" = neighbour
             entity._lane_change_target = _lane_key_of(lane)
         entity._lane_change_map = carla_map
-        self._lane_changed.append(entity)
+        # Once, however many lanes it changes: close() resets each (#2713).
+        if not any(entity is changed for changed in self._lane_changed):
+            self._lane_changed.append(entity)
         if neighbour is None:
             logger.warning(
                 "%s: no lane %s to change into",
