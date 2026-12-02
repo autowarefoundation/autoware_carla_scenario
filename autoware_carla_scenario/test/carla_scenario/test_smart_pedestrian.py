@@ -54,7 +54,13 @@ from autoware_carla_scenario.pedestrian.skeleton import directions_from_joints
 from autoware_carla_scenario.prepare import Resources
 from autoware_carla_scenario.prepare import pool as pool_module
 from autoware_carla_scenario.prepare.pool import BackendPool
-from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
+from autoware_carla_scenario.seed import (
+    DEFAULT_SEED,
+    MAX_SEED,
+    SMART_PEDESTRIAN_STREAM,
+    derived_seed,
+    set_run_seed,
+)
 
 from .test_play_motion import _bones
 
@@ -783,9 +789,22 @@ class TestTheRunSeed:
         assert not field.required
 
     def test_the_runs_seed_reaches_the_generator(self) -> None:
+        # Through a stream of it keyed by the label (#2798), no longer the
+        # run's seed itself (42); within the proto's uint64.
         set_run_seed(42)
         seed, _ = _walk()
-        assert seed == 42
+        assert seed == derived_seed(42, SMART_PEDESTRIAN_STREAM, "smart_pedestrian")
+        assert MAX_SEED < seed < 2**63
+
+    def test_an_explicit_seed_reaches_the_generator_as_given(self) -> None:
+        set_run_seed(42)
+        seed, _ = _walk(seed=7)
+        assert seed == 7
+
+    def test_two_labels_following_the_runs_seed_draw_apart(self) -> None:
+        set_run_seed(42)
+        assert _walk(label="a")[0] != _walk(label="b")[0]
+        assert _walk(label="a")[0] == _walk(label="a")[0]
 
     def test_different_run_seeds_give_different_motion(self) -> None:
         set_run_seed(1)

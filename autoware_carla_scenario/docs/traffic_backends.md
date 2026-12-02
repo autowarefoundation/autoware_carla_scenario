@@ -131,7 +131,10 @@ parameter's bounds (drawn again until it is inside them -- a truncated
 normal). The traffic is a population of drivers, not one driver copied. Every
 numeric parameter also takes a plain value instead, in a config and in Python
 alike: a number (or a `std` of 0) gives every road user exactly that value. The
-draws come from the run's seed: the same seed, the same drivers. A value out of
+draws come from the run's seed -- a stream of it of their own, apart from
+where the vehicles spawn and their routes (#2798,
+[One Seed for the Whole Run](usage.md#one-seed-for-the-whole-run)): the
+same seed, the same drivers. A value out of
 its bounds, or a negative `std`, is refused by its full key and shown as
 written: `traffic.bicycles.min_gap_m.mean must be within [0, inf] (got '-1')`.
 

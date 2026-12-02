@@ -235,6 +235,15 @@ seed changed with the fix. (They were seeded `3 * 2**31 + s * 2**30 + k`
 until #2607 moved NADE's streams past the run's seeds and these past them, so
 the triggers' draws of every seed changed again.)
 
+An `AdversarialTrafficAction` built with `seed=None` follows the run's seed
+through NADE streams keyed by its label as well
+(`seed.derived_seed(s, stream, label)`, from `2**62 + 2**61` on), so two
+of them with different labels draw apart (two left at the default label
+`adversarial_traffic` draw the same), and neither draws what the run's
+other consumers of its seed do (#2798); its draws for every seed changed
+with that fix. One given a `seed` still draws `stream_seed`'s streams of
+it, as before ([One Seed for the Whole Run](usage.md#one-seed-for-the-whole-run)).
+
 It drives the NPCs and pedestrians a scenario registers, and with
 `drive_background` (the default) the traffic backend's background vehicles in
 the world too (#417): the TrafficManager's background traffic

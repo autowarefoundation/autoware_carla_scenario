@@ -121,6 +121,7 @@ from ...utils.clearance import HIDDEN_BELOW_M, actor_box_centre
 from ...utils.traffic_light import traffic_light_state_name
 from ...utils.vehicles import apply_physics_control, is_emergency_vehicle_type
 from ...visibility import world_visibility
+from ...seed import SUMO_PARAMETERS_STREAM, SUMO_ROUTES_STREAM, derived_seed
 from ...world_reset import episode_of
 from ..base import (
     crossing_safe_speed,
@@ -1082,10 +1083,14 @@ class SumoTrafficBackend(TrafficBackend):
         )
         self._context = context
         self._traci = _load_traci(self._config.use_libsumo)
-        self._rng = random.Random(context.random_seed)
+        # Streams of the run's seed of their own (derived_seed), not the
+        # seed and its successor, which were the next run's (#2798).
+        self._rng = random.Random(derived_seed(context.random_seed, SUMO_ROUTES_STREAM))
         # The road users' parameter draws, apart from the routes' stream so
         # that setting a parameter does not change where traffic goes.
-        self._draws = random.Random(context.random_seed + 1)
+        self._draws = random.Random(
+            derived_seed(context.random_seed, SUMO_PARAMETERS_STREAM)
+        )
         if self._config.net_path:
             net_file = Path(self._config.net_path).expanduser()
             if not net_file.is_file():

@@ -1521,3 +1521,62 @@ def test_the_run_check_reads_the_bool_fields_before_anything_starts(
         run.check_run_config(
             _shipped([f"traffic={traffic}", "traffic.vehicles.min_gap_m.mean=true"])
         )
+
+
+# ---------------------------------------------------------------------------
+# Their stream of the run's seed (#2798)
+# ---------------------------------------------------------------------------
+
+
+def _first_speed_factor(seed: int) -> float:
+    """The speed factor the TrafficManager draws for a run's first vehicle,
+    from a speed factor of mean 1 and std 0.1."""
+    client = _Client()
+    backend = TrafficManagerBackend(
+        client=client, vehicles=VehicleParameters(speed_factor=Spread(1.0, 0.1))
+    )
+    backend.prepare(TrafficContext(client=client, random_seed=seed))
+    backend.start(_World([_Actor(1)]))
+    ((_, difference),) = client.tm.called("vehicle_percentage_speed_difference")
+    return 1.0 - float(difference) / 100.0
+
+
+def test_the_vehicles_parameters_draw_from_a_stream_of_their_own() -> None:
+    """Not Random(seed), which a traffic source following the run's seed drew
+    where its vehicles spawn from (#2798)."""
+    import random
+
+    from autoware_carla_scenario.seed import TRAFFIC_PARAMETERS_STREAM, derived_seed
+    from autoware_carla_scenario.traffic.parameters import VEHICLE_BOUNDS
+
+    spread = Spread(1.0, 0.1)
+    for seed in (0, 7, 2**31 - 1):
+        expected = spread.draw(
+            random.Random(derived_seed(seed, TRAFFIC_PARAMETERS_STREAM)),
+            VEHICLE_BOUNDS["speed_factor"],
+        )
+        old = spread.draw(random.Random(seed), VEHICLE_BOUNDS["speed_factor"])
+        assert _first_speed_factor(seed) == pytest.approx(expected, abs=1e-9)
+        assert _first_speed_factor(seed) != pytest.approx(old, abs=1e-9)
+    # Consecutive runs are no shifted copies: run s's draws are not run s+1's.
+    assert len({round(_first_speed_factor(s), 9) for s in range(20)}) == 20
+
+
+def test_where_a_vehicle_spawns_says_nothing_of_how_it_drives() -> None:
+    """The issue's correlation (#2798): over many run seeds, the vehicles a
+    background source places on the first quarter of a 49-lanelet region
+    drew a speed factor above 1 every time, both streams being Random(seed).
+    Independent streams draw above 1 about half the time."""
+    from autoware_carla_scenario import TrafficSourceAction
+
+    constraints = [
+        {"type": "lanelet_length", "rule": "greater_than_or_equal", "value": 20.0}
+    ]
+    lanelets = list(range(49))
+    first_quarter = []
+    for seed in range(800):
+        source = TrafficSourceAction(constraints, seed=seed, label="background_initial")
+        if source._rng.choice(lanelets) < 12:  # noqa: SLF001
+            first_quarter.append(_first_speed_factor(seed) > 1.0)
+    assert len(first_quarter) > 120
+    assert abs(sum(first_quarter) / len(first_quarter) - 0.5) < 0.15

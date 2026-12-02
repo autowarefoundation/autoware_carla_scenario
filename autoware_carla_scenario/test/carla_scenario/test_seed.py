@@ -21,6 +21,7 @@ from autoware_carla_scenario import (
     SpawnTransform,
     TrafficSourceAction,
 )
+from autoware_carla_scenario.adversity.nade import ImportanceSampler
 from autoware_carla_scenario.driver import DriverLidarConfig
 from autoware_carla_scenario.examples import run
 from autoware_carla_scenario.seed import (
@@ -105,11 +106,20 @@ def test_an_explicit_seed_wins_over_the_runs() -> None:
 
 
 def test_adversarial_traffic_samples_from_the_runs_seed() -> None:
+    # With no seed it follows the run's through NADE streams keyed by its
+    # label (#2798): no longer what seed=9 draws (NADE's own streams of 9),
+    # but what a sampler of the run's seed and that label draws.
     adversities = [NadeAdversity(AdversityKind.JAYWALKING, AdversityLocation.ANY, 0.5)]
     set_run_seed(9)
     unseeded = AdversarialTrafficAction(adversities)._sampler  # noqa: SLF001
-    seeded = AdversarialTrafficAction(adversities, seed=9)._sampler  # noqa: SLF001
-    assert _draws(unseeded._draws) == _draws(seeded._draws)  # noqa: SLF001
+    keyed = ImportanceSampler(9, label="adversarial_traffic")
+    assert _draws(unseeded._draws) == _draws(keyed._draws)  # noqa: SLF001
+    assert _draws(unseeded._triggers) == _draws(keyed._triggers)  # noqa: SLF001
+    set_run_seed(10)
+    other_run = AdversarialTrafficAction(adversities)._sampler  # noqa: SLF001
+    assert _draws(other_run._draws) != _draws(  # noqa: SLF001
+        ImportanceSampler(9, label="adversarial_traffic")._draws  # noqa: SLF001
+    )
 
 
 def test_the_lidar_weather_noise_takes_the_runs_seed_when_it_attaches() -> None:
@@ -369,9 +379,10 @@ def test_a_config_seed_above_the_largest_is_refused() -> None:
         _odd_cases({"sweep": {"odd_sample": {"count": 2, "seed": MAX_SEED + 1}}})
 
 
-def test_the_background_source_seed_wraps_at_the_largest() -> None:
-    # The source draws from one past the initial vehicles' seed; past
-    # MAX_SEED that is 0, not a seed TrafficSourceAction refuses (#1560).
+def test_the_background_sources_take_the_largest_seed_as_given() -> None:
+    # Both sources take background_traffic.seed itself and draw apart by
+    # their labels (#2798); the rate source used to take one past it,
+    # wrapped to 0 past MAX_SEED (#1560).  MAX_SEED is still taken.
     ego = EgoConfig(
         spawn_location=SpawnTransform(carla.Transform(carla.Location(x=0, y=0, z=0)))
     )
@@ -394,7 +405,14 @@ def test_the_background_source_seed_wraps_at_the_largest() -> None:
         for action in scenario._pre_tick_actions  # noqa: SLF001
         if isinstance(action, TrafficSourceAction)
     ]
-    assert [action._seed for action in source] == [0]  # noqa: SLF001
+    assert [action._seed for action in source] == [MAX_SEED]  # noqa: SLF001
+    (initial,) = [
+        action
+        for action in scenario._init_actions  # noqa: SLF001
+        if isinstance(action, TrafficSourceAction)
+    ]
+    assert initial._seed == MAX_SEED  # noqa: SLF001
+    assert _draws(initial._rng) != _draws(source[0]._rng)  # noqa: SLF001
 
 
 def test_check_whole_number_refuses_a_numpy_bool() -> None:

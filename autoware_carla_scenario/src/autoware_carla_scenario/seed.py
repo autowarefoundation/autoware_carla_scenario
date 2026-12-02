@@ -31,6 +31,14 @@ again before ``setup()``, by
 :meth:`~autoware_carla_scenario.ScenarioRunner.run_scenario` (to the
 scenario's ``random_seed``), so an action built in either place follows it.
 
+A component that draws from the run's seed does not seed its generator with
+the seed itself but with :func:`derived_seed` of it: a seed of its own stream,
+one for each kind of draw (each vehicle's traffic parameters, SUMO's routes,
+a traffic source's placements, ...), and, for an action, keyed by its label
+too.  So no two of them draw the same numbers within a run -- where a
+background vehicle spawns says nothing of how it drives -- nor across runs:
+run *s*'s streams are none of run *s + 1*'s (#2798).
+
 This module imports nothing but the standard library and
 :mod:`.value_text`, which imports nothing else.
 """
@@ -47,6 +55,8 @@ __all__ = [
     "MAX_SEED",
     "check_seed",
     "check_whole_number",
+    "derived_seed",
+    "fnv1a_32",
     "resolve_seed",
     "run_seed",
     "set_run_seed",
@@ -160,3 +170,91 @@ def resolve_seed(seed: Optional[int]) -> int:
     if seed is None:
         return run_seed()
     return int(seed)
+
+
+#: The streams :func:`derived_seed` derives from a run's seed, one for each
+#: consumer that draws from it (#2798).  A stream id is a whole number below
+#: :data:`_STREAM_IDS`; a new consumer takes the next one.
+#: The TrafficManager backend's (and the hybrid's) vehicles' traffic
+#: parameters (``traffic.traffic_manager``).
+TRAFFIC_PARAMETERS_STREAM: int = 0
+#: The SUMO backend's routes and spawn choices (``traffic.sumo.backend``).
+SUMO_ROUTES_STREAM: int = 1
+#: The SUMO backend's road users' parameter draws.
+SUMO_PARAMETERS_STREAM: int = 2
+#: The hybrid backend's mesoscopic routes (``traffic.sumo.hybrid``).
+HYBRID_ROUTES_STREAM: int = 3
+#: A traffic source's choice of lanelet and position (keyed by its label).
+TRAFFIC_SOURCE_STREAM: int = 4
+#: A smart pedestrian's motion generator (keyed by its label).
+SMART_PEDESTRIAN_STREAM: int = 5
+#: NADE's sampling draws, its triggers' draws and its victims' responses, of
+#: an :class:`~autoware_carla_scenario.actions.adversarial_traffic.AdversarialTrafficAction`
+#: that takes the run's seed (keyed by its label).
+NADE_DRAWS_STREAM: int = 6
+NADE_TRIGGERS_STREAM: int = 7
+NADE_RESPONSES_STREAM: int = 8
+
+#: How many stream ids :func:`derived_seed` tells apart.
+_STREAM_IDS: int = 16
+
+#: Where the derived streams start: ``2**62``, past every seed a component
+#: seeded with a seed itself takes (``MAX_SEED`` at most), NADE's
+#: ``stream_seed`` (below ``2**33``) and its triggers' ``trigger_stream_seed``
+#: (below ``2**61 + 2**33``), so that none of them draws what a derived
+#: stream does.
+_DERIVED_BASE: int = 4611686018427387904
+
+#: Where the label-keyed streams start, ``2**62 + 2**61``: past the unlabeled
+#: ones (``_STREAM_IDS * 2**31`` of them).
+_LABELED_BASE: int = _DERIVED_BASE + 2305843009213693952
+
+#: How many labels a labeled stream tells apart: a label's key is below it.
+_LABEL_KEYS: int = 1 << 26
+
+_FNV32_OFFSET: int = 2166136261
+_FNV32_PRIME: int = 16777619
+
+
+def fnv1a_32(text: str) -> int:
+    """32-bit FNV-1a of *text*'s code points: the same in every process.
+
+    Not ``hash()``, which CPython salts per process (``PYTHONHASHSEED``), so
+    a run would not repeat from its seed, and which Codon computes
+    differently.
+    """
+    number = _FNV32_OFFSET
+    for char in text:
+        number = ((number ^ ord(char)) * _FNV32_PRIME) & 0xFFFFFFFF
+    return number
+
+
+def derived_seed(seed: int, stream: int, label: Optional[str] = None) -> int:
+    """The seed of stream *stream* of a run (or component) seeded *seed*:
+    what a consumer of the seed seeds its ``random.Random`` with, in place of
+    *seed* itself, so that its draws are its own (#2798).
+
+    Without *label*, ``2**62 + stream * 2**31 + seed``: one-to-one over the
+    seeds (0 to :data:`MAX_SEED`) and stream ids, so no two consumers of a
+    run draw the same numbers, nor one run another's (``seed + 1`` was the
+    next run's ``seed``).  With *label* (an action's, so two actions of one
+    kind draw apart), ``2**62 + 2**61 + (stream * 2**31 + seed) * 2**26 +
+    key``, *key* the 26-bit fold of :func:`fnv1a_32` of *label*: one-to-one
+    over the seeds and stream ids, and over labels but for a hash collision
+    (one pair in 2**26).  Every value is past ``2**62`` -- past every seed,
+    and every stream NADE derives (``adversity.nade``) -- and below
+    ``2**63``, so a 64-bit integer holds it.
+
+    Raises:
+        ValueError: If *seed* or *stream* is out of its range.
+    """
+    if not 0 <= seed <= MAX_SEED:
+        raise ValueError(f"seed must be 0 to {MAX_SEED}, not {seed}")
+    if not 0 <= stream < _STREAM_IDS:
+        raise ValueError(f"stream must be 0 to {_STREAM_IDS - 1}, not {stream}")
+    index = stream * (MAX_SEED + 1) + seed
+    if label is None:
+        return _DERIVED_BASE + index
+    number = fnv1a_32(label)
+    key = (number ^ (number >> 26)) & (_LABEL_KEYS - 1)
+    return _LABELED_BASE + index * _LABEL_KEYS + key
