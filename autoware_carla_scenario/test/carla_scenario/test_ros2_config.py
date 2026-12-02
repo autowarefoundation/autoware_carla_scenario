@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict
 
 import numpy as np
 import pytest
@@ -696,7 +696,12 @@ def test_a_topic_name_error_says_what_is_wrong() -> None:
 )
 def test_a_good_topic_name_is_taken(name: str) -> None:
     assert Ros2CameraConfig(topic=name).topic == name
-    assert Ros2EgoConfig(speed_topic=name).speed_topic == name
+    # The other published topics off: a name already one of theirs would be
+    # one topic with two message types (#2758).
+    config = Ros2EgoConfig(
+        speed_topic=name, kinematic_state_topic=None, turn_indicators_report_topic=None
+    )
+    assert config.speed_topic == name
 
 
 def test_an_unset_state_topic_is_not_checked() -> None:
@@ -774,6 +779,102 @@ def test_steer_accel_needs_two_distinct_topics() -> None:
         CommandSourceConfig(
             name="vp", kind="steer_accel", steering_topic="/x", acceleration_topic="/x"
         )
+
+
+def test_a_relative_and_an_absolute_steer_accel_topic_are_one_topic() -> None:
+    with pytest.raises(ValueError, match=r"got 'x' and '/x', the same topic"):
+        CommandSourceConfig(
+            name="vp", kind="steer_accel", steering_topic="x", acceleration_topic="/x"
+        )
+
+
+def _steer_accel(steering: str, acceleration: str = "/a") -> CommandSourceConfig:
+    return CommandSourceConfig(
+        name="vp",
+        kind="steer_accel",
+        steering_topic=steering,
+        acceleration_topic=acceleration,
+    )
+
+
+@pytest.mark.parametrize("steering", ["/vehicle/speed", "vehicle/speed"])
+def test_a_command_topic_the_entity_publishes_is_refused(steering: str) -> None:
+    """#2758: with steering_topic on speed_topic (both Float64) the entity read
+    its own published speed back as a steering angle."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"command source 'vp': steering_topic '{steering}' is speed_topic "
+            r"'/vehicle/speed', a topic the entity publishes"
+        ),
+    ):
+        Ros2EgoConfig(sources=(_steer_accel(steering),))
+
+
+def test_a_turn_indicators_command_on_a_published_topic_is_refused() -> None:
+    with pytest.raises(ValueError, match="turn_indicators_command_topic"):
+        Ros2EgoConfig(turn_indicators_command_topic="vehicle/status/steering_status")
+
+
+def test_a_published_topic_left_null_frees_its_name() -> None:
+    config = Ros2EgoConfig(speed_topic=None, sources=(_steer_accel("/vehicle/speed"),))
+    assert config.sources[0].steering_topic == "/vehicle/speed"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "first", "second"),
+    [
+        (
+            {"cameras": (Ros2CameraConfig(topic="vehicle/speed"),)},
+            "speed_topic '/vehicle/speed'",
+            "camera 'camera': topic 'vehicle/speed'",
+        ),
+        (
+            {
+                "sources": (
+                    CommandSourceConfig(name="plan", kind="trajectory", topic="ctl"),
+                    CommandSourceConfig(name="si", kind="control", topic="/ctl"),
+                )
+            },
+            "command source 'plan': topic 'ctl'",
+            "command source 'si': topic '/ctl'",
+        ),
+        (
+            {"sources": (_steer_accel("/localization/kinematic_state"),)},
+            "kinematic_state_topic '/localization/kinematic_state'",
+            "command source 'vp': steering_topic '/localization/kinematic_state'",
+        ),
+        (
+            {"clock_topic": "/vehicle/speed"},
+            "speed_topic '/vehicle/speed'",
+            "clock_topic '/vehicle/speed'",
+        ),
+    ],
+)
+def test_one_topic_with_two_message_types_is_refused(
+    kwargs: Dict[str, Any], first: str, second: str
+) -> None:
+    with pytest.raises(ValueError) as raised:
+        Ros2EgoConfig(**kwargs)
+    message = str(raised.value)
+    assert f"{first} and {second} are one topic with two message types" in message
+
+
+def test_two_sources_may_read_one_topic_of_one_type() -> None:
+    config = Ros2EgoConfig(
+        sources=(
+            CommandSourceConfig(name="a", kind="control", topic="ctl"),
+            CommandSourceConfig(name="b", kind="control", topic="/ctl"),
+            _steer_accel("/s", "/a"),
+            CommandSourceConfig(
+                name="vp2",
+                kind="steer_accel",
+                steering_topic="a",
+                acceleration_topic="s",
+            ),
+        )
+    )
+    assert len(config.sources) == 4
 
 
 @pytest.mark.parametrize("key", ["sources", "cameras"])

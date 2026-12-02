@@ -212,10 +212,20 @@ def command_is_applicable(command: Command, source: CommandSourceConfig) -> bool
     return True
 
 
-#: How many recent write intervals :class:`SteerAccelPairer` estimates the
-#: publisher's cycle from.  It takes their median, so a lost message (one
-#: interval of two cycles) or a stall does not move the estimate.
-_CYCLE_INTERVALS: int = 8
+#: How many recent write intervals of each topic :class:`SteerAccelPairer`
+#: estimates the publisher's cycle from.  It takes one of the shortest: a lost
+#: message or a stall only ever makes an interval longer (two cycles, or more),
+#: so it cannot lengthen the estimate as long as a single-cycle interval or two
+#: remain among the last few of either topic (#2758).
+_CYCLE_INTERVALS: int = 16
+
+#: From how many recorded intervals :class:`SteerAccelPairer` takes the second
+#: shortest rather than the shortest, so that one short interval alone (a write
+#: made up after a late one, the first after a change of rate) does not narrow
+#: the window for the next :data:`_CYCLE_INTERVALS` cycles.  Below it, the
+#: shortest: with few intervals, the one single-cycle interval among them may
+#: be all that shows the cycle (#2758).
+_CYCLE_OUTLIER_AFTER: int = 8
 
 #: :meth:`SteerAccelPairer._match`'s verdicts.
 _PAIR: int = 0
@@ -234,12 +244,22 @@ class SteerAccelPairer:
     other topic only if the two were written at most :attr:`window_ns` apart.
 
     By default the window is half the publisher's cycle, measured from the
-    samples' own timestamps (the median of the last few write intervals on
-    either topic), so it assumes no particular rate or timing: the two halves
-    of a cycle pair as long as they are written closer to each other than to
-    the neighbouring cycles' halves, and a half whose partner was lost is too
-    far from the next cycle's to be mistaken for it.  Until two samples of one
-    topic have given an interval, any two halves pair.
+    samples' own timestamps, so it assumes no particular rate or timing: the
+    two halves of a cycle pair as long as they are written closer to each
+    other than to the neighbouring cycles' halves, and a half whose partner was
+    lost is too far from the next cycle's to be mistaken for it.  The cycle is
+    the shortest of the last few write intervals of each topic (the second
+    shortest once :data:`_CYCLE_OUTLIER_AFTER` are recorded, so one short
+    interval alone does not narrow the window): a lost message leaves an
+    interval of two cycles, which a median or a mean would take for the cycle
+    while few intervals are recorded, widening the window to a whole cycle so
+    that a half paired with the other topic's half of the previous cycle
+    (#2758); a loss can only lengthen an interval, never shorten it.  Jitter in
+    the write times can shorten one, which only narrows the window.
+    Until two samples of one topic have given an interval, any two halves
+    pair; and while every interval recorded spans several cycles (halves lost
+    from the very first cycles on), the estimate is that longer cycle, which no
+    timestamp can tell from a slower publisher's.
 
     At most one half is pending, so a silent topic cannot grow memory, and an
     unmatched half is dropped rather than paired with a later cycle's, so a
@@ -265,7 +285,8 @@ class SteerAccelPairer:
     _acceleration: Optional[Tuple[float, int]]
     _last_steering_ns: Optional[int]
     _last_acceleration_ns: Optional[int]
-    _intervals: List[int]
+    _steering_intervals: List[int]
+    _acceleration_intervals: List[int]
     _dropped: int
 
     def __init__(self, window_ns: Optional[int] = None) -> None:
@@ -276,7 +297,8 @@ class SteerAccelPairer:
         self._acceleration = None
         self._last_steering_ns = None
         self._last_acceleration_ns = None
-        self._intervals = []
+        self._steering_intervals = []
+        self._acceleration_intervals = []
         self._dropped = 0
 
     @property
@@ -285,10 +307,11 @@ class SteerAccelPairer:
         ``None`` while the cycle has not been measured yet (any two pair)."""
         if self._fixed_window_ns is not None:
             return self._fixed_window_ns
-        if not self._intervals:
+        intervals = sorted(self._steering_intervals + self._acceleration_intervals)
+        if not intervals:
             return None
-        ordered = sorted(self._intervals)
-        return ordered[len(ordered) // 2] // 2
+        rank = 1 if len(intervals) >= _CYCLE_OUTLIER_AFTER else 0
+        return intervals[rank] // 2
 
     @property
     def dropped(self) -> int:
@@ -298,7 +321,9 @@ class SteerAccelPairer:
     def steering(self, value: float, stamp_ns: int) -> Optional[SteerAccelCommand]:
         """Take a steering sample written at *stamp_ns*; return the command it
         completes, if any."""
-        self._last_steering_ns = self._observe(self._last_steering_ns, stamp_ns)
+        self._last_steering_ns = self._observe(
+            self._steering_intervals, self._last_steering_ns, stamp_ns
+        )
         partner = self._acceleration
         if partner is not None:
             verdict = self._match(stamp_ns, partner[1])
@@ -316,7 +341,9 @@ class SteerAccelPairer:
     def acceleration(self, value: float, stamp_ns: int) -> Optional[SteerAccelCommand]:
         """Take an acceleration sample written at *stamp_ns*; return the command
         it completes, if any."""
-        self._last_acceleration_ns = self._observe(self._last_acceleration_ns, stamp_ns)
+        self._last_acceleration_ns = self._observe(
+            self._acceleration_intervals, self._last_acceleration_ns, stamp_ns
+        )
         partner = self._steering
         if partner is not None:
             verdict = self._match(stamp_ns, partner[1])
@@ -331,15 +358,17 @@ class SteerAccelPairer:
         self._acceleration = (value, stamp_ns)
         return None
 
-    def _observe(self, last_ns: Optional[int], stamp_ns: int) -> int:
-        """Record the interval since *last_ns*, the topic's newest stamp so
-        far; return its newest stamp now."""
+    def _observe(
+        self, intervals: List[int], last_ns: Optional[int], stamp_ns: int
+    ) -> int:
+        """Record, in the topic's *intervals*, the interval since *last_ns*, the
+        topic's newest stamp so far; return its newest stamp now."""
         if last_ns is None:
             return stamp_ns
         if stamp_ns > last_ns:
-            self._intervals.append(stamp_ns - last_ns)
-            if len(self._intervals) > _CYCLE_INTERVALS:
-                self._intervals.pop(0)
+            intervals.append(stamp_ns - last_ns)
+            if len(intervals) > _CYCLE_INTERVALS:
+                intervals.pop(0)
             return stamp_ns
         return last_ns
 

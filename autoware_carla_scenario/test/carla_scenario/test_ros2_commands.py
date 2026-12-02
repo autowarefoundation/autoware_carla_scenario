@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 from typing import List, Tuple
 
 import numpy as np
@@ -368,10 +369,78 @@ def test_the_window_defaults_to_half_the_measured_cycle() -> None:
     pairer.steering(0.2, 100 * _MS)
     pairer.acceleration(0.6, 145 * _MS)
     assert pairer.window_ns == 50 * _MS
-    # The median: one interval doubled by a lost message does not move it.
+    # The shortest interval: one doubled by a lost message does not move it.
     pairer.steering(0.4, 300 * _MS)
     assert pairer.window_ns == 50 * _MS
     assert pairer.dropped == 0
+
+
+def test_lost_halves_do_not_widen_the_window_to_a_whole_cycle() -> None:
+    """#2758: 10 Hz, the acceleration 1 ms after the steering, and one half of
+    each of cycles 1 to 4 lost (S1, A2, S3, A4).  The window was half the upper
+    median of the intervals, which the two-cycle intervals the losses leave
+    made a whole cycle: cycle 2's steering paired with cycle 1's acceleration,
+    and cycle 4's with cycle 3's."""
+    pairer = SteerAccelPairer()
+    written = [
+        (0, "S", 0),
+        (1, "A", 0),
+        (101, "A", 1),
+        (200, "S", 2),
+        (301, "A", 3),
+        (400, "S", 4),
+        (500, "S", 5),
+        (501, "A", 5),
+    ]
+    got: List[Tuple[float, float]] = []
+    for stamp_ms, topic, cycle in written:
+        take = pairer.steering if topic == "S" else pairer.acceleration
+        command = take(float(cycle), stamp_ms * _MS)
+        if command is not None:
+            got.append((command.steering_rad, command.acceleration_mps2))
+        assert pairer.window_ns is None or pairer.window_ns <= 50 * _MS
+    assert got == [(0.0, 0.0), (5.0, 5.0)]
+    # A1, A3 and S4 had no partner within the window (S2 is still pending
+    # when A3 drops it); every orphan is dropped, none paired.
+    assert pairer.dropped == 4
+
+
+@pytest.mark.parametrize(
+    ("gap_ms", "loss", "jitter_ms"),
+    [(1.0, 0.3, 10.0), (1.0, 0.5, 0.0), (30.0, 0.3, 5.0)],
+)
+def test_random_losses_and_jitter_never_pair_two_cycles(
+    gap_ms: float, loss: float, jitter_ms: float
+) -> None:
+    """#2758: with halves lost at random and the write times jittered, a
+    command always holds one cycle's steering and that cycle's acceleration.
+
+    The first cycles arrive whole: until one interval of a single cycle has
+    been seen, a run of intervals that each span several cycles cannot be told
+    from a slower publisher's (``SteerAccelPairer``)."""
+    rng = random.Random(2758)
+    cycle_ms = 100.0
+    written: List[Tuple[int, int, int]] = []
+    whole = 3
+    for cycle in range(400):
+        start = cycle * cycle_ms + rng.uniform(-jitter_ms, jitter_ms)
+        if cycle < whole or rng.random() >= loss:
+            written.append((int(start * _MS), 0, cycle))
+        if cycle < whole or rng.random() >= loss:
+            written.append((int((start + gap_ms) * _MS), 1, cycle))
+    written.sort()
+    pairer = SteerAccelPairer()
+    commands: List[SteerAccelCommand] = []
+    for stamp_ns, topic, cycle in written:
+        take = pairer.steering if topic == 0 else pairer.acceleration
+        command = take(float(cycle), stamp_ns)
+        if command is not None:
+            commands.append(command)
+    crossed = [c for c in commands if c.steering_rad != c.acceleration_mps2]
+    assert crossed == []
+    # Most cycles whose two halves both arrived still pair.
+    both = 400 * (1.0 - loss) ** 2
+    assert len(commands) > 0.8 * both
 
 
 def test_a_lost_half_at_a_fast_rate_does_not_shift_the_pairing() -> None:

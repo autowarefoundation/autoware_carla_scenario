@@ -160,15 +160,23 @@ from the ego's current speed. A new command recomputes it, even one with the sam
 values.
 
 Two halves pair only if they were written at most a window apart. By default the window
-is half the publisher's cycle, measured from the timestamps themselves (the median of
-the last few write intervals), so no rate or timing is assumed: any publisher that writes
-a cycle's two halves closer to each other than to the next cycle's pairs every cycle,
+is half the publisher's cycle, measured from the timestamps themselves (the shortest of
+the last few write intervals of each topic, or the second shortest once eight are
+recorded, so one short interval alone does not narrow it), so no rate or timing is
+assumed: any publisher that writes a cycle's two halves closer to each other than to the next cycle's pairs every cycle,
 whether it writes them back to back (VisionPilot does) or from two timers 40 ms apart at
 10 Hz. A half with no partner in the window is dropped, never paired with another
 cycle's: a lost steering or acceleration message costs that one cycle instead of
 shifting every later command by a cycle. An unmatched half is held only until the next
 sample of either topic shows it has no partner (a newer half of its own topic, or a half
-of the other topic written further than the window away).
+of the other topic written further than the window away). The cycle is one of the
+shortest intervals, not a median or a mean, because a lost message only ever lengthens one (to two
+cycles or more): losses cannot widen the window to a whole cycle, which would pair a
+half with the other topic's half of the previous cycle (#2758). Jitter can shorten an
+interval, which only narrows the window. While every interval seen so far spans several
+cycles (halves lost from the very first cycles on), no timestamp can tell that from a
+slower publisher, and the window is half that longer cycle until one interval of a
+single cycle arrives; `pair_window_s` avoids this.
 
 Dropped halves are logged as a warning (at most every 10 s, with the count and the
 window). An occasional drop is a lost message; a steady stream of them means the window
@@ -184,6 +192,11 @@ to come from one host (or hosts whose clocks agree well within the window).
       acceleration_topic: /vehicle/throttle_cmd
       pair_window_s: 0.03   # optional; null (the default) measures it
 ```
+
+Every command reader, as every writer, uses ROS 2's default QoS profile (reliable,
+volatile, keep last): a source must publish with reliable reliability, as a
+best-effort publisher (ROS 2's `SensorDataQoS`, for one) never matches a reliable
+reader, and its commands silently never arrive.
 
 A trajectory's points are timed by `header.stamp + time_from_start`; one whose
 `time_from_start` does not increase (many planners leave it zero) is timed from its
@@ -287,6 +300,14 @@ and joined the domain:
   string is refused.
 * A `steer_accel` source's `steering_topic` and `acceleration_topic` differ: one
   topic for both would pair each message with itself.
+* Every topic the entity reads or writes -- the published topics, the cameras', the
+  sources' and `turn_indicators_command_topic` -- is compared in absolute form, as the
+  entity names it on DDS (`vehicle/speed` is `/vehicle/speed`). A topic the entity
+  reads may not be one it publishes: `steering_topic: /vehicle/speed` would read the
+  ego's own speed back as a steering angle. And one topic carries one message type: a
+  camera on `speed_topic`, or a `trajectory` source on `ctl` with a `control` source on
+  `/ctl`, would never deliver. Either is refused, naming both settings. Two sources
+  may read one topic of one type.
 
 ## The Open AD Kit safety-island demo
 
