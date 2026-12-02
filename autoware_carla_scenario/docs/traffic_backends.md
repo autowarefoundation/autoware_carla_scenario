@@ -238,7 +238,10 @@ given, which is also what each road user's draw is cut to; a mean outside it,
 or a negative std, is refused when the config is read, before the backend is
 built. Each vehicle draws once, when it is first put on autopilot
 (TrafficManager; those there at the start in the order they were spawned) or
-departs (SUMO), and keeps its draws.
+departs (SUMO), and keeps its draws -- also across a change of level: a
+background vehicle that leaves CARLA under `hybrid` and comes back is given
+the draws it had (and its quantile of the sight speed), drawing nothing new,
+so the vehicles after it draw what they would have had it never left.
 
 #### `traffic.vehicles`
 
@@ -254,10 +257,11 @@ departs (SUMO), and keeps its draws.
       speed for a vehicle, not both, the one given last: a speed set on it
       (a background vehicle's spawn speed, a `SetSpeedAction`) drops its
       percentage, and a new draw (`TrafficParametersAction`) drops a speed a
-      scenario set. A background vehicle's spawn speed is its cap, exactly,
-      on every backend ([Background traffic](#background-traffic)): no draw
-      lifts it, so it keeps that speed whatever `speed_factor` is drawn,
-      at its spawn or during the run.
+      scenario set. A background vehicle's spawn speed is its exact speed
+      here, whatever the road's limit, and a cap under `sumo`
+      ([Background traffic](#background-traffic)): no draw lifts or replaces
+      it, so it keeps that speed whatever `speed_factor` is drawn, at its
+      spawn or during the run.
     - `sumo`: the vehicle's speed factor (`setSpeedFactor`), under a
       background vehicle's cap (`setMaxSpeed`). Unset, SUMO's own
       draw around 1.0 (spread 0.1).
@@ -930,8 +934,14 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   refused. Both refuse a spot more than 5 m
   (`BACKGROUND_MAX_OFFSET_M` in `traffic/base.py`) from any driving lane -- a
   crosswalk, a footway -- with an info message; the source tries elsewhere.
-- **`speed_kmh`** is the speed they drive at, at most: both backends cap a
-  vehicle at exactly this and let it enter at no more. It must be finite and at
+- **`speed_kmh`** is the speed they drive at, and they enter at no more.
+  Under `traffic_manager` (and `hybrid`) it is the vehicle's exact desired
+  speed (`set_desired_speed`): LibCarla uses it as it is, not capped by the
+  road's speed limit (`Parameters::GetVehicleTargetVelocity` returns an exact
+  speed before it looks at the limit), so on a road limited below it the
+  vehicle still aims for `speed_kmh`, slowing only for lights, signs, turns
+  and the traffic ahead. Under `sumo` it is a cap (`setMaxSpeed`): the vehicle
+  drives at the lower of it and its lane's limit times its speed factor. It must be finite and at
   least 1 km/h; `0`, a negative speed, NaN or infinity is refused by
   `TrafficSourceAction`, by `background_traffic.source.speed_kmh` and by the
   editor's validator, because a vehicle that never moves is no traffic (a parked
@@ -1151,7 +1161,16 @@ are drawn from the run's seed.
 **How it comes back.** On the nearest driving lane to where the model has
 it (the model has no lanes: its rightmost lane a car may use), facing along
 it, as the same blueprint with the same `role_name` (its handle), at the
-model's speed, on autopilot again and capped at its speed as before. The
+model's speed, on autopilot again and capped at its speed as before. It is
+the same driver: the TrafficManager is told the draws of `traffic.vehicles`
+it had before it left (its gap, its percentages of lights, signs, vehicles,
+walkers and lane changes ignored or taken, its speed difference) and it keeps
+its quantile of the sight speed, all kept by its handle while it is out of
+CARLA; nothing is drawn from the run's stream for it, so the vehicles put on
+autopilot after it draw as they would have had it stayed, whatever
+`micro_radius_m`, `horizon_s` and the timing of the decisions. A
+`TrafficParametersAction` for every vehicle while it is out of CARLA draws for
+it too, in its turn, and it comes back with that draw. The
 model has its bounding box's centre, as SUMO places a vehicle; it is spawned
 at the origin that puts its box there, by the box offset it had when it left
 (about a metre behind the centre for a car), so it does not come back a

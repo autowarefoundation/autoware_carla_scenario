@@ -1092,9 +1092,12 @@ class TrafficBackend:
                 Each backend puts the vehicle on its nearest driving lane,
                 facing along it, and refuses a spot farther than
                 :data:`BACKGROUND_MAX_OFFSET_M` from one.
-            speed_kmh: The speed it drives at, at most, in km/h: the cap is
-                exactly this on every backend.  It also enters at no more than
-                this.  Finite and at least
+            speed_kmh: The speed it drives at, in km/h.  On the
+                TrafficManager it is the vehicle's exact desired speed, which
+                LibCarla does not cap by the road's speed limit; on SUMO it is
+                a cap (``setMaxSpeed``), under the lane's limit times the
+                vehicle's speed factor.  No draw of ``speed_factor`` lifts or
+                replaces it on either.  It also enters at no more than this.  Finite and at least
                 :data:`~autoware_carla_scenario.constants.MIN_BACKGROUND_SPEED_KMH`
                 (:func:`check_background_speed`).
             blueprint: A CARLA vehicle blueprint, or ``None`` (or ``""``) for
