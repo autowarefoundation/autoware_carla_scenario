@@ -2283,6 +2283,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#scenario-documents-read-integers-as-yaml-12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scenario documents read integers as YAML 1.2
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#t4scenes-follow-tier4t4scenes-contract" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2593,6 +2604,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#scenario-documents-read-integers-as-yaml-12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scenario documents read integers as YAML 1.2
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#t4scenes-follow-tier4t4scenes-contract" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2889,6 +2911,20 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="scenario-documents-read-integers-as-yaml-12">Scenario documents read integers as YAML 1.2<a class="headerlink" href="#scenario-documents-read-integers-as-yaml-12" title="Permanent link">&para;</a></h2>
+<p>A scenario document reads integers as YAML 1.2 does (#2771,
+<a href="../scenario_editor/#save-draft-vs-export-wheelhouse">Save Draft vs Export Wheelhouse</a>):
+an unquoted all-digit value with a leading zero, such as <code>09</code> or <code>0123</code>, is
+now a decimal integer, where YAML 1.1 read it as text (<code>09</code>) or octal
+(<code>0123</code> is 83), so a text parameter loses the leading zero; quote such values
+(<code>'09'</code>).</p>
+<p>A mapping that gives a key twice -- a second <code>trigger:</code> or <code>fail:</code>, which
+YAML 1.1 readers let replace the first without a word -- is now refused with
+a <code>DuplicateKeyError</code> (a <code>yaml.YAMLError</code>) naming both places' lines and
+columns. That holds inside a <code>&lt;&lt;</code> merge source as well, while a key that
+overrides a merged one is still allowed. The editor's draft list skips a
+draft with a repeated key and logs a warning naming it; fix the file by hand
+to see it again.</p>
 <h2 id="t4scenes-follow-tier4t4scenes-contract">T4Scenes follow tier4/T4Scene's contract<a class="headerlink" href="#t4scenes-follow-tier4t4scenes-contract" title="Permanent link">&para;</a></h2>
 <p>The T4Scenes a run writes (<code>.t4scene.pb</code>) and sends a policy
 (<code>driver.t4_scene</code>) now follow tier4/T4Scene's contract at its <code>v0.0.0</code>
@@ -3301,7 +3337,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 05:42:06 UTC"><span class="timeago" datetime="2026-12-01T05:42:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 05:42:06 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 13:34:04 UTC"><span class="timeago" datetime="2026-12-02T13:34:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 13:34:04 UTC">2026-12-02</span>
   </span>
 
     
