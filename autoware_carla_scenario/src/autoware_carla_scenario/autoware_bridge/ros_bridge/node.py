@@ -49,7 +49,9 @@ they stop while the AD API is down.  The initial pose of a
 re-route is not used: localization is already running.  A re-route after the
 ego has reached its goal (the route ARRIVED, which neither routing service
 takes, and Autoware stopped) clears the route (``/api/routing/clear_route``),
-then sets the new one and engages again as the startup did.
+then sets the new one and engages again as the startup did: a rejected clear
+or set is retried, the two counting together toward ``reroute_max_attempts``,
+and an engage whose transition falls back is engaged again.
 
 Each ``GetMission`` answer names its bridge session (``session_id``), which
 the server draws afresh every time it starts serving: one scenario, or one
@@ -260,6 +262,11 @@ class ScenarioBridgeNode(Node):
         # requested: a mode that then drops out of it before readiness is
         # reported is a transition that fell back, and frees the engage latch.
         self._engage_saw_autonomous = False
+        # Set when a re-route after arrival is engaged again (the route
+        # cleared); cleared once AUTONOMOUS is engaged.  While set, an engage
+        # whose transition falls back is retried as at startup, though
+        # readiness has been reported.
+        self._reengaging = False
         self._readiness_inflight = False
         self._readiness_reported = False
         # The not-ready ReportReadiness that tells the scenario the stack has
@@ -725,6 +732,7 @@ class ScenarioBridgeNode(Node):
         self._route_accepted = False
         self._engage_requested = False
         self._engage_saw_autonomous = False
+        self._reengaging = False
         self._readiness_inflight = False
         self._readiness_reported = False
         self._booted_inflight = False
@@ -873,6 +881,7 @@ class ScenarioBridgeNode(Node):
                     self._route_accepted = False
                     self._engage_requested = False
                     self._engage_saw_autonomous = False
+                    self._reengaging = True
             elif latch == "_leftover_clear_requested":
                 # The last session's route is gone: the new mission's startup
                 # runs (its route still waits for the state to read UNSET).
@@ -883,14 +892,24 @@ class ScenarioBridgeNode(Node):
         # the latch so the next pass retries.
         with self._lock:
             setattr(self, latch, False)
-            if latch in ("_reroute_requested", "_clear_requested"):
+            # A set_route_points after readiness is a re-route's, the one after
+            # an ARRIVED route was cleared: capped like a change (#2811).
+            rerouting = latch in ("_reroute_requested", "_clear_requested") or (
+                latch == "_route_requested" and self._readiness_reported
+            )
+            if rerouting:
                 self._reroute_rejections += 1
                 if self._reroute_rejections >= self._reroute_max_attempts:
                     self._abandoned_version = self._route_request_version
+                    outcome = (
+                        "Autoware is left without a route"
+                        if latch == "_route_requested"
+                        else "Autoware keeps the route it has"
+                    )
                     self.get_logger().error(
                         f"{label} to mission {self._route_request_version} rejected "
                         f"{self._reroute_rejections} times ({detail}); giving up on "
-                        "it -- Autoware keeps the route it has"
+                        f"it -- {outcome}"
                     )
                     return
         self.get_logger().warning(f"{label} rejected ({detail}); will retry")
@@ -1026,6 +1045,10 @@ class ScenarioBridgeNode(Node):
             return
         if self._mission is None:
             return
+        # A re-route's set (after a clear) given up on is not sent again; a
+        # later version is.  Only a re-route is ever abandoned.
+        if self._mission.version == self._abandoned_version:
+            return
         self._route_request_version = self._mission.version
         self._issue(
             self._route_cli,
@@ -1093,7 +1116,10 @@ class ScenarioBridgeNode(Node):
         Autoware has reached the goal and stopped, and the AD API takes no route
         in ARRIVED: change_route_points wants SET, set_route_points UNSET.
         Once the clear is accepted the startup's own steps set the new route
-        when the state reads UNSET, then engage again (:meth:`_on_step_response`).
+        when the state reads UNSET, then engage again (:meth:`_on_step_response`);
+        the clear's and the set's rejections count toward
+        ``reroute_max_attempts`` together, and an engage that falls back is
+        retried (:meth:`_follow_engage`).
         A cleared route whose new one is not set yet (``_route_requested`` clear)
         is not cleared again.
         """
@@ -1264,21 +1290,31 @@ class ScenarioBridgeNode(Node):
         mode back out of it.  Before readiness is reported that leaves nothing
         to engage again -- the latch says it was done -- and the ego would sit
         until the scenario's timeout, so the latch is freed and the next pass
-        engages again.  After readiness the scenario has its ready latch; what
-        Autoware does then is the scenario's to judge.
+        engages again.  So is the engage of a re-route after arrival
+        (``_reengaging``), until AUTONOMOUS is engaged.  Otherwise, after
+        readiness, the scenario has its ready latch; what Autoware does then
+        is the scenario's to judge.
         """
-        if not self._engage_requested or self._readiness_reported:
+        if not self._engage_requested:
+            return
+        if self._readiness_reported and not self._reengaging:
             return
         if self._aggregator.autonomous_mode:
             self._engage_saw_autonomous = True
+            if self._aggregator.autonomous_engaged:
+                self._reengaging = False
             return
         if not self._engage_saw_autonomous:
             return
         self._engage_requested = False
         self._engage_saw_autonomous = False
+        when = (
+            "after the re-route"
+            if self._readiness_reported
+            else "before Autoware was ready"
+        )
         self.get_logger().warning(
-            "The operation mode fell back out of AUTONOMOUS before Autoware "
-            "was ready; engaging again"
+            f"The operation mode fell back out of AUTONOMOUS {when}; engaging again"
         )
 
     def _on_turn_indicators(self, msg: TurnIndicatorsCommand) -> None:

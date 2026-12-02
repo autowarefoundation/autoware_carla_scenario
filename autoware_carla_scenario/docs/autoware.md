@@ -47,7 +47,10 @@ rejections, with an error in the node's log, leaving Autoware on the route it
 had. A re-route after the ego has reached its goal -- the route ARRIVED, which
 neither routing service takes, and Autoware stopped -- clears the route
 (`/api/routing/clear_route`), sets the new one with `set_route_points` and
-engages again, as the startup did. A bridge implementation of your own re-routes by implementing
+engages again, as the startup did. A rejected clear or set is retried, the two
+counting together toward `reroute_max_attempts`; a set given up on leaves
+Autoware without a route, until the next re-route. An engage whose change to
+AUTONOMOUS falls back is engaged again, as at startup. A bridge implementation of your own re-routes by implementing
 `AutowareBridge.reroute()`; one that does not raises `NotImplementedError` at
 the re-route instead of leaving Autoware on its old route without a word.
 

@@ -627,6 +627,99 @@ def test_a_re_route_after_arrival_clears_the_route_sets_it_and_engages_again(
     assert len(_route_calls(node)) == 2
 
 
+def _arrive_and_clear(node: Any, bridge: GrpcAutowareBridgeServer, yaw: float) -> None:
+    """Re-route an ARRIVED ego to *yaw* and accept the route clear."""
+    node._on_route_state(_route_state(ROUTE_STATE_ARRIVED))  # noqa: SLF001
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001 - STOP
+    bridge.reroute(BridgePose.from_yaw(yaw, 0.0, 0.0, 0.0))
+    clears = node.clients[ROUTING_CLEAR_ROUTE_SERVICE].calls
+    count = len(clears)
+    _watch_until(node, lambda: len(clears) > count)
+    clears[-1][1].answer(True)
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+
+
+def test_a_rejected_set_after_arrival_is_retried_then_given_up_on(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    """The set_route_points after a clear counts toward reroute_max_attempts
+    like a change, and its version is not set again once given up on (#2811)."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge, reroute_max_attempts=2)
+    _drive_to_ready(node)
+    _arrive_and_clear(node, bridge, 120.0)
+
+    assert len(_route_calls(node)) == 2
+    _route_calls(node)[-1][1].answer(False, "goal is not valid")
+    _watch(node)  # retried
+    assert len(_route_calls(node)) == 3
+    _route_calls(node)[-1][1].answer(False, "goal is not valid")
+    for _ in range(3):
+        _watch(node)  # given up on
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+
+    assert len(_route_calls(node)) == 3
+    errors = [m for level, m in node.logger.records if level == "error"]
+    assert len(errors) == 1 and "giving up" in errors[0]
+    assert "without a route" in errors[0]
+
+    # A later re-route is set afresh.
+    bridge.reroute(BridgePose.from_yaw(150.0, 0.0, 0.0, 0.0))
+    _watch_until(node, lambda: len(_route_calls(node)) == 4)
+    assert _xs(_route_calls(node)[-1][0]) == ([], 150.0)
+    assert _change_calls(node) == []
+
+
+def test_a_re_engage_after_arrival_that_falls_back_engages_again(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    """After arrival, the new route's engage is retried on a fallback as at
+    startup, until AUTONOMOUS is engaged; then a fallback is the scenario's
+    to judge again (#2811)."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    _drive_to_ready(node)
+    engage = node.clients[_ENGAGE_SERVICE].calls
+    _arrive_and_clear(node, bridge, 120.0)
+    _route_calls(node)[-1][1].answer(True)
+    node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001
+    assert len(engage) == 2
+    engage[-1][1].answer(True)
+
+    node._on_operation_mode_state(  # noqa: SLF001
+        _operation_mode(OPERATION_MODE_AUTONOMOUS, True, in_transition=True)
+    )
+    assert len(engage) == 2  # still changing: nothing to retry
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001 - fell back
+    assert len(engage) == 3
+    assert any(
+        level == "warning" and "fell back" in message
+        for level, message in node.logger.records
+    )
+
+    engage[-1][1].answer(True)
+    node._on_operation_mode_state(  # noqa: SLF001
+        _operation_mode(OPERATION_MODE_AUTONOMOUS, True)
+    )
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001
+    for _ in range(3):
+        _watch(node)
+    assert len(engage) == 3  # engaged: done
+
+
+def test_a_reset_forgets_a_re_engage_after_arrival(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    _drive_to_ready(node)
+    _arrive_and_clear(node, bridge, 120.0)
+    assert node._reengaging  # noqa: SLF001
+    with node._lock:  # noqa: SLF001
+        node._reset_startup("test")  # noqa: SLF001
+    assert not node._reengaging  # noqa: SLF001
+
+
 def test_a_set_route_in_flight_after_a_clear_is_not_changed_again(
     node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
 ) -> None:
