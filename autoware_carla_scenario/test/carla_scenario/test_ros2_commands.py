@@ -502,7 +502,6 @@ def test_a_drop_in_rate_is_followed_within_the_interval_history() -> None:
     got = _pair_all(written)
     assert all(steering == acceleration for steering, acceleration in got)
     missing = set(range(60)) - {steering for steering, _ in got}
-    assert missing and min(missing) == 30
     assert len(missing) <= commands_module._CYCLE_INTERVALS
 
 

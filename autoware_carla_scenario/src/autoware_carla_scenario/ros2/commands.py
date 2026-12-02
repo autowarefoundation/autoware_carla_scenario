@@ -244,8 +244,8 @@ def _cycle_ns(intervals: List[int]) -> int:
     positive, of either topic).
 
     The median, unless the intervals read far better as whole multiples of a
-    shorter one (#2758).  Jitter spreads intervals on both sides of the cycle,
-    which the median rides out; a lost message lengthens one to two cycles or
+    shorter one (#2758).  Jitter spread over many cycles puts intervals on
+    both sides of the cycle, which the median rides out; a lost message lengthens one to two cycles or
     more, and while few intervals are recorded, or after a run of losses, those
     can be the median, which would widen the window to a whole cycle.  So each
     interval no shorter than a third of the median is tried as the cycle: if
@@ -255,6 +255,13 @@ def _cycle_ns(intervals: List[int]) -> int:
     intervals each divided by its number of cycles.  Jitter, which leaves the
     intervals no closer to the multiples of a shorter cycle than to the
     median, keeps the median.
+
+    A single write or stall that lands about half or a third of a cycle off
+    (a cycle written about half a cycle late, a republish mid-cycle) leaves
+    intervals that read as whole multiples of that shorter span, so the
+    estimate shrinks to it for up to :data:`_CYCLE_INTERVALS` cycles.  That
+    narrows the window, dropping cycles whose halves are further apart than
+    it, and never widens it; a fixed ``pair_window_s`` avoids it.
     """
     ordered = sorted(intervals)
     middle = ordered[len(ordered) // 2]

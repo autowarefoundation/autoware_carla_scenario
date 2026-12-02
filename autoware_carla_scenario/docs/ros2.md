@@ -171,12 +171,12 @@ has no partner (a newer half of its own topic, or a half of the other topic writ
 further than the window away).
 
 The cycle is estimated from the last 12 write intervals of each topic, pooled: their
-median, which jitter (a cycle written early or late) does not move, unless the
-intervals read far better as whole multiples of a shorter cycle. A lost message
+median, which jitter spread over many cycles does not move, unless the intervals read
+far better as whole multiples of a shorter cycle. A lost message
 lengthens an interval to two cycles or more, and while few intervals are recorded, or
 after a run of losses, those could be the median, widening the window to a whole cycle
 so that a half would pair with the other topic's half of the previous cycle (#2758).
-Instead, intervals of one and two cycles read as one cycle and its double. Two
+Instead, intervals of one and two cycles read as one cycle and its double. Three
 consequences of reading intervals that way:
 
 * While every interval seen so far spans several cycles (halves lost from the very
@@ -186,8 +186,13 @@ consequences of reading intervals that way:
   losses until the faster intervals have left, up to 12 cycles. Those cycles are
   dropped only if the slower publisher writes its halves further apart than half the
   faster cycle.
+* A single write or stall that lands about half or a third of a cycle off (a cycle
+  written about half a cycle late, a republish in the middle of a cycle) leaves
+  intervals that read as whole multiples of that shorter span, which narrows the
+  window for up to 12 cycles. That drops cycles whose halves are further apart than
+  the narrowed window; it never widens the window.
 
-`pair_window_s` avoids both.
+`pair_window_s` avoids all three.
 
 Dropped halves are logged as a warning (at most every 10 s, with the count and the
 window). An occasional drop is a lost message; a steady stream of them means the window
