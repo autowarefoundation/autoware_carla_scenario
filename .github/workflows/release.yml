@@ -335,14 +335,17 @@ jobs:
           # docs that no longer fit on Pages (see the script). An older
           # release publishes its docs without moving "latest". The script is
           # read from this run's commit: a manual run has checked out an older
-          # release commit, which may predate it.
+          # release commit, which may predate it. An older release too old to
+          # stay among the newest docs on Pages is not deployed (TOO_OLD=skip:
+          # a warning, not a failure, so its PyPI upload still runs); its docs
+          # are the .zip and .pdf uploaded to its Release above.
           publish="${RUNNER_TEMP}/publish-docs.sh"
           git show "${GITHUB_SHA}:.github/scripts/publish-docs.sh" > "${publish}"
           chmod +x "${publish}"
           if [ "${LATEST}" = "true" ]; then
             "${publish}" latest "${VERSION}"
           else
-            "${publish}" older "${VERSION}"
+            TOO_OLD=skip "${publish}" older "${VERSION}"
           fi
 
       - name: No version bump needed

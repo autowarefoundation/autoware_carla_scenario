@@ -15,6 +15,15 @@
 # alias; every release keeps its full documentation as the .zip and .pdf
 # assets of its GitHub Release.
 #
+# An older release that would not be among the newest KEEP_RELEASES once
+# published is not deployed at all: its docs would be pruned again in the same
+# push (or by the next one), leaving a green job and no docs online (#2795).
+# The script checks that before deploying, and by default fails with an
+# ::error:: that points at the release's .zip and .pdf assets instead;
+# TOO_OLD=skip makes it a ::warning:: and a success, for the Release workflow,
+# whose run finishing an older release must still go on to publish it to PyPI.
+# A version that holds an alias is never pruned, so it is always deployed.
+#
 # Why retry: the Docs and Release workflows both run on a merge to master and
 # both push to gh-pages, so one push can be rejected as non-fast-forward. A
 # rejected attempt starts over from the new gh-pages tip.
@@ -22,12 +31,15 @@
 # Environment:
 #   CONFIG          the mkdocs config (default autoware_carla_scenario/mkdocs.yml)
 #   KEEP_RELEASES   how many releases stay online (default 20)
+#   TOO_OLD         `older` only: what to do with a version that would be
+#                   pruned at once -- `fail` (default) or `skip`
 set -euo pipefail
 
 MODE="${1:?usage: publish-docs.sh dev|latest|older [version]}"
 VERSION="${2:-}"
 CONFIG="${CONFIG:-autoware_carla_scenario/mkdocs.yml}"
 KEEP_RELEASES="${KEEP_RELEASES:-20}"
+TOO_OLD="${TOO_OLD:-fail}"
 ATTEMPTS=5
 
 case "${MODE}" in
@@ -45,6 +57,10 @@ case "${MODE}" in
 esac
 if ! [[ "${KEEP_RELEASES}" =~ ^[1-9][0-9]*$ ]]; then
   echo "::error::KEEP_RELEASES must be a positive number, not '${KEEP_RELEASES}'"
+  exit 1
+fi
+if [ "${TOO_OLD}" != "fail" ] && [ "${TOO_OLD}" != "skip" ]; then
+  echo "::error::TOO_OLD must be 'fail' or 'skip', not '${TOO_OLD}'"
   exit 1
 fi
 
@@ -77,13 +93,50 @@ publish() {
   esac
 }
 
+# The releases prune() may delete: those that hold no alias, shaped X.Y.Z.
+unaliased_releases() {
+  mike list --json \
+    | jq -r '.[] | select((.aliases | length) == 0) | .version
+                 | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))'
+}
+
+# In `older` mode, stops before deploying a version prune() would delete again
+# in the same attempt: one that holds no alias and would not be among the
+# newest KEEP_RELEASES releases. Fails (TOO_OLD=fail) or exits 0 without
+# deploying (TOO_OLD=skip), pointing at the release's assets either way.
+check_kept() {
+  [ "${MODE}" = "older" ] || return 0
+  if mike list --json \
+      | jq -e --arg v "${VERSION}" \
+        'any(.[]; .version == $v and (.aliases | length) > 0)' >/dev/null; then
+    return 0
+  fi
+  local releases rank
+  releases=$({ unaliased_releases; echo "${VERSION}"; } | sort -V -r -u)
+  rank=$(echo "${releases}" | grep -n -x -F "${VERSION}" | cut -d: -f1)
+  if [ "${rank}" -le "${KEEP_RELEASES}" ]; then
+    return 0
+  fi
+  local release="the v${VERSION} GitHub Release"
+  if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    release="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}"
+  fi
+  local oldest
+  oldest=$(echo "${releases}" | sed -n "${KEEP_RELEASES}p")
+  local message="${VERSION} is not deployed: GitHub Pages keeps the newest ${KEEP_RELEASES} releases only (the oldest is ${oldest}), so its docs would be pruned again right away. Its full documentation is the .zip and .pdf assets of ${release}."
+  if [ "${TOO_OLD}" = "skip" ]; then
+    echo "::warning::${message}"
+    exit 0
+  fi
+  echo "::error::${message} Raise KEEP_RELEASES to publish it anyway."
+  exit 1
+}
+
 # Deletes the releases older than the newest KEEP_RELEASES. A version that
 # holds an alias (`latest`) and anything not shaped X.Y.Z (`dev`) is kept.
 prune() {
   local stale
-  stale=$(mike list --json \
-    | jq -r '.[] | select((.aliases | length) == 0) | .version
-                 | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
+  stale=$(unaliased_releases \
     | sort -V -r \
     | tail -n "+$((KEEP_RELEASES + 1))")
   if [ -z "${stale}" ]; then
@@ -99,6 +152,9 @@ prune() {
 
 for attempt in $(seq 1 "${ATTEMPTS}"); do
   sync_gh_pages
+  # Checked against each attempt's gh-pages tip, which a racing run may have
+  # given newer releases.
+  check_kept
   publish
   prune
   if git push origin gh-pages; then

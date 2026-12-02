@@ -339,6 +339,28 @@ def _key_line_tail(text: str, key_node: yaml.Node, value_node: yaml.Node) -> str
     )
 
 
+def _line_end(text: str, index: int) -> int:
+    """Return the index of the first line break (``\n`` or ``\r``) at or
+    after *index*, or ``len(text)`` when the line is the last one."""
+    line_end = len(text)
+    for line_break in ("\n", "\r"):
+        found_at = text.find(line_break, index)
+        if found_at != -1:
+            line_end = min(line_end, found_at)
+    return line_end
+
+
+def _value_on_key_line(text: str, key_node: yaml.Node, value_node: yaml.Node) -> bool:
+    """Return whether *value_node*'s content starts on its key's line.
+
+    :func:`_key_line_tail` returns ``""`` both then and when the key's line is
+    empty after the ``:`` (a block list starting on the next line), so it
+    cannot tell the two apart.
+    """
+    colon = text.find(":", int(key_node.end_mark.index))
+    return _content_start(value_node) <= _line_end(text, colon)
+
+
 def _target_path(data: dict[Any, Any]) -> tuple[str, ...]:
     """Return where the key lives: under ``map:`` if present, else top level.
 
@@ -424,15 +446,13 @@ def update_no_3d_model_lanelet_ids_text(text: str, lanelet_ids: Sequence[int]) -
             and value_node.value
         )
         tail = _key_line_tail(text, key_node, value_node)
-        if not tail and ids and not flow:
+        if ids and not flow and _value_on_key_line(text, key_node, value_node):
             # The value starts on the key's line (``key: []  # c``), so a
             # comment after it is on the key's line too: it stays there rather
-            # than following the block list's last item.
-            line_end = len(text)
-            for line_break in ("\n", "\r"):
-                found_at = text.find(line_break, end)
-                if found_at != -1:
-                    line_end = min(line_end, found_at)
+            # than following the block list's last item.  A value that starts
+            # on a later line (a block list) ends on its last item's line, and
+            # a comment after that item stays with the item it follows.
+            line_end = _line_end(text, end)
             rest = text[end:line_end]
             comment = rest[_comment_start(rest) :]
             if comment:

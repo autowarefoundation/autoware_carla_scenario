@@ -571,6 +571,28 @@ def test_a_key_line_comment_stays_there_at_the_end_of_the_file() -> None:
     )
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("items", "expected_items"),
+    [
+        ("    - 1\n    - 2  # c\n", "    - 5\n    - 6  # c\n"),
+        ("  - 1\n  - 2  # c\n", "    - 5\n    - 6  # c\n"),
+    ],
+)
+def test_a_comment_on_the_last_block_item_is_not_moved_to_the_key_line(
+    items: str, expected_items: str, newline: str
+) -> None:
+    """A block list starts on the line after the key, so the key's line is
+    empty after the ``:`` -- which the #2412 branch mistook for a value on the
+    key's line, moving the last item's comment there (#2795)."""
+    nl = newline
+    text = f"map:{nl}  no_3d_model_lanelet_ids:{nl}{items.replace(chr(10), nl)}  name: X{nl}"
+    assert update_no_3d_model_lanelet_ids_text(text, [5, 6]) == (
+        f"map:{nl}  no_3d_model_lanelet_ids:{nl}"
+        f"{expected_items.replace(chr(10), nl)}  name: X{nl}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # The YAML text rendering, moved into the checked tools.yaml_text (#2364)
 # ---------------------------------------------------------------------------

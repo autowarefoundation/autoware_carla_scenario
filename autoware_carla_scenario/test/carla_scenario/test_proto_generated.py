@@ -37,3 +37,67 @@ def test_generated_modules_are_up_to_date() -> None:
         "Generated protobuf modules are stale. Run: "
         "uv run python autoware_carla_scenario/scripts/compile_protos.py"
     )
+
+
+def _group(compiler, tmp_path: Path, name: str, proto: str):
+    """A one-proto group under *tmp_path*, its output holding a stale module."""
+    root = tmp_path / f"{name}_protos"
+    root.mkdir()
+    (root / f"{name}.proto").write_text(proto)
+    output = tmp_path / "pkg" / name / "_proto"
+    output.mkdir(parents=True)
+    (output / "stale_pb2.py").write_text("# committed\n")
+    return compiler.ProtoGroup(
+        proto_files=(f"{name}.proto",),
+        grpc_service_proto=None,
+        output_dir=output,
+        header="# test header\n",
+        contract_label="a test contract",
+        proto_root=root,
+    )
+
+
+_GOOD = 'syntax = "proto3";\npackage good;\nmessage Ok { int32 x = 1; }\n'
+_BAD = 'syntax = "proto3";\npackage bad;\nmessage Broken { int32 x = ; }\n'
+
+
+def test_a_failed_regeneration_leaves_every_output_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """protoc failing on a later group deletes no output, the earlier groups'
+    included, and leaves no staging directory behind (#2795)."""
+    pytest.importorskip(
+        "grpc_tools", reason="grpcio-tools is only installed with the dev dependencies"
+    )
+    compiler = _load_compiler()
+    good = _group(compiler, tmp_path, "good", _GOOD)
+    bad = _group(compiler, tmp_path, "bad", _BAD)
+    monkeypatch.setattr(compiler, "GROUPS", (good, bad))
+
+    with pytest.raises(SystemExit, match="protoc failed"):
+        compiler.main([])
+
+    for group in (good, bad):
+        assert sorted(p.name for p in group.output_dir.iterdir()) == ["stale_pb2.py"]
+        assert sorted(p.name for p in group.output_dir.parent.iterdir()) == ["_proto"]
+
+
+def test_a_regeneration_replaces_the_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip(
+        "grpc_tools", reason="grpcio-tools is only installed with the dev dependencies"
+    )
+    compiler = _load_compiler()
+    good = _group(compiler, tmp_path, "good", _GOOD)
+    monkeypatch.setattr(compiler, "GROUPS", (good,))
+
+    assert compiler.main([]) == 0
+
+    assert sorted(p.name for p in good.output_dir.iterdir()) == [
+        "__init__.py",
+        "good_pb2.py",
+        "good_pb2.pyi",
+    ]
+    assert sorted(p.name for p in good.output_dir.parent.iterdir()) == ["_proto"]
+    assert (good.output_dir / "good_pb2.py").read_text().startswith("# test header\n")
