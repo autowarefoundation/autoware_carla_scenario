@@ -860,7 +860,7 @@
     },
     "AdversityRecord": {
       "title": "AdversityRecord",
-      "description": "An adversity NADE sampled on a tick (`AdversarialTrafficAction`, #397): who carries it out, what it is, the probabilities it was sampled with and the run's importance-sampling weight once it was. Written on the tick it was sampled; a run without NADE has none. Added in version 2, which a reader of version 2 that does not know it skips.",
+      "description": "An adversity NADE sampled on a tick (`AdversarialTrafficAction`, #397): who carries it out, what it is, the probabilities it was sampled with, and the importance-sampling weights once it was: the sampling action's and the run's. Written on the tick it was sampled; a run without NADE has none. Added in version 2, which a reader of version 2 that does not know it skips.",
       "type": "object",
       "properties": {
         "type": {
@@ -916,7 +916,12 @@
           "maximum": 1
         },
         "weight": {
-          "description": "The run's importance-sampling weight once it was sampled, its victims' response included.",
+          "description": "The importance-sampling weight of the action that sampled it (`AdversarialTrafficAction.weight`) once it was sampled, its victims' response included: a factor of the run's weight so far (`run_weight`), the whole of it only when no other action samples importance-sampled.",
+          "type": "number",
+          "minimum": 0
+        },
+        "run_weight": {
+          "description": "The run's importance-sampling weight so far (`BaseScenario.importance_sampling_weight` at the end of the tick it was sampled on): every action's sampling up to and including that tick. Not the run's final weight: NADE keeps multiplying it on later ticks; the run's final weight, to reweight a run with, is the `importance_sampling_weight` metric (or the coverage file's `outcome.weight`). Optional: a file written before it was added has none.",
           "type": "number",
           "minimum": 0
         },

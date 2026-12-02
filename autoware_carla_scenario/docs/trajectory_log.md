@@ -33,9 +33,9 @@ The format has a version, `schema_version` in the `world` line: **2**. Version
 The records marked (2) in the table below that are not in that list
 (`rear_axle`, `turn_indicators`, `plan`, `adversity`, `waypoint_arrival`, `collision`, `walker_fallen`, `metric`,
 `spawn`, `despawn`, `run`, `sensors`) came later within version 2: a reader of version 2 that does not
-know one skips it. So did the `tick`'s optional `angular_velocity` field and
-the `collision`'s optional `start_frame` field: a file written before one has
-none.
+know one skips it. So did the `tick`'s optional `angular_velocity` field,
+the `collision`'s optional `start_frame` field and the `adversity`'s optional
+`run_weight` field: a file written before one has none.
 Every change keeps the records there are: a new version adds records (and
 optional fields), so a reader that skips the `type`s and ignores the fields
 it does not know reads any later file.
@@ -88,7 +88,7 @@ lines, and last a `condition` line for each condition that changed. A run judged
 | `plan` (2) | right after the `markers` line of a driver's plan (a driver policy's, `CarlaDriverEntity`, or an Autoware ego's trajectory command, `Ros2EgoEntity`; `ego_plan.PlanMarkers`), once per plan, even an empty one | `frame`, `t`, `actor` (the ego, or null), `step` (the plan's number in the driver's session, from 1), `planned_at_us` (when it was made, on the driver's clock -- a policy's microseconds since its session began, an Autoware command's stamp -- not `t`), `policy`, `inference_seconds` (0 when not said, null for NaN or infinity), `turn_indicator` (0 no command, 1 off, 2 left, 3 right), `debug_scalars` `{name: value}` (null for NaN or infinity), `points` `[[dt,x,y,z,yaw]]` (the rig's planned poses, `dt` seconds after the plan was made; world frame, not lifted as the markers are; a pose that is not finite left out) |
 | `condition` (2) | when a condition is first checked, and when it changes | `frame`, `t`, `role` (`pass`/`fail`), `index` (in its list), `label`, `satisfied` |
 | `action` (2) | on the first tick of the loop, and when the action's state changes | `frame`, `t`, `phase` (`pre_tick`/`post_tick`), `index` (in its list), `label`, `action_type` (its class), `state` (`standbyState`, `startTransition`, `runningState`, `endTransition`, `completeState`: OpenSCENARIO's, `ActionState`) |
-| `adversity` (2) | on the tick NADE samples an adversity (`AdversarialTrafficAction`) | `frame`, `t`, `label` (the action's), `agent`, `kind` (`AdversityKind`), `location` (`AdversityLocation`), `probability` (`p`, cut for an unavoidable one), `is_probability` (`q`), `weight` (the run's, once sampled), `avoidable`, `victims`, `response` (`avoid`, `accept` or empty) |
+| `adversity` (2) | on the tick NADE samples an adversity (`AdversarialTrafficAction`) | `frame`, `t`, `label` (the action's), `agent`, `kind` (`AdversityKind`), `location` (`AdversityLocation`), `probability` (`p`, cut for an unavoidable one), `is_probability` (`q`), `weight` (the sampling action's own, `AdversarialTrafficAction.weight`, once sampled: a factor of the run's, the whole of it only when no other action samples importance-sampled), `avoidable`, `victims`, `response` (`avoid`, `accept` or empty), `run_weight` (optional: the run's weight so far, `BaseScenario.importance_sampling_weight` at the end of the tick -- every action's sampling up to and including that tick; NADE keeps multiplying it by `(1-p)/(1-q)` on later ticks, so the run's final weight, to reweight a run with, is the `importance_sampling_weight` metric (or the coverage file's `outcome.weight`)) |
 | `waypoint_arrival` (2) | when a routed entity has reached a waypoint with a time or a departure condition (`RoutingAction`, any mode), and its target is known | `frame`, `t`, `label` (the action's), `entity`, `vertex` (0-based), `kind` (`time`, or `condition`: the target is when it first held), `mode` (`driver`, `follow`, `position`), `target_t`, `actual_t`, `error_s` (`actual_t - target_t`) |
 | `collision` (2) | when a vehicle other than the ego begins a contact with a vehicle or a walker, and when it ends (no event from the pair for a second, or the run ended with it still going) (`npc_collisions`) | `frame`, `t` (one tick's: at the start, the tick that took the contact up; at the end, the tick that saw it end), `actors` `[role, role]` (type ids where an actor has no role), `ids` `[id, id]`, `impulse` (N*s; at the end, the strongest), `ego` (one side is the ego), `phase` (`start`/`end`), `duration` (s, at the end; null at the start), `start_frame` (optional: the frame of the contact's first event, as the sensor heard it) |
 | `walker_fallen` (2) | once per walker seen fallen over (tipped beyond 50 deg, or dropped more than a quarter of its height, and at least 0.2 m, below the lowest it stood over its last four looks -- a quarter second apart, so about the last second -- while barely moving sideways) | `frame`, `t`, `id`, `role`, `drop` (m, below that lowest), `tilt` (deg) |
@@ -107,7 +107,7 @@ generated types keep them as tuples where the target language has them.
   are world-frame m/s (an angular velocity, world-frame deg/s, a pseudovector:
 into a right-handed frame its `x` and `z` flip, not its `y`). Every float is
 rounded to 3 decimals, but for the values of a `metric` record and the
-`probability`, `is_probability` and `weight` of an `adversity` record, written
+`probability`, `is_probability`, `weight` and `run_weight` of an `adversity` record, written
 as they were computed (an importance-sampling weight, or the probability of a
 rare adversity, is far smaller than a thousandth); their `t` is rounded as
 every other.

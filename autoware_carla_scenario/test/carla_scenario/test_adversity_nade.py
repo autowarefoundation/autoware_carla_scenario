@@ -182,6 +182,24 @@ def test_a_setting_on_its_bounds_is_accepted(field: str, value: Any) -> None:
     assert getattr(NadeSettings(**{field: value}), field) == value
 
 
+@pytest.mark.parametrize("value", [1.5, -0.2, math.inf, -math.inf, math.nan])
+def test_an_adversity_probability_out_of_0_1_is_refused(value: float) -> None:
+    # #2815: NadeAdversity reaches ImportanceSampler without the action's
+    # check, where p = 1.5 gave a weight of -0.5, p = -0.2 one of 1.2 and a
+    # NaN p a NaN weight.
+    with pytest.raises(
+        ValueError,
+        match=f"^brake_check: probability must be in \\[0, 1\\], not {value}$",
+    ):
+        NadeAdversity(AdversityKind.BRAKE_CHECK, AdversityLocation.ANY, value)
+
+
+@pytest.mark.parametrize("value", [0.0, 1e-9, 1.0])
+def test_an_adversity_probability_in_0_1_is_accepted(value: float) -> None:
+    adversity = NadeAdversity(AdversityKind.BRAKE_CHECK, AdversityLocation.ANY, value)
+    assert adversity.probability == value
+
+
 @pytest.mark.parametrize("value", [2.5, math.nan, math.inf, True, False, "2", None])
 def test_max_controlled_must_be_a_whole_number(value: Any) -> None:
     # #2226: 2.5, NaN and True passed the sign check, then failed as slice

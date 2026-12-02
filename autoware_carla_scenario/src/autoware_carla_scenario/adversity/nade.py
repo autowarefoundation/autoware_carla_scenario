@@ -103,12 +103,21 @@ class NadeAdversity:
         kind: The adversity.
         location: Where it may fire.
         probability: Its naturalistic probability ``p`` a tick, when its
-            trigger holds.
+            trigger holds (in [0, 1]: refused when built outside it, as a
+            ``p`` outside it would give the run a negative, above-1 or NaN
+            weight, #2815).
     """
 
     kind: AdversityKind
     location: AdversityLocation
     probability: float
+
+    def __post_init__(self) -> None:
+        if not (0.0 <= self.probability <= 1.0):  # NaN fails it too
+            raise ValueError(
+                f"{self.kind.value}: probability must be in [0, 1], "
+                f"not {self.probability}"
+            )
 
 
 @dataclass(frozen=True)
