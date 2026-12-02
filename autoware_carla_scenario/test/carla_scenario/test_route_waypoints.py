@@ -105,7 +105,97 @@ class TestDerivingThemFromTheRoute:
         assert [p.lanelet_id for p in scenario.waypoint_poses] == [42]
 
 
-def _scenario():
+class TestTheSpawnLaneletIsNotAWaypoint:
+    """A route that lists the spawn lanelet starts after it (#2807).
+
+    A waypoint at the start of the spawn lanelet, or of one before it, is
+    behind a spawn part-way along it: the route would run back round the
+    block to reach it, or not be planned at all.
+    """
+
+    def test_the_route_is_read_from_the_lanelet_after_the_spawn(self) -> None:
+        scenario = _scenario(spawn=Lanelet2Pose(lanelet_id=11, s=10.0))
+
+        scenario.derive_waypoints_from_route([11, 22, 33, 44])
+
+        assert [p.lanelet_id for p in scenario.waypoint_poses] == [22, 33]
+
+    def test_lanelets_before_the_spawn_are_skipped_too(self) -> None:
+        scenario = _scenario(spawn=Lanelet2Pose(lanelet_id=22, s=10.0))
+
+        scenario.derive_waypoints_from_route([11, 22, 33, 44])
+
+        assert [p.lanelet_id for p in scenario.waypoint_poses] == [33]
+
+    def test_a_spawn_off_the_route_skips_nothing(self) -> None:
+        scenario = _scenario(spawn=Lanelet2Pose(lanelet_id=99, s=10.0))
+
+        scenario.derive_waypoints_from_route([11, 22, 33])
+
+        assert [p.lanelet_id for p in scenario.waypoint_poses] == [11, 22]
+
+    def test_the_spawn_lanelet_alone_is_no_way_there(self) -> None:
+        scenario = _scenario(spawn=Lanelet2Pose(lanelet_id=42, s=10.0))
+        scenario.goal_pose = Lanelet2Pose(lanelet_id=99, s=0.0)
+
+        scenario.derive_waypoints_from_route([42])
+
+        assert scenario.waypoint_poses == []
+
+    def test_the_goal_is_after_the_spawn(self) -> None:
+        scenario = _scenario(spawn=Lanelet2Pose(lanelet_id=11, s=10.0))
+
+        scenario.derive_goal_from_route([11, 22])
+        scenario.derive_waypoints_from_route([11, 22])
+
+        assert scenario.goal_pose == Lanelet2Pose(lanelet_id=22, s=0.0)
+        assert scenario.waypoint_poses == []
+
+    @pytest.mark.parametrize("route", [[11], [7, 11]], ids=["alone", "last"])
+    def test_no_goal_at_the_start_of_the_spawn_lanelet(self, route) -> None:
+        scenario = _scenario(spawn=Lanelet2Pose(lanelet_id=11, s=10.0))
+
+        with pytest.raises(ValueError, match="behind the spawn"):
+            scenario.derive_goal_from_route(route)
+
+        assert scenario.goal_pose is None
+
+    def test_a_route_round_back_to_the_spawn_lanelet_ends_there(self) -> None:
+        scenario = _scenario(spawn=Lanelet2Pose(lanelet_id=11, s=10.0))
+
+        scenario.derive_goal_from_route([11, 22, 11])
+        scenario.derive_waypoints_from_route([11, 22, 11])
+
+        assert scenario.goal_pose == Lanelet2Pose(lanelet_id=11, s=0.0)
+        assert [p.lanelet_id for p in scenario.waypoint_poses] == [22]
+
+    @pytest.mark.parametrize(
+        ("route", "goal"),
+        [([42], None), ([7, 42], None), ([42, 43], 43), ([42, 43, 42], 42)],
+        ids=["alone", "last", "after", "round-back"],
+    )
+    def test_the_route_check_derives_the_goal_alike(self, route, goal) -> None:
+        """scenario-odd follows derive_goal_from_route() before the run."""
+        from omegaconf import OmegaConf
+
+        from autoware_carla_scenario.examples.run import build_planned_route
+        from autoware_carla_scenario.odd import RouteError
+
+        cfg = OmegaConf.create(
+            {
+                "ego": {"spawn_lanelet_id": 42, "spawn_s": 10.0},
+                "scenario": {"expected_route_lanelet_ids": route},
+            }
+        )
+        if goal is None:
+            with pytest.raises(RouteError, match="behind the spawn"):
+                build_planned_route(cfg)
+        else:
+            planned = build_planned_route(cfg)
+            assert planned.goal == Lanelet2Pose(lanelet_id=goal, s=0.0)
+
+
+def _scenario(spawn: Lanelet2Pose | None = None):
     """A minimal concrete scenario; only its ego config is exercised here."""
     import typesafe_carla.carla as carla
 
@@ -122,7 +212,7 @@ def _scenario():
             carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
         )
     )
-    return _Scenario(ego)
+    return _Scenario(ego, spawn_pose=spawn)
 
 
 def test_the_entity_snaps_each_waypoint_as_the_lanelet_pose_it_was_written_as(

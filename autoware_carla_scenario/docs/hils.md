@@ -435,9 +435,35 @@ front_camera:
   a point of zero intensity is dropped) must be in [0, 1]: CARLA clamps
   neither, so `45` would empty every sweep without a word.
   `dropoff_intensity_limit`, an intensity threshold rather than a proportion,
-  is passed as it is. Points go from CARLA's sensor frame (y
-  right) to the sensor's (y left). Match `channels`, the field of view and
+  is passed as it is. Points go from CARLA's sensor frame (y right) to the
+  sensor's (y left). Match `channels`, the field of view and
   `rotation_frequency` to the model.
+
+  Nor are the attributes CARLA casts nothing with (or asserts on)
+  accepted, and the bridge would otherwise send nothing without a word:
+
+    - `channels` and `points_per_second` must be positive whole numbers,
+      written as plain decimal integers (`640000`, or `640000.0`; not
+      `6.4e5` or `1_000`, which CARLA reads only up to the first non-digit,
+      as 6 and 1). `range` must be positive, and the lasers' elevations
+      `-90 <= lower_fov < upper_fov <= 90` degrees (with one channel too,
+      whose laser is at `upper_fov`), as for the
+      [driver's LiDAR](driver_interface.md#lidar).
+    - At the world's tick `dt`, CARLA casts
+      `round(points_per_second * dt / channels)` points per laser, none when
+      that rounds to 0, and turns `rotation_frequency * dt` revolutions. So
+      `points_per_second` must be at least `channels / (2 * dt)` (640 for 64
+      channels at 0.05 s), and `rotation_frequency` at most `1 / dt` (20 Hz at
+      0.05 s), or each tick would go out as one revolution with some azimuths
+      twice. These checks take CARLA's defaults for attributes left out
+      (`channels` 32, `points_per_second` 56000, `rotation_frequency` 10,
+      `upper_fov` 10, `lower_fov` -30). The configuration is checked at the
+      runner's 0.05 s tick, and a sensor again when it is attached, at the
+      tick of the world the bridge follows: one that fails there is not
+      attached, and the run fails.
+    - A revolution without points (only sky in view, a narrow field of view,
+      `dropoff_general_rate` near 1) is not sent; the first measurement
+      without points is logged.
 - **Cameras** (`sensor.camera.*`, codec `raw`). Each image is one frame,
   in `encoding`: `bgra` (CARLA's raw image), `bgr`, `rgb`, `jpeg` or `png`.
   `v4l2://` makes it a V4L2 camera any client on the PC sees (hilspy built

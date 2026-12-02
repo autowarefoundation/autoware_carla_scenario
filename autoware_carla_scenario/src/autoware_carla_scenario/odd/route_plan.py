@@ -99,13 +99,16 @@ def route_lanelets(
     Each leg (start to the first waypoint, ... to the goal) is the shortest
     path in *routing_graph*, lane changes allowed.  A leg that ends behind
     where it begins on the same lanelet goes round a loop back to it, so the
-    lanelet is in the route twice.  A *bidirectional* graph -- a pedestrian's
+    lanelet is in the route twice; so does one that ends behind where it
+    begins on a lane beside it, which changing lanes there would reach
+    driving backwards (#2807).  A *bidirectional* graph -- a pedestrian's
     -- has every lanelet both ways round: a leg may end on a lanelet
     inverted, and the first may start on one.
 
     Raises:
         RouteError: if the route has no goal, names a lanelet the map does
-            not have, or a leg has no path.
+            not have, or a leg has no path (a leg that ends behind where it
+            begins has none when there is no loop back round).
     """
     path: list[ConstLanelet] = []
     for leg in _legs(route, lanelet_map, routing_graph, bidirectional, False):
@@ -223,19 +226,29 @@ def _legs(
         starts = [here, here.invert()] if free else [here]
         ends = [there, there.invert()] if bidirectional else [there]
         found: list[ConstLanelet] = []
+        behind = False
         if there.id != here.id:
-            found = _shortest_leg(routing_graph, starts, ends)
+            found, behind = _other_lanelet_leg(routing_graph, starts, ends, begin, end)
         else:
             found = _same_lanelet_leg(routing_graph, starts, ends, begin, end)
         if not found:
             if not straight_legs:
-                raise RouteError(
-                    f"no route from lanelet {here.id} back round to itself "
-                    f"({what} is behind)"
-                    if there.id == here.id
-                    else f"no route from lanelet {here.id} to lanelet {there.id} "
-                    f"({what})"
-                )
+                if there.id == here.id:
+                    message = (
+                        f"no route from lanelet {here.id} back round to itself "
+                        f"({what} is behind)"
+                    )
+                elif behind:
+                    message = (
+                        f"no route from lanelet {here.id} round to lanelet "
+                        f"{there.id} ({what} is behind, beside it)"
+                    )
+                else:
+                    message = (
+                        f"no route from lanelet {here.id} to lanelet {there.id} "
+                        f"({what})"
+                    )
+                raise RouteError(message)
             legs.append(_Leg(begin, end, found))
             here, free = there, bidirectional
             continue
@@ -264,6 +277,109 @@ def _same_lanelet_leg(
         at = _along(start, length, _clamp(begin.s, length))
         if _along(start, length, _clamp(end.s, length)) >= at:
             return [start]
+    return _round_leg(routing_graph, starts, ends)
+
+
+#: How far behind where a leg's last lane changes begin its end may be,
+#: abreast on the lane it ends on, and still be reached by changing lanes
+#: (m): the lanes beside one another are not quite parallel.
+_ABREAST_TOLERANCE = 0.5
+
+
+def _other_lanelet_leg(
+    routing_graph: RoutingGraph,
+    starts: Sequence[ConstLanelet],
+    ends: Sequence[ConstLanelet],
+    begin: Lanelet2Pose,
+    end: Lanelet2Pose,
+) -> tuple[list[ConstLanelet], bool]:
+    """A leg from *begin* to *end* on another lanelet, or none, and whether
+    *end* is behind *begin*.
+
+    The shortest path from one of *starts* to one of *ends* -- unless it
+    ends with lane changes to *end*, and *end* is behind where it entered
+    them, abreast (#2807): changing lanes there would drive backwards.  Such a path is
+    passed over for another of *starts* or *ends*, and with none left the
+    leg goes round a loop to *end*, as :func:`_same_lanelet_leg` goes:
+    *end* is behind.  The lane changes a path makes after following a
+    lanelet are entered at that lanelet's beginning (:func:`_runs_back`).
+    """
+    best: list[ConstLanelet] = []
+    best_length = 0.0
+    behind = False
+    for start in starts:
+        for there in ends:
+            lanelets = _shortest_leg(routing_graph, [start], [there])
+            if not lanelets:
+                continue
+            if _runs_back(lanelets, begin, end, routing_graph):
+                behind = True
+                continue
+            length = sum(_lengths(lanelets))
+            if not best or length < best_length:
+                best, best_length = lanelets, length
+    if best or not behind:
+        return best, False
+    return _round_leg(routing_graph, starts, ends), True
+
+
+def _runs_back(
+    lanelets: Sequence[ConstLanelet],
+    begin: Lanelet2Pose,
+    end: Lanelet2Pose,
+    routing_graph: RoutingGraph,
+) -> bool:
+    """Whether the leg from *begin* to *end* along *lanelets* ends with lane
+    changes to a point behind where it entered them.
+
+    The last run of lane changes is entered at *begin* when it starts on
+    the first lanelet, else at the beginning of the lanelet it starts on,
+    reached by following the one before.  It is behind when either of two
+    comparisons says so: that point carried abreast across each lane
+    changed to and compared with *end* on the last lanelet, or *end*
+    carried back across them and compared with that point on the first.
+    Abreast is clamped to each lane's ends, which can only hide a point
+    behind, never make one: carried forward it is hidden where a lane of
+    the run is shorter than the point is far along (it ends abreast of
+    less), carried back where a lane beside starts earlier (staggered).
+    """
+    last = len(lanelets) - 1
+    first = last
+    while first > 0 and lanelets[first].id not in {
+        ll.id for ll in routing_graph.following(lanelets[first - 1])
+    }:
+        first -= 1
+    if first == last:
+        # Not reached by a lane change: no run of them to end behind.
+        return False
+    lengths = _lengths(lanelets)
+    u = (
+        _along(lanelets[first], lengths[first], _clamp(begin.s, lengths[first]))
+        if first == 0
+        else 0.0
+    )
+    at = _along(lanelets[last], lengths[last], _clamp(end.s, lengths[last]))
+    forward = u
+    for i in range(first, last):
+        forward = _abreast(
+            lanelets[i], lengths[i], forward, lanelets[i + 1], lengths[i + 1]
+        )
+    if at < forward - _ABREAST_TOLERANCE:
+        return True
+    back = at
+    for i in range(last - 1, first - 1, -1):
+        back = _abreast(lanelets[i + 1], lengths[i + 1], back, lanelets[i], lengths[i])
+    return back < u - _ABREAST_TOLERANCE
+
+
+def _round_leg(
+    routing_graph: RoutingGraph,
+    starts: Sequence[ConstLanelet],
+    ends: Sequence[ConstLanelet],
+) -> list[ConstLanelet]:
+    """The shortest leg round a loop from one of *starts* to one of *ends*,
+    or none: from the lanelet, or a lane it changes to, along the shortest
+    path from a lanelet that follows that one."""
     best: list[ConstLanelet] = []
     best_length = 0.0
     for start in starts:

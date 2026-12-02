@@ -525,6 +525,26 @@ class TestLanes:
         ]
         assert matches[0].start_s == 0.0  # 100 m: the whole road
 
+    @pytest.mark.parametrize("key", ["stop_line", "traffic_light_stop_line"])
+    def test_a_last_segment_cut_short_reaches_no_stop_line_past_its_end(
+        self, road: tuple[Any, Any], key: str
+    ) -> None:
+        """W_IN2's stop line is 48 m along it: a segment from the start of
+        the road, W_IN1, that ends 30 m into W_IN2 has not reached it, one
+        that ends 49 m in has (#2807)."""
+
+        def ends(length_max: float, value: str) -> list[tuple[Any, float]]:
+            matches = _find(
+                road, segments=[_lane(length={"max": length_max}, **{key: value})]
+            )
+            return [(m.lanelet_ids, round(m.end_s, 6)) for m in matches]
+
+        road_in = (rm.W_IN1, rm.W_IN2)
+        assert ends(80.0, "yes") == []
+        assert (road_in, 30.0) in ends(80.0, "no")
+        assert ends(99.0, "yes") == [(road_in, 49.0)]
+        assert (road_in, 49.0) not in ends(99.0, "no")
+
     def test_no_lane_beside(self, road: tuple[Any, Any]) -> None:
         matches = _find(road, segments=[_lane(lanes_right={"max": 0}, stop_line="yes")])
         assert matches == []
@@ -1089,6 +1109,42 @@ class TestNishishinjuku:
                 for i in way.lanelet_ids
             )
             assert way.turn == "right"
+
+    @pytest.mark.parametrize("key", ["stop_line", "traffic_light_stop_line"])
+    def test_a_last_segment_ends_at_or_past_its_stop_line(
+        self, nishishinjuku: tuple[Any, Any], key: str
+    ) -> None:
+        """Cut by its maximum part-way into its last lanelet, the segment ends
+        no earlier than a stop line on it (#2807)."""
+        from autoware_carla_scenario.trajectory.relative_lane import _arc
+        from autoware_carla_scenario.utils.stop_line import (
+            _collect_stop_lines_from_reg_elems,
+        )
+
+        segments = [
+            _lane(length={"min": 30, "max": 60}),
+            _junction(),
+            _lane(length={"min": 10, "max": 20}, **{key: "yes"}),
+        ]
+        matches = _find(nishishinjuku, segments=segments, max_matches=1000)
+        assert matches
+        layer = nishishinjuku[0].laneletLayer
+        for match in matches:
+            last = layer[match.lanelet_ids[-1]]
+            where = []
+            for line in _collect_stop_lines_from_reg_elems(
+                last.regulatoryElements, set()
+            ):
+                points = [(float(p.x), float(p.y)) for p in line]
+                x = sum(p[0] for p in points) / len(points)
+                y = sum(p[1] for p in points) / len(points)
+                where.append(_arc(last, x, y)[0])
+            assert min(where) <= match.end_s + 0.1, (match.lanelet_ids, match.end_s)
+        keys = [(m.lanelet_ids, m.start_s, m.end_s) for m in matches]
+        assert keys == sorted(keys)
+        assert [m.index for m in matches] == list(range(len(matches)))
+        again = _find(nishishinjuku, segments=segments, max_matches=1000)
+        assert [(m.lanelet_ids, m.start_s, m.end_s) for m in again] == keys
 
     def test_opposite_lanes_are_found_on_a_left_hand_traffic_map(
         self, nishishinjuku: tuple[Any, Any]
