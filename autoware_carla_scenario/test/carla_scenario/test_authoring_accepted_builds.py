@@ -1173,6 +1173,14 @@ _BOUNDS_BASE: dict[str, dict[str, Any]] = {
     "temporary_stop_at_stop_lines": {"from_lanelet": _OWN_STOP_LINE_LANELET},
 }
 
+#: What one field needs beyond its card's base to be valid at all: a speed
+#: profile is followed in Follow mode only, and a start speed is where an
+#: acceleration ramps from.
+_FIELD_BASE: dict[tuple[str, str], dict[str, Any]] = {
+    ("routing", "acceleration_mps2"): {"mode": "follow"},
+    ("routing", "initial_speed_ms"): {"mode": "follow", "acceleration_mps2": 1.0},
+}
+
 
 def _with_value(
     type_id: str,
@@ -1191,6 +1199,7 @@ def _with_value(
         if spec.required and blank:
             params[spec.name] = _sample(type_id, spec, samples)
     params.update(_BOUNDS_BASE.get(type_id, {}))
+    params.update(_FIELD_BASE.get((type_id, name), {}))
     if name.endswith("_std"):
         # A std is given with its mean: the least mean the runtime takes.
         mean = name[: -len("_std")] + "_mean"

@@ -1332,6 +1332,55 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
         )
     if not _positive(_value(node, "time_scale")):
         out.error(f"{path}.time_scale", "Time scale must be positive.", node.id)
+    _check_speed_profile(out, path, node, timed)
+
+
+def _check_speed_profile(
+    out: _Collector, path: str, node: ActionNode, timed: bool
+) -> None:
+    """A *Set Goal* card's speed profile (*Acceleration*, *Start speed*) is
+    followed only where its speed paces the whole route: Follow or Position
+    mode, no time reference, no waypoint conditions -- what ``RoutingAction``
+    refuses otherwise.  A start speed is where an acceleration ramps from,
+    so it needs one.  Their signs are the fields' own bounds."""
+    accelerating = not _is_blank(node.params.get("acceleration_mps2"))
+    starting = not _is_blank(node.params.get("initial_speed_ms"))
+    if not accelerating and not starting:
+        return
+    if starting and not accelerating:
+        out.error(
+            f"{path}.initial_speed_ms",
+            "A start speed is where an acceleration ramps from: give the "
+            "acceleration too, or leave the start speed empty.",
+            node.id,
+        )
+    field = "acceleration_mps2" if accelerating else "initial_speed_ms"
+    if _value(node, "mode") in (None, "", "driver"):
+        out.error(
+            f"{path}.{field}",
+            "A speed profile (acceleration, start speed) is followed in "
+            "Follow or Position mode; in Driver mode the entity's driver "
+            "keeps its own acceleration.",
+            node.id,
+        )
+    if not accelerating:
+        return
+    if timed:
+        out.error(
+            f"{path}.acceleration_mps2",
+            "An acceleration ramps the speed of a route no time paces: set "
+            "the time reference to None.",
+            node.id,
+        )
+    if any(
+        gate.condition.type != "trajectory_time" for gate in node.advance_conditions
+    ):
+        out.error(
+            f"{path}.acceleration_mps2",
+            "An acceleration ramps the speed of a route whose waypoints wait "
+            "for nothing: remove the waypoint conditions, or the acceleration.",
+            node.id,
+        )
 
 
 def _check_spawn(out: _Collector, path: str, node: ActionNode) -> None:
@@ -2304,6 +2353,51 @@ def _check_declared_spawns(out: _Collector, document: ScenarioDocument) -> None:
             )
 
 
+def _paces_by_speed(action: ActionNode) -> bool:
+    """Whether a *Set Goal* card drives its entity along a path paced by a
+    speed, which a *Change Path Speed* card can retime: Follow or Position
+    mode, no time reference, no waypoint conditions other than times (which
+    no time reference reads)."""
+    if _value(action, "mode") not in ("follow", "position"):
+        return False
+    domain = _value(action, "time_domain")
+    if not _is_blank(domain) and domain != "none":
+        return False
+    return all(
+        gate.condition.type == "trajectory_time" for gate in action.advance_conditions
+    )
+
+
+def _check_path_speed_cards(out: _Collector, document: ScenarioDocument) -> None:
+    """A *Change Path Speed* card retimes the path run of a *Set Goal* card
+    on the same entity (``FollowSpeedAction``): one on an entity no such card
+    drives along a speed-paced path -- Follow or Position mode, untimed and
+    ungated -- only warns at run time and changes nothing.  A warning here:
+    which card holds the entity when it fires is the run's to say."""
+    pacing = {
+        str(action.actor)
+        for action in document.actions
+        if action.type == "routing"
+        and action.actor is not None
+        and _paces_by_speed(action)
+    }
+    for index, action in enumerate(document.actions):
+        if action.type != "follow_speed" or action.actor is None:
+            continue
+        if str(action.actor) in pacing:
+            continue
+        entity = document.entity(str(action.actor))
+        name = entity.display_name if entity is not None else str(action.actor)
+        out.warn(
+            f"actions[{index}].actor",
+            f"No Set Goal card drives {name} along a path paced by a speed "
+            "(Follow or Position mode, time reference None, no waypoint "
+            "conditions), so this Change Path Speed card has no path speed to "
+            "change: it would only warn when it fires.",
+            action.id,
+        )
+
+
 def _check_id(out: _Collector, scenario_id: str) -> None:
     """Check the package the id *scenario_id* exports as (#1695).
 
@@ -2378,6 +2472,7 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     _check_duplicate_ego_routing(out, document)
     _check_hidden_spawns(out, document)
     _check_declared_spawns(out, document)
+    _check_path_speed_cards(out, document)
 
     for index, condition in enumerate(document.assertions.pass_conditions):
         _check_condition(

@@ -346,6 +346,19 @@ class BaseAction(ABC):
         self._missing_reported = True
         return True
 
+    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+        """Change the pace of the path run this action drives its entity
+        along, from scenario time *at*: to *target_speed* (m/s) at *rate*
+        (m/s²) -- what a :class:`~.follow_speed.FollowSpeedAction` asks of the
+        action holding its entity's longitudinal control.
+
+        Returns:
+            ``""`` once retimed, else why not: by default, that the action
+            drives no entity along a path
+            (:class:`~._trajectory_run.TrajectoryRun` does).
+        """
+        return f"{self._control_name} does not drive it along a path"
+
     def _release_control(self) -> None:
         """Give back the domains the action took, as its run ends."""
         _SLOTS.release(self)
@@ -639,6 +652,14 @@ def control_holder(entity: str, domain: ControlDomain, at: float) -> Optional[st
         return None
     holder: BaseAction = held
     return holder._control_name
+
+
+def control_holding(
+    entity: str, domain: ControlDomain, at: float
+) -> Optional[BaseAction]:
+    """The action holding *domain* of *entity* at scenario time *at*, or
+    ``None`` (:func:`control_holder` names it)."""
+    return _SLOTS.holder(entity, domain, at)
 
 
 def reset_control_slots() -> None:
