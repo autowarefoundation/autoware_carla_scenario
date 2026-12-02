@@ -44,7 +44,8 @@ A scenario's life, with `ego.entity=hils`:
 2. The bridge starts the devices' periodic messages, runs the
    `scenario_start` steps (wake the ECUs, wait until they say they are ready)
    and then attaches its sensors to the ego, so the ECUs get no sensor data
-   measured before the scenario is live. Then it runs the `warmup` steps
+   measured before the scenario is live (a sensor that fails to attach fails
+   the run). Then it runs the `warmup` steps
    with the sensors streaming (wait until the ECUs are ready to drive: an
    automated driving stack localized, routed and engaged). The runner ticks
    the world meanwhile, holding every vehicle still, until the bridge answers
@@ -386,7 +387,9 @@ The bridge spawns the sensor on the ego (its `role_name` is the device's
 name, so it cannot be `Ego`, `ego` or `hero` in any case, which the framework
 reads as the ego), listens to it, and sends each measurement. A blueprint attribute is
 text, a number or a bool; an empty value (YAML's null), a list or a mapping
-is refused. A sensor that fails to attach is destroyed, not left on the ego:
+is refused. A sensor that fails to attach is destroyed, not left on the ego,
+and fails the run's start (its `error` names the sensor), so the ECUs never
+run a scenario without the data they expect:
 
 ```yaml
 lidar_top:
@@ -500,7 +503,7 @@ one tick period after `hils.stale_s`.
 | Phase | When | If a step fails |
 | --- | --- | --- |
 | `startup` | once, when the bridge starts (devices just opened, before CARLA is reached) | the bridge stops (status 1) |
-| `scenario_start` | a scenario starts (the run's `start`, or the ego appearing); the periodic messages are already running, and the run waits for the steps; the sensors are attached after them (even when one fails), so no sensor data measured during the steps is sent | the run fails, with the step's error |
+| `scenario_start` | a scenario starts (the run's `start`, or the ego appearing); the periodic messages are already running, and the run waits for the steps; the sensors are attached after them (even when one fails), so no sensor data measured during the steps is sent; while they attach the clock follows the wall clock, as while steps wait | the run fails, with the step's error; so does a sensor that fails to attach |
 | `warmup` | right after `scenario_start`, with the sensors attached and the world followed (the ego's state and the sensor data reach the ECUs as in the scenario; their commands are not applied yet, and the run holds every vehicle still); the run waits for these steps too, and its clock starts after them | the run fails, with the step's error |
 | `scenario_end` | the scenario ends (the run's `end`, the run going away, or the ego disappearing); the sensors go before the steps (nothing they measure meanwhile is queued or sent), and the periodic messages stop after them | logged; the other steps still run |
 | `shutdown` | once, when the bridge stops (Ctrl-C, SIGTERM) | logged; the other steps still run |
@@ -620,7 +623,11 @@ passed. Periodic messages go out as the clock passes their periods and a
 LiDAR revolution's packets as it reaches their times, so the ECU sees the
 traffic the simulation implies even when CARLA runs slower or faster than
 real time; the clock starts at the wall-clock time the bridge starts, so GNSS
-time stamps are plausible.
+time stamps are plausible. A LiDAR revolution is dated by when its first ray
+fired, on that clock -- the simulated time CARLA (or carla_canvas) measured it
+at -- not by when the bridge sends it: a measurement that arrives ticks late
+(a renderer slower than the world's tick) is sent late, but its packets carry
+the time it was measured at, as the ego's state the other devices carry does.
 
 With `clock: wall` the devices run on real time: periodic messages from
 hilspy's threads, sensor data sent from a thread per device as it arrives
@@ -641,6 +648,23 @@ name. Keep carla_canvas's asynchronous rendering (`renderer.async`, its
 default): the bridge does not tick the world, and the asynchronous path renders
 each frame the runner ticks. carla_canvas's client is installed with
 `--with 'carla-canvas[client]>=0.2'`.
+
+carla_canvas renders a frame at a time, every sensor of it in turn, and the
+ticks that come while it renders are not rendered: when rendering a frame takes
+longer than a tick, the sensors measure less often (a camera's frame rate is
+one over the rendering time) and reach the ECUs that much later. So:
+
+- Tick in real time (`server.max_tick_rate_hz=20` at the 0.05 s step) and keep
+  a frame's rendering, all the bridge's sensors together, under a tick.
+- Run the renderer resident on the HILS PC's GPU (`carla-canvas serve`, say as
+  a systemd unit) rather than started by the bridge: the first `listen()` of a
+  scenario connects to it and has it load the world (each scenario, with
+  `world_reset=reload`), which counts against `hils.ready_timeout_s`; raise it
+  to cover that. The periodic messages keep flowing meanwhile.
+- Give the bridge a renderer of its own (its own `renderer.endpoint`): a run
+  that renders its own sensors with `canvas.config` uses another one.
+- A camera's frames over another host's network are large (1280x720 BGRA at
+  20 Hz is some 590 Mbit/s): keep the renderer on the HILS PC.
 
 ## Limitations
 

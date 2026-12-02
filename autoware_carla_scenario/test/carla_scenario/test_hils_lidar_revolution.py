@@ -925,3 +925,41 @@ def test_a_steady_start_restarts_on_a_measurement_a_period_off() -> None:
     # A revolution missed, or a stall: on the measurement again.
     assert start(10.25, 10.0, 0.1) == 10.25
     assert start(9.95, 10.0, 0.1) == 9.95
+
+
+def _arc(start_deg: float, arc_deg: float, n: int = 90) -> FloatPoints:
+    """*n* points over the horizontal angles [start, start + arc) of a 360
+    degree LiDAR, as CARLA lays them out (azimuth = angle - 180)."""
+    yaw = np.radians(start_deg + arc_deg * np.arange(n) / n - 180.0)
+    points = np.zeros((n, 4), np.float32)
+    points[:, 0] = 10.0 * np.cos(yaw)
+    points[:, 1] = 10.0 * np.sin(yaw)
+    return points
+
+
+@pytest.mark.parametrize(
+    ("times", "expected"),
+    [
+        # A quarter turn a tick: the revolution ends with the fourth arc.
+        ([0.025, 0.05, 0.075, 0.1], 0.0),
+        # Three ticks of 0.04 s (144 degrees each): the third arc crosses the
+        # revolution's end 0.02 s before it was measured.
+        ([0.04, 0.08, 0.12], 0.0),
+        # A renderer that skipped frames: an arc of a whole revolution.
+        ([0.15], 0.05),
+    ],
+)
+def test_a_revolution_knows_when_it_started(
+    times: List[float], expected: float
+) -> None:
+    first_dt = times[0] if len(times) > 1 else 0.15
+    revolution = LidarRevolution(10.0, first_dt)
+    assert revolution.start_time is None
+    previous = 0.0
+    result = None
+    for time in times:
+        arc = 3600.0 * (time - previous)
+        result = revolution.add(time, _arc(3600.0 * previous % 360.0, min(arc, 360.0)))
+        previous = time
+    assert result is not None
+    assert revolution.start_time == pytest.approx(expected, abs=1e-9)
