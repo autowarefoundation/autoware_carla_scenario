@@ -281,7 +281,7 @@ _GUARD_PIECE_M = 2.0
 #: How long (s) a vehicle SUMO drives stands giving way to scenario vehicles
 #: standing in its junction before it goes on through (_unstick_junctions).
 _JUNCTION_WAIT_S = 2.0
-# How often (s) a vehicle standing that long asks SUMO what it gives way to.
+# How often (s) a vehicle standing that long asks SUMO what holds it.
 _JUNCTION_FOES_EVERY_S = 1.0
 #: The pedestrian parameters a run can change: the walking speed and the gap
 #: are set on each person, but ``jmDriveAfterRedTime`` only on a type, and
@@ -3920,11 +3920,13 @@ class SumoTrafficBackend(TrafficBackend):
 
     def _unstick_junctions(self, elapsed: float) -> None:
         """Let a vehicle SUMO drives that has stood in a junction for
-        :data:`_JUNCTION_WAIT_S`, giving way only to scenario vehicles
-        standing in it (published: SUMO does not move them), go on through
-        it disregarding those: SUMO would hold it there for good (vehicle_40,
+        :data:`_JUNCTION_WAIT_S`, held only by scenario vehicles standing
+        in it (published: SUMO does not move them), go on through it
+        disregarding those: SUMO would hold it there for good (vehicle_40,
         turning left, gave way to vehicle_31 and vehicle_38 standing across
-        its turn as in the recording).  Back to its own speed mode once out of
+        its turn as in the recording).  Held either way: giving way to such a
+        vehicle, or with the right of way over one that stands across its
+        path, which SUMO holds it behind all the same (#2734).  Back to its own speed mode once out of
         the junction; what stands in its way in CARLA still stops it
         (:meth:`_guard_speed`)."""
         tc = self._traci
@@ -3976,15 +3978,16 @@ class SumoTrafficBackend(TrafficBackend):
             except Exception:  # noqa: BLE001 - an older SUMO
                 continue
             # (foeId, egoDist, foeDist, egoExitDist, foeExitDist, egoLane,
-            # foeLane, egoResponse, foeResponse): egoResponse is whether it
-            # must respond to (give way to) the foe -- the foes it gives way
-            # to, not those that give way to it (#2734).
-            giving_way = [str(f[0]) for f in foes if f[-2]]
-            if not giving_way:
+            # foeLane, egoResponse, foeResponse): the foes it gives way to
+            # (egoResponse) and those that give way to it (foeResponse) --
+            # standing in the junction, SUMO holds it behind one with the
+            # right of way too (#2734).
+            held_by = [str(f[0]) for f in foes if f[-2] or f[-1]]
+            if not held_by:
                 continue
             if not all(
                 foe in self._external and float(tc.vehicle.getSpeed(foe)) < 0.1
-                for foe in giving_way
+                for foe in held_by
             ):
                 continue
             try:
@@ -3998,11 +4001,11 @@ class SumoTrafficBackend(TrafficBackend):
                 continue
             self._unstuck[sumo_id] = mode
             logger.info(
-                "SUMO: %s has stood %.0f s giving way to %s, standing in its "
+                "SUMO: %s has stood %.0f s held by %s, standing in its "
                 "junction; it goes on through",
                 sumo_id,
                 elapsed - since,
-                ", ".join(giving_way),
+                ", ".join(held_by),
             )
 
     def _guard_speed(

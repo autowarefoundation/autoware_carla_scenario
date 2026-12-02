@@ -1935,11 +1935,24 @@ def test_a_vehicle_giving_way_to_a_standing_published_foe_goes_on_through() -> N
     assert vehicles.speed_mode["v0"] == (31 | 32) & ~8  # disregarding it
 
 
-def test_a_vehicle_with_the_right_of_way_is_not_unstuck() -> None:
+def test_a_vehicle_with_the_right_of_way_held_by_a_standing_foe_goes_on() -> None:
     """A vehicle whose foe gives way to it (SUMO's foeResponse) has the right
-    of way: what holds it is not that foe, and its speed mode is left as it
-    is (#2734)."""
+    of way, yet SUMO holds it in the junction behind that foe when it stands
+    across its path: published and standing, it goes on through too
+    (#2734)."""
     vehicles = _JunctionVehicles(ego_yields=False)
+    backend = _junction_backend(vehicles)
+    backend._unstick_junctions(0.0)
+    backend._unstick_junctions(3.0)
+    assert backend._unstuck == {"v0": 31}
+    assert vehicles.speed_mode["v0"] == (31 | 32) & ~8
+
+
+def test_a_vehicle_held_by_a_moving_published_foe_is_not_unstuck() -> None:
+    """A published foe that is still moving gets out of the way: the vehicle
+    it holds keeps its speed mode."""
+    vehicles = _JunctionVehicles(ego_yields=False)
+    vehicles.speed["foe"] = 3.0
     backend = _junction_backend(vehicles)
     backend._unstick_junctions(0.0)
     backend._unstick_junctions(3.0)
@@ -1985,10 +1998,13 @@ def test_an_arrived_bicycle_drops_its_blueprint() -> None:
 
 
 @needs_sumo
-def test_sumo_says_the_minor_road_vehicle_must_respond(tmp_path: Path) -> None:
+def test_sumo_junction_foes_on_a_priority_cross(tmp_path: Path) -> None:
     """SUMO's getJunctionFoes gives egoResponse (the second to last item)
     True for the vehicle that must give way, as _unstick_junctions reads it
-    (#2734): on a priority cross, the minor road's vehicle, not the major's."""
+    (#2734): on a priority cross, the minor road's vehicle, not the major's.
+    And a major road vehicle with the right of way stands in the junction
+    behind a minor road vehicle stopped across its path (foeResponse True)
+    until its speed mode disregards the right of way."""
     import sumolib
     import traci
 
@@ -2041,10 +2057,41 @@ def test_sumo_says_the_minor_road_vehicle_must_respond(tmp_path: Path) -> None:
                 major = conn.vehicle.getJunctionFoes("major", 100.0)
                 if minor:
                     break
+        conn.vehicle.remove("major")
+        conn.vehicle.remove("minor")
+        # A minor road vehicle stops across the junction; the major road's
+        # comes up behind it.
+        conn.vehicle.add("blocker", "min", departPos="185", departSpeed="5")
+        conn.vehicle.add("held", "maj", departPos="120", departSpeed="10")
+        stopped = False
+        for _ in range(30):
+            conn.simulationStep()
+            ids = set(conn.vehicle.getIDList())
+            if (
+                not stopped
+                and "blocker" in ids
+                and conn.vehicle.getLaneID("blocker").startswith(":")
+            ):
+                conn.vehicle.setSpeedMode("blocker", 0)
+                conn.vehicle.setSpeed("blocker", 0.0)
+                stopped = True
+        held_lane = conn.vehicle.getLaneID("held")
+        held_speed = conn.vehicle.getSpeed("held")
+        held = conn.vehicle.getJunctionFoes("held", 30.0)
+        mode = conn.vehicle.getSpeedMode("held")
+        conn.vehicle.setSpeedMode("held", (mode | 32) & ~8)
+        for _ in range(10):
+            conn.simulationStep()
+        released_lane = conn.vehicle.getLaneID("held")
     finally:
         conn.close()
     assert [(f[0], f[-2], f[-1]) for f in minor] == [("major", True, False)]
     assert [(f[0], f[-2], f[-1]) for f in major] == [("minor", False, True)]
+    assert stopped
+    assert held_lane.startswith(":")  # in the junction
+    assert held_speed < 0.1
+    assert [(f[0], f[-2], f[-1]) for f in held] == [("blocker", False, True)]
+    assert not released_lane.startswith(":")  # through it
 
 
 @needs_sumo
