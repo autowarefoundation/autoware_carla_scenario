@@ -927,8 +927,8 @@ class ArriveTogetherAction(BaseAction):
         self._committed = None
         self._kept_final = kept
         logger.info(
-            "%s: steady state from t=%.2f s: '%s' holds %.2f m/s for its last "
-            "%.2f m; its partner was %.2f s from its point",
+            "%s: steady state from t=%.2f s: '%s' holds %.4f m/s for its last "
+            "%.3f m; its partner was %.4f s from its point",
             self.label,
             at,
             self._entity_name,
