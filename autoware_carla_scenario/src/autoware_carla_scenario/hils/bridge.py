@@ -48,6 +48,7 @@ the runner's ticks like this client does.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 import queue
@@ -62,6 +63,7 @@ from typing import (
     Deque,
     Dict,
     FrozenSet,
+    Iterator,
     List,
     Mapping,
     Optional,
@@ -377,8 +379,12 @@ class _SensorDevice:
         channel: "hilspy.Channel",
         hilspy: ModuleType,
         threaded: bool,
+        clock_time: Optional[Callable[[float], Optional[float]]] = None,
     ) -> None:
         self.spec = spec
+        #: With a simulated clock, the clock's time of a simulated time (the
+        #: world's elapsed seconds), or ``None`` when it is not known.
+        self._clock_time = clock_time
         self.sensor_spec = sensor_spec
         self.channel = channel
         self._hilspy = hilspy
@@ -587,12 +593,25 @@ class _SensorDevice:
             revolution = self._revolution.add(timestamp, points)
             if revolution is None:
                 return None
+            fields: Dict[str, Any]
             if arc is None:
-                return ("scan", lidar_scan_fields(revolution, spec.intensity_scale))
+                fields = dict(lidar_scan_fields(revolution, spec.intensity_scale))
+                # Date the revolution by when its first ray fired, on the
+                # simulated clock, not by its send: a renderer (carla_canvas)
+                # can deliver a measurement ticks after the world took it.
+                began = self._revolution.start_time
+                dated = (
+                    None
+                    if began is None or self._clock_time is None
+                    else self._clock_time(began)
+                )
+                if dated is not None:
+                    fields["timestamp"] = dated
+                return ("scan", fields)
             # Date the revolution by when CARLA measured it, not by its send, and
             # re-observe it as a turning sensor would (see spin_lidar_points).
             spun, start = self._spin(revolution)
-            fields: Dict[str, Any] = dict(lidar_scan_fields(spun, spec.intensity_scale))
+            fields = dict(lidar_scan_fields(spun, spec.intensity_scale))
             fields["timestamp"] = start
             return ("scan", fields)
         frame = camera_frame(raw, width, height, spec.encoding)
@@ -821,7 +840,12 @@ class HilsBridge:
             if spec.sensor is not None:
                 self._sensors.append(
                     _SensorDevice(
-                        spec, spec.sensor, channel, self._hilspy, self.clock is None
+                        spec,
+                        spec.sensor,
+                        channel,
+                        self._hilspy,
+                        self.clock is None,
+                        self._clock_time,
                     )
                 )
                 continue
@@ -1047,6 +1071,50 @@ class HilsBridge:
                 self.clock.advance(now - last)
             last = now
 
+    @contextlib.contextmanager
+    def _clock_follows_wall(self) -> Iterator[None]:
+        """While the bridge's thread is busy outside a step (a sensor
+        attaching), the simulated clock follows the wall clock from another
+        thread, as it does while steps wait (:meth:`_pump`), so periodic
+        messages keep flowing to the ECUs.  Without a simulated clock,
+        hilspy's own threads keep them flowing: nothing to do."""
+        clock = self.clock
+        if clock is None:
+            yield
+            return
+        done = threading.Event()
+
+        def follow() -> None:
+            last = time.monotonic()
+            while not done.wait(_STEP_POLL_S):
+                now = time.monotonic()
+                try:
+                    clock.advance(now - last)
+                except Exception:  # noqa: BLE001 - a send failing must not end the thread
+                    logger.exception("failed to advance the clock")
+                last = now
+
+        follower = threading.Thread(target=follow, name="hils-clock", daemon=True)
+        follower.start()
+        try:
+            yield
+        finally:
+            done.set()
+            follower.join()
+            # The clock followed the wall clock meanwhile: the next tick must
+            # not add the world time that passed as well.
+            self._last_time = None
+
+    def _clock_time(self, elapsed: float) -> Optional[float]:
+        """The simulated clock's time of the world's *elapsed* seconds, never
+        past the clock's present; ``None`` without a simulated clock, or
+        before a tick ties the clock to the world's time again."""
+        clock, last = self.clock, self._last_time
+        if clock is None or last is None:
+            return None
+        now = float(clock.now)
+        return now - max(0.0, last - elapsed)
+
     # -- scenarios -----------------------------------------------------------
 
     @property
@@ -1134,17 +1202,30 @@ class HilsBridge:
         for message_device in self._messages:
             message_device.start(self._signals)
         dt = float(snapshot.delta_seconds) or FIXED_DELTA_SECONDS
+        failed: List[str] = []
         try:
             self._run_steps("scenario_start", strict=True)
         finally:
             # A failed step leaves the scenario running: it needs its sensors.
-            for sensor_device in self._sensors:
-                try:
-                    sensor_device.attach(self._carla, self._world, ego, dt)
-                except Exception:
-                    logger.exception(
-                        "%s: failed to attach the sensor", sensor_device.spec.name
-                    )
+            # Attaching can take seconds (carla_canvas connects to its
+            # renderer and loads the world at the first listen()): the
+            # periodic messages keep flowing meanwhile.
+            with self._clock_follows_wall():
+                for sensor_device in self._sensors:
+                    try:
+                        sensor_device.attach(self._carla, self._world, ego, dt)
+                    except Exception as exc:
+                        logger.exception(
+                            "%s: failed to attach the sensor", sensor_device.spec.name
+                        )
+                        failed.append(f"{sensor_device.spec.name} ({exc})")
+        if failed:
+            # The ECUs would run the scenario without the sensor's data: the
+            # run fails, rather than pass on what they could not see.
+            raise HilsStepError(
+                f"sensor(s) failed to attach: {', '.join(failed)}; the ECUs "
+                "would get none of their data"
+            )
         self._run_steps("warmup", strict=True)
 
     def _finish(self) -> None:

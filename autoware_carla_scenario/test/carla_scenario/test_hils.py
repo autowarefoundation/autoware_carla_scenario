@@ -963,6 +963,128 @@ def test_wall_clock_lidar_revolutions_are_dated_by_their_measurement(
         receiver.close()
 
 
+def test_simulated_clock_lidar_revolutions_are_dated_by_their_measurement(
+    world: _World,
+) -> None:
+    # A renderer (carla_canvas) can deliver a measurement ticks after the
+    # world took it: the packets carry when the revolution's first ray fired,
+    # on the simulated clock, not when the bridge sends them.
+    url = _mem()
+    receiver = hilspy.open(url, "lidar:vlp16", frame="packet")
+    bridge = _bridge(
+        {
+            "devices": {
+                "lidar": {
+                    "url": url,
+                    "codec": "lidar:vlp16",
+                    "sensor": {
+                        "blueprint": "sensor.lidar.ray_cast",
+                        "attributes": {"rotation_frequency": 10, "channels": 16},
+                    },
+                }
+            }
+        },
+        world,
+    )
+    try:
+        assert bridge.clock is not None
+        start = float(bridge.clock.now)  # the world's 0.05 s, its first tick
+        world.tick()
+        bridge.step()
+        [sensor] = world.sensors
+        assert sensor.callback is not None
+        for _ in range(2):
+            world.tick()
+            bridge.step()
+        # The revolution measured from 0.0 s to 0.10 s reaches the bridge
+        # late, at 0.20 s.
+        sensor.callback(_lidar_measurement(0.05, 500, 0))
+        sensor.callback(_lidar_measurement(0.10, 500, 1))
+        for _ in range(4):  # the packets, paced over the revolution
+            world.tick()
+            bridge.step()
+        packets = _drain(receiver)
+        assert sum(len(p["x"]) for p in packets) == 1000
+        dated = min(float(p["timestamp"]) for p in packets)
+        # The world's 0.0 s on the clock, which started at its 0.05 s.
+        assert dated == pytest.approx(start - 0.05, abs=0.005)
+        assert dated < float(bridge.clock.now) - 0.15
+    finally:
+        bridge.close()
+        receiver.close()
+
+
+def test_a_sensor_that_fails_to_attach_fails_the_scenarios_start(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Its ECU would run the scenario without its data (a renderer that does
+    # not answer, a sensor type it cannot draw): the run is told instead.
+    from autoware_carla_scenario.hils.bridge import HilsStepError
+
+    spawn = world.spawn_actor
+
+    def spawn_broken(blueprint: _Blueprint, transform: Any, attach_to: Any) -> Any:
+        sensor = spawn(blueprint, transform, attach_to)
+        _failing_listen(sensor)
+        return sensor
+
+    monkeypatch.setattr(world, "spawn_actor", spawn_broken)
+    bridge = _bridge(_lidar({"rotation_frequency": 10, "channels": 16}), world)
+    [device] = bridge._sensors
+    try:
+        with pytest.raises(HilsStepError, match="failed to attach.*listen failed"):
+            bridge._begin(world.actors[0], "")
+        # The scenario still runs, and ends as any other.
+        assert bridge.active and not device.attached
+        [sensor] = world.sensors
+        assert not sensor.is_alive
+    finally:
+        bridge.close()
+
+
+def test_the_simulated_clock_follows_the_wall_clock_while_sensors_attach(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # carla_canvas connects to its renderer and loads the world in the first
+    # listen(), which can take seconds: the periodic messages keep flowing.
+    spawn = world.spawn_actor
+
+    def spawn_slow(blueprint: _Blueprint, transform: Any, attach_to: Any) -> Any:
+        sensor = spawn(blueprint, transform, attach_to)
+        listen = sensor.listen
+
+        def slow_listen(callback: Callable[[Any], None]) -> None:
+            time.sleep(0.3)
+            listen(callback)
+
+        sensor.listen = slow_listen  # type: ignore[method-assign]
+        return sensor
+
+    monkeypatch.setattr(world, "spawn_actor", spawn_slow)
+    gps = _mem()
+    receiver = hilspy.open(gps, "nmea")
+    document = _lidar({"rotation_frequency": 10, "channels": 16})
+    document["devices"]["gps"] = {
+        "url": gps,
+        "codec": "nmea",
+        "messages": [{"name": "GGA", "period": 0.05, "fields": {"fix_type": "Rtk"}}],
+    }
+    bridge = _bridge(document, world)
+    try:
+        assert bridge.clock is not None
+        before = float(bridge.clock.now)
+        bridge._begin(world.actors[0], "")
+        assert bridge._sensors[0].attached
+        assert float(bridge.clock.now) - before >= 0.25
+        # GGA every 0.05 s of it, sent while the sensor attached.
+        assert len(_drain(receiver)) >= 5
+        # The next tick does not add the world's time on top.
+        assert bridge._last_time is None
+    finally:
+        bridge.close()
+        receiver.close()
+
+
 @pytest.mark.parametrize("first_arc", [0, 2**24 + 2])
 def test_wall_clock_lidar_arc_ids_stay_exact_and_start_over_on_attach(
     world: _World, first_arc: int

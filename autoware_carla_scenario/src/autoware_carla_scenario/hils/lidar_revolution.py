@@ -149,6 +149,8 @@ class LidarRevolution:
     #: last started over.
     _anchored: bool
     _parts: List[np.ndarray[tuple[int, int], np.dtype[np.float32]]]
+    #: The simulated time the last revolution :meth:`add` returned started.
+    _start_time: Optional[float]
 
     def __init__(
         self, rotation_frequency: float, first_dt: float, horizontal_fov: float = 360.0
@@ -174,6 +176,16 @@ class LidarRevolution:
         self._start = 0.0
         self._anchored = False
         self._parts = []
+        self._start_time = None
+
+    @property
+    def start_time(self) -> Optional[float]:
+        """The simulated time (the measurements' timestamps' clock) at which
+        the last revolution :meth:`add` returned started: a period before it
+        ended, which is where the arc completing it crossed the revolution's
+        end (that arc's measurement time for an arc of a whole revolution or
+        more).  ``None`` before the first."""
+        return self._start_time
 
     @property
     def period(self) -> float:
@@ -219,8 +231,11 @@ class LidarRevolution:
             # Not every renderer sweeps the whole arc (carla_canvas sweeps
             # one revolution at most): the next arc's points tell.
             self._anchored = False
+            self._start_time = time - self.period
             return points
         leftover = swept - fov
+        # Where the arc crossed the revolution's end, in simulated time.
+        self._start_time = time - max(leftover, 0.0) / self._per_second - self.period
         if leftover < _REVOLUTION_TOLERANCE_DEG:
             # The arc ends on the revolution's end (a sweep dividing fov).
             # The next one starts where it did end, a hair either side of it
