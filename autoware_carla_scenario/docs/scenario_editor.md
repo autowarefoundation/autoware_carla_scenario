@@ -1115,10 +1115,12 @@ forms on the page, current.
 
 ## Save Draft vs Export Wheelhouse
 
-**Save Draft** writes the working document to `scenario_drafts/<id>.yaml`.
+**Save Draft** writes the working document to `scenario_drafts/draft_<hex>.yaml`
+(or the directory `--drafts` / `SCENARIO_EDITOR_DRAFTS` names), the file named
+after the draft's id -- `draft_` and eight hex digits, not the scenario's id.
 
-A document -- a draft, an exported `scenario/document.yaml`, one written by
-hand -- is read with YAML 1.2's booleans: only `true` and `false` are booleans,
+A document -- a draft, an exported package's `src/<package>/document.yaml`, one
+written by hand -- is read with YAML 1.2's booleans: only `true` and `false` are booleans,
 so a documented option such as a signal state `Off`, a turn indicator `OFF` or
 a phase's `off` may be written unquoted. A `bool` field still takes `yes` /
 `no` / `on` / `off`, and a route segment's `yes` / `no` reads as written.

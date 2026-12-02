@@ -240,18 +240,14 @@ def _render_source_entry(pin: Pin) -> str:
     return ", ".join(parts)
 
 
-def _write_package_tree(
-    root: Path,
+def _template_context(
     document: ScenarioDocument,
     names: dict[str, str],
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
-) -> dict[str, str]:
-    """Render every file of the package under *root*.  Returns the file map."""
-    env = code_environment(TEMPLATES_DIR)
-    package_name = names["package_name"]
-    scenario_id = names["scenario_id"]
+) -> dict[str, Any]:
+    """What the package's templates are rendered with."""
     generated_at = utc_timestamp()
     # The template takes a list; the framework is the only pinned distribution.
     pins = [pin]
@@ -283,6 +279,43 @@ def _write_package_tree(
         "fail_count": len(document.assertions.fail_conditions),
         "warnings": warnings,
     }
+    return context
+
+
+def _write_readme(
+    root: Path,
+    document: ScenarioDocument,
+    names: dict[str, str],
+    pin: Pin,
+    uv_version: Optional[str],
+    warnings: list[str],
+) -> None:
+    """Render the package's ``README.md`` with the caveats in *warnings*.
+
+    :func:`export_package` renders it again once the self check and the
+    wheelhouse step have added theirs, so that its caveats are the manifest's
+    ``notes`` (#2733).
+    """
+    env = code_environment(TEMPLATES_DIR)
+    context = _template_context(document, names, pin, uv_version, warnings)
+    (root / "README.md").write_text(
+        env.get_template("README.md.jinja").render(**context), encoding="utf-8"
+    )
+
+
+def _write_package_tree(
+    root: Path,
+    document: ScenarioDocument,
+    names: dict[str, str],
+    pin: Pin,
+    uv_version: Optional[str],
+    warnings: list[str],
+) -> dict[str, str]:
+    """Render every file of the package under *root*.  Returns the file map."""
+    env = code_environment(TEMPLATES_DIR)
+    package_name = names["package_name"]
+    scenario_id = names["scenario_id"]
+    context = _template_context(document, names, pin, uv_version, warnings)
 
     files = {
         "pyproject.toml.jinja": "pyproject.toml",
@@ -846,6 +879,11 @@ def export_package(
 
         manifest = _build_manifest(
             document, names, pin, uv_version, files, built, warnings
+        )
+        # Rendered first with only the caveats known before the self check;
+        # again now that every step has added its own.
+        _write_readme(
+            staging, document, names, pin, uv_version, list(manifest["notes"])
         )
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)

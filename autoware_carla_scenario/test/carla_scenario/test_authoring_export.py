@@ -755,6 +755,38 @@ class TestGeneratedPackage:
         manifest = yaml.safe_load((package / "scenario/manifest.yaml").read_text())
         assert any("not reproducible" in note for note in manifest["notes"])
 
+    @staticmethod
+    def _readme_caveats(package: Path) -> list[str]:
+        readme = (package / "README.md").read_text()
+        section = readme.split("### Caveats recorded at export time\n", 1)[1]
+        section = section.split("\n## ", 1)[0]
+        return [line[2:] for line in section.splitlines() if line.startswith("- ")]
+
+    def test_the_readme_carries_every_caveat(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The steps after the first render add caveats too (#2733).
+
+        The self check's (a stand-in for a failed test run here, as the
+        offline export runs none) and the wheelhouse step's.
+        """
+        self_check = package_export._self_check
+        failed = "The generated package's own tests failed; see the export log."
+
+        def _failing_self_check(root: Path, **kwargs: Any) -> Any:
+            out = self_check(root, **kwargs)
+            kwargs["warnings"].append(failed)
+            return out
+
+        monkeypatch.setattr(package_export, "_self_check", _failing_self_check)
+        result = export_package(new_document(), tmp_path, **OFFLINE)
+        manifest = yaml.safe_load((result.root / "scenario/manifest.yaml").read_text())
+        caveats = self._readme_caveats(result.root)
+        assert caveats == manifest["notes"]
+        assert failed in caveats
+        assert any("locking was skipped" in c for c in caveats)
+        assert any(c.startswith("No wheelhouse was built") for c in caveats)
+
     def test_an_unlocked_package_names_no_lockfile(self, package: Path) -> None:
         """Without a lock there is no uv.lock to point at (#2166)."""
         manifest = yaml.safe_load((package / "scenario/manifest.yaml").read_text())

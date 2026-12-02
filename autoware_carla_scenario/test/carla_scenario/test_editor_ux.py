@@ -252,6 +252,19 @@ class TestOneTabsQuickEdits:
         assert response.status_code == 200
         assert _stored(client, draft_id).document.title == "After save"
 
+    def test_save_draft_keeps_the_revision_of_a_draft_with_a_nan(
+        self, client: TestClient, draft_id: str
+    ) -> None:
+        # A save keeps a NaN in params (#2733), and a NaN is not equal to
+        # itself: an unchanged draft holding one is still unchanged.
+        service = _service(client)
+        draft = _stored(client, draft_id)
+        draft.document.actions[0].params["start_after_m"] = float("nan")
+        service.store.save(draft)
+        revision = _stored(client, draft_id).revision
+        assert client.post(f"/draft/{draft_id}/save").status_code == 200
+        assert _stored(client, draft_id).revision == revision
+
 
 class TestRowButtons:
     """Buttons that name a row by its index are checked strictly (#2348)."""
