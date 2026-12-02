@@ -65,6 +65,21 @@ keys a concrete match is carried in (:data:`ROUTE_CONFIG_DEFAULTS`).
 and the ego's spawn and goal, per match; a run that was not expanded leaves
 them empty and the scenario searches the map it runs on itself.
 
+Parameters and their sweep
+--------------------------
+A document with ``parameters`` declares each as ``scenario.params.<name>:
+null`` -- "the document's default" -- so that a run (``scenario.params.vut_speed_kmh=30``)
+and every case of a sweep can set it, and ``scenario.case_tags: []``, the
+tags an expanded case carries.  The ego's initial speed, which may be an
+expression over them, reads them too (:func:`document_ref` with
+``${scenario.params}``).  The document's ``sweep`` is rendered into the
+config's (:func:`document_sweep_dict`), each parameter name spelled as its key,
+``scenario.params.<name>``, with the parameters' defaults as
+``sweep.defaults``: what the sweeper and ``scenario-expand`` read, copied at
+export time like the searches.  A route search written with expressions keeps
+them in ``sweep.route`` as written, escaped (``\\${...}``) so Hydra leaves
+them; the expansion evaluates them per case.
+
 Map group
 ---------
 The framework's ``config.yaml`` composes the ``scenario`` group *before* the
@@ -110,6 +125,7 @@ from typing import Any
 import yaml
 
 from .models import Entity, LaneletSlot, ScenarioDocument
+from .parameters import PARAMS_KEY
 from .persistence import dump_yaml
 
 _logger = logging.getLogger(__name__)
@@ -126,6 +142,7 @@ __all__ = [
     "effective_no_3d_model_lanelet_ids",
     "map_group_no_3d_model_lanelet_ids",
     "map_groups_named",
+    "document_sweep_dict",
     "dump_scenario_config",
     "own_map_group",
     "own_map_mismatch",
@@ -274,7 +291,9 @@ def swept_entity(document: ScenarioDocument) -> Entity | None:
     return document.entity(slot.owner_id)
 
 
-def document_ref(document: ScenarioDocument, path: str) -> str:
+def document_ref(
+    document: ScenarioDocument, path: str, *, with_params: bool = False
+) -> str:
     """Return the interpolation that reads *path* of *document* at run time.
 
     ``${scenario_document:'<id>',<path>}``, resolved against the document the
@@ -288,14 +307,20 @@ def document_ref(document: ScenarioDocument, path: str) -> str:
     pattern (``^[a-z][a-z0-9_]*$``) leaves no quote or backslash to escape.
     An export from before the quote (``${scenario_document:<id>,<path>}``)
     still resolves for any other id.
+
+    *with_params* passes the run's ``scenario.params`` as the third
+    argument, ``${scenario.params}``: a value written as an expression over
+    the document's parameters is then its number at the run's values.
     """
     from ..registry import SCENARIO_DOCUMENT_RESOLVER  # noqa: PLC0415
 
-    return f"${{{SCENARIO_DOCUMENT_RESOLVER}:'{document.id}',{path}}}"
+    params = f",${{{PARAMS_KEY}}}" if with_params else ""
+    return f"${{{SCENARIO_DOCUMENT_RESOLVER}:'{document.id}',{path}{params}}}"
 
 
 #: The ``ego`` keys an export writes, and the attribute of the document each
-#: reads (:func:`document_ref`).
+#: reads (:func:`document_ref`).  Those that may hold an expression over the
+#: document's parameters are :data:`_EGO_EXPRESSION_KEYS`.
 _EGO_DOCUMENT_KEYS: dict[str, str] = {
     "vehicle_type": "ego.vehicle_type",
     "initial_speed_kmh": "ego.initial_speed_kmh",
@@ -310,6 +335,85 @@ _EGO_DOCUMENT_KEYS: dict[str, str] = {
     "goal_lanelet_id": "ego.goal.lanelet_id",
     "goal_s": "ego.goal.s",
 }
+
+
+#: The ``ego`` keys whose document value may be an expression.
+_EGO_EXPRESSION_KEYS = frozenset({"initial_speed_kmh"})
+
+
+def _param_key(name: str) -> str:
+    """The config key of the document parameter *name*."""
+    return f"{PARAMS_KEY}.{name}"
+
+
+def document_sweep_dict(document: ScenarioDocument) -> dict[str, Any]:
+    """The document's ``sweep`` as the config's ``sweep`` holds it.
+
+    Every parameter name -- a constraint's key, a derived key, a name in a
+    derived term, a relation or a tag's condition -- spelled as its config
+    key, ``scenario.params.<name>``, and the parameters' defaults as
+    ``sweep.defaults``, for those to read where a case sets no value (its
+    config key is ``null``).  Empty for a document with no sweep.
+    """
+    from ..sweeper.relations import rename_keys  # noqa: PLC0415
+
+    sweep = document.sweep
+    if sweep is None or sweep.empty:
+        return {}
+    names = {p.name: _param_key(p.name) for p in document.parameters}
+
+    def key(name: str) -> str:
+        return names.get(name, name)
+
+    out: dict[str, Any] = {}
+    if sweep.constraints:
+        out["constraints"] = {
+            key(name): [dict(item) for item in items]
+            for name, items in sweep.constraints.items()
+        }
+    if sweep.derived:
+        out["derived"] = {
+            key(name): rename_keys(text, names) for name, text in sweep.derived.items()
+        }
+    if sweep.relations:
+        out["relations"] = [rename_keys(text, names) for text in sweep.relations]
+    if sweep.tags:
+        out["tags"] = {
+            tag: rename_keys(text, names) for tag, text in sweep.tags.items()
+        }
+    if sweep.samples is not None:
+        out["samples"] = sweep.samples
+    if sweep.seed is not None:
+        out["seed"] = sweep.seed
+    out["defaults"] = {_param_key(p.name): p.default for p in document.parameters}
+    return out
+
+
+def _escaped(tree: Any) -> Any:
+    """*tree* with every ``${`` escaped (``\\${``), so OmegaConf leaves a
+    route search's expressions as written: the expansion evaluates them per
+    case (:mod:`autoware_carla_scenario.sweeper.expand`), and they name the
+    document's parameters, not config keys."""
+    if isinstance(tree, dict):
+        return {key: _escaped(value) for key, value in tree.items()}
+    if isinstance(tree, list):
+        return [_escaped(value) for value in tree]
+    if isinstance(tree, str) and "${" in tree:
+        return tree.replace("${", "\\${")
+    return tree
+
+
+def _merge_sweeps(base: dict[str, Any], grid: dict[str, Any]) -> dict[str, Any]:
+    """*base* (a route search's or a lanelet search's sweep) with the
+    document's grid (:func:`document_sweep_dict`) added: its constraints
+    beside the lanelet constraint, its other sections as they are."""
+    merged = dict(base)
+    for section, value in grid.items():
+        if section == "constraints":
+            merged["constraints"] = {**merged.get("constraints", {}), **value}
+        else:
+            merged[section] = value
+    return merged
 
 
 def _entity_spawn_overrides(document: ScenarioDocument) -> dict[str, Any]:
@@ -821,9 +925,19 @@ def build_scenario_config(
     if map_overrides:
         config["map"] = map_overrides
 
+    if document.parameters:
+        # Declared so a run and each case of a sweep can set them; null is
+        # the document's default.
+        scenario["params"] = {p.name: None for p in document.parameters}
+        scenario["case_tags"] = []
+
     if document.ego is not None:
         config["ego"] = {
-            key: document_ref(document, path)
+            key: document_ref(
+                document,
+                path,
+                with_params=bool(document.parameters) and key in _EGO_EXPRESSION_KEYS,
+            )
             for key, path in _EGO_DOCUMENT_KEYS.items()
         }
 
@@ -841,10 +955,13 @@ def build_scenario_config(
             key: list(value) if isinstance(value, list) else value
             for key, value in ROUTE_CONFIG_DEFAULTS.items()
         }
-        config["sweep"] = {
-            "route": document.route.to_sweep_dict(),
-            "exclude": {key: MAP_EXCLUSION_REF for key in ROUTE_EXCLUDED_KEYS},
-        }
+        config["sweep"] = _merge_sweeps(
+            {
+                "route": _escaped(document.route.to_sweep_dict()),
+                "exclude": {key: MAP_EXCLUSION_REF for key in ROUTE_EXCLUDED_KEYS},
+            },
+            document_sweep_dict(document),
+        )
         return _with_pinned_exclusions(config, document)
 
     slot = swept_slot(document)
@@ -867,6 +984,10 @@ def build_scenario_config(
         if bindings:
             sweep["bindings"] = bindings
         config["sweep"] = sweep
+
+    grid = document_sweep_dict(document)
+    if grid:
+        config["sweep"] = _merge_sweeps(config.get("sweep", {}), grid)
 
     return _with_pinned_exclusions(config, document)
 

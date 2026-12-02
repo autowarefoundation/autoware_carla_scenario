@@ -53,6 +53,18 @@ from ._builders_generated import (
     POST_RUN_CONDITIONS,
 )
 from .span_checks import check_spans, check_vertex_times
+from .parameters import (
+    EXPRESSION_FUNCTIONS,
+    PARAMETER_NAME_PATTERN,
+    ExpressionError,
+    document_expression_sites,
+    expression_texts,
+    has_expression,
+    parameter_values,
+    parse_expression,
+    resolve_document,
+    substitute,
+)
 from .signal_checks import (
     SignalController,
     SignalGroup,
@@ -1837,8 +1849,9 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     (``VehicleEntityConfig``, ``ego.initial_speed_kmh``, #1809), once CARLA
     is already running: refused here, it is refused on its path.
     """
+    speed = _plain_number(entity.initial_speed_kmh)
     numbers: list[tuple[str, float]] = [
-        ("initial_speed_kmh", entity.initial_speed_kmh),
+        ("initial_speed_kmh", speed),
         ("spawn.s.value", entity.spawn.s.value),
         ("spawn.t", entity.spawn.t),
         ("spawn.heading", entity.spawn.heading),
@@ -1851,12 +1864,19 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     for key, number in numbers:
         if not math.isfinite(number):
             out.error(f"{path}.{key}", "This must be a finite number.", entity.id)
-    if math.isfinite(entity.initial_speed_kmh) and entity.initial_speed_kmh < 0.0:
+    if math.isfinite(speed) and speed < 0.0:
         out.error(
             f"{path}.initial_speed_kmh",
             "This must be 0 or more: a speed is never below zero.",
             entity.id,
         )
+
+
+def _plain_number(value: "float | str") -> float:
+    """A number field that may hold an expression, as the concrete checks
+    read it: an expression left unresolved (its own error is reported) is
+    ``nan``."""
+    return value if isinstance(value, float) else math.nan
 
 
 def _check_unread_fields(out: _Collector, path: str, entity: Entity) -> None:
@@ -2425,7 +2445,24 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
 
     Errors block compilation and package export; warnings are advisory (an
     incomplete draft is still saveable).
+
+    A document with parameters, a sweep or expressions (``${...}``,
+    :mod:`.parameters`) is checked as written -- its parameters, its sweep,
+    each expression -- and then as the concrete scenario it is at the
+    parameters' defaults and at each point of its grid
+    (:func:`_validate_parameterised`).
     """
+    if (
+        document.parameters
+        or document.sweep is not None
+        or _holds_expressions(document)
+    ):
+        return _validate_parameterised(document)
+    return _validate_concrete(document)
+
+
+def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
+    """Every problem of a *document* that holds no expression."""
     out = _Collector()
     _check_id(out, document.id)
 
@@ -2496,7 +2533,8 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
             "No FAIL condition: without a timeout the scenario can run forever.",
         )
 
-    if not math.isfinite(document.timeout_seconds) or document.timeout_seconds <= 0:
+    timeout = _plain_number(document.timeout_seconds)
+    if not math.isfinite(timeout) or timeout <= 0:
         # NaN fails every comparison: a NaN timeout never fires.
         out.error(
             "timeout_seconds", "The scenario timeout must be positive and finite."
@@ -2509,6 +2547,376 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     _check_route(out, document)
     _check_gate(out, document)
 
+    return ValidationReport(issues=tuple(out.issues))
+
+
+# ---------------------------------------------------------------------------
+# Parameters, cases and expressions
+# ---------------------------------------------------------------------------
+
+
+def _holds_expressions(document: ScenarioDocument) -> bool:
+    """Whether any place of *document* an expression may be in holds one."""
+    return any(
+        has_expression(value) for _, value in document_expression_sites(document)
+    )
+
+
+def _check_parameters(out: _Collector, document: ScenarioDocument) -> None:
+    """Check the declared parameters: names, ranges, defaults."""
+    seen: dict[str, int] = {}
+    for index, parameter in enumerate(document.parameters):
+        path = f"parameters[{index}]"
+        name = parameter.name
+        if not PARAMETER_NAME_PATTERN.fullmatch(name):
+            out.error(
+                f"{path}.name",
+                f"Parameter name {name!r} must be lower_snake_case starting with "
+                "a letter: expressions read it, and a run sets it with "
+                "scenario.params.<name>=<value>.",
+            )
+        elif name in EXPRESSION_FUNCTIONS:
+            out.error(
+                f"{path}.name",
+                f"Parameter name {name!r} is the name of an expression function.",
+            )
+        if name in seen:
+            out.error(
+                f"{path}.name",
+                f"Duplicate parameter name {name!r}: parameters[{seen[name]}] "
+                "has it too.",
+            )
+        else:
+            seen[name] = index
+        numbers = [("default", parameter.default)]
+        numbers += [
+            (key, value)
+            for key, value in (("min", parameter.min), ("max", parameter.max))
+            if value is not None
+        ]
+        finite = True
+        for key, value in numbers:
+            if not math.isfinite(value):
+                out.error(f"{path}.{key}", "This must be a finite number.")
+                finite = False
+        if not finite:
+            continue
+        if (
+            parameter.min is not None
+            and parameter.max is not None
+            and parameter.min > parameter.max
+        ):
+            out.error(
+                f"{path}.min",
+                f"min ({parameter.min:g}) is above max ({parameter.max:g}).",
+            )
+        elif not _in_range(parameter, parameter.default):
+            out.error(
+                f"{path}.default",
+                f"The default {parameter.default:g} is outside the parameter's "
+                f"range {_range_shown(parameter)}.",
+            )
+
+
+def _in_range(parameter: Any, value: float) -> bool:
+    return not (
+        (parameter.min is not None and value < parameter.min)
+        or (parameter.max is not None and value > parameter.max)
+    )
+
+
+def _range_shown(parameter: Any) -> str:
+    low = "-inf" if parameter.min is None else f"{parameter.min:g}"
+    high = "inf" if parameter.max is None else f"{parameter.max:g}"
+    return f"[{low}, {high}]"
+
+
+#: How many of a document's grid points the validator checks the concrete
+#: scenario at; the expressions are evaluated at every one of them.
+_CONCRETE_POINTS = 200
+#: How many grid points the validator enumerates at most.
+_GRID_POINTS = 5000
+
+
+@dataclass(frozen=True)
+class _GridPoint:
+    """One set of parameter values the validator checks the document at."""
+
+    label: str
+    values: dict[str, float]
+
+
+def _check_document_sweep(
+    out: _Collector, document: ScenarioDocument
+) -> tuple[list[_GridPoint], set[str]]:
+    """Check the document's sweep, and return the grid points it lays out
+    (every enumerated combination the relations keep, its derived values
+    worked out, the defaults standing in for the rest) with the parameters
+    a derived key reads.
+
+    The sweep's sections are read by the sweeper's own parsers
+    (:mod:`~autoware_carla_scenario.sweeper.grid`), with the document's
+    parameter names as their keys, so a section the export would refuse is
+    refused here, naming it.
+    """
+    from ..sweeper.expand import check_constraint_keys  # noqa: PLC0415
+    from ..sweeper.distributions import (  # noqa: PLC0415
+        ValuesDistribution,
+        parse_distribution,
+    )
+    from ..sweeper.grid import parse_grid  # noqa: PLC0415
+    from ..sweeper.relations import (  # noqa: PLC0415
+        Relation,
+        parse_relation,
+        parse_term,
+    )
+
+    sweep = document.sweep
+    defaults = parameter_values(document)
+    if sweep is None:
+        return [], set()
+    declared = set(defaults)
+    shown = ", ".join(sorted(declared)) or "none"
+    ok = True
+
+    def undeclared(path: str, keys: Any, what: str) -> bool:
+        unknown = sorted(str(k) for k in keys if str(k) not in declared)
+        if unknown:
+            out.error(
+                path,
+                f"{what} names {', '.join(map(repr, unknown))}, which is no "
+                f"declared parameter (declared: {shown}).",
+            )
+        return bool(unknown)
+
+    distributions: dict[str, Any] = {}
+    for name, items in sweep.constraints.items():
+        path = f"sweep.constraints.{name}"
+        if undeclared(path, [name], "The sweep"):
+            ok = False
+            continue
+        try:
+            parsed = parse_distribution(name, items)
+        except ValueError as exc:
+            out.error(path, str(exc))
+            ok = False
+            continue
+        distributions[name] = parsed
+        parameter = document.parameter(name)
+        assert parameter is not None  # noqa: S101 -- declared, checked above
+        values = (
+            parsed.values
+            if isinstance(parsed, ValuesDistribution)
+            else [v for v in (parsed.low, parsed.high) if math.isfinite(v)]
+        )
+        outside = [v for v in values if not _in_range(parameter, v)]
+        if outside:
+            out.error(
+                path,
+                f"{', '.join(f'{v:g}' for v in outside)} is outside {name}'s "
+                f"range {_range_shown(parameter)}.",
+            )
+    derived_reads: set[str] = set()
+    for name, text in sweep.derived.items():
+        path = f"sweep.derived.{name}"
+        if undeclared(path, [name], "The sweep"):
+            ok = False
+            continue
+        try:
+            term = parse_term(text, path)
+        except ValueError as exc:
+            out.error(path, str(exc))
+            ok = False
+            continue
+        derived_reads |= set(term.keys)
+        if undeclared(path, term.keys, f"Derived {name}"):
+            ok = False
+    relations: list[Relation] = []
+    for index, text in enumerate(sweep.relations):
+        path = f"sweep.relations[{index}]"
+        try:
+            relation = parse_relation(text, path)
+        except ValueError as exc:
+            out.error(path, str(exc))
+            ok = False
+            continue
+        relations.append(relation)
+        if undeclared(path, relation.keys, "The relation"):
+            ok = False
+    for tag, text in sweep.tags.items():
+        path = f"sweep.tags.{tag}"
+        try:
+            relation = parse_relation(text, path)
+        except ValueError as exc:
+            out.error(path, str(exc))
+            ok = False
+            continue
+        if undeclared(path, relation.keys, f"Tag {tag!r}"):
+            ok = False
+    if not ok:
+        return [], derived_reads
+    raw = sweep.to_dict()
+    try:
+        check_constraint_keys(raw)
+        grid = parse_grid(raw, distributions)
+    except ValueError as exc:
+        out.error("sweep", str(exc))
+        return [], derived_reads
+    if math.prod(len(d.values) for d in grid.enumerated.values()) > _GRID_POINTS:
+        out.warn(
+            "sweep.constraints",
+            f"The grid has more than {_GRID_POINTS} combinations; only the "
+            "defaults are checked.",
+        )
+        return [], derived_reads
+    drawn = {
+        k for k, d in distributions.items() if not isinstance(d, ValuesDistribution)
+    }
+    points: list[_GridPoint] = []
+    try:
+        combos = grid.combinations(lambda key: defaults.get(key))
+    except ValueError as exc:
+        out.error("sweep.derived", str(exc))
+        return [], derived_reads
+    for pairs in combos:
+        point = dict(defaults)
+        point.update(pairs)
+        if not all(
+            relation.holds(point) for relation in relations if not relation.keys & drawn
+        ):
+            continue
+        label = ", ".join(f"{k}={v:g}" for k, v in pairs) or "the defaults"
+        points.append(_GridPoint(f"At {label}", point))
+    if grid.enumerated and not points:
+        out.error(
+            "sweep.relations",
+            "The relations hold for none of the grid's combinations: the sweep "
+            "expands to no case.",
+        )
+    return points, derived_reads
+
+
+def _check_expressions(
+    out: _Collector,
+    document: ScenarioDocument,
+    points: list[_GridPoint],
+    derived_reads: set[str],
+) -> set[str]:
+    """Check every expression: its syntax, its names, and its value at the
+    defaults and at each grid point.  Returns the paths an expression error
+    was reported at, whose follow-on problems the concrete checks then leave
+    unsaid."""
+    declared = {p.name for p in document.parameters}
+    shown = ", ".join(sorted(declared)) or "none"
+    bad: set[str] = set()
+    used: set[str] = set(derived_reads)
+    sound: list[tuple[str, Any]] = []
+    for path, value in document_expression_sites(document):
+        if not has_expression(value):
+            continue
+        ok = True
+        for text in expression_texts(value):
+            try:
+                parsed = parse_expression(text)
+            except ExpressionError as exc:
+                out.error(path, f"Expression ${{{text}}}: {exc}")
+                ok = False
+                continue
+            used |= parsed.names
+            unknown = sorted(parsed.names - declared)
+            if unknown:
+                out.error(
+                    path,
+                    f"Expression ${{{text}}} names {', '.join(map(repr, unknown))}, "
+                    f"which is no declared parameter (declared: {shown}).",
+                )
+                ok = False
+        if ok:
+            sound.append((path, value))
+        else:
+            bad.add(path)
+    for index, parameter in enumerate(document.parameters):
+        if parameter.name not in used:
+            out.warn(
+                f"parameters[{index}]",
+                f"Parameter {parameter.name!r} is not read by any expression.",
+            )
+    grids = [_GridPoint("At the defaults", parameter_values(document)), *points]
+    for path, value in sound:
+        for point in grids:
+            try:
+                substitute(value, point.values)
+            except ExpressionError as exc:
+                out.error(path, f"{point.label}: {exc}")
+                bad.add(path)
+                break
+    return bad
+
+
+def _resolved(
+    out: _Collector, document: ScenarioDocument, values: dict[str, float], label: str
+) -> Optional[ScenarioDocument]:
+    """*document* at *values* (:func:`~.parameters.resolve_document`, not
+    strict), or ``None`` when a value an expression gives is one its field
+    refuses -- a negative route length -- which is reported at the field,
+    with *label*."""
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    try:
+        return resolve_document(document, values=values, strict=False)
+    except ValidationError as exc:
+        for error in exc.errors():
+            if error["type"] == "string_type":
+                # The expression branch of a number-or-expression field.
+                continue
+            path = ".".join(
+                f"[{part}]" if isinstance(part, int) else str(part)
+                for part in error["loc"]
+                if part not in ("constrained-float", "str")
+            ).replace(".[", "[")
+            out.error(path, f"{label}: {error['msg']}.")
+        return None
+
+
+def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
+    """Every problem of a *document* with parameters, a sweep or expressions.
+
+    Its parameters, its sweep and its expressions are checked as written;
+    then the concrete scenario it is at the parameters' defaults is checked
+    as any document is (:func:`_validate_concrete`), and so is the one each
+    point of its grid makes (the first :data:`_CONCRETE_POINTS`), an error
+    that one has and the defaults' has not said with the point's values.
+    An issue at a path an expression error was reported at is left out: it
+    is that error's consequence.
+    """
+    out = _Collector()
+    _check_parameters(out, document)
+    points, derived_reads = _check_document_sweep(out, document)
+    bad = _check_expressions(out, document, points, derived_reads)
+
+    def follows(issue: Issue) -> bool:
+        return any(
+            issue.path == path or issue.path.startswith(f"{path}.") for path in bad
+        )
+
+    resolved = _resolved(out, document, parameter_values(document), "At the defaults")
+    if resolved is None:
+        return ValidationReport(issues=tuple(out.issues))
+    base = _validate_concrete(resolved).issues
+    out.issues.extend(issue for issue in base if not follows(issue))
+    seen = {(issue.path, issue.message) for issue in base}
+    if not bad:
+        for point in points[:_CONCRETE_POINTS]:
+            concrete = _resolved(out, document, point.values, point.label)
+            if concrete is None:
+                continue
+            for issue in _validate_concrete(concrete).errors:
+                if (issue.path, issue.message) in seen:
+                    continue
+                seen.add((issue.path, issue.message))
+                out.error(
+                    issue.path, f"{point.label}: {issue.message}", issue.object_id
+                )
     return ValidationReport(issues=tuple(out.issues))
 
 

@@ -22,8 +22,23 @@ distribution its value is drawn from, for each case of the sweep::
       samples: 6           # draws per case (1 when not given)
       seed: 7              # optional; the run's seed when not given
 
+A key may instead list the values it takes, ``type: values``: those are not
+drawn but **enumerated** -- every value is a case of its own, and several such
+keys make the product of their values (:func:`enumerate_values`)::
+
+    sweep:
+      constraints:
+        scenario.params.vut_speed_kmh:
+          - {type: values, values: [10, 20, 30, 40, 50, 60, 70, 80]}
+        scenario.params.impact_location_pct:
+          - {type: values, values: [-25, 0, 25, 50, 75, 100, 125]}
+
+That is 56 cases before anything else multiplies them (a lanelet constraint's
+cases, a route search's matches, each a product with them).
+
 Each case of the sweep (a lanelet the constraints match, a route match, a case
-drawn from the ODD, or the one case of a sweep with none of them) runs
+drawn from the ODD, an enumerated combination, or the one case of a sweep
+with none of them) runs
 ``samples`` times, each time with a value drawn for every distribution.  Each
 value is drawn from a seed of its own, a hash of ``sweep.seed`` (else the
 run's), the scenario's name, the case's overrides, the sample's number and the
@@ -48,7 +63,9 @@ from ..number_settings import finite_number_setting
 __all__ = [
     "NormalDistribution",
     "UniformDistribution",
+    "ValuesDistribution",
     "draw_case",
+    "enumerate_values",
     "fnv1a",
     "is_distribution",
     "parse_distribution",
@@ -115,6 +132,46 @@ class NormalDistribution:
         return min(max(value, self.low), self.high)
 
 
+@dataclass(frozen=True)
+class ValuesDistribution:
+    """A list of values, each a case of its own: enumerated, never drawn.
+
+    Not a distribution a draw takes a value of; a sweep turns every value
+    into its own case (:func:`enumerate_values`).
+    """
+
+    #: A list: Codon types a tuple by its length.
+    values: list[float]
+
+    @property
+    def low(self) -> float:
+        """The least of the values."""
+        return min(self.values)
+
+    @property
+    def high(self) -> float:
+        """The greatest of the values."""
+        return max(self.values)
+
+
+def enumerate_values(
+    enumerated: Mapping[str, ValuesDistribution],
+) -> list[dict[str, float]]:
+    """Every combination of the *enumerated* keys' values: their product.
+
+    The keys in the order *enumerated* has them, the first varying slowest,
+    each key's values in the order written: ``{a: [1, 2], b: [10, 20]}`` is
+    ``a=1 b=10``, ``a=1 b=20``, ``a=2 b=10``, ``a=2 b=20``.  No key: one
+    empty combination.
+    """
+    combos: list[dict[str, float]] = [{}]
+    for key, distribution in enumerated.items():
+        combos = [
+            {**combo, key: value} for combo in combos for value in distribution.values
+        ]
+    return combos
+
+
 #: FNV-1a's 64-bit offset basis: the hash of no text.
 FNV_OFFSET = 0xCBF29CE484222325
 
@@ -145,6 +202,7 @@ def draw_case(distributions: Mapping[str, Any], h: int) -> dict[str, float]:
 _FIELDS: dict[str, list[str]] = {
     "uniform": ["type", "low", "high"],
     "normal": ["type", "mean", "std", "low", "high"],
+    "values": ["type", "values"],
 }
 
 
@@ -178,16 +236,17 @@ def parse_distribution(key: str, constraint_list: Sequence[Any]) -> Any:
     Raises:
         ValueError: Naming the key, if the list holds anything but one
             distribution, a field is unknown, missing or not a finite number,
-            ``low`` is not below ``high``, ``std`` is not positive, or a
-            truncated normal's bounds leave it no probability to draw from.
+            ``low`` is not below ``high``, ``std`` is not positive, a
+            truncated normal's bounds leave it no probability to draw from,
+            or ``values`` is not a non-empty list of distinct finite numbers.
     """
     spec = constraint_list[0] if len(constraint_list) == 1 else None
     kind = spec.get("type") if isinstance(spec, Mapping) else None
     if spec is None or kind not in _FIELDS:
         raise ValueError(
             f"sweep.constraints.{key} draws its value from a distribution, so it "
-            "holds that one distribution (- type: uniform or - type: normal) and "
-            f"nothing else; got {len(constraint_list)} item(s)"
+            "holds that one distribution (- type: uniform, - type: normal or "
+            f"- type: values) and nothing else; got {len(constraint_list)} item(s)"
         )
     for name in spec:
         if str(name) not in _FIELDS[kind]:
@@ -195,6 +254,8 @@ def parse_distribution(key: str, constraint_list: Sequence[Any]) -> Any:
                 f"sweep.constraints.{key}: a {kind} distribution takes "
                 f"{', '.join(_FIELDS[kind][1:])}, not {name!r}"
             )
+    if kind == "values":
+        return _values(key, spec.get("values"))
     if kind == "uniform":
         low = _number(key, spec, "low", math.nan)
         high = _number(key, spec, "high", math.nan)
@@ -224,3 +285,32 @@ def parse_distribution(key: str, constraint_list: Sequence[Any]) -> Any:
             f"a normal of mean {normal.mean} and std {std} to draw from"
         )
     return normal
+
+
+def _values(key: str, raw: Any) -> ValuesDistribution:
+    """``sweep.constraints.<key>``'s ``values`` (*raw*), checked.
+
+    Raises:
+        ValueError: Naming the key, if *raw* is not a list, is empty, holds
+            something that is no finite number (a boolean, a blank, a word),
+            or holds a value twice.
+    """
+    where = f"sweep.constraints.{key}.values"
+    if (
+        raw is None
+        or isinstance(raw, (str, bytes, Mapping))
+        or not hasattr(raw, "__iter__")
+    ):
+        raise ValueError(f"{where} must be a list of numbers, got {raw!r}")
+    values = [
+        finite_number_setting(f"{where}[{index}]", value)
+        for index, value in enumerate(raw)
+    ]
+    if not values:
+        raise ValueError(f"{where} is empty: list at least one value (each is a case)")
+    seen: set[float] = set()
+    for index, value in enumerate(values):
+        if value in seen:
+            raise ValueError(f"{where}[{index}] repeats the value {value:g}")
+        seen.add(value)
+    return ValuesDistribution(values=values)

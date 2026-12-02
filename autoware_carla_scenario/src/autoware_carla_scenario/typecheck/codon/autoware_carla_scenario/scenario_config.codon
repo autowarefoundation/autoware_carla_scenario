@@ -246,4 +246,5 @@ class SweepConfig:
     samples: int = 1
     relations: List[str] = List[str]()
     seed: Optional[int] = None
+    case_tags_filter: List[str] = List[str]()
     case_index: Optional[int] = None

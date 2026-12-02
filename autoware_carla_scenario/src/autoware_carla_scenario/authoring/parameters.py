@@ -1,0 +1,697 @@
+"""Document parameters and the expressions that read them.
+
+A test protocol is rarely one scenario: Euro NCAP's CCRs is the same drive at
+every VUT speed from 10 to 80 km/h and every impact location across the car's
+width.  A :class:`~.models.ScenarioDocument` is written once for all of them:
+
+* ``parameters`` declare the numbers the scenario is written in
+  (:class:`~.models.DocumentParameter`: a name, a default, a unit, a range);
+* any action or condition parameter, a route vertex, a spawn card's
+  ``route_pose``, an entity's initial speed, the timeout and the route
+  search's distances and lengths may be an **expression** over them,
+  written ``${...}``;
+* the document's ``sweep`` (:class:`~.models.DocumentSweep`) says which
+  values a sweep runs them at -- the grid -- with the sweeper's own
+  machinery (``docs/logical_scenarios.md``, "Parameters and the grid").
+
+A value that is entirely one ``${expr}`` is that expression's number; a
+``${expr}`` inside a longer text (``"lane ds=${-2 * gap} offset=${o}"``) is
+replaced by the number, formatted (:func:`format_number`).  An expression is
+parsed with :mod:`ast` and walked here -- never ``eval``-ed -- and may hold
+numbers, parameter names, ``+ - * / ** %``, a unary ``-`` or ``+``,
+parentheses, the functions of :data:`EXPRESSION_FUNCTIONS`, the comparisons
+``< <= > >= == !=`` (chained too), ``and`` / ``or`` / ``not`` and
+``a if c else b``.  Anything else -- an attribute (``a.b``), a subscript, a
+call to another function, a string -- is refused, naming it.
+
+A ``${...}`` whose text is a dotted key or names a resolver
+(``${map.no_3d_model_lanelet_ids}``, ``${oc.env:HOME}``) is a Hydra
+interpolation, which the run's config resolves: it is left as written
+(:func:`is_hydra_reference`).
+
+A run's values (:func:`parameter_values`) are the parameters' defaults, each
+overridden by ``scenario.params.<name>`` when the run sets it -- what an
+expanded case of the sweep writes.  :func:`resolve_document` returns the
+document with every expression replaced by its number at those values: what
+the compiler, the validator and a run work on.
+
+This module imports neither CARLA nor lanelet2, nor (at import time) the
+document models, which import it.
+"""
+
+from __future__ import annotations
+
+import ast
+import functools
+import math
+import operator
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Optional, cast
+
+if TYPE_CHECKING:
+    from .models import ScenarioDocument
+
+__all__ = [
+    "PARAMS_KEY",
+    "EXPRESSION_FUNCTIONS",
+    "Expression",
+    "ExpressionError",
+    "PARAMETER_NAME_PATTERN",
+    "document_expression_sites",
+    "evaluate_expression",
+    "expression_names",
+    "expression_texts",
+    "format_number",
+    "has_expression",
+    "is_expression",
+    "is_hydra_reference",
+    "parameter_values",
+    "parse_expression",
+    "resolve_document",
+    "resolve_route_dict",
+    "substitute",
+]
+
+#: What a parameter's name must look like: a lower_snake identifier, so it is
+#: a name in an expression and a Hydra key (``scenario.params.<name>``).
+PARAMETER_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+#: The Hydra key a run's parameter values are under:
+#: ``scenario.params.<name>``.
+PARAMS_KEY = "scenario.params"
+
+#: One ``${...}`` in a text.  An expression holds no brace of its own.
+_PLACEHOLDER = re.compile(r"\$\{([^{}]*)\}")
+#: A Hydra interpolation: a dotted key (``map.no_3d_model_lanelet_ids``) or a
+#: resolver call (``oc.env:HOME``).  Never an expression: an expression has no
+#: attribute access, and no ``:`` outside ``a if c else b``... which has none.
+_HYDRA_KEY = re.compile(r"^\s*[A-Za-z_][\w-]*(\.[\w-]+)+\s*$")
+_HYDRA_RESOLVER = re.compile(r"^\s*[A-Za-z_][\w.-]*\s*:")
+
+#: The largest exponent ``**`` takes: ``10 ** 10 ** 10`` must not hang the
+#: editor, which validates on every keystroke.
+_MAX_EXPONENT = 1000.0
+
+
+class ExpressionError(ValueError):
+    """An expression that does not parse, names something it may not, or has
+    no finite value at the values it is evaluated at."""
+
+
+def _sqrt(value: float) -> float:
+    if value < 0:
+        raise ExpressionError(f"sqrt of a negative number ({format_number(value)})")
+    return math.sqrt(value)
+
+
+def _round(value: float, digits: float = 0) -> float:
+    return float(round(value, int(digits)))
+
+
+#: The functions an expression may call, by name.
+EXPRESSION_FUNCTIONS: dict[str, Callable[..., float]] = {
+    "abs": lambda value: float(abs(value)),
+    "min": lambda *values: float(min(values)),
+    "max": lambda *values: float(max(values)),
+    "sqrt": _sqrt,
+    "round": _round,
+    "floor": lambda value: float(math.floor(value)),
+    "ceil": lambda value: float(math.ceil(value)),
+}
+#: How many arguments each takes: ``(least, most)``, ``None`` for any.
+_ARITY: dict[str, tuple[int, Optional[int]]] = {
+    "abs": (1, 1),
+    "min": (1, None),
+    "max": (1, None),
+    "sqrt": (1, 1),
+    "round": (1, 2),
+    "floor": (1, 1),
+    "ceil": (1, 1),
+}
+
+_BINARY: dict[type, Callable[[float, float], float]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_COMPARE: dict[type, Callable[[float, float], bool]] = {
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+}
+
+
+@dataclass(frozen=True)
+class Expression:
+    """A parsed expression.
+
+    Attributes:
+        text: The expression as written (inside ``${...}``), stripped.
+        tree: Its :mod:`ast` tree, checked: only the forms this module
+            evaluates.
+        names: The parameter names it reads.
+    """
+
+    text: str
+    tree: ast.expr
+    names: frozenset[str]
+
+
+def _refuse(node: ast.AST, text: str, why: str) -> ExpressionError:
+    return ExpressionError(f"{ast.unparse(node)!r} in {text!r}: {why}")
+
+
+def _check(node: ast.AST, text: str, names: set[str]) -> None:
+    """Refuse every form :func:`_evaluate` does not take; gather the names."""
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise _refuse(node, text, "only numbers are allowed")
+        return
+    if isinstance(node, ast.Name):
+        if node.id in EXPRESSION_FUNCTIONS:
+            raise _refuse(node, text, f"{node.id} is a function; call it")
+        names.add(node.id)
+        return
+    if isinstance(node, ast.UnaryOp) and isinstance(
+        node.op, (ast.USub, ast.UAdd, ast.Not)
+    ):
+        _check(node.operand, text, names)
+        return
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+        _check(node.left, text, names)
+        _check(node.right, text, names)
+        return
+    if isinstance(node, ast.BoolOp):
+        for value in node.values:
+            _check(value, text, names)
+        return
+    if isinstance(node, ast.Compare):
+        if not all(type(op) in _COMPARE for op in node.ops):
+            raise _refuse(node, text, "only < <= > >= == != compare")
+        _check(node.left, text, names)
+        for comparator in node.comparators:
+            _check(comparator, text, names)
+        return
+    if isinstance(node, ast.IfExp):
+        for part in (node.test, node.body, node.orelse):
+            _check(part, text, names)
+        return
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name) or node.func.id not in _ARITY:
+            raise _refuse(
+                node,
+                text,
+                "only " + ", ".join(sorted(EXPRESSION_FUNCTIONS)) + " may be called",
+            )
+        if node.keywords:
+            raise _refuse(node, text, "keyword arguments are not allowed")
+        least, most = _ARITY[node.func.id]
+        count = len(node.args)
+        if count < least or (most is not None and count > most):
+            raise _refuse(
+                node, text, f"{node.func.id} takes {_arity_text(least, most)}"
+            )
+        for arg in node.args:
+            if isinstance(arg, ast.Starred):
+                raise _refuse(arg, text, "* is not allowed")
+            _check(arg, text, names)
+        return
+    if isinstance(node, ast.Attribute):
+        raise _refuse(node, text, "attribute access is not allowed")
+    if isinstance(node, ast.Subscript):
+        raise _refuse(node, text, "subscripts are not allowed")
+    raise _refuse(node, text, "not something an expression takes")
+
+
+def _arity_text(least: int, most: Optional[int]) -> str:
+    if most is None:
+        return f"at least {least} argument(s)"
+    if least == most:
+        return f"{least} argument(s)"
+    return f"{least} to {most} arguments"
+
+
+def parse_expression(text: str) -> Expression:
+    """Parse *text* (an expression without its ``${ }``).
+
+    Raises:
+        ExpressionError: When it is empty, does not parse, or holds a form an
+            expression may not (see the module docstring).
+    """
+    return _parse_source(str(text).strip())
+
+
+@functools.lru_cache(maxsize=4096)
+def _parse_source(source: str) -> Expression:
+    """:func:`parse_expression` of a stripped *source*, cached: a grid
+    evaluates the same few expressions at every point, and the editor
+    validates on every keystroke.  An :class:`Expression` is never changed,
+    so the cached one is shared; a refusal is not cached."""
+    if not source:
+        raise ExpressionError("an empty expression, ${}")
+    try:
+        tree = ast.parse(source, mode="eval").body
+    except SyntaxError as exc:
+        raise ExpressionError(f"{source!r} does not parse: {exc.msg}") from None
+    names: set[str] = set()
+    _check(tree, source, names)
+    return Expression(source, tree, frozenset(names))
+
+
+def _number(value: Any) -> float:
+    return float(value)
+
+
+def _evaluate(node: ast.AST, values: Mapping[str, float], text: str) -> Any:
+    """The value of a checked *node* (a float, or a bool from a comparison)."""
+    if isinstance(node, ast.Constant):
+        return float(cast(float, node.value))
+    if isinstance(node, ast.Name):
+        if node.id not in values:
+            raise ExpressionError(f"{text!r} names {node.id!r}, which is no parameter")
+        return float(values[node.id])
+    if isinstance(node, ast.UnaryOp):
+        operand = _evaluate(node.operand, values, text)
+        if isinstance(node.op, ast.Not):
+            return not operand
+        return -_number(operand) if isinstance(node.op, ast.USub) else _number(operand)
+    if isinstance(node, ast.BinOp):
+        left = _number(_evaluate(node.left, values, text))
+        right = _number(_evaluate(node.right, values, text))
+        if isinstance(node.op, (ast.Div, ast.Mod)) and right == 0:
+            raise ExpressionError(
+                f"{text!r} divides by zero ({ast.unparse(node.right)} is 0)"
+            )
+        if isinstance(node.op, ast.Pow):
+            if abs(right) > _MAX_EXPONENT:
+                raise ExpressionError(f"{text!r}: the exponent {right:g} is too large")
+            if left == 0 and right < 0:
+                raise ExpressionError(f"{text!r} divides by zero (0 ** {right:g})")
+            if left < 0 and not right.is_integer():
+                raise ExpressionError(
+                    f"{text!r}: a negative number to a fractional power"
+                )
+        try:
+            return _BINARY[type(node.op)](left, right)
+        except OverflowError:
+            raise ExpressionError(f"{text!r} overflows") from None
+    if isinstance(node, ast.BoolOp):
+        result: Any = None
+        for value_node in node.values:
+            result = _evaluate(value_node, values, text)
+            if isinstance(node.op, ast.And) and not result:
+                return result
+            if isinstance(node.op, ast.Or) and result:
+                return result
+        return result
+    if isinstance(node, ast.Compare):
+        left = _number(_evaluate(node.left, values, text))
+        for op, comparator in zip(node.ops, node.comparators):
+            right = _number(_evaluate(comparator, values, text))
+            if not _COMPARE[type(op)](left, right):
+                return False
+            left = right
+        return True
+    if isinstance(node, ast.IfExp):
+        if _evaluate(node.test, values, text):
+            return _evaluate(node.body, values, text)
+        return _evaluate(node.orelse, values, text)
+    if isinstance(node, ast.Call):
+        assert isinstance(node.func, ast.Name)  # noqa: S101 -- _check made sure
+        args = [_number(_evaluate(arg, values, text)) for arg in node.args]
+        return EXPRESSION_FUNCTIONS[node.func.id](*args)
+    raise ExpressionError(f"{text!r}: {ast.unparse(node)!r} cannot be evaluated")
+
+
+def evaluate_expression(
+    expression: "Expression | str", values: Mapping[str, float]
+) -> float:
+    """The number *expression* is at *values* (parameter name -> number).
+
+    Raises:
+        ExpressionError: When it does not parse, names a name *values* does
+            not hold, divides by zero, or is not finite.
+    """
+    parsed = (
+        expression
+        if isinstance(expression, Expression)
+        else parse_expression(expression)
+    )
+    try:
+        value = _number(_evaluate(parsed.tree, values, parsed.text))
+    except (OverflowError, ValueError) as exc:
+        if isinstance(exc, ExpressionError):
+            raise
+        raise ExpressionError(f"{parsed.text!r}: {exc}") from None
+    if not math.isfinite(value):
+        raise ExpressionError(f"{parsed.text!r} is not finite ({value})")
+    return value
+
+
+def format_number(value: float) -> str:
+    """*value* as a ``${...}`` inside a text is replaced by: 12 significant
+    digits, a whole number without a decimal point (``3``, ``-0.45``,
+    ``1.5e-07``), so an integer field reads it as one."""
+    text = format(float(value), ".12g")
+    if text == "-0":
+        return "0"
+    return text
+
+
+def _as_value(value: float) -> "int | float":
+    """*value* as an entire ``${expr}`` stands for: a whole number an ``int``
+    (an integer field reads it), else the float rounded to 12 significant
+    digits (``0.1 + 0.2`` is ``0.3``)."""
+    rounded = float(format_number(value))
+    if rounded.is_integer() and abs(rounded) < 1e15:
+        return int(rounded)
+    return rounded
+
+
+def is_hydra_reference(text: str) -> bool:
+    """Whether the inside of a ``${...}`` is a Hydra interpolation (a dotted
+    key, a resolver call) rather than an expression."""
+    return bool(_HYDRA_KEY.match(text) or _HYDRA_RESOLVER.match(text))
+
+
+def _placeholders(text: str) -> Iterator["re.Match[str]"]:
+    for match in _PLACEHOLDER.finditer(text):
+        if not is_hydra_reference(match.group(1)):
+            yield match
+
+
+def is_expression(value: Any) -> bool:
+    """Whether *value* is a text that is entirely one ``${expr}`` (an
+    expression, not a Hydra interpolation)."""
+    if not isinstance(value, str):
+        return False
+    match = _PLACEHOLDER.fullmatch(value.strip())
+    return match is not None and not is_hydra_reference(match.group(1))
+
+
+def has_expression(value: Any) -> bool:
+    """Whether *value* -- a text, or a list or mapping holding texts -- holds
+    a ``${expr}`` anywhere."""
+    if isinstance(value, str):
+        return next(_placeholders(value), None) is not None
+    if isinstance(value, Mapping):
+        return any(has_expression(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(has_expression(item) for item in value)
+    return False
+
+
+def expression_names(value: Any) -> set[str]:
+    """The parameter names every ``${expr}`` in *value* reads (one that does
+    not parse reads none)."""
+    names: set[str] = set()
+    for text in expression_texts(value):
+        try:
+            names |= parse_expression(text).names
+        except ExpressionError:
+            continue
+    return names
+
+
+def expression_texts(value: Any) -> Iterator[str]:
+    """The text inside every ``${expr}`` of *value* (a text, list or
+    mapping), in order; Hydra interpolations left out."""
+    if isinstance(value, str):
+        for match in _placeholders(value):
+            yield match.group(1)
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from expression_texts(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from expression_texts(item)
+
+
+def substitute(value: Any, values: Mapping[str, float]) -> Any:
+    """*value* with every ``${expr}`` replaced, at *values*.
+
+    A text that is entirely one ``${expr}`` becomes its number (an ``int``
+    when whole); a ``${expr}`` inside a longer text is replaced by
+    :func:`format_number` of it.  Lists and mappings are walked (a mapping's
+    keys are kept); anything else, a Hydra interpolation included, is
+    returned as it is.
+
+    Raises:
+        ExpressionError: When an expression does not parse or evaluate.
+    """
+    if isinstance(value, str):
+        whole = _PLACEHOLDER.fullmatch(value.strip())
+        if whole is not None and not is_hydra_reference(whole.group(1)):
+            return _as_value(evaluate_expression(whole.group(1), values))
+        if next(_placeholders(value), None) is None:
+            return value
+        return _PLACEHOLDER.sub(
+            lambda m: (
+                m.group(0)
+                if is_hydra_reference(m.group(1))
+                else format_number(evaluate_expression(m.group(1), values))
+            ),
+            value,
+        )
+    if isinstance(value, Mapping):
+        return {key: substitute(item, values) for key, item in value.items()}
+    if isinstance(value, list):
+        return [substitute(item, values) for item in value]
+    if isinstance(value, tuple):
+        return tuple(substitute(item, values) for item in value)
+    return value
+
+
+# ---------------------------------------------------------------------------
+# A document's values
+# ---------------------------------------------------------------------------
+
+
+def parameter_values(
+    document: "ScenarioDocument", overrides: Optional[Mapping[str, Any]] = None
+) -> dict[str, float]:
+    """The value of every declared parameter for a run of *document*.
+
+    The parameters' defaults, each replaced by *overrides*' value
+    (``scenario.params``: name -> value) where it holds one; ``None`` leaves
+    the default.
+
+    Raises:
+        ValueError: When an override names no parameter or is not a finite
+            number (a boolean, a blank, a word), naming its key.
+    """
+    values = {p.name: float(p.default) for p in document.parameters}
+    for name, raw in (overrides or {}).items():
+        if raw is None:
+            continue
+        key = f"{PARAMS_KEY}.{name}"
+        if str(name) not in values:
+            known = ", ".join(sorted(values)) or "none"
+            raise ValueError(
+                f"{key} names no parameter of document {document.id!r} "
+                f"(its parameters: {known})"
+            )
+        if isinstance(raw, bool):
+            raise ValueError(f"{key} must be a number, not a boolean ({raw!r})")
+        try:
+            number = float(str(raw).strip()) if isinstance(raw, str) else float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} must be a number, got {raw!r}") from None
+        if not math.isfinite(number):
+            raise ValueError(f"{key} must be a finite number, got {raw!r}")
+        values[str(name)] = number
+    return values
+
+
+def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, Any]]:
+    """Every place of *document* an expression may be written, as
+    ``(path, value)`` with the validator's paths: the timeout, each entity's
+    initial speed, each action's and condition's params (triggers, waypoint
+    conditions and assertions, nested ones too), and the route search's
+    distances and lengths."""
+    sites: list[tuple[str, Any]] = [("timeout_seconds", document.timeout_seconds)]
+    for index, entity in enumerate(document.entities):
+        sites.append((f"entities[{index}].initial_speed_kmh", entity.initial_speed_kmh))
+
+    def condition(path: str, node: Any) -> None:
+        for key, value in node.params.items():
+            sites.append((f"{path}.params.{key}", value))
+        for child_index, child in enumerate(node.children):
+            condition(f"{path}.children[{child_index}]", child)
+
+    for index, action in enumerate(document.actions):
+        path = f"actions[{index}]"
+        for key, value in action.params.items():
+            sites.append((f"{path}.params.{key}", value))
+        if action.trigger is not None:
+            condition(f"{path}.trigger", action.trigger)
+        for gate_index, gate in enumerate(action.advance_conditions):
+            condition(
+                f"{path}.advance_conditions[{gate_index}].condition", gate.condition
+            )
+    for index, node in enumerate(document.assertions.pass_conditions):
+        condition(f"assertions.pass[{index}]", node)
+    for index, node in enumerate(document.assertions.fail_conditions):
+        condition(f"assertions.fail[{index}]", node)
+    if document.route is not None:
+        sites.extend(_route_sites(document.route.to_sweep_dict()))
+    return sites
+
+
+#: The keys of a route search an expression may be written in.
+_ROUTE_DISTANCE_KEYS = ("ego_spawn_s", "ego_goal_margin")
+
+
+def _route_sites(route: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    sites: list[tuple[str, Any]] = []
+    for key in _ROUTE_DISTANCE_KEYS:
+        if key in route:
+            sites.append((f"route.{key}", route[key]))
+    for index, segment in enumerate(route.get("segments") or []):
+        if not isinstance(segment, Mapping):
+            continue
+        path = f"route.segments[{index}]"
+        for bound in ("min", "max"):
+            value = (segment.get("length") or {}).get(bound)
+            if value is not None:
+                sites.append((f"{path}.length.{bound}", value))
+        for path_index, junction_path in enumerate(segment.get("paths") or []):
+            for reach in ("before", "after"):
+                for bound in ("min", "max"):
+                    value = ((junction_path or {}).get(reach) or {}).get(bound)
+                    if value is not None:
+                        sites.append(
+                            (f"{path}.paths[{path_index}].{reach}.{bound}", value)
+                        )
+    return sites
+
+
+def resolve_route_dict(
+    route: Mapping[str, Any], values: Mapping[str, float]
+) -> dict[str, Any]:
+    """A ``sweep.route`` mapping with its expressions evaluated at *values*
+    (only the keys an expression may be written in: the distances and the
+    lengths' bounds; the rest is copied).
+
+    Raises:
+        ExpressionError: When one does not evaluate.
+    """
+    out: dict[str, Any] = dict(route)
+    for key in _ROUTE_DISTANCE_KEYS:
+        if key in out:
+            out[key] = substitute(out[key], values)
+    segments = []
+    for segment in route.get("segments") or []:
+        if not isinstance(segment, Mapping):
+            segments.append(segment)
+            continue
+        copied = dict(segment)
+        if isinstance(copied.get("length"), Mapping):
+            copied["length"] = substitute(dict(copied["length"]), values)
+        if isinstance(copied.get("paths"), list):
+            paths = []
+            for junction_path in copied["paths"]:
+                if isinstance(junction_path, Mapping):
+                    junction_path = dict(junction_path)
+                    for reach in ("before", "after"):
+                        if isinstance(junction_path.get(reach), Mapping):
+                            junction_path[reach] = substitute(
+                                dict(junction_path[reach]), values
+                            )
+                paths.append(junction_path)
+            copied["paths"] = paths
+        segments.append(copied)
+    if "segments" in route:
+        out["segments"] = segments
+    return out
+
+
+def resolve_document(
+    document: "ScenarioDocument",
+    params: Optional[Mapping[str, Any]] = None,
+    *,
+    values: Optional[Mapping[str, float]] = None,
+    strict: bool = True,
+) -> "ScenarioDocument":
+    """*document* with every expression replaced by its number.
+
+    The values are :func:`parameter_values` with *params*, unless *values*
+    gives them.  The result is a copy holding no ``parameters`` and no
+    ``sweep`` -- a concrete scenario -- and the original is not changed.
+    A document with no expression and no parameter is returned as a copy all
+    the same.
+
+    With *strict* off (the validator's), an expression that does not
+    evaluate is left as written, and a typed number field holding one (an
+    entity's initial speed, the timeout) is set to ``nan``, a route
+    distance to 0 and a route length's bound left open:
+    the validator reports the expression itself.
+
+    Raises:
+        ValueError: From :func:`parameter_values`.
+        ExpressionError: With *strict*, when an expression does not evaluate.
+    """
+    from .models import ScenarioDocument  # noqa: PLC0415 -- models import this
+
+    numbers = dict(values) if values is not None else parameter_values(document, params)
+
+    def sub(value: Any) -> Any:
+        try:
+            return substitute(value, numbers)
+        except ExpressionError:
+            if strict:
+                raise
+            return value
+
+    def number(value: Any, fallback: Any = math.nan) -> Any:
+        if not is_expression(value):
+            return value
+        try:
+            return substitute(value, numbers)
+        except ExpressionError:
+            if strict:
+                raise
+            return fallback
+
+    data = document.model_dump(mode="python", by_alias=True)
+    data["parameters"] = []
+    data["sweep"] = None
+    data["timeout_seconds"] = number(data["timeout_seconds"])
+    for entity in data["entities"]:
+        entity["initial_speed_kmh"] = number(entity["initial_speed_kmh"])
+
+    def condition(node: dict[str, Any]) -> None:
+        node["params"] = sub(node["params"])
+        for child in node.get("children") or []:
+            condition(child)
+
+    for action in data["actions"]:
+        action["params"] = sub(action["params"])
+        if action.get("trigger") is not None:
+            condition(action["trigger"])
+        for gate in action.get("advance_conditions") or []:
+            condition(gate["condition"])
+    for node in data["assertions"]["pass"]:
+        condition(node)
+    for node in data["assertions"]["fail"]:
+        condition(node)
+    if data.get("route") is not None:
+        route = data["route"]
+        # Not evaluating: the distance's own default, a bound left open.
+        for key in _ROUTE_DISTANCE_KEYS:
+            route[key] = number(route.get(key), 0.0)
+        for segment in route.get("segments") or []:
+            ranges = [segment.get("length")]
+            for junction_path in segment.get("paths") or []:
+                ranges.extend([junction_path.get("before"), junction_path.get("after")])
+            for bounds in ranges:
+                if isinstance(bounds, dict):
+                    for bound in ("min", "max"):
+                        bounds[bound] = number(bounds.get(bound), None)
+    return ScenarioDocument.model_validate(data)

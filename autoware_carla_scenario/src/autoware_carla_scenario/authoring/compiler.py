@@ -22,6 +22,7 @@ existed in the framework.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -44,6 +45,7 @@ from ..trajectory.authoring import (
     parse_route_vertices,
     parse_vertices,
 )
+from .parameters import document_expression_sites, has_expression, resolve_document
 from .validator import Issue, validate_document
 
 __all__ = [
@@ -288,21 +290,45 @@ def _compile_action(node: ActionNode, roles: dict[str, str]) -> CompiledAction:
     )
 
 
-def compile_document(document: ScenarioDocument) -> CompiledScenario:
+def compile_document(
+    document: ScenarioDocument,
+    *,
+    params: Optional[Mapping[str, Any]] = None,
+) -> CompiledScenario:
     """Validate and compile *document*.
+
+    A document with parameters, a sweep or expressions (``${...}``) is
+    validated as written -- at every point of its grid --, then compiled as
+    the concrete scenario it is with *params* (``scenario.params``: name ->
+    value, ``None`` leaving the default; what a case of its sweep sets)
+    (:func:`~.parameters.resolve_document`): every expression is replaced by
+    its number before any builder sees it.  The compiled scenario's
+    :attr:`CompiledScenario.document` is that concrete one.
 
     Args:
         document: The scenario IR to compile.
+        params: Parameter name -> value, in place of its default.
 
     Returns:
         A :class:`CompiledScenario` whose nodes are guaranteed well-formed.
 
     Raises:
         CompilationError: If validation reported any error.
+        ValueError: If *params* names no parameter or holds no finite number
+            (:func:`~.parameters.parameter_values`).
     """
     report = validate_document(document)
     if not report.ok:
         raise CompilationError(report.errors)
+    if document.parameters or document.sweep is not None or params:
+        document = resolve_document(document, params)
+        # Validated at the defaults and at each grid point; an override's
+        # value may still make another scenario, which is checked as one.
+        concrete = validate_document(document)
+        if not concrete.ok:
+            raise CompilationError(concrete.errors)
+    elif any(has_expression(value) for _, value in document_expression_sites(document)):
+        document = resolve_document(document)
 
     roles = _assign_roles(document)
     return CompiledScenario(

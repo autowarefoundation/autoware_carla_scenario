@@ -21,10 +21,78 @@
   </div>
   <div class="ed-field">
     <label class="ed-labelled"><span class="ed-label">Timeout <span class="unit">(s)</span></span>
+    {% if document.parameters %}
+    <input type="text" inputmode="decimal" name="timeout_seconds" class="ed-input mono"
+           value="{{ document.timeout_seconds }}" placeholder="a number or ${expression}"></label>
+    {% else %}
     <input type="number" step="any" name="timeout_seconds" class="ed-input"
            value="{{ document.timeout_seconds }}"></label>
+    {% endif %}
   </div>
 </form>
+
+<h4 class="ed-subheading">{{ ic.icon('code', 12) }} Parameters</h4>
+
+{# The numbers the scenario is written in.  Any number of a card, a route
+   vertex, the ego's initial speed or the timeout may be an expression over
+   them, `${vut_speed_kmh / 3.6}`; a run takes the defaults unless
+   `scenario.params.<name>` (a case of the sweep below) sets one
+   (docs/logical_scenarios.md, "Parameters and the grid").  A list of
+   records, as a card's are: `editor/forms.py` parses it. #}
+<form hx-post="/draft/{{ draft.id }}/scenario" novalidate
+      hx-trigger="change delay:200ms, submit" hx-target="#editor-body" hx-swap="innerHTML">
+  <input type="hidden" name="draft_revision" value="{{ draft.revision }}">
+  <input type="hidden" name="parameters_form" value="1">
+  {{ f.control(parameters_field, parameter_rows(document), document, '', draft) }}
+  <p class="ed-help">
+    Written <code>${name}</code> in a number field, or inside a route vertex's
+    text: <code>lane ds=${target_distance_m} offset=${o / 100 * w}</code>.
+  </p>
+</form>
+
+<h4 class="ed-subheading">{{ ic.icon('bar', 12) }} Sweep <span class="unit">(the grid of cases)</span></h4>
+
+{# Which values a sweep runs the parameters at.  Rendered into the exported
+   config's `sweep`, which scenario-expand and the lanelet_constraint sweeper
+   expand: every combination of the Values rows (each kept by the relations)
+   is one case -- times each route match of a logical scenario. #}
+{% if not document.parameters %}
+  <p class="ed-help">Declare a parameter first: the sweep varies parameters.</p>
+{% else %}
+{% set sweep_specs = sweep_fields(document) %}
+{% set rows = sweep_rows(document) %}
+<form hx-post="/draft/{{ draft.id }}/scenario" novalidate
+      hx-trigger="change delay:200ms, submit" hx-target="#editor-body" hx-swap="innerHTML">
+  <input type="hidden" name="draft_revision" value="{{ draft.revision }}">
+  <input type="hidden" name="sweep_form" value="1">
+  {% for name, spec in sweep_specs.items() %}
+    <p class="ed-side-title">{{ spec.label }}</p>
+    {{ f.control(spec, rows[name], document, '', draft) }}
+  {% endfor %}
+  <div class="ed-field">
+    <label class="ed-labelled"><span class="ed-label">Samples</span>
+    <input type="text" inputmode="numeric" name="sweep_samples" class="ed-input"
+           value="{{ document.sweep.samples if document.sweep and document.sweep.samples is not none else '' }}"
+           placeholder="1"></label>
+  </div>
+  <div class="ed-field">
+    <label class="ed-labelled"><span class="ed-label">Seed</span>
+    <input type="text" inputmode="numeric" name="sweep_seed" class="ed-input"
+           value="{{ document.sweep.seed if document.sweep and document.sweep.seed is not none else '' }}"
+           placeholder="the run's"></label>
+  </div>
+  <p class="ed-help">
+    Values rows list a parameter's values (each a case; several rows make
+    their product); Uniform and Normal rows draw one, Samples times per case.
+    A Derived parameter is worked out per case (<code>vut_speed_kmh / 2</code>).
+    Relations and tags are conditions over the parameters
+    (<code>impact_location_pct &gt;= 0 and impact_location_pct &lt;= 100</code>):
+    a case a relation does not hold for is dropped, and a case carries each
+    tag that holds for it (<code>sweep.case_tags_filter=[standard]</code>
+    keeps the cases tagged so).
+  </p>
+</form>
+{% endif %}
 
 <h4 class="ed-subheading">{{ ic.icon('map', 12) }} Route search <span class="unit">(logical scenario)</span></h4>
 

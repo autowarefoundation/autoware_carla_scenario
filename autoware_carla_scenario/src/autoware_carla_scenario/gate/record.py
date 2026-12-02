@@ -183,6 +183,11 @@ class GateCase:
             matches over the same lanelets that split differently apart
             (their trims follow from the split), so this tells them apart
             too; empty in a record written before it was recorded.
+        parameters: The document parameters the run was given
+            (``scenario.params``: a case of the document's grid), as
+            ``name=value`` pairs sorted by name and joined by spaces; empty
+            for a document with none.  Two combinations of the grid on one
+            route are two cases.
     """
 
     map: str
@@ -192,6 +197,7 @@ class GateCase:
     segment_kinds: tuple[str, ...] = ()
     segment_ends: tuple[float, ...] = ()
     segment_lanelets: tuple[int, ...] = ()
+    parameters: str = ""
 
     @property
     def key(self) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
@@ -199,8 +205,13 @@ class GateCase:
         map, the route's lanelets and where its segments split, as the route
         search tells its matches apart.  Integers only, so the same match in
         two runs of a sweep (a baseline and a candidate) has the same key.  A
-        record with no split recorded keys by its map and lanelets alone."""
-        return self.map, self.lanelet_ids, self.segment_lanelets
+        record with no split recorded keys by its map and lanelets alone.
+        A case of a document's grid keys by its parameters too, beside the
+        map (``Town10HD_Opt [vut_speed_kmh=10]``): one route run at two
+        combinations is two cases, as ``scenario.route.case_count`` counts
+        them."""
+        where = f"{self.map} [{self.parameters}]" if self.parameters else self.map
+        return where, self.lanelet_ids, self.segment_lanelets
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -211,6 +222,7 @@ class GateCase:
             "segment_kinds": list(self.segment_kinds),
             "segment_ends": [round(v, 4) for v in self.segment_ends],
             "segment_lanelets": list(self.segment_lanelets),
+            "parameters": self.parameters,
         }
 
     @classmethod
@@ -234,6 +246,7 @@ class GateCase:
             segment_kinds=tuple(str(v) for v in _array(raw, "segment_kinds")),
             segment_ends=_segment_ends(raw),
             segment_lanelets=_wholes(raw, "segment_lanelets"),
+            parameters=str(raw.get("parameters") or ""),
         )
 
 

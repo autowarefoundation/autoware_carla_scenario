@@ -101,7 +101,13 @@ first or after the second), so the gate does too: they are two cases. The case
 coverage is the number of distinct cases that ran over the sum of the counts,
 over every map the runs were on. A record written before the split was
 recorded (no `segment_lanelets`) is told apart by its map and lanelets alone,
-and is the same case as a record of those lanelets with a split. A run that
+and is the same case as a record of those lanelets with a split. A document
+with [parameters and a grid](logical_scenarios.md#parameters-and-the-grid)
+runs every combination of its grid on every match, and
+`scenario.route.case_count` counts them all (combinations times their
+matches); each run records the parameters it was given (`parameters`,
+`name=value` pairs sorted by name), and one route run at two combinations is
+two cases. A run that
 was not expanded counts the matches it searched itself (those the ego cannot
 be placed on included, which an expansion skips). A record with no count (a run told nothing) makes the
 criterion fail: the share cannot be known, whatever the other records on its
@@ -146,7 +152,8 @@ logged):
     "case_count": 12,
     "segment_kinds": ["lane", "junction", "lane"],
     "segment_ends": [60.0, 78.5, 118.5],
-    "segment_lanelets": [2, 1, 1]
+    "segment_lanelets": [2, 1, 1],
+    "parameters": ""
   },
   "outcome": {"passed": true, "message": "...", "elapsed_seconds": 21.4, "failure_category": null},
   "files": {

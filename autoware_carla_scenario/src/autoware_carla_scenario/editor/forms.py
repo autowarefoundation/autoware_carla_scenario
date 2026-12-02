@@ -119,6 +119,26 @@ def parse_int_list(raw: Any, *, reference: str | None = None) -> Any:
     return _parse_int_text(text)
 
 
+#: The kinds a ``${...}`` expression may be posted for: the numbers, and the
+#: trajectories whose text a vertex's number may be written in.
+_EXPRESSION_KINDS = frozenset(
+    {
+        *INT_KINDS,
+        "number",
+        "trajectory",
+        "relative_lane_trajectory",
+        "route_trajectory",
+        "text",
+    }
+)
+
+
+def _holds_expression(text: str) -> bool:
+    from ..authoring.parameters import has_expression  # noqa: PLC0415
+
+    return has_expression(text)
+
+
 def parse_value(spec: FieldSpec, raw: Any, *, present: bool) -> Any:
     """Return the value for one field, given what the form submitted.
 
@@ -145,6 +165,16 @@ def parse_value(spec: FieldSpec, raw: Any, *, present: bool) -> Any:
 
     if text == "":
         return spec.default if spec.required else None
+
+    if (
+        isinstance(text, str)
+        and _holds_expression(text)
+        and spec.kind in _EXPRESSION_KINDS
+    ):
+        # An expression over the document's parameters (``${...}``), kept as
+        # written: it is a number only once a run's values are known, and
+        # the validator evaluates it at every point of the grid.
+        return text
 
     if spec.kind in INT_KINDS:
         return int(text)
