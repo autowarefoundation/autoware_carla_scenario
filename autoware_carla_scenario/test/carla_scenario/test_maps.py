@@ -300,6 +300,32 @@ class TestMapSource:
                 "main",
                 "m/lanelet2_map.osm",
             ),
+            # A host in any case, with a port or a user, is still that host
+            # (#2729).
+            (
+                "https://HuggingFace.co/datasets/o/n/tree/main/maps/T",
+                "https://HuggingFace.co/datasets/o/n",
+                "main",
+                "maps/T",
+            ),
+            (
+                "https://huggingface.co:443/datasets/o/n/tree/main/maps/T",
+                "https://huggingface.co:443/datasets/o/n",
+                "main",
+                "maps/T",
+            ),
+            (
+                "https://TOKEN@HUGGINGFACE.CO:443/datasets/o/n/tree/main/maps/T",
+                "https://TOKEN@HUGGINGFACE.CO:443/datasets/o/n",
+                "main",
+                "maps/T",
+            ),
+            (
+                "https://GitHub.com:443/o/maps/tree/main/-/tree/x",
+                "https://GitHub.com:443/o/maps",
+                "main",
+                "-/tree/x",
+            ),
             # On GitHub and HuggingFace a '-' is a directory in the path.
             (
                 "https://github.com/o/maps/tree/main/-/tree/x",

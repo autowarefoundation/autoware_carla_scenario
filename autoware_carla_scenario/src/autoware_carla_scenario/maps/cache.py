@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Sequence
 
 from ..atomic_file import write_text_atomically
+from ..git_env import git_environment
 from .source import (
     MapSource,
     MapSourceError,
@@ -162,30 +163,6 @@ _WHOLE_TREE = "/*"
 #: How long a git call may take before it is abandoned.  A clone of a map
 #: repository is seconds; anything approaching this is a hung transport.
 _GIT_TIMEOUT_SECONDS = 600.0
-#: Variables that point git at a repository (``git rev-parse --local-env-vars``).
-#: git exports them to its hooks, so a scenario run started from one would
-#: otherwise have the cache's clone/fetch/checkout act on the hook's repository.
-_GIT_REPO_ENV_VARS = frozenset(
-    {
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_COMMON_DIR",
-        "GIT_CONFIG",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_DIR",
-        "GIT_GRAFT_FILE",
-        "GIT_IMPLICIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_INTERNAL_SUPER_PREFIX",
-        "GIT_NO_REPLACE_OBJECTS",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_PREFIX",
-        "GIT_REPLACE_REF_BASE",
-        "GIT_SHALLOW_FILE",
-        "GIT_WORK_TREE",
-    }
-)
-
 _SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -475,11 +452,17 @@ class GitMapCache:
         return at_commit
 
     def remember_tip(self, source: MapSource, commit: str) -> None:
-        """Record which commit *source*'s ref resolved to.
+        """Write the note that *source*'s ref is at *commit*, as given.
 
-        What lets :func:`~...maps.resolver.cached_map` answer for a branch
-        without a network call: the checkout is filed under the commit, so
-        looking under the branch's own name would report nothing.
+        The note :meth:`last_tip` reads back, and :meth:`at_tip` falls back on
+        when the remote does not answer.  :meth:`at_tip` writes it itself each
+        time it resolves a ref; this writes one without asking the remote --
+        for a commit resolved elsewhere -- and never as an abbreviation's
+        expansion.  *commit* is not checked: a note that names no commit is
+        written, and :meth:`last_tip` ignores it.
+
+        Raises:
+            OSError: If the note cannot be written.
         """
         self._write_tip(source, commit, False)
 
@@ -978,7 +961,8 @@ class GitMapCache:
         Raises:
             MapCacheError: If git is missing, timed out, or exited non-zero.
         """
-        env = {k: v for k, v in os.environ.items() if k not in _GIT_REPO_ENV_VARS}
+        # Not a hook's repository (git_env, #2729).
+        env = git_environment()
         # Every checkout in this cache is deliberately pointer-only; the content
         # that is actually wanted is pulled by pattern afterwards.
         env["GIT_LFS_SKIP_SMUDGE"] = "1"

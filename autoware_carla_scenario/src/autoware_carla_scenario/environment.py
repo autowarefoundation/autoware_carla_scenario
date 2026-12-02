@@ -48,6 +48,7 @@ from .environment_pin import PinSource
 from .environment_pin import fragment as _fragment  # noqa: F401
 from .environment_pin import normalize as _normalize
 from .environment_pin import pin as _pin
+from .git_env import git_environment
 
 # Beside a run's result: its environment, and its lock -- the checked
 # run_outputs's suffixes (#1713), re-exported under the names they had here.
@@ -74,9 +75,15 @@ KEY_PACKAGES = (
 
 
 def _git(path: Path, *args: str) -> Optional[str]:
+    """git's output in *path*, stripped, or ``None``: it failed or timed out.
+
+    Run without the variables that point git at another repository, which a
+    hook that starts the run exports (git_env, #2729).
+    """
     try:
         done = subprocess.run(
             ["git", "-C", str(path), *args],
+            env=git_environment(),
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -183,14 +190,19 @@ def _source_members(raw: Optional[str]) -> list[tuple[str, str]]:
             # As the file gives it: a subdirectory that is no str raises.
             path = path / subdirectory
     commit = ""
-    dirty = False
+    # As JSON text: true, false, or null when git could not tell (#2729).
+    dirty_json = "false"
     if path is not None and path.is_dir():
         head = _git(path, "rev-parse", "HEAD")
         if head:
             commit = head
         if commit:
             status = _git(path, "status", "--porcelain", "--untracked-files=no")
-            dirty = bool(status)
+            # A status that failed or timed out is not a clean checkout.
+            if status is None:
+                dirty_json = "null"
+            elif status:
+                dirty_json = "true"
     kind = "local"
     dir_info = direct.get("dir_info")
     if dir_info:
@@ -203,7 +215,7 @@ def _source_members(raw: Optional[str]) -> list[tuple[str, str]]:
         members.append(("subdirectory", subdirectory_json))
     if commit:
         members.append(("commit", json.dumps(commit)))
-        members.append(("dirty", json.dumps(dirty)))
+        members.append(("dirty", dirty_json))
     return members
 
 
@@ -275,7 +287,8 @@ def _pin_source(record: dict[str, Any]) -> PinSource:
         commit=record.get("commit") or "",
         requested=record.get("requested"),
         path=record.get("path"),
-        dirty=bool(record.get("dirty")),
+        # null: git could not tell (#2729); none recorded: clean.
+        dirty=None if record.get("dirty", False) is None else bool(record.get("dirty")),
         subdirectory=record.get("subdirectory") or "",
         hashes=record.get("hashes") or {},
     )

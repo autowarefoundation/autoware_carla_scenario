@@ -241,6 +241,7 @@ CHECKED: tuple[str, ...] = (
     "autoware_carla_scenario.gate.report",
     "autoware_carla_scenario.gate.sweep_plan",
     "autoware_carla_scenario.gate.unrecorded",
+    "autoware_carla_scenario.git_env",
     "autoware_carla_scenario.heavy_metrics",
     "autoware_carla_scenario.hils",
     "autoware_carla_scenario.hils.cuts",
