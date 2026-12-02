@@ -24,8 +24,10 @@ from autoware_carla_scenario.route.model import (
     Range,
     RouteMatch,
     RouteSegmentMatch,
+    anchor_needs_map,
     anchor_problem,
     parse_anchor,
+    parse_cross,
     parse_route_search,
 )
 from autoware_carla_scenario.route.search import find_route_matches, lane_shape
@@ -369,6 +371,32 @@ class TestParsing:
         assert anchor_problem("junction:1:entry", 3, 1) is not None
         assert anchor_problem("segment:2:end", 3, 1) is None
         assert anchor_problem(None, 0, 0) is None
+
+    def test_anchors_placed_on_the_map(self) -> None:
+        assert parse_anchor("junction:0:centre") == ("junction", 0, "centre")
+        assert parse_anchor("cross:1:left") == ("cross", 1, "left")
+        assert parse_anchor("cross:0:opposite:straight:2") == (
+            "cross",
+            0,
+            "opposite:straight:2",
+        )
+        assert parse_cross("opposite:straight:2") == ("opposite", "straight", 2)
+        assert parse_cross("left:any") == ("left", None, None)
+        assert parse_cross("same") == ("same", None, None)
+        for bad in ("cross:0:behind", "cross:0:left:uturn", "cross:0:left:left:0"):
+            with pytest.raises(ValueError, match="not a route anchor"):
+                parse_anchor(bad)
+        assert anchor_needs_map("cross:0:left") and anchor_needs_map(
+            "junction:0:centre"
+        )
+        assert not anchor_needs_map("junction:0:entry") and not anchor_needs_map(None)
+        assert anchor_problem("cross:1:left", 3, 1) is not None
+        assert anchor_problem("junction:0:centre", 3, 1) is None
+        match = RouteMatch(
+            (1, 2), 0.0, 10.0, (RouteSegmentMatch("lane", 0.0, 20.0, (1, 2)),)
+        )
+        with pytest.raises(ValueError, match="placed on the map"):
+            match.anchor_s("cross:0:left")
 
     def test_shape_thresholds(self) -> None:
         import math
