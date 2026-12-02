@@ -128,8 +128,8 @@ class SmartPedestrianControllerAction(BaseAction):
             negative, a waypoint's ``x`` or ``y`` is not finite, or the
             keyframes file is malformed (a keyframe's ``time_s``, joints,
             ``x``, ``y`` or ``yaw_deg`` not finite included) -- a boolean
-            or what is not a real number (a string) is refused for each of
-            these too -- or *seed* is not a whole number (``2`` or
+            or what is not a real number (a string) is refused for a
+            prompt's time, a waypoint and a keyframe's values too -- or *seed* is not a whole number (``2`` or
             ``2.0``, read as 2; not ``2.5``, NaN, infinity or a boolean) or
             is negative.  The error names the parameter.
     """
