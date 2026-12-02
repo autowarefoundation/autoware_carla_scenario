@@ -16,7 +16,12 @@ from unittest.mock import MagicMock
 import typesafe_carla.carla as carla
 import pytest
 
-from autoware_carla_scenario import BaseScenario, EnvironmentAction
+from autoware_carla_scenario import (
+    BaseScenario,
+    EgoConfig,
+    EnvironmentAction,
+    SpawnPointIndex,
+)
 from autoware_carla_scenario.actions.environment import (
     apply_tire_friction,
     follow_tire_friction,
@@ -745,7 +750,7 @@ class TestFollowingTheGrip:
             def is_done(self) -> bool:
                 return False
 
-        return _Scenario(MagicMock())
+        return _Scenario(EgoConfig(spawn_location=SpawnPointIndex(0)))
 
     def test_a_wet_road_is_followed_once(self) -> None:
         scenario = self._scenario()

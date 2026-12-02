@@ -105,6 +105,36 @@ class _Registrations:
         self.measures = {}
 
 
+def _own_ego_config(config: EgoConfig) -> EgoConfig:
+    """A copy of *config* for one scenario to write its goal, waypoints and
+    snapped spawn into (#2747).
+
+    Built from the fields, not with :func:`copy.copy`, so the static check
+    (docs/typecheck.md) compiles it; the waypoint list is a list of its own.
+    The poses and the spawn location are replaced, never changed in place, so
+    sharing them is safe.  The copy is an :class:`EgoConfig`: a subclass's own
+    state is not kept.
+
+    A field added to :class:`EgoConfig` or :class:`VehicleEntityConfig` is
+    copied here too, as ``_same_vehicle_config`` (entity/vehicle_entity.py)
+    compares it; test_scenario_base's parity test fails until it is.
+    """
+    own = EgoConfig(
+        config.spawn_location,
+        vehicle_type=config.vehicle_type,
+        initial_speed_kmh=config.initial_speed_kmh,
+        spawn_retry_max_count=config.spawn_retry_max_count,
+        spawn_retry_t_step=config.spawn_retry_t_step,
+        spawn_retry_z_step=config.spawn_retry_z_step,
+        goal_pose=config.goal_pose,
+        waypoint_poses=config.waypoint_poses,
+    )
+    own.role_name = config.role_name
+    own.od_pose = config.od_pose
+    own.ground_projection = config.ground_projection
+    return own
+
+
 class BaseScenario(ABC):
     """Abstract base class for CARLA test scenarios.
 
@@ -190,7 +220,11 @@ class BaseScenario(ABC):
                 where it is going.  A scenario that derives the goal itself may
                 be given a config without one and assign :attr:`goal_pose` in
                 :meth:`setup`; one that ends setup with no goal at all is
-                refused (see :meth:`register_route_to_goal`).
+                refused (see :meth:`register_route_to_goal`).  The scenario
+                keeps a copy as :attr:`ego_config` and writes only to that, so
+                one config may build several scenarios; changing *ego_config*
+                after construction does not reach the scenario.  The copy is
+                an :class:`EgoConfig`: a subclass's own state is not kept.
             spawn_pose: Optional Lanelet2 pose for the ego spawn point.
                 When provided, :meth:`_setup_ego_spawn` can convert it to a
                 CARLA-snapped spawn location.
@@ -225,7 +259,10 @@ class BaseScenario(ABC):
         """
         from .entity.ego import EgoVehicle as _EgoVehicle  # noqa: PLC0415
 
-        self.ego_config = ego_config
+        # A copy: the goal, the waypoints and the snapped spawn this scenario
+        # writes are its own, not those of the next scenario built from the
+        # same config (#2747).
+        self.ego_config = _own_ego_config(ego_config)
         if not TYPE_CHECKING:
             # Codon cannot hold a class as a value (docs/typecheck.md): the
             # check compiles the rest of the constructor, with no `ego_type`.

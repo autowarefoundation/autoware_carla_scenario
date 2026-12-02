@@ -1470,7 +1470,11 @@ once `setup()` returns, refuses one that has none. An ego driven by the TrafficM
 a driver policy reads no goal, so a scenario may name none and the routing action is
 simply not registered. The goal reaches the ego config from `ego.goal_lanelet_id` or from
 the scenario itself — `IntersectionPassingScenario` derives it from the route it asserts,
-through `BaseScenario.derive_goal_from_route()`.
+through `BaseScenario.derive_goal_from_route()`. A scenario keeps a copy of the
+`EgoConfig` it is built with (`scenario.ego_config`), so the goal, the waypoints and the
+snapped spawn it writes stay its own: two scenarios built from one config (the
+`CarlaScenarioFixture` example) do not drive each other's route. The copy is an
+`EgoConfig`: a subclass's own state is not kept.
 
 **Spawn retry logic**: When a vehicle fails to spawn at a `SpawnTransform` (e.g., collision with existing geometry), the spawn system retries with lateral (`t_step`, across the transform's heading, both sides) and vertical (`z_step`, up and down) offsets from that transform, up to `spawn_retry_max_count` attempts; `0` turns the retries off. A `SpawnPointIndex` is the map's own placement and is tried once. A declarative NPC that waits hidden under the map (`spawn.hidden`, parked or not) is never retried: nothing is in the way there. `od_pose` is accepted for compatibility and plays no part. An ego the framework spawned is localized where it actually stands, so the stack starts at the shifted position, not the planned one; a shift of more than 0.01 m is logged (a warning above 1 m).
 
