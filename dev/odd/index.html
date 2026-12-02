@@ -4501,7 +4501,59 @@ set without a <code>time_of_day</code> (as the <code>illumination</code> knob se
 light it is seen in: the time of day that sun renders, a value the
 visibility reads and not a condition, so the sun alone still gives none --
 rain at a sun 45 degrees below the horizon leaves the night's sight
-(#2458). CARLA's own fields have controls too, for an ODD that names them:</p>
+(#2458).</p>
+<p><strong>A config that names a condition and sets the CARLA field that renders it</strong>
+keeps both, and the two can disagree. Before the run, each field the config
+sets itself is compared with the range the run's weather rules (the default
+ones, or <code>environment.rules</code>) give it at what the config gives of what it
+follows from -- the conditions named and the fields set, never a value the
+rules worked out. Outside that range by 0.01 or more (the rule files leave
+0.01 between neighbouring bands, so the next band's start is outside), a warning names the condition, the field
+and the range; nothing is refused (#2748). Rules that write the field at no
+range there (a rule file that writes it at fewer labels) leave it
+uncompared. A field the rules work out
+follows the condition, and an ODD-sampled case's fields are drawn from the
+rules, so neither is warned of; nor is a case drawn <code>clear</code> in rain whose
+cloudiness its rain raises (above), since the rules give the cloudiness at
+the rain too.</p>
+<table>
+<thead>
+<tr>
+<th>Named</th>
+<th>Set</th>
+<th>The condition wins for</th>
+<th>The field wins for</th>
+<th>With the default rules</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>time_of_day</code></td>
+<td><code>sun_altitude_angle</code>, <code>sun_azimuth_angle</code></td>
+<td>the visibility, and any rule that reads the time of day</td>
+<td>what CARLA renders, and the <code>time_of_day</code> probe</td>
+<td><code>night</code> with a sun 30 degrees up, <code>dusk</code> at azimuth 90 warn</td>
+</tr>
+<tr>
+<td><code>cloud_cover</code></td>
+<td><code>cloudiness</code></td>
+<td>the cloud cover the run records: the <code>cloud_cover</code> probe, and any rule that reads the cloud cover</td>
+<td>what CARLA renders, and the <code>cloudiness</code> probe</td>
+<td><code>clear</code> with cloudiness 90 and no rain warns; <code>clear</code> with <code>precipitation</code> 60 and cloudiness 80 does not</td>
+</tr>
+<tr>
+<td><code>fog_visibility_range_m</code></td>
+<td><code>fog_density</code></td>
+<td>the visibility, the <code>fog_visibility_range_m</code> probe, and any rule that reads the fog visibility</td>
+<td>what CARLA renders, and the <code>fog</code> probe</td>
+<td>5000 m with density 95 warns; 50 m with density 90 does not</td>
+</tr>
+</tbody>
+</table>
+<p>So <code>{time_of_day: night, sun_altitude_angle: 30}</code> sees as at night while
+CARLA renders, and the ODD measures, the day; name the condition alone, or
+set a field within what the rules give it, to keep the two together.</p>
+<p>CARLA's own fields have controls too, for an ODD that names them:</p>
 <table>
 <thead>
 <tr>
@@ -5589,7 +5641,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 27, 2026 14:39:56 UTC"><span class="timeago" datetime="2026-11-27T14:39:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 27, 2026 14:39:56 UTC">2026-11-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 07:42:33 UTC"><span class="timeago" datetime="2026-12-02T07:42:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 07:42:33 UTC">2026-12-02</span>
   </span>
 
     
