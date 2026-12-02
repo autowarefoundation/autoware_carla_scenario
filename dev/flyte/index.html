@@ -2728,7 +2728,8 @@ failed workflow; <code>collect</code> fails only when the batch cannot be collec
 or a stale one, and those that raised on every attempt (<code>--failed</code> adds those
 that ran and failed), and prints its tasks as <code>tasks</code> does; run the workflow's
 <code>map_task</code> over them (<code>run-task --submission K</code>), then <code>collect</code>. With nothing
-to run again it says so and exits 0.</p>
+to run again it says so and exits 0. Ctrl-C, in any command, prints
+<code>scenario-flyte: interrupted</code> and exits 130.</p>
 <p><code>resubmit</code> refuses (<code>Error: ...</code>, exit 1), as <code>scenario-slurm resubmit</code>
 refuses a batch with a job queued or running, while a task of the latest
 submission has not ended: one with no record yet (not started, a <code>map_task</code>
@@ -2814,7 +2815,7 @@ and how many a lost task takes with it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 04:48:25 UTC"><span class="timeago" datetime="2026-12-01T04:48:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 04:48:25 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 14:21:29 UTC"><span class="timeago" datetime="2026-12-02T14:21:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 14:21:29 UTC">2026-12-02</span>
   </span>
 
     

@@ -2146,6 +2146,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#impact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Impact
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#commonroad-metrics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2420,6 +2431,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#impact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Impact
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#commonroad-metrics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2648,6 +2670,36 @@ value with the aggregation in the last column (<code>Metric.aggregation</code>).
 <td>Not AlpaSim's: how many times so far the ego's turn indicators changed, between off, left, right and hazard (<a href="#weaving">Weaving</a>)</td>
 <td>last</td>
 </tr>
+<tr>
+<td><code>impact_speed_kmh</code></td>
+<td>km/h</td>
+<td>Not AlpaSim's: the ego's speed at its first impact with another road user, Euro NCAP's Vimpact; <code>0</code> until it hits one (<a href="#impact">Impact</a>)</td>
+<td>last</td>
+</tr>
+<tr>
+<td><code>relative_impact_speed_kmh</code></td>
+<td>km/h</td>
+<td>Not AlpaSim's: the ego's velocity along its own axis less the road user's along it at that impact, Euro NCAP's Vrel_impact; <code>0</code> until it hits one (<a href="#impact">Impact</a>)</td>
+<td>last</td>
+</tr>
+<tr>
+<td><code>speed_reduction_kmh</code></td>
+<td>km/h</td>
+<td>Not AlpaSim's: the ego's highest speed up to its first impact less its speed at it, Euro NCAP's Vreduction; nothing until it hits one (<a href="#impact">Impact</a>)</td>
+<td>last</td>
+</tr>
+<tr>
+<td><code>impact_location_pct</code></td>
+<td>%</td>
+<td>Not AlpaSim's: where the road user hit the ego, Euro NCAP's impact location; nothing until it hits one (<a href="#impact">Impact</a>)</td>
+<td>last</td>
+</tr>
+<tr>
+<td><code>impact_face</code></td>
+<td></td>
+<td>Not AlpaSim's: the face of the ego hit, <code>1</code> front, <code>2</code> rear, <code>3</code> left, <code>4</code> right; nothing until it hits one (<a href="#impact">Impact</a>)</td>
+<td>last</td>
+</tr>
 </tbody>
 </table>
 <p>Where AlpaSim's geometry is not CARLA's, the reading follows CARLA: AlpaSim
@@ -2761,6 +2813,152 @@ one scenario, or fail on a count, not on a rate:</p>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">LATERAL_WOBBLE_M</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">GREATER_THAN</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"weaving"</span><span class="p">)</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span>
 </code></pre></div>
+<h3 id="impact">Impact<a class="headerlink" href="#impact" title="Permanent link">&para;</a></h3>
+<p>Five metrics score the ego's first impact with another road user the way
+Euro NCAP's AEB protocols score a test, and tell a scenario author whether a
+run hit where it was meant to. The impact is the first frame the ego's box
+meets another vehicle's or pedestrian's on its level of road, as
+<code>collision_any</code> reads it; when several meet it then, the one on its front
+before one on its rear before one on a side, the nearest of those. That
+frame comes after the impact: CARLA's physics has already exchanged its
+momentum, and a car run into at 20 km/h reads 7.5 km/h there, the target
+pushed on at 9 km/h. Euro NCAP's measurements are those of the instant the
+two first touch, so the impact is measured from the frame <em>before</em> it: that
+frame's speeds, and its boxes moved on along their velocities to the
+instant they first touch (<code>autoware_carla_scenario.impact</code>,
+<code>first_contact</code>). What it measures holds from the impact to the end of the
+run. Like the weaving, they
+read the run so far, which only the replay of the recorded frames gathers:
+<code>read_metric</code> reads nothing of them off a live world.</p>
+<ul>
+<li><code>impact_speed_kmh</code> -- <em>Vimpact</em>: the ego's speed on the ground at the
+  impact. <code>0</code> until it hits someone, and to the end of a run in which it
+  never does.</li>
+<li><code>relative_impact_speed_kmh</code> -- <em>Vrel_impact</em>: the ego's velocity along its
+  own axis (ISO 8855 <code>x</code>) less the road user's velocity along that axis.
+  Positive as the ego closes on a road user ahead: into a car going its way
+  at 20 km/h at 50 km/h is 30 km/h, into one coming the other way at 20 km/h
+  70 km/h, and a pedestrian crossing adds nothing. Negative when a road user
+  runs into the ego's rear faster than the ego goes. <code>0</code> until an impact.</li>
+<li><code>speed_reduction_kmh</code> -- <em>Vreduction</em>: the ego's highest speed from the
+  start of the run up to the frame before the impact, less its speed at the
+  impact. Euro NCAP
+  subtracts the impact speed from the test speed, which the ego reaches
+  before the AEB brakes; the highest speed before the impact is that, for an
+  ego spawned at its test speed and for one that accelerated up to it from
+  a standstill alike (its first second, or its configured initial speed,
+  would read <code>0</code> for the latter). Nothing until the impact: an ego that
+  avoided the target reduced its speed in full, and a run judged on
+  <code>speed_reduction_kmh &lt; 20</code> is not NG on it.</li>
+<li><code>impact_location_pct</code> -- the impact location. On the front or the rear,
+  across the ego's width: <code>0</code> at its right edge (the nearside, driving on the
+  right: Euro NCAP's 0 % for the passenger side), <code>50</code> its centre line,
+  <code>100</code> its left edge. On a side, along its length: <code>0</code> at its rear, <code>100</code>
+  at its front. Nothing until an impact.</li>
+<li><code>impact_face</code> -- the face of the ego hit, as a code
+  (<code>IMPACT_FACE_FRONT</code> and so on in <code>autoware_carla_scenario.metrics</code>): <code>1</code>
+  front, <code>2</code> rear, <code>3</code> left, <code>4</code> right; the front is the lowest, so
+  <code>greater_than 1</code> reads "anywhere but the front". A road user that meets the front edge
+  hits the front, though it meets a side too (a corner), as <code>collision_front</code>
+  reads it; one over neither the front nor the rear edge hits the side it is
+  on. Nothing until an impact.</li>
+</ul>
+<p>The point of contact is where the boxes meet when they first touch: the
+middle of the stretch of the face hit that lies inside the other road user's
+box, the boxes pushed 5 cm into each other along their relative motion past
+first touch (a bumper's crush, <code>CONTACT_DEPTH_M</code>), so that a car square
+ahead but turned a fraction of a degree reads the whole overlap, not the one
+corner that touches first. For a pedestrian it is where it stands across the
+bumper when hit, not where the impact has thrown it by the next frame; for a
+car hit with half its width, the middle of the overlap (25 % or 75 %). It is
+the middle of the overlap, not Euro NCAP's reference point of a car target
+(its rear centre in a rear-end test): the two agree for full overlap and for
+a pedestrian, and a car square ahead at Euro NCAP's 0 % (its rear centre on
+the ego's right edge) reads 22.5 % here, 1.8 m wide on a 2 m ego.</p>
+<p>When the motion of the frame before does not bring the boxes together (a
+road user that turned or sped up into the ego), the speeds are still that
+frame's and the location the impact frame's; an impact in the first frame
+recorded, or with a road user not in the frame before (just spawned), is
+measured in the impact frame as it is.</p>
+<p>The velocities are what CARLA reports, checked against how far each road
+user moved from the frame before that one (<code>moving_velocity</code> in
+<code>autoware_carla_scenario.impact</code>). CARLA reports <code>0</code> for an actor it does
+not move by its physics: a walker on its controller (the trajectory log and
+the recorded frames measure a walker's velocity from its poses already), and
+a walker or a vehicle put where its trajectory says each tick
+(<code>set_transform</code>, the routing card's <code>position</code> mode) -- a Euro NCAP target
+walking away at 5 km/h would otherwise read standing, and an impact at
+69 km/h read 69 km/h relative instead of 64 km/h. Where the reported velocity is off the
+poses' (their difference over the time between the frames) by more than
+0.5 m/s <em>and</em> by more than half the poses' speed, the poses' is taken;
+otherwise the reported one is kept. Not always the poses': an actor its
+physics drives reports its velocity at the frame, which the poses only
+average over the frame before -- behind by half a frame's change of speed,
+0.25 m/s braking at 1 g at 20 Hz -- and no such lag comes near the margin,
+while a misreading of a moving actor is off by its whole speed. Poses more
+than a second apart, or a move faster than 100 m/s (a teleport, not a
+drive), say nothing, and the reported velocity stands.</p>
+<p>A run judged on its impact, as a <a href="../logical_scenarios/">logical scenario</a>
+document says it:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nt">assertions</span><span class="p">:</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">fail</span><span class="p">:</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="c1"># The relative impact speed must not exceed 10 km/h.</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">metric</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">        </span><span class="nt">metric</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">relative_impact_speed_kmh</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">        </span><span class="nt">rule</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">greater_than</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">        </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10.0</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">    </span><span class="c1"># If it hits, it must hit the front (code 1, the lowest) ...</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">metric</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">metric</span><span class="p">:</span><span class="w"> </span><span class="nv">impact_face</span><span class="p p-Indicator">,</span><span class="nt"> rule</span><span class="p">:</span><span class="w"> </span><span class="nv">greater_than</span><span class="p p-Indicator">,</span><span class="nt"> value</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">    </span><span class="c1"># ... within the middle half of the bumper (the target's 50 % line).</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">metric</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">metric</span><span class="p">:</span><span class="w"> </span><span class="nv">impact_location_pct</span><span class="p p-Indicator">,</span><span class="nt"> rule</span><span class="p">:</span><span class="w"> </span><span class="nv">less_than</span><span class="p p-Indicator">,</span><span class="nt"> value</span><span class="p">:</span><span class="w"> </span><span class="nv">25.0</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">metric</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">metric</span><span class="p">:</span><span class="w"> </span><span class="nv">impact_location_pct</span><span class="p p-Indicator">,</span><span class="nt"> rule</span><span class="p">:</span><span class="w"> </span><span class="nv">greater_than</span><span class="p p-Indicator">,</span><span class="nt"> value</span><span class="p">:</span><span class="w"> </span><span class="nv">75.0</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>or in Python:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">RELATIVE_IMPACT_SPEED_KMH</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>        <span class="n">RELATIVE_IMPACT_SPEED_KMH</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">GREATER_THAN</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"impact"</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="p">)</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="p">)</span>
+</code></pre></div>
+<p>A run failed on <code>impact_speed_kmh</code>, <code>relative_impact_speed_kmh</code> or
+<code>speed_reduction_kmh</code> is a <code>collision</code> failure; one on where the ego was hit
+says no category (register the condition with its <code>category</code>).</p>
+<p>The metrics read the first impact with <em>any</em> road user. The
+<code>CollisionCondition</code> (the <code>collision</code> card) measures the collision it latches
+-- with the entity or the class of object it names, or with anything --
+the same way, from CARLA's collision sensor: each tick it keeps the ego's
+box, heading and velocity and those of the actors near it it may collide
+with, and measures the collision the sensor reports from the last tick
+before the event's frame (the sensor's listener, on CARLA's own thread, only
+queues the event), the velocities checked against each actor's motion since
+the tick kept before it, as the metrics check them. Its details in the run's result carry it: <code>ego_speed_mps</code>, <code>ego_speed_kmh</code>, <code>other_speed_mps</code>,
+<code>other_speed_kmh</code>, <code>relative_speed_mps</code>, <code>relative_speed_kmh</code>,
+<code>impact_face</code> (<code>front</code>, <code>rear</code>, <code>left</code>, <code>right</code>), <code>impact_location_pct</code>,
+<code>impact_lateral_pct</code> and <code>impact_longitudinal_pct</code> (the contact point
+across the width and along the length, both ways). The sensor reports the
+vehicles' meshes, not their boxes, so the boxes may already meet in the tick
+before (they are then swept back to first touch, as far as a tick) or not
+meet along their motion at all: the contact is then that tick's, the point
+of the ego's outline nearest the other box when they are apart. An event
+with no tick kept before it is measured from the actors as they are. A
+collision with map geometry has the speeds (the other's <code>0</code>) and no face or
+location. Its <code>min_relative_speed_kmh</code> ignores an impact slower than that,
+either way (the magnitude of <code>relative_speed_kmh</code>), without consuming the
+latch, so a document can fail only on an impact faster than a threshold:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">assertions</span><span class="p">:</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">fail</span><span class="p">:</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">collision</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">target</span><span class="p">:</span><span class="w"> </span><span class="nv">target</span><span class="p p-Indicator">,</span><span class="nt"> min_relative_speed_kmh</span><span class="p">:</span><span class="w"> </span><span class="nv">10.0</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>A collision that cannot be measured (no ego on the event, an actor no
+longer readable) counts whatever the threshold.</p>
 <h3 id="commonroad-metrics">CommonRoad metrics<a class="headerlink" href="#commonroad-metrics" title="Permanent link">&para;</a></h3>
 <p>Fourteen more read how critical the frame is, with TU Munich's
 <a href="https://commonroad.in.tum.de/">CommonRoad</a> tools:
@@ -2884,20 +3082,20 @@ predicted path hits nothing (CriMe's TTC*, which counts the road's boundary
 as an obstacle too), whoever is around. Every measure reads nothing while the
 ego is on no lanelet. A run failed on a CommonRoad metric is a <code>safety_margin</code>
 failure. They are watched like any other metric:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">REACH_DRIVABLE_AREA_M2</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">)</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">)</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>    <span class="n">MetricCondition</span><span class="p">(</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>        <span class="n">REACH_DRIVABLE_AREA_M2</span><span class="p">,</span>
-<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>        <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN_OR_EQUAL</span><span class="p">,</span>
-<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>        <span class="mf">0.0</span><span class="p">,</span>
-<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>        <span class="n">label</span><span class="o">=</span><span class="s2">"no way out"</span><span class="p">,</span>
-<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>    <span class="p">)</span>
-<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">REACH_DRIVABLE_AREA_M2</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">)</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="p">)</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>        <span class="n">REACH_DRIVABLE_AREA_M2</span><span class="p">,</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>        <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN_OR_EQUAL</span><span class="p">,</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>        <span class="mf">0.0</span><span class="p">,</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>        <span class="n">label</span><span class="o">=</span><span class="s2">"no way out"</span><span class="p">,</span>
+<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>    <span class="p">)</span>
+<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="p">)</span>
 </code></pre></div>
 <p>CommonRoad's packages cannot share the framework's environment: commonroad-io
 pins protobuf 3.20, where the framework's gRPC code needs 4 or later, and
@@ -2997,14 +3195,14 @@ own period, <code>metric_periods_s</code>, by default 0.5 s for <code>crime_ttr_
 a metric condition counts each NG sample until the next (the last until the
 run's end), so <code>max_ng_seconds</code> is still simulated time. Set the periods of any CommonRoad metric; the
 dictionary given replaces the one set, so start from it to keep the others':</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.commonroad</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">commonroad_settings</span><span class="p">,</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="n">configure_commonroad_metrics</span><span class="p">,</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="p">)</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="n">configure_commonroad_metrics</span><span class="p">(</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="n">metric_periods_s</span><span class="o">=</span><span class="p">{</span><span class="o">**</span><span class="n">commonroad_settings</span><span class="p">()</span><span class="o">.</span><span class="n">metric_periods_s</span><span class="p">,</span> <span class="s2">"crime_wttr_s"</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">},</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.commonroad</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">commonroad_settings</span><span class="p">,</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="n">configure_commonroad_metrics</span><span class="p">,</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="p">)</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">configure_commonroad_metrics</span><span class="p">(</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="n">metric_periods_s</span><span class="o">=</span><span class="p">{</span><span class="o">**</span><span class="n">commonroad_settings</span><span class="p">()</span><span class="o">.</span><span class="n">metric_periods_s</span><span class="p">,</span> <span class="s2">"crime_wttr_s"</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">},</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="p">)</span>
 </code></pre></div>
 <p>A CommonRoad metric is computed only when a metric condition reads it, so a
 heavy one costs nothing until a scenario judges on it. The heavy ones
@@ -3015,8 +3213,8 @@ passes on it, a warning says so, and so does its status in the result
 (<code>not judged: heavy metrics off</code>, <code>"judged": false</code>). They are on by default; turn them off
 with <code>metrics.heavy=false</code>, <code>$AUTOWARE_CARLA_SCENARIO_HEAVY_METRICS=0</code>, or
 <code>configure_commonroad_metrics(heavy_metrics=False)</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight<span class="w"> </span>metrics.heavy<span class="o">=</span><span class="nb">false</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nv">AUTOWARE_CARLA_SCENARIO_HEAVY_METRICS</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight<span class="w"> </span>metrics.heavy<span class="o">=</span><span class="nb">false</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nv">AUTOWARE_CARLA_SCENARIO_HEAVY_METRICS</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight
 </code></pre></div>
 <p>The <code>scenario</code> command (a single run, a batch, a sweep, and the SLURM tasks
 alike) decides in this order:</p>
@@ -3150,42 +3348,42 @@ run's end, its last recorded frame: a metric evaluated every tick reads its
 last sample then, so that one counts nothing, while one sampled at a coarser
 period (<code>crime_ttr_s</code>, the CommonRoad metrics) counts its last sample for the
 time left to the end. A frame the metric reads nothing in is not NG.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="n">COLLISION_AT_FAULT</span><span class="p">,</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="n">CRIME_TTC_S</span><span class="p">,</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="n">MIN_DISTANCE_TO_OBSTACLE_M</span><span class="p">,</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">OFFROAD</span><span class="p">,</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="p">)</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyScenario</span><span class="p">(</span><span class="n">BaseScenario</span><span class="p">):</span>
-<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">setup</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>        <span class="o">...</span>
-<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>            <span class="n">MetricCondition</span><span class="p">(</span><span class="n">COLLISION_AT_FAULT</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"collision at fault"</span><span class="p">)</span>
-<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a>        <span class="p">)</span>
-<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>        <span class="c1"># Off the road for more than a second, in all.</span>
-<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>            <span class="n">MetricCondition</span><span class="p">(</span><span class="n">OFFROAD</span><span class="p">,</span> <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"off the road"</span><span class="p">)</span>
-<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a>        <span class="p">)</span>
-<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a>            <span class="n">MetricCondition</span><span class="p">(</span>
-<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a>                <span class="n">MIN_DISTANCE_TO_OBSTACLE_M</span><span class="p">,</span>
-<a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a>                <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
-<a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a>                <span class="mf">0.5</span><span class="p">,</span>
-<a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"closer than half a metre"</span><span class="p">,</span>
-<a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a>            <span class="p">)</span>
-<a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a>        <span class="p">)</span>
-<a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-4-29" name="__codelineno-4-29" href="#__codelineno-4-29"></a>            <span class="n">MetricCondition</span><span class="p">(</span>
-<a id="__codelineno-4-30" name="__codelineno-4-30" href="#__codelineno-4-30"></a>                <span class="n">CRIME_TTC_S</span><span class="p">,</span>
-<a id="__codelineno-4-31" name="__codelineno-4-31" href="#__codelineno-4-31"></a>                <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
-<a id="__codelineno-4-32" name="__codelineno-4-32" href="#__codelineno-4-32"></a>                <span class="mf">1.5</span><span class="p">,</span>
-<a id="__codelineno-4-33" name="__codelineno-4-33" href="#__codelineno-4-33"></a>                <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">0.3</span><span class="p">,</span>
-<a id="__codelineno-4-34" name="__codelineno-4-34" href="#__codelineno-4-34"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">,</span>
-<a id="__codelineno-4-35" name="__codelineno-4-35" href="#__codelineno-4-35"></a>            <span class="p">)</span>
-<a id="__codelineno-4-36" name="__codelineno-4-36" href="#__codelineno-4-36"></a>        <span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="n">COLLISION_AT_FAULT</span><span class="p">,</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="n">CRIME_TTC_S</span><span class="p">,</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">MIN_DISTANCE_TO_OBSTACLE_M</span><span class="p">,</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="n">OFFROAD</span><span class="p">,</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="p">)</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyScenario</span><span class="p">(</span><span class="n">BaseScenario</span><span class="p">):</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">setup</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>        <span class="o">...</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>            <span class="n">MetricCondition</span><span class="p">(</span><span class="n">COLLISION_AT_FAULT</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"collision at fault"</span><span class="p">)</span>
+<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>        <span class="p">)</span>
+<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>        <span class="c1"># Off the road for more than a second, in all.</span>
+<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a>            <span class="n">MetricCondition</span><span class="p">(</span><span class="n">OFFROAD</span><span class="p">,</span> <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"off the road"</span><span class="p">)</span>
+<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a>        <span class="p">)</span>
+<a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a>            <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-7-22" name="__codelineno-7-22" href="#__codelineno-7-22"></a>                <span class="n">MIN_DISTANCE_TO_OBSTACLE_M</span><span class="p">,</span>
+<a id="__codelineno-7-23" name="__codelineno-7-23" href="#__codelineno-7-23"></a>                <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
+<a id="__codelineno-7-24" name="__codelineno-7-24" href="#__codelineno-7-24"></a>                <span class="mf">0.5</span><span class="p">,</span>
+<a id="__codelineno-7-25" name="__codelineno-7-25" href="#__codelineno-7-25"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"closer than half a metre"</span><span class="p">,</span>
+<a id="__codelineno-7-26" name="__codelineno-7-26" href="#__codelineno-7-26"></a>            <span class="p">)</span>
+<a id="__codelineno-7-27" name="__codelineno-7-27" href="#__codelineno-7-27"></a>        <span class="p">)</span>
+<a id="__codelineno-7-28" name="__codelineno-7-28" href="#__codelineno-7-28"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-7-29" name="__codelineno-7-29" href="#__codelineno-7-29"></a>            <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-7-30" name="__codelineno-7-30" href="#__codelineno-7-30"></a>                <span class="n">CRIME_TTC_S</span><span class="p">,</span>
+<a id="__codelineno-7-31" name="__codelineno-7-31" href="#__codelineno-7-31"></a>                <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
+<a id="__codelineno-7-32" name="__codelineno-7-32" href="#__codelineno-7-32"></a>                <span class="mf">1.5</span><span class="p">,</span>
+<a id="__codelineno-7-33" name="__codelineno-7-33" href="#__codelineno-7-33"></a>                <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">0.3</span><span class="p">,</span>
+<a id="__codelineno-7-34" name="__codelineno-7-34" href="#__codelineno-7-34"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">,</span>
+<a id="__codelineno-7-35" name="__codelineno-7-35" href="#__codelineno-7-35"></a>            <span class="p">)</span>
+<a id="__codelineno-7-36" name="__codelineno-7-36" href="#__codelineno-7-36"></a>        <span class="p">)</span>
 </code></pre></div>
 <p>Judged after the run, a metric condition neither ends a run early nor
 composes: <code>PersistentCondition</code>, <code>NotCondition</code>, <code>AndCondition</code>,
@@ -3262,9 +3460,9 @@ where the vehicle drives, counts though the vehicle is in its lane, so
 lets them through). To judge a run by how much of
 the box is off instead, use <code>OffRoadFractionCondition(fraction, entity_name,
 *, label)</code>, a condition rather than a metric:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">OffRoadFractionCondition</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span><span class="n">OffRoadFractionCondition</span><span class="p">(</span><span class="mf">0.3</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"offroad"</span><span class="p">))</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">OffRoadFractionCondition</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span><span class="n">OffRoadFractionCondition</span><span class="p">(</span><span class="mf">0.3</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"offroad"</span><span class="p">))</span>
 </code></pre></div>
 <p>Every tick it samples a 5 x 3 grid of points over the entity's bounding box
 (the ego's unless <code>entity_name</code> names another): 5 evenly spaced along its
@@ -3311,7 +3509,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 13:12:14 UTC"><span class="timeago" datetime="2026-12-02T13:12:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 13:12:14 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 15:04:40 UTC"><span class="timeago" datetime="2026-12-02T15:04:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 15:04:40 UTC">2026-12-02</span>
   </span>
 
     

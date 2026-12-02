@@ -5231,9 +5231,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-366 of the package's 504
-modules (73%; about 122,700 of
-208,000 lines) are <code>CHECKED</code>: the kinematics, the
+369 of the package's 507
+modules (73%; about 125,000 of
+210,700 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5351,7 +5351,7 @@ tooling around a run that need nothing Codon lacks. A checked package's
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 366 CHECKED modules</summary>
+<summary>The 369 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5383,6 +5383,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>actions._route_pacing</code></td>
 <td>Pace an entity's own driver to its waypoints' times, and log the arrivals.</td>
+</tr>
+<tr>
+<td><code>actions._speed_profile</code></td>
+<td>A speed that ramps at a constant rate from one value to another, then holds.</td>
 </tr>
 <tr>
 <td><code>actions._trajectory_run</code></td>
@@ -5423,6 +5427,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>actions.environment</code></td>
 <td>Environment action: set the world's weather and sun position, the road's grip and how far drivers see.</td>
+</tr>
+<tr>
+<td><code>actions.follow_speed</code></td>
+<td>Change Path Speed: retime the path an entity is driven along, from now.</td>
 </tr>
 <tr>
 <td><code>actions.lane_change</code></td>
@@ -6147,6 +6155,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>hils.yaml11</code></td>
 <td>What YAML 1.1 makes of a plain scalar that does not mean what it looks like.</td>
+</tr>
+<tr>
+<td><code>impact</code></td>
+<td>Where and how fast the ego hit another road user: Euro NCAP's impact measurements, from two boxes on the ground and two velocities.</td>
 </tr>
 <tr>
 <td><code>json_finite</code></td>
