@@ -2791,7 +2791,9 @@ and <code>message</code> and a boolean <code>satisfied</code>, or a <code>failur
 or cannot be read (an <code>at</code> of the wrong type, say). What the worker writes
 always is readable; <code>rerun_recording</code> and <code>failure</code> may be missing. It did not
 pass, and <code>collect</code> reports it as <code>ERROR</code> naming its file; a <code>rerun_error</code> the
-task recorded for it is kept in <code>batch_results.json</code>. <code>status</code>, <code>wait</code> and the
+task recorded for it is kept in <code>batch_results.json</code>, beside the
+<code>rerun_recording</code> the record names (one that names none has no recording to
+fail, and the error is left out). <code>status</code>, <code>wait</code> and the
 viewer count it as not passed: the results pages show it as an error.
 An outcome is stale when the last submission that gave the case was to run
 it again and its task stopped (<code>failed</code> or <code>cancelled</code>) before it removed it,
@@ -3159,6 +3161,11 @@ manifest's <code>files</code>), and the task compares the file its own config na
 file missing on the node, or with other content, is refused, naming the key
 and both paths. This holds with or without <code>remote_cwd</code>: a package installed
 in another environment names its files at other paths too.</p>
+<p>A number in the config that is not finite (<code>.inf</code>, <code>-.inf</code>, <code>.nan</code>) is
+recorded in the manifest as <code>null</code>, which is strict JSON, and the task compares
+its own config's such numbers as <code>null</code> too. So the check does not tell <code>inf</code>,
+<code>-inf</code>, <code>nan</code> and <code>null</code> apart: a case submitted with one and run with
+another is the same config.</p>
 <h3 id="ports">Ports<a class="headerlink" href="#ports" title="Permanent link">&para;</a></h3>
 <p>Each task's CARLA needs ports no other CARLA on the node uses, and a user may
 run one on the defaults (2000, TrafficManager 8100). A task takes a slot of 10
@@ -3370,7 +3377,7 @@ another's <code>auto</code> build uses it rather than build again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 14:21:29 UTC"><span class="timeago" datetime="2026-12-02T14:21:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 14:21:29 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 22:53:43 UTC"><span class="timeago" datetime="2026-12-02T22:53:43+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 22:53:43 UTC">2026-12-02</span>
   </span>
 
     
