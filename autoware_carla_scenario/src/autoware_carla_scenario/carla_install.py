@@ -688,6 +688,9 @@ _HASH_LENGTHS = (8, 7, 9, 10, 11, 12)
 """Abbreviated hash lengths a nightly's name may use, likeliest first: ``git log
 %h`` abbreviates as the repository's size demands (8 for CARLA in 2026)."""
 
+_HASH = r"[0-9a-f]{7,40}"
+"""A commit hash, abbreviated or not."""
+
 _DATE_SLACK_DAYS = 1
 """Days either side of a day a commit is looked for in: a nightly is named by
 the committer's local date, the GitHub API answers in UTC."""
@@ -722,7 +725,7 @@ def nightly_url(build: Optional[str] = None) -> str:
     name = build.strip().lower()
     if name.endswith(".tar.gz"):
         name = name[: -len(".tar.gz")]
-    if re.fullmatch(r"\d{8}_[0-9a-f]{7,40}", name):
+    if re.fullmatch(rf"\d{{8}}_{_HASH}", name):
         _parse_day(name[:8], build)
         return f"{NIGHTLY_DIR_URL}{name}.tar.gz"
     day = _maybe_day(name)
@@ -731,23 +734,18 @@ def nightly_url(build: Optional[str] = None) -> str:
             (day, sha) for sha in _commits_between(day - _ONE_DAY, day + 2 * _ONE_DAY)
         ]
         what = f"of {day:%Y-%m-%d}"
-    elif re.fullmatch(r"[0-9a-f]{7,40}", name):
+    elif re.fullmatch(_HASH, name):
         sha, committed = _commit(name)
-        candidates = [
-            (committed + offset * _ONE_DAY, sha)
-            for offset in range(-_DATE_SLACK_DAYS, _DATE_SLACK_DAYS + 1)
-        ]
+        candidates = [(when, sha) for when in _around(committed)]
         what = f"built from commit {sha[:12]}"
     else:
         raise ValueError(
             f"--nightly {build!r}: expected 'latest', a date (YYYYMMDD or "
             "YYYY-MM-DD), a commit hash, or a nightly's name (YYYYMMDD_<commit>)"
         )
-    for length in _HASH_LENGTHS:
-        for when, sha in candidates:
-            url = f"{NIGHTLY_DIR_URL}{when:%Y%m%d}_{sha[:length]}.tar.gz"
-            if _exists(url):
-                return url
+    url = _find_nightly(candidates)
+    if url is not None:
+        return url
     raise ValueError(
         f"no CARLA nightly {what} on {NIGHTLY_DIR_URL}: CARLA's CI builds only "
         f"some commits of {NIGHTLY_BRANCH}, and old nightlies may be gone. Pick "
@@ -760,48 +758,38 @@ _AUTO_WINDOW_DAYS = 14
 nightly of the same branch when CARLA's CI did not build that commit."""
 
 _AUTO_PAGES = 3
-"""Pages of 100 commits ``--auto`` reads from each side of the client's commit."""
+"""Pages of 100 commits ``--auto`` reads of that window at most."""
 
 
-def client_build(ref: Optional[str] = None) -> tuple[str, str]:
-    """The CARLA ref and commit typesafe-carla's client *ref* was built from.
+def client_build() -> tuple[str, str]:
+    """The CARLA ref and commit typesafe-carla's selected client was built from.
 
-    *ref* defaults to the client ``TYPESAFE_CARLA_CARLA_REF`` selects (the
-    framework makes it ``1.0`` unless set: :mod:`~autoware_carla_scenario.carla_release`).
-    Both are read from the ``BUILD_INFO.json`` beside that client's LibCarla,
-    without loading it.
+    The client is the one ``TYPESAFE_CARLA_CARLA_REF`` selects (the framework
+    makes it ``1.0`` unless set: :mod:`~autoware_carla_scenario.carla_release`),
+    found as typesafe-carla finds it; both are read from its ``BUILD_INFO.json``
+    (``typesafe_carla.paths.build_info``), without loading it.
 
     Raises:
-        ValueError: typesafe-carla has no client for *ref*, or its build does not
-            record the CARLA commit (a mock build, or a build older than the record).
+        ValueError: typesafe-carla has no such client, or its build does not
+            record the CARLA commit (a mock build, or one older than the record).
     """
     from typesafe_carla import paths  # noqa: PLC0415 -- not needed by the other modes
 
-    from .carla_release import CARLA_REF_ENV, DEFAULT_CARLA_REF  # noqa: PLC0415
+    from .carla_release import select_default_client  # noqa: PLC0415
 
-    wanted = ref or os.environ.get(CARLA_REF_ENV) or DEFAULT_CARLA_REF
-    refs = paths.carla_refs()
-    if wanted not in refs:
-        have = ", ".join(r or "?" for r in refs) or "none"
-        raise ValueError(
-            f"--auto: typesafe-carla has no client for CARLA {wanted} "
-            f"({CARLA_REF_ENV}); it has {have}"
-        )
+    select_default_client()
     try:
-        info = json.loads((refs[wanted].parent / "BUILD_INFO.json").read_text())
-    except (OSError, ValueError):
-        info = {}
-    recorded = (
-        str(info.get("carla_git_ref") or wanted) if isinstance(info, dict) else wanted
-    )
-    commit = str(info.get("carla_git_commit") or "") if isinstance(info, dict) else ""
-    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        info = paths.build_info()
+    except (paths.PathError, OSError, ValueError) as exc:
+        raise ValueError(f"--auto: {exc}") from None
+    ref = str(info.get("carla_git_ref") or "")
+    commit = str(info.get("carla_git_commit") or "")
+    if not ref or not re.fullmatch(_HASH, commit):
         raise ValueError(
-            f"--auto: typesafe-carla's {wanted} client does not record the CARLA "
-            f"commit it was built from ({refs[wanted].parent / 'BUILD_INFO.json'}); "
-            "pass --url or --nightly instead"
+            "--auto: typesafe-carla's client does not record the CARLA ref and "
+            "commit it was built from; pass --url or --nightly instead"
         )
-    return recorded, commit
+    return ref, commit
 
 
 def auto_url(ref: str, commit: str) -> tuple[str, str]:
@@ -837,19 +825,17 @@ def auto_url(ref: str, commit: str) -> tuple[str, str]:
             f"or {NIGHTLY_BRANCH} client ({CARLA_REF_ENV}), or pass --url"
         )
     sha, committed = _commit(commit)
-    for length in _HASH_LENGTHS:
-        for when in _around(committed):
-            url = f"{NIGHTLY_DIR_URL}{when:%Y%m%d}_{sha[:length]}.tar.gz"
-            if _exists(url):
-                return url, f"the {ref} nightly built from the client's commit {short}"
+    url = _find_nightly([(when, sha) for when in _around(committed)])
+    if url is not None:
+        return url, f"the {ref} nightly built from the client's commit {short}"
     for other, day in _nearest_commits(sha, committed):
-        for when in _around(day):
-            url = f"{NIGHTLY_DIR_URL}{when:%Y%m%d}_{other[: _HASH_LENGTHS[0]]}.tar.gz"
-            if _exists(url):
-                return url, (
-                    f"the {ref} nightly closest to the client's commit {short}, "
-                    f"which CARLA's CI did not build: {other[:12]} of {day:%Y-%m-%d}"
-                )
+        # CARLA's names use 8 digits (_HASH_LENGTHS); the rest only for the exact commit.
+        url = _find_nightly([(when, other) for when in _around(day)], _HASH_LENGTHS[:1])
+        if url is not None:
+            return url, (
+                f"the {ref} nightly closest to the client's commit {short}, "
+                f"which CARLA's CI did not build: {other[:12]} of {day:%Y-%m-%d}"
+            )
     raise ValueError(
         f"--auto: no CARLA nightly of {ref} within {_AUTO_WINDOW_DAYS} days of the "
         f"client's commit {short} ({committed:%Y-%m-%d}) on {NIGHTLY_DIR_URL}; "
@@ -857,15 +843,29 @@ def auto_url(ref: str, commit: str) -> tuple[str, str]:
     )
 
 
+def _find_nightly(
+    candidates: list[tuple[datetime.date, str]],
+    lengths: tuple[int, ...] = _HASH_LENGTHS,
+) -> Optional[str]:
+    """The URL of the first nightly the download server has among *candidates*
+    (the day it is named by, the commit it was built from), each hash
+    abbreviated to each of *lengths* in turn; ``None`` if it has none."""
+    for length in lengths:
+        for when, sha in candidates:
+            url = f"{NIGHTLY_DIR_URL}{when:%Y%m%d}_{sha[:length]}.tar.gz"
+            if _exists(url):
+                return url
+    return None
+
+
 def _around(day: datetime.date) -> list[datetime.date]:
     """The days a nightly of a commit made on *day* (UTC) may be named by,
-    likeliest first: the name uses the committer's local date."""
-    return [
-        day + offset * _ONE_DAY
-        for offset in sorted(
-            range(-_DATE_SLACK_DAYS, _DATE_SLACK_DAYS + 1), key=lambda o: (abs(o), -o)
-        )
-    ]
+    likeliest first: the name uses the committer's local date
+    (:data:`_DATE_SLACK_DAYS` either side)."""
+    days = [day]
+    for offset in range(1, _DATE_SLACK_DAYS + 1):
+        days += [day + offset * _ONE_DAY, day - offset * _ONE_DAY]
+    return days
 
 
 def _nearest_commits(
@@ -874,20 +874,11 @@ def _nearest_commits(
     """The :data:`NIGHTLY_BRANCH` commits within :data:`_AUTO_WINDOW_DAYS` days
     of *committed*, but *sha*, closest in time first (a later one first on a tie)."""
     window = datetime.timedelta(days=_AUTO_WINDOW_DAYS)
-    found: dict[str, datetime.date] = {}
-    for first, end in (
-        (committed, committed + window + _ONE_DAY),
-        (committed - window, committed),
-    ):
-        for page in range(1, _AUTO_PAGES + 1):
-            batch = _dated_commits_between(first, end, page)
-            for other, day in batch:
-                found.setdefault(other, day)
-            if len(batch) < 100:
-                break
-    found.pop(sha, None)
+    found = _dated_commits_between(
+        committed - window, committed + window + _ONE_DAY, _AUTO_PAGES
+    )
     return sorted(
-        found.items(),
+        ((other, day) for other, day in found if other != sha),
         key=lambda item: (abs((item[1] - committed).days), item[1] < committed),
     )
 
@@ -943,35 +934,36 @@ def _commits_between(first: datetime.date, end: datetime.date) -> list[str]:
 
 
 def _dated_commits_between(
-    first: datetime.date, end: datetime.date, page: int = 1
+    first: datetime.date, end: datetime.date, pages: int = 1
 ) -> list[tuple[str, datetime.date]]:
-    """Page *page* (of 100) of the ``ue58-dev`` commits committed from *first*
-    to before *end* (UTC), newest first, with the day (UTC) each was committed
-    (*first* where the answer does not say)."""
+    """The ``ue58-dev`` commits committed from *first* to before *end* (UTC),
+    newest first, with the day (UTC) each was committed: at most *pages* pages
+    of 100."""
     import urllib.parse  # noqa: PLC0415
 
-    fields = {
-        "sha": NIGHTLY_BRANCH,
-        "since": f"{first:%Y-%m-%d}T00:00:00Z",
-        "until": f"{end:%Y-%m-%d}T00:00:00Z",
-        "per_page": "100",
-    }
-    if page > 1:
-        fields["page"] = str(page)
-    answer = _github(f"{NIGHTLY_COMMITS_API}?{urllib.parse.urlencode(fields)}")
-    if not isinstance(answer, list):
-        raise OSError(f"unexpected answer from {NIGHTLY_COMMITS_API}")
     found: list[tuple[str, datetime.date]] = []
-    for entry in answer:
-        if not isinstance(entry, dict):
-            continue
-        try:
-            day = datetime.date.fromisoformat(
-                str(entry["commit"]["committer"]["date"])[:10]
+    for page in range(1, pages + 1):
+        query = urllib.parse.urlencode(
+            {
+                "sha": NIGHTLY_BRANCH,
+                "since": f"{first:%Y-%m-%d}T00:00:00Z",
+                "until": f"{end:%Y-%m-%d}T00:00:00Z",
+                "per_page": "100",
+                "page": str(page),
+            }
+        )
+        answer = _github(f"{NIGHTLY_COMMITS_API}?{query}")
+        if not isinstance(answer, list):
+            raise OSError(f"unexpected answer from {NIGHTLY_COMMITS_API}")
+        found += [
+            (
+                str(entry["sha"]),
+                datetime.date.fromisoformat(entry["commit"]["committer"]["date"][:10]),
             )
-        except (KeyError, TypeError, ValueError):
-            day = first
-        found.append((str(entry["sha"]), day))
+            for entry in answer
+        ]
+        if len(answer) < 100:
+            break
     return found
 
 

@@ -1385,27 +1385,24 @@ def test_a_dated_nightly_is_refused_where_it_cannot_run(
 # -- scenario-setup --auto ---------------------------------------------------------
 
 
-def _client(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, builds: dict[str, str]
-) -> None:
-    """Fake typesafe-carla clients: {ref: the CARLA commit it was built from}."""
-    import typesafe_carla.paths
+def _client(monkeypatch: pytest.MonkeyPatch, builds: dict[str, str]) -> None:
+    """Fake typesafe-carla clients: {ref: the CARLA commit it was built from},
+    selected by TYPESAFE_CARLA_CARLA_REF as typesafe-carla selects them."""
+    import typesafe_carla.paths as paths
 
-    refs: dict[str, Path] = {}
-    for ref, commit in builds.items():
-        native = tmp_path / "native" / ref
-        native.mkdir(parents=True)
-        (native / "BUILD_INFO.json").write_text(
-            json.dumps({"carla_git_ref": ref, "carla_git_commit": commit})
-        )
-        refs[ref] = native / "libtypesafe_carla_ffi.so"
-    monkeypatch.setattr(typesafe_carla.paths, "carla_refs", lambda: refs)
+    def build_info() -> dict[str, str]:
+        ref = os.environ["TYPESAFE_CARLA_CARLA_REF"]
+        if ref not in builds:
+            raise paths.PathError(f"no client for CARLA {ref}")
+        return {"carla_git_ref": ref, "carla_git_commit": builds[ref]}
+
+    monkeypatch.setattr(paths, "build_info", build_info)
 
 
 def test_auto_reads_the_selected_clients_build(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _client(monkeypatch, tmp_path, {"1.0": "e" * 40, "ue58-dev": _OLD})
+    _client(monkeypatch, {"1.0": "e" * 40, "ue58-dev": _OLD, "mock": ""})
     monkeypatch.delenv("TYPESAFE_CARLA_CARLA_REF", raising=False)
     assert carla_install.client_build() == ("1.0", "e" * 40)
     monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "ue58-dev")
@@ -1413,14 +1410,9 @@ def test_auto_reads_the_selected_clients_build(
     monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "ue5-dev")
     with pytest.raises(ValueError, match="no client for CARLA ue5-dev"):
         carla_install.client_build()
-
-
-def test_auto_refuses_a_client_without_its_commit(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _client(monkeypatch, tmp_path, {"1.0": ""})
-    with pytest.raises(ValueError, match="does not record the CARLA commit"):
-        carla_install.client_build("1.0")
+    monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "mock")
+    with pytest.raises(ValueError, match="does not record the CARLA ref and commit"):
+        carla_install.client_build()
 
 
 def test_auto_installs_the_release_for_the_release_client(nightlies: list[str]) -> None:
@@ -1454,7 +1446,6 @@ def test_auto_refuses_a_branch_without_packages(nightlies: list[str]) -> None:
 def test_setup_auto_installs_what_the_client_matches(
     nightlies: list[str],
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     asked: list[str] = []
@@ -1463,7 +1454,7 @@ def test_setup_auto_installs_what_the_client_matches(
         asked.append(url)
         return Path("/carla/CarlaUnreal.sh")
 
-    _client(monkeypatch, tmp_path, {"1.0": "e" * 40, "ue58-dev": _MID})
+    _client(monkeypatch, {"1.0": "e" * 40, "ue58-dev": _MID})
     monkeypatch.setattr(carla_install.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(carla_install.sys, "platform", "linux")
     monkeypatch.setattr(carla_install, "install", recorded)
