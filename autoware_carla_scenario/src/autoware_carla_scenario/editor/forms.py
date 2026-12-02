@@ -170,7 +170,10 @@ def parse_value(spec: FieldSpec, raw: Any, *, present: bool) -> Any:
             # One spelling of "left blank" per field (#2816): a field whose
             # default is itself blank (``[]``, ``""``) stores that default, as
             # a new node is seeded with, so a form posted unchanged stores
-            # what it was rendered from.  Copied, so no two nodes share a list.
+            # what it was rendered from.  Copied, so no two nodes share a list,
+            # and a tuple default stored as the list a draft holds.
+            if isinstance(spec.default, (list, tuple)):
+                return list(spec.default)
             return copy.deepcopy(spec.default)
         return None
 

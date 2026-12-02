@@ -314,7 +314,7 @@ def test_a_list_field_parses_as_before(kind: FieldKind) -> None:
         else:
             # A blank optional list stores its blank default, as a new node
             # is seeded with, not None (#2816).
-            assert got == ("return", (tuple, ())), text
+            assert got == ("return", ("list", [])), text
 
 
 _RECORDS = FieldSpec(

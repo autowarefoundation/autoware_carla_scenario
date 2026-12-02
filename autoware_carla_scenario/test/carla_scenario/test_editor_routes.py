@@ -33,14 +33,14 @@ from autoware_carla_scenario.authoring.models import (
     ScenarioDocument,
 )
 from autoware_carla_scenario.authoring.persistence import Draft, DraftStore
-from autoware_carla_scenario.authoring.validator import validate_document
-from autoware_carla_scenario.editor import app as editor_app
-from autoware_carla_scenario.editor.app import create_app
 from autoware_carla_scenario.authoring.registry import (
     action_specs,
     condition_specs,
     constraint_specs,
 )
+from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.editor import app as editor_app
+from autoware_carla_scenario.editor.app import create_app
 from autoware_carla_scenario.editor.service import EditorError, EditorService
 
 T = TypeVar("T")
@@ -6875,6 +6875,48 @@ class TestAnEditThatChangesNothingKeepsTheRevision:
             _action(store, draft_id, action.id).params["lanelet2_traffic_light_ids"]
             is None
         )
+
+    def test_clearing_a_list_is_saved(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A list blanked in the form stores its ``[]`` default: a real change."""
+        client.post(
+            f"/draft/{draft_id}/action",
+            data={"type_id": "traffic_signal", "actor": "npc1"},
+        )
+        draft = _draft(store, draft_id)
+        action = draft.document.actions[-1]
+        action.params["lanelet2_traffic_light_ids"] = [1, 2]
+        before = store.save(draft).revision
+        form = _inspector_post(client, draft_id, "action", action.id)
+        assert form["lanelet2_traffic_light_ids"].replace(" ", "") == "1,2"
+        form["lanelet2_traffic_light_ids"] = ""
+        response = client.post(f"/draft/{draft_id}/action/{action.id}", data=form)
+        assert response.status_code == 200
+        stored = _action(store, draft_id, action.id)
+        assert stored.params["lanelet2_traffic_light_ids"] == []
+        assert _draft(store, draft_id).revision == before + 1
+
+    def test_typing_the_default_over_a_stored_null_keeps_the_null(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Any optional field, not only a blank-default one: a stored ``null``
+        and the default typed over it mean one value, so nothing is saved."""
+        client.post(
+            f"/draft/{draft_id}/action",
+            data={"type_id": "traffic_signal", "actor": "npc1"},
+        )
+        draft = _draft(store, draft_id)
+        action = draft.document.actions[-1]
+        action.params["route_junction"] = None
+        store.save(draft)
+        form = _inspector_post(client, draft_id, "action", action.id)
+        form["route_junction"] = "0"
+        before = _draft(store, draft_id).revision
+        response = client.post(f"/draft/{draft_id}/action/{action.id}", data=form)
+        assert response.status_code == 200
+        assert _action(store, draft_id, action.id).params["route_junction"] is None
+        assert _draft(store, draft_id).revision == before
 
     def test_an_edit_that_changes_something_still_saves(
         self, client: TestClient, store: DraftStore, draft_id: str

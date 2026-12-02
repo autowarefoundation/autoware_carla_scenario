@@ -1197,10 +1197,13 @@ as it was -- a card moved left from the first column, actors reordered into
 the order they are in, an inspector form posted unchanged -- so it does not
 make another tab's forms stale (#2759). That holds for a node just added,
 too: an optional list or text field left blank stores the field's own blank
-default (`[]`, `""`) -- what a new node is seeded with -- and a posted value
-that means what the stored one does (a key the draft does not hold and its
-default, or an older draft's `null` for such a field) leaves the stored one as
-it is (#2816).
+default (`[]`, `""`) -- what a new node is seeded with. And for any field of an
+action, condition or constraint, a posted value that means what the stored one
+does leaves the stored one as it is: a key the draft does not hold and the
+field's default, or, for an optional field, a stored `null` or blank and its
+default. So a field seeded with its default and posted blank keeps the
+default, and the default typed over an older draft's `null` keeps the `null`
+(#2816). Clearing a list that held ids is a change, and saves `[]`.
 
 ## Save Draft vs Export Wheelhouse
 
