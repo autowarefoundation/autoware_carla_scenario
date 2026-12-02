@@ -216,6 +216,25 @@ class TestRefusedValues:
         with pytest.raises(ValueError, match=rf"{name} must be finite"):
             EnvironmentAction(**_given(name, value))
 
+    @pytest.mark.parametrize("name", (*_NUMERIC_ARGUMENTS, "wind_speed_kmh"))
+    @pytest.mark.parametrize("value", [10**400, -(10**400)], ids=["huge", "-huge"])
+    def test_an_int_too_large_for_a_float_is_not_finite(
+        self, name: str, value: int
+    ) -> None:
+        # math.isfinite() raises OverflowError on it (#2748).
+        with pytest.raises(
+            ValueError,
+            match=rf"^EnvironmentAction: {name} must be finite, got -?1000+$",
+        ):
+            EnvironmentAction(**_given(name, value))
+
+    def test_an_int_too_long_to_show_is_not_finite(self) -> None:
+        with pytest.raises(
+            ValueError,
+            match=r"^EnvironmentAction: cloudiness must be finite, got an integer of about 10\*\*",
+        ):
+            EnvironmentAction(cloudiness=10**5000)
+
     @pytest.mark.parametrize("name", _PERCENT_ARGUMENTS)
     @pytest.mark.parametrize("value", [-0.1, 100.1])
     def test_a_share_outside_0_100_is_refused(self, name: str, value: float) -> None:
