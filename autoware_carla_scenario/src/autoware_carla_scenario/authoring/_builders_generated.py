@@ -98,6 +98,7 @@ __all__ = [
     "build_communication_loss_action",
     "build_emergency_action",
     "build_turn_indicator_action",
+    "build_vehicle_lights_action",
     "build_follow_speed_action",
     "build_despawn_action",
     "build_lane_change_action",
@@ -129,6 +130,7 @@ OVERRIDING_ACTIONS: frozenset[str] = frozenset(
         "walk_straight",
         "emergency",
         "turn_indicator",
+        "vehicle_lights",
         "lane_change",
         "routing",
         "set_relative_speed",
@@ -164,6 +166,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "communication_loss",
         "emergency",
         "turn_indicator",
+        "vehicle_lights",
         "follow_speed",
         "despawn",
         "lane_change",
@@ -1840,6 +1843,31 @@ def build_turn_indicator_action(
     return TurnIndicatorAction(
         entity_name=compiled.actor_role,
         state=TurnIndicatorState[str(params["state"])],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        overrides=compiled.node.overrides,
+    )
+
+
+def build_vehicle_lights_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`VehicleLightsAction`."""
+    from ..actions import VehicleLightsAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return VehicleLightsAction(
+        entity_name=compiled.actor_role,
+        low_beam=str(params["low_beam"]),
+        high_beam=str(params["high_beam"]),
+        position=str(params["position"]),
+        fog=str(params["fog"]),
         condition=condition,
         timing=timing,
         label=compiled.label,
