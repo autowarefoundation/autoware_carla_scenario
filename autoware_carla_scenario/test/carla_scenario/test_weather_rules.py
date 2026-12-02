@@ -1205,8 +1205,30 @@ class TestNamedConditionAgainstItsField:
                 {"fog_visibility_range_m": 5000.0, "fog_density": 95.0},
                 ["fog_visibility_range_m 5000.0", "fog_density 95 ("],
             ),
+            # The next band's own start is outside the slack.
+            (
+                {"time_of_day": "dusk", "sun_altitude_angle": 0.0},
+                ["time_of_day 'dusk'", "sun_altitude_angle 0 ("],
+            ),
+            (
+                {"time_of_day": "night", "sun_altitude_angle": -6.0},
+                ["time_of_day 'night'", "sun_altitude_angle -6 ("],
+            ),
+            (
+                {"time_of_day": "dawn", "sun_azimuth_angle": 180.0},
+                ["time_of_day 'dawn'", "sun_azimuth_angle 180 ("],
+            ),
         ],
-        ids=["night-in-day-sun", "dusk-at-dawn-azimuth", "whole-sun", "clear", "fog"],
+        ids=[
+            "night-in-day-sun",
+            "dusk-at-dawn-azimuth",
+            "whole-sun",
+            "clear",
+            "fog",
+            "dusk-at-day-start",
+            "night-at-dusk-start",
+            "dawn-at-dusk-azimuth",
+        ],
     )
     def test_a_disagreement_is_warned_of_once_and_kept(
         self,

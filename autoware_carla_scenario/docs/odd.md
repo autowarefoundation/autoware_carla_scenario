@@ -1103,8 +1103,8 @@ keeps both, and the two can disagree. Before the run, each field the config
 sets itself is compared with the range the run's weather rules (the default
 ones, or `environment.rules`) give it at what the config gives of what it
 follows from -- the conditions named and the fields set, never a value the
-rules worked out. More than 0.01 outside that range (the rule files leave
-0.01 between neighbouring bands), a warning names the condition, the field
+rules worked out. Outside that range by 0.01 or more (the rule files leave
+0.01 between neighbouring bands, so the next band's start is outside), a warning names the condition, the field
 and the range; nothing is refused (#2748). Rules that write the field at no
 range there (a rule file that writes it at fewer labels) leave it
 uncompared. A field the rules work out

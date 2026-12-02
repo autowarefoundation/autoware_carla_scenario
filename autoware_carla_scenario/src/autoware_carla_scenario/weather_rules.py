@@ -437,8 +437,9 @@ _FOLLOWS_CAUSE: dict[str, str] = {
 #: How far outside the range the rules give a field it may be set without a
 #: warning: the rule files leave 0.01 between neighbouring bands (a clear
 #: sky's cloudiness up to 19.99, a partly cloudy one's from 20), which the
-#: labels read back from CARLA's fields do not (#2748).
-_RANGE_SLACK: float = 0.01 + 1e-6
+#: labels read back from CARLA's fields do not (#2748). Just under 0.01, so
+#: the next band's own start (a dusk sun at altitude 0) is still warned of.
+_RANGE_SLACK: float = 0.01 - 1e-6
 
 _SETTING_OF_CAUSE: dict[str, str] = {c: k for k, c in CAUSE_SETTINGS.items()}
 
