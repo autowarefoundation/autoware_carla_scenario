@@ -2688,7 +2688,8 @@ scenario, a whole batch, for as long as it runs.</p>
 <li>The bridge starts the devices' periodic messages, runs the
    <code>scenario_start</code> steps (wake the ECUs, wait until they say they are ready)
    and then attaches its sensors to the ego, so the ECUs get no sensor data
-   measured before the scenario is live. Then it runs the <code>warmup</code> steps
+   measured before the scenario is live (a sensor that fails to attach fails
+   the run). Then it runs the <code>warmup</code> steps
    with the sensors streaming (wait until the ECUs are ready to drive: an
    automated driving stack localized, routed and engaged). The runner ticks
    the world meanwhile, holding every vehicle still, until the bridge answers
@@ -3150,7 +3151,9 @@ networks, SOME/IP, SBF, NMEA, UBX, RTCM).</p>
 name, so it cannot be <code>Ego</code>, <code>ego</code> or <code>hero</code> in any case, which the framework
 reads as the ego), listens to it, and sends each measurement. A blueprint attribute is
 text, a number or a bool; an empty value (YAML's null), a list or a mapping
-is refused. A sensor that fails to attach is destroyed, not left on the ego:</p>
+is refused. A sensor that fails to attach is destroyed, not left on the ego,
+and fails the run's start (its <code>error</code> names the sensor), so the ECUs never
+run a scenario without the data they expect:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nt">lidar_top</span><span class="p">:</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">udp://192.168.1.201:2368</span><span class="w">          </span><span class="c1"># the ECU's LiDAR driver</span>
 <a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">  </span><span class="nt">codec</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lidar:pandar_xt32</span>
@@ -3281,8 +3284,8 @@ one tick period after <code>hils.stale_s</code>.</p>
 </tr>
 <tr>
 <td><code>scenario_start</code></td>
-<td>a scenario starts (the run's <code>start</code>, or the ego appearing); the periodic messages are already running, and the run waits for the steps; the sensors are attached after them (even when one fails), so no sensor data measured during the steps is sent</td>
-<td>the run fails, with the step's error</td>
+<td>a scenario starts (the run's <code>start</code>, or the ego appearing); the periodic messages are already running, and the run waits for the steps; the sensors are attached after them (even when one fails), so no sensor data measured during the steps is sent; while they attach the clock follows the wall clock, as while steps wait</td>
+<td>the run fails, with the step's error; so does a sensor that fails to attach</td>
 </tr>
 <tr>
 <td><code>warmup</code></td>
@@ -3438,7 +3441,11 @@ passed. Periodic messages go out as the clock passes their periods and a
 LiDAR revolution's packets as it reaches their times, so the ECU sees the
 traffic the simulation implies even when CARLA runs slower or faster than
 real time; the clock starts at the wall-clock time the bridge starts, so GNSS
-time stamps are plausible.</p>
+time stamps are plausible. A LiDAR revolution is dated by when its first ray
+fired, on that clock -- the simulated time CARLA (or carla_canvas) measured it
+at -- not by when the bridge sends it: a measurement that arrives ticks late
+(a renderer slower than the world's tick) is sent late, but its packets carry
+the time it was measured at, as the ego's state the other devices carry does.</p>
 <p>With <code>clock: wall</code> the devices run on real time: periodic messages from
 hilspy's threads, sensor data sent from a thread per device as it arrives
 (the newest data wins when a device falls behind). Use it when the
@@ -3456,6 +3463,23 @@ name. Keep carla_canvas's asynchronous rendering (<code>renderer.async</code>, i
 default): the bridge does not tick the world, and the asynchronous path renders
 each frame the runner ticks. carla_canvas's client is installed with
 <code>--with 'carla-canvas[client]&gt;=0.2'</code>.</p>
+<p>carla_canvas renders a frame at a time, every sensor of it in turn, and the
+ticks that come while it renders are not rendered: when rendering a frame takes
+longer than a tick, the sensors measure less often (a camera's frame rate is
+one over the rendering time) and reach the ECUs that much later. So:</p>
+<ul>
+<li>Tick in real time (<code>server.max_tick_rate_hz=20</code> at the 0.05 s step) and keep
+  a frame's rendering, all the bridge's sensors together, under a tick.</li>
+<li>Run the renderer resident on the HILS PC's GPU (<code>carla-canvas serve</code>, say as
+  a systemd unit) rather than started by the bridge: the first <code>listen()</code> of a
+  scenario connects to it and has it load the world (each scenario, with
+  <code>world_reset=reload</code>), which counts against <code>hils.ready_timeout_s</code>; raise it
+  to cover that. The periodic messages keep flowing meanwhile.</li>
+<li>Give the bridge a renderer of its own (its own <code>renderer.endpoint</code>): a run
+  that renders its own sensors with <code>canvas.config</code> uses another one.</li>
+<li>A camera's frames over another host's network are large (1280x720 BGRA at
+  20 Hz is some 590 Mbit/s): keep the renderer on the HILS PC.</li>
+</ul>
 <h2 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h2>
 <ul>
 <li>One run at a time: a second run that connects while one is served waits for
@@ -3491,7 +3515,7 @@ each frame the runner ticks. carla_canvas's client is installed with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 01:16:55 UTC"><span class="timeago" datetime="2026-11-30T01:16:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 01:16:55 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 02:17:17 UTC"><span class="timeago" datetime="2026-12-02T02:17:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 02:17:17 UTC">2026-12-02</span>
   </span>
 
     
