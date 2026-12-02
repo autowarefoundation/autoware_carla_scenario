@@ -171,3 +171,14 @@ def test_a_waypoint_ahead_on_the_lane_beside_is_kept(
     start = Lanelet2Pose(lanelet_id=4, s=50.0)
     stops = [Lanelet2Pose(lanelet_id=3, s=60.0), Lanelet2Pose(lanelet_id=3, s=100.0)]
     assert _drivable_on(nishishinjuku, start, stops) == stops
+
+
+def test_a_waypoint_behind_past_a_shorter_lane_is_left_out(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """113@1.33 is 8.6 m behind 112@9.84, which is abreast past the end of
+    113 (1.5 m long): a lane change there would run back."""
+    layer = nishishinjuku[0].laneletLayer
+    assert nishishinjuku[1].shortestPath(layer[112], layer[113]) is not None
+    start = Lanelet2Pose(lanelet_id=112, s=9.84)
+    assert _drivable_on(nishishinjuku, start, [Lanelet2Pose(113, 1.33)]) == []

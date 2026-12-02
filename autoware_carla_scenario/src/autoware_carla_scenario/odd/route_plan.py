@@ -334,11 +334,14 @@ def _runs_back(
 
     The last run of lane changes is entered at *begin* when it starts on
     the first lanelet, else at the beginning of the lanelet it starts on,
-    reached by following the one before.  That point, carried abreast
-    across each lane changed to, is compared with *end* on the last
-    lanelet: a lane beside that starts earlier (staggered) has room behind
-    it, which a comparison on the first lanelet of the run, whose arc
-    lengths start at 0, would not see.
+    reached by following the one before.  It is behind when either of two
+    comparisons says so: that point carried abreast across each lane
+    changed to and compared with *end* on the last lanelet, or *end*
+    carried back across them and compared with that point on the first.
+    Abreast is clamped to each lane's ends, which can only hide a point
+    behind, never make one: carried forward it is hidden where a lane of
+    the run is shorter than the point is far along (it ends abreast of
+    less), carried back where a lane beside starts earlier (staggered).
     """
     last = len(lanelets) - 1
     first = last
@@ -355,10 +358,18 @@ def _runs_back(
         if first == 0
         else 0.0
     )
-    for i in range(first, last):
-        u = _abreast(lanelets[i], lengths[i], u, lanelets[i + 1], lengths[i + 1])
     at = _along(lanelets[last], lengths[last], _clamp(end.s, lengths[last]))
-    return at < u - _ABREAST_TOLERANCE
+    forward = u
+    for i in range(first, last):
+        forward = _abreast(
+            lanelets[i], lengths[i], forward, lanelets[i + 1], lengths[i + 1]
+        )
+    if at < forward - _ABREAST_TOLERANCE:
+        return True
+    back = at
+    for i in range(last - 1, first - 1, -1):
+        back = _abreast(lanelets[i + 1], lengths[i + 1], back, lanelets[i], lengths[i])
+    return back < u - _ABREAST_TOLERANCE
 
 
 def _round_leg(

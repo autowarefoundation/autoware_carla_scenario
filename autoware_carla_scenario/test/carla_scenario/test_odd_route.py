@@ -668,6 +668,39 @@ class TestALegBehindItsStartOnTheLaneBeside:
         assert _runs_back(path, begin, Lanelet2Pose(115, 2.0), graph)
         assert not _runs_back(path, begin, Lanelet2Pose(115, 20.0), graph)
 
+    @pytest.mark.parametrize(
+        ("start", "goal", "path"),
+        [
+            (Lanelet2Pose(112, 9.84), Lanelet2Pose(113, 1.33), [112, 113]),
+            (Lanelet2Pose(140, 88.94), Lanelet2Pose(143, 76.42), [140, 141, 142, 143]),
+        ],
+        ids=["112-113", "140-143"],
+    )
+    def test_past_the_end_of_a_shorter_lane_beside(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        start: Lanelet2Pose,
+        goal: Lanelet2Pose,
+        path: list[int],
+    ) -> None:
+        """The start is abreast past the end of a shorter lane of the run
+        (113, 1.5 m; 142 and 143), where carried forward clamps: the goal,
+        8.6 m and 12.3 m behind, is found behind carried back (#2807)."""
+        from autoware_carla_scenario.odd.route_plan import _runs_back, route_lanelets
+
+        lanelet_map, graph = nishishinjuku
+        layer = lanelet_map.laneletLayer
+        assert _runs_back([layer[i] for i in path], start, goal, graph)
+        ids = [
+            int(ll.id)
+            for ll in route_lanelets(
+                PlannedRoute(start=start, goal=goal), lanelet_map, graph
+            )
+        ]
+        # Round the block, not the lane changes alone.
+        assert ids[0] == path[0] and ids[-1] == path[-1]
+        assert len(ids) > len(path) + 10
+
     def test_a_two_way_road_is_driven_the_other_way_round(self) -> None:
         """On a *bidirectional* graph the leg takes the lanes against their
         direction rather than change lanes to behind (#2807)."""
