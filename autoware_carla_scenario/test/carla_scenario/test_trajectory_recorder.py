@@ -21,7 +21,10 @@ from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.debug_markers import DebugMarkers, DebugPolyline
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
 from autoware_carla_scenario.ego_plan import EgoPlan, PlanMarkers, ego_plan_markers
+from autoware_carla_scenario import trajectory_recorder
 from autoware_carla_scenario.trajectory_recorder import (
+    CANVAS_CONFIG_ENV,
+    CANVAS_PLUGIN_ENV,
     DRAFT7_SCHEMA_PATH,
     SCHEMA_PATH,
     SCHEMA_VERSION,
@@ -296,6 +299,7 @@ def test_it_writes_the_world_actors_and_each_tick(tmp_path: Path) -> None:
     assert [r["type"] for r in records] == [
         "world",
         "map",
+        "sensors",
         "traffic_light",
         "actor",
         "rear_axle",
@@ -308,15 +312,15 @@ def test_it_writes_the_world_actors_and_each_tick(tmp_path: Path) -> None:
         "map": "Carla/Maps/Town10HD_Opt",
         "episode": 7,
     }
-    assert records[2]["opendrive_id"] == "42"
-    assert records[2]["boxes"] == [[10.0, 20.0, 5.0, 0.2, 0.3, 0.6, 180.0]]
-    assert records[2]["stops"] == [[5.0, 18.0, 0.0, -90.0]]
+    assert records[3]["opendrive_id"] == "42"
+    assert records[3]["boxes"] == [[10.0, 20.0, 5.0, 0.2, 0.3, 0.6, 180.0]]
+    assert records[3]["stops"] == [[5.0, 18.0, 0.0, -90.0]]
     # Only vehicles/walkers are recorded; the camera is looked up once and skipped.
-    assert records[3]["id"] == 1 and records[3]["role"] == "Ego"
+    assert records[4]["id"] == 1 and records[4]["role"] == "Ego"
     # The ego's rear axle: half its box's half-length (-0.5 * extent.x, a
     # quarter of its length) behind, the vehicle having no wheels.
-    assert records[4] == {"type": "rear_axle", "id": 1, "offset": -1.225}
-    first, second = records[5], records[6]
+    assert records[5] == {"type": "rear_axle", "id": 1, "offset": -1.225}
+    first, second = records[6], records[7]
     assert first["actors"] == [[1, 0.0, 1.0, 0.0, 0.0, 0.0, 90.0, 0.0, 0.0, 0.0]]
     assert first["control"] == {"1": [0.5, 0.0, 0.0, 1]}
     assert first["angular_velocity"] == {"1": [0.0, 0.0, 0.0]}
@@ -393,7 +397,7 @@ def test_records_without_an_ego_or_a_light_change_follow_the_schema(
     recorder.close()
 
     records = _lines(recorder.path)
-    assert records[2]["opendrive_id"] == ""
+    assert records[3]["opendrive_id"] == ""
     assert [r["type_id"] for r in records if r["type"] == "actor"] == [
         "walker.pedestrian.0001",
         "vehicle.tesla.model3",
@@ -639,6 +643,7 @@ def test_ticks_without_vehicles_are_not_written(tmp_path: Path) -> None:
     assert [r["type"] for r in _lines(recorder.path)] == [
         "world",
         "map",
+        "sensors",
         "traffic_light",
     ]
 
@@ -790,6 +795,130 @@ def test_the_map_record_names_and_hashes_the_files_the_run_read(tmp_path: Path) 
     assert record["projector_type"] is None
 
 
+def _sensors_record(tmp_path: Path) -> dict:
+    recorder = TrajectoryRecorder(
+        tmp_path / "s.trajectory.jsonl", None, None, None, None
+    )
+    recorder.start(_World())
+    recorder.close()
+    [record] = [r for r in _lines(recorder.path) if r["type"] == "sensors"]
+    return record
+
+
+def test_the_sensors_record_says_the_server_drew_the_frames(tmp_path: Path) -> None:
+    """Nothing applied carla_canvas, so CARLA rendered them."""
+    record = _sensors_record(tmp_path)
+    assert record["renderer"] == "carla"
+    assert record["config"] is None
+    assert record["client"] is None
+    assert record["plugin"] is None
+    _draft7_validator().validate(record)
+
+
+def test_the_sensors_record_names_and_hashes_the_canvas_configuration(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """What drew the frames is what `use_canvas` applied, not what was asked for."""
+    config = tmp_path / "canvas.yaml"
+    config.write_bytes(b"renderer:\n  endpoint: localhost:50061\n")
+    monkeypatch.setenv(CANVAS_CONFIG_ENV, str(config))
+    monkeypatch.setenv(CANVAS_PLUGIN_ENV, "/opt/libtypesafe_carla_canvas.so")
+
+    record = _sensors_record(tmp_path)
+    assert record["renderer"] == "carla_canvas"
+    assert record["config"] == {
+        "path": str(config.resolve()),
+        "sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
+        "bytes": config.stat().st_size,
+    }
+    assert record["plugin"] == "/opt/libtypesafe_carla_canvas.so"
+    _draft7_validator().validate(record)
+
+
+def test_two_canvas_configurations_at_one_path_are_told_apart(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The point of the digest: a path says nothing about what the file held."""
+    config = tmp_path / "canvas.yaml"
+    monkeypatch.setenv(CANVAS_CONFIG_ENV, str(config))
+    monkeypatch.setenv(CANVAS_PLUGIN_ENV, "/opt/libtypesafe_carla_canvas.so")
+
+    config.write_bytes(b"renderer:\n  endpoint: a\n")
+    first = _sensors_record(tmp_path)
+    config.write_bytes(b"renderer:\n  endpoint: b\n")
+    second = _sensors_record(tmp_path)
+
+    assert first["config"]["path"] == second["config"]["path"]
+    assert first["config"]["sha256"] != second["config"]["sha256"]
+
+
+def test_the_sensors_record_names_the_client_that_drew_them(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = tmp_path / "canvas.yaml"
+    config.write_bytes(b"renderer: {}\n")
+    monkeypatch.setenv(CANVAS_CONFIG_ENV, str(config))
+    monkeypatch.setenv(CANVAS_PLUGIN_ENV, "/opt/libtypesafe_carla_canvas.so")
+    monkeypatch.setattr(
+        trajectory_recorder,
+        "_canvas_client",
+        lambda: {"name": "carla-canvas", "version": "0.2.3"},
+    )
+
+    record = _sensors_record(tmp_path)
+    assert record["client"] == {"name": "carla-canvas", "version": "0.2.3"}
+    _draft7_validator().validate(record)
+
+
+def test_a_client_that_is_not_installed_leaves_the_version_null(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """carla_canvas is not a dependency of this package; the test host has none."""
+    config = tmp_path / "canvas.yaml"
+    config.write_bytes(b"renderer: {}\n")
+    monkeypatch.setenv(CANVAS_CONFIG_ENV, str(config))
+    monkeypatch.setenv(CANVAS_PLUGIN_ENV, "/opt/libtypesafe_carla_canvas.so")
+
+    record = _sensors_record(tmp_path)
+    assert record["client"] is None
+    _draft7_validator().validate(record)
+
+
+def test_a_canvas_configuration_that_cannot_be_read_does_not_cost_the_log(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """As with the map's files: the field is null and the run goes on."""
+    monkeypatch.setenv(CANVAS_CONFIG_ENV, str(tmp_path / "gone.yaml"))
+    monkeypatch.setenv(CANVAS_PLUGIN_ENV, "/opt/libtypesafe_carla_canvas.so")
+
+    record = _sensors_record(tmp_path)
+    assert record["renderer"] == "carla_canvas"
+    assert record["config"] is None
+    _draft7_validator().validate(record)
+
+
+def test_a_configuration_without_a_plugin_is_not_carla_canvas_drawing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """typesafe_carla hands the measurements over only when the plugin is set."""
+    config = tmp_path / "canvas.yaml"
+    config.write_bytes(b"renderer: {}\n")
+    monkeypatch.setenv(CANVAS_CONFIG_ENV, str(config))
+    monkeypatch.delenv(CANVAS_PLUGIN_ENV, raising=False)
+
+    assert _sensors_record(tmp_path)["renderer"] == "carla"
+
+
+def test_the_sensors_record_follows_the_map(tmp_path: Path) -> None:
+    recorder = TrajectoryRecorder(
+        tmp_path / "s.trajectory.jsonl", None, None, None, None
+    )
+    recorder.start(_World())
+    recorder.close()
+    types = [r["type"] for r in _lines(recorder.path)]
+    assert types[:3] == ["world", "map", "sensors"]
+
+
 def test_the_map_record_carries_the_loaded_lanelet2_maps_offsets(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -836,14 +965,15 @@ def test_the_warmup_record_says_where_the_recording_and_the_file_start(
     recorder.record(world, 0.0)
     recorder.close()
     records = _lines(recorder.path)
-    assert [r["type"] for r in records][:5] == [
+    assert [r["type"] for r in records][:6] == [
         "world",
         "map",
+        "sensors",
         "traffic_light",
         "warmup",
         "actor",
     ]
-    assert records[3] == {
+    assert records[4] == {
         "type": "warmup",
         "ticks": 66,
         "start_frame": 34,
@@ -902,7 +1032,7 @@ def test_actors_that_come_later_and_go_are_written_when_they_do(tmp_path) -> Non
     recorder.close()
 
     records = [r for r in _lines(recorder.path) if r["type"] != "traffic_light"]
-    kinds = [(r["type"], r.get("id")) for r in records[3:]]
+    kinds = [(r["type"], r.get("id")) for r in records[4:]]
     assert kinds == [
         ("actor", 1),
         ("rear_axle", 1),
