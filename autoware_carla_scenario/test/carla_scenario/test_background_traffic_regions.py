@@ -221,3 +221,163 @@ def test_a_region_of_hydra_nodes_with_composites_matches_as_plain_dicts() -> Non
     assert LaneletRegion(list(nodes)).lanelet_ids == expected
     sink = TrafficSinkAction(nodes)
     assert sink._region.lanelet_ids == expected
+
+
+class TestSourceOutsideSink:
+    """The run's source places no vehicle where its sink removes one (#2765).
+
+    The default source ("not a junction, at least 20 m") and sink ("no
+    successor") both held a long dead-end road lanelet, so a vehicle the source
+    placed there was removed on the sink's first tick.
+    """
+
+    @staticmethod
+    def _registered(seed: int = 0) -> tuple[TrafficSourceAction, TrafficSinkAction]:
+        import typesafe_carla.carla as carla
+        from hydra import compose, initialize_config_dir
+
+        from autoware_carla_scenario import BaseScenario, EgoConfig, SpawnTransform
+        from autoware_carla_scenario.examples.run import add_background_traffic
+
+        class _Scenario(BaseScenario):
+            def setup(self) -> None: ...
+
+            def is_done(self) -> bool:
+                return True
+
+        scenario = _Scenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0, y=0, z=0))
+                ),
+                vehicle_type="vehicle.mini.cooper",
+            )
+        )
+        with initialize_config_dir(config_dir=str(_CONFIG.parent), version_base=None):
+            cfg = compose(
+                config_name="config",
+                overrides=[
+                    "background_traffic.enabled=true",
+                    f"background_traffic.seed={seed}",
+                ],
+            )
+        add_background_traffic(cfg, scenario)
+        (source,) = scenario._init_actions
+        (sink,) = [
+            a for a in scenario._pre_tick_actions if isinstance(a, TrafficSinkAction)
+        ]
+        assert isinstance(source, TrafficSourceAction)
+        return source, sink
+
+    def test_the_default_source_and_sink_do_not_intersect(self) -> None:
+        source, sink = self._registered()
+        source_ids = set(source._region.lanelet_ids)
+        assert source_ids
+        assert sink._region.lanelet_ids
+        assert source_ids.isdisjoint(sink._region.lanelet_ids)
+        # Only the sink's lanelets are left out of the configured source.
+        configured = LaneletRegion(_defaults()["source"]["constraints"]).lanelet_ids
+        assert source_ids == set(configured) - set(sink._region.lanelet_ids)
+
+    def test_the_sink_removes_none_the_source_placed_on_its_first_tick(
+        self,
+    ) -> None:
+        placed = 0
+        for seed in range(30):
+            source, sink = self._registered(seed)
+            backend = _Backend()
+            source.set_traffic_backend(backend)
+            source.execute(None)  # type: ignore[arg-type]
+            placed += len(backend.vehicles)
+            sink.set_traffic_backend(backend)
+            sink.execute(None)  # type: ignore[arg-type]
+            assert backend.removed == [], f"seed {seed}"
+        assert placed
+
+    def test_a_sink_that_does_not_overlap_leaves_the_seeded_draws_alone(
+        self,
+    ) -> None:
+        import math
+
+        from autoware_carla_scenario.coordinate import lanelet_length
+
+        # One dead end as the sink, and as the source the default source's
+        # lanelets more than 150 m from it: neither shares an id nor touches.
+        sink = [{"type": "equals", "value": _DEAD_END}]
+        sx, sy, _ = _at(_DEAD_END, lanelet_length(_DEAD_END) / 2)
+        far = [
+            lanelet_id
+            for lanelet_id in LaneletRegion(
+                _defaults()["source"]["constraints"]
+            ).lanelet_ids
+            if all(
+                math.hypot(x - sx, y - sy) > 150.0
+                for x, y, _ in (
+                    _at(lanelet_id, s) for s in (0.0, lanelet_length(lanelet_id))
+                )
+            )
+        ]
+        assert len(far) > 20
+        configured = [{"type": "in_set", "values": far}]
+        placed = []
+        for avoid in (None, sink):
+            action = TrafficSourceAction(
+                configured, initial_vehicles=20, min_gap_m=20.0, seed=2765, avoid=avoid
+            )
+            backend = _Backend()
+            action.set_traffic_backend(backend)
+            action.execute(None)  # type: ignore[arg-type]
+            placed.append((action._region.lanelet_ids, backend.vehicles))
+        assert placed[0][0] == far
+        assert len(placed[0][1]) == 20
+        assert placed[0] == placed[1]
+
+    def test_empty_constraints_are_refused_even_with_something_to_avoid(
+        self,
+    ) -> None:
+        # With avoid the region's list is never empty: [] took every road
+        # lanelet but the sink's, where the contract refuses it (#2191).
+        with pytest.raises(ValueError, match="at least one constraint"):
+            TrafficSourceAction([], avoid=_defaults()["sink"]["constraints"])
+
+    def test_an_empty_avoided_region_is_not_warned_about(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A map with no dead ends: the sink says so itself, once.
+        nothing = [{"type": "in_set", "values": [-1]}]
+        action = TrafficSourceAction(
+            _defaults()["source"]["constraints"],
+            initial_vehicles=1,
+            seed=0,
+            avoid=nothing,
+            label="bg",
+        )
+        backend = _Backend()
+        action.set_traffic_backend(backend)
+        with caplog.at_level("WARNING"):
+            action.execute(None)  # type: ignore[arg-type]
+        assert len(backend.vehicles) == 1
+        assert caplog.records == []
+
+    def test_a_source_wholly_inside_what_it_avoids_places_none_with_a_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        sink = _defaults()["sink"]["constraints"]
+        action = TrafficSourceAction(sink, initial_vehicles=5, seed=0, avoid=sink)
+        backend = _Backend()
+        action.set_traffic_backend(backend)
+        with caplog.at_level("WARNING"):
+            action.execute(None)  # type: ignore[arg-type]
+        assert backend.vehicles == {}
+        assert "TrafficSourceAction 'traffic_source': the constraints match no" in (
+            caplog.text
+        )
+
+    @pytest.mark.parametrize("avoid", [None, []])
+    def test_nothing_to_avoid_leaves_the_source_as_configured(
+        self, avoid: Optional[list[Any]]
+    ) -> None:
+        configured = _defaults()["source"]["constraints"]
+        action = TrafficSourceAction(configured, avoid=avoid)
+        assert action._avoid is None
+        assert action._region.lanelet_ids == LaneletRegion(configured).lanelet_ids
