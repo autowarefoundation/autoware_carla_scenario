@@ -8,6 +8,7 @@ y = -1.75, 3.5 m wide.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from typing import Any, Optional
 
@@ -19,6 +20,7 @@ from autoware_carla_scenario import (
     URBAN_CONSTRUCTION,
     ConstructionSettings,
     ConstructionZoneAction,
+    ElapsedTimeCondition,
 )
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions import spawn as prop_module
@@ -760,6 +762,36 @@ def test_the_zone_is_cleared_by_each_vehicle_s_height_where_it_is_known(
     _run(action, world, [0.0])
     assert asked == {-80.0: True, -70.0: False}
     assert backend.removed == ["high", "unknown"]
+
+
+@pytest.mark.parametrize("fired_at", [3.0, 5.0])
+def test_a_zone_triggered_once_its_window_has_closed_is_never_placed(
+    fired_at: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A trigger at or after end_time (both absolute) would place the zone and
+    clear it away on one tick: every prop spawned and destroyed, the lane
+    closed and reopened, real background vehicles removed, for a zone that
+    never stands (#2719).  It is not placed, says so once, and completes."""
+    world, backend = _World(), _Backend()
+    action = ConstructionZoneAction(
+        rm.W_IN1,
+        20.0,
+        70.0,
+        SHORT,
+        start_time=1.0,
+        end_time=3.0,
+        condition=ElapsedTimeCondition(fired_at, label="late"),
+    )
+    action.set_traffic_backend(backend)  # type: ignore[arg-type]
+    with caplog.at_level(logging.WARNING):
+        _run(action, world, [0.0, 2.0, fired_at, fired_at + 0.1, fired_at + 0.2])
+    assert world.spawned == [] and action.prop_count == 0
+    assert backend.removed == [] and backend.closed == []
+    assert backend.reopened == []
+    assert action.cleared and action.state is ActionState.COMPLETE
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "not placed" in warnings[0]
+    assert action.label in warnings[0]
 
 
 def test_what_the_action_refuses() -> None:

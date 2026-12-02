@@ -119,20 +119,32 @@ class DespawnAction(BaseAction):
 
             if remove_prop(self._name):
                 logger.info("%s: prop '%s' removed", self.label, self._name)
-            else:
+            elif self._report_missing():
+                # Gone already: a repeating despawn finds it so on every
+                # firing, said once (#2719).
                 logger.warning("%s: no prop '%s' to remove", self.label, self._name)
             return
-        actor_id = despawn_entity(world, self._entity_name, self.label)
-        if actor_id is not None:
-            gone: int = actor_id
-            self._despawned.append((self._entity_name, gone))
+        actor_id = despawn_entity(world, self._entity_name, self.label, warn=False)
+        if actor_id is None:
+            # Gone already: a repeating despawn finds it so on every firing,
+            # said once (#2719, as #2430 for the other actions).
+            if self._report_missing():
+                logger.warning(
+                    "%s: '%s' is not in the world", self.label, self._entity_name
+                )
+            return
+        gone: int = actor_id
+        self._despawned.append((self._entity_name, gone))
 
 
-def despawn_entity(world: "carla.World", name: str, label: str) -> Optional[int]:
+def despawn_entity(
+    world: "carla.World", name: str, label: str, *, warn: bool = True
+) -> Optional[int]:
     """Take the vehicle or pedestrian *name* out of the world: its traffic
     backend lets go of it, the collision log stops hearing it, its actor is
     destroyed and the entity unregistered.  Its actor's id (``-1`` if it had
-    none), or ``None`` when no such entity is in the world (logged)."""
+    none), or ``None`` when no such entity is in the world (logged, unless
+    *warn* is false: the caller says so itself)."""
     actor: Optional["carla.Actor"] = None
     vehicle = find_vehicle_entity(name)
     if vehicle is not None:
@@ -150,7 +162,8 @@ def despawn_entity(world: "carla.World", name: str, label: str) -> Optional[int]
     else:
         pedestrian = find_pedestrian_entity(name)
         if pedestrian is None:
-            logger.warning("%s: '%s' is not in the world", label, name)
+            if warn:
+                logger.warning("%s: '%s' is not in the world", label, name)
             return None
         actor = pedestrian.actor
         pedestrian.release_from_traffic(world)

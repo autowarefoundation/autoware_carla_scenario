@@ -18,9 +18,10 @@ one label own their own props, #2013).  Then, as TeraSim's ``initialize``:
 
 TeraSim's ``full_lane`` places no object, only closes the lane; in CARLA a
 closure nobody sees is one Autoware drives into, so the objects are always
-placed.  At ``end_time`` the props are removed and the lane reopened; when the
-run ends, the lane is reopened and the runner takes the props away with every
-other (:func:`~.spawn.clear_props`).
+placed.  At ``end_time`` the props are removed and the lane reopened; a zone
+whose ``end_time`` has passed before it would be placed is never placed (said
+once).  When the run ends, the lane is reopened and the runner takes the
+props away with every other (:func:`~.spawn.clear_props`).
 """
 
 from __future__ import annotations
@@ -209,10 +210,30 @@ class ConstructionZoneAction(_BackendAction):
         # elapsed is a running sum of the tick, so a time that is a whole
         # number of ticks can come out a hair short of it; without the
         # tolerance the zone would appear (and go) one tick late.
+        over = False
+        closes = 0.0
+        if self._end_time is not None:
+            closes = self._end_time
+            over = self._elapsed >= closes - 1e-9
+        if not self._placed and over:
+            # Its window closed before it was placed (a trigger, or a long
+            # tick, after end_time): placing it would only spawn and destroy
+            # every prop, close and reopen the lane, and take real background
+            # vehicles off the road for a zone that never stands (#2719).
+            # Read with _clear's tolerance, so a zone due to go on this very
+            # tick is not placed either.
+            logger.warning(
+                "%s: not placed -- at %.3f s its window (%.3f s to %.3f s) has closed",
+                self.label,
+                self._elapsed,
+                self._start_time,
+                closes,
+            )
+            self._cleared = True
+            return
         if not self._placed and self._elapsed >= self._start_time - 1e-9:
             self._place(world)
-        end = self._end_time
-        if self._placed and end is not None and self._elapsed >= end - 1e-9:
+        if self._placed and over:
             self._clear(world)
 
     def close(self) -> None:
