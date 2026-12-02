@@ -2452,11 +2452,11 @@ The copy goes to `~/.cache/autoware_carla_scenario/viewer/rerun-web-viewer/<vers
 `VIEWER_RERUN_WEB_VIEWER` overrides where the viewer comes from: an unpacked
 copy of the package (a directory), a mirror of it (a URL), or `none` for no
 embedded viewer (the page then names the recording only). A directory that
-lacks one of the package's files (`index.js`, `re_viewer.js`,
-`re_viewer_bg.wasm`, `package.json`), or a path naming no directory, is warned
-about once, naming what is missing: a relative or `~` path then falls back to
-the cached copy, else the CDN, and an absolute one is taken as a URL on the
-viewer's own host.
+lacks a file of the package (`index.js`, `re_viewer.js`, `re_viewer_bg.wasm`,
+`package.json`), or a relative or `~` path naming none, falls back to the
+cached copy, else the CDN, with a warning (once) naming what is missing; an
+absolute path naming no directory is taken as a URL on the viewer's own host
+(a mirror).
 
 ### Results on the ODD
 

@@ -229,6 +229,18 @@ def test_a_missing_absolute_path_is_used_as_a_url(tmp_path: Path) -> None:
     problem = web_viewer_paths.setting_problem(str(tmp_path / "typo"))
     assert problem is not None
     assert f"asks for {tmp_path / 'typo'}/index.js" in problem
+    assert "if this is not a mirror path on this host" in problem
+    assert web_viewer_paths.is_mirror_path(str(tmp_path / "typo"))
+
+
+def test_only_an_absolute_path_naming_no_directory_is_a_mirror_path(
+    tmp_path: Path,
+) -> None:
+    assert web_viewer_paths.is_mirror_path("/static/rerun-wv")
+    assert not web_viewer_paths.is_mirror_path(str(tmp_path))
+    assert not web_viewer_paths.is_mirror_path("typo")
+    assert not web_viewer_paths.is_mirror_path("~/typo-viewer")
+    assert not web_viewer_paths.is_mirror_path("https://mirror.example/wv")
 
 
 @pytest.mark.parametrize(
@@ -259,12 +271,23 @@ def test_the_viewer_warns_once_per_setting(
     warnings = [r.getMessage() for r in caplog.records if "lacks" in r.getMessage()]
     assert len(warnings) == 1
     assert "re_viewer.js, re_viewer_bg.wasm, package.json" in warnings[0]
+    assert all(r.levelname == "WARNING" for r in caplog.records)
     caplog.clear()
+    monkeypatch.setenv("VIEWER_RERUN_WEB_VIEWER", "~/typo-viewer")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with caplog.at_level("INFO", logger=recordings.logger.name):
+        assert recordings.web_viewer().source == "cdn"
+    noted = [r for r in caplog.records if "names no directory" in r.getMessage()]
+    assert [r.levelname for r in noted] == ["WARNING"]
+    caplog.clear()
+    # An absolute path naming no directory may be a mirror on this host:
+    # noted at INFO, once.
     monkeypatch.setenv("VIEWER_RERUN_WEB_VIEWER", str(tmp_path / "typo"))
-    with caplog.at_level("WARNING", logger=recordings.logger.name):
+    with caplog.at_level("INFO", logger=recordings.logger.name):
         assert recordings.web_viewer().source == "url"
         assert recordings.web_viewer().source == "url"
-    assert len([r for r in caplog.records if "used as a URL" in r.getMessage()]) == 1
+    noted = [r for r in caplog.records if "used as a URL" in r.getMessage()]
+    assert [r.levelname for r in noted] == ["INFO"]
 
 
 def test_the_app_serves_exactly_the_files_a_copy_must_hold() -> None:

@@ -60,6 +60,7 @@ from .web_viewer_paths import _cache_root as _cache_root
 from .web_viewer_paths import _complete as _complete
 from .web_viewer_paths import cdn_url as cdn_url
 from .web_viewer_paths import configured_viewer as configured_viewer
+from .web_viewer_paths import is_mirror_path as is_mirror_path
 from .web_viewer_paths import local_package as local_package
 from .web_viewer_paths import missing_files as missing_files
 from .web_viewer_paths import recording_path as recording_path
@@ -273,13 +274,19 @@ _warned_settings: set[str] = set()
 
 def _warn_about_setting(env: str) -> None:
     """Warn, once per value, when the setting names a path on this machine
-    that is not a complete web viewer (``setting_problem()``)."""
+    that is not a complete web viewer (``setting_problem()``); an absolute
+    path naming no directory may be a mirror on this host, so it is only
+    noted (INFO)."""
     with _locks_guard:
         if env in _warned_settings:
             return
         _warned_settings.add(env)
     problem = setting_problem(env)
-    if problem is not None:
+    if problem is None:
+        return
+    if is_mirror_path(env):
+        logger.info("%s", problem)
+    else:
         logger.warning("%s", problem)
 
 

@@ -35,6 +35,7 @@ __all__ = [
     "WebViewer",
     "cdn_url",
     "configured_viewer",
+    "is_mirror_path",
     "local_package",
     "missing_files",
     "recording_path",
@@ -145,22 +146,31 @@ def local_package(env: str, cache_dir: Path) -> Optional[Path]:
     return None
 
 
+def is_mirror_path(env: str) -> bool:
+    """Whether the setting *env* is an absolute path naming no directory
+    here, which is used as a URL on this app's host: a mirror there, or a
+    mistyped directory (:func:`setting_problem` says which it may be)."""
+    return env.startswith("/") and not Path(env).is_dir()
+
+
 def setting_problem(env: str) -> Optional[str]:
     """Why the setting *env* (``VIEWER_RERUN_WEB_VIEWER``, stripped), naming
     a path on this machine, does not give the web viewer it names, or
     ``None`` when it does (or names none, or a URL): no such directory (an
-    absolute path is then used as a URL on this app's host, any other falls
-    back to the cached copy, else the CDN), or a directory without every
-    file of the viewer (named, and the same fallback)."""
+    absolute path is then used as a URL on this app's host, which may be
+    meant, a mirror there: see :func:`is_mirror_path`; any other falls back
+    to the cached copy, else the CDN), or a directory without every file of
+    the viewer (named, and the same fallback)."""
     if not env or env.lower() in _NO_VIEWER or _is_url(env):
         return None
     directory = Path(env).expanduser()
     if not directory.is_dir():
         if env.startswith("/"):
             return (
-                f"{_ENV_WEB_VIEWER}={env} names no directory on this machine; "
-                f"it is used as a URL on this app's host, so the page asks for "
-                f"{env.rstrip('/')}/index.js"
+                f"{_ENV_WEB_VIEWER}={env} is used as a URL on this app's host "
+                f"(the page asks for {env.rstrip('/')}/index.js); if this is "
+                "not a mirror path on this host, the directory it names does "
+                f"not exist: {directory}"
             )
         return (
             f"{_ENV_WEB_VIEWER}={env} names no directory ({directory}); the "
