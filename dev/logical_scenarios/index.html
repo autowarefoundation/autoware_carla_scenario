@@ -2039,6 +2039,78 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#parameters-and-the-grid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters and the grid
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Parameters and the grid">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#expressions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Expressions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sweep" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sweep
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#route-search-expressions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Route search expressions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-validator-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the validator checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#matching-semantics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2645,6 +2717,78 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#parameters-and-the-grid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters and the grid
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Parameters and the grid">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#expressions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Expressions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sweep" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sweep
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#route-search-expressions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Route search expressions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-validator-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the validator checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#matching-semantics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3168,6 +3312,18 @@ from 0.</p>
   crossing road abreast of a junction's mouth -- stops it there, on that
   road, rather than carrying the kerb along it. Faces along the route.</li>
 </ul>
+<p><strong>Between two vertices the path follows the lanes.</strong> Where a vertex and the
+next are both placed on lanes (<code>lane</code>, <code>opposite</code>, <code>crossing</code>) and the next
+is reached from the first through following lanelets -- no lane change --
+the path between them runs along those lanelets' centrelines, a point every
+2 m, the lateral offset (<code>offset</code>) moving evenly from the first vertex's to
+the next's: round a curved approach road, through a turn across a junction
+on the turn's own lanelet. A stretch the lanes do not join (a lane change, a
+<code>crosswalk</code> or <code>roadside</code> vertex, a way along the lanes more than twice the
+straight line plus 20 m) is a straight line, as is every stretch of a closed
+path or of one whose vertices wait on a time or a condition (they count the
+vertices as written). So a target needs no vertex added at its junction
+entry to stay on its lane: two vertices, its start and its end, will do.</p>
 <p>A pose the map cannot give -- no opposite lane there, no crosswalk on that
 leg, no lanelet from that approach, a <code>ds</code> running off the map -- raises when
 the action starts, naming the vertex and what is missing. The validator checks
@@ -3437,6 +3593,250 @@ card drives.</p>
   has. It takes no size; a blueprint it names must be a motorcycle's, which
   the run checks when it spawns it.</li>
 </ul>
+<h2 id="parameters-and-the-grid">Parameters and the grid<a class="headerlink" href="#parameters-and-the-grid" title="Permanent link">&para;</a></h2>
+<p>A test protocol is a matrix of cases, not one scenario: Euro NCAP's CCRs runs
+the VUT at every speed from 10 to 80 km/h against a stationary target at every
+impact location across its width, some cells Standard, some Extended, some
+not tested. One document carries the whole matrix:</p>
+<ul>
+<li><code>parameters</code> declare the numbers the scenario is written in;</li>
+<li>any number of the document may be an <strong>expression</strong> over them, <code>${...}</code>;</li>
+<li><code>sweep</code> lays out the grid -- which values each parameter takes, which
+  combinations are dropped, which are tagged what -- with the sweeper's own
+  sections (<a href="../usage/#a-grid-of-cases">A grid of cases</a>).</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">version</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ccrs_grid</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nt">title</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Car-to-Car Rear stationary (CCRs)</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="nt">timeout_seconds</span><span class="p">:</span><span class="w"> </span><span class="s">"${(target_distance_m</span><span class="nv"> </span><span class="s">+</span><span class="nv"> </span><span class="s">40)</span><span class="nv"> </span><span class="s">/</span><span class="nv"> </span><span class="s">(vut_speed_kmh</span><span class="nv"> </span><span class="s">/</span><span class="nv"> </span><span class="s">3.6)</span><span class="nv"> </span><span class="s">+</span><span class="nv"> </span><span class="s">10}"</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="nt">parameters</span><span class="p">:</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">vut_speed_kmh</span><span class="p p-Indicator">,</span><span class="nt"> default</span><span class="p">:</span><span class="w"> </span><span class="nv">50</span><span class="p p-Indicator">,</span><span class="nt"> unit</span><span class="p">:</span><span class="w"> </span><span class="nv">km/h</span><span class="p p-Indicator">,</span><span class="nt"> description</span><span class="p">:</span><span class="w"> </span><span class="nv">VUT test speed</span><span class="p p-Indicator">,</span><span class="nt"> min</span><span class="p">:</span><span class="w"> </span><span class="nv">10</span><span class="p p-Indicator">,</span><span class="nt"> max</span><span class="p">:</span><span class="w"> </span><span class="nv">80</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">impact_location_pct</span><span class="p p-Indicator">,</span><span class="nt"> default</span><span class="p">:</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="nt"> unit</span><span class="p">:</span><span class="w"> </span><span class="s">"%"</span><span class="p p-Indicator">,</span><span class="nt"> description</span><span class="p">:</span><span class="w"> </span><span class="s">"-50</span><span class="nv"> </span><span class="s">left</span><span class="nv"> </span><span class="s">edge</span><span class="nv"> </span><span class="s">..</span><span class="nv"> </span><span class="s">50</span><span class="nv"> </span><span class="s">right</span><span class="nv"> </span><span class="s">edge"</span><span class="p p-Indicator">,</span><span class="nt"> min</span><span class="p">:</span><span class="w"> </span><span class="nv">-50</span><span class="p p-Indicator">,</span><span class="nt"> max</span><span class="p">:</span><span class="w"> </span><span class="nv">50</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">vut_width_m</span><span class="p p-Indicator">,</span><span class="nt"> default</span><span class="p">:</span><span class="w"> </span><span class="nv">1.8</span><span class="p p-Indicator">,</span><span class="nt"> unit</span><span class="p">:</span><span class="w"> </span><span class="nv">m</span><span class="p p-Indicator">,</span><span class="nt"> description</span><span class="p">:</span><span class="w"> </span><span class="nv">VUT width</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">target_distance_m</span><span class="p p-Indicator">,</span><span class="nt"> default</span><span class="p">:</span><span class="w"> </span><span class="nv">100</span><span class="p p-Indicator">,</span><span class="nt"> unit</span><span class="p">:</span><span class="w"> </span><span class="nv">m</span><span class="p p-Indicator">,</span><span class="nt"> description</span><span class="p">:</span><span class="w"> </span><span class="s">"how</span><span class="nv"> </span><span class="s">far</span><span class="nv"> </span><span class="s">ahead</span><span class="nv"> </span><span class="s">of</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">VUT</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">target</span><span class="nv"> </span><span class="s">stands"</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="nt">sweep</span><span class="p">:</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="w">  </span><span class="nt">constraints</span><span class="p">:</span><span class="w">                    </span><span class="c1"># parameter -&gt; its one distribution</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="w">    </span><span class="nt">vut_speed_kmh</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">values</span><span class="p p-Indicator">,</span><span class="nt"> values</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">10</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">30</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">60</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">70</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">80</span><span class="p p-Indicator">]}]</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a><span class="w">    </span><span class="nt">impact_location_pct</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">values</span><span class="p p-Indicator">,</span><span class="nt"> values</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-50</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">-25</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">25</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50</span><span class="p p-Indicator">]}]</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a><span class="w">  </span><span class="nt">relations</span><span class="p">:</span><span class="w">                      </span><span class="c1"># a combination they do not hold for is not tested</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"vut_speed_kmh</span><span class="nv"> </span><span class="s">&gt;=</span><span class="nv"> </span><span class="s">20</span><span class="nv"> </span><span class="s">or</span><span class="nv"> </span><span class="s">impact_location_pct</span><span class="nv"> </span><span class="s">==</span><span class="nv"> </span><span class="s">0"</span>
+<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="w">  </span><span class="nt">tags</span><span class="p">:</span><span class="w">                           </span><span class="c1"># each case carries the tags that hold for it</span>
+<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a><span class="w">    </span><span class="nt">standard</span><span class="p">:</span><span class="w"> </span><span class="s">"impact_location_pct</span><span class="nv"> </span><span class="s">&gt;=</span><span class="nv"> </span><span class="s">-25</span><span class="nv"> </span><span class="s">and</span><span class="nv"> </span><span class="s">impact_location_pct</span><span class="nv"> </span><span class="s">&lt;=</span><span class="nv"> </span><span class="s">25"</span>
+<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a><span class="w">    </span><span class="nt">extended</span><span class="p">:</span><span class="w"> </span><span class="s">"impact_location_pct</span><span class="nv"> </span><span class="s">&lt;</span><span class="nv"> </span><span class="s">-25</span><span class="nv"> </span><span class="s">or</span><span class="nv"> </span><span class="s">impact_location_pct</span><span class="nv"> </span><span class="s">&gt;</span><span class="nv"> </span><span class="s">25"</span>
+<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a>
+<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a><span class="nt">route</span><span class="p">:</span>
+<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a><span class="w">  </span><span class="nt">segments</span><span class="p">:</span>
+<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="nv">lane</span><span class="p p-Indicator">,</span><span class="nt"> length</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min</span><span class="p">:</span><span class="w"> </span><span class="nv">160</span><span class="p p-Indicator">},</span><span class="nt"> shape</span><span class="p">:</span><span class="w"> </span><span class="nv">straight</span><span class="p p-Indicator">,</span><span class="nt"> lanes_left</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">max</span><span class="p">:</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">}}</span>
+<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a><span class="w">  </span><span class="nt">ego_spawn_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
+<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a><span class="w">  </span><span class="nt">ego_goal</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a>
+<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a><span class="nt">entities</span><span class="p">:</span>
+<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> kind</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> driven_by</span><span class="p">:</span><span class="w"> </span><span class="nv">autoware</span><span class="p p-Indicator">,</span><span class="nt"> initial_speed_kmh</span><span class="p">:</span><span class="w"> </span><span class="s">"${vut_speed_kmh}"</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">target</span>
+<a id="__codelineno-5-31" name="__codelineno-5-31" href="#__codelineno-5-31"></a><span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vehicle</span>
+<a id="__codelineno-5-32" name="__codelineno-5-32" href="#__codelineno-5-32"></a><span class="w">    </span><span class="nt">spawn</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">hidden</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-33" name="__codelineno-5-33" href="#__codelineno-5-33"></a>
+<a id="__codelineno-5-34" name="__codelineno-5-34" href="#__codelineno-5-34"></a><span class="nt">actions</span><span class="p">:</span>
+<a id="__codelineno-5-35" name="__codelineno-5-35" href="#__codelineno-5-35"></a><span class="w">  </span><span class="c1"># The target stands in the ego's lane, target_distance_m ahead, offset</span>
+<a id="__codelineno-5-36" name="__codelineno-5-36" href="#__codelineno-5-36"></a><span class="w">  </span><span class="c1"># across it by the impact location: on the first tick.</span>
+<a id="__codelineno-5-37" name="__codelineno-5-37" href="#__codelineno-5-37"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">target_placed</span>
+<a id="__codelineno-5-38" name="__codelineno-5-38" href="#__codelineno-5-38"></a><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">spawn</span>
+<a id="__codelineno-5-39" name="__codelineno-5-39" href="#__codelineno-5-39"></a><span class="w">    </span><span class="nt">actor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">target</span>
+<a id="__codelineno-5-40" name="__codelineno-5-40" href="#__codelineno-5-40"></a><span class="w">    </span><span class="nt">trigger</span><span class="p">:</span>
+<a id="__codelineno-5-41" name="__codelineno-5-41" href="#__codelineno-5-41"></a><span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">route_progress</span>
+<a id="__codelineno-5-42" name="__codelineno-5-42" href="#__codelineno-5-42"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="nt"> anchor</span><span class="p">:</span><span class="w"> </span><span class="nv">start</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-43" name="__codelineno-5-43" href="#__codelineno-5-43"></a><span class="w">    </span><span class="nt">params</span><span class="p">:</span>
+<a id="__codelineno-5-44" name="__codelineno-5-44" href="#__codelineno-5-44"></a><span class="w">      </span><span class="nt">speed_ms</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
+<a id="__codelineno-5-45" name="__codelineno-5-45" href="#__codelineno-5-45"></a><span class="w">      </span><span class="nt">route_pose</span><span class="p">:</span><span class="w"> </span><span class="s">"lane</span><span class="nv"> </span><span class="s">ds=${target_distance_m}</span><span class="nv"> </span><span class="s">offset=${impact_location_pct</span><span class="nv"> </span><span class="s">/</span><span class="nv"> </span><span class="s">100</span><span class="nv"> </span><span class="s">*</span><span class="nv"> </span><span class="s">vut_width_m}"</span>
+<a id="__codelineno-5-46" name="__codelineno-5-46" href="#__codelineno-5-46"></a>
+<a id="__codelineno-5-47" name="__codelineno-5-47" href="#__codelineno-5-47"></a><span class="nt">assertions</span><span class="p">:</span>
+<a id="__codelineno-5-48" name="__codelineno-5-48" href="#__codelineno-5-48"></a><span class="w">  </span><span class="nt">pass</span><span class="p">:</span>
+<a id="__codelineno-5-49" name="__codelineno-5-49" href="#__codelineno-5-49"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">route_progress</span>
+<a id="__codelineno-5-50" name="__codelineno-5-50" href="#__codelineno-5-50"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="s">"${-target_distance_m</span><span class="nv"> </span><span class="s">/</span><span class="nv"> </span><span class="s">2}"</span><span class="p p-Indicator">,</span><span class="nt"> anchor</span><span class="p">:</span><span class="w"> </span><span class="nv">end</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-5-51" name="__codelineno-5-51" href="#__codelineno-5-51"></a><span class="w">  </span><span class="nt">fail</span><span class="p">:</span>
+<a id="__codelineno-5-52" name="__codelineno-5-52" href="#__codelineno-5-52"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">collision</span>
+<a id="__codelineno-5-53" name="__codelineno-5-53" href="#__codelineno-5-53"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{}</span>
+<a id="__codelineno-5-54" name="__codelineno-5-54" href="#__codelineno-5-54"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">timeout</span>
+<a id="__codelineno-5-55" name="__codelineno-5-55" href="#__codelineno-5-55"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">timeout_seconds</span><span class="p">:</span><span class="w"> </span><span class="s">"${(target_distance_m</span><span class="nv"> </span><span class="s">+</span><span class="nv"> </span><span class="s">40)</span><span class="nv"> </span><span class="s">/</span><span class="nv"> </span><span class="s">(vut_speed_kmh</span><span class="nv"> </span><span class="s">/</span><span class="nv"> </span><span class="s">3.6)</span><span class="nv"> </span><span class="s">+</span><span class="nv"> </span><span class="s">10}"</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>This expands to 36 cases (8 speeds by 5 locations, 10 km/h at 0 % only), each
+on every route match of the map: <code>scenario-expand scenario=ccrs_grid
+++sweep.case_tags_filter=[standard]</code> lists the 22 Standard ones.</p>
+<h3 id="parameters"><code>parameters</code><a class="headerlink" href="#parameters" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>text</td>
+<td>-- (required)</td>
+<td>A lower_snake identifier (<code>^[a-z][a-z0-9_]*$</code>), not an expression function's name; unique. Expressions read it; a run sets it with <code>scenario.params.&lt;name&gt;=&lt;value&gt;</code>.</td>
+</tr>
+<tr>
+<td><code>default</code></td>
+<td>number</td>
+<td><code>0.0</code></td>
+<td>Its value when nothing sets another.</td>
+</tr>
+<tr>
+<td><code>unit</code></td>
+<td>text</td>
+<td><code>""</code></td>
+<td>Shown beside it; nothing reads it (<code>km/h</code>, <code>%</code>).</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>text</td>
+<td><code>""</code></td>
+<td>For the person editing the scenario.</td>
+</tr>
+<tr>
+<td><code>min</code>, <code>max</code></td>
+<td>number or null</td>
+<td><code>null</code></td>
+<td>Its range: a default, a <code>values</code> entry or a distribution's bound outside it is a validation error.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="expressions">Expressions<a class="headerlink" href="#expressions" title="Permanent link">&para;</a></h3>
+<p>A value that is <strong>entirely</strong> <code>${expr}</code> is the expression's number (a whole
+number is an int, so an integer field takes it); a <code>${expr}</code> <strong>inside</strong> a
+longer text is replaced by the number, formatted (12 significant digits, no
+<code>.0</code> on a whole number): <code>"lane ds=${target_distance_m} offset=${o * w}"</code>.
+They may be written in</p>
+<ul>
+<li>any parameter of an action or a condition card -- triggers, waypoint
+  conditions (<code>advance_conditions</code>), assertions, nested <code>all</code> / <code>any</code> / <code>not</code>
+  trees -- including a route vertex list (rows or the text form) and a spawn
+  card's <code>route_pose</code>;</li>
+<li>an entity's <code>initial_speed_kmh</code>, and the document's <code>timeout_seconds</code>;</li>
+<li>the route search's <code>ego_spawn_s</code>, <code>ego_goal_margin</code> and every length
+  bound: a segment's <code>length.min</code> / <code>length.max</code> and a junction path's
+  <code>before</code> / <code>after</code> bounds (<a href="#route-search-expressions">Route search expressions</a>).</li>
+</ul>
+<p>The document stores an expression as written, and the editor shows it so; it
+is replaced by its number when the scenario is compiled for a run
+(<code>compile_document(document, params=...)</code>,
+<code>autoware_carla_scenario.authoring.parameters.resolve_document</code>).</p>
+<p>An expression holds numbers, parameter names, <code>+ - * / ** %</code>, a unary <code>-</code>,
+parentheses, <code>abs</code>, <code>min</code>, <code>max</code>, <code>sqrt</code>, <code>round</code>, <code>floor</code>, <code>ceil</code>, the
+comparisons <code>&lt; &lt;= &gt; &gt;= == !=</code> (chained too), <code>and</code> / <code>or</code> / <code>not</code> and
+<code>a if c else b</code>. It is parsed with Python's <code>ast</code> and walked, never run:
+attribute access (<code>a.b</code>), subscripts, strings and any other call are refused.
+A <code>${...}</code> that is a dotted key or a resolver (<code>${map.no_3d_model_lanelet_ids}</code>,
+<code>${oc.env:HOME}</code>) is a Hydra interpolation and left alone.</p>
+<h3 id="sweep"><code>sweep</code><a class="headerlink" href="#sweep" title="Permanent link">&para;</a></h3>
+<p>The sweeper's sections over the parameters' names
+(<a href="../usage/#a-grid-of-cases">A grid of cases</a>,
+<a href="../usage/#relations-between-parameters-z3">Relations between parameters</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>constraints</code></td>
+<td>parameter -&gt; <code>[{type: values, values: [...]}]</code> (each value a case; several such parameters, their product), <code>[{type: uniform, low, high}]</code> or <code>[{type: normal, mean, std, low?, high?}]</code> (drawn <code>samples</code> times per case).</td>
+</tr>
+<tr>
+<td><code>derived</code></td>
+<td>parameter -&gt; an expression (the relations' grammar: <code>+ - * /</code>, <code>abs</code>, <code>min</code>, <code>max</code>) over the enumerated parameters, earlier derived ones and the defaults, worked out per combination: Euro NCAP CCRm's target speed tied to the VUT's, <code>{gvt_speed_kmh: "vut_speed_kmh / 2"}</code>. Not over a drawn one.</td>
+</tr>
+<tr>
+<td><code>relations</code></td>
+<td>conditions every case meets; a combination they do not hold for is dropped (an N/A cell).</td>
+</tr>
+<tr>
+<td><code>tags</code></td>
+<td>tag -&gt; condition; a case carries every tag that holds for it, <code>scenario.case_tags=[standard]</code>.</td>
+</tr>
+<tr>
+<td><code>samples</code>, <code>seed</code></td>
+<td>as <code>sweep.samples</code> / <code>sweep.seed</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>An export renders it into the config's <code>sweep</code>, each parameter spelled as its
+key, <code>scenario.params.&lt;name&gt;</code>, with the parameters' defaults as
+<code>sweep.defaults</code> (what a key a case does not set holds), and declares
+<code>scenario.params.&lt;name&gt;: null</code> for each parameter and <code>scenario.case_tags:
+[]</code>. Like the route search, it is copied at export time: re-export after
+changing it. Each expanded case runs with its values as
+<code>scenario.params.&lt;name&gt;=&lt;value&gt;</code> overrides; the run
+(<code>DeclarativeScenario</code>, <code>scenario.params</code>) compiles the document at them, a
+parameter no override sets taking its default. The ego's initial speed, which
+the runner reads from <code>ego.initial_speed_kmh</code> before the scenario is built,
+reads the run's parameters too: an export writes it
+<code>${scenario_document:'&lt;id&gt;',ego.initial_speed_kmh,${scenario.params}}</code>.</p>
+<p><code>sweep.case_tags_filter</code> (a run's option, not the document's) keeps the cases
+carrying at least one of the tags it lists, before <code>sweep.case_index</code> counts
+them. With a route search, every combination runs on every match:
+<code>scenario.route.case_count</code> is then the number of cases on the map, combinations
+times matches, which the gate's case coverage counts against.</p>
+<h3 id="route-search-expressions">Route search expressions<a class="headerlink" href="#route-search-expressions" title="Permanent link">&para;</a></h3>
+<p>A protocol run at 10 to 130 km/h needs a straight of some 40 m at the low end
+and over 200 m at the high one: a fixed <code>length.min</code> either drops every fast
+case or lets slow cases start where no test track would. So a route search's
+distances and lengths may be expressions too:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>route:
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>  segments:
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    - kind: lane
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>      length: {min: "${vut_speed_kmh / 3.6 * 6 + target_distance_m}", max: 300}
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>  ego_spawn_s: "${min(5, vut_speed_kmh / 10)}"
+</code></pre></div>
+<ul>
+<li><strong>A run</strong> compiles the document at its parameters, so a run that was not
+  expanded searches its map with the route its values make.</li>
+<li><strong>The expansion</strong> (<code>scenario-expand</code>, the <code>lanelet_constraint</code> sweeper)
+  evaluates the export's <code>sweep.route</code> for each combination of the grid --
+  each name read as <code>scenario.params.&lt;name&gt;</code>: the combination's value, else the
+  run's override, the config's or <code>sweep.defaults</code>' -- and searches the map
+  once per distinct route the combinations give (a speed tied route searched
+  once per speed, whatever the impact locations). Each combination then runs
+  on each of <em>its</em> matches: cases are combinations times their own matches,
+  and a combination whose route the map does not have runs nowhere (the log
+  says how many searches there were). <code>scenario.route.case_count</code> is the
+  number of all those cases on the map.</li>
+<li><strong>The export</strong> keeps the expressions in <code>sweep.route</code> as written, escaped
+  (<code>\${...}</code>) so that Hydra does not take them for interpolations; they
+  name the document's parameters, not config keys.</li>
+</ul>
+<p>A route expression may not read a parameter a distribution draws (<code>uniform</code>,
+<code>normal</code>): the draws are made after the route is searched (refused when the
+sweep is expanded). The validator evaluates the route at the defaults and at
+each grid point like every other expression; a value its field refuses -- a
+negative length, a <code>min</code> above the <code>max</code> -- is an error at the field naming the
+point (<code>route.ego_spawn_s: At vut_speed_kmh=10: Input should be greater than
+or equal to 0.</code>).</p>
+<h3 id="what-the-validator-checks">What the validator checks<a class="headerlink" href="#what-the-validator-checks" title="Permanent link">&para;</a></h3>
+<p>As written: each parameter's name (pattern, uniqueness, not a function name),
+range (<code>min &lt;= max</code>, the default inside it); the sweep's constraints (a
+declared parameter, a well-formed distribution, every value inside the
+parameter's range), derived keys, relations and tags (they parse, and name
+declared parameters); every expression's syntax and names (an undeclared one
+is an error at the field, listing the declared ones). A parameter no
+expression reads is a warning.</p>
+<p>Then the document is evaluated at the defaults and at <strong>every combination of
+the grid</strong> the relations keep (up to 5000): an expression with no value there
+(a division by zero, the square root of a negative number) is an error at its
+field, naming the combination (<code>At vut_speed_kmh=40, impact_location_pct=-50:
+'10 / (vut_speed_kmh - 40)' divides by zero ...</code>), and the concrete scenario
+each of the first 200 combinations makes is validated as any document is (a
+negative speed, an <code>all</code> with one child), an error the defaults' scenario does
+not have named with its combination. A relation that drops every combination
+is an error.</p>
 <h2 id="matching-semantics">Matching semantics<a class="headerlink" href="#matching-semantics" title="Permanent link">&para;</a></h2>
 <p>A <strong>match</strong> is a sequence of lanelets, each following the one before in the
 routing graph (vehicle participant, German traffic rules -- the same graph the
@@ -3611,16 +4011,16 @@ match -- takes about 3.5-4 s. Properties are cached per lanelet.</p>
 read the exported config's <code>sweep.route</code> -- the document's route search as it
 was when the package was exported, not the document's as it is at run time --
 and emit, per match:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>ego.spawn_lanelet_id=101 ego.spawn_s=45.0
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>ego.goal_lanelet_id=301 ego.goal_s=38.0                 # with ego_goal
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>scenario.route.index=0
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>scenario.route.lanelet_ids=[101,102,602,301]
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>scenario.route.start_s=40.0 scenario.route.end_s=40.0
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>scenario.route.segment_kinds=[lane,junction,lane]
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>scenario.route.segment_ends=[60.0,78.5,118.5]           # route s where each segment ends
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>scenario.route.segment_lanelet_counts=[2,1,1]
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>scenario.route.junction_turns=[left]
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>scenario.route.case_count=4                             # cases on this map, for the gate
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>ego.spawn_lanelet_id=101 ego.spawn_s=45.0
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>ego.goal_lanelet_id=301 ego.goal_s=38.0                 # with ego_goal
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>scenario.route.index=0
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>scenario.route.lanelet_ids=[101,102,602,301]
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>scenario.route.start_s=40.0 scenario.route.end_s=40.0
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>scenario.route.segment_kinds=[lane,junction,lane]
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>scenario.route.segment_ends=[60.0,78.5,118.5]           # route s where each segment ends
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>scenario.route.segment_lanelet_counts=[2,1,1]
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>scenario.route.junction_turns=[left]
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>scenario.route.case_count=4                             # cases on this map, for the gate
 </code></pre></div>
 <p>A match the ego cannot be placed on (spawn past the end, goal not ahead of the
 spawn) is skipped and logged. So is a match that holds a value <code>sweep.exclude</code>
@@ -3630,12 +4030,12 @@ elements is named). Neither is counted in <code>scenario.route.case_count</code>
 export writes the map's exclusion list for those three keys, so a logical
 scenario does not spawn on, drive through or end on a lanelet CARLA does not
 draw:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nt">sweep</span><span class="p">:</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">route</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">exclude</span><span class="p">:</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">    </span><span class="nt">ego.goal_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="nt">scenario.route.lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nt">sweep</span><span class="p">:</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">route</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="nt">exclude</span><span class="p">:</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="nt">ego.goal_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">    </span><span class="nt">scenario.route.lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
 </code></pre></div>
 <p>A route search places the ego itself and derives nothing from a pick, so
 <code>sweep.bindings</code> beside <code>sweep.route</code> is refused, as <code>sweep.constraints</code> is.
@@ -3674,20 +4074,20 @@ and how consistently the ego drives the pattern. Each run records what the
 gate needs (<code>{stem}_gate.json</code>) and <code>scenario-gate</code> judges it afterwards: see
 <a href="../gate/">Gates for Logical Scenarios</a>.</p>
 <h2 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>    <span class="n">RouteLanePose</span><span class="p">,</span> <span class="n">RouteOppositePose</span><span class="p">,</span> <span class="n">RouteCrossingPose</span><span class="p">,</span> <span class="n">RouteCrosswalkPose</span><span class="p">,</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="n">RouteRoadsidePose</span><span class="p">,</span> <span class="n">RouteProgressCondition</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="p">)</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="n">parse_route_search</span><span class="p">,</span> <span class="n">RouteMatch</span><span class="p">,</span> <span class="n">set_scenario_route</span><span class="p">,</span> <span class="n">scenario_route</span><span class="p">,</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="p">)</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.search</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_route_matches</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.frame</span><span class="w"> </span><span class="kn">import</span> <span class="n">RouteFrame</span><span class="p">,</span> <span class="n">ego_placement</span>
-<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.positions</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_route_pose</span>
-<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>
-<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">parse_route_search</span><span class="p">({</span><span class="s2">"segments"</span><span class="p">:</span> <span class="p">[</span><span class="o">...</span><span class="p">]})</span>
-<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="n">matches</span> <span class="o">=</span> <span class="n">find_route_matches</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">lanelet_map</span><span class="p">,</span> <span class="n">routing_graph</span><span class="p">)</span>
-<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a><span class="n">set_scenario_route</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>          <span class="c1"># laid on the loaded map when first used</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>    <span class="n">RouteLanePose</span><span class="p">,</span> <span class="n">RouteOppositePose</span><span class="p">,</span> <span class="n">RouteCrossingPose</span><span class="p">,</span> <span class="n">RouteCrosswalkPose</span><span class="p">,</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>    <span class="n">RouteRoadsidePose</span><span class="p">,</span> <span class="n">RouteProgressCondition</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="p">)</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>    <span class="n">parse_route_search</span><span class="p">,</span> <span class="n">RouteMatch</span><span class="p">,</span> <span class="n">set_scenario_route</span><span class="p">,</span> <span class="n">scenario_route</span><span class="p">,</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="p">)</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.search</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_route_matches</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.frame</span><span class="w"> </span><span class="kn">import</span> <span class="n">RouteFrame</span><span class="p">,</span> <span class="n">ego_placement</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.positions</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_route_pose</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">parse_route_search</span><span class="p">({</span><span class="s2">"segments"</span><span class="p">:</span> <span class="p">[</span><span class="o">...</span><span class="p">]})</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="n">matches</span> <span class="o">=</span> <span class="n">find_route_matches</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">lanelet_map</span><span class="p">,</span> <span class="n">routing_graph</span><span class="p">)</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a><span class="n">set_scenario_route</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>          <span class="c1"># laid on the loaded map when first used</span>
 </code></pre></div>
 <p>Every name imported from the top-level package is mirrored in the Codon model,
 so a hand-written scenario using them passes the <a href="../typecheck/">static check</a>.</p>
@@ -3733,7 +4133,7 @@ so a hand-written scenario using them passes the <a href="../typecheck/">static 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 16:05:05 UTC"><span class="timeago" datetime="2026-12-02T16:05:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 16:05:05 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 17:05:40 UTC"><span class="timeago" datetime="2026-12-02T17:05:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 17:05:40 UTC">2026-12-02</span>
   </span>
 
     

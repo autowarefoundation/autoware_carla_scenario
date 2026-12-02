@@ -3010,7 +3010,12 @@ first vertex is due, and last when its last vertex is due: from <code>t0 + dt</c
 <p>Vertices may also be placed against a logical scenario's <em>route</em>
 (<code>RouteLanePose</code>, <code>RouteOppositePose</code>, <code>RouteCrossingPose</code>,
 <code>RouteCrosswalkPose</code>, <code>RouteRoadsidePose</code>; <code>path_source: route</code> in a
-document) -- see <a href="../logical_scenarios/">Logical Scenarios from Routes</a>.</p>
+document) -- see <a href="../logical_scenarios/">Logical Scenarios from Routes</a>.
+Between two route poses on lanes that following lanelets join, the resolved
+path follows those lanes (a point every 2 m along their centrelines, the
+offset moving evenly), not the straight line: <code>resolve_trajectory</code> inserts
+the points, facing along the path, when the trajectory is open and no vertex
+departs on a time or a condition.</p>
 <h3 id="speed-profiles-accelerating-and-braking-along-the-path">Speed profiles: accelerating and braking along the path<a class="headerlink" href="#speed-profiles-accelerating-and-braking-along-the-path" title="Permanent link">&para;</a></h3>
 <p>A route that no waypoint time or condition paces -- <code>time_reference=None</code>
 (<code>time_domain: none</code>), no <code>advance_conditions</code> but times -- goes at one
@@ -3495,7 +3500,7 @@ the same projector.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 15:04:20 UTC"><span class="timeago" datetime="2026-12-02T15:04:20+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 15:04:20 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 17:05:40 UTC"><span class="timeago" datetime="2026-12-02T17:05:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 17:05:40 UTC">2026-12-02</span>
   </span>
 
     
