@@ -140,7 +140,7 @@ class FollowSpeedAction(BaseAction):
             )
             return
         run: BaseAction = holder
-        why = run._retime_path(self._target_speed, self._rate, self._elapsed)
+        why = run._retime_path(self._target_speed, self._rate, self._elapsed, 0.0)
         if why:
             logger.warning(
                 "%s: the path speed of '%s' cannot be changed: %s",

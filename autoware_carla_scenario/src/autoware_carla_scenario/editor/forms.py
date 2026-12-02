@@ -42,6 +42,7 @@ __all__ = [
     "merge_params",
     "parse_int_list",
     "parse_params",
+    "parse_record",
     "parse_records",
     "parse_value",
 ]
@@ -53,6 +54,11 @@ __all__ = [
 #: ``up`` or ``down`` with ``:<i>`` (``partials/fields.html`` writes them).
 _ROWS = "__rows"
 _OP = "__op"
+
+#: A ``record`` field posts its fields as ``<field>.<sub>``, with
+#: ``<field>.__record`` saying the form holds it -- so a record whose
+#: checkboxes are all clear still parses (``partials/fields.html``).
+_RECORD = "__record"
 
 #: What a nullable bool's three-way select posts for each choice: keep the
 #: run's setting (``None``), on, off.
@@ -290,6 +296,9 @@ def parse_params(
         if spec.kind == "record_list":
             params[spec.name] = parse_records(spec, form)
             continue
+        if spec.kind == "record":
+            params[spec.name] = parse_record(spec, form)
+            continue
         present = spec.name in form
         try:
             params[spec.name] = parse_value(spec, form.get(spec.name), present=present)
@@ -313,7 +322,29 @@ def field_present(spec: FieldSpec, form: Mapping[str, Any]) -> bool:
         return True
     if spec.kind == "record_list":
         return f"{spec.name}.{_ROWS}" in form
+    if spec.kind == "record":
+        return f"{spec.name}.{_RECORD}" in form
     return spec.name in form
+
+
+def parse_record(spec: FieldSpec, form: Mapping[str, Any]) -> Any:
+    """Return the one record a ``record`` field posts, or ``None`` when every
+    one of its fields is left blank (an unset record).
+
+    Raises:
+        ValueError: If one of its fields cannot be parsed.
+    """
+    prefix = f"{spec.name}."
+    posted: dict[str, Any] = {}
+    for key, value in form.items():
+        if key.startswith(prefix) and key[len(prefix) :] != _RECORD:
+            posted[key[len(prefix) :]] = value
+    if all(str(value).strip() == "" for value in posted.values()):
+        return None
+    try:
+        return parse_params(spec.item_fields, posted)
+    except ValueError as exc:
+        raise ValueError(f"{spec.label}: {exc}") from exc
 
 
 def parse_records(spec: FieldSpec, form: Mapping[str, Any]) -> list[dict[str, Any]]:

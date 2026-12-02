@@ -295,6 +295,30 @@ class TestValidation:
         assert any("has 1 junction(s)" in m for m in messages)
         assert any("Route vertex 1: junction 2" in m for m in messages)
 
+    def test_a_crossing_found_on_the_map_wants_crosses_yes(self) -> None:
+        # Where the oncoming path crosses the route: a crossing pose from
+        # origin=cross and a cross: anchor are refused at run time on a match
+        # whose path does not cross, so the search should ask for one.
+        raw = _raw()
+        raw["actions"][0]["params"]["route_vertices"][1]["origin"] = "cross"
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:opposite:straight"
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        unasked = [m for m in warnings if "does not ask for one" in m]
+        assert any(m.startswith("Route vertex 2:") for m in unasked), warnings
+        assert any(m.startswith("Route progress:") for m in unasked), warnings
+        assert 'crosses: "yes"' in unasked[0]
+        # Asked for: no warning.  A paths entry of another turn does not count.
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "opposite", "turn": "left", "crosses": "yes"}
+        ]
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        assert [m for m in warnings if "does not ask for one" in m]
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "opposite", "turn": "straight", "crosses": "yes"}
+        ]
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        assert not [m for m in warnings if "does not ask for one" in m]
+
     def test_a_distance_condition_measures_to_a_route_pose(self) -> None:
         from autoware_carla_scenario.authoring.builders import instantiate_condition
         from autoware_carla_scenario.conditions import EntityPositionDistanceCondition

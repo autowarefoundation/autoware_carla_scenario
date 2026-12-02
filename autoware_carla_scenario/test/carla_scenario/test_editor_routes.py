@@ -2554,8 +2554,10 @@ class TestEnvironmentTrack:
             "walk_straight",
         }
         # Misreported to the ego's driver, as a vehicle can be.
-        # And has the pace of the path it is walked along changed.
+        # And has the pace of the path it is walked along changed, or timed
+        # to arrive with another road user.
         shared = {
+            "arrive_together",
             "despawn",
             "follow_speed",
             "perception_fault_injection",

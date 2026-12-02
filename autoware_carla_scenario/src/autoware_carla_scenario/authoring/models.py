@@ -1341,6 +1341,11 @@ class JunctionPath(_Node):
     before: LengthRange = Field(default_factory=LengthRange)
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
+    crosses: Tristate = "any"
+
+    _yes_no = field_validator("crosses", mode="before")(
+        classmethod(lambda cls, v: _tristate_from_yaml(v))
+    )
 
 
 class JunctionSegment(_Node):
@@ -1390,6 +1395,8 @@ class JunctionSegment(_Node):
             text = f"path from {path.approach} turning {path.turn}"
             if path.path is not None:
                 text += f" (path {path.path} from the left)"
+            if path.crosses != "any":
+                text += f" (crosses the ego's way: {path.crosses})"
             for name in ("before", "after"):
                 reach = _range_text(getattr(path, name), "m")
                 if reach != "any":
@@ -1495,6 +1502,8 @@ class RouteSearch(_Node):
                 for name in ("before", "after"):
                     if path.get(name) == {}:
                         del path[name]
+                if path.get("crosses") == "any":
+                    del path["crosses"]
         return out
 
 

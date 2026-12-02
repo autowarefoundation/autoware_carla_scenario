@@ -75,7 +75,8 @@ class RouteProgressCondition(BaseCondition):
     route's reference line, so a lane change onto a parallel lane does not
     change it.  It is compared with ``anchor_s + value``: *value* metres past
     the *anchor* (``start``, ``end``, ``segment:K:start``, ``segment:K:end``,
-    ``junction:K:entry``, ``junction:K:exit``; see
+    ``junction:K:entry``, ``junction:K:exit``, ``junction:K:centre``,
+    ``cross:K:<approach>[:<turn>[:<path>]]``; see
     :func:`~autoware_carla_scenario.route.model.parse_anchor`), negative before
     it.  So ``value=-15, anchor="junction:0:entry"`` with
     ``GREATER_THAN_OR_EQUAL`` holds from 15 m before the route's first
@@ -208,7 +209,9 @@ class RouteProgressCondition(BaseCondition):
             self._last = None
             return None
         self._last = s
-        target = route.anchor_s(self._anchor) + self._value
+        from ..route.active import scenario_anchor_s  # noqa: PLC0415
+
+        target = scenario_anchor_s(self._anchor) + self._value
         self._target = target
         comparison = ScalarComparisonRule(
             field="route_s", rule=self._rule, value=target, tolerance=self._tolerance

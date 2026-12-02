@@ -191,7 +191,7 @@ one to four consecutive lanelets carrying `turn_direction`:
 | `crossing_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a lanelet of the same junction, entering it **from that approach, conflicts** with the ego's way (see *Junctions* below). |
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
-| `paths` | list of `{approach, turn, before, after, path}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. |
+| `paths` | list of `{approach, turn, before, after, path, crosses}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). |
 
 Unknown keys are refused (`extra="forbid"`), so a typo is an error, not a
 silently ignored constraint. A junction segment does not take lane keys and
@@ -216,7 +216,7 @@ their defaults. At least two vertices.
 |--------|----------------|--------------|
 | `lane` | `ds` (0), `offset` (0), `d_lane` (0), `yaw` (null), `anchor` (null) | `RouteLanePose` |
 | `opposite` | `ds` (0), `lane` (1), `offset` (0), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
-| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `path` (null) | `RouteCrossingPose` |
+| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `path` (null), `origin` (`entry`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
 | `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null) | `RouteRoadsidePose` |
 
@@ -250,7 +250,14 @@ from 0.
   lanes turning the same way, say. `distance` is metres along that path
   from where it enters the junction (its first junction lanelet's start):
   negative is back on its approach road (straightest predecessors), positive
-  through the junction and beyond.
+  through the junction and beyond. `origin` moves where it counts from,
+  along the same path: `entry` (default) that junction entry; **`cross`**
+  where the path's centreline crosses the route's reference line (the ego's
+  way through the junction -- the conflict point of the two centrelines);
+  **`centre`** the path's point nearest the junction's centre (see
+  [Anchors](#anchors)). A target stood "x m from where its path crosses the
+  VUT's" or "x m from the junction centre" needs no distance fitted to one
+  map's junction.
 * **`crosswalk`** -- the crosswalk across the `leg` (`entry`/`exit`) of
   junction `junction` (of several, the one nearest the junction). `side` picks
   its end on the ego's left or right; `along` is metres from that end towards
@@ -299,6 +306,32 @@ thing on every map:
 | `end` | the route's length |
 | `segment:K:start`, `segment:K:end` | where segment `K` (from 0, all segments) starts / ends |
 | `junction:K:entry`, `junction:K:exit` | where junction segment `K` (from 0, junction segments only) starts / ends |
+| `junction:K:centre` | the route s nearest junction `K`'s **centre**: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing |
+| `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach`, `turn` (`left`, `right`, `straight`, or `any`/left out) and `path` would pick -- the first such point along the route |
+
+The last two are placed on the map's geometry, once a run: the validator
+checks their junction index; a path that does not cross the route (or a
+junction with no such path) is refused when the anchor is first used. Ask
+for the path with `crosses: "yes"` in the junction segment's `paths`
+(`{approach: right, turn: straight, crosses: "yes"}`) and the search leaves
+such matches out; the validator warns where a `cross:` anchor or an
+`origin=cross` vertex names a path the search does not ask that of.
+Which to use:
+
+* **Something measured along the ego's route from where another road's path
+  crosses it** -- parked obstruction cars whose leading car's front is 24 m
+  before the target's path (CCCscp nearside), a stop line abreast of a
+  crossing pedestrian's line: `cross:K:<approach>:<turn>`, with the
+  approach and turn of the target's path (`lane anchor=cross:0:right:straight
+  ds=-24`).
+* **The junction itself** -- a test origin "at the centre of the
+  intersection" (Euro NCAP turn-across-path and straight-crossing tests),
+  a trigger as the ego reaches it: `junction:K:centre`.
+* **A target's own place on its path**, measured from either: a `crossing`
+  vertex with `origin=cross` (from where its path crosses the ego's) or
+  `origin=centre` (from its point nearest the junction centre).
+* Where the lanes meet the box -- the stop line, the box's mouth --
+  `junction:K:entry` / `exit` as before.
 
 ### `route_progress` condition
 
@@ -556,6 +589,330 @@ card, or an Autoware ego's own indicator commands, keep the beams lit.
   phase: init
   params: {low_beam: "on", position: "on"}
 ```
+
+### Arriving together: timing a road user to reach its point when another reaches its own
+
+A test that has a target meet the ego at a set place -- a car crossing the
+ego's path at a junction, a pedestrian stepping out in front of it -- cannot
+start the target at a set time: the ego's approach differs from run to run
+(Autoware accelerates as it does). An **Arrive Together** card
+(`type: arrive_together`, see
+[Arriving together](trajectory.md#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own))
+on the target times the path its *Set Goal* card (Follow or Position mode,
+`time_domain: none`, no waypoint conditions) drives it along, so it reaches
+its point (`position`) when its partner (`partner`, empty: the ego) reaches
+the partner's (`partner_position`) -- re-planned every tick from the ego's
+progress along the route. It changes only the target's speed along its path,
+within `max_acceleration_mps2`, `max_deceleration_mps2` and `max_speed_ms`.
+With a final speed (`final_speed_ms`, or relative to the partner's:
+`final_speed_delta_ms`, `final_speed_factor`) and a steady state
+(`steady_state_time_s` or `steady_state_distance_m`), the target arrives at
+that speed and holds it for that last stretch whatever the ego does -- so
+the ego braking (its AEB) after that moment does not slow the target, as
+Euro NCAP's "assuming no system reaction" asks. The card is over when the
+target reaches its point (`tolerance_m`); its *Set Goal* card drives it on
+at that speed. With `start: hold` the target keeps its speed -- stands, from
+rest -- and changes to its final speed at `max_acceleration_mps2` at the
+latest moment that still arrives on time: a Euro NCAP target launched at
+its run-up acceleration, wherever it was stood. The plan is kept while it
+still arrives within half a tick of the ego, so the noise in the ego's
+measured speed does not brake a launched target back; the speed held through
+the steady state is then trimmed (by at most 1 %, gently) to take up what
+is left of that half tick, so the target arrives with the ego to well under
+a millisecond.
+
+The points are route poses (`lane anchor=junction:0:entry ds=...`, `crossing
+...`) as a Spawn card's `route_pose` takes them -- or a lanelet and s, which
+are one map's. A conflict point the ego reaches on a **curve** (a turn across
+a junction) is no route pose on every map; `meet: paths_cross` finds it
+instead: the point where the ego's route first crosses the target's path, as
+the card starts, with `partner_reference_ahead_m` (the ego's front: it
+arrives with that point there), `across_partner_m` (the target's point that
+far to the ego's left, square to its heading: an impact location
+`(p / 100 - 0.5) * vehicle width`) and `actor_reference_ahead_m` (the
+target's front). Those offsets are straight lines along and square to the
+route at the crossing: right for straight roads crossing square, off on a
+turn. **`meet: reference_points`** meets by points on the two bodies
+instead -- `partner_reference: {x, y}` on the ego, `actor_reference: {x, y}`
+on the target, each in its own body frame (x forward from its origin, y to
+its left, metres; numbers or `${expr}`) -- finding where on their paths the
+ego's point lies on the target's, each heading its path's tangent there. A
+turning test then needs no map-fitted conflict point.
+
+A Euro NCAP CCCscp-style test: the target car waits on the crossing road,
+then is timed to reach the conflict point with the ego, the last 3.5 s at its
+test speed:
+
+```yaml
+version: 1
+id: cccscp_like
+title: Crossing car timed to meet the ego at the junction
+timeout_seconds: 60
+
+route:
+  segments:
+    - kind: lane
+      length: {min: 150}
+      shape: straight
+    - kind: junction
+      turn: straight
+      crossing_from_right: "yes"
+    - kind: lane
+      length: {min: 30}
+  ego_spawn_s: 5.0
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: target
+    kind: vehicle
+    vehicle_type: vehicle.tesla.model3
+    spawn: {hidden: true}
+
+actions:
+  # Brought in standing, 60 m back on the road crossing from the ego's right.
+  - id: target_enters
+    type: spawn
+    actor: target
+    trigger:
+      type: route_progress
+      params: {value: 0.0}
+    params:
+      speed_ms: 0.0
+      route_pose: "crossing junction=0 approach=right turn=straight distance=-60"
+  # Its path straight through the junction; its pace is the next card's.
+  - id: target_drive
+    type: routing
+    actor: target
+    trigger:
+      type: action_state
+      params: {action: target_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 0.0
+      route_vertices:
+        - {kind: crossing, junction: 0, approach: right, turn: straight, distance: -60.0}
+        - {kind: crossing, junction: 0, approach: right, turn: straight, distance: 60.0}
+  # Timed from when the ego is 150 m short of the junction: the target
+  # reaches the conflict point when the ego does, at 30 km/h held for the
+  # last 3.5 s.
+  - id: target_meets_ego
+    type: arrive_together
+    actor: target
+    trigger:
+      type: route_progress
+      params: {value: -150.0, anchor: "junction:0:entry"}
+    params:
+      # The conflict point on the ego's route: the crossing lane's centre,
+      # here about 5 m into the junction (map-fitted: `meet: paths_cross`
+      # finds it on any map).
+      partner_position: "lane anchor=junction:0:entry ds=5.0"
+      position: "crossing junction=0 approach=right turn=straight distance=5.0"
+      final_speed_ms: 8.33        # 30 km/h, the test speed
+      steady_state_time_s: 3.5
+      start: hold                 # stand, then launch at 2 m/s² just in time
+      max_acceleration_mps2: 2.0
+      max_deceleration_mps2: 4.0
+      max_speed_ms: 15.0
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: 20.0, anchor: "junction:0:exit"}
+  fail:
+    - type: collision
+      params: {}
+    - type: timeout
+      params: {timeout_seconds: 60}
+```
+
+The same card with the conflict point found where the paths cross, and
+the impact on the ego's front at 75 % of its width from its right
+(`(75 / 100 - 0.5) * 1.85 m` to the left of its centre line):
+
+```yaml
+    params:
+      meet: paths_cross
+      partner_reference_ahead_m: 2.4     # the ego's front bumper
+      across_partner_m: 0.46             # impact location
+      actor_reference_ahead_m: 2.4       # the target's front
+      final_speed_ms: 8.33
+      steady_state_time_s: 3.5
+      max_acceleration_mps2: 2.0
+```
+
+A CPTA-style test: the ego turns left at the junction, and a pedestrian
+crossing the road it turns into is timed so that its hip meets the ego's
+front at the impact location, with the ego's heading at that moment -- no
+conflict point, no heading fitted to one map:
+
+```yaml
+version: 1
+id: cpta_like
+title: Pedestrian crossing the road a turning ego enters
+timeout_seconds: 60
+
+route:
+  segments:
+    - kind: lane
+      length: {min: 80}
+    - kind: junction
+      turn: left
+    - kind: lane
+      length: {min: 30}
+  ego_spawn_s: 5.0
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: walker
+    kind: pedestrian
+    spawn: {hidden: true}
+
+actions:
+  - id: walker_enters
+    type: spawn
+    actor: walker
+    trigger:
+      type: route_progress
+      params: {value: 0.0}
+    params:
+      speed_ms: 0.0
+      route_pose: "roadside anchor=junction:0:exit ds=5 side=right kerb_distance=1.0"
+  - id: walker_cross
+    type: routing
+    actor: walker
+    trigger:
+      type: action_state
+      params: {action: walker_enters, state: completeState}
+    params:
+      path_source: route
+      mode: position
+      time_domain: none
+      speed_ms: 0.0
+      route_vertices:
+        - {kind: roadside, anchor: "junction:0:exit", ds: 5.0, side: right, kerb_distance: 1.0}
+        - {kind: roadside, anchor: "junction:0:exit", ds: 5.0, side: left, kerb_distance: 1.0}
+  - id: walker_meets_ego
+    type: arrive_together
+    actor: walker
+    trigger:
+      type: route_progress
+      params: {value: 10.0}
+    params:
+      meet: reference_points
+      # The point on the ego's front (4.553 x 2.096 m) at 25 % of its width
+      # from its right ...
+      partner_reference: {x: 2.2765, y: -0.524}
+      # ... meets the pedestrian's hip, 0.1 m ahead of its origin.
+      actor_reference: {x: 0.1, y: 0.0}
+      final_speed_ms: 1.39          # 5 km/h
+      steady_state_distance_m: 3.0
+      start: hold                   # stand, then 1 m of run-up
+      max_acceleration_mps2: 0.96   # 1.39^2 / (2 x 1 m)
+      max_speed_ms: 2.5
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: 20.0, anchor: "junction:0:exit"}
+  fail:
+    - type: collision
+      params: {}
+    - type: timeout
+      params: {timeout_seconds: 60}
+```
+
+In a document with parameters (the impact location and the VUT's box as
+document parameters, swept over the grid) the reference point is written
+with expressions:
+
+```yaml
+      partner_reference:
+        x: "${vut_length_m / 2}"
+        y: "${(impact_location_pct / 100 - 0.5) * vut_width_m}"
+```
+
+A CPNA-style pedestrian walks out from the nearside kerb to meet the ego's
+front at its centre line, at 5 km/h over its last 3 m:
+
+```yaml
+version: 1
+id: cpna_like
+title: Pedestrian timed to step in front of the ego
+timeout_seconds: 60
+
+route:
+  segments:
+    - kind: lane
+      length: {min: 200}
+      shape: straight
+  ego_spawn_s: 5.0
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: walker
+    kind: pedestrian
+    spawn: {hidden: true}
+
+actions:
+  - id: walker_enters
+    type: spawn
+    actor: walker
+    trigger:
+      type: route_progress
+      params: {value: 0.0}
+    params:
+      speed_ms: 0.0
+      route_pose: "roadside anchor=start ds=150 side=right kerb_distance=3.0"
+  - id: walker_cross
+    type: routing
+    actor: walker
+    trigger:
+      type: action_state
+      params: {action: walker_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 0.0
+      route_vertices:
+        - {kind: roadside, anchor: start, ds: 150.0, side: right, kerb_distance: 3.0}
+        - {kind: roadside, anchor: start, ds: 150.0, side: left, kerb_distance: 3.0}
+  - id: walker_meets_ego
+    type: arrive_together
+    actor: walker
+    trigger:
+      type: route_progress
+      params: {value: 30.0}
+    params:
+      meet: paths_cross             # where its path crosses the ego's route
+      partner_reference_ahead_m: 2.4
+      final_speed_ms: 1.39          # 5 km/h
+      steady_state_distance_m: 3.0
+      max_acceleration_mps2: 1.0
+      max_deceleration_mps2: 2.0
+      max_speed_ms: 2.5             # what a pedestrian can run
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -2.0, anchor: end}
+  fail:
+    - type: collision
+      params: {}
+    - type: timeout
+      params: {timeout_seconds: 60}
+```
+
+The validator refuses an Arrive Together card with a point missing (unless
+the points are found where the paths cross), with two final speeds or two
+steady states, a steady state without a final speed, a final speed above the
+max speed, the actor as its own partner, and route poses the route search
+cannot give; it warns about a card on an entity no speed-paced *Set Goal*
+card drives, about points or offsets the card does not read, and about
+paths crossing an ego with no route search (its path is then taken as
+straight ahead of it).
 
 ### Entities in a logical scenario
 
@@ -898,7 +1255,17 @@ dead end); `after` the road after its junction lanelets, walked on through
 the straightest successor to the next junction (or a dead end); each walked
 no further than **500 m**. A crossing pose at `distance` -D (before the
 junction) or T + D (past its junction lanelets, T long) lies D m into that
-road. A `crossing` *pose* takes any member
+road. Its `crosses: yes` (`no`) needs that same path's centreline -- the
+lanelet before the junction, its junction lanelets, the one after, each the
+straightest, as a crossing pose walks it -- to cross (not to cross) the
+ego's way: the centrelines of the ego's junction lanelets and of the lanelets
+it enters from and leaves onto. "From the opposite, straight" is not always
+a path that crosses a left turn: on a junction whose oncoming lanes split,
+the conflicting oncoming path may be another one, and the straight one stays
+clear of the ego's turn. `origin=cross` and a `cross:K:...` anchor on a path
+that does not cross the route are refused when the case runs; `crosses: yes`
+keeps such matches out of the search (the validator warns where a document
+uses them without it). A `crossing` *pose* takes any member
 from that approach, of that turn if it names one (conflicting ones first,
 then the lowest id), or the `path`-th of them from the left; a match with
 fewer such members leaves a pose naming a later one unresolved.

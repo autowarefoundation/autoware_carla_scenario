@@ -47,7 +47,12 @@ from autoware_carla_scenario.route import (
     set_scenario_route,
 )
 from autoware_carla_scenario.route.frame import RouteFrame, ego_placement
-from autoware_carla_scenario.route.positions import resolve_route_pose
+from autoware_carla_scenario.route.model import anchor_needs_map
+from autoware_carla_scenario.route.positions import (
+    junction_centre,
+    resolve_route_pose,
+    route_anchor_s,
+)
 from autoware_carla_scenario.route.search import find_route_matches
 from autoware_carla_scenario.trajectory.resolve import resolve_trajectory
 
@@ -788,3 +793,155 @@ class TestLanePlace:
 
         clear_scenario_route()
         assert lane_place(RouteLanePose(anchor="start")) is None
+
+
+# ---------------------------------------------------------------------------
+# Anchors placed on the map: where a path crosses the route, the centre
+# ---------------------------------------------------------------------------
+
+_LEFT = {
+    "segments": [
+        {"kind": "lane", "length": {"max": 60}},
+        {"kind": "junction", "turn": "left"},
+        {"kind": "lane", "length": {"max": 50}},
+    ]
+}
+
+
+def _left_turn(road: tuple[Any, Any]) -> RouteFrame:
+    """The W approach turning left (``W_IN1 W_IN2 J(W->N) N_OUT``)."""
+    (match,) = [
+        m
+        for m in find_route_matches(parse_route_search(_LEFT), *road)
+        if m.lanelet_ids[0] == rm.W_IN1
+    ]
+    return RouteFrame(match, *road)
+
+
+def _crossing_y(points: list[tuple[float, float]], y: float) -> tuple[float, float]:
+    """``(distance along points, x)`` where the polyline *points* reaches *y*."""
+    travelled = 0.0
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        span = math.hypot(x1 - x0, y1 - y0)
+        if (y0 - y) * (y1 - y) <= 0.0 and y1 != y0:
+            f = (y - y0) / (y1 - y0)
+            return travelled + f * span, x0 + f * (x1 - x0)
+        travelled += span
+    raise AssertionError("no crossing")
+
+
+class TestMapAnchors:
+    @pytest.mark.parametrize(
+        ("anchor", "s"),
+        [
+            # The N road's straight path (x = -1.75) and the S road's
+            # (x = +1.75) cross the route (entering the junction at s 60,
+            # x = -10); any turn from the left: the one crossing first.
+            ("cross:0:left:straight", 70.0 - 1.75),
+            ("cross:0:right:straight", 70.0 + 1.75),
+            ("cross:0:left", 70.0 - 1.75),
+            ("cross:0:left:any", 70.0 - 1.75),
+            # The junction box is symmetric about the origin: route s 70.
+            ("junction:0:centre", 70.0),
+            ("junction:0:entry", 60.0),
+        ],
+    )
+    def test_on_the_straight_route(
+        self, frame: RouteFrame, anchor: str, s: float
+    ) -> None:
+        assert route_anchor_s(frame, anchor) == pytest.approx(s, abs=1e-6)
+        # Kept once found.
+        if anchor_needs_map(anchor):
+            assert frame.anchors[anchor] == pytest.approx(s, abs=1e-6)
+
+    def test_the_centre_of_a_symmetric_crossroads(self, frame: RouteFrame) -> None:
+        assert junction_centre(frame, 0) == pytest.approx((0.0, 0.0), abs=1e-6)
+
+    def test_a_left_turn_crossing_the_opposite_straight(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        # The route turns left on J(W->N), crossing the E road's straight
+        # path westbound at y = +1.75.
+        turning = _left_turn(road)
+        lanelet_map, _graph = road
+        bend = [
+            (float(p.x), float(p.y))
+            for p in lanelet_map.laneletLayer[rm.J[("W", "N")]].centerline
+        ]
+        along, x = _crossing_y(bend, 1.75)
+        assert route_anchor_s(turning, "cross:0:opposite:straight") == pytest.approx(
+            60.0 + along, abs=1e-6
+        )
+        # The crossing pose from there is on the route's path.
+        pose = resolve_route_pose(
+            RouteCrossingPose(approach="opposite", turn="straight", origin="cross"),
+            turning,
+        )
+        assert pose == _approx_pose(rm.J[("E", "W")], 10.0 - x)
+
+    @pytest.mark.parametrize(
+        ("origin", "distance", "s"),
+        [
+            ("entry", 0.0, 0.0),
+            # The N straight path enters at y = 10 and crosses the route at
+            # y = -1.75, passing nearest the centre at y = 0.
+            ("cross", 0.0, 11.75),
+            ("cross", -5.0, 6.75),
+            ("centre", 0.0, 10.0),
+            ("centre", 2.0, 12.0),
+        ],
+    )
+    def test_a_crossing_pose_counted_from_its_origin(
+        self, frame: RouteFrame, origin: str, distance: float, s: float
+    ) -> None:
+        pose = resolve_route_pose(
+            RouteCrossingPose(
+                approach="left", turn="straight", distance=distance, origin=origin
+            ),
+            frame,
+        )
+        assert pose == _approx_pose(rm.J[("N", "S")], s)
+
+    def test_before_the_junction_from_where_it_crosses(self, frame: RouteFrame) -> None:
+        # 20 m before the crossing: 8.25 m up the N road from its junction
+        # end, back on N_IN (100 m long, ending at y = 10).
+        pose = resolve_route_pose(
+            RouteCrossingPose(
+                approach="left", turn="straight", distance=-20.0, origin="cross"
+            ),
+            frame,
+        )
+        assert pose == _approx_pose(rm.N_IN, 100.0 - 8.25)
+
+    def test_what_the_map_cannot_give(self, frame: RouteFrame) -> None:
+        with pytest.raises(ValueError, match="no junction 1"):
+            route_anchor_s(frame, "cross:1:left")
+        with pytest.raises(ValueError, match="no lanelet entering it from the same"):
+            route_anchor_s(frame, "cross:0:same:straight")
+        assert frame.crossing_with([(500.0, 500.0), (600.0, 500.0)]) is None
+        with pytest.raises(ValueError, match="origin"):
+            RouteCrossingPose(origin="middle")
+
+    def test_progress_from_a_crossing(self, loaded: None) -> None:
+        from autoware_carla_scenario.route.active import scenario_anchor_s
+
+        assert scenario_anchor_s("cross:0:right:straight") == pytest.approx(71.75)
+        assert scenario_anchor_s("junction:0:exit") == pytest.approx(80.0)
+
+    def test_the_text_form(self) -> None:
+        from autoware_carla_scenario.trajectory.authoring import (
+            format_route_vertices,
+            parse_route_vertices,
+        )
+
+        text = (
+            "crossing junction=0 approach=left distance=-2 turn=straight origin=cross"
+        )
+        (row,) = parse_route_vertices(text)
+        assert row["origin"] == "cross"
+        assert format_route_vertices([row]) == text
+        (plain,) = parse_route_vertices("crossing junction=0 approach=left")
+        assert plain["origin"] == "entry"
+        assert "origin" not in format_route_vertices([plain])
+        with pytest.raises(ValueError, match="origin"):
+            parse_route_vertices("crossing junction=0 approach=left origin=middle")

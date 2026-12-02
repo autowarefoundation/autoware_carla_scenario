@@ -211,7 +211,9 @@ class TestRecordListFields:
         A record_list declares its records' fields, starts with a list of
         records rather than ``None`` (an empty one is what an unset field
         holds), and holds no field the rows cannot edit: a lanelet's map
-        lives in a modal outside the form, and records do not nest.
+        lives in a modal outside the form, and records do not nest.  A
+        single record (``record``) holds the same: fields, no nesting, and
+        ``None`` unset.
         """
         offenders = []
         for specs in (
@@ -222,8 +224,29 @@ class TestRecordListFields:
         ):
             for spec in specs:
                 for field_spec in spec.fields:
-                    if field_spec.item_fields and field_spec.kind != "record_list":
+                    if field_spec.item_fields and field_spec.kind not in (
+                        "record_list",
+                        "record",
+                    ):
                         offenders.append(f"{spec.type_id}.{field_spec.name}: rows")
+                    if field_spec.kind == "record":
+                        if not field_spec.item_fields:
+                            offenders.append(f"{spec.type_id}.{field_spec.name}: none")
+                        if field_spec.default is not None:
+                            offenders.append(
+                                f"{spec.type_id}.{field_spec.name}: default"
+                            )
+                        for item in field_spec.item_fields:
+                            if item.kind in (
+                                "lanelet",
+                                "lanelet_list",
+                                "record_list",
+                                "record",
+                            ):
+                                offenders.append(
+                                    f"{spec.type_id}.{field_spec.name}.{item.name}"
+                                )
+                        continue
                     if field_spec.kind != "record_list":
                         continue
                     if not field_spec.item_fields:

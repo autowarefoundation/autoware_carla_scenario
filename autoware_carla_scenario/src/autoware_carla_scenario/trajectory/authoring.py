@@ -84,7 +84,9 @@ __all__ = [
     "RelativeVertexRow",
     "TIME_DOMAINS",
     "VertexRow",
+    "authored_body_point",
     "authored_goal",
+    "authored_optional_place",
     "authored_place",
     "authored_route",
     "authored_timing",
@@ -450,7 +452,17 @@ ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
     "opposite": (RouteOppositePose, ("ds", "lane", "offset", "yaw", "anchor")),
     "crossing": (
         RouteCrossingPose,
-        ("junction", "approach", "distance", "turn", "offset", "yaw", "d_lane", "path"),
+        (
+            "junction",
+            "approach",
+            "distance",
+            "turn",
+            "offset",
+            "yaw",
+            "d_lane",
+            "path",
+            "origin",
+        ),
     ),
     "crosswalk": (RouteCrosswalkPose, ("junction", "leg", "side", "along", "yaw")),
     "roadside": (
@@ -460,7 +472,7 @@ ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
 }
 
 #: Keys holding text, not numbers.
-_TEXT_KEYS = frozenset({"approach", "turn", "leg", "side", "anchor"})
+_TEXT_KEYS = frozenset({"approach", "turn", "leg", "side", "anchor", "origin"})
 #: Keys holding a whole number.
 _WHOLE_KEYS = frozenset({"d_lane", "lane", "junction", "path"})
 #: Keys that may be left unstated (``None``).
@@ -767,6 +779,36 @@ def authored_route(
         advance=advance,
         route_vertices=route_vertices,
     )
+
+
+def authored_body_point(record: Any = None) -> Optional[tuple[float, float]]:
+    """An Arrive Together card's reference point, ``{x, y}`` in a body's
+    frame (x forward from its origin, y to its left), as the point
+    ``(x, y)`` the action takes; ``None`` when unset (the body's origin).
+    A coordinate left out is 0."""
+    if record is None:
+        return None
+    x = record.get("x")
+    y = record.get("y")
+    return (0.0 if x is None else float(x), 0.0 if y is None else float(y))
+
+
+def authored_optional_place(
+    lanelet_id: Optional[int] = 0,
+    s: Optional[float] = 0.0,
+    route_vertex: Any = None,
+) -> Any:
+    """An Arrive Together card's place: as :func:`authored_place` takes it
+    (a route pose, else *s* metres along lanelet *lanelet_id*), or ``None``
+    when neither is given -- no route pose and no lanelet (0) -- for a card
+    that finds its places where two paths cross.
+
+    Raises:
+        ValueError: For a ``route_pose`` of more than one vertex.
+    """
+    if not parse_route_vertices(route_vertex) and not lanelet_id:
+        return None
+    return authored_place(lanelet_id=lanelet_id, s=s, route_vertex=route_vertex)
 
 
 def authored_place(

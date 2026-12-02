@@ -322,7 +322,9 @@ class DeclarativeScenario(BaseScenario):
         A list of records (a ``record_list`` field) is overridden one record's
         field at a time, ``...<field>.<index>.<sub>=<value>``: the value
         arrives as ``{index: {sub: value}}`` and is merged into that record.
-        A whole list replaces the field as any other value does.
+        A whole list replaces the field as any other value does.  A single
+        record (a ``record`` field) is overridden a field at a time,
+        ``...<field>.<sub>=<value>``, merged into it.
 
         Raises:
             ValueError: When a node's override is not a mapping, naming
@@ -345,6 +347,9 @@ class DeclarativeScenario(BaseScenario):
             records = {
                 f.name for f in (spec.fields if spec else ()) if f.kind == "record_list"
             }
+            singles = {
+                f.name for f in (spec.fields if spec else ()) if f.kind == "record"
+            }
             for name, value in override.items():
                 if value is None:
                     continue
@@ -355,6 +360,13 @@ class DeclarativeScenario(BaseScenario):
                     and isinstance(value, Mapping)
                 ):
                     _merge_records(str(node_id), str(name), current, value)
+                elif (
+                    str(name) in singles
+                    and isinstance(current, dict)
+                    and isinstance(value, Mapping)
+                ):
+                    # One record's fields: ``...<field>.<sub>=<value>``.
+                    node.params[str(name)] = {**current, **dict(value)}
                 else:
                     node.params[str(name)] = value
 

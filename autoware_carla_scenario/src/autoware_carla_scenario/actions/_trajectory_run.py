@@ -41,7 +41,7 @@ from ._departures import DepartureTimeline, TimelineVertex
 from ._speed_profile import SpeedRamp
 from ..utils.vehicles import as_vehicle
 from ..control_domain import ControlDomain, movement_of
-from .base import BaseAction, TickTiming
+from .base import PATH_AHEAD_STEP_M, BaseAction, TickTiming
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -101,6 +101,10 @@ _RAMP_HOLD_MPS = 0.3
 #: Within this (m) of where its stopped speed profile stands, a ``FOLLOW``
 #: vehicle is held on the brake.
 _RAMP_STOP_BAND_M = 0.3
+#: On a closed path, a point less than this far (m) behind the entity is one
+#: it has passed (:meth:`TrajectoryRun._path_position`); one further behind
+#: is ahead of it on its next lap.
+_LAP_BEHIND_M = 2.0
 #: How far past now (s) a plan stamp may lie: a segment that is never
 #: finished (no speed to go at) is stamped this far off rather than at
 #: infinity.
@@ -1209,10 +1213,14 @@ class TrajectoryRun(BaseAction):
         origin = here if self._ramp_origin is None else self._ramp_origin
         return here >= origin + profile.ramp_distance - _RAMP_STOP_BAND_M
 
-    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+    def _retime_path(
+        self, target_speed: float, rate: float, at: float, delay: float = 0.0
+    ) -> str:
         """Change the pace of the run under way from scenario time *at*: ramp
         from the speed it has then to *target_speed* (m/s; 0 stops the entity
-        on its path) at *rate* (m/s²).  What a
+        on its path) at *rate* (m/s²), starting *delay* seconds after *at*
+        (the speed it has then held until; a start between two ticks is
+        stepped exactly in ``position`` mode).  What a
         :class:`~.follow_speed.FollowSpeedAction` asks of the action holding
         the entity's longitudinal control (:meth:`BaseAction._retime_path`).
 
@@ -1241,7 +1249,7 @@ class TrajectoryRun(BaseAction):
         if ramp is not None:
             profile: SpeedRamp = ramp
             current = profile.speed_at(at)
-        retimed = SpeedRamp(at, current, target_speed, rate)
+        retimed = SpeedRamp(at + max(0.0, delay), current, target_speed, rate)
         # Measured from where the vehicle is when next driven (_drive).
         self._ramp_origin = None
         stepped_from, dt, step = self._stepped
@@ -1259,6 +1267,102 @@ class TrajectoryRun(BaseAction):
         self._ramp = retimed
         self._speed = float(target_speed)
         return ""
+
+    def _path_here(self, at: float) -> Optional[tuple[ResolvedTrajectory, float]]:
+        """``(the run's path, how far along it the entity is)`` at scenario
+        time *at* -- ``POSITION`` mode, where this tick's step began (or
+        begins), ``FOLLOW`` where the entity was last found on it -- for
+        :meth:`_path_position` and :meth:`_path_ahead`; ``None`` without a
+        run under way."""
+        none: Optional[tuple[ResolvedTrajectory, float]] = None
+        under_way = (
+            self.state is ActionState.START_TRANSITION
+            or self.state is ActionState.RUNNING
+        )
+        resolved = self._resolved
+        if not under_way or not self._begun or resolved is None:
+            return none
+        path: ResolvedTrajectory = resolved
+        here = self._distance
+        stepped_from, _dt, step = self._stepped
+        if (
+            self._following_mode is TrajectoryFollowingMode.POSITION
+            and abs(stepped_from - at) <= 1e-9
+        ):
+            # Placed this tick where the step began.
+            here -= step
+        return (path, here)
+
+    def _path_position(
+        self, x: float, y: float, at: float
+    ) -> Optional[tuple[float, float, float]]:
+        """Where the entity is on its path at scenario time *at*, against the
+        CARLA world point ``(x, y)``: ``(metres left to where the point
+        projects onto the path, the run's pace in m/s, how far the point lies
+        off the path in m)``.  What an
+        :class:`~.arrive_together.ArriveTogetherAction` reads of the run
+        holding its entity's (or its partner's) longitudinal control
+        (:meth:`BaseAction._path_position`).
+
+        The point is projected onto the whole path (the nearest pass, on a
+        path that passes it twice).  The entity is where the run has it:
+        ``POSITION`` mode, where this tick's step began (or begins, if the
+        run has not stepped on this tick yet), ``FOLLOW`` where the vehicle
+        or walker was last found on the path.  Metres left are negative once
+        the point is passed; on a closed path a point less than 2 m behind
+        counts as passed, one further behind as ahead on the next lap.  The
+        pace is the speed profile's (the run's one speed without one), not
+        the entity's measured speed: the speed a retime ramps from.
+
+        Returns:
+            ``None`` without a run under way.
+        """
+        none: Optional[tuple[float, float, float]] = None
+        found = self._path_here(at)
+        if found is None:
+            return none
+        on_path: tuple[ResolvedTrajectory, float] = found
+        path, here = on_path
+        target = path.project(x, y)
+        sample = path.at_distance(target)
+        off = math.hypot(sample.x - x, sample.y - y)
+        left = target - here
+        if path.closed and path.length > 1e-6:
+            left = left % path.length
+            if left > path.length - _LAP_BEHIND_M:
+                left -= path.length
+        pace = self._speed
+        ramp = self._ramp
+        if ramp is not None and self._time_reference is None:
+            profile: SpeedRamp = ramp
+            pace = profile.speed_at(at)
+        return (left, pace, off)
+
+    def _path_ahead(self, at: float) -> list[tuple[float, float]]:
+        """The run's path from where the entity is on it at scenario time
+        *at* (as :meth:`_path_position` finds it) to its end -- a whole lap of
+        a closed one -- every :data:`~.base.PATH_AHEAD_STEP_M` and at the end
+        (:meth:`BaseAction._path_ahead`); no points without a run under way.
+        """
+        points: list[tuple[float, float]] = []
+        found = self._path_here(at)
+        if found is None:
+            return points
+        on_path: tuple[ResolvedTrajectory, float] = found
+        path, here = on_path
+        end = path.length
+        if path.closed:
+            end = here + path.length
+        elif here >= end:
+            here = end
+        distance = here
+        while distance < end:
+            sample = path.at_distance(distance)
+            points.append((sample.x, sample.y))
+            distance += PATH_AHEAD_STEP_M
+        last = path.at_distance(end)
+        points.append((last.x, last.y))
+        return points
 
     def _scenario_time_at(self, distance: float) -> float:
         """The scenario time at which a timed trajectory is *distance* along."""
