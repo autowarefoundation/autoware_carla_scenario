@@ -53,6 +53,10 @@ class BindingResult:
 
     value: float | int | list[int]
     lanelet_id_override: int | None = None
+    #: Whether ``lanelet_id_override`` is a lanelet after the pick rather than
+    #: a predecessor.  Where the spawn so moved is the sweep target's own, the
+    #: sweep resolves the case's bindings again from that lanelet (#2730).
+    walked_forward: bool = False
 
 
 class Binding(Protocol):
@@ -259,7 +263,9 @@ class StopLineOffsetBinding:
             holder.id,
             result_s,
         )
-        return BindingResult(value=result_s, lanelet_id_override=holder.id)
+        return BindingResult(
+            value=result_s, lanelet_id_override=holder.id, walked_forward=True
+        )
 
     def resolve(
         self,

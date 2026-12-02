@@ -1118,67 +1118,39 @@ def _lanelet_cases(
     binding_failures = 0
     excluded_picks = 0
     for lid in matched_ids:
-        # Key -> (value, who wrote it).  The pick is only the target key's
-        # default: a walk-back of the target's own spawn moves it.  Every other
-        # write -- a binding's value, or a walk-back moving its spawn's
-        # lanelet -- must agree with any other write to the same key.
-        values: dict[str, tuple[str, str | None]] = {target_key: (str(lid), None)}
-        # Each key's value as written, for sweep.exclude to read a list's
-        # elements (written in the same order as *values*, so the last wins).
-        raw: dict[str, Any] = {target_key: lid}
-        for binding in bindings:
-            try:
-                result = binding.resolve(lid, lanelet_map, routing_graph)
-            except Exception:
-                logger.warning(
-                    "Binding %s failed for lanelet %d; skipping this lanelet.",
-                    binding.target_key,
-                    lid,
-                    exc_info=True,
-                )
-                binding_failures += 1
-                break
-            _write_override(
-                values,
-                binding.target_key,
-                _override_value(result.value),
-                f"binding {binding.target_key}",
-                lid,
+        bound = _bind_case(bindings, target_key, lid, lid, lanelet_map, routing_graph)
+        if bound is not None and bound[2] is not None:
+            # The target's own spawn walked forward off the pick (#2730): the
+            # case starts on that lanelet, so every binding -- a route_through
+            # that would otherwise begin behind the ego, or take another branch
+            # at a fork than the one the spawn is on -- reads it, not the pick.
+            bound = _bind_case(
+                bindings, target_key, bound[2], lid, lanelet_map, routing_graph
             )
-            raw[binding.target_key] = result.value
-            if result.lanelet_id_override is not None:
-                moved = _walk_back_lanelet_key(
-                    binding.target_key, result.lanelet_id_override
-                )
-                _write_override(
-                    values,
-                    moved,
-                    str(result.lanelet_id_override),
-                    f"the walk-back of binding {binding.target_key}",
-                    lid,
-                )
-                raw[moved] = result.lanelet_id_override
-        else:
-            hit = _excluded_key(raw, excluded)
-            if hit is not None:
-                logger.info(
-                    "Lanelet %d's case ends with %s=%s, which sweep.exclude "
-                    "names; skipping this lanelet.",
-                    lid,
-                    hit,
-                    values[hit][0],
-                )
-                excluded_picks += 1
-                continue
-            case = [f"{key}={value}" for key, (value, _) in values.items()]
-            # A walk-back can move the target key off the pick, so picks that
-            # walk back to the same lanelet can end as the same case: it runs
-            # once, as the first pick's (#1950).
-            picks = picks_of.setdefault(tuple(case), [])
-            if not picks:
-                cases.append(case)
-                case_picks.append(lid)
-            picks.append(lid)
+        if bound is None:
+            binding_failures += 1
+            continue
+        values, raw, _ = bound
+        hit = _excluded_key(raw, excluded)
+        if hit is not None:
+            logger.info(
+                "Lanelet %d's case ends with %s=%s, which sweep.exclude "
+                "names; skipping this lanelet.",
+                lid,
+                hit,
+                values[hit][0],
+            )
+            excluded_picks += 1
+            continue
+        case = [f"{key}={value}" for key, (value, _) in values.items()]
+        # A walk-back can move the target key off the pick, so picks that
+        # walk back to the same lanelet can end as the same case: it runs
+        # once, as the first pick's (#1950).
+        picks = picks_of.setdefault(tuple(case), [])
+        if not picks:
+            cases.append(case)
+            case_picks.append(lid)
+        picks.append(lid)
     if not cases:
         logger.warning(
             "All %d matched lanelets were skipped: a binding failed for %d, "
@@ -1197,6 +1169,68 @@ def _lanelet_cases(
                 picks[0],
             )
     return cases, case_picks
+
+
+def _bind_case(
+    bindings: list[Binding],
+    target_key: str,
+    origin: int,
+    lid: int,
+    lanelet_map: Any,
+    routing_graph: Any,
+) -> tuple[dict[str, tuple[str, str | None]], dict[str, Any], int | None] | None:
+    """The overrides *bindings* give pick *lid*, resolved from lanelet *origin*.
+
+    Returns ``(values, raw, forward)``: each key's (value, who wrote it) and
+    its value as written, and the lanelet the target key's own spawn walked
+    forward to (#2730), if it did while *origin* is the pick -- the caller then
+    resolves the case again from that lanelet.  ``None`` if a binding fails,
+    so the pick is dropped.
+    """
+    # Key -> (value, who wrote it).  The origin is only the target key's
+    # default: a walk-back of the target's own spawn moves it.  Every other
+    # write -- a binding's value, or a walk-back moving its spawn's
+    # lanelet -- must agree with any other write to the same key.
+    values: dict[str, tuple[str, str | None]] = {target_key: (str(origin), None)}
+    # Each key's value as written, for sweep.exclude to read a list's
+    # elements (written in the same order as *values*, so the last wins).
+    raw: dict[str, Any] = {target_key: origin}
+    for binding in bindings:
+        try:
+            result = binding.resolve(origin, lanelet_map, routing_graph)
+        except Exception:
+            logger.warning(
+                "Binding %s failed for lanelet %d; skipping this lanelet.",
+                binding.target_key,
+                lid,
+                exc_info=True,
+            )
+            return None
+        _write_override(
+            values,
+            binding.target_key,
+            _override_value(result.value),
+            f"binding {binding.target_key}",
+            lid,
+        )
+        raw[binding.target_key] = result.value
+        if result.lanelet_id_override is not None:
+            moved = _walk_back_lanelet_key(
+                binding.target_key, result.lanelet_id_override
+            )
+            # getattr: a binding's result need not be a BindingResult.
+            forward = bool(getattr(result, "walked_forward", False))
+            if forward and moved == target_key and origin == lid:
+                return values, raw, result.lanelet_id_override
+            _write_override(
+                values,
+                moved,
+                str(result.lanelet_id_override),
+                f"the walk of binding {binding.target_key}",
+                lid,
+            )
+            raw[moved] = result.lanelet_id_override
+    return values, raw, None
 
 
 def _distinct_cases(

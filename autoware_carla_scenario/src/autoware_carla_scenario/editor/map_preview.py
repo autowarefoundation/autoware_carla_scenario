@@ -120,18 +120,23 @@ class SpawnOffset:
     """Where a swept spawn's derived ``s`` puts it for one pick.
 
     Attributes:
-        lanelet_id: The lanelet the spawn is on: the pick, or the predecessor
-            a ``stop_line_offset`` walks back to when the pick is too short.
+        lanelet_id: The lanelet the spawn is on: the pick, the predecessor
+            a ``stop_line_offset`` walks back to when the pick is too short,
+            or the lanelet after the pick it walks forward to when the stop
+            line is more than the offset past the pick's end (#2730).
         s: The offset along :attr:`lanelet_id`, or ``None`` when there is
             none to show.
-        walked_back: Whether :attr:`lanelet_id` is not the pick.
+        moved: Whether :attr:`lanelet_id` is not the pick.
+        walked_forward: Whether it is a lanelet after the pick, from which
+            the sweep then derives the case's other lanelets (#2730).
         error: Why the binding failed, which is also whether the sweep drops
             the pick.
     """
 
     lanelet_id: int
     s: Optional[float] = None
-    walked_back: bool = False
+    moved: bool = False
+    walked_forward: bool = False
     error: str = ""
 
     @property
@@ -760,7 +765,8 @@ def resolve_spawn_offset(
     carries it (:func:`~autoware_carla_scenario.authoring.hydra_config.spawn_s_binding`),
     and the sweeper's own binding resolves it, exactly as
     :func:`~autoware_carla_scenario.sweeper.expand.expand_sweep` does: it may
-    walk back to a predecessor, which moves the spawn there, and a binding that
+    walk back to a predecessor or forward to a lanelet after the pick, which
+    moves the spawn there, and a binding that
     fails drops the pick from the sweep.  ``None`` when the map is not loaded.
     """
     try:
@@ -790,7 +796,8 @@ def resolve_spawn_offset(
         offset = SpawnOffset(
             lanelet_id=picked_id if moved is None else moved,
             s=float(value) if isinstance(value, (int, float)) else None,
-            walked_back=moved is not None and moved != picked_id,
+            moved=moved is not None and moved != picked_id,
+            walked_forward=moved is not None and result.walked_forward,
         )
     with _CACHE_LOCK:
         loaded.offsets[asked] = offset

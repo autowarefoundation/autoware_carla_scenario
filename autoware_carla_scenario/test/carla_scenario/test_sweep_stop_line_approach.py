@@ -320,3 +320,116 @@ def test_a_line_past_the_picks_end_walks_the_spawn_forward(
     # stop_line_approach names the lanelet the spawn walked forward to.
     approach = StopLineApproachBinding("scenario.p.lanelet_id", offset=2.0)
     assert approach.resolve(21, lanelet_map, graph).value == 316
+
+
+def _fork_with_a_line_on_the_branch() -> tuple[Any, dict[str, int]]:
+    """A 20 m pick forking straight on (A, the lower ID, 100 m with no near
+    line) and right (B, about 10 m, a traffic light's line about 6 m in),
+    each with one lanelet after it (A2, B2)."""
+    from lanelet2.core import (
+        AttributeMap,
+        Lanelet,
+        LaneletMap,
+        LineString3d,
+        Point3d,
+        TrafficLight,
+        getId,
+    )
+
+    points: dict[tuple[float, float], Any] = {}
+
+    def point(x: float, y: float) -> Any:
+        if (x, y) not in points:
+            points[x, y] = Point3d(getId(), x, y, 0.0)
+        return points[x, y]
+
+    def line(*xys: tuple[float, float], kind: str = "line_thin") -> Any:
+        return LineString3d(
+            getId(), [point(x, y) for x, y in xys], AttributeMap({"type": kind})
+        )
+
+    def lanelet(left: Any, right: Any) -> Any:
+        return Lanelet(
+            getId(),
+            left,
+            right,
+            AttributeMap(
+                {
+                    "type": "lanelet",
+                    "subtype": "road",
+                    "location": "urban",
+                    "one_way": "yes",
+                }
+            ),
+        )
+
+    pick = lanelet(line((0, 1.5), (20, 1.5)), line((0, -1.5), (20, -1.5)))
+    a = lanelet(line((20, 1.5), (120, 1.5)), line((20, -1.5), (120, -1.5)))
+    b = lanelet(line((20, 1.5), (28, -4.5)), line((20, -1.5), (26, -6.5)))
+    light = LineString3d(
+        getId(),
+        [Point3d(getId(), 30, -10, 5.0), Point3d(getId(), 31, -10, 5.0)],
+        AttributeMap({"type": "traffic_light"}),
+    )
+    stop_line = line((24.8, 0.1), (23.2, -4.1), kind="stop_line")
+    b.addRegulatoryElement(TrafficLight(getId(), AttributeMap(), [light], stop_line))
+    a2 = lanelet(line((120, 1.5), (160, 1.5)), line((120, -1.5), (160, -1.5)))
+    b2 = lanelet(line((28, -4.5), (36, -10.5)), line((26, -6.5), (34, -12.5)))
+    lanelet_map = LaneletMap()
+    for each in (pick, a, b, a2, b2):
+        lanelet_map.add(each)
+    return lanelet_map, {
+        "pick": pick.id,
+        "a": a.id,
+        "b": b.id,
+        "a2": a2.id,
+        "b2": b2.id,
+    }
+
+
+@pytest.mark.parametrize("goal_first", [False, True])
+def test_bindings_read_the_lanelet_a_spawn_walks_forward_to(goal_first: bool) -> None:
+    """The spawn walks forward onto branch B, where the nearest line is;
+    route_through, which takes the lowest ID at a fork, used to start from the
+    pick and send the ego down branch A, which it cannot reach from B.  Every
+    binding now reads B, whichever order the bindings are in (#2730)."""
+    from autoware_carla_scenario.sweeper.expand import _lanelet_cases
+
+    lanelet_map, ids = _fork_with_a_line_on_the_branch()
+    assert ids["a"] < ids["b"]
+    graph = create_routing_graph(lanelet_map)
+    assert {
+        each.id for each in graph.following(lanelet_map.laneletLayer[ids["pick"]])
+    } == {
+        ids["a"],
+        ids["b"],
+    }
+    spawn = {"type": "stop_line_offset", "offset": 2.0}
+    goal = {"type": "route_through", "depth": 1, "last_only": True}
+    route = {"type": "route_through", "depth": 1}
+    bindings = (
+        {"ego.goal_lanelet_id": goal, "scenario.route": route, "ego.spawn_s": spawn}
+        if goal_first
+        else {
+            "ego.spawn_s": spawn,
+            "ego.goal_lanelet_id": goal,
+            "scenario.route": route,
+        }
+    )
+    sweep = {
+        "constraints": {
+            "ego.spawn_lanelet_id": [{"type": "equals", "value": ids["pick"]}]
+        },
+        "bindings": bindings,
+    }
+    cases, picks = _lanelet_cases(sweep, lanelet_map)
+    assert picks == [ids["pick"]]
+    (case,) = cases
+    values = dict(override.split("=", 1) for override in case)
+    assert values["ego.spawn_lanelet_id"] == str(ids["b"])
+    assert values["ego.goal_lanelet_id"] == str(ids["b2"])
+    assert values["scenario.route"] == f"[{ids['b']},{ids['b2']}]"
+    distances = _distances_to_stop_lines(
+        lanelet_map, graph, ids["b"], float(values["ego.spawn_s"])
+    )
+    assert min(distances) == pytest.approx(2.0, abs=_TOLERANCE_M)
