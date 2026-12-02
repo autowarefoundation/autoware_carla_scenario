@@ -2283,6 +2283,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#seeded-random-streams-are-independent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Seeded random streams are independent
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#scenario-documents-read-integers-as-yaml-12" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2604,6 +2615,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#seeded-random-streams-are-independent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Seeded random streams are independent
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#scenario-documents-read-integers-as-yaml-12" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2911,6 +2933,35 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="seeded-random-streams-are-independent">Seeded random streams are independent<a class="headerlink" href="#seeded-random-streams-are-independent" title="Permanent link">&para;</a></h2>
+<p>Every consumer of a run's seed now draws from a stream of it of its own
+(<code>autoware_carla_scenario.seed.derived_seed</code>, #2798,
+<a href="../usage/#one-seed-for-the-whole-run">One Seed for the Whole Run</a>), where
+several seeded <code>random.Random</code> with the seed itself or <code>seed + 1</code> / <code>seed + 2</code>:
+within a run, where background traffic spawns and how it drives were drawn
+from the same stream, and run <code>s</code>'s streams were run <code>s + 1</code>'s and
+<code>s + 2</code>'s. The streams are now independent, within a run and across runs.</p>
+<p>A run still repeats from its seed, but for the same seed these draw
+differently from earlier versions:</p>
+<ul>
+<li>the TrafficManager's (and the <code>hybrid</code> backend's) vehicles' traffic
+  parameters (speed factor, gaps, ...);</li>
+<li>the SUMO backend's routes and spawn choices and its road users' parameter
+  draws, and the <code>hybrid</code> backend's routes (SUMO's own <code>--seed</code> is unchanged);</li>
+<li>background traffic (<code>background_traffic</code>, with or without its <code>seed</code>) and
+  every <code>TrafficSourceAction</code>, whose stream is keyed by its label too: the
+  config's rate source now takes <code>background_traffic.seed</code> itself, not one
+  past it;</li>
+<li>a <code>SmartPedestrianControllerAction</code> and an <code>AdversarialTrafficAction</code>
+  built with <code>seed=None</code>, whose streams are keyed by their label, so two of
+  one kind with different labels no longer draw alike. Given a <code>seed</code>, they
+  draw as before.</li>
+</ul>
+<p>Two actions of one kind left at their default label (<code>traffic_source</code>,
+<code>smart_pedestrian</code>, <code>adversarial_traffic</code>) and the same seed (or both the
+run's) still draw identically: give each its own <code>label</code> to draw apart.</p>
+<p>There is nothing to change in a config or a scenario; re-run a seed whose
+traffic a result was compared against to get its new reference.</p>
 <h2 id="scenario-documents-read-integers-as-yaml-12">Scenario documents read integers as YAML 1.2<a class="headerlink" href="#scenario-documents-read-integers-as-yaml-12" title="Permanent link">&para;</a></h2>
 <p>A scenario document reads integers as YAML 1.2 does (#2771,
 <a href="../scenario_editor/#save-draft-vs-export-wheelhouse">Save Draft vs Export Wheelhouse</a>):
@@ -3337,7 +3388,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 13:34:04 UTC"><span class="timeago" datetime="2026-12-02T13:34:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 13:34:04 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 18:06:22 UTC"><span class="timeago" datetime="2026-12-02T18:06:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 18:06:22 UTC">2026-12-02</span>
   </span>
 
     

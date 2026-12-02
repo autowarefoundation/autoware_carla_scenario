@@ -5309,9 +5309,7 @@ follows, so the same seed runs the same scenario again:</p>
 route search's counts are (<a href="../logical_scenarios/">Logical Scenarios</a>). The
 upper bound is what the simulators take: CARLA's pedestrian seed is a 32-bit
 unsigned integer and SUMO's <code>--seed</code> a 32-bit signed one, so a larger seed
-used to fail every case once CARLA had started (#1560). The background
-traffic source draws from one past <code>background_traffic.seed</code>, which wraps to
-0 past 2147483647;
+used to fail every case once CARLA had started (#1560).
 <code>sweep.odd_sample.count</code> is a whole number of at least 1. Any other value is
 refused before anything starts, naming the key, on every path: a single run,
 a batch (local or SLURM), a lanelet sweep and <code>scenario-expand</code> (which reads
@@ -5379,6 +5377,41 @@ the runner sets it from the scenario's <code>random_seed</code> before <code>set
 <code>scenario</code> sets it from the config before it builds the scenario), and a
 component built with <code>seed=None</code> takes it when it is built. A scenario that
 draws for itself seeds its own generator from <code>self.random_seed</code>.</p>
+<p>Each consumer of a seed draws from a stream of it of its own, not from
+<code>random.Random(seed)</code> (#2798): <code>autoware_carla_scenario.seed.derived_seed(seed,
+stream, label=None)</code> gives <code>2**62 + stream * 2**31 + seed</code>, one stream id per
+consumer (the TrafficManager's and the hybrid backend's vehicles' parameters,
+SUMO's routes and its parameter draws, the hybrid backend's routes), and, for
+an action, <code>2**62 + 2**61 + (stream * 2**31 + seed) * 2**26 + key</code>, <code>key</code> a
+26-bit FNV-1a hash of its label, not <code>hash()</code>, which Python salts per process.
+Both are one-to-one over seeds and streams and past every seed and every NADE
+stream, so:</p>
+<ul>
+<li>within a run, the streams are independent: where a background vehicle
+  spawns (a <code>TrafficSourceAction</code>) says nothing of how it drives (the traffic
+  backend's parameter draws), where both used to draw from <code>Random(seed)</code>;</li>
+<li>across runs, run <code>s</code>'s streams are none of run <code>s + 1</code>'s, so a batch over
+  consecutive seeds -- the rollouts of a scenario -- draws independent runs,
+  where the background traffic's rate source (<code>seed + 1</code>), SUMO's parameter
+  draws (<code>seed + 1</code>) and the hybrid backend's routes (<code>seed + 2</code>) used to be
+  the next runs' initial vehicles and TrafficManager draws;</li>
+<li>two actions of one kind draw apart when their labels differ: a
+  <code>TrafficSourceAction</code> always draws
+  from a stream keyed by its label, whether its seed is given or the run's,
+  so <code>background_traffic</code>'s initial and rate sources take the same seed and
+  place apart (the rate source used to take one past it); a
+  <code>SmartPedestrianControllerAction</code> and an <code>AdversarialTrafficAction</code> built
+  with <code>seed=None</code> key their stream by their label, as
+  <code>AdversityFeasibleCondition</code> does. One given a <code>seed</code> keeps it: the
+  pedestrian's generator is given that seed, and NADE draws its own streams
+  of it (<a href="../adversity/">Adversity</a>). Two left at their default label
+  (<code>traffic_source</code>, <code>smart_pedestrian</code>, <code>adversarial_traffic</code>) still draw
+  the same: give each its own <code>label</code>.</li>
+</ul>
+<p>The same seed (and label) still draws the same, in every process. What a
+given seed draws for the traffic backend's parameters and routes, the
+background traffic, a traffic source and, with <code>seed=None</code>, a smart
+pedestrian and NADE differs from earlier versions (<a href="../migration/">Migrating</a>).</p>
 <p>The seed is also what tells a scenario's rollouts apart: runs of one
 scenario and different seeds are its rollouts, which <code>scenario-wosac</code> packs
 for the Waymo Open Sim Agents Challenge. The run writes its seed, and the
@@ -8192,7 +8225,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 17:05:32 UTC"><span class="timeago" datetime="2026-12-02T17:05:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 17:05:32 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 18:06:22 UTC"><span class="timeago" datetime="2026-12-02T18:06:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 18:06:22 UTC">2026-12-02</span>
   </span>
 
     
