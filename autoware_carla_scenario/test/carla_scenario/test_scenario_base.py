@@ -602,6 +602,46 @@ class TestGoalOnTheEgoConfig:
         scenario.ego_config.waypoint_poses.append(Lanelet2Pose(lanelet_id=8, s=0.0))
         assert [p.lanelet_id for p in ego.waypoint_poses] == [7]
 
+    def test_the_copy_keeps_every_field(self) -> None:
+        """Every field of the config, each set away from its default, reaches
+        the scenario's copy -- a field added later and left out of
+        _own_ego_config fails here rather than being dropped silently
+        (#2747)."""
+        import dataclasses
+
+        from autoware_carla_scenario import (
+            GroundProjectionConfig,
+            OpenDrivePose,
+            SpawnPointIndex,
+        )
+        from autoware_carla_scenario.scenario_base import _own_ego_config
+
+        changed = {
+            "role_name": "Ego-copy",
+            "spawn_location": SpawnPointIndex(3),
+            "vehicle_type": "vehicle.tesla.model3",
+            "initial_speed_kmh": 20.0,
+            "spawn_retry_max_count": 3,
+            "spawn_retry_t_step": 0.25,
+            "spawn_retry_z_step": 0.75,
+            "od_pose": OpenDrivePose(road_id="5", lane_id=-1, s=2.0),
+            "ground_projection": GroundProjectionConfig(ray_distance_upper=42.0),
+            "goal_pose": Lanelet2Pose(lanelet_id=265, s=12.5),
+            "waypoint_poses": [Lanelet2Pose(lanelet_id=7, s=1.0)],
+        }
+        ego = _make_ego_config()
+        fields = {f.name for f in dataclasses.fields(VehicleEntityConfig)}
+        # Each field of the dataclass and each attribute EgoConfig adds.
+        assert set(changed) == fields | set(vars(ego))
+        for name, value in changed.items():
+            assert getattr(ego, name) != value, name
+            setattr(ego, name, value)
+
+        copy = _own_ego_config(ego)
+
+        for name, value in changed.items():
+            assert getattr(copy, name) == value, name
+
 
 class TestInitPhase:
     """``register_init`` is the phase before the loop, in the shape of the loop.

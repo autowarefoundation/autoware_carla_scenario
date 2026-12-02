@@ -112,7 +112,12 @@ def _own_ego_config(config: EgoConfig) -> EgoConfig:
     Built from the fields, not with :func:`copy.copy`, so the static check
     (docs/typecheck.md) compiles it; the waypoint list is a list of its own.
     The poses and the spawn location are replaced, never changed in place, so
-    sharing them is safe.
+    sharing them is safe.  The copy is an :class:`EgoConfig`: a subclass's own
+    state is not kept.
+
+    A field added to :class:`EgoConfig` or :class:`VehicleEntityConfig` is
+    copied here too, as ``_same_vehicle_config`` (entity/vehicle_entity.py)
+    compares it; test_scenario_base's parity test fails until it is.
     """
     own = EgoConfig(
         config.spawn_location,
@@ -218,7 +223,8 @@ class BaseScenario(ABC):
                 refused (see :meth:`register_route_to_goal`).  The scenario
                 keeps a copy as :attr:`ego_config` and writes only to that, so
                 one config may build several scenarios; changing *ego_config*
-                after construction does not reach the scenario.
+                after construction does not reach the scenario.  The copy is
+                an :class:`EgoConfig`: a subclass's own state is not kept.
             spawn_pose: Optional Lanelet2 pose for the ego spawn point.
                 When provided, :meth:`_setup_ego_spawn` can convert it to a
                 CARLA-snapped spawn location.

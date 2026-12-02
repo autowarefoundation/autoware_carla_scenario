@@ -488,9 +488,6 @@ class ScenarioQueue:
         pending = list(reversed(self._scenarios))
         if release:
             self._scenarios = []
-        # A run cut short (Ctrl-C, on_result or a scenario raising) leaves
-        # the cases not run yet out of the queue already: leave nothing keyed
-        # by their ids either (#2747).
         try:
             for i in range(total):
                 scenario = pending.pop()
@@ -680,6 +677,9 @@ class ScenarioQueue:
                     # attempt to retry.
                     on_result(i, results[-1])
         finally:
+            # A run cut short (Ctrl-C, on_result or a scenario raising) leaves
+            # the cases not run yet out of the queue already: leave nothing
+            # keyed by their ids either (#2747).
             if release:
                 for rest in pending:
                     self._forget(id(rest))

@@ -119,7 +119,8 @@ def _same_vehicle_config(a: VehicleEntityConfig, b: VehicleEntityConfig) -> bool
 
     For a subclass that adds state of its own and is not a dataclass itself
     (:class:`EmergencyVehicleEntityConfig`, ``EgoConfig``): its ``__eq__``
-    compares these and then its own (#2534).
+    compares these and then its own (#2534).  A field added here is copied
+    by scenario_base's ``_own_ego_config`` too (#2747).
     """
     return (
         a.role_name == b.role_name
