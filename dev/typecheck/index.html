@@ -5231,9 +5231,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-364 of the package's 501
-modules (73%; about 121,600 of
-205,000 lines) are <code>CHECKED</code>: the kinematics, the
+365 of the package's 502
+modules (73%; about 121,700 of
+205,300 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5351,7 +5351,7 @@ tooling around a run that need nothing Codon lacks. A checked package's
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 364 CHECKED modules</summary>
+<summary>The 365 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6103,6 +6103,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>gate.unrecorded</code></td>
 <td>What a set of runs left unrecorded, file by file: the scans behind <code>scenario-gate</code>'s refusal (<code>unrecorded_cases</code>).</td>
+</tr>
+<tr>
+<td><code>git_env</code></td>
+<td>The environment a git command runs in: none of a hook's repository.</td>
 </tr>
 <tr>
 <td><code>heavy_metrics</code></td>
