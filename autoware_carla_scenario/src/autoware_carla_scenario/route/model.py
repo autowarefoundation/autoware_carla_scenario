@@ -232,9 +232,11 @@ class LaneSegmentSpec:
             (``no``), or either.
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
-        stop_line: Whether its last lanelet has a stop line.
+        stop_line: Whether its last lanelet has a stop line the segment
+            reaches: cut short part-way into that lanelet, one no further
+            along it than the segment ends.
         traffic_light_stop_line: Whether its last lanelet's stop line belongs
-            to a traffic light.
+            to a traffic light (one the segment reaches, likewise).
     """
 
     length: Range = field(default_factory=Range)
