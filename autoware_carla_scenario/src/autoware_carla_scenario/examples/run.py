@@ -4418,7 +4418,9 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
 
     The sources keep clear of the sink (``avoid=sink.constraints``): they
     place no vehicle on a lanelet the sink matches, nor anywhere it would take
-    one off on its next tick (#2765).
+    one off on its next tick -- on a source lanelet whose shape overlaps a
+    sink's (#2765) -- and keep doing so once ``sink.stop_after_seconds`` has
+    ended the sink.
 
     So ``background_traffic.enabled=true`` turns it on for any run, and
     ``background_traffic.source.vehicles_per_minute=0`` keeps it to the vehicles

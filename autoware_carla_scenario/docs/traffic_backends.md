@@ -886,14 +886,20 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   `min_gap_m` spent on it -- and "not a junction" and "no successor" both hold
   a long dead-end road. So `TrafficSourceAction(..., avoid=<the sink's
   constraints>)` leaves every lanelet those constraints match out of the
-  source's region, and takes no spot that lies on one of them where another
-  lanelet overlaps it. The run's sources do this with
-  `background_traffic.sink.constraints`, whatever the config says (#2765). The
+  source's region, and takes no spot that lies on one of them: the two
+  overlap where they share a lanelet id, and also where a source lanelet's
+  shape overlaps a sink lanelet's (as two private road lanelets on the
+  fixture map do), since the sink removes a vehicle by where it is. The run's
+  sources do this with `background_traffic.sink.constraints`, whatever the
+  config says (#2765), for the whole of their run: they keep off the sink's
+  lanelets after `sink.stop_after_seconds` has ended the sink, too. The
   source's lanelets are anded with `not` the sink's and come out in the same
   sorted order, so where the source and sink do not overlap the seeded draws
   are the same as without `avoid`. A source left with no lanelet -- one wholly
-  inside its sink -- places none, with a warning, as any region that matches
-  no vehicle lanelet does.
+  inside its sink -- places none, with a warning naming it, as any source or
+  sink whose region matches no vehicle lanelet does. The scenario editor's
+  Traffic Source node has no `avoid` yet: a source placed there with a sink
+  does not keep clear of it.
 - **When they act** is the trigger (`condition`) and the end condition
   (`until`), as for every action. With no `until` a source or sink runs until
   the scenario ends, as OpenSCENARIO's do; with one, it stops on the first tick
