@@ -3311,6 +3311,11 @@ def test_docker_launcher_accepts_a_launch_file_that_takes_scenario_mode(
     ("file_name", "text"),
     [
         ("a.launch.xml", '<launch><arg name="scenario_mode" default="true"/></launch>'),
+        # A `>` in a quoted value does not end the element.
+        (
+            "a.launch.xml",
+            '<launch><arg default="$(eval \'1 > 0\')" name="scenario_mode"/></launch>',
+        ),
         (
             "a.launch.xml",
             "<launch><arg name='scenario_mode' default='false'/></launch>",
@@ -3429,6 +3434,24 @@ def test_docker_launcher_accepts_a_python_or_yaml_launch_that_takes_scenario_mod
         ws, docker, launch=("autoware_carla_interface_v2", file_name)
     )
     assert launcher.has_scenario_support()
+
+
+def test_a_launch_file_that_is_not_utf8_is_no_scenario_support_and_no_crash(
+    tmp_path: Path, fake_docker
+) -> None:
+    """#2736: a byte the locale cannot decode raised UnicodeDecodeError out of
+    has_scenario_support(), and prepare() crashed instead of refusing."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=False)
+    launch = ws / "install" / "pkg" / "share" / "pkg" / "launch"
+    launch.mkdir(parents=True)
+    (launch / "a.launch.xml").write_bytes(
+        b'<launch><arg name="scenario_mode"/><!-- \xff --></launch>'
+    )
+    launcher = _docker_launcher(ws, docker, launch=("pkg", "a.launch.xml"))
+    assert not launcher.has_scenario_support()
+    with pytest.raises(AutowareStackError, match="takes no scenario_mode"):
+        launcher.prepare()
 
 
 # ---------------------------------------------------------------------------

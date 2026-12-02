@@ -143,8 +143,9 @@ _SCENARIO_MODE = "scenario_mode"
 #: none).
 _QUOTED_SCENARIO_MODE = "(?:\"scenario_mode\"|'scenario_mode')"
 
-#: An XML launch's ``<arg ...>`` element; the group is its attributes.
-_XML_ARG = re.compile(r"<arg\s([^>]*)>")
+#: An XML launch's ``<arg ...>`` element; the group is its attributes, a ``>``
+#: inside a quoted value (``default="$(eval '1 > 0')"``) not ending it.
+_XML_ARG = re.compile(r"""<arg\s((?:[^>"']|"[^"]*"|'[^']*')*)>""")
 
 #: An ``<arg>`` that names ``scenario_mode``, quoted either way, spaces
 #: allowed around ``=``.
@@ -913,7 +914,10 @@ class DockerAutowareLauncher:
         for launch in candidates:
             try:
                 text = self._on_host(launch).read_text()
-            except OSError:
+            except (OSError, ValueError):
+                # ValueError: UnicodeDecodeError, a launch file that is not
+                # text in the locale's encoding -- unreadable, so it declares
+                # nothing, rather than crash prepare() (#2736).
                 continue
             if _declares_scenario_mode(text, launch.name):
                 return True
