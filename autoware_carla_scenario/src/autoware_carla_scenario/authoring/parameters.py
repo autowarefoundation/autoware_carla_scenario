@@ -42,6 +42,7 @@ document models, which import it.
 from __future__ import annotations
 
 import ast
+import functools
 import math
 import operator
 import re
@@ -243,7 +244,15 @@ def parse_expression(text: str) -> Expression:
         ExpressionError: When it is empty, does not parse, or holds a form an
             expression may not (see the module docstring).
     """
-    source = str(text).strip()
+    return _parse_source(str(text).strip())
+
+
+@functools.lru_cache(maxsize=4096)
+def _parse_source(source: str) -> Expression:
+    """:func:`parse_expression` of a stripped *source*, cached: a grid
+    evaluates the same few expressions at every point, and the editor
+    validates on every keystroke.  An :class:`Expression` is never changed,
+    so the cached one is shared; a refusal is not cached."""
     if not source:
         raise ExpressionError("an empty expression, ${}")
     try:
@@ -437,10 +446,9 @@ def substitute(value: Any, values: Mapping[str, float]) -> Any:
         ExpressionError: When an expression does not parse or evaluate.
     """
     if isinstance(value, str):
-        if is_expression(value):
-            match = _PLACEHOLDER.fullmatch(value.strip())
-            assert match is not None  # noqa: S101 -- is_expression made sure
-            return _as_value(evaluate_expression(match.group(1), values))
+        whole = _PLACEHOLDER.fullmatch(value.strip())
+        if whole is not None and not is_hydra_reference(whole.group(1)):
+            return _as_value(evaluate_expression(whole.group(1), values))
         if next(_placeholders(value), None) is None:
             return value
         return _PLACEHOLDER.sub(

@@ -58,6 +58,7 @@ from .parameters import (
     document_expression_sites,
     expression_texts,
     has_expression,
+    parameter_values,
     parse_expression,
     resolve_document,
     substitute,
@@ -2349,10 +2350,14 @@ def _check_document_sweep(
         parse_distribution,
     )
     from ..sweeper.grid import parse_grid  # noqa: PLC0415
-    from ..sweeper.relations import parse_relation, parse_term  # noqa: PLC0415
+    from ..sweeper.relations import (  # noqa: PLC0415
+        Relation,
+        parse_relation,
+        parse_term,
+    )
 
     sweep = document.sweep
-    defaults = {p.name: float(p.default) for p in document.parameters}
+    defaults = parameter_values(document)
     if sweep is None:
         return [], set()
     declared = set(defaults)
@@ -2411,6 +2416,7 @@ def _check_document_sweep(
         derived_reads |= set(term.keys)
         if undeclared(path, term.keys, f"Derived {name}"):
             ok = False
+    relations: list[Relation] = []
     for index, text in enumerate(sweep.relations):
         path = f"sweep.relations[{index}]"
         try:
@@ -2419,6 +2425,7 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
+        relations.append(relation)
         if undeclared(path, relation.keys, "The relation"):
             ok = False
     for tag, text in sweep.tags.items():
@@ -2447,9 +2454,6 @@ def _check_document_sweep(
             "defaults are checked.",
         )
         return [], derived_reads
-    from ..sweeper.relations import parse_relations  # noqa: PLC0415
-
-    relations = parse_relations(sweep.relations)
     drawn = {
         k for k, d in distributions.items() if not isinstance(d, ValuesDistribution)
     }
@@ -2522,12 +2526,7 @@ def _check_expressions(
                 f"parameters[{index}]",
                 f"Parameter {parameter.name!r} is not read by any expression.",
             )
-    grids = [
-        _GridPoint(
-            "At the defaults", {p.name: float(p.default) for p in document.parameters}
-        ),
-        *points,
-    ]
+    grids = [_GridPoint("At the defaults", parameter_values(document)), *points]
     for path, value in sound:
         for point in grids:
             try:
@@ -2585,8 +2584,7 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
             issue.path == path or issue.path.startswith(f"{path}.") for path in bad
         )
 
-    defaults = {p.name: float(p.default) for p in document.parameters}
-    resolved = _resolved(out, document, defaults, "At the defaults")
+    resolved = _resolved(out, document, parameter_values(document), "At the defaults")
     if resolved is None:
         return ValidationReport(issues=tuple(out.issues))
     base = _validate_concrete(resolved).issues

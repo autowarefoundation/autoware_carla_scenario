@@ -216,10 +216,11 @@ def expand_sweep(
     relations = parse_relations(sweep.get("relations"))
     solver = RelationSolver(relations, distributions) if relations else None
     distinct = _distinct_keys(sweep.get("distinct"))
+    run_overrides = [*arguments, *composed]
     # The grid's combinations, each the overrides it sets (one empty
     # combination without a grid).
-    combos = _grid_combinations(grid, [*arguments, *composed], config_value)
-    if distinct and grid.empty is False:
+    combos = _grid_combinations(grid, run_overrides, config_value)
+    if distinct and not grid.empty:
         # Cases of one lanelet in two combinations are two cases.
         distinct = [*distinct, *grid.enumerated, *grid.derived]
     if sweep.get("route"):
@@ -233,7 +234,7 @@ def expand_sweep(
             grid,
             combos,
             lanelet_map,
-            [*arguments, *composed],
+            run_overrides,
             config_value,
             distributions,
         )
@@ -273,12 +274,12 @@ def expand_sweep(
             lanelets=lanelets,
             rules=rules,
             environment_rules=environment_rules,
-            arguments=[*arguments, *composed],
+            arguments=run_overrides,
             config_value=config_value,
         )
     if solver is not None and base_cases:
         base_cases = _with_relations_holding(
-            base_cases, solver, [*arguments, *composed], config_value
+            base_cases, solver, run_overrides, config_value
         )
         if distinct:
             # Without ODD draws, the cases kept are lanelet cases, each one
@@ -295,14 +296,12 @@ def expand_sweep(
             _samples(sweep.get("samples")),
             run_seed if draw_seed is None else draw_seed,
             scenario,
-            [*arguments, *composed],
+            run_overrides,
             solver,
             config_value,
         )
     if grid.tags and base_cases:
-        base_cases = _with_case_tags(
-            base_cases, grid, [*arguments, *composed], config_value
-        )
+        base_cases = _with_case_tags(base_cases, grid, run_overrides, config_value)
     if index is not None:
         if not 0 <= index < len(base_cases):
             raise ValueError(
