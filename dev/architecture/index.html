@@ -4263,7 +4263,9 @@ XML too.</p>
 </code></pre></div>
 <p>A state may name a <code>lanelet2_regulatory_element_id</code> instead of a <code>group</code>, which
 is the escape hatch for a single light — including the case below, where the
-junction's impossible state is the thing under test.</p>
+junction's impossible state is the thing under test. Lanelet2 ids are positive:
+the validator refuses 0 or a negative id in a group, a state, a <em>Set Traffic
+Signal</em> card's ids and a <em>Traffic signal state</em> condition (#2805).</p>
 <p><code>autoware_carla_scenario.signals</code> turns those declarations into running
 <code>SignalController</code> objects at scenario setup. Each is registered as a
 <strong>pre-tick callback</strong> and cycles on its own: a phase holds for its
@@ -4279,11 +4281,22 @@ still starts on the run's first tick, so phase 0 lasts its <code>duration_second
 from the run's start however long the wait took, and that tick does not set the
 lights again. A controller with a delay is left to CARLA until its delay is
 over, as before.</p>
+<p>A jump made in the init phase (a <em>Set Junction Phase</em> card there) works the same
+way (#2805): it sets the named phase's lights, and the run's first tick starts
+the cycle in that phase, for its full <code>duration_seconds</code>, without setting them
+again. The wait is not counted against it, and a controller offset from this one
+measures its delay from the run's first tick. A jump during the run starts the
+phase's duration at the jump.</p>
 <p>A <code>traffic_signal</code> card on a light a controller's phases drive therefore holds
 only <strong>until that controller's next phase change</strong>, which sets every light the
-phase names. An init-phase or untriggered card shows over phase 0 until phase 0
-ends; the validator warns about one, since an author who wrote it usually
-meant it to hold.</p>
+phase names. An init-phase or untriggered card shows over the controller's
+first phase (phase 0, or the phase an init-phase jump chose) until that phase
+ends, or on a delayed controller until it starts (on the run's first tick if an
+init-phase card jumped it); the validator warns about one, since an author who
+wrote it usually meant it to hold.</p>
+<p>A <em>Junction phase</em> condition (<code>traffic_signal_controller</code>) on a controller
+jumped in the init phase reads no phase until the run's first tick, when its
+cycle starts, so an init-phase card triggered by it waits for the run.</p>
 <p>The action <strong>jumps</strong> to a named phase and the cycle carries on from there, so a
 junction forced green does not thereby stay green; holding it is a separate
 decision, made by declaring a phase long enough to hold. The condition reads
@@ -5067,7 +5080,7 @@ CARLA map name using <code>map_asset_env_var()</code> (<code>maps/opendrive.py</
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 18:06:59 UTC"><span class="timeago" datetime="2026-12-02T18:06:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 18:06:59 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 19:54:28 UTC"><span class="timeago" datetime="2026-12-02T19:54:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 19:54:28 UTC">2026-12-02</span>
   </span>
 
     
