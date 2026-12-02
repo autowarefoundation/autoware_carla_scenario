@@ -71,7 +71,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -103,6 +103,7 @@ from .control_fields import (
     VISIBILITY_KEY,
 )
 from .model import OddDefinition
+from .traffic_ranges import PARAMETER_RANGES, knob_key, probe_name
 
 __all__ = [
     "DEFAULT_KNOBS",
@@ -361,6 +362,7 @@ def sampler_from_config(
     drawn: Optional[OddDraws] = None,
     rules: Optional[Mapping[str, Any]] = None,
     environment_rules: Any = None,
+    config_value: Optional[Callable[[str], Any]] = None,
 ) -> tuple[OddSampler, Optional[int]]:
     """An :class:`OddSampler` and the case count, from a ``sweep.odd_sample``
     mapping without ``flaky`` (see :func:`search_from_config`).
@@ -380,6 +382,7 @@ def sampler_from_config(
         drawn=drawn,
         rules=rules,
         environment_rules=environment_rules,
+        config_value=config_value,
     )
     return sampler, count
 
@@ -670,6 +673,7 @@ def search_from_config(
     drawn: Optional[OddDraws] = None,
     rules: Optional[Mapping[str, Any]] = None,
     environment_rules: Any = None,
+    config_value: Optional[Callable[[str], Any]] = None,
 ) -> tuple[OddSampler, Optional[FlakySearch], Optional[int]]:
     """An :class:`OddSampler`, the flaky search over it (``None`` without
     ``flaky``), and the case count (``None`` when not given), from a
@@ -691,11 +695,16 @@ def search_from_config(
     *rules* (the config's ``scenario_rules``) and *environment_rules* (its
     ``environment.rules``) are the rules the cases are drawn by
     (:func:`scenario_backend`): the CARLA weather a case is given follows
-    the rules its run follows.
+    the rules its run follows.  *config_value* reads a key of the scenario's
+    config (``None`` for one it does not set): where a case draws a traffic
+    parameter's std but not its mean, the config must give the mean
+    (:func:`_refuse_lone_stds`); without it, none is given.
 
     Raises:
-        ValueError: On an unknown field, a ``seed`` or ``count`` that is
-            not a whole number, a ``tire_friction`` or ``visibility`` that
+        ValueError: On a case that would draw a traffic parameter's std
+            while neither the case nor *config_value* gives its mean
+            (:func:`_refuse_lone_stds`), an unknown field, a ``seed`` or
+            ``count`` that is not a whole number, a ``tire_friction`` or ``visibility`` that
             is not true or false, or a ``coverage_from`` that is not a path
             or a list of paths, an ``odd`` that names no ODD, ``knobs`` or
             *controls* that are no mapping, a ``strategy`` that is no name,
@@ -734,6 +743,7 @@ def search_from_config(
     # for a sampler that sets nothing else: openodd refuses one that draws
     # nothing of the ODD, and the quantiles alone would hide that.
     written = case_settings(definition, knobs, scenario_controls, backend)
+    _refuse_lone_stds(written, config_value)
     nodes = [
         quantity
         for name, key, quantity, fixed in QUANTILE_DRAWS
@@ -826,6 +836,40 @@ def case_settings(
     ):
         settings.setdefault(effect.key, ("weather", str(effect.quantity)))
     return settings
+
+
+def _refuse_lone_stds(
+    written: Mapping[str, tuple[str, str]],
+    config_value: Optional[Callable[[str], Any]],
+) -> None:
+    """Refuse a case that would set a traffic parameter's std
+    (``traffic.<space>.<field>.std``, one of *written*, :func:`case_settings`)
+    without its mean: neither the case sets ``.mean`` nor the config gives one
+    (*config_value*).  Every bundled traffic group declares
+    ``{mean: null, std: null}``, so each such case would fail at run time
+    (``a std needs a mean``, #2750); refused here, once, before any is drawn.
+
+    Raises:
+        ValueError: Naming each such std, what draws it, and how to give the
+            mean.
+    """
+    reasons: list[str] = []
+    for space, field in PARAMETER_RANGES:
+        std = knob_key(space, field, "std")
+        mean = knob_key(space, field, "mean")
+        if std not in written or mean in written:
+            continue
+        if config_value is not None and config_value(mean) is not None:
+            continue
+        kind, name = written[std]
+        what = f"the ODD's {name}" if kind == "attribute" else f"{kind} {name}"
+        reasons.append(
+            f"{std} is drawn by {what}, but nothing gives {mean} and a std "
+            f"needs a mean; bind {probe_name(space, field, 'mean')} in the "
+            f"ODD too, or set {mean} in the scenario's config"
+        )
+    if reasons:
+        raise ValueError("sweep.odd_sample: " + "; ".join(reasons))
 
 
 def _rules_with_quantiles(

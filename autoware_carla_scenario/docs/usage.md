@@ -868,7 +868,13 @@ is refused, naming the key, as a bad constraint is; so is a `sweep.samples`
 that is not a whole number of at least 1 and a `sweep.seed` that is not a whole
 number from 0 to 2^31 - 1. A key drawn from a distribution may
 not be set by a binding, a route match, the ODD sample or an override of the
-run: the run would follow that value while the sweep said it was drawn.
+run: the run would follow that value while the sweep said it was drawn. That
+holds for an override of a key under it, and of one over it that sets it
+as Hydra applies it -- a mapping that holds it
+(`scenario={stop_line_distance_m: 2}`), a null or a delete -- but not for
+a mapping without it, which Hydra merges around it, nor a config group's
+selection (`scenario=cut_in/left`). Keys are compared by dotted segments
+(`scenario.stop_line_distance_m_max` is another key).
 A setting nothing in the sweep would read is refused rather than ignored
 (#2607): `sweep.samples` above 1 without a distribution, `sweep.bindings`
 without a lanelet constraint (whose pick they derive from), and
