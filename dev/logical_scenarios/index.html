@@ -3345,11 +3345,14 @@ its first junction lanelet). The junction's <strong>members</strong> are the jun
 lanelets reachable from the ego's through the routing graph's <code>conflicting</code>
 relation (transitively), starting within <strong>60 m</strong> of the centroid of the
 ego's way. Each is walked back through junction predecessors (the straightest
-one, at most 4) to the first junction lanelet of its <strong>path</strong>: a member is that
-path, named by its first lanelet, with the path's turn (<code>straight</code>, or its one
-non-straight <code>turn_direction</code>); paths are deduplicated by (first lanelet,
-turn). A member's <strong>approach</strong> is the angle from the ego's entry heading to
-its first lanelet's heading where it enters:</p>
+one, at most 4) to the first junction lanelet of its <strong>path</strong>, and on through
+junction successors (the straightest one, at most 4) to its last: a member is
+that path, named by its first lanelet, with the turn of the whole path
+(<code>straight</code>, or its one non-straight <code>turn_direction</code>) -- so a turn drawn as
+a lanelet tagged <code>straight</code> and then a turning one is one turning path, not
+also a straight one; paths are deduplicated by (first lanelet, turn). A
+member's <strong>approach</strong> is the angle from the ego's entry heading to its first
+lanelet's heading where it enters:</p>
 <table>
 <thead>
 <tr>
@@ -3593,7 +3596,7 @@ so a hand-written scenario using them passes the <a href="../typecheck/">static 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:33:55 UTC"><span class="timeago" datetime="2026-12-01T03:33:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:33:55 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 02:30:47 UTC"><span class="timeago" datetime="2026-12-02T02:30:47+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 02:30:47 UTC">2026-12-02</span>
   </span>
 
     
