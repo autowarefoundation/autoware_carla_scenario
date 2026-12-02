@@ -26,6 +26,7 @@ __all__ = [
     "Box",
     "Point",
     "bounding_circle",
+    "box_centre",
     "box_distance",
     "boxes_meet",
     "cross",
@@ -118,6 +119,14 @@ def oriented_box(
         corner(-extent_x, extent_y),
         corner(-extent_x, -extent_y),
     ]
+
+
+def box_centre(box: Box) -> Point:
+    """The centre of *box*: the mean of its corners."""
+    return (
+        sum(p[0] for p in box) / len(box),
+        sum(p[1] for p in box) / len(box),
+    )
 
 
 def _segment_nearest(p: Point, a: Point, b: Point) -> tuple[float, float]:
