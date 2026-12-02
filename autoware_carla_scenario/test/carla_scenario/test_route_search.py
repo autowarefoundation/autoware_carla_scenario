@@ -1250,7 +1250,7 @@ def test_the_search_and_the_junction_members_read_a_path_s_turn_alike(
     for ids in by_way:
         way = [lanelet_map.laneletLayer[i] for i in ids]
         for member in features.junction_members(way):
-            path = tuple(int(ll.id) for ll in features._path_into(member.lanelet))
+            path = tuple(int(ll.id) for ll in features._path_through(member.lanelet))
             if path in by_way:
                 assert member.turn == by_way[path], path
                 compared += 1
