@@ -13,6 +13,18 @@ y to the right, seen from above), each from where its road user is now.
 those ahead of both), or, where they never cross, their closest approach.
 :func:`meeting_offset` places the entity's point off the crossing, as Euro
 NCAP's impact location asks.
+
+``meet="reference_points"`` meets by points on the two bodies instead
+(:func:`find_reference_meeting`): a point fixed in the partner's body frame
+(``x`` forward from its origin, ``y`` to its left) -- a fraction of the
+VUT's front, a point of its side -- reaching a point fixed in the entity's
+(a car's front corner, a pedestrian's hip, a bicycle's front wheel), each
+body posed on its path with the path's tangent as its heading.  On a curved
+path that is not the centrelines' crossing moved by straight offsets: the
+partner's front is half a length ahead of its origin along the heading it
+has *there*.  Tangents are smooth along a polyline (each vertex the
+bisector of its two segments, blended linearly in between), so a turning
+body's points move continuously.
 """
 
 from __future__ import annotations
@@ -22,9 +34,13 @@ import math
 __all__ = [
     "MIN_CROSSING_SINE",
     "PathCrossing",
+    "ReferenceMeeting",
+    "body_point",
     "find_crossing",
+    "find_reference_meeting",
     "meeting_offset",
     "point_along",
+    "pose_along",
 ]
 
 #: The least |sine| of the crossing angle :func:`meeting_offset` divides by
@@ -241,3 +257,271 @@ def meeting_offset(crossing: PathCrossing, across_partner: float) -> float:
     if abs(sine) < MIN_CROSSING_SINE:
         sine = MIN_CROSSING_SINE if sine >= 0.0 else -MIN_CROSSING_SINE
     return across_partner / sine
+
+
+#: How far apart (m) :func:`find_reference_meeting` samples a body's
+#: reference point along its path before refining the meeting.
+REFERENCE_SAMPLE_M = 0.5
+#: Newton steps refining a meeting, and the residual (m) that ends them.
+_NEWTON_STEPS = 30
+_NEWTON_TOLERANCE_M = 1e-7
+#: The step (m) of the tangent's finite differences in the refinement.
+_DIFFERENCE_M = 0.01
+
+
+class ReferenceMeeting:
+    """Where two bodies' reference points meet (or come closest), each body
+    on its path.
+
+    Attributes:
+        along: How far (m) along the entity's path its origin is then.
+        partner_along: How far (m) along the partner's path its origin is.
+        x, y: The meeting point, CARLA world coordinates (the entity's
+            reference point; the partner's, to within :attr:`gap`).
+        gap: How far apart (m) the two reference points are there: 0 where
+            they meet.
+    """
+
+    along: float
+    partner_along: float
+    x: float
+    y: float
+    gap: float
+
+    def __init__(
+        self, along: float, partner_along: float, x: float, y: float, gap: float
+    ) -> None:
+        self.along = float(along)
+        self.partner_along = float(partner_along)
+        self.x = float(x)
+        self.y = float(y)
+        self.gap = float(gap)
+
+    @property
+    def meets(self) -> bool:
+        """Whether the reference points meet (to a millimetre) rather than
+        only come closest."""
+        return self.gap <= 1e-3
+
+
+def _tangents(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The unit tangent at each vertex of *points*: the bisector of its two
+    segments (a segment's own direction at the ends, or where they cancel)."""
+    count = len(points)
+    if count < 2:
+        return [(1.0, 0.0)] * count
+    units = [_unit(points, k) for k in range(count - 1)]
+    tangents = [units[0]]
+    for k in range(1, count - 1):
+        bx = units[k - 1][0] + units[k][0]
+        by = units[k - 1][1] + units[k][1]
+        length = math.hypot(bx, by)
+        if length <= 1e-9:
+            tangents.append(units[k])
+        else:
+            tangents.append((bx / length, by / length))
+    tangents.append(units[-1])
+    return tangents
+
+
+class _SmoothPath:
+    """A polyline with smooth tangents: :meth:`pose` at any distance."""
+
+    points: list[tuple[float, float]]
+    arcs: list[float]
+    tangents: list[tuple[float, float]]
+
+    def __init__(self, points: list[tuple[float, float]]) -> None:
+        self.points = points
+        self.arcs = _arcs(points)
+        self.tangents = _tangents(points)
+
+    @property
+    def length(self) -> float:
+        """Its length (m)."""
+        return self.arcs[-1]
+
+    def pose(self, distance: float) -> tuple[float, float, float, float]:
+        """``(x, y, heading_x, heading_y)`` *distance* m along it (held at
+        its ends), the heading blended between the vertex tangents."""
+        points = self.points
+        arcs = self.arcs
+        if len(points) == 1:
+            return (points[0][0], points[0][1], 1.0, 0.0)
+        lo = 0
+        hi = len(points) - 2
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if arcs[mid] <= distance:
+                lo = mid
+            else:
+                hi = mid - 1
+        k = lo
+        span = arcs[k + 1] - arcs[k]
+        f = 0.0
+        if span > 1e-12:
+            f = min(max((distance - arcs[k]) / span, 0.0), 1.0)
+        x0, y0 = points[k]
+        x1, y1 = points[k + 1]
+        t0x, t0y = self.tangents[k]
+        t1x, t1y = self.tangents[k + 1]
+        hx = (1.0 - f) * t0x + f * t1x
+        hy = (1.0 - f) * t0y + f * t1y
+        length = math.hypot(hx, hy)
+        if length <= 1e-12:
+            hx, hy = _unit(points, k)
+        else:
+            hx, hy = hx / length, hy / length
+        return (x0 + f * (x1 - x0), y0 + f * (y1 - y0), hx, hy)
+
+    def reference(
+        self, distance: float, reference: tuple[float, float]
+    ) -> tuple[float, float]:
+        """Where the body point *reference* is with the body *distance* m
+        along it."""
+        return body_point(self.pose(distance), reference)
+
+
+def pose_along(
+    points: list[tuple[float, float]], distance: float
+) -> tuple[float, float, float, float]:
+    """``(x, y, heading_x, heading_y)`` *distance* m along *points*, held at
+    its ends, the heading the path's smooth tangent there (each vertex's the
+    bisector of its segments, blended linearly between them).
+
+    Raises:
+        ValueError: For no points.
+    """
+    if not points:
+        raise ValueError("a path of no points")
+    return _SmoothPath(points).pose(distance)
+
+
+def body_point(
+    pose: tuple[float, float, float, float], reference: tuple[float, float]
+) -> tuple[float, float]:
+    """Where the point *reference* -- ``(x, y)`` in a body's frame, x
+    forward from its origin, y to its **left** -- is in CARLA world
+    coordinates, for the body at *pose* ``(x, y, heading_x, heading_y)``.
+    CARLA's frame is left-handed (y to the right seen from above), so the
+    body's left is ``(heading_y, -heading_x)``."""
+    x, y, hx, hy = pose
+    forward, left = reference
+    return (x + forward * hx + left * hy, y + forward * hy - left * hx)
+
+
+def _samples(
+    path: _SmoothPath, reference: tuple[float, float]
+) -> tuple[list[tuple[float, float]], list[float]]:
+    """The body point *reference* every :data:`REFERENCE_SAMPLE_M` (and at
+    every vertex) along *path*, and the distance along it of each sample."""
+    distances: list[float] = []
+    for k in range(len(path.points) - 1):
+        start = path.arcs[k]
+        span = path.arcs[k + 1] - start
+        pieces = max(1, int(math.ceil(span / REFERENCE_SAMPLE_M)))
+        for piece in range(pieces):
+            distances.append(start + span * piece / pieces)
+    distances.append(path.length)
+    return ([path.reference(d, reference) for d in distances], distances)
+
+
+def _distance_at(arcs: list[float], distances: list[float], along: float) -> float:
+    """The path distance a point *along* m along a sampled reference curve
+    is at (its arcs *arcs*, its samples' path distances *distances*)."""
+    if along <= arcs[0]:
+        return distances[0]
+    for k in range(1, len(arcs)):
+        if along <= arcs[k]:
+            span = arcs[k] - arcs[k - 1]
+            f = 0.0 if span <= 1e-12 else (along - arcs[k - 1]) / span
+            return distances[k - 1] + f * (distances[k] - distances[k - 1])
+    return distances[-1]
+
+
+def _refine(
+    path: _SmoothPath,
+    partner_path: _SmoothPath,
+    reference: tuple[float, float],
+    partner_reference: tuple[float, float],
+    along: float,
+    partner_along: float,
+) -> tuple[float, float]:
+    """Newton's method on ``partner_ref(s_p) - ref(s_a) = 0`` from
+    ``(along, partner_along)``, kept within both paths; the start where a
+    step does not converge."""
+    sa = along
+    sp = partner_along
+    h = _DIFFERENCE_M
+    for _ in range(_NEWTON_STEPS):
+        ax, ay = path.reference(sa, reference)
+        px, py = partner_path.reference(sp, partner_reference)
+        fx = px - ax
+        fy = py - ay
+        if math.hypot(fx, fy) <= _NEWTON_TOLERANCE_M:
+            break
+        pfx, pfy = partner_path.reference(sp + h, partner_reference)
+        pbx, pby = partner_path.reference(sp - h, partner_reference)
+        afx, afy = path.reference(sa + h, reference)
+        abx, aby = path.reference(sa - h, reference)
+        # Jacobian columns: d/ds_p of the partner's point, -d/ds_a of the
+        # entity's.
+        j11 = (pfx - pbx) / (2.0 * h)
+        j21 = (pfy - pby) / (2.0 * h)
+        j12 = -(afx - abx) / (2.0 * h)
+        j22 = -(afy - aby) / (2.0 * h)
+        det = j11 * j22 - j12 * j21
+        if abs(det) <= 1e-12:
+            return (along, partner_along)
+        dsp = (fx * j22 - fy * j12) / det
+        dsa = (j11 * fy - j21 * fx) / det
+        sp = min(max(sp - dsp, 0.0), partner_path.length)
+        sa = min(max(sa - dsa, 0.0), path.length)
+    ax, ay = path.reference(sa, reference)
+    px, py = partner_path.reference(sp, partner_reference)
+    start_a = path.reference(along, reference)
+    start_p = partner_path.reference(partner_along, partner_reference)
+    if math.hypot(px - ax, py - ay) > math.hypot(
+        start_p[0] - start_a[0], start_p[1] - start_a[1]
+    ):
+        return (along, partner_along)
+    return (sa, sp)
+
+
+def find_reference_meeting(
+    path: list[tuple[float, float]],
+    partner_path: list[tuple[float, float]],
+    reference: tuple[float, float],
+    partner_reference: tuple[float, float],
+) -> ReferenceMeeting:
+    """Where the entity on *path* and the partner on *partner_path* (both
+    from where they are now, CARLA world coordinates) must be for the
+    partner's body point *partner_reference* to lie on the entity's body
+    point *reference* (each ``(x forward, y left)`` in its body's frame,
+    each body heading its path's tangent): ``partner_ref(s_p) ==
+    ref(s_a)``, the first such meeting along the partner's path.  The two
+    reference curves are sampled every :data:`REFERENCE_SAMPLE_M`, crossed as
+    polylines (:func:`find_crossing`), and the crossing refined by Newton's
+    method on the exact poses; where they never meet, where they come
+    closest (:attr:`ReferenceMeeting.gap` says how far apart).
+
+    Raises:
+        ValueError: If either path has fewer than two points.
+    """
+    if len(path) < 2 or len(partner_path) < 2:
+        raise ValueError("a path to meet on needs two points or more")
+    mine = _SmoothPath(path)
+    theirs = _SmoothPath(partner_path)
+    curve, distances = _samples(mine, reference)
+    partner_curve, partner_distances = _samples(theirs, partner_reference)
+    crossing = find_crossing(curve, partner_curve)
+    along = _distance_at(_arcs(curve), distances, crossing.along)
+    partner_along = _distance_at(
+        _arcs(partner_curve), partner_distances, crossing.partner_along
+    )
+    along, partner_along = _refine(
+        mine, theirs, reference, partner_reference, along, partner_along
+    )
+    ax, ay = mine.reference(along, reference)
+    px, py = theirs.reference(partner_along, partner_reference)
+    return ReferenceMeeting(along, partner_along, ax, ay, math.hypot(px - ax, py - ay))

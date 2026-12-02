@@ -42,6 +42,7 @@ from ._path_crossing import (
     MIN_CROSSING_SINE,
     PathCrossing,
     find_crossing,
+    find_reference_meeting,
     meeting_offset,
     point_along,
 )
@@ -68,7 +69,7 @@ _BISECTIONS = 60
 #: about: a ramp's start falls on a tick, which a plan corrects on the next.
 UNREACHABLE_WARN_S = 1.0
 #: How far (m) the straight line a partner driven along no path is taken to
-#: follow reaches ahead of it (``meet="paths_cross"``).
+#: follow reaches ahead of it (``meet="paths_cross"`` or ``"reference_points"``).
 PARTNER_RAY_M = 300.0
 #: Over how long (s) the partner's measured speed is averaged for its time
 #: of arrival: a speed read once a tick carries the simulator's noise, which
@@ -95,6 +96,10 @@ class MeetingPoint(enum.Enum):
     #: Where the partner's path first crosses the entity's, found as the run
     #: begins (see :class:`ArriveTogetherAction`).
     PATHS_CROSS = "paths_cross"
+    #: Where a point on the partner's body meets a point on the entity's,
+    #: each body on its path, found as the run begins (see
+    #: :class:`ArriveTogetherAction`).
+    REFERENCE_POINTS = "reference_points"
 
 
 class ArrivalStart(enum.Enum):
@@ -153,6 +158,22 @@ def _finite(name: str, value: Optional[float], *, minimum: float, strict: bool) 
         raise ValueError(f"{name} must be at least {minimum}, not {number!r}")
 
 
+def _body_reference(
+    name: str, value: Optional[tuple[float, float]]
+) -> tuple[float, float]:
+    """*value* as a body-frame point ``(x, y)`` of finite numbers (``None``:
+    the origin), else ``ValueError``."""
+    if value is None:
+        return (0.0, 0.0)
+    point: tuple[float, float] = value
+    if len(point) != 2:
+        raise ValueError(f"{name} must be a point (x, y), not {point!r}")
+    x, y = point
+    _finite(f"{name} x", x, minimum=-math.inf, strict=False)
+    _finite(f"{name} y", y, minimum=-math.inf, strict=False)
+    return (float(x), float(y))
+
+
 def _given(*values: Optional[float]) -> int:
     """How many of *values* are given (not ``None``)."""
     count = 0
@@ -201,6 +222,28 @@ class ArriveTogetherAction(BaseAction):
       impact location ``(p / 100 - 0.5) * vut_width`` -- and then
       *actor_reference_ahead_m* back along it, so that the entity's own
       reference point (a bicycle's front wheel) is the one that gets there.
+
+    These straight offsets are exact for straight paths crossing square; on
+    a curved partner path (a turning VUT) the partner's front is not
+    *partner_reference_ahead_m* before ``C`` along its path, and an oblique
+    crossing puts the partner ``u cos θ`` off.  With
+    ``meet=MeetingPoint.REFERENCE_POINTS`` the action meets by points on the
+    two bodies instead: *partner_reference* and *actor_reference*, each
+    ``(x, y)`` in its body's frame (x forward from its origin, y to its
+    left; ``(0, 0)`` by default).  On the same first tick it finds the
+    partner's path distance ``s_p*`` and the entity's ``s_a*`` at which the
+    partner's reference point -- the partner posed at ``s_p*`` on its path,
+    heading the path's tangent there -- lies on the entity's, posed likewise
+    at ``s_a*``: ``partner_ref(s_p) == actor_ref(s_a)``, the first such
+    meeting along the partner's path, ahead of both
+    (:func:`~._path_crossing.find_reference_meeting`: the two reference
+    curves crossed, then refined by Newton's method; where they never meet,
+    where they come closest, warned about).  The two points are the bodies'
+    origins there, so the partner reaching ``s_p*`` as the entity reaches
+    ``s_a*`` puts the two reference points together -- Euro NCAP's impact
+    of a point on the VUT's front (a fraction of its width) on a point of
+    the target (a car's front corner, a pedestrian's hip, a bicycle's front
+    wheel) with the VUT's heading at that moment.
 
     **Every tick until the steady state.**  The partner's time of arrival is
     the distance it has left to its point over its measured speed.  The
@@ -292,6 +335,10 @@ class ArriveTogetherAction(BaseAction):
             (m) to the partner's left of the crossing (negative: right).
         actor_reference_ahead_m: ``meet=PATHS_CROSS``: the entity's
             reference point this far (m) ahead of its origin.
+        partner_reference: ``meet=REFERENCE_POINTS``: the partner's
+            reference point, ``(x, y)`` m in its body frame (x forward, y
+            left); ``None``: its origin.
+        actor_reference: ``meet=REFERENCE_POINTS``: the entity's, likewise.
         condition: Trigger condition (see :class:`BaseCondition`).
         timing: Tick phase (``PRE_TICK`` or ``POST_TICK``).
         label: Human-readable identifier.
@@ -328,6 +375,8 @@ class ArriveTogetherAction(BaseAction):
     _partner_ahead: float
     _across: float
     _actor_ahead: float
+    _partner_reference: tuple[float, float]
+    _actor_reference: tuple[float, float]
     _outcome: _Outcome
     _elapsed: float
     _placed: bool
@@ -393,6 +442,8 @@ class ArriveTogetherAction(BaseAction):
         partner_reference_ahead_m: float = 0.0,
         across_partner_m: float = 0.0,
         actor_reference_ahead_m: float = 0.0,
+        partner_reference: Optional[tuple[float, float]] = None,
+        actor_reference: Optional[tuple[float, float]] = None,
         condition: Optional[BaseCondition] = None,
         timing: TickTiming = TickTiming.PRE_TICK,
         *,
@@ -404,7 +455,8 @@ class ArriveTogetherAction(BaseAction):
         ):
             raise ValueError(
                 f"{label}: give both position and partner_position, or "
-                "meet=MeetingPoint.PATHS_CROSS to find them where the paths cross"
+                "meet=MeetingPoint.PATHS_CROSS (or REFERENCE_POINTS) to find "
+                "them where the paths cross"
             )
         if _given(final_speed_ms, final_speed_delta_ms, final_speed_factor) > 1:
             raise ValueError(
@@ -455,6 +507,8 @@ class ArriveTogetherAction(BaseAction):
             minimum=-math.inf,
             strict=False,
         )
+        partner_point = _body_reference("partner_reference", partner_reference)
+        actor_point = _body_reference("actor_reference", actor_reference)
         if final_speed_ms is not None:
             final: float = final_speed_ms
             if final > max_speed_ms:
@@ -503,6 +557,8 @@ class ArriveTogetherAction(BaseAction):
         self._partner_ahead = float(partner_reference_ahead_m)
         self._across = float(across_partner_m)
         self._actor_ahead = float(actor_reference_ahead_m)
+        self._partner_reference = partner_point
+        self._actor_reference = actor_point
         self._outcome = outcome
         self._elapsed = 0.0
         self._said = set()
@@ -834,6 +890,8 @@ class ArriveTogetherAction(BaseAction):
         (said, and the run ended)."""
         if self._meet is MeetingPoint.PATHS_CROSS:
             return self._place_where_paths_cross(world, driving, at)
+        if self._meet is MeetingPoint.REFERENCE_POINTS:
+            return self._place_by_reference_points(world, driving, at)
         from ..conditions.entity_existence import (  # noqa: PLC0415
             ReferenceAbsentError,
             ReferencePoses,
@@ -869,23 +927,11 @@ class ArriveTogetherAction(BaseAction):
     ) -> bool:
         """Place the points where the partner's path crosses the entity's
         (``meet=PATHS_CROSS``, see the class)."""
-        path = driving._path_ahead(at)
-        if len(path) < 2:
-            self._finish(
-                f"the path of '{self._entity_name}' has nothing ahead to cross",
-                warn=True,
-            )
+        paths = self._paths_to_meet(world, driving, at)
+        if paths is None:
             return False
-        partner_path = self._partner_path(world, at)
-        if partner_path is None:
-            return False
-        theirs: list[tuple[float, float]] = partner_path
-        if len(theirs) < 2:
-            self._finish(
-                f"the path of '{self._partner}' has nothing ahead to cross",
-                warn=True,
-            )
-            return False
+        found: tuple[list[tuple[float, float]], list[tuple[float, float]]] = paths
+        path, theirs = found
         crossing = find_crossing(path, theirs)
         if not crossing.crosses:
             logger.warning(
@@ -906,6 +952,76 @@ class ArriveTogetherAction(BaseAction):
                 math.degrees(math.asin(MIN_CROSSING_SINE)),
             )
         self._place_at_crossing(crossing, path, theirs)
+        return True
+
+    def _paths_to_meet(
+        self, world: "carla.World", driving: BaseAction, at: float
+    ) -> Optional[tuple[list[tuple[float, float]], list[tuple[float, float]]]]:
+        """The entity's path ahead and its partner's (see the class), or
+        ``None`` until both are there (said, and the run ended, for a path
+        with nothing ahead)."""
+        none: Optional[tuple[list[tuple[float, float]], list[tuple[float, float]]]]
+        none = None
+        path = driving._path_ahead(at)
+        if len(path) < 2:
+            self._finish(
+                f"the path of '{self._entity_name}' has nothing ahead to cross",
+                warn=True,
+            )
+            return none
+        partner_path = self._partner_path(world, at)
+        if partner_path is None:
+            return none
+        theirs: list[tuple[float, float]] = partner_path
+        if len(theirs) < 2:
+            self._finish(
+                f"the path of '{self._partner}' has nothing ahead to cross",
+                warn=True,
+            )
+            return none
+        return (path, theirs)
+
+    def _place_by_reference_points(
+        self, world: "carla.World", driving: BaseAction, at: float
+    ) -> bool:
+        """Place the points where the two bodies' reference points meet
+        (``meet=REFERENCE_POINTS``, see the class)."""
+        paths = self._paths_to_meet(world, driving, at)
+        if paths is None:
+            return False
+        found: tuple[list[tuple[float, float]], list[tuple[float, float]]] = paths
+        path, partner_path = found
+        meeting = find_reference_meeting(
+            path, partner_path, self._actor_reference, self._partner_reference
+        )
+        if not meeting.meets:
+            logger.warning(
+                "%s: the reference points of '%s' and '%s' never meet along "
+                "their paths; they meet where they come closest, %.2f m apart",
+                self.label,
+                self._entity_name,
+                self._partner,
+                meeting.gap,
+            )
+        x, y, _hx, _hy = point_along(path, meeting.along)
+        px, py, _phx, _phy = point_along(partner_path, meeting.partner_along)
+        self._set_points(x, y, px, py)
+        logger.info(
+            "%s: the reference points of '%s' and '%s' meet at (%.2f, %.2f), "
+            "%.2f m and %.2f m along their paths; points at (%.2f, %.2f) and "
+            "(%.2f, %.2f)",
+            self.label,
+            self._entity_name,
+            self._partner,
+            meeting.x,
+            meeting.y,
+            meeting.along,
+            meeting.partner_along,
+            x,
+            y,
+            px,
+            py,
+        )
         return True
 
     def _place_at_crossing(

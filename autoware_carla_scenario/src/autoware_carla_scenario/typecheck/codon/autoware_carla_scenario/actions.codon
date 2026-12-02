@@ -794,6 +794,7 @@ class MeetingPoint:
     value: str
     POSITIONS: ClassVar[MeetingPoint] = MeetingPoint("positions")
     PATHS_CROSS: ClassVar[MeetingPoint] = MeetingPoint("paths_cross")
+    REFERENCE_POINTS: ClassVar[MeetingPoint] = MeetingPoint("reference_points")
 
     # Enum's name (#307): Codon has no Enum to give a framework enum one.
     @property
@@ -802,13 +803,16 @@ class MeetingPoint:
             return "POSITIONS"
         if self == MeetingPoint.PATHS_CROSS:
             return "PATHS_CROSS"
+        if self == MeetingPoint.REFERENCE_POINTS:
+            return "REFERENCE_POINTS"
         raise ValueError("not a member of MeetingPoint")
 
     # What `for m in E`, `list(E)` and `E["A"]` read: the checker rewrites
     # them (#437). Declared in Python's order, as the test checks.
     @staticmethod
     def _acs_members() -> List[MeetingPoint]:
-        return [MeetingPoint.POSITIONS, MeetingPoint.PATHS_CROSS]
+        return [MeetingPoint.POSITIONS, MeetingPoint.PATHS_CROSS,
+                MeetingPoint.REFERENCE_POINTS]
 
     @staticmethod
     def _acs_by_name(name: str) -> MeetingPoint:
@@ -816,6 +820,8 @@ class MeetingPoint:
             return MeetingPoint.POSITIONS
         if name == "PATHS_CROSS":
             return MeetingPoint.PATHS_CROSS
+        if name == "REFERENCE_POINTS":
+            return MeetingPoint.REFERENCE_POINTS
         raise KeyError(name)
 
 
@@ -863,7 +869,9 @@ class ArriveTogetherAction(BaseAction):
                  max_deceleration_mps2: float = 6.0, max_speed_ms: float = 30.0,
                  start: ArrivalStart = ArrivalStart("gentle"),
                  partner_reference_ahead_m: float = 0.0, across_partner_m: float = 0.0,
-                 actor_reference_ahead_m: float = 0.0, condition = None,
+                 actor_reference_ahead_m: float = 0.0,
+                 partner_reference: Optional[Tuple[float, float]] = None,
+                 actor_reference: Optional[Tuple[float, float]] = None, condition = None,
                  timing: TickTiming = TickTiming("pre_tick"), *_kw,
                  label: str = "arrive_together", once: bool = True):
         _keyword_only(_kw, "ArriveTogetherAction(): label and once")
