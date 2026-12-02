@@ -1175,6 +1175,52 @@ class TestJunctionPaths:
         assert (pose.lanelet_id, pose.s) == (rm.SPLIT_FIRST, pytest.approx(1.0))  # type: ignore[union-attr]
 
 
+class TestASplitTurnTaggedStraightFirst:
+    """#2724: a turn split in two junction lanelets, the first tagged
+    ``straight`` (as nishishinjuku's 3002028 straight -> 3002147 left), is one
+    path turning left, classified by all of it -- not also a straight path
+    entering on its first lanelet."""
+
+    @pytest.fixture(scope="class")
+    def split(self) -> tuple[Any, Any]:
+        lanelet_map = rm.crossroads(split_path=True)
+        lanelet_map.laneletLayer[rm.SPLIT_FIRST].attributes["turn_direction"] = (
+            "straight"
+        )
+        return lanelet_map, rm.routing_graph(lanelet_map)
+
+    def test_it_is_one_member_turning_left(self, split: tuple[Any, Any]) -> None:
+        from autoware_carla_scenario.route.geometry import MapFeatures
+
+        lanelet_map, graph = split
+        members = MapFeatures(lanelet_map, graph).junction_members(
+            [lanelet_map.laneletLayer[rm.J[("W", "E")]]]
+        )
+        found = [
+            (m.approach, m.turn, m.conflicts)
+            for m in members
+            if int(m.lanelet.id) == rm.SPLIT_FIRST
+        ]
+        assert found == [("left", "left", True)]
+
+    def test_it_is_not_a_straight_path(self, split: tuple[Any, Any]) -> None:
+        def ways(path: int) -> list[tuple[int, ...]]:
+            wanted = [{"approach": "left", "turn": "straight", "path": path}]
+            search = {
+                "segments": [
+                    _lane(),
+                    _junction(turn="straight", paths=wanted),
+                    _lane(),
+                ]
+            }
+            return [m.segments[1].lanelet_ids for m in _find(split, **search)]
+
+        # The one straight path from the ego's left is the N road's (621).
+        ego = (rm.J[("W", "E")],)
+        assert ego in ways(1)
+        assert ego not in ways(2)
+
+
 @pytest.mark.parametrize("split_path", [False, True])
 def test_the_search_and_the_junction_members_read_a_path_s_turn_alike(
     split_path: bool,
@@ -1402,11 +1448,8 @@ class TestPathReach:
         lanelet_map, graph = road
         features = MapFeatures(lanelet_map, graph)
         # From the S road (100 m) turning left onto the W road (100 m back).
-        before, through, after = features.path_reach(
-            lanelet_map.laneletLayer[rm.J[("S", "W")]]
-        )
+        before, after = features.path_reach(lanelet_map.laneletLayer[rm.J[("S", "W")]])
         assert before == pytest.approx(100.0, abs=0.5)
-        assert through > 10.0
         assert after == pytest.approx(100.0, abs=0.5)
 
     @pytest.mark.parametrize(

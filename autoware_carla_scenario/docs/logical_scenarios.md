@@ -467,10 +467,12 @@ its first junction lanelet). The junction's **members** are the junction
 lanelets reachable from the ego's through the routing graph's `conflicting`
 relation (transitively), starting within **60 m** of the centroid of the
 ego's way. Each is walked back through junction predecessors (the straightest
-one, at most 4) to the first junction lanelet of its **path**: a member is that
-path, named by its first lanelet, with the path's turn (`straight`, or its one
-non-straight `turn_direction`); paths are deduplicated by (first lanelet,
-turn). A member's **approach** is the angle from the ego's entry heading to
+one, at most 4) to the first junction lanelet of its **path**, and on through
+junction successors (the straightest one, at most 4) to its last: a member is
+that path, named by its first lanelet, with the turn of the whole path
+(`straight`, or its one non-straight `turn_direction`) -- so a turn drawn as
+a lanelet tagged `straight` and then a turning one is one turning path, not
+also a straight one; paths are deduplicated by (first lanelet, turn). A member's **approach** is the angle from the ego's entry heading to
 its first lanelet's heading where it enters:
 
 | Angle | Approach |
