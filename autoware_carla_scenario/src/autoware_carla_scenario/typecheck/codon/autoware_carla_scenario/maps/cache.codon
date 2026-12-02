@@ -72,6 +72,15 @@ class GitMapCache:
     def at_tip(self, source: MapSource) -> MapSource:
         raise NotImplementedError()
 
+    def listing_tip(self, source: MapSource) -> MapSource:
+        raise NotImplementedError()
+
+    def remember_tip(self, source: MapSource, commit: str) -> None:
+        raise NotImplementedError()
+
+    def remember_listed(self, source: MapSource, commit: str) -> None:
+        raise NotImplementedError()
+
     def last_tip(self, source: MapSource) -> str:
         raise NotImplementedError()
 

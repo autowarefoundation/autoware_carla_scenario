@@ -71,6 +71,11 @@ class MapEntry:
         has_xodr: Whether the repository ships OpenDRIVE for it.  Most do not:
             see :mod:`~autoware_carla_scenario.maps.opendrive`.
         has_projector_info: Whether ``map_projector_info.yaml`` sits beside it.
+        problem: Why the resolver refuses this map, for the editor to show in
+            place of a way to use it, or ``""`` when it resolves.  Set for a
+            directory holding several ``.xodr`` and none named after the map
+            (the resolver's rule, :func:`~.resolver._find_xodr`), which no
+            source can pick one out of (#2792).
     """
 
     source: MapSource
@@ -79,6 +84,7 @@ class MapEntry:
     lanelet2_name: str
     has_xodr: bool = False
     has_projector_info: bool = False
+    problem: str = ""
 
     @property
     def uri(self) -> str:
@@ -103,7 +109,8 @@ def list_maps(
         refresh: Fetch the repository again even when it is already cached.
 
     Returns:
-        One :class:`MapEntry` per directory holding a Lanelet2 map.
+        One :class:`MapEntry` per directory holding a Lanelet2 map; one the
+        resolver would refuse says why in :attr:`MapEntry.problem`.
 
     Raises:
         MapSourceError: If *source* is not a usable URI.
@@ -114,8 +121,23 @@ def list_maps(
     # Listed at the commit the ref names now, as `resolve_map` resolves it: a
     # branch listed under its own name would be cloned once and never moved,
     # and kept in a second entry beside the one resolving fills.  Offline,
-    # `at_tip` falls back to the commit last resolved, or to the ref itself.
-    files = store.list_files(store.at_tip(parsed.with_path("")), refresh=refresh)
+    # `listing_tip` falls back to the commit last listed or resolved, or to
+    # the ref itself.
+    repository = parsed.with_path("")
+    at_commit = store.listing_tip(repository)
+    files = store.list_files(at_commit, refresh=refresh)
+    if at_commit.pinned and not repository.pinned:
+        # Noted apart from the commit a resolve notes, and only once that
+        # commit is listed: a listing checks no map out, so it must not move
+        # where a resolve or cached_map looks for one (#2792).
+        try:
+            store.remember_listed(repository, at_commit.ref)
+        except OSError as exc:
+            logger.warning(
+                "Could not record which commit %s was listed at (%s).",
+                repository.redacted_uri,
+                str(exc),
+            )
 
     # The directory, not the path: a source naming the `.osm` itself (a file
     # URL copied out of a repository browser) lists the maps beside it.
@@ -145,6 +167,19 @@ def list_maps(
         # so in the source too -- otherwise the library offers a map that
         # cannot be opened, and says why only once someone has picked it.
         ambiguous = len(osm) > 1 and chosen != PREFERRED_LANELET2_NAME
+        map_name = _map_name(at_directory)
+        # Several `.xodr` and none named after the map is ambiguous too, and
+        # no source picks one out: the resolver refuses the map whatever it is
+        # pointed at, so the entry says why rather than offer it (#2792).
+        xodr = sorted(found for found in names if found.endswith(".xodr"))
+        preferred_xodr = f"{map_name}.xodr"
+        problem = ""
+        if len(xodr) > 1 and preferred_xodr not in xodr:
+            problem = (
+                f"Holds several OpenDRIVE files ({', '.join(xodr)}) and none "
+                f"is named {preferred_xodr}. Keep the map's own and name it "
+                f"{preferred_xodr}."
+            )
         entries.append(
             MapEntry(
                 source=(
@@ -152,11 +187,12 @@ def list_maps(
                     if ambiguous
                     else at_directory
                 ),
-                name=_map_name(at_directory),
+                name=map_name,
                 path=directory,
                 lanelet2_name=chosen,
-                has_xodr=any(name.endswith(".xodr") for name in names),
+                has_xodr=bool(xodr),
                 has_projector_info=PROJECTOR_INFO_FILENAME in names,
+                problem=problem,
             )
         )
     return entries
