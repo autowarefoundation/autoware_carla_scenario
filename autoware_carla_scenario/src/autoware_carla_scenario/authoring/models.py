@@ -66,6 +66,7 @@ __all__ = [
     "LaneletSlot",
     "MapRef",
     "LengthRange",
+    "MAX_COLUMN_HINT",
     "RouteSearch",
     "RouteSegment",
     "ScenarioDocument",
@@ -784,10 +785,33 @@ class ActionNode(_Node):
 # ---------------------------------------------------------------------------
 
 
+#: The last column a card may be drawn in (counted from 0).  Far more steps
+#: than any scenario has, and few enough that drawing them is cheap: the canvas
+#: builds a list per column of every lane (:meth:`ScenarioDocument.action_slots`).
+MAX_COLUMN_HINT = 999
+
+
 class UiNode(_Node):
-    """Layout hints for one object on the canvas."""
+    """Layout hints for one object on the canvas.
+
+    A ``column_hint`` out of ``0`` .. :data:`MAX_COLUMN_HINT` is clamped
+    into it when it is read, and one that is no whole number at all reads as
+    0 (#2771).  Refusing it instead would make a draft holding it fail to
+    open -- for a hint the runtime never reads -- and keeping it made the
+    canvas fail: a negative column has no slot, and a column of a billion
+    allocated a billion of them.
+    """
 
     column_hint: int = 0
+
+    @field_validator("column_hint", mode="before")
+    @classmethod
+    def _clamp_column(cls, value: Any) -> int:
+        try:
+            column = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+        return min(max(column, 0), MAX_COLUMN_HINT)
 
 
 class UiLayout(_Node):
@@ -802,7 +826,7 @@ class UiLayout(_Node):
         return node.column_hint if node is not None else 0
 
     def set_column(self, object_id: str, column: int) -> None:
-        """Store a column hint for *object_id*."""
+        """Store a column hint for *object_id*, clamped as :class:`UiNode` reads one."""
         node = self.nodes.setdefault(object_id, UiNode())
         node.column_hint = column
 

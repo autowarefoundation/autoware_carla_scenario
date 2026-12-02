@@ -28,9 +28,38 @@ from ..atomic_file import write_text_atomically
 from ..utils.yaml12 import Yaml12Loader
 from .models import ScenarioDocument, new_object_id
 
+#: The tags PyYAML resolves a plain integer and float scalar to.
+_INT_TAG = "tag:yaml.org,2002:int"
+_FLOAT_TAG = "tag:yaml.org,2002:float"
+#: The tag of a ``<<`` merge key: no key of the mapping it sits in, so not one
+#: a repeat is looked for among.
+_MERGE_TAG = "tag:yaml.org,2002:merge"
+
+#: YAML 1.2's core-schema integers: decimal (a leading zero is still decimal),
+#: ``0o`` octal and ``0x`` hexadecimal.  No underscores, no ``0b``, no YAML 1.1
+#: octal (``010`` is 8 there) and no sexagesimal (``1:30`` is 90 there).
+_INT_PATTERN = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
+#: YAML 1.1's floats without the sexagesimal form (``1:30.5``) and without
+#: underscores, which YAML 1.2 does not have either.  The exponent still needs
+#: a dot and a sign (``1.0e+3``), as in YAML 1.1: a plain ``1e3`` stays text,
+#: which is what the dumper (1.1's resolvers) assumes when it writes one
+#: unquoted.
+_FLOAT_PATTERN = re.compile(
+    r"""^(?:[-+]?[0-9]+\.[0-9]*(?:[eE][-+][0-9]+)?
+    |\.[0-9]+(?:[eE][-+][0-9]+)?
+    |[-+]?\.(?:inf|Inf|INF)
+    |\.(?:nan|NaN|NAN))$""",
+    re.X,
+)
+
+
+class DuplicateKeyError(yaml.constructor.ConstructorError):
+    """A YAML mapping gives the same key twice (:class:`DocumentLoader`)."""
+
 
 class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
-    """PyYAML's safe loader with YAML 1.2's booleans: only ``true`` / ``false``.
+    """PyYAML's safe loader with YAML 1.2's booleans and integers, refusing a
+    repeated key.
 
     YAML 1.1, which PyYAML implements, also reads a plain ``yes`` / ``no`` /
     ``on`` / ``off`` (in any of three casings) as a boolean, and several
@@ -41,30 +70,118 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     still reads them: a parameter through
     :func:`~autoware_carla_scenario.authoring.registry.read_bool`, a model
     field through pydantic, both of which take ``yes`` / ``no`` / ``on`` /
-    ``off``.  Everything else (nulls, numbers, timestamps) resolves as before,
-    and an explicit ``!!bool`` tag still makes a boolean.
+    ``off``.  An explicit ``!!bool`` tag still makes a boolean.
 
-    Writing needs no counterpart: the dumper quotes a string YAML 1.1 would
-    read as a boolean, so what this package writes reads the same here, in
-    PyYAML's own loader and in OmegaConf's.  The resolvers are
-    :class:`~..utils.yaml12.Yaml12Loader`'s, which a Compose file is read
-    with too.
+    Integers are YAML 1.2's core schema too (#2771): decimal, ``0o17`` and
+    ``0x1F``.  YAML 1.1 read a leading zero as octal and colons as base 60,
+    so ``road_id: 010`` reached the run as ``"8"``, ``lanelet_id: 0123`` as
+    83 and ``1:30`` as 90; here ``010`` is 10 and ``1:30`` is text, and so is
+    a sexagesimal float (``1:30.5``) and a number written with underscores or
+    ``0b``.  Nulls and timestamps resolve as before.
+
+    A mapping that names a key twice is refused (#2771) with a
+    :class:`DuplicateKeyError` that gives both places' lines and columns: PyYAML
+    would keep the last value and drop the first without a word -- a second
+    ``trigger:``, or a second ``fail:`` list taking the first's conditions
+    with it.
+
+    Writing needs no counterpart: :func:`dump_yaml` quotes a string either
+    YAML 1.1 or this loader would read as something else, so what this
+    package writes reads the same here, in PyYAML's own loader and in
+    OmegaConf's.  The booleans are :class:`~..utils.yaml12.Yaml12Loader`'s,
+    which a Compose file is read with too; the integers, floats and the
+    refusal of a repeated key are this loader's own.
     """
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        """Refuse a repeated key in *node*, then merge ``<<`` keys as PyYAML does.
+
+        Here rather than in ``construct_mapping`` because this is where every
+        mapping is first read with its own keys only -- a merge source as
+        well as a mapping being built -- and before its ``<<`` merges are
+        spliced in, after which a merged key and the one overriding it
+        legitimately sit side by side.  A node is checked once: a source
+        merged into two mappings is flattened twice.
+        """
+        checked: set[int] = self.__dict__.setdefault("_unique_key_nodes", set())
+        if id(node) not in checked:
+            checked.add(id(node))
+            self._refuse_duplicate_keys(node)
+        super().flatten_mapping(node)
+
+    def _refuse_duplicate_keys(self, node: yaml.MappingNode) -> None:
+        """Raise a :class:`DuplicateKeyError` naming a key *node* gives twice."""
+        seen: dict[Any, yaml.Node] = {}
+        for key_node, _ in node.value:
+            if not isinstance(key_node, yaml.ScalarNode) or key_node.tag == _MERGE_TAG:
+                continue
+            key = self.construct_object(key_node)
+            try:
+                first = seen.setdefault(key, key_node)
+            except TypeError:  # unhashable; construct_mapping says so
+                continue
+            if first is not key_node:
+                raise DuplicateKeyError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r} (first given on line "
+                    f"{first.start_mark.line + 1}, column "
+                    f"{first.start_mark.column + 1}); a key may be given once",
+                    key_node.start_mark,
+                )
+
+    def construct_yaml_int(self, node: yaml.ScalarNode) -> int:
+        """Read a YAML 1.2 integer; another ``!!int`` spelling as PyYAML does."""
+        text = str(self.construct_scalar(node))
+        if not _INT_PATTERN.match(text):
+            # Only an explicit ``!!int`` gets here: the implicit resolver
+            # matches nothing else.
+            return int(super().construct_yaml_int(node))
+        if text.startswith("0o"):
+            return int(text[2:], 8)
+        if text.startswith("0x"):
+            return int(text[2:], 16)
+        return int(text, 10)
+
+
+DocumentLoader.yaml_implicit_resolvers = {
+    first: [
+        (tag, regexp) for tag, regexp in resolvers if tag not in (_INT_TAG, _FLOAT_TAG)
+    ]
+    for first, resolvers in Yaml12Loader.yaml_implicit_resolvers.items()
+}
+DocumentLoader.add_implicit_resolver(_INT_TAG, _INT_PATTERN, list("-+0123456789"))
+DocumentLoader.add_implicit_resolver(_FLOAT_TAG, _FLOAT_PATTERN, list("-+0123456789."))
+DocumentLoader.add_constructor(_INT_TAG, DocumentLoader.construct_yaml_int)
+
+
+class DocumentDumper(_SafeDumper):  # type: ignore[misc,valid-type]
+    """PyYAML's safe dumper, quoting the strings :class:`DocumentLoader` reads
+    as integers.
+
+    The dumper quotes a string its resolvers -- YAML 1.1's -- would read as
+    something else, but YAML 1.2 reads a few strings 1.1 does not as integers:
+    ``09`` and ``0o17``.  Written plain, they would come back as 9 and 15.
+    """
+
+
+DocumentDumper.add_implicit_resolver(_INT_TAG, _INT_PATTERN, list("-+0123456789"))
 
 
 def load_yaml(text: str) -> Any:
     """Return the YAML *text* as Python data, read as a document is read.
 
-    See :class:`DocumentLoader`: only ``true`` / ``false`` are booleans.
+    See :class:`DocumentLoader`: only ``true`` / ``false`` are booleans,
+    integers are YAML 1.2's, and a mapping may not repeat a key.
 
     Raises:
-        yaml.YAMLError: If *text* is not YAML, or holds a value Python cannot
-            build: an integer longer than ``sys.get_int_max_str_digits()``
-            allows, a date that is no date, nesting deeper than the recursion
-            limit.  The constructors raise ``ValueError`` (or
-            ``RecursionError``) for those, which every caller here -- the
-            editor's forms, the draft store -- would otherwise let escape as a
-            500 (#1963).
+        yaml.YAMLError: If *text* is not YAML, repeats a key in a mapping
+            (#2771), or holds a value Python cannot build: an integer longer
+            than ``sys.get_int_max_str_digits()`` allows, a date that is no
+            date, nesting deeper than the recursion limit.  The constructors
+            raise ``ValueError`` (or ``RecursionError``) for those, which
+            every caller here -- the editor's forms, the draft store -- would
+            otherwise let escape as a 500 (#1963).
     """
     try:
         return yaml.load(text, Loader=DocumentLoader)  # noqa: S506 - a SafeLoader
@@ -75,7 +192,9 @@ def load_yaml(text: str) -> Any:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "DocumentDumper",
     "DocumentLoader",
+    "DuplicateKeyError",
     "Draft",
     "DraftStore",
     "default_draft_dir",
@@ -119,7 +238,7 @@ def dump_yaml(data: Any) -> str:
     interpolation stays on one line.
     """
     return yaml.dump(
-        data, Dumper=_SafeDumper, sort_keys=False, allow_unicode=True, width=100
+        data, Dumper=DocumentDumper, sort_keys=False, allow_unicode=True, width=100
     )
 
 
@@ -285,7 +404,9 @@ class DraftStore:
         A file that is not a draft is skipped, and so is one that cannot be
         read -- with a warning, since that one may well be a draft the server
         lacks the permission to open -- so one bad file never hides the rest
-        (#1747).
+        (#1747).  A file that repeats a key is skipped with a warning too: it
+        is most likely a draft edited by hand, which would otherwise vanish
+        from the list without a word (#2771).
         """
         if not self.root.is_dir():
             return []
@@ -300,7 +421,9 @@ class DraftStore:
                 logger.warning("Skipping %s: cannot be read (%s)", path, exc)
                 continue
             except (ValueError, yaml.YAMLError) as exc:
-                if isinstance(exc.__cause__, (OSError, UnicodeDecodeError)):
+                if isinstance(
+                    exc.__cause__, (OSError, UnicodeDecodeError, DuplicateKeyError)
+                ):
                     logger.warning("Skipping %s", exc)
                 continue
             if draft is not None:

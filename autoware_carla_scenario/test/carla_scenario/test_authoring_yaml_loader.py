@@ -1,0 +1,160 @@
+"""A document's YAML: a repeated key is refused, integers are YAML 1.2's (#2771).
+
+PyYAML keeps the last of two equal keys and drops the first without a word,
+and reads YAML 1.1's octal (``010`` is 8) and sexagesimal (``1:30`` is 90)
+numbers.  A document is read with neither.
+"""
+
+from __future__ import annotations
+
+import datetime
+import logging
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from autoware_carla_scenario.authoring.models import ScenarioDocument
+from autoware_carla_scenario.authoring.persistence import (
+    DraftStore,
+    DuplicateKeyError,
+    dump_document_yaml,
+    dump_yaml,
+    load_document,
+    load_yaml,
+)
+from autoware_carla_scenario.authoring.starter import new_document
+
+_DUPLICATED = """\
+id: dup
+entities:
+  - {id: ego, kind: ego, spawn: {lanelet_id: 183}, goal: {lanelet_id: 141}}
+actions:
+  - id: a_brake
+    type: set_speed
+    actor: ego
+    trigger: {type: elapsed_time, params: {duration_seconds: 3}}
+    trigger: {type: elapsed_time, params: {duration_seconds: 30}}
+assertions:
+  pass: [{type: elapsed_time, params: {duration_seconds: 10}}]
+  fail: [{type: collision}]
+"""
+
+
+class TestDuplicateKeys:
+    def test_a_repeated_key_is_refused_with_both_places(self) -> None:
+        with pytest.raises(DuplicateKeyError) as caught:
+            load_yaml(_DUPLICATED)
+        text = str(caught.value)
+        assert "duplicate key 'trigger'" in text
+        assert "first given on line 8, column 5" in text
+        assert "line 9, column 5" in text
+        assert isinstance(caught.value, yaml.YAMLError)
+
+    def test_a_repeated_list_key_is_refused(self) -> None:
+        text = _DUPLICATED.replace(
+            "    trigger: {type: elapsed_time, params: {duration_seconds: 30}}\n", ""
+        )
+        text += "  fail: [{type: timeout, params: {timeout_seconds: 60}}]\n"
+        with pytest.raises(DuplicateKeyError, match="duplicate key 'fail'"):
+            load_yaml(text)
+
+    def test_keys_equal_as_values_are_repeated(self) -> None:
+        with pytest.raises(DuplicateKeyError):
+            load_yaml("1: a\n1.0: b\n")
+
+    def test_a_merge_key_may_be_overridden(self) -> None:
+        text = "base: &b {k: 1, j: 2}\nm:\n  <<: *b\n  k: 3\nn:\n  <<: *b\n"
+        assert load_yaml(text) == {
+            "base": {"k": 1, "j": 2},
+            "m": {"k": 3, "j": 2},
+            "n": {"k": 1, "j": 2},
+        }
+
+    def test_a_repeated_key_in_a_merge_source_is_refused(self) -> None:
+        with pytest.raises(DuplicateKeyError):
+            load_yaml("base: &b {k: 1, k: 2}\nm:\n  <<: *b\n")
+
+    def test_load_document_refuses_it(self, tmp_path: Path) -> None:
+        path = tmp_path / "document.yaml"
+        path.write_text(_DUPLICATED, encoding="utf-8")
+        with pytest.raises(yaml.YAMLError, match="duplicate key"):
+            load_document(path)
+
+    def test_the_draft_store_refuses_it_and_says_so(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        store = DraftStore(tmp_path)
+        good = store.create(new_document())
+        (tmp_path / "hand_edited.yaml").write_text(
+            "id: hand_edited\ndocument:\n" + _indent(_DUPLICATED), encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="duplicate key 'trigger'"):
+            store.get("hand_edited")
+        with caplog.at_level(logging.WARNING):
+            assert [d.id for d in store.list()] == [good.id]
+        assert "duplicate key 'trigger'" in caplog.text
+
+
+def _indent(text: str) -> str:
+    return "".join(f"  {line}\n" for line in text.splitlines())
+
+
+class TestYaml12Integers:
+    @pytest.mark.parametrize(
+        ("written", "read"),
+        [
+            ("010", 10),
+            ("0123", 123),
+            ("-007", -7),
+            ("+42", 42),
+            ("0", 0),
+            ("0o17", 15),
+            ("0x1F", 31),
+            ("1:30", "1:30"),
+            ("1:30.5", "1:30.5"),
+            ("1_000", "1_000"),
+            ("0b101", "0b101"),
+            ("1.5", 1.5),
+            ("-2.0e+3", -2000.0),
+            (".5", 0.5),
+            ("1e3", "1e3"),
+            ("2001-12-14", datetime.date(2001, 12, 14)),
+            ("~", None),
+        ],
+    )
+    def test_a_plain_scalar_reads_as_yaml_1_2(self, written: str, read: Any) -> None:
+        assert load_yaml(f"value: {written}\n") == {"value": read}
+
+    def test_non_finite_floats_still_read(self) -> None:
+        value = load_yaml("a: .inf\nb: -.inf\nc: .nan\n")
+        assert value["a"] == float("inf") and value["b"] == float("-inf")
+        assert value["c"] != value["c"]
+
+    def test_an_explicit_int_tag_still_reads_yaml_1_1_spellings(self) -> None:
+        assert load_yaml("a: !!int 0b11\nb: !!int '010'\n") == {"a": 3, "b": 10}
+
+    def test_a_lanelet_id_with_a_leading_zero_is_its_decimal_value(self) -> None:
+        document = new_document()
+        text = dump_document_yaml(document).replace(
+            "lanelet_id: 183", "lanelet_id: 0123", 1
+        )
+        assert "lanelet_id: 0123" in text
+        reread = ScenarioDocument.model_validate(load_yaml(text))
+        # YAML 1.1 read 0123 as octal 83.
+        ids = [slot.lanelet_id for slot in reread.lanelet_slots()]
+        assert 123 in ids and 83 not in ids
+
+    @pytest.mark.parametrize(
+        "value", ["09", "010", "0o17", "0x1F", "1:30", "-12", "+3", "1e3", 10, -4]
+    )
+    def test_the_dumper_round_trips(self, value: Any) -> None:
+        text = dump_yaml({"value": value})
+        assert load_yaml(text) == {"value": value}
+        assert yaml.safe_load(text) == {"value": value}
+
+    def test_a_document_round_trips(self) -> None:
+        document = new_document()
+        text = dump_document_yaml(document)
+        assert ScenarioDocument.model_validate(load_yaml(text)) == document
