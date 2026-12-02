@@ -2816,7 +2816,20 @@ history through the GitHub API (anonymous requests are rate-limited; set
 <code>GITHUB_TOKEN</code> to lift the limit), and the nightlies it could name are asked
 for on the download server, which lists none. CI builds only some commits and
 old nightlies may be deleted, so a date or commit with no nightly is reported
-as such; a nightly's own name needs no lookup. Both package layouts are
+as such; a nightly's own name needs no lookup.</p>
+<p><code>--auto</code> picks the package from the client instead: it reads the CARLA ref and
+commit typesafe-carla's selected client was built from (<code>BUILD_INFO.json</code>
+beside its LibCarla; the client <code>TYPESAFE_CARLA_CARLA_REF</code> selects, <code>1.0</code> by
+default) and installs the server that speaks its RPC:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-setup<span class="w"> </span>--auto<span class="w">                                   </span><span class="c1"># the 1.0 client: the 1.0 release</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nv">TYPESAFE_CARLA_CARLA_REF</span><span class="o">=</span>ue58-dev<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>scenario-setup<span class="w"> </span>--auto<span class="w"> </span><span class="c1"># the nightly of the client's commit</span>
+</code></pre></div>
+<p>For the <code>ue58-dev</code> client it takes the nightly built from the client's commit,
+or, when CARLA's CI did not build that commit (or has deleted it), the nightly
+of <code>ue58-dev</code> whose commit is closest in time to it, within 14 days; it says
+which. It looks commits up like <code>--nightly</code> (set <code>GITHUB_TOKEN</code>). The
+<code>ue5-dev</code> client (CARLA 0.10) has no package to download and is refused; use
+<code>--url</code> for it. Both package layouts are
 accepted: CARLA 1.0's, with <code>CarlaUnreal.sh</code> at the package's top, and
 0.10's, with it in <code>Linux/</code>. An install made before CARLA 1.0 became the
 default (the old nightly) is replaced by the next <code>scenario-setup</code>, since it
@@ -2885,7 +2898,7 @@ from a source checkout or an sdist, edited Codon sources, or a
 with -- does the first <code>import typesafe_carla.carla</code> build it instead. That
 build takes 15 to 50 minutes and about 14 GB of RAM, needs a C compiler
 (<code>cc</code>), and lands in <code>~/.cache/typesafe_carla/pycarla</code>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>run<span class="w"> </span>typesafe-codon<span class="w"> </span>pycarla
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>typesafe-codon<span class="w"> </span>pycarla
 </code></pre></div>
 <p>runs it ahead of time, and reports that there is nothing to build when the
 prebuilt package applies. Set <code>TYPESAFE_CARLA_PYCARLA_DIR</code> to put the build
@@ -2899,7 +2912,7 @@ package), and <code>TYPESAFE_CARLA_PYCARLA_BUILD=0</code> to make a missing buil
 </ul>
 <h2 id="installing-uv">Installing uv<a class="headerlink" href="#installing-uv" title="Permanent link">&para;</a></h2>
 <p>If you don't have <code>uv</code> installed yet:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>curl<span class="w"> </span>-LsSf<span class="w"> </span>https://astral.sh/uv/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>sh
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>curl<span class="w"> </span>-LsSf<span class="w"> </span>https://astral.sh/uv/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>sh
 </code></pre></div>
 <p>For more options, see the <a href="https://docs.astral.sh/uv/">official uv documentation</a>.</p>
 <h2 id="installing-the-package">Installing the Package<a class="headerlink" href="#installing-the-package" title="Permanent link">&para;</a></h2>
@@ -2912,13 +2925,13 @@ converter separately when you need to generate a map.</p>
 <ol>
 <li>
 <p>Clone the repository:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/autowarefoundation/autoware_carla_scenario.git
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nb">cd</span><span class="w"> </span>autoware_carla_scenario
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/autowarefoundation/autoware_carla_scenario.git
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nb">cd</span><span class="w"> </span>autoware_carla_scenario
 </code></pre></div>
 </li>
 <li>
 <p>Sync dependencies from the lock file:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>sync
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>uv<span class="w"> </span>sync
 </code></pre></div>
 <p>The CARLA client arrives with its CPython package prebuilt; nothing more
 to build (see <a href="#carla-client">CARLA client</a>).</p>
@@ -2999,7 +3012,7 @@ trust. The most common variables:</p>
 <p>See the <a href="../usage/">Usage Guide</a> and <a href="../architecture/">Architecture</a> for
 the full list.</p>
 <h2 id="verifying-installation">Verifying Installation<a class="headerlink" href="#verifying-installation" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import autoware_carla_scenario; print('Installation successful!')"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import autoware_carla_scenario; print('Installation successful!')"</span>
 </code></pre></div>
 <p>This works without CARLA — running an actual scenario additionally
 requires a CARLA server: a live one, or one to launch (<code>scenario-setup</code>, or
@@ -3078,7 +3091,7 @@ requires a CARLA server: a live one, or one to launch (<code>scenario-setup</cod
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:55:35 UTC"><span class="timeago" datetime="2026-12-01T03:55:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:55:35 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 10:44:16 UTC"><span class="timeago" datetime="2026-12-02T10:44:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 10:44:16 UTC">2026-12-02</span>
   </span>
 
     
