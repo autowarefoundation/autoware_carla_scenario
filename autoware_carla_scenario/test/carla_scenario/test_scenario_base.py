@@ -128,9 +128,12 @@ class TestBaseScenario:
         assert cond in scenario._fail_conditions
 
     def test_ego_config_stored(self) -> None:
+        # A copy of its own, so that what it writes does not reach another
+        # scenario built from the same config (#2747).
         cfg = _make_ego_config()
         scenario = _SimpleScenario(cfg)
-        assert scenario.ego_config is cfg
+        assert scenario.ego_config == cfg
+        assert scenario.ego_config is not cfg
 
     def test_abstract_class_cannot_be_instantiated(self) -> None:
         with pytest.raises(TypeError):
@@ -543,6 +546,61 @@ class TestGoalOnTheEgoConfig:
         assert isinstance(action, RoutingAction)
         assert action.goal is not None
         assert action.goal.lanelet_id == 265
+
+    def test_scenarios_sharing_a_config_do_not_share_the_route(self) -> None:
+        """One config may build several scenarios (the CarlaScenarioFixture
+        example): each derives its own goal and waypoints, not those of the
+        scenario built before it (#2747)."""
+
+        class _Route(_SimpleScenario):
+            ROUTE: List[int] = []
+
+            def setup(self) -> None:
+                self.derive_goal_from_route(self.ROUTE)
+                self.derive_waypoints_from_route(self.ROUTE)
+
+        class _A(_Route):
+            ROUTE = [10, 11, 12]
+
+        class _B(_Route):
+            ROUTE = [20, 21, 22]
+
+        ego = _make_ego_config()
+        first, second = _A(ego), _B(ego)
+        first.setup()
+        second.setup()
+
+        assert first.goal_pose is not None and first.goal_pose.lanelet_id == 12
+        assert second.goal_pose is not None and second.goal_pose.lanelet_id == 22
+        assert [p.lanelet_id for p in second.waypoint_poses] == [20, 21]
+        # The caller's config is left as it was given.
+        assert ego.goal_pose is None and ego.waypoint_poses == []
+
+    def test_the_scenario_keeps_a_copy_of_the_config(self) -> None:
+        """Every field is copied, the waypoint list into a list of its own
+        (#2747)."""
+        from autoware_carla_scenario.coordinate import GroundProjectionConfig
+
+        ego = EgoConfig(
+            spawn_location=SpawnTransform(
+                carla.Transform(carla.Location(x=1, y=2, z=3))
+            ),
+            vehicle_type="vehicle.tesla.model3",
+            initial_speed_kmh=20.0,
+            spawn_retry_max_count=3,
+            spawn_retry_t_step=0.2,
+            spawn_retry_z_step=0.4,
+            goal_pose=Lanelet2Pose(lanelet_id=265, s=12.5),
+            waypoint_poses=[Lanelet2Pose(lanelet_id=7, s=0.0)],
+        )
+        ego.ground_projection = GroundProjectionConfig()
+        scenario = _SimpleScenario(ego)
+
+        assert scenario.ego_config is not ego
+        assert scenario.ego_config == ego
+        assert scenario.ego_config.waypoint_poses is not ego.waypoint_poses
+        scenario.ego_config.waypoint_poses.append(Lanelet2Pose(lanelet_id=8, s=0.0))
+        assert [p.lanelet_id for p in ego.waypoint_poses] == [7]
 
 
 class TestInitPhase:

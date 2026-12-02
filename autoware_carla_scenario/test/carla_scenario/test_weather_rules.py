@@ -651,7 +651,7 @@ class TestTheRunsGrip:
         assert ego.frictions == pytest.approx([3.5 * 0.35] * 4)
         assert probes.tire_friction(world) == pytest.approx(0.35)
         # A vehicle spawned later gets it too.
-        from autoware_carla_scenario import BaseScenario
+        from autoware_carla_scenario import BaseScenario, EgoConfig, SpawnPointIndex
 
         class _Scenario(BaseScenario):
             def setup(self) -> None: ...
@@ -659,7 +659,7 @@ class TestTheRunsGrip:
             def is_done(self) -> bool:
                 return False
 
-        scenario = _Scenario(MagicMock())
+        scenario = _Scenario(EgoConfig(spawn_location=SpawnPointIndex(0)))
         scenario.register_init(action)
         assert follow_tire_friction in scenario._post_tick_callbacks
 
