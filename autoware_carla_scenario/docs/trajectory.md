@@ -479,7 +479,9 @@ lateral change) -- claims no control domain (no conflict with the run,
 nothing handed back to traffic), and is re-planned on every tick.
 
 **Each tick, until the steady state.** The partner's time of arrival is the
-distance it has left to its point over its measured speed. That distance is
+distance it has left to its point over its speed, measured every tick and
+averaged over the last 0.5 s (a speed read once a tick carries the
+simulator's noise). That distance is
 measured along the scenario route (route s) for the ego in a scenario with a
 route search; along its path for a partner a path run drives; otherwise in a
 straight line (negative once the point is behind it). A partner below
@@ -492,19 +494,44 @@ to cover that distance in that time within `max_acceleration_mps2`,
 - with a final speed, **one ramp to it at the gentlest constant rate that
   arrives on time, then the final speed held** (a ramp of `t` s from `v0` to
   `vf` covers `vf T + (v0 - vf) t / 2` in `T`, so
-  `t = 2 (D - vf T) / (v0 - vf)`); where that needs more than the rate
-  limit, or no single ramp fits, ramps at the limits about a cruise speed
-  `vc` -- to it, hold it, to `vf` on arrival (`vc` by bisection: the
-  distance covered grows with `vc` wherever both ramps fit). The cruise
-  turns into the single ramp at exactly the limit, so the two agree; a
-  cruise with less than a tick left starts its last ramp at once, over the
-  time left (a little gentler than the limit);
-- without one, a ramp at the limit to the speed that arrives on time, then
-  held: the least change of speed.
+  `t = 2 (D - vf T) / (v0 - vf)`);
+- where that ramp would not end in time (the entity has time to spare),
+  **the speed held, then the ramp to `vf` at the full rate started at the
+  latest moment**: held `w` s, then `ta = |vf - v0| / a` s at the limit
+  `a`, it covers `vf T + (v0 - vf)(w + ta / 2)`, so
+  `w = (D - vf T) / (v0 - vf) - ta / 2` in closed form, and the ramp starts
+  exactly `w` s from now -- between two ticks if that is when it falls --
+  not on the tick before or after;
+- where neither fits (the rate limit is too low), ramps at the limits about
+  a cruise speed `vc` -- to it, hold it, to `vf` on arrival (`vc` by
+  bisection: the distance covered grows with `vc` wherever both ramps fit);
+  the cruise turns into the previous profile, so the two agree;
+- without a final speed, a ramp at the limit to the speed that arrives on
+  time, then held: the least change of speed.
 
 Only the first ramp of each plan is applied before the next tick re-plans it,
 which closes the loop on the partner: a partner that speeds up or slows down
-is followed.
+is followed. **The plan in force is kept** while it still predicts the
+entity's arrival within half a tick of the partner's, ends at the final
+speed and is still the run's pace: re-planned on every reading, a plan
+answers the noise in the partner's speed with a brake and a ramp the limits
+cannot undo in time (an entity a little ahead is slowed gently, one a little
+behind cannot go beyond its limit) -- and arrives late every time. For the
+same reason, with a steady state by time the last ramp at the full rate may
+end up to two ticks into the steady state (the point after it is still
+reached on time): an entity a hair ahead of a launch at its limit waits a
+moment instead of braking.
+
+**`start`.** `ArrivalStart.GENTLE` (default) prefers the gentlest ramp now,
+as above. `ArrivalStart.HOLD` (card: Start `hold`) prefers the second
+profile: with a final speed the entity **keeps its speed -- stands, from
+rest -- and changes to the final speed at the full rate
+(`max_acceleration_mps2` up, `max_deceleration_mps2` down) at the latest
+moment that arrives on time**. That is how a Euro NCAP crossing target
+launches: give `max_acceleration_mps2` its run-up acceleration and it keeps
+that acceleration wherever it stands, its run-up taking up the rest. (A
+target stood exactly its run-up and steady phase before its point launches
+the same way with either.)
 
 **Final speed and steady state.** `final_speed_ms`, or the partner's speed
 plus `final_speed_delta_ms`, or times `final_speed_factor` (read every tick

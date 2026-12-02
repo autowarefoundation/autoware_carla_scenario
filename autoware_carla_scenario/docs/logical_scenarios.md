@@ -578,7 +578,12 @@ that speed and holds it for that last stretch whatever the ego does -- so
 the ego braking (its AEB) after that moment does not slow the target, as
 Euro NCAP's "assuming no system reaction" asks. The card is over when the
 target reaches its point (`tolerance_m`); its *Set Goal* card drives it on
-at that speed.
+at that speed. With `start: hold` the target keeps its speed -- stands, from
+rest -- and changes to its final speed at `max_acceleration_mps2` at the
+latest moment that still arrives on time: a Euro NCAP target launched at
+its run-up acceleration, wherever it was stood. The plan is kept while it
+still arrives within half a tick of the ego, so the noise in the ego's
+measured speed does not brake a launched target back.
 
 The points are route poses (`lane anchor=junction:0:entry ds=...`, `crossing
 ...`) as a Spawn card's `route_pose` takes them -- or a lanelet and s, which
@@ -663,6 +668,7 @@ actions:
       position: "crossing junction=0 approach=right turn=straight distance=5.0"
       final_speed_ms: 8.33        # 30 km/h, the test speed
       steady_state_time_s: 3.5
+      start: hold                 # stand, then launch at 2 m/s² just in time
       max_acceleration_mps2: 2.0
       max_deceleration_mps2: 4.0
       max_speed_ms: 15.0
