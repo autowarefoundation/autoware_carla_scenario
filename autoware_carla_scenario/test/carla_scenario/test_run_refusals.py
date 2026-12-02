@@ -618,3 +618,239 @@ def test_a_single_run_refuses_a_launcher_its_config_selects() -> None:
     run.check_run_config(_shipped(["launcher=local"]))
     # A batch reads it.
     run.check_batch_configs([cfg])
+
+
+# ---------------------------------------------------------------------------
+# #2791: what building the ego and the queue refuse, checked up front
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        (
+            ["ego.entity=hils", "hils.port=0"],
+            r"hils\.port must be an integer within 1-65535",
+        ),
+        (["ego.entity=hils", "hils.stale_s=nan"], r"hils\.stale_s must be a positive"),
+        (["ego.entity=hils", "++hils.prot=1"], r"unknown hils setting\(s\) prot"),
+        # The bridge settings without a launcher (autoware.launcher.type=none).
+        (
+            ["ego.entity=autoware", "autoware.ready_timeout_ticks=-1"],
+            r"autoware\.ready_timeout_ticks must be a positive whole number",
+        ),
+        (
+            ["ego.entity=autoware", "autoware.liveness_timeout_s=nan"],
+            r"autoware\.liveness_timeout_s must be finite",
+        ),
+        (
+            ["ego.entity=carla_driver", "++driver.bridge.address=1"],
+            r"driver\.bridge\.address must be a host:port",
+        ),
+        (
+            ["ego.spawn_lanelet_id=null"],
+            r"ego\.spawn_lanelet_id must be a lanelet id \(a whole number\), got None",
+        ),
+        (["odd=/no/such.yaml"], r"odd: cannot read /no/such\.yaml"),
+        (["odd=no_such_odd"], r"odd: no ODD named 'no_such_odd'"),
+        (
+            ["entity.ground_projection_ray_distance_upper=true"],
+            r"entity\.ground_projection_ray_distance_upper must be a number, got True",
+        ),
+    ],
+)
+def test_the_batch_check_refuses_what_the_build_refuses(
+    overrides: list[str], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each used to pass check_batch_configs and be refused once the scenario
+    or the queue was built, as a plain ValueError: a crash (a crash report and
+    a traceback) rather than a config refusal, after the batch was submitted
+    under SLURM."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    cfg = _shipped(overrides)
+    with pytest.raises(run.RunConfigError, match=message):
+        run.check_run_config(cfg)
+    with pytest.raises(run.RunConfigError, match=rf"^bad: {message}"):
+        run.check_batch_configs([_shipped([]), cfg], ["good", "bad"])
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        ["ego.entity=hils"],
+        ["ego.entity=autoware"],
+        ["ego.entity=carla_driver", "++driver.bridge.address=localhost:50060"],
+        # Another entity's settings, which build_ego_entity does not read.
+        ["autoware.liveness_timeout_s=nan", "hils.port=0"],
+    ],
+)
+def test_the_checks_read_only_the_selected_entity(
+    overrides: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    run.check_run_config(_shipped(overrides))
+
+
+def test_the_checks_build_the_ego_as_the_run_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One reader each, so the check and the build cannot disagree."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    for overrides, message in (
+        (["ego.entity=hils", "hils.port=0"], r"hils\.port"),
+        (["ego.entity=carla_driver", "++driver.bridge.address=1"], r"driver\.bridge"),
+        (["ego.entity=autoware", "autoware.ready_timeout_ticks=-1"], r"autoware\."),
+    ):
+        with pytest.raises(ValueError, match=message):
+            run.build_ego_entity(_shipped(overrides))
+
+
+def test_a_null_spawn_is_left_to_a_build_that_brings_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A build_scenario_fn brings its own spawn, and a sweep's base config
+    leaves it to the cases the sweep expands (the shipped default scenario's
+    sweep constrains ego.spawn_lanelet_id)."""
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.sweeper import lanelet_constraint_sweeper as sweeper
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    cfg = _shipped(["ego.spawn_lanelet_id=null"])
+    assert run._sweeps_spawn(cfg)
+    run.check_run_config(cfg, build_scenario_fn=lambda _cfg: pytest.fail("built"))
+    run.check_batch_configs([cfg], sweeping=True)
+    sweeper._refuse_before_forking(cfg)
+    # Without a sweep that sets it, the sweep's base is refused too.
+    plain = _shipped(["ego.spawn_lanelet_id=null", "sweep=null"])
+    with pytest.raises(run.RunConfigError, match=r"ego\.spawn_lanelet_id"):
+        run.check_batch_configs([plain], sweeping=True)
+
+
+def test_the_odd_is_resolved_once_a_distinct_spec(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.odd import registry
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    resolved: list[Any] = []
+    resolve = registry.resolve_odd
+
+    def counted(spec: Any = None) -> Any:
+        resolved.append(spec)
+        return resolve(spec)
+
+    monkeypatch.setattr(registry, "resolve_odd", counted)
+    cfg = _shipped([])
+    run.check_batch_configs([cfg, cfg, cfg])
+    assert resolved == ["default"]
+
+
+def test_a_lanelet_sweep_refuses_an_entity_setting_before_any_case(
+    capsys: Any,
+) -> None:
+    from autoware_carla_scenario.sweeper import lanelet_constraint_sweeper as sweeper
+
+    with pytest.raises(SystemExit) as exited:
+        sweeper._refuse_before_forking(
+            _shipped(["ego.entity=hils", "hils.port=0", "typecheck=off"])
+        )
+    assert exited.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Error: hils.port must be an integer")
+    assert len(err.strip().splitlines()) == 1
+
+
+def test_a_glob_batch_refuses_an_odd_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    from autoware_carla_scenario.examples import run
+
+    def build(*_: Any, **__: Any) -> Any:
+        raise AssertionError("nothing is built")
+
+    monkeypatch.setattr(run, "load_scenario_plugins", lambda: None)
+    monkeypatch.setattr(run, "build_scenario", build)
+    monkeypatch.setattr(run, "_batch_queue", build)
+    monkeypatch.delenv("SWEEP_RESUME_FROM", raising=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["scenario", f"scenario={_CONCRETE}*", "odd=/no/such.yaml", "typecheck=off"],
+    )
+    with pytest.raises(SystemExit) as exited:
+        run.main()
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert f"Error: {_CONCRETE}: odd: cannot read /no/such.yaml" in err
+    assert "Traceback" not in err
+
+
+def test_a_single_run_refusing_an_entity_setting_leaves_no_crash_report(
+    tmp_path: Any,
+) -> None:
+    """``scenario ego.entity=hils hils.port=0`` used to raise a ValueError once
+    the scenario was built: a crash report (and its repro.sh) for a config
+    value.  It is a RunConfigError now, which exits 1 as a single run's other
+    config refusals do and is not reported."""
+    import os
+    import subprocess
+
+    from autoware_carla_scenario import crash_report
+
+    env = {k: v for k, v in os.environ.items() if k != "SWEEP_RESUME_FROM"}
+    env.pop(crash_report.DSN_ENV, None)
+    env[crash_report.CRASH_REPORT_ENV] = "1"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from autoware_carla_scenario.examples import run; "
+            "sys.argv = ['scenario', *sys.argv[1:]]; run.main()",
+            "ego.entity=hils",
+            "hils.port=0",
+            "typecheck=off",
+            "hydra.run.dir=run",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        cwd=tmp_path,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "RunConfigError: hils.port must be an integer" in proc.stderr
+    assert list(tmp_path.rglob(crash_report.CRASH_REPORTS_DIRNAME)) == []
+
+
+def test_a_later_case_s_writer_is_warned_of_not_checked(
+    monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    """A batch's queue writes with its first case's t4 and t4scene settings
+    (_batch_queue): a later case enabling one is not checked -- nor asks for
+    the `t4` extra -- and is warned of as ignored."""
+    import logging
+
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    first = _shipped([])
+    later = _shipped(["t4.enabled=true", "t4scene.enabled=true", "t4scene.step_s=0.07"])
+    later.driver = None  # what t4.enabled takes its sensors from
+    run.check_batch_configs([first, later], ["first", "later"])
+    with caplog.at_level(logging.WARNING, logger=run.__name__):
+        ignored = run.warn_if_later_writers([first, later], ["first", "later"])
+    assert ignored == ["t4.enabled", "t4scene.enabled"]
+    assert "t4.enabled is set by later but not by the batch's first case" in (
+        caplog.text
+    )
+    assert run.warn_if_later_writers([later, first]) == []
+    with pytest.raises(run.RunConfigError, match=r"t4scene\.step_s|t4\.enabled"):
+        run.check_batch_configs([later, first])

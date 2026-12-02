@@ -74,7 +74,9 @@ the dataset stops, it never fails the scenario.
 A dataset needs at least one LiDAR or camera; without a LiDAR the first
 camera's frames are the key frames. A batch takes the first case's settings,
 as it does its traffic backend and its ODD -- a SLURM batch too, whichever
-task runs a case ([SLURM](slurm.md)).
+task runs a case ([SLURM](slurm.md)). It checks those alone (and asks for
+the `t4` extra only for them), and warns that a later case's `t4.enabled` is
+ignored when the first case does not set it.
 
 ## Performance
 
