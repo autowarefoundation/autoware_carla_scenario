@@ -272,6 +272,12 @@ def map_paths(
             raise
         logger.debug("Map source not resolvable yet", exc_info=True)
         return MapPaths(name=document.map.name)
+    except (RuntimeError, OSError, ValueError):
+        # A path no file can have -- a NUL byte, a ``~user`` naming no user,
+        # one too long for the OS -- in a draft written by hand (the form
+        # refuses them): no map, rather than a 500 on every render (#2759).
+        logger.debug("Map paths not resolvable", exc_info=True)
+        return MapPaths(name=document.map.name)
 
 
 @dataclass
@@ -383,7 +389,29 @@ def lanelet2_source(
     if resolved.suffix.lower() != ".osm":
         logger.warning("Refusing map that is not a .osm file: %s", resolved)
         return None
-    return resolved if resolved.is_file() else None
+    return resolved if _is_file(resolved) else None
+
+
+def _is_file(path: Path) -> bool:
+    """``path.is_file()``, ``False`` for a path no file can have.
+
+    On Python 3.10-3.13 ``is_file()`` raises ``OSError`` for a path too long
+    for the OS, and every version raises ``ValueError`` for a NUL byte; a
+    hand-written draft can hold either, and its page must still render
+    (#2759).
+    """
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _exists(path: Path) -> bool:
+    """``path.exists()``, ``False`` for a path too long for the OS (#2759)."""
+    try:
+        return path.exists()
+    except (OSError, ValueError):
+        return False
 
 
 def _inside_map_roots(path: Path) -> Optional[Path]:
@@ -396,14 +424,15 @@ def _inside_map_roots(path: Path) -> Optional[Path]:
     drawing is not parsed for a preview either (#2412).  A relative path is
     the working directory's, as the document's paths are written.
     """
-    path = path.expanduser()
-    if not path.is_absolute():
-        path = Path.cwd() / path
     try:
+        path = path.expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
         resolved = path.resolve()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         # ValueError: a NUL byte in a typed path, which is no map either
-        # (fetch_opendrive answered it with a 500, #2414).
+        # (fetch_opendrive answered it with a 500, #2414).  RuntimeError: a
+        # ``~user`` naming no user, which expanduser() cannot expand (#2759).
         return None
 
     # ``resolve()`` first, so `..` cannot walk out of a root it started in.
@@ -465,7 +494,8 @@ def _file_stamp(path: Path) -> tuple[int, int]:
     """
     try:
         info = path.stat()
-    except OSError:
+    except (OSError, ValueError):
+        # ValueError: a NUL byte, in a hand-written draft (#2759).
         return (0, -1)
     return (info.st_mtime_ns, info.st_size)
 
@@ -886,7 +916,7 @@ def evaluate_area(
         if xodr is not None and _inside_map_roots(xodr) is None:
             result.error = _outside_map_roots_reason(xodr)
             return result
-        if xodr is None or not xodr.expanduser().exists():
+        if xodr is None or not _exists(xodr.expanduser()):
             result.error = (
                 "The road surface is read from the OpenDRIVE map, and there is "
                 "none yet."

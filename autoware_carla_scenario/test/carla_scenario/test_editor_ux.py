@@ -503,7 +503,9 @@ class TestEntityButtons:
     @pytest.mark.parametrize(
         ("path", "fields"),
         [
-            ("lanelet-mode", {"slot": "npc1.spawn", "mode": "constraint_search"}),
+            # "fixed": npc1's spawn is a constraint search already, and a
+            # click that changes nothing saves nothing (#2759).
+            ("lanelet-mode", {"slot": "npc1.spawn", "mode": "fixed"}),
             ("action", {"type_id": "set_speed", "actor": "npc1"}),
             ("entity/npc1/delete", {}),
         ],
