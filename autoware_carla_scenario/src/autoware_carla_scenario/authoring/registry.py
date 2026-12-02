@@ -141,6 +141,10 @@ FieldKind = Literal[
     # entries repeat -- NADE's adversities, the first to fire winning -- which
     # one field per entry cannot say.
     "record_list",
+    # One record: a mapping of its own typed fields (:attr:`FieldSpec.item_fields`),
+    # edited as one group of controls -- a point ``{x, y}`` in a body's frame,
+    # which two loose number fields would split apart.  ``None`` when unset.
+    "record",
 ]
 
 #: Field kinds that hold one whole number, and those that hold a list of them.
@@ -259,8 +263,9 @@ class FieldSpec:
         place: For a lanelet field, what kind of place it names -- see
             :data:`LaneletPlace`.  Read by the editor's map, which draws a
             destination differently from a place merely watched.
-        item_fields: For a ``record_list`` field, the fields of each record,
-            checked and coerced as a primitive's own are.
+        item_fields: For a ``record_list`` field, the fields of each record;
+            for a ``record`` field, of its one record -- checked and coerced
+            as a primitive's own are.
         minimum: For a ``number`` or whole-number field, the least value it
             may hold, inclusive (``0.0``: not negative).  For an ``int_list``,
             the least each item may hold.
@@ -479,15 +484,20 @@ def field_holders(
     """Yield every field of *fields* with the mapping that holds its value.
 
     A ``record_list`` field is not yielded itself: each of its records yields
-    its own fields, with the record as the holder.  For whatever looks for a
-    kind of field -- entity references, action references -- so a reference
-    written in a record is found as one written at the top level is.
+    its own fields, with the record as the holder (a ``record`` field's one
+    record likewise).  For whatever looks for a kind of field -- entity
+    references, action references -- so a reference written in a record is
+    found as one written at the top level is.
     """
     for spec in fields:
         if spec.kind == "record_list":
             for row in params.get(spec.name) or ():
                 if isinstance(row, dict):
                     yield from field_holders(spec.item_fields, row)
+        elif spec.kind == "record":
+            record = params.get(spec.name)
+            if isinstance(record, dict):
+                yield from field_holders(spec.item_fields, record)
         else:
             yield spec, params
 
@@ -2939,6 +2949,7 @@ register_action_spec(
 _MEETING_POINTS: tuple[SelectOption, ...] = (
     SelectOption("positions", "At the positions given"),
     SelectOption("paths_cross", "Where the paths cross"),
+    SelectOption("reference_points", "Where reference points meet"),
 )
 
 #: Mirrors ``ArrivalStart``; ``test_authoring_registry`` keeps the two in
@@ -2986,6 +2997,24 @@ def _arrival_place_fields(prefix: str, whose: str) -> tuple[FieldSpec, ...]:
     )
 
 
+def _body_point_field(name: str, label: str, help_text: str) -> FieldSpec:
+    """An Arrive Together card's reference point: one record ``{x, y}`` in a
+    body's frame (x forward from its origin, y to its left)."""
+    return FieldSpec(
+        name=name,
+        label=label,
+        kind="record",
+        default=None,
+        required=False,
+        unit="m",
+        help=help_text,
+        item_fields=(
+            FieldSpec("x", "Forward", "number", 0.0, unit="m", required=False),
+            FieldSpec("y", "Left", "number", 0.0, unit="m", required=False),
+        ),
+    )
+
+
 register_action_spec(
     ActionSpec(
         type_id="arrive_together",
@@ -3022,6 +3051,16 @@ register_action_spec(
                     ),
                 ),
             ),
+            BuiltArgument(
+                kwarg="partner_reference",
+                target="..trajectory.authoring:authored_body_point",
+                parts=(BuiltPart(args=(("record", "partner_reference"),)),),
+            ),
+            BuiltArgument(
+                kwarg="actor_reference",
+                target="..trajectory.authoring:authored_body_point",
+                parts=(BuiltPart(args=(("record", "actor_reference"),)),),
+            ),
         ),
         fields=(
             _entity_field("partner", "Partner", required=False),
@@ -3033,9 +3072,11 @@ register_action_spec(
                 default="positions",
                 required=False,
                 help=(
-                    "Where the two points are: given below, or where the "
+                    "Where the two points are: given below; where the "
                     "partner's path (the ego's: the scenario route) first "
-                    "crosses this entity's, found as the card starts."
+                    "crosses this entity's; or where a point on the partner's "
+                    "body meets a point on this entity's, each on its path "
+                    "-- both found as the card starts."
                 ),
             ),
             *_arrival_place_fields("", "Its"),
@@ -3194,6 +3235,21 @@ register_action_spec(
                     "Where the paths cross: it arrives with this point ahead "
                     "of its origin at its point (a bicycle's front wheel)."
                 ),
+            ),
+            _body_point_field(
+                "partner_reference",
+                "Partner's reference point",
+                "Where reference points meet: the point on the partner's body "
+                "that meets this entity's -- x forward from its origin, y to "
+                "its left (the ego's front at an impact location: x half its "
+                "length, y (p / 100 - 0.5) times its width). Empty: its origin.",
+            ),
+            _body_point_field(
+                "actor_reference",
+                "Its reference point",
+                "Where reference points meet: the point on this entity's body "
+                "that meets the partner's -- x forward, y to its left (a car's "
+                "front corner, a bicycle's front wheel). Empty: its origin.",
             ),
         ),
         description=(

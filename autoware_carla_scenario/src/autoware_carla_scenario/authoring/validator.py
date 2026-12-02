@@ -398,6 +398,8 @@ def _check_field(
             out.error(f"{path}.{spec.name}", f"{spec.label}: {exc}.", object_id)
     elif spec.kind == "record_list":
         _check_records(out, f"{path}.{spec.name}", spec, value, refs, object_id)
+    elif spec.kind == "record":
+        _check_record(out, f"{path}.{spec.name}", spec, value, refs, object_id)
     elif spec.kind == "int_list_or_ref":
         if value != MAP_EXCLUSION_REF and not _is_int_list(value):
             out.error(
@@ -449,6 +451,24 @@ def _check_records(
         for item in spec.item_fields:
             _check_field(out, row_path, item, row, refs, object_id)
         _check_unknown_params(out, row_path, spec.item_fields, row, object_id)
+
+
+def _check_record(
+    out: _Collector,
+    path: str,
+    spec: FieldSpec,
+    value: Any,
+    refs: _Refs,
+    object_id: str | None,
+) -> None:
+    """Validate a ``record``: one mapping, checked against the field's
+    :attr:`~FieldSpec.item_fields` as a node's params are."""
+    if not isinstance(value, dict):
+        out.error(path, f"{spec.label} must be a record (a mapping).", object_id)
+        return
+    for item in spec.item_fields:
+        _check_field(out, path, item, value, refs, object_id)
+    _check_unknown_params(out, path, spec.item_fields, value, object_id)
 
 
 def _coercible_int(value: Any) -> bool:
@@ -2488,6 +2508,10 @@ _CROSSING_OFFSETS = (
 )
 
 
+#: The fields of an Arrive Together card read only where reference points meet.
+_REFERENCE_POINTS = ("partner_reference", "actor_reference")
+
+
 def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) -> None:
     """An *Arrive Together* card (``ArriveTogetherAction``) is consistent:
     both points given (or found where the paths cross, with no point given),
@@ -2508,16 +2532,37 @@ def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) ->
         if action.type != "arrive_together":
             continue
         path = f"actions[{index}]"
-        crossing = _value(action, "meet") == "paths_cross"
+        meet = _value(action, "meet")
+        crossing = meet in ("paths_cross", "reference_points")
+        if meet != "reference_points":
+            for name in _REFERENCE_POINTS:
+                if not _is_blank(action.params.get(name)):
+                    out.warn(
+                        f"{path}.{name}",
+                        "A reference point is read only where reference points "
+                        "meet (Points: Where reference points meet).",
+                        action.id,
+                    )
         if crossing:
             for prefix in ("", "partner_"):
                 if _names_arrival_place(action, prefix):
                     out.warn(
                         f"{path}.{prefix}position",
-                        "Points found where the paths cross take no position: "
-                        "this one is not read.",
+                        "Points found where the paths cross or the reference "
+                        "points meet take no position: this one is not read.",
                         action.id,
                     )
+            if meet == "reference_points":
+                for name in _CROSSING_OFFSETS:
+                    offset = _node_number(action, name)
+                    if offset is not None and offset != 0.0:
+                        out.warn(
+                            f"{path}.{name}",
+                            "This offset is read only where the paths cross; "
+                            "where reference points meet, give the points "
+                            "(Partner's reference point, Its reference point).",
+                            action.id,
+                        )
         else:
             for prefix, whose in (("", "its"), ("partner_", "the partner's")):
                 if not _names_arrival_place(action, prefix):
@@ -2610,8 +2655,9 @@ def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) ->
         ):
             out.warn(
                 f"{path}.meet",
-                "Where the paths cross, the ego's path is the scenario route; "
-                "without a route search it is taken as straight ahead of the ego.",
+                "Where the paths cross (or reference points meet), the ego's "
+                "path is the scenario route; without a route search it is "
+                "taken as straight ahead of the ego.",
                 action.id,
             )
 

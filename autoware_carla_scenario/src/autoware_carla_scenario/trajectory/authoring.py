@@ -84,6 +84,7 @@ __all__ = [
     "RelativeVertexRow",
     "TIME_DOMAINS",
     "VertexRow",
+    "authored_body_point",
     "authored_goal",
     "authored_optional_place",
     "authored_place",
@@ -768,6 +769,18 @@ def authored_route(
         advance=advance,
         route_vertices=route_vertices,
     )
+
+
+def authored_body_point(record: Any = None) -> Optional[tuple[float, float]]:
+    """An Arrive Together card's reference point, ``{x, y}`` in a body's
+    frame (x forward from its origin, y to its left), as the point
+    ``(x, y)`` the action takes; ``None`` when unset (the body's origin).
+    A coordinate left out is 0."""
+    if record is None:
+        return None
+    x = record.get("x")
+    y = record.get("y")
+    return (0.0 if x is None else float(x), 0.0 if y is None else float(y))
 
 
 def authored_optional_place(

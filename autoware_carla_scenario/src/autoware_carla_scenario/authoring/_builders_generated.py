@@ -1887,6 +1887,7 @@ def build_arrive_together_action(
     """Build an :class:`ArriveTogetherAction`."""
     from ..actions import ArriveTogetherAction  # noqa: PLC0415
     from ..trajectory.authoring import authored_optional_place  # noqa: PLC0415
+    from ..trajectory.authoring import authored_body_point  # noqa: PLC0415
     from ..actions import MeetingPoint  # noqa: PLC0415
     from ..actions import ArrivalStart  # noqa: PLC0415
 
@@ -1901,6 +1902,12 @@ def build_arrive_together_action(
         lanelet_id=params["partner_lanelet_id"],
         s=params["partner_s"],
         route_vertex=params["partner_position"],
+    )
+    partner_reference = authored_body_point(
+        record=params["partner_reference"],
+    )
+    actor_reference = authored_body_point(
+        record=params["actor_reference"],
     )
     return ArriveTogetherAction(
         entity_name=compiled.actor_role,
@@ -1922,6 +1929,8 @@ def build_arrive_together_action(
         partner_reference_ahead_m=params["partner_reference_ahead_m"],
         across_partner_m=params["across_partner_m"],
         actor_reference_ahead_m=params["actor_reference_ahead_m"],
+        partner_reference=partner_reference,
+        actor_reference=actor_reference,
         condition=condition,
         timing=timing,
         label=compiled.label,

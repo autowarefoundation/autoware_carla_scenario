@@ -122,6 +122,8 @@ def _coerce_one(spec: FieldSpec, value: Any) -> Any:
         return parse_route_vertices(value)
     if spec.kind == "record_list":
         return [coerce_params(spec.item_fields, row) for row in value]
+    if spec.kind == "record":
+        return coerce_params(spec.item_fields, dict(value))
     if spec.kind in _SIGNAL_NAME_KINDS:
         # Matched exactly at runtime, and compared stripped by the validator
         # and by the signal models' own names, so a stray space must not
