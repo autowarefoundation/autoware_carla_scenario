@@ -1607,6 +1607,143 @@ class TestPhase0InTheInitPhase:
         junction[_NORTH].set_state.assert_not_called()
 
 
+class TestAJumpInTheInitPhase:
+    """A *Set Junction Phase* card in the init phase is a prime of its phase (#2805).
+
+    It sets the lights; the cycle starts in that phase on the run's first tick,
+    for its full duration, so the wait for the ego is not counted against it.
+    """
+
+    def test_the_wait_is_not_spent_in_the_jumped_phase(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        controller, world = _cycle(), _World()
+        world.now = 10.0
+        controller.prime(world)
+        assert controller.change_phase_to("ew_green", world) is True
+        junction[_EAST].set_state.assert_called_with(_GREEN)
+        assert controller.current_phase is None
+        assert controller.started_at is None
+        for light in junction.values():
+            light.reset_mock()
+
+        # Longer than a whole cycle (13 s): the wait for the ego, the run-up.
+        world.now = 40.0
+        controller.tick(world)
+
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "ew_green"
+        assert controller.started_at == 40.0
+        assert [p.name for p in controller.phases if controller.showed(p.name)] == [
+            "ew_green"
+        ]
+        # Shown since the init phase: the first tick does not set it again.
+        junction[_NORTH].set_state.assert_not_called()
+        junction[_EAST].set_state.assert_not_called()
+
+        world.now = 44.9
+        controller.tick(world)
+        assert controller.current_phase.name == "ew_green"
+        world.now = 45.0
+        controller.tick(world)
+        assert controller.current_phase.name == "ns_green"
+        junction[_NORTH].set_state.assert_called_once_with(_GREEN)
+
+    def test_the_prime_after_it_keeps_the_jumped_phase(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        controller, world = _cycle(), _World()
+        controller.change_phase_to("ew_green", world)
+        junction[_NORTH].reset_mock()
+
+        controller.prime(world)
+        junction[_NORTH].set_state.assert_not_called()
+
+        controller.tick(world)
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "ew_green"
+
+    def test_a_controller_offset_from_it_counts_from_the_run(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        first = _cycle("first")
+        second = SignalController(
+            name="second",
+            phases=(Phase("go", 5.0, (PhaseState(_EAST, "green"),)),),
+            delay_seconds=3.0,
+            reference=first,
+        )
+        world = _World()
+        first.change_phase_to("ew_green", world)
+
+        world.now = 50.0
+        first.tick(world)
+        second.tick(world)
+        assert first.started_at == 50.0
+        assert second.current_phase is None
+
+        world.now = 52.5
+        first.tick(world)
+        second.tick(world)
+        assert second.current_phase is None
+        world.now = 53.0
+        first.tick(world)
+        second.tick(world)
+        assert second.started_at == 53.0
+
+    def test_a_delayed_controller_jumped_in_the_init_phase_starts_with_the_run(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """As a jump during the run starts it at once, delay or not."""
+        first = _cycle("first")
+        second = SignalController(
+            name="second",
+            phases=(
+                Phase("go", 5.0, (PhaseState(_EAST, "green"),)),
+                Phase("stop", 5.0, (PhaseState(_EAST, "red"),)),
+            ),
+            delay_seconds=30.0,
+            reference=first,
+        )
+        world = _World()
+        second.change_phase_to("stop", world)
+        junction[_EAST].set_state.assert_called_once_with(_RED)
+
+        world.now = 20.0
+        first.tick(world)
+        junction[_EAST].reset_mock()
+        second.tick(world)
+        assert second.current_phase is not None
+        assert second.current_phase.name == "stop"
+        assert second.started_at == 20.0
+        junction[_EAST].set_state.assert_not_called()
+
+    def test_a_jump_during_the_run_is_anchored_at_the_jump(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """Before its delay is over too: the run has started."""
+        first = _cycle("first")
+        second = SignalController(
+            name="second",
+            phases=(
+                Phase("go", 5.0, (PhaseState(_EAST, "green"),)),
+                Phase("stop", 5.0, (PhaseState(_EAST, "red"),)),
+            ),
+            delay_seconds=30.0,
+            reference=first,
+        )
+        world = _World()
+        first.tick(world)
+        second.tick(world)
+        assert second.current_phase is None
+
+        world.now = 2.0
+        assert second.change_phase_to("stop", world)
+        assert second.current_phase is not None
+        assert second.current_phase.name == "stop"
+        assert second.started_at == 2.0
+
+
 class TestCardsOnControlledLights:
     """An init or untriggered ``traffic_signal`` card on a light a controller
     drives lasts only until the next phase change, and is warned about (#2450).
