@@ -2525,7 +2525,16 @@ PyO3 binding (<a href="https://github.com/hakuturu583/autoware_carla_scenario_t4
 with the <code>t4</code> extra. A run asking for a dataset without it is refused before
 anything starts (exit code 2), saying how to install it. Recording is best
 effort, like the <a href="../trajectory_log/">trajectory log</a>: an error is logged and
-the dataset stops, it never fails the scenario.</p>
+the dataset stops, it never fails the scenario. A key frame that fails
+leaves no sample without sensor data behind (#2802): the writer cannot drop a
+frame once begun, so what the frame reads from the world (the new road users,
+the boxes, the ego's controls) and what the writer would refuse that can be
+told beforehand (a box with a NaN position, or with a position or velocity
+that is not finite under <code>t4.max_distance_m: null</code>; a fed camera frame that
+is not a JPEG) are gathered before it begins the frame, and a failure there
+writes no sample. Within the frame the sensor data goes in first, so a box the
+writer still refuses (a velocity that is not finite, within
+<code>t4.max_distance_m</code>) stops the dataset on a sample that has its sensor data.</p>
 <h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2757,7 +2766,7 @@ releases are <a href="https://github.com/hakuturu583/autoware_carla_scenario_t4"
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 16:59:19 UTC"><span class="timeago" datetime="2026-12-02T16:59:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 16:59:19 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 19:09:58 UTC"><span class="timeago" datetime="2026-12-02T19:09:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 19:09:58 UTC">2026-12-02</span>
   </span>
 
     
