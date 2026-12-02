@@ -5572,9 +5572,19 @@ and an example scenario's numbers with the same check (#2398).</p>
 <p>The same check refuses a lanelet id that is not a whole number --
 <code>ego.spawn_lanelet_id</code>, <code>ego.goal_lanelet_id</code> or an item of
 <code>ego.waypoint_lanelet_ids</code> (a list) set to <code>abc</code>, <code>true</code> or <code>242.7</code>, which
-used to be truncated onto another lanelet -- an <code>ego.entity</code> that names no
+used to be truncated onto another lanelet -- a null <code>ego.spawn_lanelet_id</code>
+(unless a <code>build_scenario_fn</code> brings its own spawn, or the scenario's sweep
+sets it in each case it expands), an <code>ego.entity</code> that names no
 entity (<code>autopilot</code>, <code>autoware</code>, <code>carla_driver</code>, <code>ros2</code>, <code>hils</code>), and a
-<code>typecheck</code> that is not <code>auto</code>, <code>required</code> or <code>off</code>.</p>
+<code>typecheck</code> that is not <code>auto</code>, <code>required</code> or <code>off</code>. The settings of the
+entity <code>ego.entity</code> selects are refused up front too, as building it would
+refuse them (#2791): <code>driver.*</code> (and <code>driver.bridge.*</code>) for <code>carla_driver</code>,
+<code>ros2.*</code> for <code>ros2</code>, <code>hils.*</code> for <code>hils</code> and the <code>autoware.*</code> bridge
+settings for <code>autoware</code>, with or without an <code>autoware.launcher</code>; so is an
+entity whose group the config leaves out (<code>ego.entity=carla_driver ~driver</code>).
+The lanelet sweeper cannot see a scenario package's own <code>build_scenario_fn</code>:
+under it, a null spawn in the base config needs a sweep that sets
+<code>ego.spawn_lanelet_id</code> (<code>sweep.constraints</code> or <code>sweep.route</code>).</p>
 <h4 id="entity-configuration">Entity Configuration<a class="headerlink" href="#entity-configuration" title="Permanent link">&para;</a></h4>
 <p>Controls ground projection (ray casting) and spawn retry behavior. A
 vehicle placed at an explicit transform (every road placement, the ego's
@@ -5630,7 +5640,9 @@ moved by a retry is localized where it actually stands; a shift of more than
 </tbody>
 </table>
 <p>The two ray distances must be finite and non-negative, and their sum (the
-ray's length) positive; a null one is its default. A ray that cannot hit anything would leave every pose
+ray's length) positive; a null one is its default. Each is read as the
+ego's numbers are: a boolean is refused (<code>true</code> is no 1 m ray, #2791) and a
+quoted number is read as the number it spells. A ray that cannot hit anything would leave every pose
 at its estimate (and a negative range means nothing), so a run or batch refuses such a value before anything starts,
 naming the key (<code>Error: entity.ground_projection_ray_distance_lower must be
 non-negative and finite, got -1.0</code>).</p>
@@ -6759,6 +6771,10 @@ scenario's own cover items, to <code>{ScenarioName}_coverage.json</code>.
 <div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/left_turn<span class="w"> </span><span class="nv">odd</span><span class="o">=</span>path/to/urban.yaml
 <a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-coverage<span class="w"> </span>outputs/<span class="w"> </span>--markdown<span class="w"> </span>coverage.md
 </code></pre></div>
+<p>The ODD <code>odd</code> names is read before anything is built, on every path (a single
+run, a batch -- local, SLURM or Flyte, before it is submitted -- and a lanelet
+sweep): a file that cannot be read or parsed, or a name that is no ODD's
+(<code>odd=/no/such.yaml</code>), is refused in one line headed <code>odd:</code> (#2791).</p>
 <p>Before running, <code>scenario-odd route</code> plans each scenario's ego route on the
 Lanelet2 map (no CARLA server) and reports which parts of it are outside the
 ODD, which are undecided until run time, the metres it is expected to cover
@@ -8086,7 +8102,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 12:12:56 UTC"><span class="timeago" datetime="2026-12-02T12:12:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 12:12:56 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 16:59:19 UTC"><span class="timeago" datetime="2026-12-02T16:59:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 16:59:19 UTC">2026-12-02</span>
   </span>
 
     
