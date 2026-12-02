@@ -19,6 +19,7 @@ from typing import Any, Collection, Mapping, Protocol, Sequence  # noqa: UP035
 
 from .atomic_file import write_text_atomically
 from .failure import Failure
+from .json_finite import finite_json
 from .rerun_report import summary_lines
 
 __all__ = [
@@ -217,7 +218,11 @@ def write_batch_result_json(
 
     The file is what ``json.dumps(entries, indent=2, ensure_ascii=False)``
     gives, laid out as text a member at a time, since an entry's values (a
-    condition's details) are of any type.
+    condition's details) are of any type.  It is strict JSON, as a result's
+    own (:meth:`~autoware_carla_scenario.conditions.ScenarioResult.to_json`):
+    a float that is not finite anywhere in a result is written as ``null``
+    (:func:`~autoware_carla_scenario.json_finite.finite_json`), never as
+    ``NaN`` or ``Infinity``, which strict parsers refuse (#2762).
 
     It is replaced in one rename
     (:func:`~autoware_carla_scenario.atomic_file.write_text_atomically`): a
@@ -259,12 +264,22 @@ def write_batch_result_json(
                     {"rerun_error": failed_recordings[i]}, indent=2, ensure_ascii=False
                 )
             )
-        data = result.to_dict()
+        # The result's mapping as its own JSON (ScenarioResult.to_json()) is
+        # written: a float that is not finite as null, which strict parsers
+        # (JSON.parse, jq) accept, where NaN and Infinity they refuse (#2762).
+        data = finite_json(result.to_dict())
         members: list[str] = []
         for key in ("scenario", "overrides"):
             if key in own and key in data:
                 members.append(
-                    _member(json.dumps({key: data[key]}, indent=2, ensure_ascii=False))
+                    _member(
+                        json.dumps(
+                            {key: data[key]},
+                            indent=2,
+                            ensure_ascii=False,
+                            allow_nan=False,
+                        )
+                    )
                 )
             elif key in own:
                 members.append(own[key])
@@ -278,7 +293,11 @@ def write_batch_result_json(
                 members.append(own[key])
             else:
                 members.append(
-                    _member(json.dumps({key: value}, indent=2, ensure_ascii=False))
+                    _member(
+                        json.dumps(
+                            {key: value}, indent=2, ensure_ascii=False, allow_nan=False
+                        )
+                    )
                 )
         for key in ("error", "rerun_error"):
             if key in own and key not in data:

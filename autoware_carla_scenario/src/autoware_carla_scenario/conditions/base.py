@@ -171,25 +171,17 @@ class ScenarioResult:
         # Codon cannot express (json itself has a Codon shim).
         import json  # noqa: PLC0415
 
-        import math  # noqa: PLC0415
-
-        def finite(value: Any) -> Any:
-            # Any float that is not finite, at any depth, as null: a TTC or a
-            # headway of inf in a condition's details would otherwise make
-            # strict JSON raise at the end of a run and lose its result.
-            if isinstance(value, float):
-                return value if math.isfinite(value) else None
-            if isinstance(value, dict):
-                return {key: finite(item) for key, item in value.items()}
-            if isinstance(value, (list, tuple)):
-                return [finite(item) for item in value]
-            return value
+        # Any float that is not finite, at any depth, as null: a TTC or a
+        # headway of inf in a condition's details would otherwise make strict
+        # JSON raise at the end of a run and lose its result.  A batch's
+        # summary (batch_report) writes its members from the same mapping.
+        from ..json_finite import finite_json  # noqa: PLC0415
 
         kwargs.setdefault("ensure_ascii", False)
         kwargs.setdefault("allow_nan", False)
         data = self.to_dict()
         if not kwargs["allow_nan"]:
-            data = finite(data)
+            data = finite_json(data)
         return json.dumps(data, **kwargs)
 
 
