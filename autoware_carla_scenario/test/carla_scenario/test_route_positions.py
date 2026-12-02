@@ -64,6 +64,20 @@ _STRAIGHT = {
 }
 
 
+def _segment_gap(
+    x: float, y: float, a: tuple[float, float], b: tuple[float, float]
+) -> float:
+    """How far (m) ``(x, y)`` is from the segment *a* -- *b*."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    span = dx * dx + dy * dy
+    f = (
+        0.0
+        if span == 0.0
+        else max(0.0, min(1.0, ((x - a[0]) * dx + (y - a[1]) * dy) / span))
+    )
+    return math.hypot(x - (a[0] + f * dx), y - (a[1] + f * dy))
+
+
 def _approx_pose(
     lanelet_id: int, s: float, t: float = 0.0, heading: float = 0.0
 ) -> Any:
@@ -421,6 +435,83 @@ class TestTrajectoriesOnTheRoute:
         assert (resolved.xs[0], resolved.ys[0]) == pytest.approx((-20.0, 5.25))
         assert (resolved.xs[1], resolved.ys[1]) == pytest.approx((0.0, 1.75))
         assert (resolved.xs[2], resolved.ys[2]) == pytest.approx((-1.75, -15.0))
+
+    def test_a_stretch_follows_a_curved_lane(self, loaded: None) -> None:
+        # From 10 m before the route's end (x = 50, on E_OUT1) to 30 m past
+        # it, round E_OUT2's 45 deg arc (centre (60, 40), radius 41.75 in
+        # the map frame; CARLA's y is flipped): every point between is on
+        # the arc or the straight before it, none on the chord.
+        path = Trajectory(
+            "curve",
+            [
+                TrajectoryVertex(RouteLanePose(ds=-10.0, anchor="end")),
+                TrajectoryVertex(RouteLanePose(ds=30.0, anchor="end", offset=1.0)),
+            ],
+        )
+        resolved = resolve_trajectory(path)
+        assert len(resolved.xs) == 2 + 19  # every 2 m of the 40 m between
+        assert (resolved.xs[0], resolved.ys[0]) == pytest.approx((50.0, 1.75))
+        for k in range(1, len(resolved.xs) - 1):
+            x, y = resolved.xs[k], -resolved.ys[k]
+            share = (2.0 * k) / 40.0
+            t = 1.0 * share  # the offset moves evenly to the last vertex's
+            if x <= 60.0:
+                assert y == pytest.approx(-1.75 + t, abs=1e-6)
+            else:
+                assert math.hypot(x - 60.0, y - 40.0) == pytest.approx(
+                    41.75 - t, abs=0.05
+                )
+        # The chord from the first vertex to the last would be 1.5 m and
+        # more inside the arc half way.
+        x, y = resolved.xs[-1], -resolved.ys[-1]
+        assert math.hypot(x - 60.0, y - 40.0) == pytest.approx(40.75, abs=0.05)
+
+    def test_a_turn_through_the_junction_follows_its_lanelet(
+        self, loaded: None
+    ) -> None:
+        # From the S road (approach right) left onto the W road: J(S->W).
+        path = Trajectory(
+            "turn",
+            [
+                TrajectoryVertex(
+                    RouteCrossingPose(approach="right", turn="left", distance=-10.0)
+                ),
+                TrajectoryVertex(
+                    RouteCrossingPose(approach="right", turn="left", distance=40.0)
+                ),
+            ],
+        )
+        resolved = resolve_trajectory(path)
+        layer = rm.crossroads().laneletLayer
+        turn = [(p.x, p.y) for p in layer[rm.J[("S", "W")]].centerline]
+        inside = 0
+        for k in range(1, len(resolved.xs) - 1):
+            x, y = resolved.xs[k], -resolved.ys[k]
+            if -10.0 < x < 10.0 and -10.0 < y < 10.0:
+                inside += 1
+                gap = min(_segment_gap(x, y, a, b) for a, b in zip(turn, turn[1:]))
+                assert gap < 0.05
+        assert inside >= 5
+
+    def test_a_trajectory_with_waypoint_conditions_keeps_its_vertices(
+        self, loaded: None
+    ) -> None:
+        from autoware_carla_scenario.conditions import TrajectoryTimeCondition
+
+        path = Trajectory(
+            "timed",
+            [
+                TrajectoryVertex(
+                    RouteLanePose(ds=-10.0, anchor="end"),
+                    advance=TrajectoryTimeCondition(0.0),
+                ),
+                TrajectoryVertex(
+                    RouteLanePose(ds=30.0, anchor="end"),
+                    advance=TrajectoryTimeCondition(4.0),
+                ),
+            ],
+        )
+        assert len(resolve_trajectory(path).xs) == 2
 
     def test_a_vertex_the_map_cannot_give_names_itself(self, loaded: None) -> None:
         path = Trajectory(

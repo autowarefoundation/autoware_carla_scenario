@@ -503,8 +503,128 @@ def resolve_trajectory(
     # The default resolver and the one given are two types to Codon, which
     # types a variable once (docs/typecheck.md): each goes to _resolve_vertices.
     if resolve is None:
-        return _resolve_vertices(trajectory, ground, position_resolver(reference))
-    return _resolve_vertices(trajectory, ground, resolve)
+        return _resolve_vertices(
+            trajectory,
+            ground,
+            position_resolver(reference),
+            _lane_ways(trajectory, reference),
+        )
+    return _resolve_vertices(trajectory, ground, resolve, [])
+
+
+def _way_point(
+    x: float, y: float, z: Optional[float]
+) -> Tuple[float, float, Optional[float]]:
+    """``(x, y, z)``: a function, so Codon makes the Optional the list holds
+    of *z* (as :func:`_resolved`)."""
+    return x, y, z
+
+
+#: How far apart (m) the points are that a stretch between two route poses
+#: follows its lanes by (:func:`_lane_ways`).
+LANE_STEP_M = 2.0
+
+
+def _lane_placement(
+    position: Union[
+        CarlaWorldPose,
+        Lanelet2Pose,
+        OpenDrivePose,
+        MapPose,
+        RelativeLanePose,
+        RouteLanePose,
+        RouteOppositePose,
+        RouteCrossingPose,
+        RouteCrosswalkPose,
+        RouteRoadsidePose,
+    ],
+    reference: Optional[Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose]],
+    ego_on_route: list[float],
+) -> Optional[Lanelet2Pose]:
+    """The lanelet pose a route pose on a lane is placed at -- a ``lane``,
+    ``opposite`` or ``crossing`` vertex -- or ``None`` for any other (or one
+    that cannot be placed, which resolving it says)."""
+    from ..route.active import scenario_route_frame  # noqa: PLC0415
+    from ..route.positions import resolve_route_pose  # noqa: PLC0415
+
+    none: Optional[Lanelet2Pose] = None
+    try:
+        placed: Union[Lanelet2Pose, MapPose, None] = None
+        # Each class on its own, named as the class (docs/typecheck.md).
+        if isinstance(position, RouteLanePose):
+            on_lane: RouteLanePose = position
+            ego_s: Optional[float] = None
+            if on_lane.anchor is None:
+                ego_s = _ego_route_s(reference, ego_on_route)
+            placed = resolve_route_pose(on_lane, scenario_route_frame(), ego_s)
+        elif isinstance(position, RouteOppositePose):
+            opposite: RouteOppositePose = position
+            opposite_s: Optional[float] = None
+            if opposite.anchor is None:
+                opposite_s = _ego_route_s(reference, ego_on_route)
+            placed = resolve_route_pose(opposite, scenario_route_frame(), opposite_s)
+        elif isinstance(position, RouteCrossingPose):
+            crossing: RouteCrossingPose = position
+            placed = resolve_route_pose(crossing, scenario_route_frame(), None)
+    except ValueError:
+        return none
+    if isinstance(placed, Lanelet2Pose):
+        found: Lanelet2Pose = placed
+        return found
+    return none
+
+
+def _lane_ways(
+    trajectory: Trajectory,
+    reference: Optional[Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose]],
+) -> list[list[Tuple[float, float, Optional[float]]]]:
+    """The points (CARLA world ``(x, y, z)``) each stretch of *trajectory*
+    follows its lanes by: between two route poses placed on lanes (``lane``,
+    ``opposite``, ``crossing``), every :data:`LANE_STEP_M` along the way
+    through following lanelets from one to the next, offset as they are
+    (:func:`~.relative_lane.lane_between`) -- so the path keeps to a curved
+    road or a turn through a junction instead of cutting it straight.  No
+    points for a stretch without such a way (a lane change, a pose of
+    another kind), and none at all for a closed trajectory or one any of
+    whose vertices departs on a time or a condition (those count vertices
+    as written).
+    """
+    from ..coordinate.transform import to_carla_world  # noqa: PLC0415
+    from .relative_lane import lane_between  # noqa: PLC0415
+
+    vertices = trajectory.vertices
+    ways: list[list[Tuple[float, float, Optional[float]]]] = []
+    for _index in range(len(vertices) - 1):
+        ways.append([])
+    if trajectory.closed:
+        return ways
+    for vertex in vertices:
+        if vertex.advance is not None:
+            return ways
+    ego_on_route: list[float] = []
+    placements: list[Optional[Lanelet2Pose]] = []
+    for vertex in vertices:
+        placements.append(_lane_placement(vertex.position, reference, ego_on_route))
+    if all(placement is None for placement in placements):
+        return ways
+    manager = MapManager.get_instance()
+    for index in range(len(vertices) - 1):
+        start = placements[index]
+        end = placements[index + 1]
+        if start is None or end is None:
+            continue
+        here: Lanelet2Pose = start
+        there: Lanelet2Pose = end
+        poses = lane_between(
+            manager.lanelet_map, manager.routing_graph, here, there, LANE_STEP_M
+        )
+        if poses is None:
+            continue
+        found: list[Lanelet2Pose] = poses
+        for pose in found:
+            world = to_carla_world(pose)
+            ways[index].append(_way_point(world.x, world.y, world.z))
+    return ways
 
 
 def _resolve_vertices(
@@ -527,8 +647,11 @@ def _resolve_vertices(
         ],
         Tuple[float, float, Optional[float], Optional[float]],
     ],
+    ways: list[list[Tuple[float, float, Optional[float]]]],
 ) -> ResolvedTrajectory:
-    """:func:`resolve_trajectory` with the resolver decided."""
+    """:func:`resolve_trajectory` with the resolver decided; *ways* the
+    points to follow between each vertex and the next (:func:`_lane_ways`;
+    none, or fewer lists than stretches, for straight lines)."""
     xs: list[float] = []
     ys: list[float] = []
     zs: list[Optional[float]] = []
@@ -544,6 +667,13 @@ def _resolve_vertices(
         ys.append(y)
         zs.append(z)
         yaws.append(yaw)
+        if index < len(ways):
+            # Facing along the path between them: no yaw of their own.
+            for wx, wy, wz in ways[index]:
+                xs.append(wx)
+                ys.append(wy)
+                zs.append(wz)
+                yaws.append(None)
     if ground is not None:
         surface: Callable[[float, float, float], Optional[float]] = ground
         # The ground is read near the height last known along the path (before

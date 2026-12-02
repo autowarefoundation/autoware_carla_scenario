@@ -388,6 +388,11 @@ Vertices may also be placed against a logical scenario's *route*
 (`RouteLanePose`, `RouteOppositePose`, `RouteCrossingPose`,
 `RouteCrosswalkPose`, `RouteRoadsidePose`; `path_source: route` in a
 document) -- see [Logical Scenarios from Routes](logical_scenarios.md).
+Between two route poses on lanes that following lanelets join, the resolved
+path follows those lanes (a point every 2 m along their centrelines, the
+offset moving evenly), not the straight line: `resolve_trajectory` inserts
+the points, facing along the path, when the trajectory is open and no vertex
+departs on a time or a condition.
 
 ### When a road user leaves: `DespawnAction`
 
