@@ -435,7 +435,24 @@ front_camera:
   a point of zero intensity is dropped) must be in [0, 1]: CARLA clamps
   neither, so `45` would empty every sweep without a word.
   `dropoff_intensity_limit`, an intensity threshold rather than a proportion,
-  is passed as it is. Points go from CARLA's sensor frame (y
+  is passed as it is. Nor are the attributes CARLA casts nothing with (or
+  asserts on) accepted: `channels` and `points_per_second` must be positive
+  whole numbers, `range` positive, and the lasers' elevations
+  `-90 <= lower_fov < upper_fov <= 90` degrees (with one channel too, whose
+  laser is at `upper_fov`), as for the [driver's LiDAR](driver_interface.md#lidar). Checks
+  that combine attributes take CARLA's defaults for those left out
+  (`channels` 32, `points_per_second` 56000, `rotation_frequency` 10,
+  `upper_fov` 10, `lower_fov` -30). At the world's tick `dt`, CARLA casts
+  `round(points_per_second * dt / channels)` points per laser, none when
+  that rounds to 0, and turns `rotation_frequency * dt` revolutions: so
+  `points_per_second` must be at least `channels / (2 * dt)` (640 for 64
+  channels at 0.05 s), and `rotation_frequency` at most `1 / dt` (20 Hz at
+  0.05 s), or each tick would go out as one revolution with some azimuths
+  twice. The configuration is checked at the runner's 0.05 s tick, and a
+  sensor again when it is attached, at the tick of the world the bridge
+  follows: one that fails there is not attached, and the run fails. A
+  revolution without points (nothing in range) is not sent; the first
+  measurement without points is logged. Points go from CARLA's sensor frame (y
   right) to the sensor's (y left). Match `channels`, the field of view and
   `rotation_frequency` to the model.
 - **Cameras** (`sensor.camera.*`, codec `raw`). Each image is one frame,

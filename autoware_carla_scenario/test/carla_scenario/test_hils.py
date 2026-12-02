@@ -158,6 +158,15 @@ def _lidar(attributes: dict[str, Any]) -> dict[str, Any]:
         {"dropoff_general_rate": 0, "dropoff_zero_intensity": 1},
         {"dropoff_general_rate": 0.45, "dropoff_zero_intensity": "0.4"},
         {"dropoff_general_rate": "1", "dropoff_intensity_limit": 0.8},
+        # Enough points for the channels, a revolution a tick at most, the
+        # lasers between straight down and up (#2809).
+        {"channels": 64, "points_per_second": 640},
+        {"channels": "1", "points_per_second": 10, "upper_fov": 0},
+        {"channels": 32.0, "range": "0.5"},
+        {"rotation_frequency": 20},
+        {"upper_fov": 90, "lower_fov": -90},
+        {"lower_fov": 5},
+        {"upper_fov": -25},
     ],
 )
 def test_a_lidar_sweeping_its_field_of_view_every_tick_is_read(
@@ -342,6 +351,43 @@ def test_fields_are_constants_signals_or_scaled_signals() -> None:
             r"dropoff_zero_intensity: must be in",
         ),
         (_lidar({"dropoff_general_rate": "all"}), "dropoff_general_rate: .*finite"),
+        # CARLA casts nothing (or asserts) with these, and the bridge sent
+        # nothing without a word (#2809).
+        (
+            _lidar({"channels": 64, "points_per_second": 100}),
+            r"points_per_second: 100 over 64 channels .* at least 640",
+        ),
+        # CARLA's 56000 points a second over 6000 channels is too few.
+        (_lidar({"channels": 6000}), r"points_per_second: 56000 over 6000 channels"),
+        # 32 channels by default.
+        (_lidar({"points_per_second": 300}), r"at least 320 for 32 channels"),
+        (_lidar({"channels": 0}), "channels: must be a positive whole number"),
+        (_lidar({"channels": -4}), "channels: must be a positive whole number"),
+        (_lidar({"channels": 16.5}), "channels: must be a positive whole number"),
+        (_lidar({"channels": "many"}), "channels: .*finite"),
+        (_lidar({"points_per_second": 0}), "points_per_second: must be a positive"),
+        (_lidar({"points_per_second": "1e5.5"}), "points_per_second: .*finite"),
+        (_lidar({"range": -5}), "range: must be positive"),
+        (_lidar({"range": 0}), "range: must be positive"),
+        (_lidar({"range": "inf"}), "range: .*finite"),
+        (
+            _lidar({"upper_fov": -30, "lower_fov": 15}),
+            "lower_fov must be below upper_fov",
+        ),
+        (_lidar({"upper_fov": 5, "lower_fov": 5}), "lower_fov must be below"),
+        (_lidar({"upper_fov": 95}), r"both in \[-90, 90\]"),
+        (_lidar({"lower_fov": -91}), r"both in \[-90, 90\]"),
+        # Against CARLA's other default: upper_fov 10, lower_fov -30.
+        (_lidar({"lower_fov": 10}), "got lower_fov=10, upper_fov=10"),
+        (_lidar({"upper_fov": -30}), "got lower_fov=-30, upper_fov=-30"),
+        (_lidar({"upper_fov": "nan"}), "upper_fov: .*finite"),
+        # More than a revolution a 0.05 s tick: each tick went out as one
+        # revolution, some azimuths twice (#2809).
+        (
+            _lidar({"rotation_frequency": 30}),
+            r"rotation_frequency: 30 .* must be at most 20",
+        ),
+        (_lidar({"rotation_frequency": "20.5"}), "rotation_frequency: .*at most 20"),
         # An attribute is text, a number or a bool, not "None" or "[1, 2]".
         (_lidar({"rotation_frequency": None}), "rotation_frequency: expected text"),
         (_lidar({"channels": [16, 32]}), "attributes.channels: expected text"),
@@ -963,7 +1009,9 @@ def test_wall_clock_lidar_revolutions_are_dated_by_their_measurement(
         receiver.close()
 
 
-def test_wall_clock_lidar_survives_an_empty_revolution(world: _World) -> None:
+def test_wall_clock_lidar_survives_an_empty_revolution(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
     # A revolution without a point (every ray dropped, only sky in view) has
     # no time of its own: dated NaN, it dated every later revolution NaN and
     # silenced the LiDAR for the rest of the scenario (#2742).
@@ -1000,6 +1048,9 @@ def test_wall_clock_lidar_survives_an_empty_revolution(world: _World) -> None:
             world.tick()
             bridge.step()
         assert device._last_start is None
+        # Said once, not every measurement (#2809).
+        empty = [r for r in caplog.records if "without points" in r.getMessage()]
+        assert len(empty) == 1 and "lidar" in empty[0].getMessage()
         # Its arcs are done with (the last may still reach into the next).
         assert len(device._arcs) <= 1
         for k in range(4):
@@ -1259,6 +1310,43 @@ def test_a_sensor_that_fails_to_attach_is_destroyed(
         assert not device.attached
         [sensor] = world.sensors
         assert not sensor.is_alive and sensor.callback is None
+    finally:
+        bridge.close()
+
+
+@pytest.mark.parametrize(
+    ("attributes", "dt", "message"),
+    [
+        # Accepted at the runner's 0.05 s tick, not at the world's (#2809).
+        ({"rotation_frequency": 15}, 0.1, r"rotation_frequency: 15 .* at most 10"),
+        # CARLA's default 10 Hz.
+        ({"channels": 16}, 0.2, r"rotation_frequency: 10 .* at most 5"),
+        (
+            {"channels": 64, "points_per_second": 1000},
+            0.01,
+            r"points_per_second: 1000 over 64 channels .* at least 3200",
+        ),
+    ],
+)
+def test_a_lidar_unusable_at_the_world_tick_is_not_attached(
+    world: _World, attributes: dict[str, Any], dt: float, message: str
+) -> None:
+    from autoware_carla_scenario.hils.bridge import HilsBridge
+
+    bridge = HilsBridge(parse_config(_lidar(attributes)), carla_module=_carla(world))
+    bridge.connect()
+    bridge.open_devices()
+    [device] = bridge._sensors
+    try:
+        with pytest.raises(
+            HilsConfigError, match=r"devices\.d\.sensor\.attributes\." + message
+        ):
+            device.attach(_carla(world), world, world.actors[0], dt)
+        assert not device.attached
+        assert world.sensors == []
+        # At the runner's tick it attaches.
+        device.attach(_carla(world), world, world.actors[0], 0.05)
+        assert device.attached
     finally:
         bridge.close()
 

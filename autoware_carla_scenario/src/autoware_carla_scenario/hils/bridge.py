@@ -80,6 +80,7 @@ from ..entity_role import find_actor_in_world
 from ..sensor.base import put_dropping_oldest
 from .config import DeviceSpec, HilsConfig, MessageSpec, SensorSpec, StepSpec
 from .link import Event, RunnerLink
+from .sensor_spec import check_lidar_tick
 
 # Re-exported: the cuts' sides and what they stop together are the checked
 # .cuts' (#2386).
@@ -402,6 +403,8 @@ class _SensorDevice:
         self._last_start: Optional[float] = None
         #: Gathers a LiDAR's arcs into revolutions (under :attr:`_convert_lock`).
         self._revolution: Optional[LidarRevolution] = None
+        #: Whether a measurement without points was logged since :meth:`attach`.
+        self._warned_empty = False
         #: The attach generation (:meth:`attach`, :meth:`detach`); written by
         #: the bridge's thread only, under :attr:`_generation_lock`.
         self._generation = 0
@@ -434,8 +437,19 @@ class _SensorDevice:
     def attach(
         self, carla_module: Any, world: "carla.World", ego: "carla.Actor", dt: float
     ) -> None:
-        """Spawn the sensor on *ego* and listen; *dt* is the world's tick length."""
+        """Spawn the sensor on *ego* and listen; *dt* is the world's tick length.
+
+        A LiDAR that would sweep no usable revolution at *dt* -- too few
+        points for its channels, or more than a revolution a tick -- is
+        refused (:class:`~.config.HilsConfigError`) before anything is
+        spawned: the configuration checked it at the runner's tick, and the
+        world may tick at another (#2809).
+        """
         spec = self.sensor_spec
+        if spec.is_lidar and dt > 0.0:
+            check_lidar_tick(
+                spec.attributes, dt, f"devices.{self.spec.name}.sensor.attributes"
+            )
         blueprint = world.get_blueprint_library().find(spec.blueprint)
         for key, value in spec.attributes.items():
             blueprint.set_attribute(key, value)
@@ -471,6 +485,7 @@ class _SensorDevice:
             with self._convert_lock:
                 self._revolution = revolution
                 self._last_start = None
+                self._warned_empty = False
                 # The arcs of a sensor attached before are never sent.
                 self._arcs = {}
                 self._next_arc = 0
@@ -581,6 +596,16 @@ class _SensorDevice:
         spec = self.sensor_spec
         if self._revolution is not None:
             points = lidar_points(raw)
+            if not len(points) and not self._warned_empty:
+                # Nothing is sent of a revolution without points: say so,
+                # once, rather than let the device go quiet (#2809).
+                self._warned_empty = True
+                logger.warning(
+                    "%s: a LiDAR measurement without points (nothing in range, "
+                    "or too few points_per_second per channel); revolutions "
+                    "without points are not sent",
+                    self.spec.name,
+                )
             if arc is not None:
                 # The id in a float64 column (the points' float32 columns
                 # widen exactly): ids are compared and looked up as numbers

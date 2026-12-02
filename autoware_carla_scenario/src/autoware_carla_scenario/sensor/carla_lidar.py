@@ -59,12 +59,14 @@ _SWEEP_QUEUE_SIZE: int = 2
 MIN_POINTS_PER_LASER_PER_TICK: float = 0.5
 
 
-def min_points_per_second(channels: int) -> int:
+def min_points_per_second(channels: int, tick: float = FIXED_DELTA_SECONDS) -> int:
     """The fewest ``points_per_second`` a LiDAR of *channels* lasers (positive)
     can have and still sweep: :data:`MIN_POINTS_PER_LASER_PER_TICK` points a
-    laser each :data:`~autoware_carla_scenario.constants.FIXED_DELTA_SECONDS`
-    tick, rounded up to a whole number (640 for 64 channels)."""
-    fewest = MIN_POINTS_PER_LASER_PER_TICK * channels / FIXED_DELTA_SECONDS
+    laser each *tick* (positive, in seconds; by default the runner's
+    :data:`~autoware_carla_scenario.constants.FIXED_DELTA_SECONDS`), rounded up
+    to a whole number (640 for 64 channels at the 0.05 s tick).  The HILS
+    bridge checks its LiDARs by it too (:mod:`..hils.sensor_spec`, #2809)."""
+    fewest = MIN_POINTS_PER_LASER_PER_TICK * channels / tick
     return max(1, int(math.ceil(fewest - 1e-9)))
 
 
