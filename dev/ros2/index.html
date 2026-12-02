@@ -2766,15 +2766,38 @@ holding it once its source is stale, keeps that target rather than recomputing i
 from the ego's current speed. A new command recomputes it, even one with the same
 values.</p>
 <p>Two halves pair only if they were written at most a window apart. By default the window
-is half the publisher's cycle, measured from the timestamps themselves (the median of
-the last few write intervals), so no rate or timing is assumed: any publisher that writes
-a cycle's two halves closer to each other than to the next cycle's pairs every cycle,
-whether it writes them back to back (VisionPilot does) or from two timers 40 ms apart at
-10 Hz. A half with no partner in the window is dropped, never paired with another
-cycle's: a lost steering or acceleration message costs that one cycle instead of
-shifting every later command by a cycle. An unmatched half is held only until the next
-sample of either topic shows it has no partner (a newer half of its own topic, or a half
-of the other topic written further than the window away).</p>
+is half the publisher's cycle, measured from the timestamps themselves, so no rate or
+timing is assumed: any publisher that writes a cycle's two halves closer to each other
+than to the next cycle's pairs every cycle, whether it writes them back to back
+(VisionPilot does) or from two timers 40 ms apart at 10 Hz. A half with no partner in
+the window is dropped, never paired with another cycle's: a lost steering or
+acceleration message costs that one cycle instead of shifting every later command by a
+cycle. An unmatched half is held only until the next sample of either topic shows it
+has no partner (a newer half of its own topic, or a half of the other topic written
+further than the window away).</p>
+<p>The cycle is estimated from the last 12 write intervals of each topic, pooled: their
+median, which jitter spread over many cycles does not move, unless the intervals read
+far better as whole multiples of a shorter cycle. A lost message
+lengthens an interval to two cycles or more, and while few intervals are recorded, or
+after a run of losses, those could be the median, widening the window to a whole cycle
+so that a half would pair with the other topic's half of the previous cycle (#2758).
+Instead, intervals of one and two cycles read as one cycle and its double. Three
+consequences of reading intervals that way:</p>
+<ul>
+<li>While every interval seen so far spans several cycles (halves lost from the very
+  first cycles on), no timestamp can tell that from a slower publisher, and the window
+  is half that longer cycle until an interval of a single cycle arrives.</li>
+<li>A drop in the publisher's rate to a whole fraction of it (100 Hz to 10 Hz) reads as
+  losses until the faster intervals have left, up to 12 cycles. Those cycles are
+  dropped only if the slower publisher writes its halves further apart than half the
+  faster cycle.</li>
+<li>A single write or stall that lands about half or a third of a cycle off (a cycle
+  written about half a cycle late, a republish in the middle of a cycle) leaves
+  intervals that read as whole multiples of that shorter span, which narrows the
+  window for up to 12 cycles. That drops cycles whose halves are further apart than
+  the narrowed window; it never widens the window.</li>
+</ul>
+<p><code>pair_window_s</code> avoids all three.</p>
 <p>Dropped halves are logged as a warning (at most every 10 s, with the count and the
 window). An occasional drop is a lost message; a steady stream of them means the window
 does not fit the publisher. Set <code>pair_window_s</code> on the source to fix the window, in
@@ -2787,6 +2810,11 @@ to come from one host (or hosts whose clocks agree well within the window).</p>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">      </span><span class="nt">acceleration_topic</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/vehicle/throttle_cmd</span>
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">      </span><span class="nt">pair_window_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.03</span><span class="w">   </span><span class="c1"># optional; null (the default) measures it</span>
 </code></pre></div>
+<p>Every command reader, as every writer, uses ROS 2's default QoS profile (reliable,
+volatile, keep last), with a history depth of 1, or 4 for each of a <code>steer_accel</code>
+source's two topics: a source must publish with reliable reliability, as a best-effort
+publisher (ROS 2's <code>SensorDataQoS</code>, for one) never matches a reliable reader, and its
+commands silently never arrive.</p>
 <p>A trajectory's points are timed by <code>header.stamp + time_from_start</code>; one whose
 <code>time_from_start</code> does not increase (many planners leave it zero) is timed from its
 speeds instead.</p>
@@ -2880,6 +2908,14 @@ and joined the domain:</p>
   string is refused.</li>
 <li>A <code>steer_accel</code> source's <code>steering_topic</code> and <code>acceleration_topic</code> differ: one
   topic for both would pair each message with itself.</li>
+<li>Every topic the entity reads or writes -- the published topics, the cameras', the
+  sources' and <code>turn_indicators_command_topic</code> -- is compared in absolute form, as the
+  entity names it on DDS (<code>vehicle/speed</code> is <code>/vehicle/speed</code>). A topic the entity
+  reads may not be one it publishes: <code>steering_topic: /vehicle/speed</code> would read the
+  ego's own speed back as a steering angle. And one topic carries one message type: a
+  camera on <code>speed_topic</code>, or a <code>trajectory</code> source on <code>ctl</code> with a <code>control</code> source on
+  <code>/ctl</code>, would never deliver. Either is refused, naming both settings. Two sources
+  may read one topic of one type.</li>
 </ul>
 <h2 id="the-open-ad-kit-safety-island-demo">The Open AD Kit safety-island demo<a class="headerlink" href="#the-open-ad-kit-safety-island-demo" title="Permanent link">&para;</a></h2>
 <p><code>ros2=visionpilot_safety_island</code> is the bench side of the Open AD Kit CES 2027 demo
@@ -2983,7 +3019,7 @@ installed. They are written in XCDR1, the representation <code>rmw_cyclonedds_cp
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 03:03:13 UTC"><span class="timeago" datetime="2026-11-30T03:03:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 03:03:13 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 07:50:03 UTC"><span class="timeago" datetime="2026-12-02T07:50:03+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 07:50:03 UTC">2026-12-02</span>
   </span>
 
     
