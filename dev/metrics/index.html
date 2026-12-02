@@ -2135,6 +2135,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#how-the-lanes-are-read-in-a-junction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How the lanes are read in a junction
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#weaving" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2420,6 +2431,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#how-the-lanes-are-read-in-a-junction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How the lanes are read in a junction
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#weaving" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2637,7 +2659,7 @@ value with the aggregation in the last column (<code>Metric.aggregation</code>).
 <tr>
 <td><code>min_distance_to_lane_boundary_m</code></td>
 <td>m</td>
-<td>From the ego's box to the edge of the driving lanes around it (lanes beside its own count while their near edge is within 6 m of its centre); <code>0</code> off the road</td>
+<td>From the ego's box to the edge of the driving lanes around it (lanes beside its own count while their near edge is within 6 m of its centre; in a junction, the lane under it running closest to its axis and the lanes beside that, <a href="#how-the-lanes-are-read-in-a-junction">below</a>); <code>0</code> off the road; nothing where neither the lane found nor a junction lane under its centre runs within 45 degrees of its axis</td>
 <td>min</td>
 </tr>
 <tr>
@@ -2706,7 +2728,8 @@ value with the aggregation in the last column (<code>Metric.aggregation</code>).
 asks whether the union of the lane polygons around the ego covers its box,
 CARLA whether a point is on a driving lane, so <code>offroad</code> asks it of the box's
 corners; the lane boundary takes the lanes beside the ego's as parallel strips
-as wide as CARLA says they are there, an approximation through a junction.</p>
+as wide as CARLA says they are there, an approximation where a lane widens or
+bends.</p>
 <p>CARLA's point query (<code>get_waypoint(point, project_to_road=False,
 lane_type=Driving)</code>) misses a band about 0.2 m wide inside a driving lane,
 next to its boundary with the lane beside it (#1997). Where it finds no lane,
@@ -2740,6 +2763,35 @@ passes within that metre of its centre -- where an opposing connector
 overlaps its own. Replaying the ego backwards along every connecting lane of
 the fixture map (430 lanes, every 0.5 m), 13.3% of the frames read <code>0</code>;
 driven the right way along their centre lines, 2 frames of one lane read <code>1</code>.</p>
+<h3 id="how-the-lanes-are-read-in-a-junction">How the lanes are read in a junction<a class="headerlink" href="#how-the-lanes-are-read-in-a-junction" title="Permanent link">&para;</a></h3>
+<p>Like <code>wrong_lane</code>, <code>min_distance_to_lane_boundary_m</code> reads the lane CARLA
+finds under the ego's centre, which in a junction may be a connector crossing
+the ego's path: measured across it, the ego's 4.8 m length counts as width,
+and the ego on the centre line of its own lane reads <code>0</code>, the off-road value
+(#2804). So where the lane CARLA finds under the ego's centre is a junction's,
+or its centre line turns more than 45 degrees from the ego's axis (either way
+along it), the ego is measured against the junction lane under its centre
+(within the lane's half width plus 0.1 m of its centre line) whose line runs
+closest to its axis, and the lanes beside it -- when that runs within 45
+degrees of the ego's axis and the lane found does not, or runs 15 degrees
+closer to it than the lane found. Where the lane found turns more than 45
+degrees from the ego's axis and no junction lane under its centre runs within
+45 degrees of it either, it reads nothing, as the <a href="#weaving">weaving</a> does: the
+ego follows no lane there. The one exception is a road's lane found with no
+junction lane under the ego's centre at all, which is measured as before.</p>
+<p>Only the lanes CARLA links beside the junction lane count: a junction's
+connecting lanes are mostly roads of one lane each, so the connector running
+next to the ego's -- one fanning out of the same lane, say -- is not counted,
+and the ego over the edge of its own lane into it reads <code>0</code>, where measuring
+across the wider lane found could read more.</p>
+<p>Driving the ego along the centre lines of every junction lane of the fixture
+map (every metre, 15,223 frames on the road), 3 frames read <code>0</code> (62 before)
+and 220 under 0.2 m (279 before), 172 of them on lanes under 2.4 m wide, as
+narrow as the 2 m wide ego allows; along the roads' centre lines nothing
+changed. Off a lane's centre line or turned from it, at a junction's mouth,
+the ego can read nothing where it read <code>0</code> before: where the lane found turns
+more than 45 degrees from its axis and no junction lane under it runs within
+45 degrees.</p>
 <p>A road user whose box reads no extent (a box of no area: a point or a
 segment) holds only the points on it: it meets the ego when it is on or
 inside the ego's box, and is measured to as a point, not as covering
@@ -3509,7 +3561,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 15:04:40 UTC"><span class="timeago" datetime="2026-12-02T15:04:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 15:04:40 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 19:54:16 UTC"><span class="timeago" datetime="2026-12-02T19:54:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 19:54:16 UTC">2026-12-02</span>
   </span>
 
     
