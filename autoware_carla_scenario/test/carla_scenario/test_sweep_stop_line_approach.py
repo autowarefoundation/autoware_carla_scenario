@@ -433,3 +433,19 @@ def test_bindings_read_the_lanelet_a_spawn_walks_forward_to(goal_first: bool) ->
         lanelet_map, graph, ids["b"], float(values["ego.spawn_s"])
     )
     assert min(distances) == pytest.approx(2.0, abs=_TOLERANCE_M)
+
+
+def test_a_spawn_a_rounding_error_before_its_lanelets_start_stays_on_it(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """A spawn a forward walk put at a lanelet's start can come out a
+    rounding error before it when the case is resolved again from there; it
+    used to walk back onto the predecessor (#2730)."""
+    lanelet_map, graph = nishishinjuku
+    stop_s = _stop_line_s(lanelet_map.laneletLayer[580])
+    assert stop_s is not None
+    result = StopLineOffsetBinding("ego.spawn_s", stop_s + 1e-12).resolve(
+        580, lanelet_map, graph
+    )
+    assert result.lanelet_id_override is None
+    assert result.value == 0.0

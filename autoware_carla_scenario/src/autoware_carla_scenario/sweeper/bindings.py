@@ -27,6 +27,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: How far (m) before a lanelet's start a stop_line_offset spawn may come out
+#: and still be read as at its start: floating-point rounding (#2730).
+_AT_START_M = 1e-9
+
 
 # ---------------------------------------------------------------------------
 # Binding protocol & implementations
@@ -333,6 +337,11 @@ class StopLineOffsetBinding:
                 # Nothing left on the frontier is nearer than this stop line.
                 stop_s = stop_line_at[index]
                 raw_result = accumulated + stop_s - self.offset
+                if -_AT_START_M <= raw_result < 0.0:
+                    # Rounding, not road: a spawn at the lanelet's very start
+                    # -- one a forward walk put there, re-resolved from it --
+                    # must not walk back onto a predecessor (#2730).
+                    raw_result = 0.0
 
                 if raw_result < 0:
                     logger.info(

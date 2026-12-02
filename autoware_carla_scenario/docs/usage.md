@@ -461,8 +461,10 @@ the stop line walks back on its own while the ego stays on the pick. Where
 the stop line is on a lanelet after the pick, more than `offset` metres in,
 the spawn walks forward the same way: onto the lanelet that holds it, along
 the lanes the binding followed to the line, rather than stopping at the
-pick's end (#2730). A walk of any other key has no lanelet to move and is
-refused. A
+pick's end (#2730). When the swept key's own spawn walks forward, every
+binding reads the lanelet it moved to as "the pick" (`matched` gives that
+lanelet, `route_through` starts there). A walk of any other key has no
+lanelet to move and is refused. A
 `stop_line_approach` binding with the same offset names the same lanelet, and
 two bindings that set one key to different values on a pick (a
 `stop_line_approach` with another offset than its spawn's `stop_line_offset`,
