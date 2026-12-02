@@ -41,7 +41,7 @@ value with the aggregation in the last column (`Metric.aggregation`).
 | `offroad_or_collision_at_fault` | | Off the road, or a collision at fault | max |
 | `wrong_lane` | | The ego heads more than 120 degrees away from the driving lane under its centre (and, where junction lanes are under it, from every one of them); nothing off the road | max |
 | `min_distance_to_obstacle_m` | m | Box to box, to the nearest other vehicle or pedestrian; `0` touching, nothing when the ego is alone | min |
-| `min_distance_to_lane_boundary_m` | m | From the ego's box to the edge of the driving lanes around it (lanes beside its own count while their near edge is within 6 m of its centre; in a junction, the lane under it running closest to its axis, [below](#how-the-lanes-are-read-in-a-junction)); `0` off the road; nothing in a junction where no lane under its centre runs within 45 degrees of its axis | min |
+| `min_distance_to_lane_boundary_m` | m | From the ego's box to the edge of the driving lanes around it (lanes beside its own count while their near edge is within 6 m of its centre; in a junction, the lane under it running closest to its axis and the lanes beside that, [below](#how-the-lanes-are-read-in-a-junction)); `0` off the road; nothing where neither the lane found nor a junction lane under its centre runs within 45 degrees of its axis | min |
 | `importance_sampling_weight` | ratio | Not AlpaSim's: the run's importance-sampling weight so far, the product of NADE's `p/q` and `(1-p)/(1-q)` (`AdversarialTrafficAction`); `1` without NADE. Weight a batch of runs by its last value to estimate the naturalistic rate of what they count | last |
 | `lateral_reversals` | count | Not AlpaSim's: how many times so far the ego's drift across its lane turned back by 0.1 m or more ([Weaving](#weaving)) | last |
 | `lateral_wobble_m` | m | Not AlpaSim's: how far the ego strayed across its lane about its course over the last 4 s, RMS ([Weaving](#weaving)) | max |
@@ -106,15 +106,28 @@ and the ego on the centre line of its own lane reads `0`, the off-road value
 or its centre line turns more than 45 degrees from the ego's axis (either way
 along it), the ego is measured against the junction lane under its centre
 (within the lane's half width plus 0.1 m of its centre line) whose line runs
-closest to its axis, as a strip on its own -- when that runs 15 degrees closer
-than the lane found and within 45 degrees. Where none does and the lane found is a
-junction's or turns more than 45 degrees from the ego's axis too, it reads
-nothing, as the [weaving](#weaving) does: the ego follows no lane there. On a
-road away from any junction lane, the lane found is measured, as before.
+closest to its axis, and the lanes beside it -- when that runs within 45
+degrees of the ego's axis and the lane found does not, or runs 15 degrees
+closer to it than the lane found. Where the lane found turns more than 45
+degrees from the ego's axis and no junction lane under its centre runs within
+45 degrees of it either, it reads nothing, as the [weaving](#weaving) does: the
+ego follows no lane there. The one exception is a road's lane found with no
+junction lane under the ego's centre at all, which is measured as before.
+
+Only the lanes CARLA links beside the junction lane count: a junction's
+connecting lanes are mostly roads of one lane each, so the connector running
+next to the ego's -- one fanning out of the same lane, say -- is not counted,
+and the ego over the edge of its own lane into it reads `0`, where measuring
+across the wider lane found could read more.
+
 Driving the ego along the centre lines of every junction lane of the fixture
 map (every metre, 15,223 frames on the road), 3 frames read `0` (62 before)
 and 220 under 0.2 m (279 before), 172 of them on lanes under 2.4 m wide, as
-narrow as the 2 m wide ego allows; on the roads, nothing changed.
+narrow as the 2 m wide ego allows; along the roads' centre lines nothing
+changed. Off a lane's centre line or turned from it, at a junction's mouth,
+the ego can read nothing where it read `0` before: where the lane found is a
+junction's and turns more than 45 degrees from its axis, and no junction lane
+under it runs within 45 degrees.
 
 A road user whose box reads no extent (a box of no area: a point or a
 segment) holds only the points on it: it meets the ego when it is on or

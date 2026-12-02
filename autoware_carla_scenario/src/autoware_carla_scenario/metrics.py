@@ -516,6 +516,8 @@ class _Cache:
     #: :data:`_JUNCTION_SAMPLE_M` and filed by :data:`_JUNCTION_CELL_M` cell
     #: (:func:`_junction_lanes_near`), once junctions_read.
     junctions: dict[tuple[int, int], list[_LaneSample]]
+    #: The waypoints of those samples, in the same cells and order.
+    junction_waypoints: dict[tuple[int, int], list["carla.Waypoint"]]
     junctions_read: bool
 
     def __init__(self) -> None:
@@ -525,6 +527,7 @@ class _Cache:
         self.carla_map = None
         self.driving = 0
         self.junctions = {}
+        self.junction_waypoints = {}
         self.junctions_read = False
 
 
@@ -538,6 +541,7 @@ def _hold(world: "carla.World") -> None:
         _CACHE.world = world
         _CACHE.at, _CACHE.frame, _CACHE.carla_map = None, None, None
         _CACHE.junctions = {}
+        _CACHE.junction_waypoints = {}
         _CACHE.junctions_read = False
 
 
@@ -1575,9 +1579,11 @@ def _cell(point: Point) -> tuple[int, int]:
     )
 
 
-def _junction_lanes_near(world: "carla.World", point: Point) -> list[_LaneSample]:
+def _junction_lanes_near(
+    world: "carla.World", point: Point
+) -> tuple[list[_LaneSample], list["carla.Waypoint"]]:
     """The samples of the map's junction lanes in *point*'s cell and the eight
-    around it.
+    around it, and their waypoints, in the same order.
 
     Every driving lane in a junction is sampled every
     :data:`_JUNCTION_SAMPLE_M` (``Map.generate_waypoints``), once per map:
@@ -1586,6 +1592,7 @@ def _junction_lanes_near(world: "carla.World", point: Point) -> list[_LaneSample
     """
     if not _CACHE.junctions_read:
         cells: dict[tuple[int, int], list[_LaneSample]] = {}
+        cell_waypoints: dict[tuple[int, int], list["carla.Waypoint"]] = {}
         driving = _CACHE.driving
         for waypoint in _map(world).generate_waypoints(_JUNCTION_SAMPLE_M):
             if not waypoint.is_junction or int(waypoint.lane_type) != driving:
@@ -1600,16 +1607,20 @@ def _junction_lanes_near(world: "carla.World", point: Point) -> list[_LaneSample
                 float(waypoint.lane_width) / 2.0,
             )
             cells.setdefault(_cell((x, y)), []).append(sample)
+            cell_waypoints.setdefault(_cell((x, y)), []).append(waypoint)
         _CACHE.junctions = cells
+        _CACHE.junction_waypoints = cell_waypoints
         _CACHE.junctions_read = True
     column, row = _cell(point)
     near: list[_LaneSample] = []
+    near_waypoints: list["carla.Waypoint"] = []
     for i in range(column - 1, column + 2):
         for j in range(row - 1, row + 2):
             found = _CACHE.junctions.get((i, j))
             if found is not None:
                 near.extend(found)
-    return near
+                near_waypoints.extend(_CACHE.junction_waypoints[(i, j)])
+    return near, near_waypoints
 
 
 def _axis_gap_deg(yaw: float, lane_yaw: float) -> float:
@@ -1628,10 +1639,11 @@ def _junction_lane_along(
     yaw: float,
     across_at_most: float,
     either_way: bool,
-) -> Optional[_LaneSample]:
-    """The sample of a driving lane in a junction under *point* (at the height
-    *z*) that runs closest to *yaw* -- to its line, either way along it, when
-    *either_way* (:func:`_axis_gap_deg`) -- or ``None`` when none is under it.
+) -> "Optional[carla.Waypoint]":
+    """The waypoint of the sample of a driving lane in a junction under
+    *point* (at the height *z*) that runs closest to *yaw* -- to its line,
+    either way along it, when *either_way* (:func:`_axis_gap_deg`) -- or
+    ``None`` when none is under it.
 
     A junction's connecting lanes overlap each other and the ends of the roads
     around it, and the lane CARLA finds under a point may be another
@@ -1644,10 +1656,11 @@ def _junction_lane_along(
     from .kinematics.angle import normalize_angle_deg  # noqa: PLC0415
 
     reach = _JUNCTION_SAMPLE_M / 2.0 + _LANE_EDGE_TOLERANCE_M
-    best: Optional[_LaneSample] = None
+    best: "Optional[carla.Waypoint]" = None
     best_gap = math.inf
-    for sample in _junction_lanes_near(world, point):
-        x, y, sample_z, sample_yaw, half = sample
+    samples, waypoints = _junction_lanes_near(world, point)
+    for k in range(len(samples)):
+        x, y, sample_z, sample_yaw, half = samples[k]
         if abs(sample_z - z) > _LANE_LEVEL_M:
             continue
         across = min(half + _LANE_EDGE_TOLERANCE_M, across_at_most)
@@ -1664,7 +1677,7 @@ def _junction_lane_along(
         else:
             gap = abs(normalize_angle_deg(yaw - sample_yaw))
         if gap < best_gap:
-            best = sample
+            best = waypoints[k]
             best_gap = gap
     return best
 
@@ -1679,10 +1692,11 @@ def _heads_along_junction_lane(
     """
     from .kinematics.angle import normalize_angle_deg  # noqa: PLC0415
 
-    sample = _junction_lane_along(world, point, z, yaw, _JUNCTION_LATERAL_M, False)
-    if sample is None:
+    lane = _junction_lane_along(world, point, z, yaw, _JUNCTION_LATERAL_M, False)
+    if lane is None:
         return False
-    return abs(normalize_angle_deg(yaw - sample[3])) <= _WRONG_LANE_HEADING_DEG
+    gap = abs(normalize_angle_deg(yaw - float(lane.transform.rotation.yaw)))
+    return gap <= _WRONG_LANE_HEADING_DEG
 
 
 def _wrong_lane(world: "carla.World") -> Optional[float]:
@@ -1762,11 +1776,14 @@ def _min_distance_to_lane_boundary_m(world: "carla.World") -> Optional[float]:
     junction's, or turns more than :data:`_LANE_BOUNDARY_AXIS_DEG` from the
     ego's axis, the ego is measured against the junction lane under its
     centre whose line runs closest to its axis (:func:`_junction_lane_along`),
-    as a strip on its own, when that runs
-    :data:`_JUNCTION_HEADING_MARGIN_DEG` closer than the lane found and
-    within :data:`_LANE_BOUNDARY_AXIS_DEG`.  ``None`` in a junction when no
-    lane to measure against runs within that: as for the weaving, there is no
-    lane the ego follows.
+    and the lanes beside it, when that runs within
+    :data:`_LANE_BOUNDARY_AXIS_DEG` of it and the lane found does not -- or
+    does, but the junction lane runs :data:`_JUNCTION_HEADING_MARGIN_DEG`
+    closer.  ``None`` when the lane found turns more than
+    :data:`_LANE_BOUNDARY_AXIS_DEG` from the ego's axis and no junction lane
+    under its centre runs within it either, unless the lane found is a road's
+    and no junction lane is under the centre at all: as for the weaving, there
+    is no lane the ego follows.
     """
     frame = _frame(world)
     if not frame.has_ego:
@@ -1778,24 +1795,19 @@ def _min_distance_to_lane_boundary_m(world: "carla.World") -> Optional[float]:
         return 0.0
     found_gap = _axis_gap_deg(frame.ego_yaw, waypoint.transform.rotation.yaw)
     if waypoint.is_junction or found_gap > _LANE_BOUNDARY_AXIS_DEG:
-        sample = _junction_lane_along(
+        lane = _junction_lane_along(
             world, frame.ego_centre, frame.ego_z, frame.ego_yaw, math.inf, True
         )
-        if sample is not None:
-            x, y, _z, sample_yaw, sample_half = sample
-            sample_gap = _axis_gap_deg(frame.ego_yaw, sample_yaw)
-            if (
-                sample_gap <= _LANE_BOUNDARY_AXIS_DEG
-                and sample_gap + _JUNCTION_HEADING_MARGIN_DEG < found_gap
+        if lane is not None:
+            lane_gap = _axis_gap_deg(frame.ego_yaw, lane.transform.rotation.yaw)
+            if lane_gap <= _LANE_BOUNDARY_AXIS_DEG and (
+                found_gap > _LANE_BOUNDARY_AXIS_DEG
+                or lane_gap + _JUNCTION_HEADING_MARGIN_DEG < found_gap
             ):
-                rad = math.radians(sample_yaw)
-                sin, cos = math.sin(rad), math.cos(rad)
-                across = [-(cx - x) * sin + (cy - y) * cos for cx, cy in frame.ego_box]
-                gap = min(sample_half - max(across), sample_half + min(across))
-                return max(gap, 0.0)
-        if found_gap > _LANE_BOUNDARY_AXIS_DEG and (
-            waypoint.is_junction or sample is not None
-        ):
+                waypoint = lane
+            elif found_gap > _LANE_BOUNDARY_AXIS_DEG:
+                return None
+        elif found_gap > _LANE_BOUNDARY_AXIS_DEG and waypoint.is_junction:
             return None
     half = float(waypoint.lane_width) / 2.0
     laterals = [_lateral(waypoint, corner) for corner in frame.ego_box]

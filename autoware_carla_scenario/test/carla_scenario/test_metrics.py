@@ -1043,7 +1043,7 @@ def test_along_a_junction_s_connector_is_inside_its_lane(
     assert all(value is not None and value > 0.3 for _, value in crossing), crossing
 
 
-def test_across_every_junction_lane_has_no_lane_boundary(fixture_map: Any) -> None:
+def test_across_a_junction_lane_has_no_lane_boundary(fixture_map: Any) -> None:
     """The ego across connector 561, where no lane under its centre runs
     within 45 degrees of its axis, follows no lane to be measured against."""
     waypoint = min(_along_lane(fixture_map, 561, 1), key=lambda w: abs(w.s - 9.0))
@@ -1063,6 +1063,32 @@ def test_across_every_junction_lane_has_no_lane_boundary(fixture_map: Any) -> No
 
     assert series[OFFROAD].values == [0.0]
     assert series[MIN_DISTANCE_TO_LANE_BOUNDARY_M].values == [None]
+
+
+def test_turned_off_its_junction_lane_is_still_measured(fixture_map: Any) -> None:
+    """The ego turned 40 degrees off connector 486 where it starts, over
+    connector 487, which turns about 50 degrees from its axis: its own lane
+    runs within 45 degrees of it, and it is measured against that, not read
+    as following no lane, however little closer than 487 its lane runs."""
+    waypoint = min(_along_lane(fixture_map, 486, 1), key=lambda w: abs(w.s))
+    location = waypoint.transform.location
+    frames = [
+        _ego_frame(
+            0,
+            location.x,
+            location.y,
+            location.z,
+            waypoint.transform.rotation.yaw + 40.0,
+        )
+    ]
+    series = evaluate_metrics(
+        frames, fixture_map, [MIN_DISTANCE_TO_LANE_BOUNDARY_M, OFFROAD]
+    )
+
+    assert series[OFFROAD].values == [0.0]
+    [value] = series[MIN_DISTANCE_TO_LANE_BOUNDARY_M].values
+    assert value is not None
+    assert value > 0.1
 
 
 def test_against_a_road_s_lane_is_still_the_wrong_way(fixture_map: Any) -> None:
