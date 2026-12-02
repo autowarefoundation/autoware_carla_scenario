@@ -57,7 +57,16 @@ PyO3 binding ([autoware_carla_scenario_t4](https://github.com/hakuturu583/autowa
 with the `t4` extra. A run asking for a dataset without it is refused before
 anything starts (exit code 2), saying how to install it. Recording is best
 effort, like the [trajectory log](trajectory_log.md): an error is logged and
-the dataset stops, it never fails the scenario.
+the dataset stops, it never fails the scenario. A key frame that fails
+leaves no sample without sensor data behind (#2802): the writer cannot drop a
+frame once begun, so what the frame reads from the world (the new road users,
+the boxes, the ego's controls) and what the writer would refuse that can be
+told beforehand (a box with a NaN position, or with a position or velocity
+that is not finite under `t4.max_distance_m: null`; a fed camera frame that
+is not a JPEG) are gathered before it begins the frame, and a failure there
+writes no sample. Within the frame the sensor data goes in first, so a box the
+writer still refuses (a velocity that is not finite, within
+`t4.max_distance_m`) stops the dataset on a sample that has its sensor data.
 
 ## Settings
 
