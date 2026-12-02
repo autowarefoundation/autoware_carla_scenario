@@ -272,6 +272,11 @@ def _apply(
     With *strict* -- a button that names a row by its index, or posts a whole
     order -- only the current revision passes, even from the page that made
     the saves since: those saves may have moved the rows (#2348).
+
+    An edit that leaves the draft as it was -- a card moved left from the first
+    column, actors reordered into the order they are in, an inspector form
+    posted unchanged -- writes nothing and keeps the revision, so the forms
+    another tab shows of the draft stay current (#2759).
     """
     service = _service(request)
     client = _client(request)
@@ -280,6 +285,7 @@ def _apply(
         draft = service.require_draft(draft_id)
         if form is not None and REVISION_FIELD in form:
             service.check_revision(draft, form[REVISION_FIELD], client, strict=strict)
+        as_read = service.content(draft)
         try:
             result = mutate(draft.document)
         except EditorError as exc:
@@ -292,7 +298,7 @@ def _apply(
             error = describe_validation_error(exc)
             draft = service.require_draft(draft_id)
         else:
-            service.save(draft, client)
+            service.save(draft, client, unless_same_as=as_read)
     if error:
         return _body(request, _context(request, draft, selected, error=error))
     focus = result if isinstance(result, str) else selected
