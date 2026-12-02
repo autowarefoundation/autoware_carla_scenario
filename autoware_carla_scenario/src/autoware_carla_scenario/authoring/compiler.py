@@ -361,7 +361,7 @@ def compile_document(
     disabled_actions = tuple(
         a.id
         for a in document.actions
-        if a.enabled is False or (a.actor is not None and a.actor in disabled_entities)
+        if a.enabled is False or a.actor in disabled_entities
     )
     return CompiledScenario(
         document=document,

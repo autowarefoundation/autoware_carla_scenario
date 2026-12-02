@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from .authoring.builders import instantiate_action, instantiate_condition
 from .authoring.compiler import BuildContext, CompiledScenario, compile_document
-from .authoring.models import Entity, ScenarioDocument
+from .authoring.models import Entity, ScenarioDocument, color_attribute
 from .authoring.persistence import load_document
 from .authoring.registry import get_action_spec, get_condition_spec
 from .action_state import ActionState
@@ -654,8 +654,6 @@ class DeclarativeScenario(BaseScenario):
         ctx = BuildContext(scenario=self)
         # An action this case leaves out (``enabled`` false, or its entity's)
         # is not built; a condition naming it sees it never started.
-        for action_id in self._compiled.disabled_actions:
-            ctx.actions[action_id] = _NotBuiltAction(action_id)
         for entity_id in self._compiled.disabled_entities:
             logger.info(
                 "DeclarativeScenario '%s': %s is disabled in this case: not spawned",
@@ -663,6 +661,7 @@ class DeclarativeScenario(BaseScenario):
                 entity_id,
             )
         for action_id in self._compiled.disabled_actions:
+            ctx.actions[action_id] = _NotBuiltAction(action_id)
             logger.info(
                 "DeclarativeScenario '%s': action %s is disabled in this case: "
                 "not built",
@@ -968,8 +967,6 @@ def entity_color(entity: Entity) -> Optional[str]:
     """*entity*'s colour as its blueprint's ``color`` attribute takes it,
     ``"R,G,B"``: its :attr:`~.authoring.models.Entity.color` read by
     :func:`~.authoring.models.color_attribute`; ``None`` for none."""
-    from .authoring.models import color_attribute  # noqa: PLC0415
-
     if entity.color is None:
         return None
     return color_attribute(entity.color)

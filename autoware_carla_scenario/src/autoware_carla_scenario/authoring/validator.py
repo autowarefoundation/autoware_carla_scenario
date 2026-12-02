@@ -3224,7 +3224,7 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
 def _enabled_text(value: "bool | str") -> str:
     """An ``enabled`` as a message quotes it."""
     if isinstance(value, bool):
-        return "false" if not value else "true"
+        return "true" if value else "false"
     return value
 
 

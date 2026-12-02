@@ -48,7 +48,7 @@ def _apply_color(
     if vehicle_type not in _colorless_blueprints:
         _colorless_blueprints.add(vehicle_type)
         logger.warning(
-            "Blueprint %r has no %r attribute: it spawns in its own colour, " "not %s",
+            "Blueprint %r has no %r attribute: it spawns in its own colour, not %s",
             vehicle_type,
             COLOR_ATTRIBUTE,
             color,
