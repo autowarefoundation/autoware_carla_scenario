@@ -2791,7 +2791,12 @@ pointer file of a few hundred bytes, which is what keeps fetching a 2 MB map
 from costing 22 MB. <code>git lfs pull</code> runs only while one of those files is still
 a pointer -- not for a repository without LFS, and not on <strong>Refresh</strong> or <strong>Pin
 to commit</strong> when nothing changed -- so git-lfs is needed only for a map that
-keeps its files in LFS, and then a missing one is reported as such.</p>
+keeps its files in LFS, and then a missing one is reported as such. A <code>.osm</code>,
+the <code>.xodr</code> the map uses or <code>map_projector_info.yaml</code> that is still a git-lfs
+pointer -- a pull that failed, a directory copied without <code>git lfs pull</code> -- is
+refused, saying to run <code>git lfs pull</code>, rather than read as a broken map, an
+OpenDRIVE to install into CARLA, or a descriptor that silently changes the
+projection and origin.</p>
 <p>A repository can carry symlinks, so each file is checked for where it really
 is. The <code>.osm</code>, the <code>.xodr</code> and <code>map_projector_info.yaml</code> are used only when
 they resolve to a regular file inside the map directory: a link within the
@@ -2938,7 +2943,20 @@ just as importantly, the cache entry is named after a commit, so a map that
 moves lands at a <em>new path</em> rather than replacing the bytes under an old one.
 Anything holding a parsed map keyed on its path therefore notices.</p>
 <p>A machine that cannot reach the remote falls back to the commit that ref last
-resolved to, so an offline run still works exactly as it did before.</p>
+resolved to, so an offline run still works exactly as it did before. That
+commit is noted per map directory (<code>&lt;entry&gt;.&lt;hash of the path&gt;.tip.json</code>
+beside the entries under <code>.repos/</code>) and only once a resolve has that map
+checked out at it -- not when <code>ls-remote</code> answers. A clone cut off after the
+remote answered, a branch that moved while it was only browsed in the Map
+library, or another map of the same branch resolved after it moved therefore
+leaves the note naming the commit whose map is on disk, and the editor's
+"downloaded" state follows the same note. Browsing keeps a note of its own
+(<code>&lt;entry&gt;.listed.json</code>), which only an offline listing reads. An abbreviated
+commit hash is noted per ref (<code>&lt;entry&gt;.tip.json</code>) as soon as it is expanded:
+the commit it names never moves. A cache written by an older version, whose
+per-ref note may name a commit that was never checked out, is read through
+that note only where its commit's entry has the map checked out; otherwise
+the map resolves again on the next online resolve, which writes the new note.</p>
 <p>The OpenDRIVE roads pyxodr builds from a map (some 15 seconds of every run on
 a large map) are kept in the same root too, under <code>.derived/road_network/</code>,
 keyed on the file's content. Reading one runs code, so an entry is read only
@@ -3098,7 +3116,12 @@ directory, which may well be read-only.</p>
 <h2 id="in-the-editor">In the editor<a class="headerlink" href="#in-the-editor" title="Permanent link">&para;</a></h2>
 <p><strong>Map library</strong> in the header browses a repository and lists every map in it.
 Each one either starts a new scenario or, when you arrived from a draft, becomes
-that scenario's map.</p>
+that scenario's map. A directory holding several <code>.osm</code> and none named
+<code>lanelet2_map.osm</code> is listed with one of them picked out in its source; one
+holding several <code>.xodr</code> and none named after the directory, which no source can
+resolve, is listed with the reason and no button to use it (where the
+directory is already checked out, a <code>.xodr</code> that is a link out of it does
+not count, as for the resolver).</p>
 <p>The Scenario inspector carries the same thing per scenario: the source, whether
 it is downloaded and whether it is pinned, and buttons to download, refresh, pin
 and fetch OpenDRIVE.</p>
@@ -3142,6 +3165,10 @@ without one. A map whose CARLA assets need it installed is run with
 <tr>
 <td>A map resolves but the <code>.osm</code> is a few hundred bytes</td>
 <td>git-lfs did not pull it. Install <code>git-lfs</code>, then <strong>Refresh</strong>.</td>
+</tr>
+<tr>
+<td><code>is a git-lfs pointer, not a map</code> / <code>is a git-lfs pointer, not the file's content</code></td>
+<td>The <code>.osm</code>, or the <code>.xodr</code> or <code>map_projector_info.yaml</code>, named is a git-lfs pointer: its content was never pulled. Run <code>git lfs pull</code> where it came from, or <strong>Refresh</strong> a source.</td>
 </tr>
 <tr>
 <td><code>holds git-lfs pointers in place of its map files, and git-lfs is not installed</code></td>
@@ -3207,7 +3234,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 11:03:12 UTC"><span class="timeago" datetime="2026-11-30T11:03:12+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 11:03:12 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 18:06:30 UTC"><span class="timeago" datetime="2026-12-02T18:06:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 18:06:30 UTC">2026-12-02</span>
   </span>
 
     
