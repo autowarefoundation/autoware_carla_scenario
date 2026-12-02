@@ -4158,10 +4158,24 @@ environment.time_of_day, values: {night: night}}}</code> for one label, a narrow
 <code>range</code> for a number -- or narrow the ODD; then the case, its weather and
 its coverage follow it. A CARLA weather field the conditions lead to (the
 sun's altitude, the precipitation) and a scenario control's node are refused
-the same way: change the rules they follow instead. Overrides of keys no
+the same way: change the rules they follow instead. An override of a key
+under a drawn one is refused alike, and so is one of a key over it that
+sets it as Hydra applies it: a mapping that holds it
+(<code>traffic.vehicles.speed_factor={mean: 1.2, std: 0}</code> replaces the drawn
+<code>traffic.vehicles.speed_factor.mean</code>), a null or a delete (<code>~environment</code>).
+Hydra merges any other mapping into the node, so
+<code>traffic.vehicles.speed_factor={std: 0.1}</code> keeps the drawn mean and is
+not refused, and a parent given a value that is no mapping selects a
+config group (<code>scenario=cut_in/left</code>, <code>traffic=sumo</code>), which no case's
+draws concern. Keys are compared by dotted segments, so
+<code>traffic.vehicles.speed</code> is not <code>traffic.vehicles.speed_factor</code>. The
+refusal gives one reason per override, naming the drawn keys it sets.
+Overrides of keys no
 case sets (<code>map=</code>, <code>ego.entity=</code>) are not concerned, and one that names the
-grip or the visibility, or where in its range it is, turns that draw off,
-as a case that names one keeps it (<a href="#tire-friction-follows-the-weather">Tire friction follows the
+grip or the visibility, or where in its range it is (by the same rule:
+<code>environment={visibility_m: 80}</code> does, <code>environment={time_of_day: night}</code>
+does not), turns that draw off, as the scenario's config holding a value
+there does, and as a case that names one keeps it (<a href="#tire-friction-follows-the-weather">Tire friction follows the
 weather</a>, <a href="#visibility-follows-the-conditions">Visibility follows the
 conditions</a>).</p>
 <h3 id="who-knows-what">Who knows what<a class="headerlink" href="#who-knows-what" title="Permanent link">&para;</a></h3>
@@ -4787,7 +4801,8 @@ any case is drawn), and
 <code>environment.tire_friction</code> fixes the grip whatever the weather (it wins over
 the quantile, and a case that names one draws no quantile; the ODD's
 <code>tire_friction</code> probe draws it through that knob). A run whose own overrides
-name the grip or its quantile draws none either.</p>
+or whose scenario's config name the grip or its quantile (a value that is not
+null) draws none either.</p>
 <p>The vehicles in the world when the action fires are scaled then; a scenario
 with such an action -- the config's, or its own -- also runs
 <code>follow_tire_friction</code> after every tick, which gives the vehicles spawned
@@ -4905,7 +4920,8 @@ case at the median (read as <code>tire_friction</code> is,
 <a href="../usage/#the-switches">strictly</a>). An ODD that names the visibility itself
 (the <code>visibility</code> probe) sets it through its own knob,
 <code>environment.visibility_m</code>, and a case with one keeps it, as does a run
-whose own overrides name the visibility or its quantile. A run that names no
+whose own overrides or whose scenario's config name the visibility or its
+quantile (a value that is not null). A run that names no
 condition records none, and its traffic sees as it always did; each run
 starts with none, whatever the last left.</p>
 <p>What follows it is the traffic backend's (<code>traffic.vehicles.follow_visibility</code>):
@@ -5265,6 +5281,15 @@ binding file:</p>
 draws its own speed factor from that normal distribution. The probes read
 what the run set, every tick, so the run's coverage records the mean and std
 it drove with; a run that set none reads a missing value.</p>
+<p>A std needs a mean: an ODD that binds a <code>_std</code> probe (or a sweep knob that
+writes a <code>.std</code>) without the matching <code>_mean</code> attribute is refused when the
+sweep is expanded, before any case is drawn, unless the scenario's config
+(or the run's own override) gives that mean
+(<code>traffic.vehicles.speed_factor.mean: 1.0</code>). Every bundled
+traffic group declares <code>{mean: null, std: null}</code>, so each case would
+otherwise fail as it starts (<code>a std needs a mean</code>). Bind the mean probe too
+(<code>vehicle_speed_factor_mean</code> beside <code>vehicle_speed_factor_std</code>), or set the
+mean in the config, around which the std is then drawn.</p>
 <p>A parameter the run's backend does not support is still refused: an ODD that
 draws a reaction time is an ODD for the <code>sumo</code> backend, and a case of it run
 on the <code>traffic_manager</code> backend fails before it starts
@@ -5641,7 +5666,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 07:42:33 UTC"><span class="timeago" datetime="2026-12-02T07:42:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 07:42:33 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 08:15:26 UTC"><span class="timeago" datetime="2026-12-02T08:15:26+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 08:15:26 UTC">2026-12-02</span>
   </span>
 
     
