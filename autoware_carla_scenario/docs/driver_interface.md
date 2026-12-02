@@ -444,9 +444,10 @@ Autoware's does. Where the chain differs from the replay:
 - Until the first plan is published (the third tick at the defaults), a moving ego
   (a spawn at speed) tracks the policy's own plan, with `control`'s steering,
   rather than braking for want of a trajectory; an ego at rest is held.
-- A plan with a non-finite position or orientation is refused, and so is a TSO
-  solution that is not finite (taken as a failed solve); the chain keeps the
-  previous plan and warns once a run. A non-finite MPC command is not used either:
+- A plan with a non-finite position or orientation is refused: the chain keeps the
+  previous plan and warns once a run. A TSO solution that is not finite is taken as
+  a failed solve: as on any failed solve, the TSO's previous good trajectory is
+  published if there is one, else the plan unoptimized. A non-finite MPC command is not used either:
   the chain holds the previous command and resets the MPC's state to it, warning
   once a run, and the entity logs, once a run, when it steers by pure pursuit
   because the chain's angle was not finite.

@@ -804,8 +804,8 @@ def _rolled_on(
     *horizon_m* from there, taking the way onto *route_roads* at a fork.
     On the way to the rig a fork takes the branch nearest the rig, as
     :func:`_back_to_the_rig` does: the ego is on it, whatever the route's
-    roads, which end before it.  While *end* is still ahead of the rig, the road ahead starts at the rig's
-    projection onto the line, *here* along it.
+    roads, which end before it.  While *end* is still ahead of the rig, the
+    road ahead starts at the rig's projection onto the line, *here* along it.
 
     The walk to the rig starts where the last one stopped
     (``route_line.past_end``), unless the ego has come back behind it.
