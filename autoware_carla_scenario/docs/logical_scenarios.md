@@ -679,7 +679,13 @@ assertions:
 
 This expands to 36 cases (8 speeds by 5 locations, 10 km/h at 0 % only), each
 on every route match of the map: `scenario-expand scenario=ccrs_grid
-++sweep.case_tags_filter=[standard]` lists the 22 Standard ones.
+++sweep.case_tags_filter=[standard]` lists the 22 Standard ones. Each case
+says how many there are on the map, `scenario.route.case_count=36` times the
+matches -- the 4 N/A cells the relation drops are not counted -- for the
+gate's case coverage, which reaches 100% when every one of them has run. The
+filtered run writes the same count: it runs 22 of the logical scenario's 36
+cases per match, and its coverage is 22/36 ([Case
+coverage](gate.md#case-coverage)).
 
 ### `parameters`
 
@@ -751,8 +757,14 @@ reads the run's parameters too: an export writes it
 `sweep.case_tags_filter` (a run's option, not the document's) keeps the cases
 carrying at least one of the tags it lists, before `sweep.case_index` counts
 them. With a route search, every combination runs on every match:
-`scenario.route.case_count` is then the number of cases on the map, combinations
-times matches, which the gate's case coverage counts against.
+`scenario.route.case_count` is then the number of cases on the map, the
+combinations `relations` keep times the matches, which the gate's case
+coverage counts against. It is counted before `sweep.case_tags_filter`: a
+filtered run still counts the whole logical scenario, and covers the share of
+it the filter kept. A drawn parameter (`uniform`, `normal`) makes samples of a
+case, not cases: each combination on each match is counted once, however
+many `samples` run, and the gate keys a run by its combination alone
+([Case coverage](gate.md#case-coverage)).
 
 ### Route search expressions
 
@@ -780,7 +792,7 @@ route:
   on each of *its* matches: cases are combinations times their own matches,
   and a combination whose route the map does not have runs nowhere (the log
   says how many searches there were). `scenario.route.case_count` is the
-  number of all those cases on the map.
+  number of all those cases on the map that `relations` keep.
 * **The export** keeps the expressions in `sweep.route` as written, escaped
   (`\${...}`) so that Hydra does not take them for interpolations; they
   name the document's parameters, not config keys.

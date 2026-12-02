@@ -97,6 +97,23 @@ class TestTheParametersTable:
         assert 'value="vut_speed_kmh"' in body
         assert 'name="parameters_form"' in body
 
+    def test_a_blank_unit_and_description_are_stored_blank(
+        self, client: TestClient, draft_id: str, tmp_path: Path
+    ) -> None:
+        """A blank optional text field stores its ``""`` default, not ``None``,
+        which ``DocumentParameter``'s ``str`` fields refused (#2816)."""
+        response = client.post(
+            f"/draft/{draft_id}/scenario",
+            data=_parameters(
+                {"name": "v", "default": "3", "unit": "", "description": ""}
+            ),
+        )
+        assert response.status_code == 200
+        assert "valid string" not in response.text
+        (parameter,) = _stored(tmp_path, draft_id).parameters
+        assert (parameter.name, parameter.default) == ("v", 3.0)
+        assert parameter.unit == "" and parameter.description == ""
+
     def test_a_word_in_a_number_is_refused_and_nothing_changes(
         self, client: TestClient, draft_id: str, tmp_path: Path
     ) -> None:

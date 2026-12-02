@@ -747,6 +747,35 @@ class TestTheGateRecord:
         assert record.files == {}
         assert record.ego == [(0.0, 1.0, 0.2, 3.0)]
 
+    def test_the_parameters_drawn_are_recorded_beside_the_case(self) -> None:
+        # #2813: a sample's drawn values are no case of their own; the
+        # expansion names them (scenario.route.drawn_params).
+        from autoware_carla_scenario.conditions import ScenarioResult
+        from autoware_carla_scenario.declarative import _drawn_params_setting
+
+        scenario = self._gated()
+        scenario._params = {"v": 10, "gap": 5.5, "unset": None}
+        scenario._drawn_params = _drawn_params_setting(["gap"])
+        record = scenario.gate_record(
+            ScenarioResult(passed=True, message="", elapsed_seconds=1.0), "X"
+        )
+        assert record is not None
+        assert record.case.parameters == "v=10"
+        assert record.case.drawn_parameters == "gap=5.5"
+        # Not told (a run not expanded, or by an older expansion): every
+        # parameter is part of the case, as before.
+        scenario._drawn_params = _drawn_params_setting(None)
+        record = scenario.gate_record(
+            ScenarioResult(passed=True, message="", elapsed_seconds=1.0), "X"
+        )
+        assert record is not None
+        assert (record.case.parameters, record.case.drawn_parameters) == (
+            "gap=5.5 v=10",
+            "",
+        )
+        with pytest.raises(ValueError, match="scenario.route.drawn_params"):
+            _drawn_params_setting("gap")
+
     def test_no_gate_no_record(self) -> None:
         from autoware_carla_scenario.conditions import ScenarioResult
 

@@ -211,3 +211,28 @@ def test_the_runner_records_a_spawn_as_it_records_a_despawn() -> None:
         "take_spawns": "record_spawn",
         "take_despawns": "record_despawn",
     }
+
+
+def test_the_runner_records_an_adversity_with_the_runs_weight() -> None:
+    """Each adversity goes to the recorder with the run's weight beside the
+    action's own (#2815): with two NADE actions the event's ``weight`` is
+    one factor of the run's."""
+    run = _run_scenario()
+    (loop,) = [
+        node
+        for node in ast.walk(run)
+        if isinstance(node, ast.For)
+        and isinstance(node.iter, ast.Call)
+        and isinstance(node.iter.func, ast.Attribute)
+        and node.iter.func.attr == "take_adversity_events"
+    ]
+    (body,) = loop.body
+    assert isinstance(body, ast.Expr) and isinstance(body.value, ast.Call)
+    call = body.value
+    assert isinstance(call.func, ast.Attribute)
+    assert call.func.attr == "record_adversity"
+    assert [ast.unparse(arg) for arg in call.args] == [
+        "action.label",
+        "event",
+        "scenario.importance_sampling_weight",
+    ]

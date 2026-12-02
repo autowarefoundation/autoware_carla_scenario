@@ -2384,9 +2384,15 @@ class ScenarioRunner:
                                 type(action).__name__,
                                 action.state.value,
                             )
-                            # What it sampled this tick (NADE's adversities).
+                            # What it sampled this tick (NADE's adversities),
+                            # with the run's weight beside the action's own
+                            # (#2815).
                             for event in action.take_adversity_events():
-                                trajectory.record_adversity(action.label, event)
+                                trajectory.record_adversity(
+                                    action.label,
+                                    event,
+                                    scenario.importance_sampling_weight,
+                                )
                             for arrival in action.take_waypoint_arrivals():
                                 trajectory.record_waypoint_arrival(
                                     action.label, arrival

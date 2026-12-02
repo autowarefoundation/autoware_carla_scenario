@@ -1268,6 +1268,44 @@ def test_an_adversity_nade_sampled_is_written_on_its_tick(tmp_path) -> None:
     }
 
 
+def test_an_adversity_carries_the_runs_weight_beside_the_actions(tmp_path) -> None:
+    """``weight`` is the sampling action's; ``run_weight`` the run's, the
+    product over its actions (#2815): with two NADE actions of weights 0.5
+    and 0.25, each record has its own factor and both the run's 0.125."""
+    from autoware_carla_scenario.adversity_event import AdversityEvent
+
+    recorder, world = _run(tmp_path)
+    world.snapshot = [_ActorSnapshot(1, 0.0, 0.0)]
+    world.frame = 140
+    recorder.record(world, 2.0)
+    for label, weight in (("a", 0.5), ("b", 0.25)):
+        event = AdversityEvent(
+            "npc1", "brake_check", "any", 0.01, 0.2, weight, True, [], ""
+        )
+        recorder.record_adversity(label, event, 0.125)
+    recorder.close()
+
+    written = [r for r in _lines(recorder.path) if r["type"] == "adversity"]
+    assert [(r["label"], r["weight"], r["run_weight"]) for r in written] == [
+        ("a", 0.5, 0.125),
+        ("b", 0.25, 0.125),
+    ]
+
+
+def test_the_runs_weight_is_written_unrounded(tmp_path) -> None:
+    from autoware_carla_scenario.adversity_event import AdversityEvent
+
+    recorder, world = _run(tmp_path)
+    world.snapshot = [_ActorSnapshot(1, 0.0, 0.0)]
+    recorder.record(world, 2.0)
+    event = AdversityEvent("npc1", "cut_in", "any", 1e-7, 0.2, 5e-7, True, [], "")
+    recorder.record_adversity("nade", event, 2.5e-9)
+    recorder.close()
+
+    (written,) = [r for r in _lines(recorder.path) if r["type"] == "adversity"]
+    assert written["run_weight"] == 2.5e-9
+
+
 def test_a_spawn_and_a_despawn_are_written_on_their_tick(tmp_path) -> None:
     recorder, world = _run(tmp_path)
     world.snapshot = [_ActorSnapshot(1, 0.0, 0.0)]

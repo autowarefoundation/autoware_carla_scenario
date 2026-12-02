@@ -55,7 +55,14 @@ from typing import Any
 
 from ..value_text import shown
 from .distributions import ValuesDistribution, enumerate_values
-from .relations import Relation, Term, constant_value, parse_relation, parse_term
+from .relations import (
+    Relation,
+    Term,
+    constant_value,
+    parse_relation,
+    parse_term,
+    type_of,
+)
 
 __all__ = [
     "CASE_TAGS_KEY",
@@ -149,7 +156,11 @@ class Grid:
         config's), :attr:`defaults` standing in for one it does not hold.
 
         Raises:
-            ValueError: If a tag's condition names a key nothing holds.
+            ValueError: If a tag's condition names a key nothing holds, or
+                compares values of different types (a string with a
+                number: ``==`` would be False, never an error, and the tag
+                would silently never apply), as ``sweep.relations`` refuses
+                (:meth:`.relations.Relation.check_types`).
         """
         tags: list[str] = []
         for name, relation in self.tags.items():
@@ -157,6 +168,7 @@ class Grid:
                 key: self._held(key, {}, value_of, relation.label)
                 for key in relation.keys
             }
+            relation.check_types({key: type_of(value) for key, value in held.items()})
             try:
                 holds = relation.holds(held)
             except TypeError:

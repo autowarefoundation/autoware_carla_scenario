@@ -73,7 +73,11 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   the first tick of the loop, and whenever it changes.
 * ``{"type": "adversity", "frame", "t", "label", "agent", "kind", "location",
   "probability", "is_probability", "weight", "avoidable", "victims",
-  "response"}`` -- an adversity NADE sampled, on its tick (#397).
+  "response", "run_weight"}`` -- an adversity NADE sampled, on its tick
+  (#397): ``weight`` the sampling action's, ``run_weight`` (optional) the
+  run's weight so far, every action's sampling up to and including that
+  tick -- not the run's final weight, which the ``importance_sampling_weight``
+  metric (or the coverage file's ``outcome.weight``) has (#2815).
 * ``{"type": "waypoint_arrival", "frame", "t", "label", "entity", "vertex",
   "kind", "mode", "target_t", "actual_t", "error_s"}`` -- a routed entity
   reached a waypoint with a time or a departure condition: when it was due
@@ -595,24 +599,33 @@ class TrajectoryRecorder:
             ),
         )
 
-    def record_adversity(self, label: str, event: AdversityEvent) -> None:
+    def record_adversity(
+        self, label: str, event: AdversityEvent, run_weight: Optional[float] = None
+    ) -> None:
         """Write an adversity NADE sampled (:class:`AdversityEvent`) on the
-        tick last recorded, from the action labelled *label*."""
+        tick last recorded, from the action labelled *label*.
+
+        Its ``weight`` is that action's; *run_weight*, the run's weight so
+        far (``BaseScenario.importance_sampling_weight`` at the end of the
+        tick: every action's sampling up to and including that tick), is
+        written beside it as ``run_weight`` when given.  The run's final
+        weight, to reweight a run with, is the ``importance_sampling_weight``
+        metric (or the coverage file's ``outcome.weight``) (#2815).
+        """
         if self._out is None:
             return
-        self._guarded(
-            "stopped",
-            lambda: self._emit(
-                {
-                    "type": "adversity",
-                    "frame": self._frame,
-                    "t": _r(self._t),
-                    "label": label,
-                    # Every field of the event, so none can be left out.
-                    **dataclasses.asdict(event),
-                }
-            ),
-        )
+        record: dict[str, Any] = {
+            "type": "adversity",
+            "frame": self._frame,
+            "t": _r(self._t),
+            "label": label,
+            # Every field of the event, so none can be left out.
+            **dataclasses.asdict(event),
+        }
+        if run_weight is not None:
+            # Unrounded, as the event's weight.
+            record["run_weight"] = float(run_weight)
+        self._guarded("stopped", lambda: self._emit(record))
 
     def record_waypoint_arrival(self, label: str, arrival: WaypointArrival) -> None:
         """Write a timed waypoint reached (:class:`WaypointArrival`) by the
