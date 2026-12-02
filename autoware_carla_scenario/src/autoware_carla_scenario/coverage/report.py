@@ -8,14 +8,26 @@ definition (``name#2``). See ``docs/coverage.md``.
 
 ``scenario-coverage`` is openodd's ``openodd-coverage``: the report, and with
 ``--export-cod`` each run's ODD samples as an OpenODD COD (:mod:`.cod`).
+
+The files are read as this framework writes them now
+(:func:`~.collector.with_measure_versions`): one written before #2800 named a
+versioned measure's item for its version but left its attribute bare in the
+cells, samples and case, and is read with the attribute named for its
+version too, so it joins the files written since (docs/odd.md, "Measure
+versions").  :func:`load_coverage_files` and :func:`load_and_merge` here do
+that, and ``scenario-coverage`` reads its files through them.
 """
 
 from __future__ import annotations
 
 import sys
-from typing import Optional, Sequence
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any, Optional, Sequence
 
+import openodd.report as _report
 from openodd.cod import export_cods
+from openodd.report import load_coverage_files as _load_coverage_files
 from openodd.report import main as _main
 from openodd.report import (
     COVERAGE_FILE_GLOB,
@@ -23,10 +35,10 @@ from openodd.report import (
     CoverageReport,
     MergedEntry,
     find_coverage_files,
-    load_and_merge,
-    load_coverage_files,
     merge_coverage,
 )
+
+from .collector import with_measure_versions
 
 __all__ = [
     "COVERAGE_FILE_GLOB",
@@ -42,16 +54,36 @@ __all__ = [
 ]
 
 
+def load_coverage_files(paths: Iterable[Path]) -> list[tuple[Path, dict[str, Any]]]:
+    """openodd's :func:`~openodd.report.load_coverage_files`, each document
+    read with its measures' versions (:func:`~.collector.with_measure_versions`)."""
+    return [
+        (path, with_measure_versions(doc)) for path, doc in _load_coverage_files(paths)
+    ]
+
+
+def load_and_merge(paths: Iterable[Path]) -> CoverageReport:
+    """Find the coverage files under *paths*, read them as
+    :func:`load_coverage_files` does, and merge them."""
+    return merge_coverage([doc for _, doc in load_coverage_files(paths)])
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``scenario-coverage``: openodd's ``openodd-coverage``, under this name.
 
-    Ctrl-C prints one line, not a traceback, and exits 130 (#2778).
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778).  Its
+    files are read by :func:`load_coverage_files` here: openodd's command
+    reads them through its module's ``load_coverage_files``, which is set to
+    this one while it runs (openodd has no hook for it).
     """
+    _report.load_coverage_files = load_coverage_files
     try:
         return _main(argv, prog="scenario-coverage")
     except KeyboardInterrupt:
         print("scenario-coverage: interrupted", file=sys.stderr)  # noqa: T201
         return 130
+    finally:
+        _report.load_coverage_files = _load_coverage_files
 
 
 if __name__ == "__main__":  # pragma: no cover

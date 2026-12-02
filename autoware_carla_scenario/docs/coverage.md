@@ -392,7 +392,12 @@ A tick without an ego position is left out, since `SPATIAL_EXTENT` may not be
 empty. OpenODD wants every number to carry a unit: give numeric attributes a
 `unit`, or their column has none. A name such as `env.rain.duration` beside an
 attribute `env.rain` is written as OpenODD writes a measure of an element: the
-key `rain.duration` under `env`. Times are UTC. Coverage files written before samples were recorded are skipped with a
+key `rain.duration` under `env`. An attribute mapped onto a measure past its
+first version keeps its versioned name ([Measure
+versions](odd.md#measure-versions)): its column is
+`dynamic.vehicle_ahead_gap@v2;m`, its taxonomy ID `vehicle_ahead_gap@v2`,
+and its key in the taxonomy YAML `"vehicle_ahead_gap@v2"`, so a COD of version
+2 is never read as one of version 1. Times are UTC. Coverage files written before samples were recorded are skipped with a
 warning. Scenario cover items are not taxonomy concepts and stay in the
 coverage file only.
 

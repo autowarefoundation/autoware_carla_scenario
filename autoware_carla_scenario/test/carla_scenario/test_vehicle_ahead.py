@@ -488,7 +488,9 @@ _SPEED = "dynamic.vehicle_ahead_relative_speed"
 
 def _measured_run(road: LaneMap, passed: bool, gap: float) -> dict[str, Any]:
     """The coverage file of a 2 s run behind a lead 20 m ahead, drawn at
-    *gap* and recording *passed* (a failure at the end)."""
+    *gap* and recording *passed* (a failure at the end).  The case it
+    records sets the two vehicle-ahead attributes as a scenario's controls
+    do -- knobs of no quantity of the rules (``quantities`` stays empty)."""
     from openodd.flaky import ParameterSpace
 
     from autoware_carla_scenario.coverage.collector import CoverageCollector
@@ -606,6 +608,90 @@ def test_coverage_keeps_the_versions_apart_per_cell(straight_road: LaneMap) -> N
     ]
     space = ParameterSpace(numeric={_GAP: (0.0, 100.0), _SPEED: (-30.0, 30.0)})
     assert FlakinessModel(space).observe_report(current, "cut_in") == 2
+
+    # A pass of version 1 beside a fail of version 2: the search observes
+    # only the version 2 case, never a boundary between two definitions.
+    current = current_measure_coverage(merge_coverage(apart), _measured_odd())
+    assert [(c.values, c.passed) for c in current.cases] == [
+        ({_GAP: 16.0, _SPEED: 0.0}, False)
+    ]
+    assert FlakinessModel(space).observe_report(current, "cut_in") == 1
+
+
+def _before_2800(doc: dict[str, Any]) -> dict[str, Any]:
+    """*doc* as version 2 was written before #2800: the items named for the
+    version, the attribute bare everywhere else."""
+    import json
+
+    old: dict[str, Any] = json.loads(json.dumps(doc).replace("@v2", ""))
+    old["items"] = [
+        {**item, "name": new["name"]} for item, new in zip(old["items"], doc["items"])
+    ]
+    return old
+
+
+def test_a_version_2_file_from_before_2800_joins_those_since(
+    straight_road: LaneMap, tmp_path: Any
+) -> None:
+    """A version 2 file written before the attribute was named for its
+    version is read as one written since: by the loaders, its pass and a
+    later fail are one flaky cell, one drift, and one search's cases."""
+    import json
+
+    from openodd.view import CasePlot
+
+    import openodd.report
+    from autoware_carla_scenario.coverage.collector import (
+        current_measure_coverage,
+        with_measure_versions,
+    )
+    from autoware_carla_scenario.coverage.report import (
+        load_and_merge,
+        load_coverage_files,
+        main,
+    )
+    from autoware_carla_scenario.ui.results import _own_coverage
+
+    new = _measured_run(straight_road, False, 16.0)
+    before = _before_2800(_measured_run(straight_road, True, 15.0))
+    assert before["odd"]["cells"]["attributes"][0] == _GAP
+    assert with_measure_versions(new) is new  # written since: as it is
+    version_one = _version_one(new)
+    assert with_measure_versions(version_one) is version_one  # stays apart
+    read = with_measure_versions(before)
+    assert read is not before and before["case"]["values"] == {_GAP: 15.0, _SPEED: 0.0}
+    assert read["odd"]["cells"]["attributes"] == new["odd"]["cells"]["attributes"]
+    assert [i["attribute"] for i in read["items"]] == [
+        i["attribute"] for i in new["items"]
+    ]
+    assert read["case"]["values"] == {f"{_GAP}@v2": 15.0, f"{_SPEED}@v2": 0.0}
+
+    paths = []
+    for name, doc in (("before", before), ("new", new)):
+        paths.append(tmp_path / f"{name}_coverage.json")
+        paths[-1].write_text(json.dumps(doc), encoding="utf-8")
+    documents = [doc for _, doc in load_coverage_files(paths)]
+    assert _own_coverage(paths[0]) == documents[0]
+    report = load_and_merge(paths)
+    assert [(g.runs, g.runs_failed) for g in report.cell_flakiness] == [(2, 1)]
+    assert len(report.flaky_cells(min_runs=2)) == 1
+    drift = CasePlot(documents).drift()
+    assert {a["attribute"]: a["summary"]["runs"] for a in drift["attributes"]} == {
+        f"{_GAP}@v2": 2,
+        f"{_SPEED}@v2": 2,
+    }
+    current = current_measure_coverage(report, _measured_odd())
+    assert [c.passed for c in current.cases] == [True, False]
+
+    # scenario-coverage reads its files so too, and puts openodd's loader back.
+    loader = openodd.report.load_coverage_files
+    out = tmp_path / "report.json"
+    assert main([str(p) for p in paths] + ["--json", str(out)]) == 0
+    assert openodd.report.load_coverage_files is loader
+    groups = json.loads(out.read_text(encoding="utf-8"))["cell_flakiness"]
+    assert [(g["attributes"][0], g["runs"], g["runs_failed"]) for g in groups] == [
+        (f"{_GAP}@v2", 2, 1)
+    ]
 
 
 def test_an_unversioned_measure_is_written_as_openodd_writes_it(

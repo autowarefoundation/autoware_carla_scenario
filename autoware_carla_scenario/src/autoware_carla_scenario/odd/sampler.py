@@ -781,8 +781,9 @@ def search_from_config(
         scenario = options.pop("scenario", None)
         search = FlakySearch(sampler, seed=seed, **options)
         if coverage is not None:
-            # The cases of a measure's current version under the attribute's
-            # own name, as the search draws them (current_measure_coverage).
+            # Only the cases of a measure's current version, under the
+            # attribute's own name as the search draws them; those of any
+            # other version are left out (current_measure_coverage).
             search.observe_report(
                 current_measure_coverage(coverage, definition),
                 None if scenario is None else str(scenario),

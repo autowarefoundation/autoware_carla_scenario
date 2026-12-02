@@ -98,6 +98,16 @@ def _own_json(path: Path) -> Any:
     return _read_json(path) if own_file(path) else None
 
 
+def _own_coverage(path: Path) -> Any:
+    """A case's coverage document, read as :func:`_own_json` reads it, with
+    its measures' versions (``coverage.collector.with_measure_versions``):
+    a file written before #2800 names a versioned measure's attribute as one
+    written since does, so the views join their runs."""
+    from ..coverage.collector import with_measure_versions  # noqa: PLC0415
+
+    return with_measure_versions(_own_json(path))
+
+
 def _strings(value: Any) -> list[str]:
     """A list of overrides: each item as a string, empty unless a list."""
     return [str(o) for o in value] if isinstance(value, list) else []
@@ -432,7 +442,7 @@ def load_results(
                     message=str(entry.get("message") or ""),
                     overrides=_strings(entry.get("overrides")),
                     files=files,
-                    coverage=_own_json(files.coverage) if files else None,
+                    coverage=_own_coverage(files.coverage) if files else None,
                     pending=entry.get("pending") is True,
                 )
             )
@@ -471,7 +481,7 @@ def load_results(
                         if not o.startswith("scenario=") and o not in shared
                     ],
                     files=files,
-                    coverage=_own_json(files.coverage) if files else None,
+                    coverage=_own_coverage(files.coverage) if files else None,
                     pending=not result,
                 )
             )

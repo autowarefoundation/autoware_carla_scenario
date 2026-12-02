@@ -25,7 +25,9 @@ its scenario measures mean:
   the drift view by the case's and the samples' -- so the runs of two
   definitions are never pooled there either.  The ODD's definition
   (``structure``, ``modules``, ``unmeasured``) is left as the ODD wrote it:
-  openodd reads none of it to join runs;
+  openodd reads none of it to join runs.  A file written before #2800
+  named only the item; :func:`with_measure_versions` reads it as one
+  written since;
   ``@v<n>``, not ``#<n>``: ``#<n>`` is openodd's own suffix for an item it
   meets defined differently, and its sampler pools those;
   :func:`current_measure_coverage` is the coverage a sampler reads instead;
@@ -36,6 +38,7 @@ its scenario measures mean:
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 from collections.abc import Mapping
 from importlib import metadata
@@ -58,6 +61,7 @@ __all__ = [
     "CoverageCollector",
     "current_measure_coverage",
     "prepare_measures",
+    "with_measure_versions",
     "versioned_item_name",
 ]
 
@@ -95,12 +99,16 @@ def current_measure_coverage(coverage: Any, odd: Any) -> Any:
     version reads them, under the attribute's own item name, so a
     coverage-driven sweep aims at what the current definition has not
     covered -- never at hits of an older definition, nor both added up.
-    Any other item is kept as it is.  The recorded cases (``cases``, which a
-    flaky search observes) name such an attribute for its version too: those
-    of the current version are read under the attribute's own name, so they
-    fall in the space the search draws in; a case of another marked version
-    keeps its name, and so never matches that space.  *coverage* itself when
-    nothing is versioned."""
+    Any other item is kept as it is.  Of the recorded cases (``cases``,
+    which a flaky search observes), one that names such an attribute for the
+    current version is read under the attribute's own name, as the search
+    draws it; one that names it for any other version, or bare -- a run of
+    version 1, its outcome staged and measured by the old definition -- is
+    left out, so the search never fits one boundary to both definitions'
+    outcomes.  Read the files with :func:`with_measure_versions` first (the
+    framework's loaders do), or a version 2 file written before #2800, whose
+    case names the attribute bare, reads as version 1.  *coverage* itself
+    when nothing is versioned."""
     from ..measures import measure_version  # noqa: PLC0415
 
     if coverage is None or odd is None:
@@ -110,13 +118,13 @@ def current_measure_coverage(coverage: Any, odd: Any) -> Any:
         for name, key in _measured_items(odd).items()
         if measure_version(key) > 1
     }
+    if not current:
+        return coverage
     attributes = {
         name: measure_version(key)
         for name, key in _measured_attributes(odd).items()
         if measure_version(key) > 1
     }
-    if not current and not attributes:
-        return coverage
     entries: list[Any] = []
     for entry in coverage.entries:
         base, version, rest = _split_versioned(str(entry.name))
@@ -124,29 +132,40 @@ def current_measure_coverage(coverage: Any, odd: Any) -> Any:
             entries.append(entry)
         elif version == current[base]:
             entries.append(_Renamed(entry, base + rest))
-    cases = [_current_case(case, attributes) for case in getattr(coverage, "cases", ())]
+    cases = []
+    for case in getattr(coverage, "cases", ()):
+        read = _current_case(case, attributes)
+        if read is not None:
+            cases.append(read)
     return SimpleNamespace(entries=entries, cases=cases)
 
 
 def _current_case(case: Any, current: Mapping[str, int]) -> Any:
-    """A recorded case (openodd's ``CaseRun``) with the attributes of
-    *current* (attribute -> its measure's current version) written for that
-    version read under their own names."""
-    back = {
-        versioned_item_name(name, version): name for name, version in current.items()
-    }
-    if not any(name in back for name in getattr(case, "values", None) or {}):
+    """A recorded case (openodd's ``CaseRun``) as a search of the current
+    versions reads it: the attributes of *current* (attribute -> its
+    measure's current version) named for that version read under their own
+    names; ``None`` when it names one for another version or bare."""
+    space = case.space or []
+    names = [*case.values, *case.buckets, *(dim.get("name") for dim in space)]
+    back: dict[str, str] = {}
+    for name in names:
+        base, version, rest = _split_versioned(str(name))
+        if rest or base not in current:
+            continue
+        if version != current[base]:
+            return None
+        back[str(name)] = base
+    if not back:
         return case
-    space = case.space
-    if space is not None:
-        space = [
-            {**dim, "name": back.get(dim.get("name"), dim.get("name"))} for dim in space
-        ]
     return dataclasses.replace(
         case,
         values={back.get(k, k): v for k, v in case.values.items()},
         buckets={back.get(k, k): v for k, v in case.buckets.items()},
-        space=space,
+        space=None
+        if case.space is None
+        else [
+            {**dim, "name": back.get(dim.get("name"), dim.get("name"))} for dim in space
+        ],
     )
 
 
@@ -189,14 +208,54 @@ def _measured_items(odd: Any) -> dict[str, str]:
 
 
 def _measured_attributes(odd: Any) -> dict[str, str]:
-    """ODD attribute -> the measure key it reads."""
+    """ODD attribute with a cover item -> the measure key it reads."""
     from ..odd.scenario_measure import ScenarioMeasure  # noqa: PLC0415
 
     return {
         attribute.name: attribute.probe.key
         for attribute in getattr(odd, "attributes", ())
-        if isinstance(getattr(attribute, "probe", None), ScenarioMeasure)
+        if getattr(attribute, "item", None) is not None
+        and isinstance(getattr(attribute, "probe", None), ScenarioMeasure)
     }
+
+
+def _versioned_attributes(doc: Mapping[str, Any]) -> dict[str, str]:
+    """Attribute -> the name it is written under in *doc*: for each item
+    named for a version past the first (``odd.X@v2``) whose ``attribute`` is
+    not, ``X`` -> ``X@v2``."""
+    found: dict[str, str] = {}
+    items = doc.get("items")
+    for item in items if isinstance(items, list) else ():
+        if not isinstance(item, dict):
+            continue
+        name, attribute = item.get("name"), item.get("attribute")
+        if not isinstance(name, str) or not isinstance(attribute, str):
+            continue
+        _, version, rest = _split_versioned(name)
+        if version > 1 and not rest and _split_versioned(attribute)[1] == 1:
+            found[attribute] = versioned_item_name(attribute, version)
+    return found
+
+
+def with_measure_versions(doc: Any) -> Any:
+    """A coverage document with every attribute of a versioned item named for
+    its version, as :class:`CoverageCollector` writes it since #2800.
+
+    A file written before named only the item (``odd.X@v2``) and left the
+    attribute bare in the item's ``attribute``, ``odd.cells``,
+    ``odd.samples`` and the ``case``; read through this, it joins the files
+    written since, whose runs measured with the same definition.  A file of
+    version 1 has no versioned item and stays apart.  *doc* itself when
+    there is nothing to rename (any file written since, any unversioned one,
+    anything not a coverage document); a renamed copy otherwise."""
+    if not isinstance(doc, dict):
+        return doc
+    renamed = _versioned_attributes(doc)
+    if not renamed:
+        return doc
+    out = copy.deepcopy(doc)
+    _rename_attributes(out, renamed)
+    return out
 
 
 def _rename_attributes(doc: dict[str, Any], renamed: Mapping[str, str]) -> None:
@@ -204,29 +263,35 @@ def _rename_attributes(doc: dict[str, Any], renamed: Mapping[str, str]) -> None:
     so wherever *doc* names them beside what was measured or drawn: each
     item's ``attribute``, ``odd.cells``, ``odd.samples`` and the ``case``.
     In place; *doc* is left as it is when *renamed* is empty."""
+
+    def name(value: Any) -> Any:
+        return renamed.get(value, value) if isinstance(value, str) else value
+
     if not renamed:
         return
-    for item in doc.get("items") or ():
-        if item.get("attribute") in renamed:
-            item["attribute"] = renamed[item["attribute"]]
+    items = doc.get("items")
+    for item in items if isinstance(items, list) else ():
+        if isinstance(item, dict) and "attribute" in item:
+            item["attribute"] = name(item["attribute"])
     odd = doc.get("odd")
     if isinstance(odd, dict):
         cells = odd.get("cells")
         if isinstance(cells, dict) and isinstance(cells.get("attributes"), list):
-            cells["attributes"] = [renamed.get(a, a) for a in cells["attributes"]]
+            cells["attributes"] = [name(a) for a in cells["attributes"]]
         samples = odd.get("samples")
-        if isinstance(samples, dict):
-            for column in samples.get("attributes") or ():
-                if isinstance(column, dict) and column.get("name") in renamed:
-                    column["name"] = renamed[column["name"]]
+        columns = samples.get("attributes") if isinstance(samples, dict) else None
+        for column in columns if isinstance(columns, list) else ():
+            if isinstance(column, dict) and "name" in column:
+                column["name"] = name(column["name"])
     case = doc.get("case")
     if isinstance(case, dict):
         for field in ("values", "buckets"):
             if isinstance(case.get(field), dict):
-                case[field] = {renamed.get(k, k): v for k, v in case[field].items()}
-        for dim in case.get("space") or ():
-            if isinstance(dim, dict) and dim.get("name") in renamed:
-                dim["name"] = renamed[dim["name"]]
+                case[field] = {name(k): v for k, v in case[field].items()}
+        space = case.get("space")
+        for dim in space if isinstance(space, list) else ():
+            if isinstance(dim, dict) and "name" in dim:
+                dim["name"] = name(dim["name"])
 
 
 class CoverageCollector(_CoverageCollector):
@@ -263,7 +328,6 @@ class CoverageCollector(_CoverageCollector):
             },
         )
         self._measured_items = _measured_items(odd) if odd is not None else {}
-        self._measured_attributes = _measured_attributes(odd) if odd is not None else {}
         self._definitions: dict[str, int] = {}
 
     def end(self, context: Any, elapsed: float) -> None:
@@ -297,14 +361,7 @@ class CoverageCollector(_CoverageCollector):
         for cross in doc.get("crosses") or ():
             if isinstance(cross.get("items"), list):
                 cross["items"] = [renamed.get(n, n) for n in cross["items"]]
-        _rename_attributes(
-            doc,
-            {
-                name: versioned_item_name(name, measure_version(key))
-                for name, key in self._measured_attributes.items()
-                if measure_version(key) > 1
-            },
-        )
+        _rename_attributes(doc, _versioned_attributes(doc))
         definitions = self._definitions or vehicle_ahead_definitions()
         measures: dict[str, Any] = {}
         for key in sorted(set(self._measured_items.values())):

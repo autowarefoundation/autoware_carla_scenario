@@ -390,8 +390,21 @@ sweep (`strategy: coverage`) reads only the current version: `OddSampler`
 hands openodd's sampler the `@v2` items under the attribute's own item name
 and leaves the older ones out (`current_measure_coverage`), so a
 `coverage_from` that also holds version 1's files is safe. A flaky search
-reads the recorded cases of the current version under the attribute's own
-name too, as it draws them. The 12.0.0
+(`flaky` in `sweep.odd_sample`) observes only the recorded cases of the
+current version, read under the attribute's own name as it draws them; a
+case of version 1 -- or of any other version -- is left out, so the boundary
+it fits between passing and failing never joins one definition's passes to
+another's failures.
+
+Files written before #2800 named only the item for its version and left the
+attribute bare in `odd.cells`, `odd.samples` and the `case`. The framework's
+readers -- `scenario-coverage`, `scenario-gate`, a sweep's `coverage_from`
+and the results viewer -- read such a file as one written since
+(`with_measure_versions`): it is recognised by its item named for the
+version (`odd.dynamic.vehicle_ahead_gap@v2`), so a batch resumed across the
+upgrade still pools its version 2 runs. A file of version 1 has no such item
+and stays apart. openodd's own `openodd-coverage`, given the files directly,
+does not do this. The 12.0.0
 release wrote version 2 as `#2`; those files read as version 1, and their
 hits are left out of a coverage-driven sweep on purpose: since 12.0.0 a
 vehicle alongside in the next lane no longer counts as ahead, which changed
