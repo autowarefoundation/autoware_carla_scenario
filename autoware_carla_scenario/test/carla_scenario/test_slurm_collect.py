@@ -97,6 +97,16 @@ def _layout(
     return layout
 
 
+def _write_any(path: Path, data: Any) -> None:
+    """*data* as ``write_json`` lays it out, but NaN and the infinities as
+    ``json`` writes them, which ``write_json`` refuses (#2819): a record as
+    an older version, or a hand, may have left it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
 def _set_task(layout: BatchLayout, status: Any, submission: int = 0) -> None:
     """Task 0 of *submission*'s status: none when *status* is ``_ABSENT``."""
     path = layout.task(submission, 0)
@@ -376,7 +386,7 @@ def test_a_missing_case_s_message_and_advice(
     expected: tuple[Any, ...],
 ) -> None:
     layout = _layout(tmp_path)
-    write_json(layout.submission(0), {"index": 0, "chunks": [[0]], **submission})
+    _write_any(layout.submission(0), {"index": 0, "chunks": [[0]], **submission})
     _set_task(layout, status)
     assert _message(layout, clock) == expected
 
@@ -597,7 +607,7 @@ def test_every_job_and_status_against_the_table(tmp_path: Path, clock: _Clock) -
     for job in _JOBS:
         for at, flag, flag_at in sbatches:
             submission = _submission(job, at, flag, flag_at)
-            write_json(layout.submission(0), submission)
+            _write_any(layout.submission(0), submission)
             for status in _statuses():
                 _set_task(layout, status)
                 got = _message(layout, clock)
@@ -619,7 +629,7 @@ def test_every_job_and_sbatch_against_the_table(tmp_path: Path, clock: _Clock) -
             for flag in _TIMED_OUT_FLAGS:
                 for flag_at in _TIMED_OUT_AT if flag is True else [_ABSENT]:
                     submission = _submission(job, at, flag, flag_at)
-                    write_json(layout.submission(0), submission)
+                    _write_any(layout.submission(0), submission)
                     for status in statuses:
                         _set_task(layout, status)
                         got = _message(layout, clock)
@@ -685,7 +695,10 @@ def _mixed_batch(tmp_path: Path) -> BatchLayout:
     write_json(layout.result(0), {"result": result(True, "ok")})
     write_json(
         layout.result(1),
-        {"result": result(False, "bad\nworse"), "rerun_error": "no space"},
+        {
+            "result": result(False, "bad\nworse", rerun_recording="/r/s2.rrd"),
+            "rerun_error": "no space",
+        },
     )
     write_json(layout.result(2), {"result": result(False, "raised"), "errored": True})
     write_json(layout.result(3), {"result": {"passed": "false"}})
@@ -832,6 +845,7 @@ _MIXED_OUT = (
     "         bad\n"
     "         worse\n"
     "    [NG] reach : m\n"
+    "    Rerun: /r/s2.rrd\n"
     "  [ERROR] s#3 (2.2s)\n"
     "         [safety_margin]\n"
     "         raised\n"
@@ -853,6 +867,8 @@ _MIXED_OUT = (
     "         No result: the case did not finish under SLURM (it was never submitted). Run it again with: scenario-slurm resubmit <B>\n"
     "------------------------------------------------------------\n"
     "Result JSON: <B>/batch_results.json\n"
+    "Rerun recordings: 0/1 written (open one with: rerun <file.rrd>)\n"
+    "  [FAILED] s#2: no space\n"
     "------------------------------------------------------------\n"
     "1/8 scenarios passed, 6 errored\n"
     "============================================================\n"
@@ -887,6 +903,7 @@ _MIXED_RESULTS: list[dict[str, Any]] = [
             "at": 1.5,
             "message": "too close",
         },
+        "rerun_recording": "/r/s2.rrd",
         "rerun_error": "no space",
     },
     {

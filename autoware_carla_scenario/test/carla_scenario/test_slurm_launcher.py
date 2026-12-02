@@ -3578,22 +3578,58 @@ def test_an_unreadable_manifest_is_one_error_line(
     )
 
 
-def test_a_result_with_no_verdict_keeps_its_rerun_error(tmp_path: Path) -> None:
+def test_a_result_with_no_verdict_keeps_its_rerun_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """#1726: the Rerun recording a task failed to make is reported, in
-    ``batch_results.json``, for a case whose result cannot be, too."""
+    ``batch_results.json``, for a case whose result cannot be, too: beside
+    the recording it names, which the count of recordings counts (#2819)."""
     from autoware_carla_scenario.slurm.collect import collect
 
     record: dict[str, Any] = {
         "submission": 0,
         "errored": False,
-        "result": {"passed": True},
+        "result": {"passed": True, "rerun_recording": "/x/B.rrd"},
         "rerun_error": "rerun died",
     }
     layout = _with_case_1(tmp_path, record)
+    capsys.readouterr()
     assert collect(layout, quiet_hint=True) == 1
+    out = capsys.readouterr().out
+    assert "Rerun recordings: 0/1 written" in out
+    assert "[FAILED] s#2: rerun died" in out
     summary = json.loads((layout.batch_dir / "batch_results.json").read_text())
     assert summary[1].get("error") is True
+    assert summary[1]["rerun_recording"] == "/x/B.rrd"
     assert summary[1]["rerun_error"] == "rerun died"
+
+
+def test_a_rerun_error_of_no_recording_is_not_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#2819: a record's rerun_error whose result names no recording (or that
+    has no result) is the failure of no recording: neither listed as one
+    nor written to ``batch_results.json``, which would contradict the count
+    of recordings written."""
+    from autoware_carla_scenario.slurm.collect import collect
+
+    for result in ({"passed": True}, None):
+        record: dict[str, Any] = {
+            "submission": 0,
+            "errored": False,
+            "rerun_error": "rerun died",
+            **({} if result is None else {"result": result}),
+        }
+        layout = _with_case_1(tmp_path / str(result is None), record)
+        capsys.readouterr()
+        assert collect(layout, quiet_hint=True) == 1
+        out = capsys.readouterr().out
+        assert "rerun died" not in out
+        assert "Rerun recordings" not in out
+        summary = json.loads((layout.batch_dir / "batch_results.json").read_text())
+        assert summary[1].get("error") is True
+        assert "rerun_error" not in summary[1]
+        assert "rerun_recording" not in summary[1]
 
 
 @_NO_VERDICT
@@ -5251,6 +5287,100 @@ def test_a_config_with_keys_that_are_not_strings_is_the_same_config(
     with pytest.raises(RuntimeError) as refused:
         _check_same_config(case, OmegaConf.create(data))
     assert "at scenario.speeds.2. " in str(refused.value)
+
+
+def _strict(text: str) -> Any:
+    """*text* read as strict JSON parsers (jq, ``JSON.parse``) read it:
+    ``NaN`` and ``Infinity`` refused."""
+
+    def refuse(constant: str) -> Any:
+        raise ValueError(f"not JSON: {constant}")
+
+    return json.loads(text, parse_constant=refuse)
+
+
+def test_a_config_with_numbers_that_are_not_finite_is_the_same_config(
+    tmp_path: Path,
+) -> None:
+    """#2819: a config's ``.inf`` (``traffic_light_sight_distance_m``) is
+    recorded in the manifest as strict JSON (null), and the config it was
+    submitted with is the same config on the node, from a manifest of an
+    older version too, which wrote ``Infinity``; a finite value in its place
+    still differs."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.slurm import submit
+    from autoware_carla_scenario.slurm.manifest import read_json, write_json
+    from autoware_carla_scenario.slurm.worker import _check_same_config
+
+    data = {"d": {"sight_m": math.inf, "low": -math.inf, "x": math.nan, "n": 1.5}}
+    case = _submitted_case(tmp_path, OmegaConf.create(data))
+    assert _strict((tmp_path / "manifest.json").read_text())["config"] == {
+        "d": {"sight_m": None, "low": None, "x": None, "n": 1.5}
+    }
+    _check_same_config(case, OmegaConf.create(data))
+
+    older = tmp_path / "older.json"
+    older.write_text(json.dumps({"label": "s#1", "config": data, "files": {}}))
+    _check_same_config(read_json(older), OmegaConf.create(data))
+
+    with pytest.raises(RuntimeError) as refused:
+        _check_same_config(case, OmegaConf.create({"d": {**data["d"], "sight_m": 5}}))
+    assert "at d.sight_m. " in str(refused.value)
+
+    # The manifest itself is written: write_json refuses nothing of it.
+    write_json(tmp_path / "again.json", submit._resolved(OmegaConf.create(data)))
+
+
+def test_a_task_records_a_case_s_result_as_strict_json(tmp_path: Path) -> None:
+    """#2819: the worker's record of a case (``slurm/results/<i>.json``)
+    holds the result as its own ``_result.json`` does: a float that is not
+    finite, in a condition's details, as null, never ``NaN`` or
+    ``Infinity``, which strict parsers refuse."""
+    from autoware_carla_scenario.conditions.base import (
+        ConditionStatus,
+        ScenarioResult,
+    )
+    from autoware_carla_scenario.slurm.manifest import BatchLayout, write_json
+    from autoware_carla_scenario.slurm.worker import _case_record
+
+    status = ConditionStatus(
+        label="fail[0](ttc)",
+        satisfied=True,
+        message="ttc low",
+        condition_type="X",
+        role="fail",
+        details={"ttc_s": math.inf, "x": math.nan, "y": [-math.inf, 1.0]},
+    )
+    result = ScenarioResult(
+        passed=False, message="m", elapsed_seconds=1.0, condition_statuses=[status]
+    )
+    layout = BatchLayout(tmp_path / "batch")
+    write_json(
+        layout.result(0),
+        _case_record(
+            index=0,
+            label="s#1",
+            stem="S-1",
+            result=result,
+            errored=False,
+            submission=0,
+            task=0,
+            status={"job_id": "70", "host": "node"},
+            wall_seconds=1.5,
+            rerun_error=None,
+        ),
+    )
+    record = _strict(layout.result(0).read_text(encoding="utf-8"))
+    assert record["result"] == json.loads(result.to_json())
+    assert record["result"]["condition_statuses"][0]["details"] == {
+        "ttc_s": None,
+        "x": None,
+        "y": [None, 1.0],
+    }
+    assert "rerun_error" not in record
+    outcome = layout.read_result(0)
+    assert outcome is not None and outcome.get("job_id") == "70"
 
 
 def test_a_file_under_an_int_key_is_found_by_its_content(tmp_path: Path) -> None:

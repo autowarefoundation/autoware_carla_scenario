@@ -150,7 +150,9 @@ class _OldResult:
         return dict(self.data)
 
 
-def _old_error_result(message: str) -> _OldResult:
+def _old_error_result(message: str, recording: Any = None) -> _OldResult:
+    """The ERROR reported for a case; naming *recording*, the Rerun recording
+    its record names (of any type), when it is not ``None`` (#2819)."""
     failure = Failure("", FailureCategory.INFRASTRUCTURE, 0.0, message)
     return _OldResult(
         {
@@ -159,6 +161,7 @@ def _old_error_result(message: str) -> _OldResult:
             "elapsed_seconds": 0.0,
             "condition_statuses": [],
             "failure": failure.to_dict(),
+            **({} if recording is None else {"rerun_recording": recording}),
         }
     )
 
@@ -592,7 +595,13 @@ def _expected_collect(
             rerun_errors[case] = str(record["rerun_error"])
         if _old_verdict(record) is None:
             unreadable.append(case)
-            results.append(_old_error_result(_no_verdict_message(layout, case)))
+            result = record.get("result")
+            results.append(
+                _old_error_result(
+                    _no_verdict_message(layout, case),
+                    result.get("rerun_recording") if isinstance(result, dict) else None,
+                )
+            )
             continue
         results.append(_OldResult(dict(record["result"])))
         if record.get("errored"):

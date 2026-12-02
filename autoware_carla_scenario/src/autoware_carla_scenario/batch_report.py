@@ -129,6 +129,22 @@ def _recording(result: _Result) -> str | None:
     return None if recording is None else str(recording)
 
 
+def _failed_recordings(
+    results: Sequence[_Result], rerun_errors: Mapping[int, str] | None
+) -> dict[int, str]:
+    """The *rerun_errors* (index -> why) of the cases whose result names a
+    Rerun recording: the failure of a recording no entry names is no
+    recording's, which the count of recordings written would leave out while
+    a line of its own said it failed (#2819)."""
+    failed: dict[int, str] = {}
+    if rerun_errors is None:
+        return failed
+    for i, why in rerun_errors.items():
+        if 0 <= i < len(results) and _recording(results[i]) is not None:
+            failed[i] = why
+    return failed
+
+
 def _category(result: _Result) -> str | None:
     """Why *result*'s run failed, as ``category`` or ``category: detail``
     (:mod:`autoware_carla_scenario.failure`), if it says."""
@@ -202,7 +218,8 @@ def write_batch_result_json(
     *results*) raised rather than ran, and its entry says so with
     ``"error": true``.  A case in *rerun_errors* (index -> why) has a Rerun
     recording (``rerun_recording``) that failed to convert, and its entry
-    says why in ``rerun_error``.
+    says why in ``rerun_error``; one whose result names no recording has
+    none to say it of, and its entry no ``rerun_error`` (#2819).
 
     With *pending*, each name past *results* (a case the batch has not run,
     or never will: it was cut short) is written too, as SLURM's cases without
@@ -230,9 +247,7 @@ def write_batch_result_json(
     reading it meanwhile, finds the cases run so far, whole, never half a
     file (#1566).
     """
-    failed_recordings: dict[int, str] = {}
-    if rerun_errors is not None:
-        failed_recordings = dict(rerun_errors)
+    failed_recordings = _failed_recordings(results, rerun_errors)
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / BATCH_RESULTS
     entries: list[str] = []
@@ -329,16 +344,15 @@ def print_summary(
     (:func:`write_batch_result_json`).
     A case's Rerun recording (``rerun.enabled``) is listed under it, and when
     any case has one, how many were written and each that failed
-    (*rerun_errors*, index -> why).  They do not change whether the batch
-    passed.
+    (*rerun_errors*, index -> why: only those of a result that names its
+    recording, so that the count of those written and the failures listed
+    agree, #2819).  They do not change whether the batch passed.
 
     Raises:
         OSError: The JSON file cannot be written; raised once the rest of
             the summary is printed.
     """
-    failed_recordings: dict[int, str] = {}
-    if rerun_errors is not None:
-        failed_recordings = dict(rerun_errors)
+    failed_recordings = _failed_recordings(results, rerun_errors)
     sep = "=" * 60
     thin = "-" * 60
     print(f"\n{sep}")  # noqa: T201

@@ -192,7 +192,9 @@ and `message` and a boolean `satisfied`, or a `failure` that is not an object
 or cannot be read (an `at` of the wrong type, say). What the worker writes
 always is readable; `rerun_recording` and `failure` may be missing. It did not
 pass, and `collect` reports it as `ERROR` naming its file; a `rerun_error` the
-task recorded for it is kept in `batch_results.json`. `status`, `wait` and the
+task recorded for it is kept in `batch_results.json`, beside the
+`rerun_recording` the record names (one that names none has no recording to
+fail, and the error is left out). `status`, `wait` and the
 viewer count it as not passed: the results pages show it as an error.
 An outcome is stale when the last submission that gave the case was to run
 it again and its task stopped (`failed` or `cancelled`) before it removed it,
