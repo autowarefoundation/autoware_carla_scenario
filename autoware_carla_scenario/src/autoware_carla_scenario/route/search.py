@@ -291,15 +291,22 @@ class _Search:
             ):
                 return False
         last = lanelets[-1]
-        if not tristate_holds(seg.stop_line, f.has_stop_line(last)):
+        stop_s = f.length(last) if end_s is None else end_s
+        stop_line = f.has_stop_line(last)
+        traffic_light_stop_line = f.has_traffic_light_stop_line(last)
+        if stop_s < f.length(last) - 1e-9:
+            # Cut short of its last lanelet's end, the segment reaches only
+            # the stop lines up to where it ends (#2807).
+            stop_line = stop_line and f.stop_line_by(last, stop_s, False)
+            traffic_light_stop_line = traffic_light_stop_line and f.stop_line_by(
+                last, stop_s, True
+            )
+        if not tristate_holds(seg.stop_line, stop_line):
             return False
-        if not tristate_holds(
-            seg.traffic_light_stop_line, f.has_traffic_light_stop_line(last)
-        ):
+        if not tristate_holds(seg.traffic_light_stop_line, traffic_light_stop_line):
             return False
         if seg.shape != "any":
             start_s = self._start_trim(path, starts) if k == 0 else 0.0
-            stop_s = f.length(last) if end_s is None else end_s
             before = _heading_at(_centreline(lanelets[0]), start_s)
             after = _heading_at(_centreline(last), max(0.0, stop_s - 1e-6))
             if lane_shape(normalize_angle_rad(after - before)) != seg.shape:

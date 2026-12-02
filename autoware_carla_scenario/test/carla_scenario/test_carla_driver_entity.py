@@ -1685,9 +1685,14 @@ def _lane_routes(monkeypatch: pytest.MonkeyPatch) -> dict:
             return [layer[i] for i in chain[chain.index(a.id) : chain.index(b.id) + 1]]
         return None
 
+    def following(lanelet: SimpleNamespace) -> list:
+        # Whether a leg changes lanes is asked of what follows (#2807).
+        at = chain.index(lanelet.id) if lanelet.id in chain else len(chain)
+        return [layer[i] for i in chain[at + 1 : at + 2]]
+
     mm = SimpleNamespace(
         lanelet_map=SimpleNamespace(laneletLayer=layer),
-        routing_graph=SimpleNamespace(shortestPath=shortest),
+        routing_graph=SimpleNamespace(shortestPath=shortest, following=following),
         # No CARLA map held: the run reads the world's.
         carla_map=None,
     )

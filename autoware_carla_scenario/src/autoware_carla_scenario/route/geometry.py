@@ -889,6 +889,27 @@ class MapFeatures:
                 return True
         return False
 
+    def stop_line_by(
+        self, lanelet: ConstLanelet, end_s: float, traffic_light: bool
+    ) -> bool:
+        """Whether a stop line *lanelet* owns -- a traffic light's, with
+        *traffic_light* -- is no further along it than *end_s* (m).
+
+        A stop line before *lanelet*'s start is; one past its end is only
+        when *end_s* is its end (within 0.1 m).  A route that ends *end_s*
+        along *lanelet* reaches such a line (#2807).
+        """
+        from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
+
+        for element in lanelet.regulatoryElements:
+            if traffic_light and not MapFeatures.is_traffic_light(element):
+                continue
+            if not regulatory_element_stop_lines(element, set()):
+                continue
+            if self._stop_line_s(lanelet, element) <= end_s + _ON_STOP_LINE_M:
+                return True
+        return False
+
     def _stop_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
         """Where on *lanelet* *element*'s stop line is (m along it), or -1.
 
@@ -896,6 +917,13 @@ class MapFeatures:
         lanelets after a stop line often carry the same light.  An element
         without a stop line stops at the lanelet's end.
         """
+        s = self._stop_line_s(lanelet, element)
+        return s if math.isfinite(s) else -1.0
+
+    def _stop_line_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
+        """Where on *lanelet* *element*'s stop line is (m along it): minus
+        infinity when it lies before *lanelet*, infinity past it, and the
+        lanelet's end for an element without a stop line."""
         from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
 
         length = self.length(lanelet)
@@ -917,10 +945,10 @@ class MapFeatures:
             heading = _start_heading(lanelet) if at_start else _end_heading(lanelet)
             ex, ey = centreline[0] if at_start else centreline[-1]
             beyond = (mx - ex) * math.cos(heading) + (my - ey) * math.sin(heading)
-            if (at_start and beyond < -_ON_STOP_LINE_M) or (
-                not at_start and beyond > _ON_STOP_LINE_M
-            ):
-                return -1.0
+            if at_start and beyond < -_ON_STOP_LINE_M:
+                return -math.inf
+            if not at_start and beyond > _ON_STOP_LINE_M:
+                return math.inf
         return s
 
     def traffic_light_stops(self, lanelet: ConstLanelet) -> list[tuple[float, int]]:
