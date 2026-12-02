@@ -40,6 +40,7 @@ __all__ = [
     "find_reference_meeting",
     "meeting_offset",
     "point_along",
+    "pose_along",
 ]
 
 #: The least |sine| of the crossing angle :func:`meeting_offset` divides by
@@ -379,6 +380,21 @@ class _SmoothPath:
         """Where the body point *reference* is with the body *distance* m
         along it."""
         return body_point(self.pose(distance), reference)
+
+
+def pose_along(
+    points: list[tuple[float, float]], distance: float
+) -> tuple[float, float, float, float]:
+    """``(x, y, heading_x, heading_y)`` *distance* m along *points*, held at
+    its ends, the heading the path's smooth tangent there (each vertex's the
+    bisector of its segments, blended linearly between them).
+
+    Raises:
+        ValueError: For no points.
+    """
+    if not points:
+        raise ValueError("a path of no points")
+    return _SmoothPath(points).pose(distance)
 
 
 def body_point(
