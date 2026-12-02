@@ -1273,6 +1273,8 @@ def _on_the_bounds(spec: FieldSpec) -> list[float]:
 #: What a card needs beyond its defaults to build, so a value on a bound is
 #: built and not only validated.
 _BOUNDS_BASE: dict[str, dict[str, Any]] = {
+    # Its points found where the paths cross: none to place on a map.
+    "arrive_together": {"meet": "paths_cross"},
     "construction_zone": {"start_s": 0.0, "end_s": 50.0},
     "urban_construction_zone": {"start_s": 0.0, "end_s": 50.0},
     "traffic_source": {"constraints": "[{type: is_junction}]"},
@@ -1284,9 +1286,11 @@ _BOUNDS_BASE: dict[str, dict[str, Any]] = {
 }
 
 #: What one field needs beyond its card's base to be valid at all: a speed
-#: profile is followed in Follow mode only, and a start speed is where an
-#: acceleration ramps from.
+#: profile is followed in Follow mode only, a start speed is where an
+#: acceleration ramps from, and a steady state holds a final speed.
 _FIELD_BASE: dict[tuple[str, str], dict[str, Any]] = {
+    ("arrive_together", "steady_state_time_s"): {"final_speed_ms": 5.0},
+    ("arrive_together", "steady_state_distance_m"): {"final_speed_ms": 5.0},
     ("routing", "acceleration_mps2"): {"mode": "follow"},
     ("routing", "initial_speed_ms"): {"mode": "follow", "acceleration_mps2": 1.0},
 }

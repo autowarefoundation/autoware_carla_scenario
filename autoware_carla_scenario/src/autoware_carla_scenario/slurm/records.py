@@ -7,7 +7,9 @@ which Codon cannot hold beyond the function that parses it.
 as its value's JSON text (``json.dumps(value, ensure_ascii=False)``), which
 reads back as the value with ``json.loads()``; the members give back, byte for
 byte, the text :func:`.manifest.write_json` writes for the object
-(``indent=2, ensure_ascii=False``).
+(``indent=2, ensure_ascii=False``).  A record an older version wrote may hold
+``NaN`` or ``Infinity``, which ``write_json`` now refuses (#2819): its members
+are read, and written back, as ``json`` writes them.
 
 A value is held as the text the C encoder writes, not as it is laid out
 inside the object, because reading must not fail where ``json.loads()`` reads

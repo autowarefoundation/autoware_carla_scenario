@@ -1047,6 +1047,25 @@ FieldSpec(
 - **Overrides**: a run overrides one record's field with
   `scenario.param_overrides.<node id>.<field>.<index>.<sub>=<value>`.
 
+### One record
+
+A field of kind `record` holds one mapping of its own `item_fields` --
+fields that belong together, such as a point `{x, y}` in a body's frame
+(Arrive Together's reference points), which two loose number fields would
+split apart. `None` when unset.
+
+- **Inspector**: one block of the record's controls, posted as
+  `<field>.<sub>`, with `<field>.__record` saying the form holds it; every
+  control left blank posts no record (`None`).
+- **Validation and compiling**: a mapping, validated and coerced by its
+  fields as a node's params are; a key no field names is warned about.
+- **Generated builder**: the record reaches the constructor as the mapping;
+  a `BuiltArgument` turns it into what the constructor takes
+  (`authored_body_point`: `(x, y)`).
+- **Overrides**: a run overrides one of its fields with
+  `scenario.param_overrides.<node id>.<field>.<sub>=<value>`, merged into
+  it.
+
 ### "=" compares within a tolerance
 
 A card that measures a continuous quantity -- Speed, Acceleration, Relative

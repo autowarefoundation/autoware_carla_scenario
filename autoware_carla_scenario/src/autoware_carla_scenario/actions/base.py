@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 #: that already have the action in hand.
 __all__ = ["ActionState", "BaseAction", "TickTiming"]
 
+#: How far apart (m) the points of :meth:`BaseAction._path_ahead` are.
+PATH_AHEAD_STEP_M = 0.5
+
 
 class TickTiming(enum.Enum):
     """When the action is evaluated within the tick loop."""
@@ -346,11 +349,14 @@ class BaseAction(ABC):
         self._missing_reported = True
         return True
 
-    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+    def _retime_path(
+        self, target_speed: float, rate: float, at: float, delay: float = 0.0
+    ) -> str:
         """Change the pace of the path run this action drives its entity
         along, from scenario time *at*: to *target_speed* (m/s) at *rate*
-        (m/s²) -- what a :class:`~.follow_speed.FollowSpeedAction` asks of the
-        action holding its entity's longitudinal control.
+        (m/s²), the ramp starting *delay* seconds after *at* (the pace held
+        until then) -- what a :class:`~.follow_speed.FollowSpeedAction` asks
+        of the action holding its entity's longitudinal control.
 
         Returns:
             ``""`` once retimed, else why not: by default, that the action
@@ -358,6 +364,35 @@ class BaseAction(ABC):
             (:class:`~._trajectory_run.TrajectoryRun` does).
         """
         return f"{self._control_name} does not drive it along a path"
+
+    def _path_position(
+        self, x: float, y: float, at: float
+    ) -> Optional[tuple[float, float, float]]:
+        """Where the entity this action drives along a path is on it at
+        scenario time *at*, against the CARLA world point ``(x, y)``:
+        ``(metres left to the point along the path, the run's pace in m/s,
+        how far the point lies off the path in m)`` -- what an
+        :class:`~.arrive_together.ArriveTogetherAction` reads of the action
+        holding an entity's longitudinal control.
+
+        Returns:
+            ``None`` by default: the action drives no entity along a path
+            (:class:`~._trajectory_run.TrajectoryRun` does).
+        """
+        return None
+
+    def _path_ahead(self, at: float) -> list[tuple[float, float]]:
+        """The path this action drives its entity along, from where the
+        entity is on it at scenario time *at* to its end (a lap of a closed
+        one), as CARLA world points about :data:`PATH_AHEAD_STEP_M` apart --
+        where an :class:`~.arrive_together.ArriveTogetherAction` looks for
+        the crossing of two paths.
+
+        Returns:
+            No points by default: the action drives no entity along a path.
+        """
+        none: list[tuple[float, float]] = []
+        return none
 
     def _release_control(self) -> None:
         """Give back the domains the action took, as its run ends."""

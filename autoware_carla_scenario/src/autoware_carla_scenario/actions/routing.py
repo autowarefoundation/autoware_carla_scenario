@@ -811,7 +811,9 @@ class RoutingAction(TrajectoryRun):
         walker: PedestrianEntity = pedestrian
         self._walk_route(world, walker)
 
-    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+    def _retime_path(
+        self, target_speed: float, rate: float, at: float, delay: float = 0.0
+    ) -> str:
         """Change the pace of a ``follow``/``position`` run under way
         (:meth:`TrajectoryRun._retime_path`); a ``driver`` run's pace is its
         driver's, set by a target speed, and is not retimed."""
@@ -822,7 +824,25 @@ class RoutingAction(TrajectoryRun):
                 "position mode"
             )
         # Named, not super(), as _stopped is.
-        return TrajectoryRun._retime_path(self, target_speed, rate, at)
+        return TrajectoryRun._retime_path(self, target_speed, rate, at, delay)
+
+    def _path_position(
+        self, x: float, y: float, at: float
+    ) -> Optional[tuple[float, float, float]]:
+        """Where a ``follow``/``position`` run has its entity on its path
+        (:meth:`TrajectoryRun._path_position`); ``None`` in ``driver`` mode,
+        whose driver keeps its own place on the route."""
+        if self._mode is RoutingMode.DRIVER:
+            return None
+        return TrajectoryRun._path_position(self, x, y, at)
+
+    def _path_ahead(self, at: float) -> list[tuple[float, float]]:
+        """The path ahead of a ``follow``/``position`` run's entity
+        (:meth:`TrajectoryRun._path_ahead`); none in ``driver`` mode."""
+        if self._mode is RoutingMode.DRIVER:
+            none: list[tuple[float, float]] = []
+            return none
+        return TrajectoryRun._path_ahead(self, at)
 
     def _gate_opened(self, index: int) -> None:
         """Note when a ``follow``/``position`` waypoint's condition held."""

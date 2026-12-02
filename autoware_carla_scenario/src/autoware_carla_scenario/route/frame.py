@@ -23,7 +23,7 @@ from ..trajectory.relative_lane import (
     _point_at,
     advance_along_lane,
 )
-from .geometry import MapFeatures, _project_on_segment
+from .geometry import MapFeatures, _project_on_segment, _segment_intersection
 from .model import RouteMatch
 
 if TYPE_CHECKING:
@@ -56,6 +56,8 @@ class RouteFrame:
     _xs: list[float]
     _ys: list[float]
     _arc: list[float]
+    #: Route s of the anchors placed on the map (route.positions), by text.
+    anchors: dict[str, float]
 
     def __init__(
         self, match: RouteMatch, lanelet_map: LaneletMap, routing_graph: RoutingGraph
@@ -98,6 +100,7 @@ class RouteFrame:
                 ys.append(y)
                 arc.append(s)
         self._xs, self._ys, self._arc = xs, ys, arc
+        self.anchors = {}
 
     @property
     def length(self) -> float:
@@ -208,6 +211,40 @@ class RouteFrame:
             )
             if gap < best[0]:
                 best = (gap, arc[i] + f * (arc[i + 1] - arc[i]))
+        return best
+
+    def crossing_with(
+        self, points: list[tuple[float, float]]
+    ) -> Optional[tuple[float, float]]:
+        """``(route s, distance along points)`` where the reference line first
+        crosses the polyline *points* (map frame) going along the route, or
+        ``None`` where they do not cross."""
+        best: Optional[tuple[float, float]] = None
+        arcs = [0.0]
+        for k in range(1, len(points)):
+            arcs.append(
+                arcs[-1]
+                + math.hypot(
+                    points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]
+                )
+            )
+        for i in range(len(self._arc) - 1):
+            p0 = (self._xs[i], self._ys[i])
+            p1 = (self._xs[i + 1], self._ys[i + 1])
+            for j in range(len(points) - 1):
+                found = _segment_intersection(p0, p1, points[j], points[j + 1])
+                if found is None:
+                    continue
+                fractions: tuple[float, float] = found
+                a, b = fractions
+                s = self._arc[i] + a * (self._arc[i + 1] - self._arc[i])
+                along = arcs[j] + b * (arcs[j + 1] - arcs[j])
+                if best is None or s < best[0]:
+                    best = (s, along)
+            if best is not None:
+                # The first segment of the line that crosses: none later is
+                # before it.
+                return best
         return best
 
     def height(self, s: float) -> float:

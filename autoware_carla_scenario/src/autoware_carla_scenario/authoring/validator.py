@@ -31,7 +31,7 @@ from .models import (
     actor_kind,
     condition_refs,
 )
-from ..route.model import anchor_problem, parse_route_search
+from ..route.model import anchor_problem, parse_anchor, parse_cross, parse_route_search
 from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
@@ -398,6 +398,8 @@ def _check_field(
             out.error(f"{path}.{spec.name}", f"{spec.label}: {exc}.", object_id)
     elif spec.kind == "record_list":
         _check_records(out, f"{path}.{spec.name}", spec, value, refs, object_id)
+    elif spec.kind == "record":
+        _check_record(out, f"{path}.{spec.name}", spec, value, refs, object_id)
     elif spec.kind == "int_list_or_ref":
         if value != MAP_EXCLUSION_REF and not _is_int_list(value):
             out.error(
@@ -449,6 +451,24 @@ def _check_records(
         for item in spec.item_fields:
             _check_field(out, row_path, item, row, refs, object_id)
         _check_unknown_params(out, row_path, spec.item_fields, row, object_id)
+
+
+def _check_record(
+    out: _Collector,
+    path: str,
+    spec: FieldSpec,
+    value: Any,
+    refs: _Refs,
+    object_id: str | None,
+) -> None:
+    """Validate a ``record``: one mapping, checked against the field's
+    :attr:`~FieldSpec.item_fields` as a node's params are."""
+    if not isinstance(value, dict):
+        out.error(path, f"{spec.label} must be a record (a mapping).", object_id)
+        return
+    for item in spec.item_fields:
+        _check_field(out, path, item, value, refs, object_id)
+    _check_unknown_params(out, path, spec.item_fields, value, object_id)
 
 
 def _coercible_int(value: Any) -> bool:
@@ -2470,6 +2490,178 @@ def _check_path_speed_cards(out: _Collector, document: ScenarioDocument) -> None
         )
 
 
+def _names_arrival_place(action: ActionNode, prefix: str) -> bool:
+    """Whether an Arrive Together card names one of its points (*prefix*
+    ``""`` or ``partner_``): a route pose, or a lanelet above 0."""
+    route = action.params.get(f"{prefix}position")
+    if route and not _is_blank(route):
+        return True
+    lanelet = _node_number(action, f"{prefix}lanelet_id")
+    return lanelet is not None and lanelet > 0
+
+
+#: The fields of an Arrive Together card read only where the paths cross.
+_CROSSING_OFFSETS = (
+    "partner_reference_ahead_m",
+    "across_partner_m",
+    "actor_reference_ahead_m",
+)
+
+
+#: The fields of an Arrive Together card read only where reference points meet.
+_REFERENCE_POINTS = ("partner_reference", "actor_reference")
+
+
+def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) -> None:
+    """An *Arrive Together* card (``ArriveTogetherAction``) is consistent:
+    both points given (or found where the paths cross, with no point given),
+    one final speed at most, one steady state at most and only with a final
+    speed, a final speed within the max speed, a partner that is not the
+    actor itself; its actor driven along a speed-paced path by a *Set Goal*
+    card (a warning: the run waits for one), and offsets only where they are
+    read (a warning).  Route poses are checked against the route search with
+    the other route rows (:func:`validate_document`)."""
+    pacing = {
+        str(action.actor)
+        for action in document.actions
+        if action.type == "routing"
+        and action.actor is not None
+        and _paces_by_speed(action)
+    }
+    for index, action in enumerate(document.actions):
+        if action.type != "arrive_together":
+            continue
+        path = f"actions[{index}]"
+        meet = _value(action, "meet")
+        crossing = meet in ("paths_cross", "reference_points")
+        if meet != "reference_points":
+            for name in _REFERENCE_POINTS:
+                if not _is_blank(action.params.get(name)):
+                    out.warn(
+                        f"{path}.{name}",
+                        "A reference point is read only where reference points "
+                        "meet (Points: Where reference points meet).",
+                        action.id,
+                    )
+        if crossing:
+            for prefix in ("", "partner_"):
+                if _names_arrival_place(action, prefix):
+                    out.warn(
+                        f"{path}.{prefix}position",
+                        "Points found where the paths cross or the reference "
+                        "points meet take no position: this one is not read.",
+                        action.id,
+                    )
+            if meet == "reference_points":
+                for name in _CROSSING_OFFSETS:
+                    offset = _node_number(action, name)
+                    if offset is not None and offset != 0.0:
+                        out.warn(
+                            f"{path}.{name}",
+                            "This offset is read only where the paths cross; "
+                            "where reference points meet, give the points "
+                            "(Partner's reference point, Its reference point).",
+                            action.id,
+                        )
+        else:
+            for prefix, whose in (("", "its"), ("partner_", "the partner's")):
+                if not _names_arrival_place(action, prefix):
+                    out.error(
+                        f"{path}.{prefix}position",
+                        f"Arrive Together needs {whose} point: a route pose or "
+                        "a lanelet (or Points: Where the paths cross).",
+                        action.id,
+                    )
+            for name in _CROSSING_OFFSETS:
+                offset = _node_number(action, name)
+                if offset is not None and offset != 0.0:
+                    out.warn(
+                        f"{path}.{name}",
+                        "This offset is read only where the paths cross "
+                        "(Points: Where the paths cross); at given positions "
+                        "it is not.",
+                        action.id,
+                    )
+        finals = [
+            name
+            for name in (
+                "final_speed_ms",
+                "final_speed_delta_ms",
+                "final_speed_factor",
+            )
+            if _node_number(action, name) is not None
+        ]
+        if len(finals) > 1:
+            out.error(
+                f"{path}.{finals[1]}",
+                f"Give one final speed, not {' and '.join(finals)}.",
+                action.id,
+            )
+        steady = [
+            name
+            for name in ("steady_state_time_s", "steady_state_distance_m")
+            if _node_number(action, name) is not None
+        ]
+        if len(steady) > 1:
+            out.error(
+                f"{path}.steady_state_distance_m",
+                "A steady state is a time or a distance, not both.",
+                action.id,
+            )
+        if steady and not finals:
+            out.error(
+                f"{path}.{steady[0]}",
+                "A steady state holds the final speed: give a final speed "
+                "(absolute, or relative to the partner).",
+                action.id,
+            )
+        final = _node_number(action, "final_speed_ms")
+        top = _node_number(action, "max_speed_ms")
+        if final is not None and top is not None and final > top:
+            out.error(
+                f"{path}.final_speed_ms",
+                f"The final speed {final:g} m/s is above the max speed {top:g} m/s.",
+                action.id,
+            )
+        partner = action.params.get("partner")
+        partner_id = (
+            str(partner)
+            if not _is_blank(partner)
+            else (document.ego.id if document.ego is not None else None)
+        )
+        if action.actor is not None and partner_id == str(action.actor):
+            out.error(
+                f"{path}.partner",
+                "An entity cannot arrive together with itself: pick another partner.",
+                action.id,
+            )
+        if action.actor is not None and str(action.actor) not in pacing:
+            entity = document.entity(str(action.actor))
+            name = entity.display_name if entity is not None else str(action.actor)
+            out.warn(
+                f"{path}.actor",
+                f"No Set Goal card drives {name} along a path paced by a speed "
+                "(Follow or Position mode, time reference None, no waypoint "
+                "conditions), so this Arrive Together card has no pace to "
+                "retime: it would wait for one.",
+                action.id,
+            )
+        if (
+            crossing
+            and partner_id is not None
+            and document.ego is not None
+            and partner_id == document.ego.id
+            and document.route is None
+        ):
+            out.warn(
+                f"{path}.meet",
+                "Where the paths cross (or reference points meet), the ego's "
+                "path is the scenario route; without a route search it is "
+                "taken as straight ahead of the ego.",
+                action.id,
+            )
+
+
 def _check_id(out: _Collector, scenario_id: str) -> None:
     """Check the package the id *scenario_id* exports as (#1695).
 
@@ -2562,6 +2754,7 @@ def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
     _check_hidden_spawns(out, document)
     _check_declared_spawns(out, document)
     _check_path_speed_cards(out, document)
+    _check_arrive_together_cards(out, document)
 
     for index, condition in enumerate(document.assertions.pass_conditions):
         _check_condition(
@@ -3097,6 +3290,53 @@ def _route_sets_goal(document: ScenarioDocument) -> bool:
     return document.route is not None and document.route.ego_goal
 
 
+def _crossing_unasked(
+    route: RouteSearch,
+    junction: int,
+    approach: str,
+    turn: Optional[str],
+    path: Optional[int],
+) -> Optional[str]:
+    """Why a place where the path from *approach* (turning *turn*, the
+    *path*-th) through junction *junction* crosses the ego's route may not
+    exist on every match -- the route search does not ask for it with
+    ``crosses: yes`` -- or ``None`` when it does (or there is no such
+    junction, reported elsewhere)."""
+    segments = [s for s in route.segments if s.kind == "junction"]
+    if junction < 0 or junction >= len(segments):
+        return None
+    for entry in segments[junction].paths:
+        if entry.approach != approach or (turn is not None and entry.turn != turn):
+            continue
+        if entry.path != path:
+            continue
+        if entry.crosses == "yes":
+            return None
+    turning = "" if turn is None else f", turn: {turn}"
+    which = "" if path is None else f", path: {path}"
+    return (
+        f"where the path from the {approach} through junction {junction} "
+        "crosses the route is found on the map, and the route search does not "
+        f"ask for one: a match whose path does not cross is refused when the "
+        f"case runs. Add {{approach: {approach}{turning}{which}, crosses: "
+        f'"yes"}} to junction {junction}\'s paths'
+    )
+
+
+def _anchor_crossing_unasked(route: RouteSearch, anchor: Any) -> Optional[str]:
+    """:func:`_crossing_unasked` for a ``cross:`` route anchor."""
+    if anchor is None or not str(anchor).strip():
+        return None
+    try:
+        kind, index, end = parse_anchor(str(anchor))
+        if kind != "cross":
+            return None
+        approach, turn, path = parse_cross(end)
+    except ValueError:
+        return None
+    return _crossing_unasked(route, index, approach, turn, path)
+
+
 def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     """Check a logical scenario's route search, and everything measured on it.
 
@@ -3166,6 +3406,22 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 )
             if problem is not None:
                 out.error(where, f"Route vertex {number}: {problem}.", owner)
+                continue
+            unasked = _anchor_crossing_unasked(route, row.get("anchor"))
+            if (
+                unasked is None
+                and row.get("kind") == "crossing"
+                and row.get("origin") == "cross"
+            ):
+                unasked = _crossing_unasked(
+                    route,
+                    int(row["junction"]),
+                    str(row["approach"]),
+                    row.get("turn"),
+                    row.get("path"),
+                )
+            if unasked is not None:
+                out.warn(where, f"Route vertex {number}: {unasked}.", owner)
 
     for index, action in enumerate(document.actions):
         params = action.params
@@ -3201,6 +3457,15 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                     "junction segment(s).",
                     action.id,
                 )
+        if action.type == "arrive_together":
+            for key in ("position", "partner_position"):
+                if params.get(key):
+                    route_rows(
+                        f"actions[{index}].{key}",
+                        action.id,
+                        params.get(key),
+                        "A route pose is",
+                    )
         if action.type == "spawn" and params.get("route_pose"):
             route_rows(
                 f"actions[{index}].route_pose",
@@ -3234,6 +3499,9 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             if problem is not None:
                 out.error(node.id, f"Route progress: {problem}.", node.id)
                 continue
+            unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
+            if unasked is not None:
+                out.warn(node.id, f"Route progress: {unasked}.", node.id)
             _check_route_progress_bounds(out, node, route)
 
 

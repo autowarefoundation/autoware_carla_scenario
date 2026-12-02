@@ -43,7 +43,13 @@ from typing import TYPE_CHECKING, Optional
 
 from ..kinematics.angle import normalize_angle_rad
 from ..trajectory.relative_lane import _centreline, _heading_at
-from .geometry import MapFeatures, junction_turn, paths_from_left
+from .geometry import (
+    MapFeatures,
+    _joined_centreline,
+    junction_turn,
+    paths_from_left,
+    polylines_cross,
+)
 from .model import (
     MAX_EXPANSIONS,
     MAX_JUNCTION_LANELETS,
@@ -384,7 +390,7 @@ class _Search:
                     path.after.min,
                     path.after.max,
                 )
-                if all(bound is None for bound in bounds):
+                if all(bound is None for bound in bounds) and path.crosses == "any":
                     continue
                 if path.path is not None:
                     chosen = paths_from_left(options)[path.path - 1]
@@ -397,6 +403,20 @@ class _Search:
                 before, after = f.path_reach(chosen.lanelet)
                 if not path.before.contains(before) or not path.after.contains(after):
                     return False
+                if path.crosses != "any":
+                    ego_way: list[ConstLanelet] = []
+                    if entry is not None:
+                        entering: ConstLanelet = entry
+                        ego_way.append(entering)
+                    ego_way.extend(way)
+                    if exit_ is not None:
+                        leaving: ConstLanelet = exit_
+                        ego_way.append(leaving)
+                    crossed = polylines_cross(
+                        f.path_centreline(chosen.lanelet), _joined_centreline(ego_way)
+                    )
+                    if not tristate_holds(path.crosses, crossed):
+                        return False
         if seg.crosswalk_entry != "any" or seg.crosswalk_exit != "any":
             crosswalks = f.junction_crosswalks(way, entry, exit_)
             for leg, want in (

@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from ..json_finite import finite_json
 from . import scripts
 
 # Following a submission, and what a submitter says of it once submitted,
@@ -119,7 +120,10 @@ def _resolved(cfg: "DictConfig") -> dict[str, Any] | None:
     writes it with ``json``): a mapping key that is not a string (YAML
     ``speeds: {1: 10}`` keeps the int ``1``) is the string JSON makes of it,
     so the manifest's ``files``, computed from it, name a path under such a
-    key as the worker looks it up (#2674).
+    key as the worker looks it up (#2674).  A float that is not finite
+    (``traffic_light_sight_distance_m: .inf``) is ``None``, as strict JSON
+    holds it (:func:`.manifest.write_json` writes no ``Infinity``, #2819); the
+    worker compares its own config so too (``worker._check_same_config``).
     """
     from omegaconf import OmegaConf  # noqa: PLC0415
 
@@ -130,7 +134,10 @@ def _resolved(cfg: "DictConfig") -> dict[str, Any] | None:
         return None
     if not isinstance(container, dict):
         return None
-    return cast(dict[str, Any], json.loads(json.dumps(container, ensure_ascii=False)))
+    return cast(
+        dict[str, Any],
+        finite_json(json.loads(json.dumps(container, ensure_ascii=False))),
+    )
 
 
 def _refuse_line_break(output_dir: Path) -> None:

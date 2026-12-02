@@ -24,8 +24,10 @@ from autoware_carla_scenario.route.model import (
     Range,
     RouteMatch,
     RouteSegmentMatch,
+    anchor_needs_map,
     anchor_problem,
     parse_anchor,
+    parse_cross,
     parse_route_search,
 )
 from autoware_carla_scenario.route.search import find_route_matches, lane_shape
@@ -369,6 +371,32 @@ class TestParsing:
         assert anchor_problem("junction:1:entry", 3, 1) is not None
         assert anchor_problem("segment:2:end", 3, 1) is None
         assert anchor_problem(None, 0, 0) is None
+
+    def test_anchors_placed_on_the_map(self) -> None:
+        assert parse_anchor("junction:0:centre") == ("junction", 0, "centre")
+        assert parse_anchor("cross:1:left") == ("cross", 1, "left")
+        assert parse_anchor("cross:0:opposite:straight:2") == (
+            "cross",
+            0,
+            "opposite:straight:2",
+        )
+        assert parse_cross("opposite:straight:2") == ("opposite", "straight", 2)
+        assert parse_cross("left:any") == ("left", None, None)
+        assert parse_cross("same") == ("same", None, None)
+        for bad in ("cross:0:behind", "cross:0:left:uturn", "cross:0:left:left:0"):
+            with pytest.raises(ValueError, match="not a route anchor"):
+                parse_anchor(bad)
+        assert anchor_needs_map("cross:0:left") and anchor_needs_map(
+            "junction:0:centre"
+        )
+        assert not anchor_needs_map("junction:0:entry") and not anchor_needs_map(None)
+        assert anchor_problem("cross:1:left", 3, 1) is not None
+        assert anchor_problem("junction:0:centre", 3, 1) is None
+        match = RouteMatch(
+            (1, 2), 0.0, 10.0, (RouteSegmentMatch("lane", 0.0, 20.0, (1, 2)),)
+        )
+        with pytest.raises(ValueError, match="placed on the map"):
+            match.anchor_s("cross:0:left")
 
     def test_shape_thresholds(self) -> None:
         import math
@@ -1522,6 +1550,50 @@ class TestPathReach:
     ) -> None:
         wanted = [{"approach": "right", "turn": "left", **reach}]
         assert bool(_find(road, **self._straight(paths=wanted))) is found
+
+    @pytest.mark.parametrize(
+        ("approach", "turn", "crosses"),
+        [
+            # Straight across W -> E: the oncoming straight and right turn
+            # stay on their side; a left turn from it, and every path from
+            # the sides, cross (or join) the ego's way.
+            ("opposite", "straight", False),
+            ("opposite", "right", False),
+            ("opposite", "left", True),
+            ("right", "left", True),
+            ("left", "straight", True),
+            ("right", "right", True),
+        ],
+    )
+    def test_a_path_is_required_to_cross_the_egos_way(
+        self, road: tuple[Any, Any], approach: str, turn: str, crosses: bool
+    ) -> None:
+        def found(wanted: Any) -> bool:
+            paths = [{"approach": approach, "turn": turn, "crosses": wanted}]
+            return bool(_find(road, **self._straight(paths=paths)))
+
+        assert found("any")
+        assert found("yes") is crosses
+        assert found(True) is crosses  # a YAML boolean reads as yes / no
+        assert found("no") is not crosses
+
+    def test_crosses_is_a_tristate(self) -> None:
+        paths = [{"approach": "opposite", "turn": "straight", "crosses": "maybe"}]
+        with pytest.raises(ValueError, match=r"paths\[0\]\.crosses must be one of"):
+            parse_route_search(self._straight(paths=paths))
+        # The editor's model reads it as the search does, and leaves "any" out.
+        search = RouteSearch.model_validate(
+            self._straight(
+                paths=[{"approach": "opposite", "turn": "left", "crosses": True}]
+            )
+        )
+        dumped = search.to_sweep_dict()["segments"][1]["paths"][0]
+        assert dumped["crosses"] == "yes"
+        assert "crosses the ego's way: yes" in search.segments[1].summary()
+        plain = RouteSearch.model_validate(
+            self._straight(paths=[{"approach": "opposite", "turn": "left"}])
+        )
+        assert "crosses" not in plain.to_sweep_dict()["segments"][1]["paths"][0]
 
     def test_a_crossing_pose_on_another_lane_of_its_road(
         self, side: tuple[Any, Any]

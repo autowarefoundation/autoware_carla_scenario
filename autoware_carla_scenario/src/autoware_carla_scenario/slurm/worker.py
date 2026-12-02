@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import crash_report
 from ..crash_report_settings import repro_overrides as settings_repro_overrides
+from ..json_finite import finite_json
 from ..run_outputs import remove_run_outputs
 from ..run_timeout import run_timeout_seconds
 from ..seed import check_whole_number
@@ -100,6 +101,42 @@ def _now() -> str:
     from datetime import datetime  # noqa: PLC0415
 
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _case_record(
+    *,
+    index: int,
+    label: str,
+    stem: str,
+    result: Any,
+    errored: bool,
+    submission: int,
+    task: int,
+    status: dict[str, Any],
+    wall_seconds: float,
+    rerun_error: str | None,
+) -> dict[str, Any]:
+    """A case's outcome as its task records it (``slurm/results/<i>.json``):
+    *result*, the case's ``ScenarioResult``, as strict JSON, as the run's own
+    result file holds it (``ScenarioResult.to_json``): a float that is not
+    finite (a TTC of infinity in a condition's details) is ``None``, which
+    :func:`.manifest.write_json`, refusing ``NaN`` and ``Infinity``, writes
+    as ``null`` (#2819).  *status* is the task's, which names its job and
+    host."""
+    return {
+        "index": index,
+        "label": label,
+        "stem": stem,
+        "result": finite_json(result.to_dict()),
+        "errored": errored,
+        "submission": submission,
+        "task": task,
+        "job_id": status["job_id"],
+        "host": status["host"],
+        "wall_seconds": wall_seconds,
+        "finished": _now(),
+        **({"rerun_error": rerun_error} if rerun_error else {}),
+    }
 
 
 def _process_tree_rss_kb(root: int) -> tuple[int, int]:
@@ -396,9 +433,14 @@ def _check_same_config(
     if expected is None:
         return  # it did not resolve where it was submitted: nothing to compare
     # In JSON's own types, as the manifest holds the submitted one: a key
-    # that is not a string (YAML ``speeds: {1: 10}``) is "1" there (#2674).
-    actual = json.loads(
-        json.dumps(OmegaConf.to_container(cfg, resolve=True), ensure_ascii=False)
+    # that is not a string (YAML ``speeds: {1: 10}``) is "1" there (#2674),
+    # and a float that is not finite (``.inf``) null (#2819).  The submitted
+    # one too: an older manifest holds it as ``Infinity``.
+    expected = finite_json(expected)
+    actual = finite_json(
+        json.loads(
+            json.dumps(OmegaConf.to_container(cfg, resolve=True), ensure_ascii=False)
+        )
     )
     same = SameFiles(dict(case.get("files") or {}), submit_cwd)
     differing = _differences(expected, actual, same=same)
@@ -900,20 +942,18 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
                 )
                 write_json(
                     layout.result(index),
-                    {
-                        "index": index,
-                        "label": case["label"],
-                        "stem": stem,
-                        "result": result.to_dict(),
-                        "errored": bool(queue.errored_indices()),
-                        "submission": submission_index,
-                        "task": task_index,
-                        "job_id": task.status["job_id"],
-                        "host": task.status["host"],
-                        "wall_seconds": round(time.monotonic() - started, 3),
-                        "finished": _now(),
-                        **({"rerun_error": rerun_error} if rerun_error else {}),
-                    },
+                    _case_record(
+                        index=index,
+                        label=case["label"],
+                        stem=stem,
+                        result=result,
+                        errored=bool(queue.errored_indices()),
+                        submission=submission_index,
+                        task=task_index,
+                        status=task.status,
+                        wall_seconds=round(time.monotonic() - started, 3),
+                        rerun_error=rerun_error,
+                    ),
                 )
                 task.update(done=[*task.status["done"], index], current=None)
         task.update(state="done", finished=_now(), **sampler.to_dict())

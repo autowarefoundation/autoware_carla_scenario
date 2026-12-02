@@ -285,6 +285,10 @@ class RelativeLanePose:
         )
 
 
+#: Where a :class:`RouteCrossingPose`'s distance counts from along its path.
+CROSSING_ORIGINS: tuple[str, ...] = ("entry", "cross", "centre")
+
+
 def _one_of(owner: str, name: str, value: str, allowed: Sequence[str]) -> None:
     if value not in allowed:
         raise ValueError(
@@ -402,7 +406,12 @@ class RouteCrossingPose:
     ``turn`` narrows them to those that turn that way.  The pose is
     ``distance`` metres along that lanelet's path from where it enters the
     junction: negative is before it, on the approach road; positive is inside
-    the junction and beyond.
+    the junction and beyond.  ``origin`` moves where ``distance`` counts from
+    along the same path: ``entry`` (default) its junction entry, ``cross``
+    where its centreline crosses the route's reference line (the ego's way
+    through the junction), ``centre`` its point nearest the junction's
+    centre (:func:`~autoware_carla_scenario.route.positions.junction_centre`)
+    -- places no map-fitted distance names on every map.
 
     Args:
         junction: Which junction of the route, from 0.
@@ -419,6 +428,8 @@ class RouteCrossingPose:
             (:func:`~autoware_carla_scenario.route.positions.paths_from_left`)
             -- where two lanes turn the same way, say.  ``None``: the one
             crossing the ego's way first, then the lowest lanelet id.
+        origin: Where *distance* counts from along the path: ``entry``,
+            ``cross`` or ``centre``.
     """
 
     junction: int = 0
@@ -429,9 +440,12 @@ class RouteCrossingPose:
     yaw: Optional[float] = None
     d_lane: int = 0
     path: Optional[int] = None
+    origin: str = "entry"
 
     def __post_init__(self) -> None:
         from ..route.model import PATH_APPROACHES  # noqa: PLC0415
+
+        _one_of("RouteCrossingPose", "origin", self.origin, CROSSING_ORIGINS)
 
         object.__setattr__(
             self, "distance", _finite("RouteCrossingPose", "distance", self.distance)

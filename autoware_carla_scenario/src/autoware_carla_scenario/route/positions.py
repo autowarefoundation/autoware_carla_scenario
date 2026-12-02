@@ -37,16 +37,25 @@ from ..trajectory.relative_lane import (
     advance_along_lane,
 )
 from .frame import RouteFrame
-from .geometry import BESIDE_MAX_TURN_DEG, _segment_intersection, paths_from_left
+from .geometry import (
+    BESIDE_MAX_TURN_DEG,
+    JunctionMember,
+    _joined_centreline,
+    _segment_intersection,
+    paths_from_left,
+)
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet
 
 __all__ = [
     "RoutePose",
+    "crossing_path",
+    "junction_centre",
     "junction_traffic_lights",
     "paths_from_left",
     "resolve_route_pose",
+    "route_anchor_s",
     "route_base_s",
 ]
 
@@ -68,13 +77,196 @@ def route_base_s(
         ValueError: If there is no anchor and no ego position to count from.
     """
     if anchor:
-        return frame.match.anchor_s(anchor)
+        return route_anchor_s(frame, anchor)
     if ego_s is None:
         raise ValueError(
             "a route pose without an anchor is measured from the ego, and the "
             "ego's position on the route is not known"
         )
     return ego_s
+
+
+def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
+    """Route s of *anchor* on *frame* (``None``: the route's start).
+
+    The match's own anchors (:meth:`~.model.RouteMatch.anchor_s`), and the
+    two placed on the map, each found once a frame and kept:
+
+    * ``cross:K:<approach>[:<turn>[:<path>]]`` -- where the route's reference
+      line crosses the centreline of the path through junction ``K`` that a
+      :class:`~autoware_carla_scenario.trajectory.RouteCrossingPose` with
+      that approach, turn and path picks (:func:`crossing_path`);
+    * ``junction:K:centre`` -- the route s nearest junction ``K``'s centre
+      (:func:`junction_centre`).
+
+    Raises:
+        ValueError: On an anchor the route or the map cannot give, saying
+            which (no such junction or path, a path that does not cross the
+            route).
+    """
+    from .model import anchor_needs_map, parse_anchor, parse_cross  # noqa: PLC0415
+
+    if not anchor_needs_map(anchor):
+        return frame.match.anchor_s(anchor)
+    text = str(anchor).strip()
+    if text in frame.anchors:
+        return frame.anchors[text]
+    kind, index, end = parse_anchor(text)
+    if kind == "cross":
+        approach, turn, path = parse_cross(end)
+        _lanelet_id, points, _entry = crossing_path(frame, index, approach, turn, path)
+        found = frame.crossing_with(points)
+        if found is None:
+            raise ValueError(
+                f"anchor {text!r}: that path through junction {index} does not "
+                "cross the route's reference line"
+            )
+        crossing: tuple[float, float] = found
+        s = crossing[0]
+    else:
+        cx, cy = junction_centre(frame, index)
+        s, _gap = frame.project(cx, cy)
+    frame.anchors[text] = s
+    return s
+
+
+def _chosen_member(
+    frame: RouteFrame,
+    junction: int,
+    approach: str,
+    turn: Optional[str],
+    path: Optional[int],
+) -> JunctionMember:
+    """The path through junction *junction* a crossing pose with *approach*,
+    *turn* and *path* picks (see :class:`RouteCrossingPose`).
+
+    Raises:
+        ValueError: If the junction has no such path.
+    """
+    way, _entry, _exit = frame.junction_way(junction)
+    members = [
+        m
+        for m in frame.features.junction_members(way)
+        if m.approach == approach and (turn is None or m.turn == turn)
+    ]
+    if not members:
+        turning = "" if turn is None else f" turning {turn}"
+        raise ValueError(
+            f"junction {junction} of the route has no lanelet entering it "
+            f"from the {approach}{turning}"
+        )
+    if path is not None:
+        if turn is None:
+            raise ValueError("a path through a junction is counted within a turn")
+        ordered = paths_from_left(members)
+        if path > len(ordered):
+            raise ValueError(
+                f"junction {junction} of the route has {len(ordered)} "
+                f"path(s) from the {approach} turning {turn}; there "
+                f"is no path {path}"
+            )
+        return ordered[path - 1]
+    # Traffic that actually crosses the ego's way first, then by id.
+    return min(members, key=lambda m: (not m.conflicts, int(m.lanelet.id)))
+
+
+def crossing_path(
+    frame: RouteFrame,
+    junction: int,
+    approach: str,
+    turn: Optional[str],
+    path: Optional[int],
+) -> tuple[int, list[tuple[float, float]], float]:
+    """The path through junction *junction* a crossing pose with *approach*,
+    *turn* and *path* picks: ``(its first junction lanelet's id, its
+    centreline from the lanelet before the junction to the one after it --
+    map frame --, how far along that centreline the junction entry is)``.
+
+    Raises:
+        ValueError: If the junction has no such path.
+    """
+    chosen = _chosen_member(frame, junction, approach, turn, path)
+    lanelets, before = frame.features.path_lanelets(chosen.lanelet)
+    # The joined lanelets before the junction are a prefix of the whole.
+    entry = _polyline_length(_joined_centreline(lanelets[:before]))
+    return int(chosen.lanelet.id), _joined_centreline(lanelets), entry
+
+
+def _polyline_length(points: list[tuple[float, float]]) -> float:
+    """How long (m) the polyline *points* is."""
+    total = 0.0
+    for k in range(1, len(points)):
+        total += math.hypot(
+            points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]
+        )
+    return total
+
+
+def junction_centre(frame: RouteFrame, junction: int) -> tuple[float, float]:
+    """The centre of junction *junction* of the route, map frame: the
+    area-weighted centroid of its lanelets -- the route's own way through it
+    and every other path's junction lanelets (each lanelet's outline, its
+    left bound out and its right bound back) -- the geometric centre of the
+    area the junction's lanes cover.  For a crossroads symmetric about its
+    roads' crossing, that crossing.
+
+    Raises:
+        ValueError: If the route has no such junction.
+    """
+    way, _entry, _exit = frame.junction_way(junction)
+    features = frame.features
+    seen: set[int] = set()
+    lanelets: list[ConstLanelet] = []
+    for own in way:
+        seen.add(int(own.id))
+        lanelets.append(own)
+    for member in features.junction_members(way):
+        through, before = features.path_lanelets(member.lanelet)
+        for index, lanelet in enumerate(through):
+            if index < before or not features.is_junction(lanelet):
+                continue
+            if int(lanelet.id) in seen:
+                continue
+            seen.add(int(lanelet.id))
+            lanelets.append(lanelet)
+    area = 0.0
+    sx = 0.0
+    sy = 0.0
+    for lanelet in lanelets:
+        outline = [(float(p.x), float(p.y)) for p in lanelet.leftBound]
+        outline += [(float(p.x), float(p.y)) for p in lanelet.rightBound][::-1]
+        a, cx, cy = _polygon_centroid(outline)
+        area += a
+        sx += a * cx
+        sy += a * cy
+    if area <= 1e-9:
+        points = [p for lanelet in way for p in _centreline(lanelet)]
+        return (
+            sum(p[0] for p in points) / len(points),
+            sum(p[1] for p in points) / len(points),
+        )
+    return sx / area, sy / area
+
+
+def _polygon_centroid(
+    outline: list[tuple[float, float]],
+) -> tuple[float, float, float]:
+    """``(area, x, y)`` of the polygon *outline* (closed implicitly): its
+    unsigned area and centroid, by the shoelace formula."""
+    twice = 0.0
+    cx = 0.0
+    cy = 0.0
+    count = len(outline)
+    for k in range(count):
+        x0, y0 = outline[k]
+        x1, y1 = outline[(k + 1) % count]
+        cross = x0 * y1 - x1 * y0
+        twice += cross
+        cx += (x0 + x1) * cross
+        cy += (y0 + y1) * cross
+    if abs(twice) <= 1e-12:
+        return 0.0, 0.0, 0.0
+    return abs(twice) / 2.0, cx / (3.0 * twice), cy / (3.0 * twice)
 
 
 def resolve_route_pose(
@@ -228,38 +420,52 @@ def _shift(
 
 
 def _crossing(pose: RouteCrossingPose, frame: RouteFrame) -> Lanelet2Pose:
-    way, _entry, _exit = frame.junction_way(pose.junction)
-    members = [
-        m
-        for m in frame.features.junction_members(way)
-        if m.approach == pose.approach and (pose.turn is None or m.turn == pose.turn)
-    ]
-    if not members:
-        turning = "" if pose.turn is None else f" turning {pose.turn}"
-        raise ValueError(
-            f"junction {pose.junction} of the route has no lanelet entering it "
-            f"from the {pose.approach}{turning}"
-        )
-    if pose.path is not None:
-        ordered = paths_from_left(members)
-        if pose.path > len(ordered):
+    lanelet_id, points, entry = crossing_path(
+        frame, pose.junction, pose.approach, pose.turn, pose.path
+    )
+    base = 0.0
+    if pose.origin == "cross":
+        found = frame.crossing_with(points)
+        if found is None:
             raise ValueError(
-                f"junction {pose.junction} of the route has {len(ordered)} "
-                f"path(s) from the {pose.approach} turning {pose.turn}; there "
-                f"is no path {pose.path}"
+                f"the path from the {pose.approach} through junction "
+                f"{pose.junction} does not cross the route's reference line"
             )
-        chosen = ordered[pose.path - 1]
-    else:
-        # Traffic that actually crosses the ego's way first, then by id.
-        chosen = min(members, key=lambda m: (not m.conflicts, int(m.lanelet.id)))
+        crossing: tuple[float, float] = found
+        base = crossing[1] - entry
+    elif pose.origin == "centre":
+        cx, cy = junction_centre(frame, pose.junction)
+        base = _nearest_along(points, cx, cy) - entry
     lanelet_id, along = advance_along_lane(
-        frame.map, frame.graph, int(chosen.lanelet.id), 0.0, float(pose.distance)
+        frame.map, frame.graph, lanelet_id, 0.0, base + float(pose.distance)
     )
     if pose.d_lane:
         lanelet_id, along = _shift(frame, lanelet_id, along, pose.d_lane)
     return Lanelet2Pose(
         lanelet_id=lanelet_id, s=along, t=float(pose.offset), heading=_yaw(pose.yaw)
     )
+
+
+def _nearest_along(points: list[tuple[float, float]], x: float, y: float) -> float:
+    """How far (m) along the polyline *points* its point nearest ``(x, y)`` is."""
+    best_gap = math.inf
+    best = 0.0
+    travelled = 0.0
+    for k in range(len(points) - 1):
+        x0, y0 = points[k]
+        x1, y1 = points[k + 1]
+        span = math.hypot(x1 - x0, y1 - y0)
+        f = 0.0
+        if span > 1e-12:
+            f = min(
+                max(((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / span**2, 0.0), 1.0
+            )
+        gap = math.hypot(x0 + f * (x1 - x0) - x, y0 + f * (y1 - y0) - y)
+        if gap < best_gap:
+            best_gap = gap
+            best = travelled + f * span
+        travelled += span
+    return best
 
 
 def junction_traffic_lights(

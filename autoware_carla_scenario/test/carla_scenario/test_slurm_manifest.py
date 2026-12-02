@@ -56,7 +56,7 @@ def _submission(record: dict[str, Any]) -> SubmissionRecord:
 #: into strings (an int, a float, a bool, None).
 _DOCUMENT: dict[Any, Any] = {
     "b": 1,
-    "a": [1.5, -0.0, math.nan, math.inf, -math.inf, 10**30, 0, -7],
+    "a": [1.5, -0.0, 1e308, 5e-324, 10**30, 0, -7],
     "é": 'ü \x00"\\/\t',
     "nested": {"t": True, "f": False, "n": None, "empty": {}, "list": []},
     "tuple": (1, "x"),
@@ -72,9 +72,8 @@ _DOCUMENT_BYTES = (
     '  "a": [\n'
     "    1.5,\n"
     "    -0.0,\n"
-    "    NaN,\n"
-    "    Infinity,\n"
-    "    -Infinity,\n"
+    "    1e+308,\n"
+    "    5e-324,\n"
     "    1000000000000000000000000000000,\n"
     "    0,\n"
     "    -7\n"
@@ -140,7 +139,6 @@ def test_write_json_writes_these_bytes(tmp_path: Path) -> None:
         ("", '""\n'),
         (1.0, "1.0\n"),
         (-0.0, "-0.0\n"),
-        (1e308 * 10, "Infinity\n"),
         (1e300 * 10, "1e+301\n"),
         (10**400, "1" + "0" * 400 + "\n"),
         (True, "true\n"),
@@ -194,6 +192,30 @@ def test_write_json_leaves_the_old_file_when_it_cannot_write(
     with pytest.raises(error) as info:
         write_json(path, data)
     assert str(info.value) == message
+    assert path.read_text(encoding="utf-8") == "old"
+    assert _names(tmp_path) == ["doc.json"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        math.nan,
+        math.inf,
+        -math.inf,
+        1e308 * 10,
+        {"result": {"details": {"ttc_s": math.inf}}},
+        [1.0, [math.nan]],
+    ],
+)
+def test_write_json_refuses_a_number_that_is_not_finite(
+    tmp_path: Path, data: Any
+) -> None:
+    """#2819: strict JSON only, never ``NaN`` or ``Infinity``, which jq and
+    ``JSON.parse`` refuse: the old file is left, nothing else written."""
+    path = tmp_path / "doc.json"
+    path.write_text("old", encoding="utf-8")
+    with pytest.raises(ValueError, match="Out of range float values"):
+        write_json(path, data)
     assert path.read_text(encoding="utf-8") == "old"
     assert _names(tmp_path) == ["doc.json"]
 

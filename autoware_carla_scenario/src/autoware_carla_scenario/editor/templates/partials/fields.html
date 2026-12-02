@@ -190,6 +190,13 @@
     <input type="text" inputmode="decimal" name="{{ name }}" class="ed-input mono"
            value="{{ '' if current is none else current }}"
            placeholder="a number or ${expression}">
+  {% elif spec.kind == 'record' %}
+    {# One block of controls for the one record, posted as `<field>.<sub>`;
+       `__record` says the form holds it.  `editor/forms.py` parses them. #}
+    <input type="hidden" name="{{ name }}.__record" value="1">
+    <fieldset class="ed-record">
+      {{ fields(spec.item_fields, current or {}, document, name ~ '.', draft) }}
+    </fieldset>
   {% elif spec.kind == 'int' %}
     <input type="number" step="1" name="{{ name }}" class="ed-input"
            value="{{ '' if current is none else current }}">
@@ -337,7 +344,7 @@
     {% elif spec.kind in ('lanelet', 'lanelet_list') %}
       <label class="ed-label" for="pick-{{ prefix ~ spec.name }}">{{ caption }}</label>
       {{ control(spec, value, document, prefix, draft, params) }}
-    {% elif spec.kind == 'record_list' %}
+    {% elif spec.kind in ('record_list', 'record') %}
       <div class="ed-label">{{ caption }}</div>
       {{ control(spec, value, document, prefix, draft, params) }}
     {% else %}
