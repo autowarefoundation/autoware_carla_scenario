@@ -10,7 +10,8 @@ When a run that reads a CommonRoad metric is over,
 off altogether (:attr:`CommonRoadSettings.heavy_metrics`).
 It converts the world's map to CommonRoad (:mod:`.map`, once per machine),
 starts :attr:`CommonRoadSettings.workers` workers on it (:mod:`.worker`, kept
-for the next run on the map), and shares the frames out among them, each
+for the next run on the map: the same OpenDRIVE, not just the same name,
+#2774), and shares the frames out among them, each
 worker evaluating its share in turn while the others do theirs.
 
 A run that reads a CommonRoad metric needs the workers: when they cannot be
@@ -357,13 +358,21 @@ class CommonRoadSettings:
 class _Pool:
     settings: CommonRoadSettings
     workers: list[CommonRoadWorker]
-    #: The name of the map the workers read, so a new map is noticed.
-    map_name: Optional[str]
+    #: The CommonRoad scenario the workers read, so a new map is noticed:
+    #: its path, named after a hash of the map's OpenDRIVE (:mod:`.map`), not
+    #: the map's name, which an overwritten OpenDRIVE keeps (#2774).
+    map_path: Optional[Path]
+    #: The map object last converted, the cache directory and the scenario
+    #: it was converted to: the same map object is not read and hashed again
+    #: (a run asks once per period).  Held, so its id is not reused, until
+    #: the workers are closed.
+    converted: Optional[tuple[Any, Optional[Path], Path]]
 
     def __init__(self) -> None:
         self.settings = CommonRoadSettings()
         self.workers = []
-        self.map_name = None
+        self.map_path = None
+        self.converted = None
 
 
 _POOL = _Pool()
@@ -401,21 +410,54 @@ def commonroad_settings() -> CommonRoadSettings:
 
 def _workers_for(carla_map: Any) -> list[CommonRoadWorker]:
     """The workers on *carla_map*, started (and the map converted) if need be:
-    started afresh when one of those pooled has exited."""
+    started afresh when one of those pooled has exited, or reads another map.
+
+    The pool is known by the scenario the workers read, whose path is named
+    after a hash of the map's OpenDRIVE: a map overwritten under the same
+    name (``load_map_by_overwriting_xodr``) gets workers of its own (#2774).
+    """
     with _POOL_LOCK:
-        name = str(carla_map.name)
+        map_path = _converted(carla_map)
         workers = _POOL.workers
         if (
             workers
-            and _POOL.map_name == name
+            and _POOL.map_path == map_path
             and all(worker.running() for worker in workers)
         ):
             return workers
-        close_commonroad_workers()
-        started = _start_workers(carla_map, name)
-        _POOL.workers, _POOL.map_name = started, name
+        converted = _POOL.converted
+        close_commonroad_workers()  # which forgets the map object
+        started = _start_workers(map_path)
+        _POOL.workers, _POOL.map_path = started, map_path
+        _POOL.converted = converted
         _close_at_exit()
         return started
+
+
+def _converted(carla_map: Any) -> Path:
+    """The CommonRoad scenario of *carla_map* (:func:`.commonroad_map`):
+    converted, or found in the cache, unless *carla_map* is the map object
+    last asked for, with the same cache directory."""
+    cache_dir = _POOL.settings.cache_dir
+    last = _POOL.converted
+    if (
+        last is not None
+        and last[0] is carla_map
+        and last[1] == cache_dir
+        and last[2].is_file()  # not removed from the cache meanwhile
+    ):
+        return last[2]
+    name = str(carla_map.name)
+    try:
+        map_path = commonroad_map(carla_map.to_opendrive(), cache_dir)
+    except ImportError as exc:
+        raise CommonRoadWorkerError(str(exc)) from exc
+    except Exception as exc:  # roadgen raises ValueError on a map it refuses
+        raise CommonRoadWorkerError(
+            f"roadgen could not convert {name} to CommonRoad: {exc}"
+        ) from exc
+    _POOL.converted = (carla_map, cache_dir, map_path)
+    return map_path
 
 
 #: The process that registered :func:`close_commonroad_workers` with
@@ -436,18 +478,11 @@ def _close_at_exit() -> None:
         atexit.register(close_commonroad_workers)
 
 
-def _start_workers(carla_map: Any, name: str) -> list[CommonRoadWorker]:
-    """:attr:`CommonRoadSettings.workers` workers on *carla_map*: all of them
-    or, when one cannot be started, none (those started are closed)."""
+def _start_workers(map_path: Path) -> list[CommonRoadWorker]:
+    """:attr:`CommonRoadSettings.workers` workers on the CommonRoad scenario
+    *map_path*: all of them or, when one cannot be started, none (those
+    started are closed)."""
     settings = _POOL.settings
-    try:
-        map_path = commonroad_map(carla_map.to_opendrive(), settings.cache_dir)
-    except ImportError as exc:
-        raise CommonRoadWorkerError(str(exc)) from exc
-    except Exception as exc:  # roadgen raises ValueError on a map it refuses
-        raise CommonRoadWorkerError(
-            f"roadgen could not convert {name} to CommonRoad: {exc}"
-        ) from exc
     command = (
         list(settings.command) if settings.command is not None else worker_command()
     )
@@ -638,7 +673,9 @@ def close_commonroad_workers() -> None:
     """Stop the workers, if any run."""
     with _POOL_LOCK:
         workers = _POOL.workers
-        _POOL.workers, _POOL.map_name = [], None
+        _POOL.workers, _POOL.map_path = [], None
+        # Not holding the map object for the rest of the process.
+        _POOL.converted = None
     _close_all(workers)
 
 
