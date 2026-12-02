@@ -310,7 +310,9 @@ class TestTheDocument:
         )
         assert any("has none" in m for m in _errors(document))
 
-    def test_a_pedestrian_names_its_blueprint(self) -> None:
+    def test_a_pedestrian_is_not_chosen_by_its_size(self) -> None:
+        """A pedestrian's ``auto`` is a walker chosen by its age
+        (test_pedestrian_age.py), never by a size."""
         document = _document(
             {
                 "id": "walker",
@@ -320,7 +322,7 @@ class TestTheDocument:
                 "spawn": {"lanelet_id": 1},
             }
         )
-        assert any("Only a vehicle" in m for m in _errors(document))
+        assert any("not by a size" in m for m in _errors(document))
 
 
 class TestTheSpawn:

@@ -21,7 +21,25 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["PedestrianEntity", "PedestrianEntityConfig"]
+__all__ = [
+    "ANY_ADULT",
+    "ANY_CHILD",
+    "ANY_WALKER",
+    "PedestrianEntity",
+    "PedestrianEntityConfig",
+    "resolve_walker_type",
+    "walker_blueprints",
+]
+
+#: :class:`PedestrianEntityConfig`'s ``walker_type`` naming no blueprint but
+#: a walker of the server the run is on, chosen when it spawns
+#: (:func:`resolve_walker_type`): any walker, ...
+ANY_WALKER: str = "auto"
+#: ... a child -- a ``walker.pedestrian.*`` blueprint whose ``age``
+#: attribute is ``child`` (0049-0052 on CARLA 1.0) -- ...
+ANY_CHILD: str = "auto:child"
+#: ... or an adult (``age`` ``adult``).
+ANY_ADULT: str = "auto:adult"
 
 #: Metres the spawn point is raised before the walker is placed, tried in turn
 #: until CARLA accepts one.  A pose taken off the map sits exactly on the
@@ -181,6 +199,54 @@ def _release_walker_ai(walker: "carla.Actor") -> None:
         own_steps(walker)
 
 
+def _walker_age(blueprint: "carla.ActorBlueprint") -> str:
+    """*blueprint*'s ``age`` attribute, lower case; empty when it has none."""
+    if not blueprint.has_attribute("age"):
+        return ""
+    return blueprint.get_attribute("age").as_str().lower()
+
+
+def walker_blueprints(world: "carla.World", age: str = "") -> list[str]:
+    """The ids of *world*'s ``walker.pedestrian.*`` blueprints, sorted: of
+    the ``age`` *age* (``child``, ``adult``), or every one for an empty
+    *age*."""
+    found: list[str] = []
+    for blueprint in world.get_blueprint_library().filter("walker.pedestrian.*"):
+        if age == "" or _walker_age(blueprint) == age:
+            found.append(str(blueprint.id))
+    return sorted(found)
+
+
+def resolve_walker_type(world: "carla.World", walker_type: str) -> str:
+    """The walker blueprint a pedestrian of *walker_type* is spawned as on
+    *world*: *walker_type* itself when it names one; for :data:`ANY_WALKER`,
+    :data:`ANY_CHILD` or :data:`ANY_ADULT` the first, by id, of the server's
+    walkers of that age (:func:`walker_blueprints`) -- the same one every
+    run on the same server, so a run is repeated as it was.
+
+    Raises:
+        ValueError: The server has no walker of the age asked for.
+    """
+    if walker_type == ANY_WALKER:
+        age = ""
+    elif walker_type == ANY_CHILD:
+        age = "child"
+    elif walker_type == ANY_ADULT:
+        age = "adult"
+    else:
+        return walker_type
+    found = walker_blueprints(world, age)
+    if len(found) == 0:
+        wanted = "walker.pedestrian.* blueprint"
+        if age != "":
+            wanted = f"walker.pedestrian.* blueprint with age {age!r}"
+        raise ValueError(
+            f"pedestrian walker_type {walker_type!r}: this CARLA server has no "
+            f"{wanted}"
+        )
+    return found[0]
+
+
 @dataclass
 class PedestrianEntityConfig:
     """Configuration for spawning a pedestrian.
@@ -190,7 +256,10 @@ class PedestrianEntityConfig:
             ``role_name`` string.  An :class:`EntityRole` is accepted and
             stored as its string (:meth:`__post_init__`).
         spawn_location: Where to place it, as a transform.
-        walker_type: CARLA blueprint id; must be a ``walker.*``.
+        walker_type: CARLA blueprint id; must be a ``walker.*``.  Or
+            :data:`ANY_WALKER`, :data:`ANY_CHILD` or :data:`ANY_ADULT`: a
+            walker of the server, of that age, chosen when it is spawned
+            (:func:`resolve_walker_type`).
     """
 
     role_name: str
@@ -278,7 +347,8 @@ class PedestrianEntity(WalkedEntity):
 
     @property
     def walker_type(self) -> str:
-        """Return the CARLA blueprint id for this pedestrian."""
+        """Return the CARLA blueprint id for this pedestrian (the one chosen,
+        once spawned, for an ``auto`` one)."""
         return self._config.walker_type
 
     @property
@@ -294,9 +364,12 @@ class PedestrianEntity(WalkedEntity):
         """Spawn the pedestrian in the CARLA world.
 
         Raises:
-            ValueError: If the blueprint is not available.
+            ValueError: If the blueprint is not available, or the server has
+                no walker of the ``auto`` kind asked for.
             RuntimeError: If CARLA refused the spawn point.
         """
+        # Chosen once, and kept: a walker brought back later is the same one.
+        self._config.walker_type = resolve_walker_type(world, self._config.walker_type)
         blueprint_library = world.get_blueprint_library()
         try:
             blueprint = blueprint_library.find(self._config.walker_type)

@@ -810,6 +810,7 @@ lateral together are its movement (`MOVEMENT`).
 | `SetSpeedAction` | longitudinal |
 | `LaneChangeAction`, `TurnAction` | lateral |
 | `TurnIndicatorAction` | lighting |
+| `VehicleLightsAction` | lighting |
 | `EmergencyAction` | lighting |
 | `WalkStraightAction` | longitudinal, lateral |
 | `RoutingAction`, `follow` / `position` | longitudinal, lateral |

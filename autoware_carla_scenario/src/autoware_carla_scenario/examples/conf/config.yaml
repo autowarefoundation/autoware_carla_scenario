@@ -414,6 +414,12 @@ environment:
   tire_friction_quantile: null
   visibility_m: null
   visibility_quantile: null
+  # The level's street and building lights: unchanged (null), on or off --
+  # kept so for the run (CARLA's day/night cycle, which lights them when the
+  # sun sets, is turned off). Night without street lights, as Euro NCAP's
+  # night tests: sun_altitude_angle: -30, street_lights: "off".
+  street_lights: null
+  building_lights: null
 
 entity:
   ground_projection_ray_distance_upper: 5.0

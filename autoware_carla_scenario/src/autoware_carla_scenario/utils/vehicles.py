@@ -10,13 +10,18 @@ if TYPE_CHECKING:
 __all__ = [
     "EMERGENCY_BLUEPRINT_WORDS",
     "EMERGENCY_SPECIAL_TYPE",
+    "LIGHT_SETTINGS",
     "apply_physics_control",
     "as_vehicle",
     "hold_vehicles_still",
     "is_emergency_vehicle_type",
     "release_vehicle",
     "set_siren_lights",
+    "set_vehicle_lights",
+    "vehicle_light_bits",
+    "with_light",
     "with_siren_lights",
+    "with_vehicle_lights",
 ]
 
 #: The ``special_type`` CARLA 0.9 gives an emergency vehicle's blueprint (a
@@ -98,6 +103,86 @@ def set_siren_lights(actor: "carla.Actor", on: bool) -> None:
     lit = with_siren_lights(state, on)
     if lit != state:
         vehicle.set_light_state(lit)
+
+
+#: What each of a vehicle's lights is set to by
+#: :func:`with_vehicle_lights`: left as it is, switched on, or switched off.
+LIGHT_SETTINGS: tuple[str, ...] = ("unchanged", "on", "off")
+
+
+def vehicle_light_bits() -> tuple[int, int, int, int]:
+    """CARLA's ``(LowBeam, HighBeam, Position, Fog)`` light bits.
+
+    CARLA has one fog light bit, for the front and the rear fog lights
+    together; a blueprint lights whichever it has.
+    """
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    return (
+        int(carla.VehicleLightState.LowBeam),
+        int(carla.VehicleLightState.HighBeam),
+        int(carla.VehicleLightState.Position),
+        int(carla.VehicleLightState.Fog),
+    )
+
+
+def with_light(light_state: int, bit: int, setting: str) -> int:
+    """*light_state* with the light *bit* as *setting* says
+    (:data:`LIGHT_SETTINGS`): set for ``on``, cleared for ``off``, kept for
+    ``unchanged``; every other bit kept.
+
+    Raises:
+        ValueError: *setting* is none of :data:`LIGHT_SETTINGS`.
+    """
+    if setting == "on":
+        return light_state | bit
+    if setting == "off":
+        return light_state & ~bit
+    if setting == "unchanged":
+        return light_state
+    raise ValueError(f"a light is one of {list(LIGHT_SETTINGS)}, got {setting!r}")
+
+
+def with_vehicle_lights(
+    light_state: int,
+    low_beam: str = "unchanged",
+    high_beam: str = "unchanged",
+    position: str = "unchanged",
+    fog: str = "unchanged",
+) -> int:
+    """*light_state* with its low beams, high beams, position lights and fog
+    lights as each says (:func:`with_light`), every other bit -- the turn
+    indicators, the brake lights, the siren lights -- kept."""
+    low_bit, high_bit, position_bit, fog_bit = vehicle_light_bits()
+    lit = with_light(light_state, low_bit, low_beam)
+    lit = with_light(lit, high_bit, high_beam)
+    lit = with_light(lit, position_bit, position)
+    return with_light(lit, fog_bit, fog)
+
+
+def set_vehicle_lights(
+    actor: "carla.Actor",
+    low_beam: str = "unchanged",
+    high_beam: str = "unchanged",
+    position: str = "unchanged",
+    fog: str = "unchanged",
+) -> bool:
+    """Switch vehicle *actor*'s beams, position and fog lights as
+    :func:`with_vehicle_lights` does, its other lights as they are; return
+    whether its light state changed.
+
+    The bits stay set: nothing the framework runs rewrites a vehicle's whole
+    light state -- the turn indicators (``utils.turn_indicator``, which an
+    Autoware, ROS 2 or driver-policy ego sets every command) and the siren
+    lights each change their own bits only.
+    """
+    vehicle = as_vehicle(actor)
+    state = int(vehicle.get_light_state())
+    lit = with_vehicle_lights(state, low_beam, high_beam, position, fog)
+    if lit == state:
+        return False
+    vehicle.set_light_state(lit)
+    return True
 
 
 def hold_vehicles_still(world: "carla.World", spare: Collection[int] = ()) -> None:

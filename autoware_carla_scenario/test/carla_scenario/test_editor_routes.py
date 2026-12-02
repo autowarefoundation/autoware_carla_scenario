@@ -2459,6 +2459,7 @@ class TestEnvironmentTrack:
             "set_speed",
             "turn",
             "turn_indicator",
+            "vehicle_lights",
         }
         assert offers[""] == {
             "adversarial_traffic",
@@ -2496,6 +2497,29 @@ class TestEnvironmentTrack:
         inspector = client.get(f"/draft/{draft_id}/inspector/moto1").text
         assert ">Motorcycle<" in inspector
         assert 'name="initial_speed_kmh"' in inspector
+
+    def test_a_bicycle_track_offers_what_a_vehicles_does(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A bicycle is a vehicle on a bicycle's blueprint, as a motorcycle
+        is on a motorcycle's: offered under + Actor, and every action an NPC
+        vehicle is."""
+        client.post(f"/draft/{draft_id}/entity", data={"kind": "bicycle"})
+        cyclist = _entity(store, draft_id, "bike1")
+        assert cyclist.kind == "bicycle"
+        assert cyclist.vehicle_type == AUTO_MODEL
+        body = client.get(f"/draft/{draft_id}").text
+        assert '<option value="bicycle">Bicycle</option>' in body
+
+        forms = re.findall(r'<form[^>]*?/action"[\s\S]*?</form>', body)
+        offers = {}
+        for form in forms:
+            actor = re.search(r'name="actor" value="([^"]*)"', form)
+            assert actor is not None
+            offers[actor.group(1)] = set(re.findall(r'<option value="([^"]+)"', form))
+        assert offers["bike1"] == offers["npc1"]
+        inspector = client.get(f"/draft/{draft_id}/inspector/bike1").text
+        assert ">Bicycle<" in inspector
 
     def test_a_pedestrian_track_offers_walking_and_following_a_path(
         self, client: TestClient, draft_id: str

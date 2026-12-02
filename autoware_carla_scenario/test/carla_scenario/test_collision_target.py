@@ -107,6 +107,31 @@ class TestTypeTarget:
         condition._on_collision(_event(_other(type_id)))
         assert (_verdict(condition) is not None) is expected
 
+    @pytest.mark.parametrize(
+        ("target_type", "type_id", "base_type", "expected"),
+        [
+            (CollisionTargetType.BICYCLE, "vehicle.gazelle.omafiets", "bicycle", True),
+            (CollisionTargetType.BICYCLE, "vehicle.yamaha.yzf", "motorcycle", False),
+            (CollisionTargetType.BICYCLE, "vehicle.tesla.model3", None, False),
+            (CollisionTargetType.BICYCLE, "walker.pedestrian.0001", "bicycle", False),
+            # A bicycle is a vehicle still.
+            (CollisionTargetType.VEHICLE, "vehicle.bh.crossbike", "bicycle", True),
+        ],
+    )
+    def test_a_bicycle_is_matched_by_its_base_type(
+        self,
+        target_type: CollisionTargetType,
+        type_id: str,
+        base_type: str | None,
+        expected: bool,
+    ) -> None:
+        other = _other(type_id)
+        if base_type is not None:
+            other.attributes = {"base_type": base_type}
+        condition = CollisionCondition(target_type=target_type, label="typed")
+        condition._on_collision(_event(other))
+        assert (_verdict(condition) is not None) is expected
+
     def test_any_matches_everything(self) -> None:
         assert CollisionTargetType.ANY.matches("walker.pedestrian.0001")
         assert CollisionTargetType.ANY.matches(None)

@@ -276,6 +276,7 @@ class CollisionTargetType:
     VEHICLE: ClassVar[CollisionTargetType] = CollisionTargetType("vehicle.")
     PEDESTRIAN: ClassVar[CollisionTargetType] = CollisionTargetType("walker.")
     STATIC: ClassVar[CollisionTargetType] = CollisionTargetType("static.")
+    BICYCLE: ClassVar[CollisionTargetType] = CollisionTargetType("bicycle")
 
     # Enum's name (#307): Codon has no Enum to give a framework enum one.
     @property
@@ -288,20 +289,24 @@ class CollisionTargetType:
             return "PEDESTRIAN"
         if self == CollisionTargetType.STATIC:
             return "STATIC"
+        if self == CollisionTargetType.BICYCLE:
+            return "BICYCLE"
         raise ValueError("not a member of CollisionTargetType")
 
-    def matches(self, type_id: Optional[str]) -> bool:
+    def matches(self, type_id: Optional[str], base_type: str = "") -> bool:
         if self == CollisionTargetType.ANY:
             return True
         if type_id is None:
             return False
+        if self == CollisionTargetType.BICYCLE:
+            return type_id.startswith("vehicle.") and base_type.lower() == self.value
         return type_id.startswith(self.value)
 
     # What `for m in E`, `list(E)` and `E["A"]` read: the checker rewrites
     # them (#437). Declared in Python's order, as the test checks.
     @staticmethod
     def _acs_members() -> List[CollisionTargetType]:
-        return [CollisionTargetType.ANY, CollisionTargetType.VEHICLE, CollisionTargetType.PEDESTRIAN, CollisionTargetType.STATIC]
+        return [CollisionTargetType.ANY, CollisionTargetType.VEHICLE, CollisionTargetType.PEDESTRIAN, CollisionTargetType.STATIC, CollisionTargetType.BICYCLE]
 
     @staticmethod
     def _acs_by_name(name: str) -> CollisionTargetType:
@@ -313,6 +318,8 @@ class CollisionTargetType:
             return CollisionTargetType.PEDESTRIAN
         if name == "STATIC":
             return CollisionTargetType.STATIC
+        if name == "BICYCLE":
+            return CollisionTargetType.BICYCLE
         raise KeyError(name)
 
 
