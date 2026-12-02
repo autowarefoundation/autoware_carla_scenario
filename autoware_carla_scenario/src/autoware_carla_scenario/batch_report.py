@@ -132,10 +132,11 @@ def _recording(result: _Result) -> str | None:
 def _failed_recordings(
     results: Sequence[_Result], rerun_errors: Mapping[int, str] | None
 ) -> dict[int, str]:
-    """The *rerun_errors* (index -> why) of the cases whose result names a
-    Rerun recording: the failure of a recording no entry names is no
-    recording's, which the count of recordings written would leave out while
-    a line of its own said it failed (#2819)."""
+    """The *rerun_errors* (index -> why) to report.
+
+    A rerun error is kept only for a result that names a recording; one for
+    no recording is dropped.  Otherwise the summary would list a failed
+    recording that its count of recordings leaves out (#2819)."""
     failed: dict[int, str] = {}
     if rerun_errors is None:
         return failed

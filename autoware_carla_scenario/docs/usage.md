@@ -211,8 +211,10 @@ same way, as its scenario list does.
   number that is not finite (a TTC of infinity in a condition's details) is
   `null`, never `NaN` or `Infinity`, and so is a SLURM or Flyte task's
   record of a case (`slurm/results/<i>.json`). A resumed batch
-  (`--resume-into`) and `scenario-slurm collect` rewrite such values of an
-  older summary, or of a record an older worker wrote, as `null` too
+  (`--resume-into`) rewrites such values of an older summary as `null`;
+  `scenario-slurm collect` reports such values of a record an older worker
+  wrote as `null` in `batch_results.json`, and leaves the record itself as it
+  is
 - A summary table is printed at the end with per-scenario pass/fail status
 - A case that cannot run at all -- its run raises on every attempt
   (`server.cooldown_max_retries`), e.g. a spawn point with no ground under it --

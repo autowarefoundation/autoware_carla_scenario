@@ -482,6 +482,12 @@ file missing on the node, or with other content, is refused, naming the key
 and both paths. This holds with or without `remote_cwd`: a package installed
 in another environment names its files at other paths too.
 
+A number in the config that is not finite (`.inf`, `-.inf`, `.nan`) is
+recorded in the manifest as `null`, which is strict JSON, and the task compares
+its own config's such numbers as `null` too. So the check does not tell `inf`,
+`-inf`, `nan` and `null` apart: a case submitted with one and run with
+another is the same config.
+
 ### Ports
 
 Each task's CARLA needs ports no other CARLA on the node uses, and a user may
