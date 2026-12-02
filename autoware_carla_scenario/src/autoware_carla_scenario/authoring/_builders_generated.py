@@ -1888,6 +1888,7 @@ def build_arrive_together_action(
     from ..actions import ArriveTogetherAction  # noqa: PLC0415
     from ..trajectory.authoring import authored_optional_place  # noqa: PLC0415
     from ..actions import MeetingPoint  # noqa: PLC0415
+    from ..actions import ArrivalStart  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1917,6 +1918,7 @@ def build_arrive_together_action(
         max_acceleration_mps2=params["max_acceleration_mps2"],
         max_deceleration_mps2=params["max_deceleration_mps2"],
         max_speed_ms=params["max_speed_ms"],
+        start=ArrivalStart[str(params["start"]).upper()],
         partner_reference_ahead_m=params["partner_reference_ahead_m"],
         across_partner_m=params["across_partner_m"],
         actor_reference_ahead_m=params["actor_reference_ahead_m"],

@@ -2941,6 +2941,13 @@ _MEETING_POINTS: tuple[SelectOption, ...] = (
     SelectOption("paths_cross", "Where the paths cross"),
 )
 
+#: Mirrors ``ArrivalStart``; ``test_authoring_registry`` keeps the two in
+#: step.
+_ARRIVAL_STARTS: tuple[SelectOption, ...] = (
+    SelectOption("gentle", "Gently, from now"),
+    SelectOption("hold", "Hold, then at full rate"),
+)
+
 
 def _arrival_place_fields(prefix: str, whose: str) -> tuple[FieldSpec, ...]:
     """The place fields of one of an Arrive Together card's points: a route
@@ -3134,6 +3141,21 @@ register_action_spec(
                 required=False,
                 unit="m/s",
                 help="Set a pedestrian's to what it can walk or run.",
+            ),
+            FieldSpec(
+                name="start",
+                label="Start",
+                kind="select",
+                options=_ARRIVAL_STARTS,
+                default="gentle",
+                required=False,
+                help=(
+                    "How it changes to the final speed: at the gentlest rate "
+                    "that arrives on time, from now; or keep its speed (stand, "
+                    "from rest) and change at Max acceleration / deceleration "
+                    "at the latest moment -- a Euro NCAP target launched at "
+                    "its run-up acceleration."
+                ),
             ),
             FieldSpec(
                 name="partner_reference_ahead_m",
