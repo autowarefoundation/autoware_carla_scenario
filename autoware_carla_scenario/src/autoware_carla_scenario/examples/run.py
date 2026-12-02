@@ -5324,7 +5324,8 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
             _hydra_main()
         finally:
             if reserved is not None:
-                _remove_if_empty(reserved)
+                # outputs/<date>/<time>: its date and root too, if empty.
+                _remove_if_empty(reserved, parents=2)
         _exit_if_multirun_failed()
 
 

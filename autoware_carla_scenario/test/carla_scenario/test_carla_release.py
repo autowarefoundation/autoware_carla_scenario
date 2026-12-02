@@ -64,6 +64,16 @@ def test_the_default_is_left_to_a_choice_made(monkeypatch: pytest.MonkeyPatch) -
     assert os.environ[CARLA_REF_ENV] == carla_release.DEFAULT_CARLA_REF
 
 
+@pytest.mark.parametrize("value", ["", " ", "\t\n"])
+def test_an_empty_choice_is_no_choice(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """typesafe_carla reads an empty value as its own default, ue5-dev (#2778)."""
+    monkeypatch.setenv(CARLA_REF_ENV, value)
+    carla_release.select_default_client()
+    assert os.environ[CARLA_REF_ENV] == carla_release.DEFAULT_CARLA_REF
+
+
 def test_importing_the_package_selects_the_10_client() -> None:
     """Before typesafe_carla is imported, so its LibCarla is the 1.0 one."""
     env = {k: v for k, v in os.environ.items() if k != CARLA_REF_ENV}

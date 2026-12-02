@@ -99,6 +99,26 @@ def test_an_unused_directory_is_removed_and_a_used_one_kept(frozen: Path) -> Non
     assert used.is_dir()
 
 
+def test_an_unused_directory_s_empty_parents_are_removed(frozen: Path) -> None:
+    # A refused run leaves no empty outputs/<date> (#2778), but a parent
+    # that holds anything else is kept.
+    _, unused = run._reserve_hydra_output_dir(["scenario"])
+    assert unused is not None
+    run._remove_if_empty(unused, parents=2)
+    assert not (frozen / "outputs").exists()
+    _, unused = run._reserve_hydra_output_dir(["scenario"])
+    assert unused is not None
+    (frozen / "outputs" / "keep").write_text("")
+    run._remove_if_empty(unused, parents=2)
+    assert not (frozen / "outputs" / "2026-03-13").exists()
+    assert (frozen / "outputs" / "keep").is_file()
+    _, unused = run._reserve_hydra_output_dir(["scenario"])
+    _, used = run._reserve_hydra_output_dir(["scenario"])
+    assert unused is not None
+    run._remove_if_empty(unused, parents=2)
+    assert used is not None and used.is_dir()
+
+
 #: ``scenario`` through Hydra, with the run of a scenario faked and the clock
 #: frozen at 12:00:00: it prints the directory Hydra ran it in.
 _APP = """
@@ -190,7 +210,8 @@ def test_a_run_hydra_refuses_leaves_no_directory(tmp_path: Path) -> None:
         check=False,
     )
     assert proc.returncode != 0
-    assert list((tmp_path / "outputs" / "2026-03-13").iterdir()) == []
+    # Neither the reserved directory nor its date and root are left (#2778).
+    assert not (tmp_path / "outputs").exists()
 
 
 # ---------------------------------------------------------------------------

@@ -756,8 +756,17 @@ def main(
     ``--allow-unrecorded``), ``--scenario`` is not ``--document``'s id, or
     an output (``--markdown``, ``--json``) cannot be written.  The JSON
     (``--json``) lists the records that could not be read, the outputs that
-    could not be written and the exit code too.
+    could not be written and the exit code too.  Ctrl-C prints one line,
+    not a traceback, and exits 130 (#2778).
     """
+    try:
+        return _main(argv, prog)
+    except KeyboardInterrupt:
+        print(f"{prog or 'scenario-gate'}: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
+
+
+def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
     parser = _parser(prog)
     args = parser.parse_args(argv)
     if len(args.runs) > 2:

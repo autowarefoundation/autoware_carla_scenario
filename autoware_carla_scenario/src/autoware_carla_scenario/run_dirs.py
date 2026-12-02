@@ -159,13 +159,20 @@ def reserve_timestamped_dir(
         return candidate
 
 
-def _remove_if_empty(directory: Path) -> None:
+def _remove_if_empty(directory: Path, parents: int = 0) -> None:
     """Remove *directory* when nothing was written in it (Hydra refused the
-    overrides before its job started); keep it otherwise."""
-    try:
-        directory.rmdir()
-    except OSError:
-        pass
+    overrides before its job started); keep it otherwise.
+
+    Then its first *parents* parents, each while it is left empty: 2 for a
+    reserved ``{root}/{date}/{time}``, so a refused run leaves no empty
+    ``{root}/{date}`` (nor ``{root}``) behind (#2778).
+    """
+    for _ in range(parents + 1):
+        try:
+            directory.rmdir()
+        except OSError:
+            return
+        directory = directory.parent
 
 
 def _batch_output_dir_refusal(output_dir: Path, resume_into: Path | None) -> str | None:

@@ -1948,7 +1948,8 @@ gives each scenario's reason).
 
 The exit status is 0 when no route leaves the ODD, 1 when one does, and 2
 when a route could not be planned (no goal, no path, a lanelet the map does
-not have, no Lanelet2 map) or the ODD could not be read.
+not have, no Lanelet2 map) or the ODD could not be read. Ctrl-C prints
+`scenario-odd: interrupted` and exits 130, in every `scenario-odd` command.
 
 From Python:
 

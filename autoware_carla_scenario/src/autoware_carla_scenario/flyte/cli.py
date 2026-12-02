@@ -292,7 +292,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """The ``scenario-flyte`` command."""
+    """The ``scenario-flyte`` command.
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778)."""
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("scenario-flyte: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
+
+
+def _main(argv: list[str] | None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.command == "tasks":
