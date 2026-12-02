@@ -3858,27 +3858,29 @@ same action means "every lane outside a junction" on any map:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ElapsedTimeCondition</span><span class="p">,</span> <span class="n">TrafficSinkAction</span><span class="p">,</span> <span class="n">TrafficSourceAction</span>
 <a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>
 <a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="n">not_in_junction</span> <span class="o">=</span> <span class="p">[{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"not"</span><span class="p">,</span> <span class="s2">"constraint"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"is_junction"</span><span class="p">}}]</span>
-<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>
-<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="c1"># Placed during initialization, then no more: register_init runs once.</span>
-<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_init</span><span class="p">(</span><span class="n">TrafficSourceAction</span><span class="p">(</span><span class="n">not_in_junction</span><span class="p">,</span> <span class="n">initial_vehicles</span><span class="o">=</span><span class="mi">20</span><span class="p">))</span>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="c1"># The ends of the map's roads: lanelets with no successor.</span>
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="n">dead_ends</span> <span class="o">=</span> <span class="p">[{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"not"</span><span class="p">,</span> <span class="s2">"constraint"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"previous_of"</span><span class="p">,</span>
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>              <span class="s2">"constraints"</span><span class="p">:</span> <span class="p">[{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"lanelet_length"</span><span class="p">,</span> <span class="s2">"value"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">}]}}]</span>
 <a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>
-<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="c1"># Six a minute during the first 30 s of the run, at most 30 on the road.</span>
-<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
-<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a>    <span class="n">TrafficSourceAction</span><span class="p">(</span>
-<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>        <span class="n">not_in_junction</span><span class="p">,</span>
-<a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a>        <span class="n">vehicles_per_minute</span><span class="o">=</span><span class="mf">6.0</span><span class="p">,</span>
-<a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a>        <span class="n">max_vehicles</span><span class="o">=</span><span class="mi">30</span><span class="p">,</span>
-<a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a>        <span class="n">until</span><span class="o">=</span><span class="n">ElapsedTimeCondition</span><span class="p">(</span><span class="mf">30.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"first_30s"</span><span class="p">),</span>
-<a id="__codelineno-17-15" name="__codelineno-17-15" href="#__codelineno-17-15"></a>    <span class="p">)</span>
-<a id="__codelineno-17-16" name="__codelineno-17-16" href="#__codelineno-17-16"></a><span class="p">)</span>
-<a id="__codelineno-17-17" name="__codelineno-17-17" href="#__codelineno-17-17"></a>
-<a id="__codelineno-17-18" name="__codelineno-17-18" href="#__codelineno-17-18"></a><span class="c1"># Removed at the ends of the map's roads for the whole run.</span>
-<a id="__codelineno-17-19" name="__codelineno-17-19" href="#__codelineno-17-19"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
-<a id="__codelineno-17-20" name="__codelineno-17-20" href="#__codelineno-17-20"></a>    <span class="n">TrafficSinkAction</span><span class="p">(</span>
-<a id="__codelineno-17-21" name="__codelineno-17-21" href="#__codelineno-17-21"></a>        <span class="p">[{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"not"</span><span class="p">,</span> <span class="s2">"constraint"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"previous_of"</span><span class="p">,</span>
-<a id="__codelineno-17-22" name="__codelineno-17-22" href="#__codelineno-17-22"></a>          <span class="s2">"constraints"</span><span class="p">:</span> <span class="p">[{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"lanelet_length"</span><span class="p">,</span> <span class="s2">"value"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">}]}}]</span>
-<a id="__codelineno-17-23" name="__codelineno-17-23" href="#__codelineno-17-23"></a>    <span class="p">)</span>
-<a id="__codelineno-17-24" name="__codelineno-17-24" href="#__codelineno-17-24"></a><span class="p">)</span>
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="c1"># Placed during initialization, then no more: register_init runs once.</span>
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="c1"># avoid=dead_ends keeps them off the sink below, which would remove them.</span>
+<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_init</span><span class="p">(</span>
+<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>    <span class="n">TrafficSourceAction</span><span class="p">(</span><span class="n">not_in_junction</span><span class="p">,</span> <span class="n">initial_vehicles</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span> <span class="n">avoid</span><span class="o">=</span><span class="n">dead_ends</span><span class="p">)</span>
+<a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a><span class="p">)</span>
+<a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a>
+<a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a><span class="c1"># Six a minute during the first 30 s of the run, at most 30 on the road.</span>
+<a id="__codelineno-17-15" name="__codelineno-17-15" href="#__codelineno-17-15"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
+<a id="__codelineno-17-16" name="__codelineno-17-16" href="#__codelineno-17-16"></a>    <span class="n">TrafficSourceAction</span><span class="p">(</span>
+<a id="__codelineno-17-17" name="__codelineno-17-17" href="#__codelineno-17-17"></a>        <span class="n">not_in_junction</span><span class="p">,</span>
+<a id="__codelineno-17-18" name="__codelineno-17-18" href="#__codelineno-17-18"></a>        <span class="n">vehicles_per_minute</span><span class="o">=</span><span class="mf">6.0</span><span class="p">,</span>
+<a id="__codelineno-17-19" name="__codelineno-17-19" href="#__codelineno-17-19"></a>        <span class="n">max_vehicles</span><span class="o">=</span><span class="mi">30</span><span class="p">,</span>
+<a id="__codelineno-17-20" name="__codelineno-17-20" href="#__codelineno-17-20"></a>        <span class="n">avoid</span><span class="o">=</span><span class="n">dead_ends</span><span class="p">,</span>
+<a id="__codelineno-17-21" name="__codelineno-17-21" href="#__codelineno-17-21"></a>        <span class="n">until</span><span class="o">=</span><span class="n">ElapsedTimeCondition</span><span class="p">(</span><span class="mf">30.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"first_30s"</span><span class="p">),</span>
+<a id="__codelineno-17-22" name="__codelineno-17-22" href="#__codelineno-17-22"></a>    <span class="p">)</span>
+<a id="__codelineno-17-23" name="__codelineno-17-23" href="#__codelineno-17-23"></a><span class="p">)</span>
+<a id="__codelineno-17-24" name="__codelineno-17-24" href="#__codelineno-17-24"></a>
+<a id="__codelineno-17-25" name="__codelineno-17-25" href="#__codelineno-17-25"></a><span class="c1"># Removed at the ends of the map's roads for the whole run.</span>
+<a id="__codelineno-17-26" name="__codelineno-17-26" href="#__codelineno-17-26"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span><span class="n">TrafficSinkAction</span><span class="p">(</span><span class="n">dead_ends</span><span class="p">))</span>
 </code></pre></div>
 <ul>
 <li><strong>Where they act</strong> is the lanelets vehicles drive on that the constraints
@@ -3894,6 +3896,25 @@ same action means "every lane outside a junction" on any map:</p>
   by its up-front check, where null builds no source or sink and <code>false</code> or
   <code>''</code> is refused, naming the key (#2191); so is a <code>source</code> or <code>sink</code> block
   that is <code>false</code>, <code>''</code> or <code>0</code> rather than a mapping or null.</li>
+<li><strong>A source keeps clear of its sink.</strong> A vehicle placed where a sink acts is
+  removed on the sink's next tick -- density lost, with <code>max_vehicles</code> and
+  <code>min_gap_m</code> spent on it -- and "not a junction" and "no successor" both hold
+  a long dead-end road. So <code>TrafficSourceAction(..., avoid=&lt;the sink's
+  constraints&gt;)</code> leaves every lanelet those constraints match out of the
+  source's region, and takes no spot that lies on one of them: the two
+  overlap where they share a lanelet id, and also where a source lanelet's
+  shape overlaps a sink lanelet's (as two private road lanelets on the
+  fixture map do), since the sink removes a vehicle by where it is. The run's
+  sources do this with <code>background_traffic.sink.constraints</code>, whatever the
+  config says (#2765), for the whole of their run: they keep off the sink's
+  lanelets after <code>sink.stop_after_seconds</code> has ended the sink, too. The
+  source's lanelets are anded with <code>not</code> the sink's and come out in the same
+  sorted order, so where the source and sink do not overlap the seeded draws
+  are the same as without <code>avoid</code>. A source left with no lanelet -- one wholly
+  inside its sink -- places none, with a warning naming it, as any source or
+  sink whose region matches no vehicle lanelet does. The scenario editor's
+  Traffic Source node has no <code>avoid</code> yet: a source placed there with a sink
+  does not keep clear of it.</li>
 <li><strong>When they act</strong> is the trigger (<code>condition</code>) and the end condition
   (<code>until</code>), as for every action. With no <code>until</code> a source or sink runs until
   the scenario ends, as OpenSCENARIO's do; with one, it stops on the first tick
@@ -4957,7 +4978,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 15:03:23 UTC"><span class="timeago" datetime="2026-12-01T15:03:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 15:03:23 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 11:24:27 UTC"><span class="timeago" datetime="2026-12-02T11:24:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 11:24:27 UTC">2026-12-02</span>
   </span>
 
     
