@@ -4416,6 +4416,10 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
     * a :class:`TrafficSinkAction` removing them on ``sink.constraints``, ended
       by ``sink.stop_after_seconds`` when given.
 
+    The sources keep clear of the sink (``avoid=sink.constraints``): they
+    place no vehicle on a lanelet the sink matches, nor anywhere it would take
+    one off on its next tick (#2765).
+
     So ``background_traffic.enabled=true`` turns it on for any run, and
     ``background_traffic.source.vehicles_per_minute=0`` keeps it to the vehicles
     placed during initialization.
@@ -4458,6 +4462,9 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
             min_gap_m=min_gap_m,
             blueprint=source.get("blueprint"),
             seed=seed,
+            # The sink would take a vehicle placed on it off on its next tick
+            # (#2765); None (no sink) avoids nothing.
+            avoid=sink_constraints or None,
             label=label,
             until=(
                 until(checked.source_stop_after_seconds, "background_source_ends")

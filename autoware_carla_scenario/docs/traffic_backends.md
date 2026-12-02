@@ -843,9 +843,15 @@ same action means "every lane outside a junction" on any map:
 from autoware_carla_scenario import ElapsedTimeCondition, TrafficSinkAction, TrafficSourceAction
 
 not_in_junction = [{"type": "not", "constraint": {"type": "is_junction"}}]
+# The ends of the map's roads: lanelets with no successor.
+dead_ends = [{"type": "not", "constraint": {"type": "previous_of",
+              "constraints": [{"type": "lanelet_length", "value": 0.0}]}}]
 
 # Placed during initialization, then no more: register_init runs once.
-self.register_init(TrafficSourceAction(not_in_junction, initial_vehicles=20))
+# avoid=dead_ends keeps them off the sink below, which would remove them.
+self.register_init(
+    TrafficSourceAction(not_in_junction, initial_vehicles=20, avoid=dead_ends)
+)
 
 # Six a minute during the first 30 s of the run, at most 30 on the road.
 self.register_pre_tick(
@@ -853,17 +859,13 @@ self.register_pre_tick(
         not_in_junction,
         vehicles_per_minute=6.0,
         max_vehicles=30,
+        avoid=dead_ends,
         until=ElapsedTimeCondition(30.0, label="first_30s"),
     )
 )
 
 # Removed at the ends of the map's roads for the whole run.
-self.register_pre_tick(
-    TrafficSinkAction(
-        [{"type": "not", "constraint": {"type": "previous_of",
-          "constraints": [{"type": "lanelet_length", "value": 0.0}]}}]
-    )
-)
+self.register_pre_tick(TrafficSinkAction(dead_ends))
 ```
 
 - **Where they act** is the lanelets vehicles drive on that the constraints
@@ -879,6 +881,19 @@ self.register_pre_tick(
   by its up-front check, where null builds no source or sink and `false` or
   `''` is refused, naming the key (#2191); so is a `source` or `sink` block
   that is `false`, `''` or `0` rather than a mapping or null.
+- **A source keeps clear of its sink.** A vehicle placed where a sink acts is
+  removed on the sink's next tick -- density lost, with `max_vehicles` and
+  `min_gap_m` spent on it -- and "not a junction" and "no successor" both hold
+  a long dead-end road. So `TrafficSourceAction(..., avoid=<the sink's
+  constraints>)` leaves every lanelet those constraints match out of the
+  source's region, and takes no spot that lies on one of them where another
+  lanelet overlaps it. The run's sources do this with
+  `background_traffic.sink.constraints`, whatever the config says (#2765). The
+  source's lanelets are anded with `not` the sink's and come out in the same
+  sorted order, so where the source and sink do not overlap the seeded draws
+  are the same as without `avoid`. A source left with no lanelet -- one wholly
+  inside its sink -- places none, with a warning, as any region that matches
+  no vehicle lanelet does.
 - **When they act** is the trigger (`condition`) and the end condition
   (`until`), as for every action. With no `until` a source or sink runs until
   the scenario ends, as OpenSCENARIO's do; with one, it stops on the first tick

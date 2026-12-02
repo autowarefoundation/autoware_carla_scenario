@@ -198,7 +198,16 @@ class LaneletRegion:
             self._ids = find_matching_lanelets(
                 parsed, lanelet_map, manager.routing_graph
             )
-            logger.info("Background traffic region: %d lanelet(s)", len(self._ids))
+            if self._ids:
+                logger.info("Background traffic region: %d lanelet(s)", len(self._ids))
+            else:
+                # A source places nothing on it and a sink removes nothing:
+                # said, rather than a run without the traffic it asked for
+                # and no word why (#2765: a source wholly inside its sink).
+                logger.warning(
+                    "Background traffic region: the constraints match no "
+                    "vehicle lanelet on this map"
+                )
         return self._ids
 
     def contains(self, x: float, y: float, z: Optional[float] = None) -> bool:
@@ -293,6 +302,14 @@ class TrafficSourceAction(_BackendAction):
         seed: Seeds the choice of lanelet and position, for a reproducible run;
             ``None`` (default) takes the run's seed
             (:mod:`~autoware_carla_scenario.seed`).
+        avoid: A sink's constraints, which the source keeps clear of: no
+            lanelet they match is part of its region, and a spot on one of
+            their lanelets -- where another lanelet of the region overlaps
+            it -- is not taken, so the sink does not remove a vehicle on its
+            next tick that the source has just placed (#2765).  The source's
+            lanelets are the same, in the same order, where the two do not
+            overlap, so are its seeded draws.  ``None`` (default) or an empty
+            list avoids nothing.
         label, condition, timing, once, until, reissue: as for
             :class:`~autoware_carla_scenario.actions.base.BaseAction`, except
             that with no *until* it runs until the scenario ends.  It reissues
@@ -308,6 +325,7 @@ class TrafficSourceAction(_BackendAction):
     """
 
     _region: LaneletRegion
+    _avoid: Optional[LaneletRegion]
     _initial: int
     _rate: float
     _max: Optional[int]
@@ -332,6 +350,7 @@ class TrafficSourceAction(_BackendAction):
         min_gap_m: float = 15.0,
         blueprint: Optional[str] = None,
         seed: Optional[int] = None,
+        avoid: Optional[Constraints] = None,
         label: str = "traffic_source",
         condition: Optional[BaseCondition] = None,
         timing: TickTiming = TickTiming.PRE_TICK,
@@ -369,7 +388,22 @@ class TrafficSourceAction(_BackendAction):
             until=until,
             reissue=reissue,
         )
-        self._region = LaneletRegion(constraints)
+        avoided = [] if avoid is None else parse_constraints(avoid, "avoid")
+        if avoided:
+            from ..sweeper.constraints import (  # noqa: PLC0415
+                AndConstraint,
+                NotConstraint,
+            )
+
+            # Anded with the source's own: find_matching_lanelets gives the
+            # lanelets sorted, so dropping the avoided ones leaves the rest in
+            # their order (#2765).
+            outside = NotConstraint(constraint=AndConstraint(tuple(avoided)))
+            self._region = LaneletRegion([*parse_constraints(constraints), outside])
+            self._avoid: Optional[LaneletRegion] = LaneletRegion(avoided)
+        else:
+            self._region = LaneletRegion(constraints)
+            self._avoid = None
         self._initial = initial_vehicles
         self._rate = vehicles_per_minute / 60.0
         self._max = max_vehicles
@@ -464,6 +498,11 @@ class TrafficSourceAction(_BackendAction):
             else:
                 s = length / 2
             pose = to_carla_world(Lanelet2Pose(lanelet_id=lanelet_id, s=s))
+            # On a lanelet of the region that overlaps an avoided one: the
+            # sink would remove the vehicle on its next tick (#2765).
+            avoid = self._avoid
+            if avoid is not None and avoid.contains(pose.x, pose.y, pose.z):
+                continue
             if _too_near(pose.x, pose.y, pose.z, occupied, self._min_gap):
                 continue
             handle: Optional[str] = None
