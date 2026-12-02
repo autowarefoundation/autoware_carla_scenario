@@ -629,23 +629,31 @@ class _SensorDevice:
         """*revolution*'s points (tagged with their arc) as a spinning sensor's,
         and the time its first ray fires."""
         ids = revolution[:, 4].astype(np.int64)
-        known = np.array(sorted(self._arcs), np.int64)
-        index = np.searchsorted(known, ids)
-        arcs = [self._arcs[int(k)] for k in known]
-        measured = np.array([a[0] for a in arcs])[index]
-        motion = np.array([a[1] for a in arcs])[index]
-        period = self._revolution.period  # type: ignore[union-attr]
-        rays = ray_times(revolution, period)
-        # The start that centres the rays' times on the measuring times, kept
-        # on the sensor's period.
-        start = steady_revolution_start(
-            float(np.mean(measured - rays)), self._last_start, period
-        )
-        self._last_start = start
-        # Arcs before the last one in this revolution are sent whole.
-        for k in [k for k in self._arcs if k < int(ids.max())]:
-            del self._arcs[k]
-        return spin_lidar_points(revolution, measured, motion, start, rays), start
+        last = int(ids.max())
+        try:
+            known = np.array(sorted(self._arcs), np.int64)
+            index = np.searchsorted(known, ids)
+            arcs = [self._arcs[int(k)] for k in known]
+            measured = np.array([a[0] for a in arcs])[index]
+            motion = np.array([a[1] for a in arcs])[index]
+            period = self._revolution.period  # type: ignore[union-attr]
+            rays = ray_times(revolution, period)
+            # The start that centres the rays' times on the measuring times,
+            # kept on the sensor's period.
+            start = steady_revolution_start(
+                float(np.mean(measured - rays)), self._last_start, period
+            )
+            self._last_start = start
+            return (
+                spin_lidar_points(revolution, measured, motion, start, rays),
+                start,
+            )
+        finally:
+            # Arcs before the last one in this revolution are sent whole --
+            # or failed: a stream failing every revolution must not keep
+            # them all (#2742).
+            for k in [k for k in self._arcs if k < last]:
+                del self._arcs[k]
 
     def _send(self, message: Any) -> None:
         try:
@@ -721,7 +729,9 @@ def _discard(
 def _reply(link: Any, conn: Optional[int], message: Mapping[str, Any]) -> None:
     """Send *message* on *link* to connection *conn* (:meth:`RunnerLink.send`
     drops it once *conn* is not the current one); to whichever run is
-    connected when *conn* is ``None``."""
+    connected when *conn* is ``None`` (test-only: a test's two-item event,
+    or its fake link, which takes no *conn*; :class:`RunnerLink`'s events
+    always carry one)."""
     if conn is None:
         link.send(message)
     else:
@@ -807,9 +817,11 @@ class HilsBridge:
         #: Whether the ECUs' commands go to the run (after its ``ready``).
         self._forwarding = False
         #: The number of the connection whose run the scenario is
-        #: (:data:`~.link.Event`; ``None`` for an event without one): the
-        #: commands go to that connection only, never to the next run's
-        #: (under :attr:`_forward_lock`, #2742).
+        #: (:data:`~.link.Event`), ``None`` between scenarios: the commands go
+        #: to that connection only, never to the next run's (under
+        #: :attr:`_forward_lock`, #2742).  ``None`` during a scenario only
+        #: for a test's event without a number, or one the ego appearing
+        #: started, which forwards nothing.
         self._run_conn: Optional[int] = None
         #: The ECUs' command fields merged, and how many times they changed
         #: (under :attr:`_command_lock`, which is never held while sending).
@@ -1264,6 +1276,7 @@ class HilsBridge:
         with self._forward_lock:
             # A command being sent finishes first: none follows ``ended``.
             self._forwarding = False
+            self._run_conn = None
         for sensor_device in self._sensors:
             try:
                 sensor_device.detach()
@@ -1495,6 +1508,8 @@ class HilsBridge:
         skipped (its ``gone`` follows it on the queue, #2742).
         """
         kind, message, *rest = event
+        # A two-item event (no connection number) is test-only: the tests
+        # drive _handle directly; RunnerLink's events always carry one.
         conn: Optional[int] = rest[0] if rest else None
         link = self._link
         if kind == "connect":

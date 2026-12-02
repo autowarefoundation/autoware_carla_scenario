@@ -4094,6 +4094,83 @@ def test_the_bridge_skips_a_start_whose_run_has_gone(world: _World, dbc: Path) -
         bridge.close()
 
 
+def test_a_run_gone_during_its_start_gets_nothing_sent_to_the_next(
+    world: _World, dbc: Path
+) -> None:
+    # End to end: run A goes while the bridge is inside A's _begin (its
+    # warmup steps), run B connects and starts.  B gets its own ready and
+    # its own commands only; A's ready and A's command are dropped (#2742).
+    import queue as queue_module
+
+    from autoware_carla_scenario.hils.link import RunnerLink
+    from autoware_carla_scenario.hils.protocol import LineReader
+
+    document = _hils_config(_mem(), dbc, lifecycle={})
+    bridge = _bridge(document, world)
+    events: "queue_module.Queue[Any]" = queue_module.Queue()
+    bridge._events = events
+    link = RunnerLink("127.0.0.1:0", events)
+    bridge._link = link
+    entered, release = threading.Event(), threading.Event()
+    starts: List[str] = []
+
+    def steps(phase: str, strict: bool) -> None:
+        if phase != "warmup":
+            return
+        starts.append("warmup")
+        if len(starts) == 1:
+            entered.set()
+            assert release.wait(5.0)
+            # An ECU command merged during A's warmup goes out with A's ready.
+            with bridge._command_lock:
+                bridge._command = {"steer": 0.7}
+                bridge._command_version += 1
+
+    bridge._run_steps = steps
+    stop = threading.Event()
+
+    def serve() -> None:
+        while not stop.is_set():
+            bridge.handle_events()
+            time.sleep(0.01)
+
+    link.start()
+    server = _start(serve)
+    port = link.address[1]
+    try:
+        a = _greeted(port)
+        a.sendall(b'{"type": "start", "scenario": "A", "ego_id": 1}\n')
+        assert entered.wait(5.0)
+        a.close()  # A gives up (its ready timeout) while A's start is served
+        assert _until(lambda: not link.connected)
+        b = _greeted(port)
+        with b:
+            b.sendall(b'{"type": "start", "scenario": "B", "ego_id": 1}\n')
+            time.sleep(0.2)
+            release.set()
+            reader = LineReader(b)
+            got: List[Any] = []
+
+            def has(n: int) -> bool:
+                got.extend(reader.read(timeout=0.1))
+                return len(got) >= n
+
+            assert _until(lambda: has(1))
+            assert [m["type"] for m in got] == ["ready"]
+            assert _until(lambda: bridge.active and len(starts) == 2)
+            with bridge._command_lock:
+                bridge._command = {"steer": 0.2}
+                bridge._command_version += 1
+            bridge._forward()
+            assert _until(lambda: has(2))
+            assert [m["type"] for m in got] == ["ready", "command"]
+            assert got[1]["steer"] == 0.2
+    finally:
+        stop.set()
+        server.join(5.0)
+        bridge.close()
+
+
 def test_a_run_ends_on_a_broken_reply_from_the_bridge() -> None:
     bridge = _ScriptedBridge([])
     entity = _entity(bridge.port)
