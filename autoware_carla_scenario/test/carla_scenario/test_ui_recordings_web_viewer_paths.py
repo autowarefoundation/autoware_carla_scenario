@@ -185,3 +185,120 @@ def test_without_every_file_there_is_no_local_package(
     cache = _package(tmp_path / "cache", omit=omit)
     assert local_package("", cache) is None
     assert local_package("", tmp_path / "missing") is None
+
+
+# ── A setting that is not a complete viewer (#2721) ─────────────────────────
+
+
+def test_an_incomplete_directory_names_the_missing_files(tmp_path: Path) -> None:
+    named = tmp_path / "named"
+    named.mkdir()
+    (named / "index.js").write_text("x", encoding="utf-8")
+    assert web_viewer_paths.missing_files(named) == [
+        "re_viewer.js",
+        "re_viewer_bg.wasm",
+        "package.json",
+    ]
+    problem = web_viewer_paths.setting_problem(str(named))
+    assert problem is not None
+    assert "re_viewer.js, re_viewer_bg.wasm, package.json" in problem
+    assert "index.js," not in problem
+
+
+def test_an_incomplete_package_directory_inside_is_named(tmp_path: Path) -> None:
+    inner = _package(tmp_path / "unpacked" / "package", omit="re_viewer.js")
+    problem = web_viewer_paths.setting_problem(str(tmp_path / "unpacked"))
+    assert problem is not None
+    assert f"{inner} lacks re_viewer.js;" in problem
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_a_missing_directory_is_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    setting = "typo" if relative else "~/typo-viewer"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    problem = web_viewer_paths.setting_problem(setting)
+    assert problem is not None
+    assert "names no directory" in problem
+    assert "falls back" in problem
+
+
+def test_a_missing_absolute_path_is_used_as_a_url(tmp_path: Path) -> None:
+    problem = web_viewer_paths.setting_problem(str(tmp_path / "typo"))
+    assert problem is not None
+    assert f"asks for {tmp_path / 'typo'}/index.js" in problem
+    assert "if this is not a mirror path on this host" in problem
+    assert web_viewer_paths.is_mirror_path(str(tmp_path / "typo"))
+
+
+def test_only_an_absolute_path_naming_no_directory_is_a_mirror_path(
+    tmp_path: Path,
+) -> None:
+    assert web_viewer_paths.is_mirror_path("/static/rerun-wv")
+    assert not web_viewer_paths.is_mirror_path(str(tmp_path))
+    assert not web_viewer_paths.is_mirror_path("typo")
+    assert not web_viewer_paths.is_mirror_path("~/typo-viewer")
+    assert not web_viewer_paths.is_mirror_path("https://mirror.example/wv")
+
+
+@pytest.mark.parametrize(
+    "setting", ["", "none", "Off", "https://mirror.example/wv", "http://m/wv"]
+)
+def test_settings_naming_no_path_are_no_problem(setting: str) -> None:
+    assert web_viewer_paths.setting_problem(setting) is None
+
+
+def test_a_complete_directory_is_no_problem(tmp_path: Path) -> None:
+    assert web_viewer_paths.setting_problem(str(_package(tmp_path / "v"))) is None
+
+
+def test_the_viewer_warns_once_per_setting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(recordings, "_warned_settings", set())
+    monkeypatch.setenv("VIEWER_CACHE_DIR", str(tmp_path / "cache"))
+    named = tmp_path / "named"
+    named.mkdir()
+    (named / "index.js").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("VIEWER_RERUN_WEB_VIEWER", str(named))
+    with caplog.at_level("WARNING", logger=recordings.logger.name):
+        for _ in range(3):
+            assert recordings.web_viewer().source == "cdn"
+    warnings = [r.getMessage() for r in caplog.records if "lacks" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "re_viewer.js, re_viewer_bg.wasm, package.json" in warnings[0]
+    assert all(r.levelname == "WARNING" for r in caplog.records)
+    caplog.clear()
+    monkeypatch.setenv("VIEWER_RERUN_WEB_VIEWER", "~/typo-viewer")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with caplog.at_level("INFO", logger=recordings.logger.name):
+        assert recordings.web_viewer().source == "cdn"
+    noted = [r for r in caplog.records if "names no directory" in r.getMessage()]
+    assert [r.levelname for r in noted] == ["WARNING"]
+    caplog.clear()
+    # An absolute path naming no directory may be a mirror on this host:
+    # noted at INFO, once.
+    monkeypatch.setenv("VIEWER_RERUN_WEB_VIEWER", str(tmp_path / "typo"))
+    with caplog.at_level("INFO", logger=recordings.logger.name):
+        assert recordings.web_viewer().source == "url"
+        assert recordings.web_viewer().source == "url"
+    noted = [r for r in caplog.records if "used as a URL" in r.getMessage()]
+    assert [r.levelname for r in noted] == ["INFO"]
+
+
+def test_the_app_serves_exactly_the_files_a_copy_must_hold() -> None:
+    from autoware_carla_scenario.ui import app as app_module
+
+    served = app_module._WEB_VIEWER_FILES
+    assert set(served) == set(web_viewer_paths._WEB_VIEWER_FILES) | {"re_viewer"}
+    assert {file for file, _ in served.values()} == set(
+        web_viewer_paths._WEB_VIEWER_FILES
+    )
+    assert served["re_viewer"] == ("re_viewer.js", "text/javascript")
+    assert served["re_viewer_bg.wasm"] == ("re_viewer_bg.wasm", "application/wasm")
+    assert served["package.json"] == ("package.json", "application/json")
+    assert served["index.js"] == ("index.js", "text/javascript")

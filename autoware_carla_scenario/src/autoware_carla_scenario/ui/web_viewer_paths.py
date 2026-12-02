@@ -35,8 +35,11 @@ __all__ = [
     "WebViewer",
     "cdn_url",
     "configured_viewer",
+    "is_mirror_path",
     "local_package",
+    "missing_files",
     "recording_path",
+    "setting_problem",
     "web_viewer_cache_dir",
 ]
 
@@ -55,6 +58,9 @@ _ENV_WEB_VIEWER = "VIEWER_RERUN_WEB_VIEWER"
 _ENV_CACHE = "VIEWER_CACHE_DIR"
 
 _TRAJECTORY = TRAJECTORY_SUFFIX
+
+#: The settings that embed no viewer.
+_NO_VIEWER = ("none", "off", "false", "0")
 
 
 @dataclass(frozen=True)
@@ -86,11 +92,18 @@ def web_viewer_cache_dir(version: str, root: Optional[Path] = None) -> Path:
     return base / "rerun-web-viewer" / version
 
 
-def _complete(directory: Path) -> bool:
+def missing_files(directory: Path) -> list[str]:
+    """The files of the web viewer that *directory* lacks, in
+    :data:`_WEB_VIEWER_FILES`' order."""
+    missing: list[str] = []
     for name in _WEB_VIEWER_FILES:
         if not (directory / name).is_file():
-            return False
-    return True
+            missing.append(name)
+    return missing
+
+
+def _complete(directory: Path) -> bool:
+    return not missing_files(directory)
 
 
 def cdn_url(version: str) -> str:
@@ -100,13 +113,17 @@ def cdn_url(version: str) -> str:
     return f"https://unpkg.com/@rerun-io/web-viewer@{version}"
 
 
+def _is_url(env: str) -> bool:
+    return env.startswith("http://") or env.startswith("https://")
+
+
 def configured_viewer(env: str, version: str) -> Optional[WebViewer]:
     """The viewer the setting *env* (``VIEWER_RERUN_WEB_VIEWER``, stripped)
     names by itself: none (``none``, ``off``, ``false``, ``0``), or a URL (one
     that is not a directory here); ``None`` when it names neither."""
-    if env.lower() in ("none", "off", "false", "0"):
+    if env.lower() in _NO_VIEWER:
         return WebViewer(version, None, "none")
-    is_url = env.startswith("http://") or env.startswith("https://")
+    is_url = _is_url(env)
     if (is_url or env.startswith("/")) and not Path(env).is_dir():
         return WebViewer(version, env.rstrip("/"), "url")
     return None
@@ -126,4 +143,44 @@ def local_package(env: str, cache_dir: Path) -> Optional[Path]:
         )
         if _complete(package):
             return package
+    return None
+
+
+def is_mirror_path(env: str) -> bool:
+    """Whether the setting *env* is an absolute path naming no directory
+    here, which is used as a URL on this app's host: a mirror there, or a
+    mistyped directory (:func:`setting_problem` says which it may be)."""
+    return env.startswith("/") and not Path(env).is_dir()
+
+
+def setting_problem(env: str) -> Optional[str]:
+    """Why the setting *env* (``VIEWER_RERUN_WEB_VIEWER``, stripped), naming
+    a path on this machine, does not give the web viewer it names, or
+    ``None`` when it does (or names none, or a URL): no such directory (an
+    absolute path is then used as a URL on this app's host, which may be
+    meant, a mirror there: see :func:`is_mirror_path`; any other falls back
+    to the cached copy, else the CDN), or a directory without every file of
+    the viewer (named, and the same fallback)."""
+    if not env or env.lower() in _NO_VIEWER or _is_url(env):
+        return None
+    directory = Path(env).expanduser()
+    if not directory.is_dir():
+        if env.startswith("/"):
+            return (
+                f"{_ENV_WEB_VIEWER}={env} is used as a URL on this app's host "
+                f"(the page asks for {env.rstrip('/')}/index.js); if this is "
+                "not a mirror path on this host, the directory it names does "
+                f"not exist: {directory}"
+            )
+        return (
+            f"{_ENV_WEB_VIEWER}={env} names no directory ({directory}); the "
+            "web viewer falls back to the cached copy, else the CDN"
+        )
+    package = directory / "package" if (directory / "package").is_dir() else directory
+    missing = missing_files(package)
+    if missing:
+        return (
+            f"{_ENV_WEB_VIEWER}={env}: {package} lacks {', '.join(missing)}; "
+            "the web viewer falls back to the cached copy, else the CDN"
+        )
     return None

@@ -2451,7 +2451,12 @@ The copy goes to `~/.cache/autoware_carla_scenario/viewer/rerun-web-viewer/<vers
 (`VIEWER_CACHE_DIR` moves the cache) and is used from then on.
 `VIEWER_RERUN_WEB_VIEWER` overrides where the viewer comes from: an unpacked
 copy of the package (a directory), a mirror of it (a URL), or `none` for no
-embedded viewer (the page then names the recording only).
+embedded viewer (the page then names the recording only). A directory that
+lacks a file of the package (`index.js`, `re_viewer.js`, `re_viewer_bg.wasm`,
+`package.json`), or a relative or `~` path naming none, falls back to the
+cached copy, else the CDN, with a warning (once) naming what is missing; an
+absolute path naming no directory is taken as a URL on the viewer's own host
+(a mirror).
 
 ### Results on the ODD
 
@@ -2512,7 +2517,8 @@ session's page) compares two or more sessions of the same scenarios
   - else the same, or run by one session only (new, or gone).
 
   Beside it, the change of each metric (the mean of the last session's runs
-  less the first's; bold when more than 5%), each run's verdict linking to
+  less the first's; bold when it is more than 5% of the first's and more
+  than 0.05), each run's verdict linking to
   its page, and *side by side*: the first run of the first session and the
   last run of the last in two Rerun viewers on one page
   (`/compare/runs?run=type/date/time/index&run=...`).
