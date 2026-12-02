@@ -164,15 +164,31 @@ def _parse_count(name: str, text: str, *, zero_is_none: bool) -> int | None:
 
 
 def _truncate(data: bytes, limit: int | None, *, keep_end: bool = False) -> bytes:
-    """*data*, cut to at most *limit* bytes with a line saying so."""
+    """*data*, cut to at most *limit* bytes with a line saying how many were
+    cut: its start, or its end with *keep_end*.  The line counts the bytes of
+    *data* left out, the room it takes itself included (#2725); under a limit
+    too small to hold it, *data* is cut to the limit without it."""
     if limit is None or len(data) <= limit:
         return data
-    note = f"[... {len(data) - limit} bytes cut (crash report size limit) ...]\n"
-    marker = note.encode()
+    # The newline that ends the kept start before the line.
+    extra = 0 if keep_end else 1
+    cut = len(data) - limit
+    marker = b""
+    room = 0
+    # The count's digits make the line longer, and leave less room: until the
+    # count is that of the room left (it only grows, so this ends).
+    while True:
+        marker = f"[... {cut} bytes cut (crash report size limit) ...]\n".encode()
+        room = limit - len(marker) - extra
+        if room < 0:
+            if keep_end:
+                return data[len(data) - limit :]
+            return data[:limit]
+        if len(data) - room == cut:
+            break
+        cut = len(data) - room
     if keep_end:
-        room = max(limit - len(marker), 0)
         return marker + data[len(data) - room :]
-    room = max(limit - len(marker) - 1, 0)
     return data[:room] + b"\n" + marker
 
 

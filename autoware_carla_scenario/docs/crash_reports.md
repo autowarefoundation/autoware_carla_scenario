@@ -188,7 +188,7 @@ Every report holds the exception with its stack, `traceback.txt` and
 
 | Item | What it adds |
 |---|---|
-| `locals` | the local variables of every frame, in `event.json`; one whose name looks like a secret (`password`, `token`, `api_key`, ...) shows as `[Filtered]`, as does such a field of a breadcrumb's data |
+| `locals` | the local variables of every frame, in `event.json`; one whose name looks like a secret shows as `[Filtered]` (see below), as does such a key of a dict nested in a local, and such a field of a breadcrumb's data |
 | `log` | `log.txt`, and the log records as the event's breadcrumbs |
 | `config` | `config.yaml`, the run's composed config |
 | `environment` | the environment variables that affect a run, in `context.json` and as `export` lines in `repro.sh` |
@@ -204,6 +204,42 @@ export SCENARIO_CRASH_REPORT_ITEMS=all,-locals          # everything but local v
 export SCENARIO_CRASH_REPORT_SEND_ITEMS=log,config,repro  # write all, send less
 ```
 
+A name looks like a secret when, lowercased, it contains `token`,
+`password`, `passwd`, `secret` or `credential` anywhere (`github_token`,
+`db_password`, `client_secret`), or is exactly one of a fixed list that
+includes `api_key`, `apikey`, `access_key`, `private_key`, `auth`,
+`authorization`, `session`, `sessionid`, `cookie` and `csrf`. Containing is
+the safe choice: `tokens`, `token_count`, `max_tokens`, `secretary` and
+`password_file` are filtered too. `key`, `sid` and `auth` count only as the
+whole name, so `lane_key`, `inside` and `author` are kept.
+
+The rule applies to:
+
+- the keys of dicts nested in a local, or in a list of them, a few levels
+  deep;
+- the text the Sentry SDK writes in place of a value it does not walk (a
+  dict nested deeper than five levels, a dataclass, a pydantic model, an
+  `argparse.Namespace`): in that `repr()`, the value of `'password': ...` or
+  `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
+  the text kept;
+- the event's contexts (the run's overrides, such as `db.password=...`);
+- the sent `context.json` and `repro.sh`: an argument or override whose key,
+  or a dotted part of it, looks like a secret (`db.password=...`,
+  `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
+  the sent `repro.sh`, written again from that, says to put the values back;
+- the breadcrumbs' messages, and the sent `log.txt`: a `name=value`, a
+  `repr()` pair as above, or a `name: value` (whose value runs to the end of
+  the line) named like a secret, such as a logged `db.password=...` of a
+  sweep case;
+- `config.yaml`, whose values under a key named like a secret become
+  `[Filtered]` (a config that holds none is written as composed).
+
+It filters the event once, before it is written, so `event.json` and the
+sent event are filtered alike, and `config.yaml` is the same file written
+and sent. The `log.txt`, `context.json` and `repro.sh` written to disk, including those
+of a native-crash report (which is never sent), keep the arguments as given,
+so they can run the case again.
+
 `SCENARIO_CRASH_REPORT_SEND_ITEMS` takes the same form and chooses what is
 sent. Only what a report holds can be sent. The files on disk are written
 whole either way, so you can keep everything locally and send a narrower
@@ -217,8 +253,9 @@ The defaults keep a report useful while bounding what a failing batch can
 write:
 
 - **`MAX_FILE_SIZE` (1 MiB):** applies to `log.txt`, `traceback.txt` and
-  `config.yaml`. A longer file is cut, with a line saying how many bytes were
-  dropped. `log.txt` and `traceback.txt` keep their end, where the error is;
+  `config.yaml`. A longer file is cut to the limit, with a line saying how many
+  bytes were dropped (the room that line takes included); under a limit too
+  small to hold that line, the file is cut without it. `log.txt` and `traceback.txt` keep their end, where the error is;
   `config.yaml` keeps its start. At the default length, `log.txt` fits in this
   limit, and a config is a few kilobytes. `context.json` and `repro.sh` are
   small and never cut: cut, they would be neither JSON nor a script. The
