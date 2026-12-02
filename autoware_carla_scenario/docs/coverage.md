@@ -361,7 +361,8 @@ records and what the drift view compares. The flags, all from openodd's CLI:
 | `--knob-quantity ATTRIBUTE=QUANTITY` | The quantity of `--rules` the knob writing ATTRIBUTE takes its value from (for `--drift-rules`). Repeat for more |
 | `--max-holes N` | Holes listed per item in the report (default: 20) |
 
-`scenario-coverage --help` has the full list.
+`scenario-coverage --help` has the full list. Ctrl-C prints
+`scenario-coverage: interrupted` and exits 130.
 
 ## Exporting the observed conditions as an OpenODD COD
 

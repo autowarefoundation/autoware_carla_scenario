@@ -122,6 +122,10 @@ def _pack(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     _check_counts(
         parser, (("--rollouts", args.rollouts, 1), ("--shards", args.shards, 1))
     )
+    missing = next((path for path in args.paths if not path.exists()), None)
+    if missing is not None:
+        # A usage error, as in export (#2333), not a read failure (#2778).
+        parser.error(f"{missing}: no such file or directory")
     files = rollout_files(args.paths)
     if not files:
         parser.error("no rollout (*.wosac.pb) found")

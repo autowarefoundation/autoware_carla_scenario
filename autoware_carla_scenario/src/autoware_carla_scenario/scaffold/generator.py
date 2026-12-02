@@ -560,7 +560,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for the ``scenario-new`` console script."""
+    """CLI entry point for the ``scenario-new`` console script.
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778)."""
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("scenario-new: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
+
+
+def _main(argv: list[str] | None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         root, names = create_scenario_package(
