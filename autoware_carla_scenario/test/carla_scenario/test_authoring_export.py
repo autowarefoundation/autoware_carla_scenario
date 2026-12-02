@@ -325,6 +325,32 @@ class TestFrameworkPin:
         assert module._resolve_git_pin(Path("/repo")) is not None
 
     @pytest.mark.parametrize(
+        ("status", "warned"),
+        [("", None), (" M f.py", "has uncommitted changes"), (None, "Could not tell")],
+    )
+    def test_a_failed_status_is_not_a_clean_checkout(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        status: str | None,
+        warned: str | None,
+    ) -> None:
+        """A ``git status`` that failed or timed out is warned of (#2729)."""
+        import autoware_carla_scenario.authoring.framework_pin as module
+
+        answers = {"HEAD": "a" * 40, "--show-toplevel": "/repo", "/repo": status}
+        monkeypatch.setattr(module, "_is_framework_project", lambda _root: True)
+        monkeypatch.setattr(
+            module, "_git", lambda _root, *args: answers.get(args[-1], "x")
+        )
+        pin = module._resolve_git_pin(Path("/repo"))
+        assert pin is not None
+        dirt = [w for w in pin.warnings if "uncommitted" in w]
+        if warned is None:
+            assert dirt == []
+        else:
+            assert len(dirt) == 1 and warned in dirt[0]
+
+    @pytest.mark.parametrize(
         "url",
         ["https://github.com/owner/repo", "https://github.com/owner/repo.git"],
     )

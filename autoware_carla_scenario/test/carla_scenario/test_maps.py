@@ -321,6 +321,12 @@ class TestMapSource:
                 "maps/T",
             ),
             (
+                "https://huggingface.co./datasets/o/n/tree/main/maps/T",
+                "https://huggingface.co./datasets/o/n",
+                "main",
+                "maps/T",
+            ),
+            (
                 "https://GitHub.com:443/o/maps/tree/main/-/tree/x",
                 "https://GitHub.com:443/o/maps",
                 "main",

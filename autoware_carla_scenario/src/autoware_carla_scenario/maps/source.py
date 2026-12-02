@@ -335,7 +335,10 @@ def _split_trailing_ref(url: str) -> tuple[str, str]:
 
 def _on_host(host: str, domain: str) -> bool:
     """Whether *host* (lower-case, as ``SplitResult.hostname`` gives it) is
-    *domain* or one of its subdomains (``www.github.com``)."""
+    *domain* or one of its subdomains (``www.github.com``); a fully qualified
+    host's one trailing dot (``github.com.``) is not part of the name."""
+    if host.endswith("."):
+        host = host[:-1]
     return host == domain or host.endswith("." + domain)
 
 
