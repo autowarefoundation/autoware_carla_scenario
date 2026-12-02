@@ -225,8 +225,9 @@ the separate `scene_to_scenario_transpiler` package (`scenario-import-t4`).
 
 | Symbol | Description |
 |--------|-------------|
-| `CameraSensorBase`, `CameraSensorConfig` | Provider-agnostic camera sensor interface. |
-| `CarlaCameraSensor`, `CarlaCameraSensorConfig` | CARLA RGB camera implementation, used by the driver rig. |
+| `CameraSensorBase`, `CameraSensorConfig` | Provider-agnostic camera sensor interface. The config refuses what a driver camera refuses: an image size that is not a positive whole number (kept as an int), an fps that is not positive and finite, a `fov` outside (0, 180) degrees, a mount that is not finite. |
+| `CarlaCameraSensor`, `CarlaCameraSensorConfig` | CARLA RGB camera implementation, used by the driver rig; its config is checked as `CameraSensorConfig`'s. |
+| `CarlaLidarSensor`, `CarlaLidarSensorConfig` | CARLA ray-cast LiDAR, used by the driver rig. The config refuses fewer than half a point per laser per tick (`points_per_second` below `10 × channels`, which CARLA sweeps empty) and a field of view outside `-90 <= lower_fov_deg < upper_fov_deg <= 90` ([LiDAR](driver_interface.md#lidar)). |
 
 ## External driver (`autoware_carla_scenario.driver`)
 
@@ -293,7 +294,7 @@ asked of the ones it did. See [Traffic Backends](traffic_backends.md).
 |--------|-------------|
 | `VehicleEntity`, `VehicleEntityConfig` | Generic vehicle actor with retry-aware spawn. |
 | `MotorcycleEntity`, `MotorcycleEntityConfig` | NPC motorcycle: a `VehicleEntity` whose blueprint must be a motorcycle's (`base_type` `motorcycle`); with no `vehicle_type`, the first motorcycle of the server. Driven by the TrafficManager as any vehicle, and by SUMO as a `motorcycle` (docs/traffic_backends.md). |
-| `EmergencyVehicleEntity`, `EmergencyVehicleEntityConfig` | NPC emergency vehicle (police car, ambulance, fire engine): a `VehicleEntity` whose blueprint must be an emergency vehicle's (`special_type` `emergency`); with no `vehicle_type`, the first one of the server. `set_emergency(True)` puts it on a call -- its siren lights (`VehicleLightState.Special1`) on, and driven as one by the traffic backend (`TrafficBackend.set_emergency`): through red lights and stop signs under the TrafficManager, and with a SUMO rescue lane under SUMO (docs/traffic_backends.md). `EmergencyVehicleEntityConfig(emergency=True)` spawns it on a call; `emergency` must be a `bool` (`ValueError`). |
+| `EmergencyVehicleEntity`, `EmergencyVehicleEntityConfig` | NPC emergency vehicle (police car, ambulance, fire engine): a `VehicleEntity` whose blueprint must be an emergency vehicle's (`special_type` `emergency`, or, where the blueprint has none -- CARLA 0.10 -- an id naming a fire truck, an ambulance or a police car); with no `vehicle_type`, the first one of the server. `set_emergency(True)` puts it on a call -- its siren lights (`VehicleLightState.Special1`) on, and driven as one by the traffic backend (`TrafficBackend.set_emergency`): through red lights and stop signs under the TrafficManager, and with a SUMO rescue lane under SUMO (docs/traffic_backends.md). `EmergencyVehicleEntityConfig(emergency=True)` spawns it on a call; `emergency` must be a `bool` (`ValueError`). |
 | `EgoVehicle` | Subclass with the fixed `EGO_ROLE_NAME`, plus the `on_scenario_start` / `on_tick` / `on_scenario_end` lifecycle hooks `ScenarioRunner` calls. |
 | `ExternallyDrivenEgo` | Base of every ego driven by a stack of its own rather than the TrafficManager: opts out of autopilot, refuses TrafficManager manoeuvres, and carries the termination request. |
 | `BridgeHandshake` | The mission and readiness handshake with a stack over the `AutowareBridge`, optionally launching it per scenario; held by an ego (`entity.bridged_ego`). |

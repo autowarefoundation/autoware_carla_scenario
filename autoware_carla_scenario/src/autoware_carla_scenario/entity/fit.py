@@ -31,9 +31,11 @@ logger = logging.getLogger(__name__)
 
 #: The blueprints' ``base_type`` a fitted vehicle may have.
 FIT_BASE_TYPES = ("car", "van", "truck", "bus")
-#: The emergency vehicles' blueprint ids, as glob patterns: those of
-#: :data:`~autoware_carla_scenario.utils.vehicles.EMERGENCY_BLUEPRINT_WORDS`,
-#: which, with the ``special_type``, decide which are never chosen.
+#: The emergency vehicles' blueprint ids, as glob patterns: the words of
+#: :data:`~autoware_carla_scenario.utils.vehicles.EMERGENCY_BLUEPRINT_WORDS`
+#: (a test keeps the two in step).  Which vehicles are never chosen is
+#: decided by ``is_emergency_vehicle_type`` over those words and the
+#: ``special_type``; this is their glob spelling, for callers that match ids.
 FIT_EXCLUDED = ("*firetruck*", "*ambulance*", "*cop*", "*police*")
 #: Where a candidate is spawned to read its box: far below any map.
 _OUT_OF_SIGHT = (0.0, 0.0, -2000.0)

@@ -306,7 +306,8 @@ background_traffic:
   sink:
     # Where they are removed; null for no sink. Road lanelets with no
     # successor -- the ends of the map's roads -- by default (a crosswalk has
-    # no successor either, but is not a road lanelet).
+    # no successor either, but is not a road lanelet). The source places no
+    # vehicle where the sink would remove it (docs/traffic_backends.md).
     constraints:
       - type: not
         constraint:
