@@ -62,7 +62,7 @@ from .weather_inputs import EGO_KEY as EGO_KEY
 from .weather_inputs import QUANTITIES as QUANTITIES
 from .weather_inputs import WEATHER_INPUTS as WEATHER_INPUTS
 from .weather_inputs import rule_values as rule_values
-from .weather_inputs import time_of_day_level, vehicle_entry
+from .weather_inputs import cloud_cover_level, time_of_day_level, vehicle_entry
 
 if TYPE_CHECKING:
     from .odd.backend import CarlaBackend
@@ -376,13 +376,24 @@ def resolve_environment(
     default azimuth when *settings* sets none): a value the visibility reads,
     not a cause (#2458).
 
+    A cause named together with the CARLA field that renders it can say
+    otherwise: a ``time_of_day`` the sun *settings* sets
+    (``sun_altitude_angle``, ``sun_azimuth_angle``) renders as another, a
+    ``cloud_cover`` its ``cloudiness`` renders as another, or a
+    ``fog_visibility_range_m`` with a ``fog_density`` of its own.  Both are
+    kept -- the visibility (and the cloud cover the run records) follows the
+    cause, CARLA renders the field, and the ODD's ``time_of_day`` probe and
+    the grip read the sun -- and a warning names the two (#2748).
+
     Raises:
         RulesError: When the rules cannot give a quantity at the values given
             (a cause they do not know, a label they are not written at).
     """
     if _backend().active_rules is None:
+        _warn_contradictions(settings, settings)
         return dict(settings)
     out, causes = _work_out(settings, quantiles)
+    _warn_contradictions(settings, out)
     if (
         not causes
         and any(settings.get(f) is not None for f in CARLA_QUANTITIES)
@@ -395,6 +406,68 @@ def resolve_environment(
             ", ".join(CAUSE_SETTINGS),
         )
     return out
+
+
+def _warn_contradictions(settings: Mapping[str, Any], out: Mapping[str, Any]) -> None:
+    """Warn where a cause *settings* names and the CARLA field it sets that
+    renders it disagree (:func:`resolve_environment`; *out* is what it
+    resolved *settings* to).  Only a field *settings* sets itself is
+    compared: one the rules worked out follows the cause (#2748)."""
+    time_of_day = settings.get("time_of_day")
+    altitude = out.get("sun_altitude_angle")
+    if (
+        time_of_day is not None
+        and altitude is not None
+        and (
+            settings.get("sun_altitude_angle") is not None
+            or settings.get("sun_azimuth_angle") is not None
+        )
+    ):
+        azimuth = out.get("sun_azimuth_angle")
+        rendered = time_of_day_level(
+            float(altitude),
+            _DEFAULT_SUN_AZIMUTH if azimuth is None else float(azimuth),
+        )
+        if rendered != str(time_of_day):
+            logger.warning(
+                "environment names time_of_day %r but its sun "
+                "(sun_altitude_angle %s, sun_azimuth_angle %s) renders %r: how "
+                "far drivers see follows the named %r, while CARLA renders, "
+                "and the ODD's time_of_day probe and the grip read, %r",
+                str(time_of_day),
+                altitude,
+                _DEFAULT_SUN_AZIMUTH if azimuth is None else azimuth,
+                rendered,
+                str(time_of_day),
+                rendered,
+            )
+    cover = settings.get("cloud_cover")
+    cloudiness = settings.get("cloudiness")
+    if cover is not None and cloudiness is not None:
+        rendered = cloud_cover_level(float(cloudiness))
+        if rendered != str(cover):
+            logger.warning(
+                "environment names cloud_cover %r but its cloudiness %s renders "
+                "%r: the run records %r (the ODD's cloud_cover probe, the grip "
+                "and how far drivers see read it), while CARLA renders %r",
+                str(cover),
+                cloudiness,
+                rendered,
+                str(cover),
+                rendered,
+            )
+    fog_range = settings.get("fog_visibility_range_m")
+    fog_density = settings.get("fog_density")
+    if fog_range is not None and fog_density is not None:
+        logger.warning(
+            "environment sets both fog_visibility_range_m (%s m) and fog_density "
+            "(%s): how far drivers see and the ODD's fog_visibility_range_m "
+            "probe follow fog_visibility_range_m, while CARLA renders "
+            "fog_density %s",
+            fog_range,
+            fog_density,
+            fog_density,
+        )
 
 
 def _work_out(

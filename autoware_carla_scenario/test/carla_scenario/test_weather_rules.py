@@ -1149,6 +1149,78 @@ class TestResolveEnvironment:
         assert "names no condition" in caplog.text
 
 
+class TestNamedConditionAgainstItsField:
+    """A condition named together with the CARLA field that renders it,
+    disagreeing, is kept and warned of, naming both (#2748)."""
+
+    @pytest.mark.parametrize(
+        ("settings", "words"),
+        [
+            (
+                {"time_of_day": "night", "sun_altitude_angle": 30.0},
+                ["time_of_day 'night'", "renders 'day'"],
+            ),
+            (
+                {"time_of_day": "dusk", "sun_azimuth_angle": 90.0},
+                ["time_of_day 'dusk'", "renders 'dawn'"],
+            ),
+            (
+                {"cloud_cover": "clear", "cloudiness": 90.0},
+                ["cloud_cover 'clear'", "renders 'overcast'"],
+            ),
+            (
+                {"fog_visibility_range_m": 5000.0, "fog_density": 95.0},
+                ["fog_visibility_range_m (5000.0 m)", "fog_density (95.0)"],
+            ),
+        ],
+        ids=["night-in-day-sun", "dusk-in-dawn-sun", "clear-overcast", "fog"],
+    )
+    def test_a_disagreement_is_warned_of_once_and_kept(
+        self,
+        settings: dict,
+        words: list,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            out = resolve_environment(dict(settings))
+        warnings = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "WARNING" and "environment " in r.getMessage()
+        ]
+        assert len(warnings) == 1, warnings
+        for word in words:
+            assert word in warnings[0]
+        # Warned, not refused: what the config set is what the run applies.
+        for key, value in settings.items():
+            assert out[key] == value
+
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {"time_of_day": "day", "sun_altitude_angle": 30.0},
+            {
+                "time_of_day": "dusk",
+                "sun_altitude_angle": -3.0,
+                "sun_azimuth_angle": 270.0,
+            },
+            {"cloud_cover": "overcast", "cloudiness": 90.0},
+            # The fields the rules work out follow the condition.
+            {"time_of_day": "night"},
+            {"cloud_cover": "clear", "rainfall_rate_mm_h": 20.0},
+            {"fog_visibility_range_m": 50.0},
+            {"fog_density": 50.0, "rainfall_rate_mm_h": 1.0},
+        ],
+    )
+    def test_an_agreement_or_a_worked_out_field_is_not_warned_of(
+        self, settings: dict, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment(dict(settings))
+        assert "renders" not in caplog.text
+        assert "sets both" not in caplog.text
+
+
 class TestMergedVisibility:
     """How far drivers see once an action's causes meet the run's (#2458)."""
 

@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Optional
 from ..conditions.base import BaseCondition
 from ..utils.powertrain import note_wheel_friction_change
 from ..utils.vehicles import apply_physics_control, as_vehicle
+from ..value_text import shown
 from ..visibility import set_world_visibility, world_visibility
 from ..entity_role import _role_name
 from ..weather_inputs import cloud_cover_level, time_of_day_level
@@ -110,7 +111,8 @@ def _refusal(name: str, value: float) -> str:
     """Why :class:`EnvironmentAction` refuses *value* for its argument *name*,
     or ``""`` when it takes it.
 
-    Every value must be a number, not a boolean, and finite; the weather
+    Every value must be a number, not a boolean, and finite (an int too
+    large for a float is not); the weather
     fields of :data:`_PERCENT_FIELDS` within [0, 100], *tire_friction*, *visibility_m* and
     *fog_visibility_range_m* positive, *fog_distance*, *rainfall_rate_mm_h*
     and *wind_speed_kmh* not negative, *sun_altitude_angle* within [-90, 90]
@@ -120,7 +122,13 @@ def _refusal(name: str, value: float) -> str:
     # True would read as 1 (#2273).
     if isinstance(value, bool):
         return f"must be a number, not {value!r}"
-    if not math.isfinite(value):
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        # An int too large for a float (10**400): not finite, refused with
+        # the ValueError the others are, not an OverflowError (#2748).
+        return f"must be finite, got {shown(value)}"
+    if not finite:
         return f"must be finite, got {value}"
     if name in _PERCENT_FIELDS and not (0.0 <= value <= 100.0):
         return f"must be within [0, 100], got {value}"

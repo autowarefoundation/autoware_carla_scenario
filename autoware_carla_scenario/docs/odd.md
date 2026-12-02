@@ -1096,7 +1096,25 @@ set without a `time_of_day` (as the `illumination` knob sets it) is the
 light it is seen in: the time of day that sun renders, a value the
 visibility reads and not a condition, so the sun alone still gives none --
 rain at a sun 45 degrees below the horizon leaves the night's sight
-(#2458). CARLA's own fields have controls too, for an ODD that names them:
+(#2458).
+
+**A config that names a condition and sets the CARLA field that renders it**
+keeps both, and the two can disagree. Each such pair is compared before the
+run, only where the config sets the field itself (one the rules work out
+follows the condition), and a disagreement is logged as a warning naming
+both values, not refused (#2748):
+
+| Named | Set | The condition wins for | The field wins for | Warned when |
+|---|---|---|---|---|
+| `time_of_day` | `sun_altitude_angle`, `sun_azimuth_angle` | the visibility | what CARLA renders, the `time_of_day` probe, the grip and the road's water | the sun's time of day (`weather_inputs.time_of_day_level`, at the azimuth the rules give, or CARLA's default 0) is another |
+| `cloud_cover` | `cloudiness` | the cloud cover the run records: the `cloud_cover` probe, the grip, the visibility | what CARLA renders | `cloudiness`'s level (`weather_inputs.cloud_cover_level`) is another |
+| `fog_visibility_range_m` | `fog_density` | the visibility and the `fog_visibility_range_m` probe | what CARLA renders | both are set |
+
+So `{time_of_day: night, sun_altitude_angle: 30}` sees as at night while
+CARLA renders, and the ODD measures, the day; name the condition alone, or
+set a field that renders it, to keep the two together.
+
+CARLA's own fields have controls too, for an ODD that names them:
 
 | Probe | Key | Ranges |
 |---|---|---|
