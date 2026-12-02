@@ -1766,6 +1766,67 @@ def test_a_secret_named_pair_in_a_repr_text_is_filtered(text: str, want: str) ->
     assert crash_report._scrub_text(text) == want
 
 
+def test_secret_named_arguments_are_sent_filtered_and_written_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sentry_sdk.transport import Transport
+
+    sent: list[Any] = []
+
+    class Recorder(Transport):
+        def capture_envelope(self, envelope: Any) -> None:
+            sent.append(envelope)
+
+    overrides = ["db.password=HUNTER2", "+api_token=TOK2", "seed=3"]
+    with _installed(tmp_path, monkeypatch, ["scenario", *overrides]):
+        sentry_sdk.get_client().transport.upstream = Recorder()  # type: ignore[union-attr]
+        with crash_report.run_context(tmp_path / "run", overrides=overrides):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    # On disk: whole, to run the case again.
+    written = (report / "repro.sh").read_text()
+    assert "db.password=HUNTER2" in written and "+api_token=TOK2" in written
+    assert "HUNTER2" in (report / "context.json").read_text()
+    (envelope,) = sent
+    for item in envelope.items:
+        data = item.get_bytes()
+        assert b"HUNTER2" not in data and b"TOK2" not in data, item.headers
+    files = {
+        item.headers["filename"]: item.get_bytes()
+        for item in envelope.items
+        if item.type == "attachment"
+    }
+    context = json.loads(files["context.json"])
+    assert "db.password=[Filtered]" in context["overrides"]
+    assert "+api_token=[Filtered]" in context["argv"]
+    assert "seed=3" in context["repro"]
+    script = files["repro.sh"].decode()
+    assert "'db.password=[Filtered]'" in script and "seed=3" in script
+    assert "put their values back" in script
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("db.password=x,y", "db.password=[Filtered]"),
+        ("++api_token=x", "++api_token=[Filtered]"),
+        ("~db.auth=x", "~db.auth=[Filtered]"),
+        ("--token=x", "--token=[Filtered]"),
+        ("map.lane_key=k", "map.lane_key=k"),
+        ("author=a", "author=a"),
+    ],
+)
+def test_a_secret_named_argument_is_filtered(text: str, want: str) -> None:
+    assert crash_report._scrub_argument(text) == want
+
+
+def test_an_unclosed_quoted_value_does_not_eat_the_next_pair() -> None:
+    assert (
+        crash_report._scrub_text("{'token': 'unclosed, 'x': 1}")
+        == "{'token': [Filtered], 'x': 1}"
+    )
+
+
 def test_a_config_that_is_no_mapping_has_its_secret_lines_filtered() -> None:
     text = "- password: leak\n- author: kept\n"
     assert crash_report._scrubbed_config_yaml(text) == (

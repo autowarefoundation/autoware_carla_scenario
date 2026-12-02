@@ -223,13 +223,18 @@ The rule applies to:
   `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
   the text kept;
 - the event's contexts (the run's overrides, such as `db.password=...`);
+- the sent `context.json` and `repro.sh`: an argument or override whose key,
+  or a dotted part of it, looks like a secret (`db.password=...`,
+  `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
+  the sent `repro.sh`, written again from that, says to put the values back;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` (a config that holds none is written as composed).
 
 It filters the event once, before it is written, so `event.json` and the
 sent event are filtered alike, and `config.yaml` is the same file written
-and sent. `context.json` and `repro.sh` keep the overrides as given, so they
-can run the case again.
+and sent. The `context.json` and `repro.sh` written to disk, including those
+of a native-crash report (which is never sent), keep the arguments as given,
+so they can run the case again.
 
 `SCENARIO_CRASH_REPORT_SEND_ITEMS` takes the same form and chooses what is
 sent. Only what a report holds can be sent. The files on disk are written

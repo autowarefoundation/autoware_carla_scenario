@@ -72,7 +72,10 @@ put back before it runs (#2460).  A value whose key is named like a secret
 the exact names of ``_DENYLIST``) is ``[Filtered]``: a local, a field of a
 breadcrumb's data, of the contexts or of a dict nested in any of them, such
 a pair in the ``repr()`` text the SDK writes for what it does not walk, and
-such a key of ``config.yaml`` -- written and sent alike (:func:`_scrub_dict`,
+such a key of ``config.yaml`` -- written and sent alike -- and, in the sent
+``context.json`` and ``repro.sh`` only, such an argument or override
+(``db.password=``, ``+api_token=``; :func:`_scrubbed_context`): the files
+written keep them, to run the case again (:func:`_scrub_dict`,
 :func:`_scrub_text`, :func:`_scrubbed_config_yaml`, :func:`_locals_option`,
 #2725).
 """
@@ -328,10 +331,13 @@ def _value_end(text: str, start: int) -> int:
         while i < n:
             if text[i] == "\\":
                 i += 1
-            elif text[i] == quote:
+            elif text[i] == quote and (i + 1 == n or text[i + 1] in ",}]) \t\n"):
                 return i + 1
             i += 1
-        return n
+        # Unclosed (a quote in it, or cut short by the SDK): to the next
+        # ``, `` rather than eat the pairs after it.
+        boundary = text.find(", ", start)
+        return n if boundary < 0 else boundary
     depth = 0
     quote = ""
     i = start
@@ -381,6 +387,45 @@ def _scrub_text(text: str) -> str:
         return text
     out.append(text[pos:])
     return "".join(out)
+
+
+#: A command-line argument that sets a value: Hydra's ``key=value``,
+#: ``+key=``, ``++key=``, ``~key=``, or a ``--flag=value``; the key may be
+#: dotted (``db.password``).
+_ARGUMENT = re.compile(r"^([+~-]*)([A-Za-z_][\w.\-/@]*)=")
+
+
+def _scrub_argument(text: str) -> str:
+    """*text*, an argument or override (or a command line of them), with the
+    value of every one whose key, or a ``.``-separated part of it, is named
+    like a secret ``[Filtered]``: ``db.password=[Filtered]``,
+    ``+api_token=[Filtered]`` (#2725)."""
+    match = _ARGUMENT.match(text)
+    if match is not None:
+        key = match.group(2)
+        if _named_like_a_secret(key) or any(
+            _named_like_a_secret(part) for part in re.split(r"[./]", key)
+        ):
+            return match.group(0) + _FILTERED
+    return _scrub_text(text)
+
+
+def _scrubbed_context(context: Mapping[str, Any]) -> dict[str, Any]:
+    """``context.json`` *context*, as it is sent: the command line, the
+    command of ``repro.sh`` and the overrides with every secret-named value
+    ``[Filtered]`` (:func:`_scrub_argument`), and ``repro_filtered`` set when
+    one was.  The file written keeps them, to run the case again (#2725)."""
+    sent = dict(context)
+    changed = False
+    for name in ("argv", "repro", "overrides"):
+        values = context.get(name)
+        if isinstance(values, list):
+            scrubbed = [_scrub_argument(v) if isinstance(v, str) else v for v in values]
+            changed = changed or scrubbed != values
+            sent[name] = scrubbed
+    if changed:
+        sent["repro_filtered"] = True
+    return sent
 
 
 def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
@@ -661,17 +706,18 @@ class _LocalTransport(Transport):
 
 
 def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
-    """*envelope* with only what :attr:`Settings.send_items` sends."""
+    """*envelope* with only what :attr:`Settings.send_items` sends, and
+    ``context.json`` and ``repro.sh`` with every secret-named argument's value
+    ``[Filtered]`` (:func:`_scrubbed_context`, #2725)."""
     left_out = settings.items - settings.send_items
-    if not left_out:
-        return envelope
     sent = Envelope(headers=dict(envelope.headers))
     context: dict[str, Any] | None = None
-    if "environment" in left_out:
-        for item in envelope.items:
-            if item.headers.get("filename") == "context.json":
-                # Never cut (context_files()): whole JSON.
-                context = json.loads(item.get_bytes())
+    for item in envelope.items:
+        if item.headers.get("filename") == "context.json":
+            # Never cut (context_files()): whole JSON.
+            context = _scrubbed_context(json.loads(item.get_bytes()))
+            if "environment" in left_out:
+                context.pop("environment", None)
     for item in envelope.items:
         event = item.get_event()
         if event is not None:
@@ -684,29 +730,35 @@ def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
         if _ITEM_FILES.get(name) in left_out:
             continue
         data = item.get_bytes()
-        if context is not None and name == "context.json":
-            data = json.dumps(
-                {k: v for k, v in context.items() if k != "environment"}, indent=2
-            ).encode()
-        elif "environment" in left_out and name == "repro.sh":
+        if name == "context.json" and context is not None:
+            data = json.dumps(context, indent=2).encode()
+        elif name == "repro.sh":
             if context is None:
                 continue  # nothing to write it again from: not sent
-            # Written again without the environment, not filtered line by
+            # Written again from the filtered context, not filtered line by
             # line: a value of several lines spans several.
-            data = _repro_script_of(context, {})
+            data = _repro_script_of(
+                context, repro_environment(context.get("environment") or {})
+            )
         sent.add_item(Item(payload=data, headers=dict(item.headers)))
     return sent
 
 
 def _repro_notes(context: Mapping[str, Any]) -> list[str]:
     """The comment lines of ``repro.sh`` of the report *context*
-    (``context.json``) holds: that it holds redacted credentials, and the
+    (``context.json``) holds: that it holds redacted credentials or filtered
+    values, and the
     commit the map was read at."""
     notes: list[str] = []
     if context.get("repro_redacted"):
         notes.append(
             "Credentials in its URLs are redacted (***): put them back before "
             "running it (docs/crash_reports.md)."
+        )
+    if context.get("repro_filtered"):
+        notes.append(
+            "Arguments named like a secret are [Filtered]: put their values "
+            "back before running it (docs/crash_reports.md)."
         )
     map_info = context.get("map")
     if isinstance(map_info, dict) and map_info.get("commit"):
