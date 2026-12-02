@@ -15,6 +15,7 @@ from __future__ import annotations
 import itertools
 import logging
 import math
+import random
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
@@ -22,6 +23,7 @@ from typing import Any, Optional
 import pytest
 
 from autoware_carla_scenario import (
+    ArrivalStart,
     ArriveTogetherAction,
     CarlaWorldPose,
     MeetingPoint,
@@ -31,7 +33,11 @@ from autoware_carla_scenario import (
     TrajectoryVertex,
 )
 from autoware_carla_scenario.action_state import ActionState
-from autoware_carla_scenario.actions._arrival_plan import plan_arrival
+from autoware_carla_scenario.actions._arrival_plan import (
+    latest_ramp_delay,
+    plan_arrival,
+)
+from autoware_carla_scenario.actions._speed_profile import SpeedRamp
 from autoware_carla_scenario.actions._path_crossing import (
     find_crossing,
     meeting_offset,
@@ -76,13 +82,13 @@ class _Scene(_World):
         return None
 
 
-def _line(length: float = 400.0) -> Trajectory:
-    """A straight untimed path along CARLA +x from the origin."""
+def _line(length: float = 400.0, start: float = 0.0) -> Trajectory:
+    """A straight untimed path along CARLA +x from x = *start*."""
     return Trajectory(
         "line",
         [
-            TrajectoryVertex(CarlaWorldPose(0.0, 0.0, 0.0, yaw=0.0)),
-            TrajectoryVertex(CarlaWorldPose(length, 0.0, 0.0, yaw=0.0)),
+            TrajectoryVertex(CarlaWorldPose(start, 0.0, 0.0, yaw=0.0)),
+            TrajectoryVertex(CarlaWorldPose(start + length, 0.0, 0.0, yaw=0.0)),
         ],
     )
 
@@ -215,15 +221,136 @@ class TestPlanArrival:
         assert plan.target == 20.0 and plan.rate == 2.0
         assert not plan.reachable
 
-    def test_a_cruise_due_to_ramp_within_the_tick_starts_now(self) -> None:
+    def test_a_cruise_ramps_at_the_limit_from_the_latest_moment(
+        self,
+    ) -> None:
         # At 4 m/s, ramping to 8 at 2 m/s² takes 2 s (12 m); 0.03 s of
         # cruise left before it.
         distance = 4.0 * 0.03 + 12.0
-        held = plan_arrival(4.0, distance, 2.03, 8.0, 2.0, 6.0, 30.0)
-        assert held.target == pytest.approx(4.0)
         started = plan_arrival(4.0, distance, 2.03, 8.0, 2.0, 6.0, 30.0, 0.05)
-        assert started.target == 8.0 and started.rate == pytest.approx(4.0 / 2.03)
-        assert started.reachable
+        assert started.target == 8.0 and started.rate == 2.0
+        assert started.delay == pytest.approx(0.03)
+        assert started.reachable and started.error == 0.0
+        # Further off, the same: held, the ramp started then.
+        later = plan_arrival(4.0, 4.0 * 1.5 + 12.0, 3.5, 8.0, 2.0, 6.0, 30.0, 0.05)
+        assert later.target == 8.0 and later.delay == pytest.approx(1.5)
+
+    def test_the_latest_ramp_in_closed_form(self) -> None:
+        # From rest to 8 m/s at 2 m/s² (4 s, 16 m), then 8 m/s held: 40 m
+        # in 10 s is 3 s at rest, the ramp, 3 s at 8 m/s.
+        assert latest_ramp_delay(0.0, 40.0, 10.0, 8.0, 2.0) == pytest.approx(3.0)
+        # Down from 10 to 4 m/s at 3 m/s²: held w, the ramp (2 s, 14 m),
+        # then 4 m/s: 10 w + 14 + 4 (8 - w - 2) = 50 -> w = 2.
+        assert latest_ramp_delay(10.0, 50.0, 8.0, 4.0, 3.0) == pytest.approx(2.0)
+        # Too late for the ramp at the limit, no ramp to make, no time for it.
+        assert latest_ramp_delay(0.0, 5.0, 10.0, 8.0, 2.0) is None
+        assert latest_ramp_delay(8.0, 80.0, 10.0, 8.0, 2.0) is None
+        assert latest_ramp_delay(0.0, 30.0, 3.0, 8.0, 2.0) is None
+
+    def test_hold_keeps_the_speed_then_ramps_at_the_limit(self) -> None:
+        # 60 m in 10 s from rest to 8 m/s: gently at once, or held 1.5 s
+        # and launched at the limit.
+        gentle = plan_arrival(0.0, 60.0, 10.0, 8.0, 2.0, 6.0, 30.0)
+        assert gentle.delay == 0.0 and gentle.rate < 2.0
+        held = plan_arrival(0.0, 60.0, 10.0, 8.0, 2.0, 6.0, 30.0, 0.05, hold=True)
+        assert held.target == 8.0 and held.rate == 2.0
+        assert held.delay == pytest.approx(10.0 - 60.0 / 8.0 - 2.0)
+        # Too far to wait: as without hold.
+        rushed = plan_arrival(0.0, 70.0, 10.0, 8.0, 2.0, 6.0, 30.0, hold=True)
+        assert rushed.delay == 0.0
+        assert rushed.target == pytest.approx(
+            plan_arrival(0.0, 70.0, 10.0, 8.0, 2.0, 6.0, 30.0).target
+        )
+
+
+#: Euro NCAP crossing cases (VUT, target km/h): the target at rest exactly its
+#: run-up (2 m/s²) and a 4 s steady phase before its point.
+_LAUNCHES = [(20.0, 20.0), (50.0, 40.0), (70.0, 30.0)]
+
+
+class TestLaunchFromRest:
+    """A target held at rest and launched at its run-up acceleration by the
+    plan arrives on time (euro_ncap_scenarios' verification, Known problems:
+    the next tick braked it back at the 6 m/s² default and it arrived 0.037 s
+    late)."""
+
+    @pytest.mark.parametrize(("vut_kmh", "target_kmh"), _LAUNCHES)
+    def test_the_plan_alone_launches_on_time(
+        self, vut_kmh: float, target_kmh: float
+    ) -> None:
+        v_ego, vf, a, steady, dt = vut_kmh / 3.6, target_kmh / 3.6, 2.0, 4.0, 0.05
+        start = vf * vf / (2.0 * a) + vf * steady
+        ego_left = v_ego * (steady + vf / a + 2.0)
+        ramp = SpeedRamp(0.0, 0.0, 0.0, a)
+        t = 0.0
+        pos = 0.0
+        while ego_left / v_ego > steady:
+            eta = ego_left / v_ego
+            left = start - pos
+            plan = plan_arrival(
+                ramp.speed_at(t), left - vf * steady, eta - steady, vf, a, 6.0, 30.0, dt
+            )
+            ramp = SpeedRamp(t + plan.delay, ramp.speed_at(t), plan.target, plan.rate)
+            pos += ramp.distance_between(t, t + dt)
+            ego_left -= v_ego * dt
+            t += dt
+        late = ((start - pos) - vf * ego_left / v_ego) / vf
+        assert abs(late) < 1e-6
+        assert ramp.rate == pytest.approx(a)  # launched at the run-up acceleration
+
+    @pytest.mark.parametrize("start", [ArrivalStart.GENTLE, ArrivalStart.HOLD])
+    @pytest.mark.parametrize("noise", [0.002, 0.01])
+    @pytest.mark.parametrize(("vut_kmh", "target_kmh"), _LAUNCHES)
+    def test_a_noisy_partner_speed_leaves_it_within_a_tick(
+        self,
+        car: _Entity,
+        vut_kmh: float,
+        target_kmh: float,
+        noise: float,
+        start: ArrivalStart,
+    ) -> None:
+        # The ego drives up at a constant speed; its velocity reads up to
+        # *noise* off on every tick, as CARLA's does.  The card at the
+        # default 6 m/s² deceleration.
+        v_ego, vf, a, steady = vut_kmh / 3.6, target_kmh / 3.6, 2.0, 4.0
+        run_up = vf * vf / (2.0 * a) + vf * steady
+        route = RoutingAction(
+            "npc1", trajectory=_line(start=100.0 - run_up), mode=RoutingMode.POSITION
+        )
+        sync = _arrive(
+            final_speed_ms=vf,
+            steady_state_time_s=steady,
+            max_acceleration_mps2=a,
+            start=start,
+        )
+        partner = _partner(speed=v_ego, start=-v_ego * (steady + vf / a + 2.0))
+        world = _Scene([car.actor, partner])
+        randoms = random.Random(int(vut_kmh * 100 + target_kmh))
+        elapsed = 0.0
+        entity_at: Optional[float] = None
+        partner_at: Optional[float] = None
+        paces: list[float] = []
+        while elapsed < 20.0 and (entity_at is None or partner_at is None):
+            before = route._distance
+            partner_before = partner.y
+            partner.vy = v_ego * (1.0 + randoms.uniform(-noise, noise))
+            route.tick(world, elapsed)
+            sync.tick(world, elapsed)
+            partner.y += v_ego * _DT
+            after = route._distance
+            paces.append(route._pace())
+            if entity_at is None and after >= run_up - 1e-9 and before < run_up:
+                entity_at = elapsed + _DT * (run_up - before) / (after - before)
+            if partner_at is None and partner.y >= 0.0 > partner_before:
+                partner_at = elapsed + _DT * -partner_before / (v_ego * _DT)
+            elapsed += _DT
+        assert entity_at is not None and partner_at is not None
+        assert abs(entity_at - partner_at) <= _DT
+        # Never pulled back: from the launch on the pace only rises.
+        drops = [
+            (k, b - c) for k, (b, c) in enumerate(zip(paces, paces[1:])) if c < b - 1e-9
+        ]
+        assert not drops, drops
 
 
 # ---------------------------------------------------------------------------
