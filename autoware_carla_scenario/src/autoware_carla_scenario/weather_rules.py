@@ -62,7 +62,7 @@ from .weather_inputs import EGO_KEY as EGO_KEY
 from .weather_inputs import QUANTITIES as QUANTITIES
 from .weather_inputs import WEATHER_INPUTS as WEATHER_INPUTS
 from .weather_inputs import rule_values as rule_values
-from .weather_inputs import time_of_day_level, vehicle_entry
+from .weather_inputs import cloud_cover_level, time_of_day_level, vehicle_entry
 
 if TYPE_CHECKING:
     from .odd.backend import CarlaBackend
@@ -376,13 +376,27 @@ def resolve_environment(
     default azimuth when *settings* sets none): a value the visibility reads,
     not a cause (#2458).
 
+    A cause named together with a CARLA field *settings* sets that renders
+    it (``time_of_day`` with ``sun_altitude_angle`` or ``sun_azimuth_angle``,
+    ``cloud_cover`` with ``cloudiness``, ``fog_visibility_range_m`` with
+    ``fog_density``) can say otherwise.  Both are kept -- what reads the cause
+    (the visibility, the cloud cover and fog visibility the run records, any
+    rule that reads it) follows the cause, CARLA renders the field, and the
+    ``time_of_day`` probe reads the sun -- and where the field is more than
+    0.01 outside the range the rules give it at the causes named and the
+    fields set (never a value they worked out), a warning names the two
+    (#2748); rules that give no range there leave it uncompared.  An ODD-sampled
+    case's fields are drawn from the rules, so within it.
+
     Raises:
         RulesError: When the rules cannot give a quantity at the values given
             (a cause they do not know, a label they are not written at).
     """
-    if _backend().active_rules is None:
+    rules = _backend().active_rules
+    if rules is None:
         return dict(settings)
     out, causes = _work_out(settings, quantiles)
+    _warn_contradictions(rules, settings)
     if (
         not causes
         and any(settings.get(f) is not None for f in CARLA_QUANTITIES)
@@ -395,6 +409,143 @@ def resolve_environment(
             ", ".join(CAUSE_SETTINGS),
         )
     return out
+
+
+#: The causes a config can name with a CARLA field that renders them, and
+#: those fields (#2748).
+_RENDERED_BY: dict[str, tuple[str, ...]] = {
+    "time_of_day": ("sun_altitude_angle", "sun_azimuth_angle"),
+    "cloud_cover": ("cloudiness",),
+    "fog_visibility_range_m": ("fog_density",),
+}
+
+#: What follows a named cause besides CARLA's rendering of it, for the
+#: warning: what reads the cause rather than the field.
+_FOLLOWS_CAUSE: dict[str, str] = {
+    "time_of_day": ("how far drivers see and any rule that reads the time of day"),
+    "cloud_cover": (
+        "the cloud cover the run records, which the ODD's cloud_cover probe "
+        "and any rule that reads the cloud cover read"
+    ),
+    "fog_visibility_range_m": (
+        "how far drivers see, the ODD's fog_visibility_range_m probe and any "
+        "rule that reads the fog visibility"
+    ),
+}
+
+
+#: How far outside the range the rules give a field it may be set without a
+#: warning: the rule files leave 0.01 between neighbouring bands (a clear
+#: sky's cloudiness up to 19.99, a partly cloudy one's from 20), which the
+#: labels read back from CARLA's fields do not (#2748). Just under 0.01, so
+#: the next band's own start (a dusk sun at altitude 0) is still warned of.
+_RANGE_SLACK: float = 0.01 - 1e-6
+
+_SETTING_OF_CAUSE: dict[str, str] = {c: k for k, c in CAUSE_SETTINGS.items()}
+
+
+def _setting_text(name: str, value: Any) -> str:
+    """A rules input *name* at *value* as the config sets it: its
+    ``environment`` key (``cloud_cover``, ``precipitation``, ...)."""
+    key = _SETTING_OF_CAUSE.get(name, _FIELD_OF.get(name, name))
+    shown = f"{value:g}" if isinstance(value, float) else repr(value)
+    return f"{key} {shown}"
+
+
+def _ancestors(rules: Rules, quantity: str) -> set[str]:
+    """What *quantity* follows from in *rules*: what it reads, and what
+    those read in turn."""
+    found: set[str] = set()
+    pending = list(rules.inputs(quantity))
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        found.add(name)
+        if name in rules.order:
+            pending.extend(rules.inputs(name))
+    return found
+
+
+def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
+    """Warn where a cause *settings* names and a CARLA field it sets itself
+    that renders it disagree: the field is outside the range *rules* give it
+    at what *settings* gives of what it follows from -- the causes named and
+    the fields set, never a value the rules worked out
+    (:func:`resolve_environment`).  A field the rules work out follows the
+    cause, and one drawn from them (an ODD-sampled case's effects) is within
+    its range, so neither is warned of (#2748)."""
+    known: dict[str, Any] = {}
+    for key, cause in CAUSE_SETTINGS.items():
+        if settings.get(key) is not None:
+            known[cause] = settings[key]
+    for field, quantity in CARLA_QUANTITIES.items():
+        if settings.get(field) is not None:
+            known[quantity] = float(settings[field])
+    for key, fields in _RENDERED_BY.items():
+        named = settings.get(key)
+        if named is None:
+            continue
+        outside: list[str] = []
+        for field in fields:
+            if settings.get(field) is None:
+                continue
+            quantity = CARLA_QUANTITIES[field]
+            # Best effort: rules that do not write the quantity at these
+            # values (a custom file's fewer labels) leave the field as set,
+            # as _work_out_seen does, and never fail the run.
+            try:
+                if CAUSE_SETTINGS[key] not in rules.inputs(quantity):
+                    continue
+                follows = sorted(_ancestors(rules, quantity))
+                inputs = {k: known[k] for k in follows if k in known}
+                low, high = rules.range(quantity, inputs)
+            except RulesError as exc:
+                logger.debug("%s not compared with %s: %s", field, key, exc)
+                continue
+            value = float(settings[field])
+            if not low - _RANGE_SLACK <= value <= high + _RANGE_SLACK:
+                at = ", ".join(_setting_text(k, v) for k, v in inputs.items())
+                outside.append(
+                    f"{field} {value:g} (the rules give {low:g} to {high:g} at {at})"
+                )
+        if not outside:
+            continue
+        rendered = ""
+        if key == "time_of_day":
+            set_sun = [f for f in fields if settings.get(f) is not None]
+            rendered = (
+                "the sun set ("
+                + ", ".join(f"{f} {float(settings[f]):g}" for f in set_sun)
+                + ")"
+            )
+            if len(set_sun) == len(fields):
+                rendered += ", which the ODD's time_of_day probe reads as " + repr(
+                    time_of_day_level(
+                        float(settings["sun_altitude_angle"]),
+                        float(settings["sun_azimuth_angle"]),
+                    )
+                )
+            else:
+                rendered += (
+                    " and the rest of the sun the rules work out, which the "
+                    "ODD's time_of_day probe reads"
+                )
+        elif key == "cloud_cover":
+            cloudiness = float(settings["cloudiness"])
+            rendered = f"cloudiness {cloudiness:g} ({cloud_cover_level(cloudiness)!r})"
+        else:
+            rendered = f"fog_density {float(settings['fog_density']):g}"
+        logger.warning(
+            "environment names %s %r but sets %s: %s follow the named %r, while "
+            "CARLA renders %s",
+            key,
+            named,
+            "; ".join(outside),
+            _FOLLOWS_CAUSE[key],
+            named,
+            rendered,
+        )
 
 
 def _work_out(

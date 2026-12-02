@@ -91,8 +91,12 @@ What happens:
       (`/home/aw/autoware`) VS Code uses. colcon writes absolute paths into
       `install/`, so a workspace built in VS Code runs here, and the reverse.
       Compose's variables (`${VAR}`, `${VAR:-default}`, `${VAR-default}`)
-      resolve against the launcher's environment, and in a Compose file
-      `$$` is a literal `$`. A `devcontainer.json` that names its `image`
+      resolve against the launcher's environment. In a Compose file `$$` is
+      a literal `$`, `${VAR:+alternative}` and `${VAR+alternative}` resolve
+      too, a `${VAR:?error}` or `${VAR?error}` whose variable is missing is
+      an error, as `docker compose` refuses the file, and an `environment`
+      value is the text Compose passes: `true`, not `True`, and `yes` or `off`
+      as written (YAML 1.2's booleans). A `devcontainer.json` that names its `image`
       and `containerEnv` itself resolves `${localEnv:VAR}` and
       `${localEnv:VAR:default}` there too, as the dev container CLI does (the
       default ends at the next `:`), and keeps `$$` as it is. A
@@ -162,7 +166,11 @@ What happens:
       `scenario_mode` -- one built from a branch without scenario support --
       is refused here, not after the first scenario has timed out waiting for
       it, unless the launch file `autoware.launcher.launch` names declares
-      `scenario_mode` itself (see [CARLA 1.0](#carla-10-autoware_carla_interface_v2)).
+      `scenario_mode` itself -- an XML `<arg name="scenario_mode"/>`, a
+      Python `DeclareLaunchArgument("scenario_mode")` or a YAML
+      `- arg: {name: scenario_mode}`; one that only reads it
+      (`$(var scenario_mode)`) or passes it to an `<include>` does not
+      count (see [CARLA 1.0](#carla-10-autoware_carla_interface_v2)).
     - Containers left behind by a run of yours that was killed are removed.
       Each container carries the `autoware_carla_scenario.stack=uid-<your uid>`
       label, so another user's are left alone, and the
@@ -458,7 +466,8 @@ ODD, aimed at what earlier runs left uncovered, add a `sweep.odd_sample`
 ## Autoware on the host
 
 `autoware.launcher.type=command` runs a command of your own instead, as a
-process group stopped with `SIGINT`, then `SIGTERM`, then `SIGKILL`. It is
+process group stopped with `SIGINT`, then `SIGTERM`, then `SIGKILL` -- the
+`SIGKILL` even when a second Ctrl-C interrupts the wait in between. It is
 sent `SIGTERM` if the process that started it dies -- a sweeper job killed at
 its timeout -- so it does not outlive the job. It starts with `SIGINT` and
 `SIGQUIT` at their defaults even when the run has them ignored, as a run in the

@@ -449,6 +449,99 @@ def test_a_backslash_in_the_batch_directory_is_refused_before_the_manifest(
     assert sbatch == []
 
 
+_INJECTED = "touch INJECTED"
+
+
+@pytest.mark.parametrize("remote", [False, True])
+@pytest.mark.parametrize("line_break", ["\n", "\r\n"])
+def test_a_line_break_in_the_batch_directory_stays_in_the_comment(
+    tmp_path: Path, remote: bool, line_break: str
+) -> None:
+    """#2740: the ``# Batch:`` comment of the job and collect scripts held the
+    batch directory raw, so a line break in it ran the rest as a command."""
+    work = tmp_path / "work"
+    work.mkdir()
+    batch_dir = work / f"batch{line_break}{_INJECTED}{line_break}"
+    fake = tmp_path / "fakepy"
+    fake.write_text("#!/bin/bash\nexit 3\n", encoding="utf-8")
+    fake.chmod(0o755)
+    launcher: dict[str, Any] = {"python": str(fake)}
+    if remote:
+        launcher["remote_cwd"] = str(work)
+    settings = SlurmSettings.from_mapping(launcher)
+    inputs = scripts.ScriptInputs(
+        python=str(fake),
+        cwd=str(work),
+        env={},
+        batch_dir_relative=(
+            scripts.relative_batch_dir(batch_dir, str(work)) if remote else None
+        ),
+    )
+    layout = scripts.BatchPaths(batch_dir)
+    texts = {
+        "job.sh": scripts.job_script(layout, inputs, settings, 0),
+        "collect.sh": scripts.collect_script(inputs, settings, layout),
+    }
+    for name, text in texts.items():
+        # The comment is one line, the line break written out; elsewhere the
+        # directory is a quoted word, which may span lines.
+        (comment,) = [line for line in text.split("\n") if line.startswith("# Batch:")]
+        assert scripts._comment_text(f"batch{line_break}{_INJECTED}") in comment
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        subprocess.run(
+            ["bash", str(path)],
+            cwd=work,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(tmp_path),
+                "SLURM_ARRAY_TASK_ID": "0",
+                "SLURM_ARRAY_JOB_ID": "1",
+                "SLURM_JOB_ID": "2",
+            },
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        assert not (work / "INJECTED").exists(), name
+        assert not (tmp_path / "INJECTED").exists(), name
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r"])
+def test_a_line_break_in_the_batch_directory_is_refused_before_the_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line_break: str
+) -> None:
+    """#2740, with or without ``launcher.remote_cwd``."""
+    from omegaconf import OmegaConf
+
+    sbatch: list[list[str]] = []
+
+    def run_sbatch(command: list[str]) -> str:
+        sbatch.append(command)
+        return "1"
+
+    monkeypatch.setattr(submit, "_run_sbatch", run_sbatch)
+    monkeypatch.setattr(submit, "max_array_size", lambda: 1000)
+    monkeypatch.chdir(tmp_path)
+    output_dir = tmp_path / f"a{line_break}touch x"
+    for launcher in ({}, {"remote_cwd": "work", "python": "python3"}):
+        with pytest.raises(ValueError, match="line break"):
+            submit.submit_batch(
+                scenario_names=["s"],
+                cases=[("s", [])],
+                labels=["s#1"],
+                case_overrides=[[]],
+                configs=[OmegaConf.create({"launcher": launcher})],
+                scenario_classes=["Scenario"],
+                overrides=[],
+                expand=False,
+                output_dir=output_dir,
+                wait=False,
+            )
+        assert not BatchLayout(output_dir).manifest.exists()
+    assert sbatch == []
+
+
 if __name__ == "__main__":
     with pytest.MonkeyPatch.context() as patch:
         _GOLDEN.parent.mkdir(parents=True, exist_ok=True)

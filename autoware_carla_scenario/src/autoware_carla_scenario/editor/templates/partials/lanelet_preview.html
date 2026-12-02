@@ -39,6 +39,12 @@
   {% endif %}
   {% if preview.map_loaded %}
     <p class="ed-map-key">Outlined on the map: the matching lanelets.</p>
+    {% if not preview.matched_ids and not preview.error %}
+      {# find_matching_lanelets keeps vehicle lanelets only (#2730). #}
+      <p class="ed-map-key">No lanelets match. Only lanelets vehicles drive on
+        are matched: never a crosswalk, walkway, stairs, road shoulder, bicycle
+        lane or parking lot.</p>
+    {% endif %}
   {% endif %}
   {% if preview.matched_ids %}
     <details style="margin-top:8px">

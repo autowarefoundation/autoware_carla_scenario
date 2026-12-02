@@ -639,7 +639,8 @@ def test_the_last_of_a_repeated_key_is_kept(tmp_path: Path) -> None:
 
 #: A summary of kept entries of every kind: written again, each keeps its
 #: members (in their order, the batch's own keys rewritten), and numbers are
-#: written as Python reads them.
+#: written as Python reads them, a number that is not finite as null: the
+#: summary is strict JSON, even rewritten from an older one (#2762).
 _ODD_SUMMARY = r"""[
   {"message": "first", "scenario": "s0", "passed": true, "overrides": ["x=1"],
    "elapsed_seconds": 1E400, "stem": "S0", "error": true, "extra": [1, 2],
@@ -666,7 +667,7 @@ _ODD_WRITTEN = r"""[
     "stem": "S0",
     "message": "first",
     "passed": true,
-    "elapsed_seconds": Infinity,
+    "elapsed_seconds": null,
     "extra": [
       1,
       2
@@ -695,8 +696,8 @@ _ODD_WRITTEN = r"""[
         "message": "x"
       }
     ],
-    "nan": NaN,
-    "neg": -Infinity,
+    "nan": null,
+    "neg": null,
     "negzero": -0.0,
     "big": 123456789012345678901234567890,
     "float": 0.1,

@@ -12,11 +12,13 @@ import math
 import queue
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional, TypeVar
+from typing import TYPE_CHECKING, Optional, Tuple, TypeVar
 
 import numpy as np
 
 from ..constants import FIXED_DELTA_SECONDS
+from ..number_settings import number_setting
+from ..seed import check_whole_number
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -52,6 +54,68 @@ def focal_length_px(width: float, fov_deg: float) -> float:
     :meth:`~autoware_carla_scenario.rerun_sensor_mount.CameraMount.focal_length_px`.
     """
     return width / (2.0 * math.tan(math.radians(fov_deg / 2.0)))
+
+
+def check_camera_settings(
+    owner: str,
+    image_width: int,
+    image_height: int,
+    fov: float,
+    fps: float,
+    position_x: float,
+    position_y: float,
+    position_z: float,
+    roll: float,
+    pitch: float,
+    yaw: float,
+) -> Tuple[int, int]:
+    """Check a pinhole camera's settings, as its config holds them, and return
+    its image size as ints: the one check of :class:`CameraSensorConfig`, the
+    driver's :class:`~autoware_carla_scenario.driver.base.DriverCameraConfig`
+    and the ROS 2 entity's
+    :class:`~autoware_carla_scenario.ros2.config.Ros2CameraConfig` (#2766).
+
+    A config dataclass is not coerced, so a field may hold whatever its
+    mapping did.  The size must be a positive whole number
+    (:func:`~autoware_carla_scenario.seed.check_whole_number`: ``960`` or
+    ``960.0``, returned as the int ``960``; not ``960.5``, a bool or a
+    string), so CARLA is handed ``"960"``; ``fov``, ``fps`` and the mount
+    must be numbers (:func:`~autoware_carla_scenario.number_settings.number_setting`:
+    not a bool, which would be taken as 1.0, or a string, #1506); ``fps``
+    positive and finite, ``fov`` in (0, 180) degrees -- the horizontal span of
+    CARLA's pinhole, whose focal length (:func:`focal_length_px`) is garbage at
+    180 and a division by zero at 0 -- and the mount finite.  Each would
+    otherwise only fail, or render nonsense, as the camera attaches, after the
+    ego has spawned (#1391, #1399).
+
+    Raises:
+        ValueError: naming *owner* (``camera 'front'``) and the setting.
+    """
+    mount = (
+        ("position_x", position_x),
+        ("position_y", position_y),
+        ("position_z", position_z),
+        ("roll", roll),
+        ("pitch", pitch),
+        ("yaw", yaw),
+    )
+    number_setting(f"{owner}: fov", fov)
+    number_setting(f"{owner}: fps", fps)
+    for key, value in mount:
+        number_setting(f"{owner}: {key}", value)
+    width = check_whole_number(f"{owner}: image_width", image_width)
+    height = check_whole_number(f"{owner}: image_height", image_height)
+    if width <= 0 or height <= 0 or not math.isfinite(fps) or fps <= 0.0:
+        raise ValueError(
+            f"{owner}: image size and fps must be positive and finite, "
+            f"got {width}x{height} at {fps} fps"
+        )
+    if not 0.0 < fov < 180.0:
+        raise ValueError(f"{owner}: fov must be in (0, 180) degrees, got {fov}")
+    for key, value in mount:
+        if not math.isfinite(value):
+            raise ValueError(f"{owner}: {key} must be finite, got {value}")
+    return (width, height)
 
 
 def sensor_interval_ticks(interval_s: float) -> int:
@@ -235,6 +299,12 @@ class CameraSensorConfig:
 
     Intrinsic matrix entries (``fx``, ``fy``, ``cx``, ``cy``) are derived
     automatically from resolution and FOV via :attr:`intrinsic_matrix`.
+
+    Raises:
+        ValueError: If the image size is not a positive whole number (kept as
+            an int), the fps is not positive and finite, the ``fov`` is
+            outside (0, 180) degrees, or the mount is not finite
+            (:func:`check_camera_settings`, #2766).
     """
 
     # -- Resolution -----------------------------------------------------------
@@ -270,6 +340,25 @@ class CameraSensorConfig:
 
     yaw: float = 0.0
     """CARLA yaw about the vertical (z) axis in degrees (positive = turn right)."""
+
+    def __post_init__(self) -> None:
+        # Unchecked, fov=180 gave a focal length of 6e-14 px, a negative width
+        # a negative one, and fov=0 or fps=0 a ZeroDivisionError (#2766).
+        width, height = check_camera_settings(
+            "camera",
+            self.image_width,
+            self.image_height,
+            self.fov,
+            self.fps,
+            self.position_x,
+            self.position_y,
+            self.position_z,
+            self.roll,
+            self.pitch,
+            self.yaw,
+        )
+        object.__setattr__(self, "image_width", width)
+        object.__setattr__(self, "image_height", height)
 
     # -- Derived intrinsic helpers -------------------------------------------
 

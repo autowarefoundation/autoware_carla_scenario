@@ -225,6 +225,129 @@ def test_the_localization_trails_the_vehicle() -> None:
     assert (x, y, yaw) == pytest.approx((0.4, 0.2, 0.04))
 
 
+def _plan_with_a_nan(pts: np.ndarray, stamp_us: int) -> Trajectory:
+    """*pts* as a plan, its fifth point's y not a number."""
+    plan = Trajectory.empty()
+    for i, row in enumerate(pts):
+        plan.append(
+            stamp_us + int(round(row[5] * 1e6)),
+            Pose.from_xyz_yaw(
+                float(row[0]), math.nan if i == 4 else float(row[1]), 0.0, 0.0
+            ),
+        )
+    return plan
+
+
+def test_a_non_finite_first_plan_is_refused(caplog: pytest.LogCaptureFixture) -> None:
+    """#2744: with nothing to fall back on, a NaN plan used to reach the MPC and
+    leave every later command NaN, even after good plans."""
+    chain = AutowareLateralChain(LateralChainConfig(controller="mpc"))
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    with caplog.at_level("WARNING"):
+        chain.submit(_plan_with_a_nan(_straight(), 0), 0, pose, 5.0, 0.0, 0.0)
+        chain.submit(_plan_with_a_nan(_straight(), 50_000), 50_000, pose, 5.0, 0.0, 0.0)
+    assert caplog.text.count("refused a plan") == 1  # once a run, not per plan
+    assert chain.step(200_000, pose, 5.0, 0.0) is None  # nothing was published
+    chain.submit(_plan(_straight(), 100_000), 100_000, pose, 5.0, 0.0, 0.0)
+    for now in range(200_000, 600_000, 50_000):
+        command = chain.step(now, pose, 5.0, 0.0)
+        assert command is not None and math.isfinite(command)
+
+
+def test_a_non_finite_plan_keeps_the_previous_one() -> None:
+    config = LateralChainConfig(controller="mpc", trajectory_optimizer="none")
+    chain = AutowareLateralChain(config)
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan(_straight(), 0), 0, pose, 5.0, 0.0, 0.0)
+    good = chain.published(100_000)
+    chain.submit(_plan_with_a_nan(_straight(), 100_000), 100_000, pose, 5.0, 0.0, 0.0)
+    for now in range(100_000, 400_000, 50_000):
+        command = chain.step(now, pose, 5.0, 0.0)
+        assert command is not None and math.isfinite(command)
+    assert chain.published(400_000) is good
+    chain.submit(_plan(_straight(), 400_000), 400_000, pose, 5.0, 0.0, 0.0)
+    for now in range(400_000, 800_000, 50_000):
+        command = chain.step(now, pose, 5.0, 0.0)
+        assert command is not None and math.isfinite(command)
+
+
+def test_a_non_finite_mpc_command_is_not_kept(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A NaN out of the MPC keeps the previous command and resets the MPC's memory
+    to it, so the next tick's command is finite again."""
+    config = LateralChainConfig(
+        controller="mpc", trajectory_optimizer="none", publish_delay_s=0.0
+    )
+    chain = AutowareLateralChain(config)
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan(_arc(20.0), 0), 0, pose, 5.0, 0.0, 0.0)
+    before = chain.step(0, pose, 5.0, 0.0)
+    assert before is not None and math.isfinite(before)
+    solve = chain.mpc.step
+
+    def poisoned(*args: object, **kwargs: object) -> float:
+        solve(*args, **kwargs)  # type: ignore[arg-type]
+        chain.mpc.lpf = math.nan
+        chain.mpc.prev = math.nan
+        return math.nan
+
+    monkeypatch.setattr(chain.mpc, "step", poisoned)
+    with caplog.at_level("WARNING"):
+        assert chain.step(30_000, pose, 5.0, 0.0) == before
+        assert chain.step(60_000, pose, 5.0, 0.0) == before
+    assert caplog.text.count("non-finite steering command") == 1
+    assert chain.mpc.lpf == before and chain.mpc.prev == before
+    assert all(u == before for u in chain.mpc.buf)
+    monkeypatch.undo()
+    after = chain.step(90_000, pose, 5.0, 0.0)
+    assert after is not None and math.isfinite(after)
+
+
+def test_a_non_finite_tso_solution_is_a_failed_solve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A NaN solution is not kept to warm-start the next solve, nor to stand in
+    for a failed one: the good plans after it are published."""
+    import autoware_carla_scenario.driver.autoware_lateral as lateral  # noqa: PLC0415
+
+    chain = AutowareLateralChain(LateralChainConfig(controller="mpc"))
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan(_straight(), 0), 0, pose, 5.0, 0.0, 0.0)
+    solve = lateral.tso_optimized_points
+
+    def poisoned(*args: object, **kwargs: object) -> tuple:
+        pts, u, X, status = solve(*args, **kwargs)  # type: ignore[arg-type]
+        return pts * np.nan, u * np.nan, X * np.nan, status
+
+    monkeypatch.setattr(lateral, "tso_optimized_points", poisoned)
+    chain.submit(_plan(_straight(), 50_000), 50_000, pose, 5.0, 0.0, 0.0)
+    monkeypatch.undo()
+    assert chain.tso is not None
+    assert chain.tso._u_prev is not None and np.isfinite(chain.tso._u_prev).all()
+    before = chain.published(10**7)
+    for k in range(2, 5):
+        chain.submit(_plan(_straight(), k * 50_000), k * 50_000, pose, 5.0, 0.0, 0.0)
+    after = chain.published(10**7)
+    assert after is not before and after is not None
+    assert after.trajectory.timestamps_us[0] == 4 * 50_000
+    assert np.isfinite(after.points).all()
+
+
+def test_a_non_finite_measured_steer_does_not_start_the_mpc_at_nan() -> None:
+    config = LateralChainConfig(
+        controller="mpc", trajectory_optimizer="none", publish_delay_s=0.0
+    )
+    chain = AutowareLateralChain(config)
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan(_arc(20.0), 0), 0, pose, 5.0, 0.0, 0.0)
+    chain.step(0, pose, 5.0, math.nan)
+    assert math.isfinite(chain._cmd_prev)
+    assert chain.mpc.lpf is not None and math.isfinite(chain.mpc.lpf)
+    command = chain.step(100_000, pose, 5.0, 0.0)
+    assert command is not None and math.isfinite(command)
+
+
 def test_reset_forgets_the_plans() -> None:
     chain = AutowareLateralChain(LateralChainConfig(controller="mpc"))
     pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)

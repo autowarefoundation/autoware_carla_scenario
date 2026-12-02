@@ -149,8 +149,13 @@ def expand_sweep(
     already composed into its config, which its caller adds to the cases
     itself) that sets a key a knob or an effect of the ODD draws is refused,
     as the run would follow it while the case records the value drawn
-    (#1995); one that sets the grip or the visibility (or the quantile of
-    either) turns that draw off, as a case that names it draws none.  *controls* are
+    (#1995) -- as is one of a key under a drawn one, and one of a key a
+    drawn one lies under that wipes it or whose mapping writes it, as Hydra
+    applies it (a config group's selection, ``traffic=sumo``, sets none;
+    :func:`.control_fields.sets_key`, #2750); one that sets the grip or the visibility (or
+    the quantile of either) turns that draw off, as a case that names it
+    draws none, and so does the scenario's config holding one
+    (*config_value*, #2750).  *controls* are
     the scenario's (its config's ``controls``): what its parameters set; *rules*
     are the nodes it adds to the rules (its ``scenario_rules``), which a
     control with a ``quantity`` writes; *environment_rules* are the run's
@@ -169,7 +174,9 @@ def expand_sweep(
     *scenario*'s name and the case (:mod:`.distributions`).  Before that,
     a case the relations cannot hold for is dropped.  *config_value* reads a
     key of the scenario's config (:func:`config_lookup`): what a case holds
-    for a key a relation names and the case does not set.
+    for a key a relation names and the case does not set, whether the config
+    names the grip or the visibility, and whether it gives the mean of a
+    traffic parameter whose std the ODD draws (:func:`.sampler.search_from_config`).
 
     ``sweep.distinct`` keeps the first lanelet case of each tuple of its
     keys' values that the relations hold for (:func:`_distinct_cases`):
@@ -237,6 +244,7 @@ def expand_sweep(
             rules=rules,
             environment_rules=environment_rules,
             arguments=[*arguments, *composed],
+            config_value=config_value,
         )
     if solver is not None and base_cases:
         base_cases = _with_relations_holding(
@@ -312,10 +320,87 @@ def _draw_seed(value: Any) -> int | None:
     return seed_setting("sweep.seed", value)
 
 
+def _written_paths(value: Mapping[Any, Any], prefix: str = "") -> list[str]:
+    """The dotted paths a mapping override writes, each down to a value that
+    is no mapping, or an empty one."""
+    paths: list[str] = []
+    for k, v in value.items():
+        path = f"{prefix}{k}"
+        if isinstance(v, Mapping) and v:
+            paths.extend(_written_paths(v, f"{path}."))
+        else:
+            paths.append(path)
+    return paths
+
+
+def _parsed_overrides(
+    overrides: Sequence[str],
+) -> list[tuple[str, list[str] | None]]:
+    """Each of *overrides* as :func:`.control_fields.sets_key` takes it: its
+    key, and the paths under it its value writes -- ``None`` when it wipes
+    them (a delete or a null), none for a value that is no mapping (at a
+    parent key, a config group's selection).  Read as Hydra reads them; one
+    that does not parse, or a sweep of values, writes no path."""
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    parser = OverridesParser.create()
+    parsed_overrides: list[tuple[str, list[str] | None]] = []
+    for override in overrides:
+        key = _override_key(override)
+        written: list[str] | None = []
+        try:
+            parsed = parser.parse_override(override)
+        except Exception:  # noqa: BLE001 -- read by its key alone
+            parsed = None
+        if parsed is not None and not parsed.is_sweep_override():
+            value = None if parsed.is_delete() else parsed.value()
+            if value is None:
+                written = None
+            elif isinstance(value, Mapping):
+                written = _written_paths(value)
+        parsed_overrides.append((key, written))
+    return parsed_overrides
+
+
 def _clashes(keys: set[str], overrides: Sequence[str]) -> str:
     """The keys of *keys* that *overrides* set, sorted and joined; empty when
-    none do."""
-    return ", ".join(sorted(keys & {_override_key(o) for o in overrides}))
+    none do.  An override sets a key it names or one under it, and, at a key
+    it lies under, one it wipes or writes (``a={b: 1}`` sets ``a.b``,
+    ``a=group`` does not; :func:`.control_fields.sets_key`, #2750)."""
+    from ..odd.control_fields import sets_key  # noqa: PLC0415
+
+    parsed = _parsed_overrides(overrides)
+    return ", ".join(
+        sorted(k for k in keys if any(sets_key(n, w, k) for n, w in parsed))
+    )
+
+
+def _argument_reader(
+    arguments: Sequence[str], config_value: Callable[[str], Any] | None
+) -> Callable[[str], Any]:
+    """A reader of a dotted key: the value the last of *arguments* naming it
+    gives (``None`` for a delete), else *config_value*'s (``None`` without
+    it)."""
+
+    def value(key: str) -> Any:
+        from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+            OverridesParser,
+        )
+
+        parser = OverridesParser.create()
+        for argument in reversed(arguments):
+            if _override_key(argument) != key:
+                continue
+            try:
+                parsed = parser.parse_override(argument)
+            except Exception:  # noqa: BLE001 -- not read
+                continue
+            return None if parsed.is_delete() else parsed.value()
+        return config_value(key) if config_value is not None else None
+
+    return value
 
 
 def config_lookup(cfg: Any) -> Callable[[str], Any]:
@@ -620,6 +705,7 @@ def _with_odd_samples(
     rules: Mapping[str, Any] | None = None,
     environment_rules: Any = None,
     arguments: Sequence[str] = (),
+    config_value: Callable[[str], Any] | None = None,
 ) -> list[list[str]]:
     """``odd_sample.count`` cases (as many as base cases by default), each a
     base case -- a lanelet or a route match -- and settings drawn from the ODD.
@@ -634,7 +720,9 @@ def _with_odd_samples(
 
     *arguments* are the run's own overrides: one that sets a key a drawn
     case sets is refused (:func:`_refuse_overridden`); one that sets the grip
-    or the visibility, or its quantile, turns that draw off."""
+    or the visibility, or its quantile, turns that draw off, as the
+    scenario's config holding a value there does (*config_value*,
+    :func:`config_lookup`, #2750)."""
     from openodd import ParameterSpace  # noqa: PLC0415
 
     from ..odd.control_fields import sets_any  # noqa: PLC0415
@@ -650,12 +738,22 @@ def _with_odd_samples(
     )
 
     raw = {str(k): v for k, v in odd_sample.items()}
+    parsed_arguments = _parsed_overrides(arguments)
     for name, key, _quantity, fixed in QUANTILE_DRAWS:
         # Read strictly first (check_sample_settings()): "ture" is refused
         # whatever the arguments say (#1756).  The run names the grip or the
         # visibility, or where it is: the case draws none, as a case that
-        # names one keeps it.
-        if sample_draws(raw, name) and sets_any(arguments, (key, *fixed)):
+        # names one keeps it -- and so does the scenario's own config (#2750):
+        # the run follows its value, so a quantile drawn would be recorded
+        # and searched over for nothing.
+        named = (key, *fixed)
+        if sample_draws(raw, name) and (
+            sets_any(parsed_arguments, named)
+            or (
+                config_value is not None
+                and any(config_value(k) is not None for k in named)
+            )
+        ):
             raw[name] = False
     readings: list[dict[str, tuple[str, Any]]] = []
     buckets: list[dict[str, str]] = []
@@ -678,6 +776,8 @@ def _with_odd_samples(
         drawn=drawn,
         rules=rules,
         environment_rules=environment_rules,
+        # A traffic mean the run's own overrides give counts too.
+        config_value=_argument_reader(arguments, config_value),
     )
     wanted = len(base_cases) if count is None else count
     if search is not None:
@@ -756,16 +856,27 @@ def _refuse_overridden(
     flaky search learns from it (#1995).  Pinning the value instead would
     need it read back into a bucket, which a value outside the ODD's has
     not; the sweep's own knobs pin it exactly, so the message says how.
+    An argument clashes with a drawn key it names or one it lies under, and
+    with one under it only where it wipes it or its mapping writes it
+    (``traffic.vehicles.speed_factor={mean: 1.2}`` sets the drawn
+    ``traffic.vehicles.speed_factor.mean``; ``={std: 0.1}`` does not, nor
+    does a config group's selection, ``traffic=sumo``;
+    :func:`.control_fields.sets_key`, #2750).
 
     Raises:
-        ValueError: Naming each key overridden, what draws it, and how to
-            hold it instead.
+        ValueError: Naming each argument, the keys drawn it sets, what draws
+            them, and how to hold them instead.
     """
-    keys = {_override_key(a) for a in arguments}
-    if not keys:
-        return
-    drawn = {_override_key(o) for sample in samples for o in sample.overrides}
-    clashes = sorted(keys & drawn)
+    from ..odd.control_fields import sets_key  # noqa: PLC0415
+
+    drawn = sorted({_override_key(o) for sample in samples for o in sample.overrides})
+    # Each argument key clashing, in order, with the drawn keys it sets.
+    clashes: dict[str, list[str]] = {}
+    for set_key, written in _parsed_overrides(arguments):
+        hit = [d for d in drawn if sets_key(set_key, written, d)]
+        if hit:
+            clashes.setdefault(set_key, [])
+            clashes[set_key] = sorted({*clashes[set_key], *hit})
     if not clashes:
         return
     from ..odd.registry import resolve_odd  # noqa: PLC0415
@@ -784,36 +895,79 @@ def _refuse_overridden(
         scenario_backend(rules, environment_rules),
     )
     reasons: list[str] = []
-    for key in clashes:
-        kind, name = settings.get(key, ("", ""))
-        if kind == "attribute":
-            reasons.append(
-                f"{key} is drawn by the ODD's {name}; pin it in the sweep "
-                "instead of overriding it, with a knob for that attribute "
-                f"in sweep.odd_sample.knobs ({{key: {key}, values: "
-                "{<label>: <value>}} to draw one label, a narrower range for "
-                "a number), or narrow the ODD, so that the case records, its "
-                "weather follows and coverage counts what runs"
+    for set_key, keys in clashes.items():
+        if keys == [set_key]:
+            reasons.append(_overridden_reason(set_key, settings))
+            continue
+        # One line for the argument: the keys drawn it sets, then how to
+        # hold each kind of them.
+        drawn_by: list[str] = []
+        advice: list[str] = []
+        for key in keys:
+            kind, name = settings.get(key, ("", ""))
+            what, how = _OVERRIDDEN_KINDS.get(
+                kind, ("set by each case drawn from the ODD", "")
             )
-        elif kind == "control":
-            reasons.append(
-                f"{key} is drawn with each case by the scenario's control "
-                f"{name}, from its node of the rules; change that node "
-                "(scenario_rules) instead of overriding it"
-            )
-        elif kind == "weather":
-            reasons.append(
-                f"{key} follows from the conditions each case draws, by the "
-                f"weather rules' {name}; change the rules (environment.rules) "
-                "or the conditions drawn instead of overriding it"
-            )
-        else:
-            reasons.append(f"{key} is set by each case drawn from the ODD")
+            drawn_by.append(f"{key} ({what.format(name=name)})")
+            if how and how not in advice:
+                advice.append(how)
+        reasons.append(
+            f"{set_key} sets {', '.join(drawn_by)}, which each case draws"
+            + (f": {', or '.join(advice)} instead of overriding it" if advice else "")
+        )
     raise ValueError(
         "sweep.odd_sample: the run's overrides set what a drawn case sets, "
         "and the run would follow them while the case records the value "
         "drawn: " + "; ".join(reasons)
     )
+
+
+#: What draws a key of each kind of :func:`~.sampler.case_settings`, and how
+#: to hold it instead of overriding it: :func:`_refuse_overridden`'s words
+#: for an argument that sets more than the key it names.
+_OVERRIDDEN_KINDS = {
+    "attribute": (
+        "drawn by the ODD's {name}",
+        "pin an attribute with a knob for it in sweep.odd_sample.knobs, or "
+        "narrow the ODD",
+    ),
+    "control": (
+        "drawn by the scenario's control {name}",
+        "change the control's node (scenario_rules)",
+    ),
+    "weather": (
+        "following the weather rules' {name}",
+        "change the rules (environment.rules) or the conditions drawn",
+    ),
+}
+
+
+def _overridden_reason(key: str, settings: Mapping[str, tuple[str, str]]) -> str:
+    """Why an argument of the drawn *key* itself is refused, and how to hold
+    it instead (:func:`_refuse_overridden`)."""
+    kind, name = settings.get(key, ("", ""))
+    if kind == "attribute":
+        return (
+            f"{key} is drawn by the ODD's {name}; pin it in the sweep "
+            "instead of overriding it, with a knob for that attribute "
+            f"in sweep.odd_sample.knobs ({{key: {key}, values: "
+            "{<label>: <value>}} to draw one label, a narrower range for "
+            "a number), or narrow the ODD, so that the case records, its "
+            "weather follows and coverage counts what runs"
+        )
+    if kind == "control":
+        return (
+            f"{key} is drawn with each case by the scenario's control "
+            f"{name}, from its node of the rules; change that node "
+            "(scenario_rules) instead of overriding it"
+        )
+    if kind == "weather":
+        return (
+            f"{key} follows from the conditions each case draws, by the "
+            f"weather rules' {name}; change the rules (environment.rules) "
+            "or the conditions drawn instead of overriding it"
+        )
+    return f"{key} is set by each case drawn from the ODD"
 
 
 def check_sweep_shape(sweep_cfg: Any) -> None:
@@ -1118,67 +1272,39 @@ def _lanelet_cases(
     binding_failures = 0
     excluded_picks = 0
     for lid in matched_ids:
-        # Key -> (value, who wrote it).  The pick is only the target key's
-        # default: a walk-back of the target's own spawn moves it.  Every other
-        # write -- a binding's value, or a walk-back moving its spawn's
-        # lanelet -- must agree with any other write to the same key.
-        values: dict[str, tuple[str, str | None]] = {target_key: (str(lid), None)}
-        # Each key's value as written, for sweep.exclude to read a list's
-        # elements (written in the same order as *values*, so the last wins).
-        raw: dict[str, Any] = {target_key: lid}
-        for binding in bindings:
-            try:
-                result = binding.resolve(lid, lanelet_map, routing_graph)
-            except Exception:
-                logger.warning(
-                    "Binding %s failed for lanelet %d; skipping this lanelet.",
-                    binding.target_key,
-                    lid,
-                    exc_info=True,
-                )
-                binding_failures += 1
-                break
-            _write_override(
-                values,
-                binding.target_key,
-                _override_value(result.value),
-                f"binding {binding.target_key}",
-                lid,
+        bound = _bind_case(bindings, target_key, lid, lid, lanelet_map, routing_graph)
+        if bound is not None and bound[2] is not None:
+            # The target's own spawn walked forward off the pick (#2730): the
+            # case starts on that lanelet, so every binding -- a route_through
+            # that would otherwise begin behind the ego, or take another branch
+            # at a fork than the one the spawn is on -- reads it, not the pick.
+            bound = _bind_case(
+                bindings, target_key, bound[2], lid, lanelet_map, routing_graph
             )
-            raw[binding.target_key] = result.value
-            if result.lanelet_id_override is not None:
-                moved = _walk_back_lanelet_key(
-                    binding.target_key, result.lanelet_id_override
-                )
-                _write_override(
-                    values,
-                    moved,
-                    str(result.lanelet_id_override),
-                    f"the walk-back of binding {binding.target_key}",
-                    lid,
-                )
-                raw[moved] = result.lanelet_id_override
-        else:
-            hit = _excluded_key(raw, excluded)
-            if hit is not None:
-                logger.info(
-                    "Lanelet %d's case ends with %s=%s, which sweep.exclude "
-                    "names; skipping this lanelet.",
-                    lid,
-                    hit,
-                    values[hit][0],
-                )
-                excluded_picks += 1
-                continue
-            case = [f"{key}={value}" for key, (value, _) in values.items()]
-            # A walk-back can move the target key off the pick, so picks that
-            # walk back to the same lanelet can end as the same case: it runs
-            # once, as the first pick's (#1950).
-            picks = picks_of.setdefault(tuple(case), [])
-            if not picks:
-                cases.append(case)
-                case_picks.append(lid)
-            picks.append(lid)
+        if bound is None:
+            binding_failures += 1
+            continue
+        values, raw, _ = bound
+        hit = _excluded_key(raw, excluded)
+        if hit is not None:
+            logger.info(
+                "Lanelet %d's case ends with %s=%s, which sweep.exclude "
+                "names; skipping this lanelet.",
+                lid,
+                hit,
+                values[hit][0],
+            )
+            excluded_picks += 1
+            continue
+        case = [f"{key}={value}" for key, (value, _) in values.items()]
+        # A walk-back can move the target key off the pick, so picks that
+        # walk back to the same lanelet can end as the same case: it runs
+        # once, as the first pick's (#1950).
+        picks = picks_of.setdefault(tuple(case), [])
+        if not picks:
+            cases.append(case)
+            case_picks.append(lid)
+        picks.append(lid)
     if not cases:
         logger.warning(
             "All %d matched lanelets were skipped: a binding failed for %d, "
@@ -1197,6 +1323,68 @@ def _lanelet_cases(
                 picks[0],
             )
     return cases, case_picks
+
+
+def _bind_case(
+    bindings: list[Binding],
+    target_key: str,
+    origin: int,
+    lid: int,
+    lanelet_map: Any,
+    routing_graph: Any,
+) -> tuple[dict[str, tuple[str, str | None]], dict[str, Any], int | None] | None:
+    """The overrides *bindings* give pick *lid*, resolved from lanelet *origin*.
+
+    Returns ``(values, raw, forward)``: each key's (value, who wrote it) and
+    its value as written, and the lanelet the target key's own spawn walked
+    forward to (#2730), if it did while *origin* is the pick -- the caller then
+    resolves the case again from that lanelet.  ``None`` if a binding fails,
+    so the pick is dropped.
+    """
+    # Key -> (value, who wrote it).  The origin is only the target key's
+    # default: a walk-back of the target's own spawn moves it.  Every other
+    # write -- a binding's value, or a walk-back moving its spawn's
+    # lanelet -- must agree with any other write to the same key.
+    values: dict[str, tuple[str, str | None]] = {target_key: (str(origin), None)}
+    # Each key's value as written, for sweep.exclude to read a list's
+    # elements (written in the same order as *values*, so the last wins).
+    raw: dict[str, Any] = {target_key: origin}
+    for binding in bindings:
+        try:
+            result = binding.resolve(origin, lanelet_map, routing_graph)
+        except Exception:
+            logger.warning(
+                "Binding %s failed for lanelet %d; skipping this lanelet.",
+                binding.target_key,
+                lid,
+                exc_info=True,
+            )
+            return None
+        _write_override(
+            values,
+            binding.target_key,
+            _override_value(result.value),
+            f"binding {binding.target_key}",
+            lid,
+        )
+        raw[binding.target_key] = result.value
+        if result.lanelet_id_override is not None:
+            moved = _walk_back_lanelet_key(
+                binding.target_key, result.lanelet_id_override
+            )
+            # getattr: a binding's result need not be a BindingResult.
+            forward = bool(getattr(result, "walked_forward", False))
+            if forward and moved == target_key and origin == lid:
+                return values, raw, result.lanelet_id_override
+            _write_override(
+                values,
+                moved,
+                str(result.lanelet_id_override),
+                f"the walk of binding {binding.target_key}",
+                lid,
+            )
+            raw[moved] = result.lanelet_id_override
+    return values, raw, None
 
 
 def _distinct_cases(

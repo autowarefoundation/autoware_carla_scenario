@@ -40,7 +40,8 @@ class _Layer:
     """A lanelet layer: iterated over, and looked up by id."""
 
     def __init__(self, ids: list[int]) -> None:
-        self._lanelets = {i: SimpleNamespace(id=i) for i in ids}
+        # No subtype: a road, as find_matching_lanelets reads it (#2730).
+        self._lanelets = {i: SimpleNamespace(id=i, attributes={}) for i in ids}
 
     def __iter__(self) -> Any:
         return iter(self._lanelets.values())
@@ -490,3 +491,53 @@ def test_an_invalid_equals_inside_a_tree_is_refused() -> None:
         parse_constraint(
             {"type": "not", "constraint": {"type": "equals", "value": "Any"}}
         )
+
+
+def test_only_vehicle_lanelets_are_matched_but_inner_sets_see_every_one() -> None:
+    """A crosswalk, walkway or road shoulder is no pick, whatever the
+    constraints say; ``previous_of`` still finds what is before one (#2730)."""
+    layer = _Layer([1, 2, 3, 4, 5])
+    for lanelet_id, subtype in ((2, "crosswalk"), (4, "road_shoulder"), (5, "road")):
+        layer[lanelet_id].attributes = {"subtype": subtype}
+    lanelet_map: Any = SimpleNamespace(laneletLayer=layer)
+    assert find_matching_lanelets([EqualsConstraint("any")], lanelet_map, _GRAPH) == [
+        1,
+        3,
+        5,
+    ]
+    # 1 is before the crosswalk 2; 3 before the shoulder 4.
+    previous = PreviousOfConstraint((InSetConstraint((2, 4)),))
+    assert find_matching_lanelets([previous], lanelet_map, _GRAPH) == [1, 3]
+
+
+def test_no_pedestrian_lanelet_or_shoulder_matches_on_nishishinjuku() -> None:
+    """``not has_adjacent``, ``lanelet_length`` and ``not is_junction`` hold on
+    an empty attribute: the first three constraints of ``lane_change_fail/left``
+    matched 47 crosswalks, 3 road shoulders and a walkway (#2730)."""
+    lanelet_map = load_lanelet2_map(
+        _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
+    )
+    constraint = parse_constraint(
+        {
+            "type": "and",
+            "constraints": [
+                {
+                    "type": "not",
+                    "constraint": {"type": "has_adjacent", "value": "left"},
+                },
+                {
+                    "type": "lanelet_length",
+                    "rule": "greater_than_or_equal",
+                    "value": 15.0,
+                },
+                {"type": "not", "constraint": {"type": "is_junction"}},
+            ],
+        }
+    )
+    matched = find_matching_lanelets(
+        [constraint], lanelet_map, create_routing_graph(lanelet_map)
+    )
+    subtypes = {str(lanelet_map.laneletLayer[i].attributes["subtype"]) for i in matched}
+    assert matched and subtypes == {"road"}
+    # The road shoulder pedestrian_dart_out spawned its ego on.
+    assert 3013132 not in matched

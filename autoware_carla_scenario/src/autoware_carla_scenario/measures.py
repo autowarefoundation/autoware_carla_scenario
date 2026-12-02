@@ -164,7 +164,9 @@ VEHICLE_AHEAD_GAP_M = "vehicle_ahead_gap_m"
 #: That vehicle's speed along the ego's lane less the ego's, in km/h.
 VEHICLE_AHEAD_RELATIVE_SPEED_KPH = "vehicle_ahead_relative_speed_kph"
 #: Metres ahead of the ego the nearest moving pedestrian ahead was when it
-#: was first seen moving there (held while it crosses, not re-measured).
+#: was first seen moving there (held while it crosses, not re-measured;
+#: recorded for every moving pedestrian ahead, so one walking behind a nearer
+#: one keeps the gap it set off at).
 CROSSING_PEDESTRIAN_GAP_M = "crossing_pedestrian_gap_m"
 #: That pedestrian's speed, in m/s.
 CROSSING_PEDESTRIAN_SPEED_MS = "crossing_pedestrian_speed_ms"
@@ -1448,17 +1450,25 @@ def vehicle_ahead_definitions() -> dict[str, int]:
     return dict(_DEFINITIONS)
 
 
-def _crossing_pedestrian(world: "carla.World") -> Optional[_Around]:
+def _moving_pedestrians(world: "carla.World") -> Optional[list[_Around]]:
+    """The pedestrians ahead of the ego, within reach of its path, that are
+    moving: the ones the crossing-pedestrian measures choose from."""
     around = _around(world)
     if around is None:
         return None
-    candidates = [
+    return [
         a
         for a in around
         if 0.0 < a.ahead <= AHEAD_RANGE_M
         and abs(a.lateral) <= PEDESTRIAN_LATERAL_M
         and a.speed > PEDESTRIAN_MOVING_MS
     ]
+
+
+def _crossing_pedestrian(world: "carla.World") -> Optional[_Around]:
+    candidates = _moving_pedestrians(world)
+    if candidates is None:
+        return None
     return min(candidates, key=lambda a: a.ahead, default=None)
 
 
@@ -1574,12 +1584,21 @@ def _vehicle_ahead_relative_speed_kph(world: "carla.World") -> Optional[float]:
 
 
 def _crossing_pedestrian_gap_m(world: "carla.World") -> Optional[float]:
-    pedestrian = _crossing_pedestrian(world)
+    candidates = _moving_pedestrians(world)
+    if candidates is None:
+        return None
+    # The gap each set off at, held while it crosses: that is what a scenario
+    # stages, not every gap the ego then closes through.  Every moving one is
+    # recorded, not only the nearest: one walking behind a nearer one would
+    # otherwise be first recorded when that one leaves, at the gap the ego
+    # has closed it to by then (#2749).  An entry is kept when its pedestrian
+    # stops or leaves, so one pausing mid-crossing keeps its set-off gap.
+    for candidate in candidates:
+        _SET_OFF.setdefault(candidate.actor_id, candidate.ahead)
+    pedestrian = min(candidates, key=lambda a: a.ahead, default=None)
     if pedestrian is None:
         return None
-    # The gap it set off at, held while it crosses: that is what a scenario
-    # stages, not every gap the ego then closes through.
-    return _SET_OFF.setdefault(pedestrian.actor_id, pedestrian.ahead)
+    return _SET_OFF[pedestrian.actor_id]
 
 
 def _crossing_pedestrian_speed_ms(world: "carla.World") -> Optional[float]:

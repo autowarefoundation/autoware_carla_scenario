@@ -1014,6 +1014,13 @@ the Lanelet2 path and the directory's name as the CARLA map name, so a **Map
 directory** outside the roots resolves to no map, its name is not taken, and
 the inspector says it is outside the roots.
 
+A path no file can have -- one holding a NUL byte, a `~user` naming no user,
+or one the operating system reports as too long -- is refused by the Scenario
+form with the reason beside it, and the draft keeps the path it had. Only a
+path newly typed is checked, so a draft written by hand with such a path still
+opens and the rest of its Scenario form can still be edited: the editor treats
+it as a map it cannot read, and the inspector is where it is fixed (#2759).
+
 That is a bound, not authentication: the editor still has none, so it belongs on
 a network you trust.
 
@@ -1111,7 +1118,10 @@ the author moves on to another object is.
 
 **Save Draft** writes nothing when the draft is already stored as it is (every
 edit is saved as it is made), so pressing it leaves the revision, and the
-forms on the page, current.
+forms on the page, current. Neither does any other edit that leaves the draft
+as it was -- a card moved left from the first column, actors reordered into
+the order they are in, an inspector form posted unchanged -- so it does not
+make another tab's forms stale (#2759).
 
 ## Save Draft vs Export Wheelhouse
 

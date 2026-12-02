@@ -74,7 +74,24 @@ history through the GitHub API (anonymous requests are rate-limited; set
 `GITHUB_TOKEN` to lift the limit), and the nightlies it could name are asked
 for on the download server, which lists none. CI builds only some commits and
 old nightlies may be deleted, so a date or commit with no nightly is reported
-as such; a nightly's own name needs no lookup. Both package layouts are
+as such; a nightly's own name needs no lookup.
+
+`--auto` picks the package from the client instead: it reads the CARLA ref and
+commit typesafe-carla's selected client was built from (`BUILD_INFO.json`
+beside its LibCarla; the client `TYPESAFE_CARLA_CARLA_REF` selects, `1.0` by
+default) and installs the server that speaks its RPC:
+
+```bash
+uv run scenario-setup --auto                                   # the 1.0 client: the 1.0 release
+TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run scenario-setup --auto # the nightly of the client's commit
+```
+
+For the `ue58-dev` client it takes the nightly built from the client's commit,
+or, when CARLA's CI did not build that commit (or has deleted it), the nightly
+of `ue58-dev` whose commit is closest in time to it, within 14 days; it says
+which. It looks commits up like `--nightly` (set `GITHUB_TOKEN`). The
+`ue5-dev` client (CARLA 0.10) has no package to download and is refused; use
+`--url` for it. Both package layouts are
 accepted: CARLA 1.0's, with `CarlaUnreal.sh` at the package's top, and
 0.10's, with it in `Linux/`. An install made before CARLA 1.0 became the
 default (the old nightly) is replaced by the next `scenario-setup`, since it

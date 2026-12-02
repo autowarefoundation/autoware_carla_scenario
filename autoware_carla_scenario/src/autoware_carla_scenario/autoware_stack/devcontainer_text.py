@@ -92,10 +92,12 @@ def _drop_trailing_commas(text: str) -> str:
     return "".join(out)
 
 
-#: A Compose variable -- ``${VAR}``, ``${VAR:-default}``, ``${VAR-default}``
-#: -- or ``$$``, Compose's escape for a literal ``$``.
+#: A Compose variable -- ``${VAR}``, ``${VAR:-default}``, ``${VAR-default}``,
+#: ``${VAR:?error}``, ``${VAR?error}``, ``${VAR:+alternative}``,
+#: ``${VAR+alternative}`` -- or ``$$``, Compose's escape for a literal ``$``.
 _VARIABLE = re.compile(
-    r"\$\$|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}"
+    r"\$\$|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+    r"(?:(?P<op>:?[-?+])(?P<default>[^}]*))?\}"
 )
 
 #: What a dev container's ``devcontainer.json`` may name, in the order tried:
@@ -105,7 +107,8 @@ _VARIABLE = re.compile(
 #: the next ``:`` and the default the text from there up to the one after,
 #: the rest ignored --; the variables only a dev container tool resolves, or
 #: a ``localEnv`` with no ``:`` at all, which the CLI refuses
-#: (``unresolved``); and Compose's, as :data:`_VARIABLE`, without its ``$$``
+#: (``unresolved``); and Compose's ``${VAR}``, ``${VAR:-default}`` and
+#: ``${VAR-default}``, as :data:`_VARIABLE` reads them, without its ``$$``
 #: escape, which ``devcontainer.json`` does not have.
 _DEVCONTAINER_VARIABLE = re.compile(
     r"\$\{(?:localEnv|env):(?P<local>[^}:]*)"
@@ -122,19 +125,46 @@ def _compose_value(
     whole: str, name: str, op: str, default: str, env: Mapping[str, str]
 ) -> str:
     """What a :data:`_VARIABLE` match stands for in *env*: *whole* is the
-    match, the rest its groups ("" for one that did not take part)."""
+    match, the rest its groups ("" for one that did not take part).
+
+    *default* is the text after the operator: the default of ``-``, the
+    error of ``?``, the alternative of ``+``; with ``:`` before the operator,
+    an empty variable counts as unset, as in Compose (and the shell).
+
+    Raises:
+        ValueError: ``required variable VAR is missing a value: error``, for a
+            ``${VAR:?error}`` whose *VAR* is unset or empty, or a
+            ``${VAR?error}`` whose *VAR* is unset -- where ``docker compose``
+            refuses the file (#2736).
+    """
     if whole == "$$":
         return "$"
     if op == ":-":
         return env.get(name) or default
     if op == "-":
         return env[name] if name in env else default
+    if op == ":+":
+        return default if env.get(name) else ""
+    if op == "+":
+        return default if name in env else ""
+    if op == ":?" or op == "?":
+        if name in env and (op == "?" or env[name]):
+            return env[name]
+        message = f"required variable {name} is missing a value"
+        raise ValueError(f"{message}: {default}" if default else message)
     return env.get(name, "")
 
 
 def _interpolate(value: str, env: Mapping[str, str]) -> str:
-    """Resolve Compose's ``${VAR}``, ``${VAR:-default}`` and ``${VAR-default}``,
-    and its ``$$`` escape, which stands for a literal ``$`` (#2664)."""
+    """Resolve Compose's ``${VAR}``, ``${VAR:-default}``, ``${VAR-default}``,
+    ``${VAR:?error}``, ``${VAR?error}``, ``${VAR:+alternative}`` and
+    ``${VAR+alternative}`` (#2736), and its ``$$`` escape, which stands for
+    a literal ``$`` (#2664).
+
+    Raises:
+        ValueError: For a required variable that is missing
+            (:func:`_compose_value`).
+    """
 
     def _replace(match: re.Match[str]) -> str:
         # One group per call: Codon's Match.group takes a single group.

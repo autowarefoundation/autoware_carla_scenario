@@ -21,19 +21,15 @@ import yaml
 
 try:  # The C parser when PyYAML was built with libyaml -- ~10x on a draft.
     from yaml import CSafeDumper as _SafeDumper
-    from yaml import CSafeLoader as _SafeLoader
 except ImportError:  # pragma: no cover -- depends on the installed PyYAML
     from yaml import SafeDumper as _SafeDumper  # type: ignore[assignment]
-    from yaml import SafeLoader as _SafeLoader  # type: ignore[assignment]
 
 from ..atomic_file import write_text_atomically
+from ..utils.yaml12 import Yaml12Loader
 from .models import ScenarioDocument, new_object_id
 
-#: The tag PyYAML resolves a plain boolean scalar to.
-_BOOL_TAG = "tag:yaml.org,2002:bool"
 
-
-class DocumentLoader(_SafeLoader):  # type: ignore[misc,valid-type]
+class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     """PyYAML's safe loader with YAML 1.2's booleans: only ``true`` / ``false``.
 
     YAML 1.1, which PyYAML implements, also reads a plain ``yes`` / ``no`` /
@@ -50,17 +46,10 @@ class DocumentLoader(_SafeLoader):  # type: ignore[misc,valid-type]
 
     Writing needs no counterpart: the dumper quotes a string YAML 1.1 would
     read as a boolean, so what this package writes reads the same here, in
-    PyYAML's own loader and in OmegaConf's.
+    PyYAML's own loader and in OmegaConf's.  The resolvers are
+    :class:`~..utils.yaml12.Yaml12Loader`'s, which a Compose file is read
+    with too.
     """
-
-
-DocumentLoader.yaml_implicit_resolvers = {
-    first: [(tag, regexp) for tag, regexp in resolvers if tag != _BOOL_TAG]
-    for first, resolvers in _SafeLoader.yaml_implicit_resolvers.items()
-}
-DocumentLoader.add_implicit_resolver(
-    _BOOL_TAG, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
-)
 
 
 def load_yaml(text: str) -> Any:

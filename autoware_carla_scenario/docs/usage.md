@@ -207,6 +207,11 @@ same way, as its scenario list does.
   hand it to the next case. A batch resumed into its own directory
   (`--resume-into`, [Resume from a Specific Scenario](#resume-from-a-specific-scenario))
   replaces the outputs of the cases it runs again by these stems
+- `batch_results.json` is strict JSON, as each run's `_result.json` is: a
+  number that is not finite (a TTC of infinity in a condition's details) is
+  `null`, never `NaN` or `Infinity`. A resumed batch (`--resume-into`) and
+  `scenario-slurm collect` rewrite such values of an older summary or task
+  record as `null` too
 - A summary table is printed at the end with per-scenario pass/fail status
 - A case that cannot run at all -- its run raises on every attempt
   (`server.cooldown_max_retries`), e.g. a spawn point with no ground under it --
@@ -431,7 +436,12 @@ value itself (`seed=1,2`, `'seed=range(0,32)'`, the rollouts of
 `sweep.constraints` sweeps **one** parameter: it holds a single target key
 (such as `ego.spawn_lanelet_id`) with its list of constraints, and every other
 parameter a case needs is derived from the matched lanelet by
-`sweep.bindings`. A `sweep.constraints` with a second key of lanelet constraints
+`sweep.bindings`. Only lanelets a vehicle drives on are matched: a crosswalk,
+walkway, stairs, road shoulder, bicycle lane or parking lot never is, whatever
+the constraints say, so a constraint that holds on a missing attribute (`not
+has_adjacent`, `lanelet_length`, `not is_junction`) does not spawn the ego on
+the kerb (#2730). The inner constraints of `previous_of` and `following_of`
+still see every lanelet. A `sweep.constraints` with a second key of lanelet constraints
 is refused with an error when the sweep is expanded, rather than searched
 together with the first. Its other keys may name scalar parameters drawn from a
 distribution instead ([Drawing scalar parameters from distributions](#drawing-scalar-parameters-from-distributions)).
@@ -452,8 +462,14 @@ lanelet key beside the `s` it writes (`ego.spawn_s` moves
 `ego.spawn_lanelet_id`, `ego.goal_s` moves `ego.goal_lanelet_id`,
 `scenario.spawn_overrides.<entity>.s` moves
 `scenario.spawn_overrides.<entity>.lanelet_id`). So an NPC placed 300 m before
-the stop line walks back on its own while the ego stays on the pick. A
-walk-back of any other key has no lanelet to move and is refused. A
+the stop line walks back on its own while the ego stays on the pick. Where
+the stop line is on a lanelet after the pick, more than `offset` metres in,
+the spawn walks forward the same way: onto the lanelet that holds it, along
+the lanes the binding followed to the line, rather than stopping at the
+pick's end (#2730). When the swept key's own spawn walks forward, every
+binding reads the lanelet it moved to as "the pick" (`matched` gives that
+lanelet, `route_through` starts there). A walk of any other key has no
+lanelet to move and is refused. A
 `stop_line_approach` binding with the same offset names the same lanelet, and
 two bindings that set one key to different values on a pick (a
 `stop_line_approach` with another offset than its spawn's `stop_line_offset`,
@@ -472,16 +488,17 @@ sweep:
 
 The `offset` of `stop_line_offset` and `stop_line_approach` is a finite number
 of metres, at least 0; a string (`"15"`), `.nan`, a bool or a negative offset
-is refused with an error naming the binding. Since a walk-back of the swept
-key's own spawn (`ego.spawn_s` when the sweep picks `ego.spawn_lanelet_id`)
-replaces the pick, several picks that walk back to the same predecessor can
-end as the same case. Each distinct case runs once, as the first of those
+is refused with an error naming the binding. Since a walk of the swept key's
+own spawn (`ego.spawn_s` when the sweep picks `ego.spawn_lanelet_id`)
+replaces the pick, several picks that walk back to the same predecessor, or
+forward to the same lanelet, can end as the same case. Each distinct case runs once, as the first of those
 picks gives it, and the log names the picks that were merged.
 
 A walk-back that runs out of predecessors before it has covered the offset
 fails, and the sweep drops the pick with a warning naming how much road there
 is behind the line: no spawn on that road is `offset` metres before it, so
-every case a sweep expands to starts the full offset before its line (#2392).
+every case a sweep expands to starts the full offset before its line (#2392),
+whichever way the spawn walks (#2730).
 At each step the walk-back takes the routing graph's first predecessor, so a
 pick is dropped when that lane runs out, even if another lane before it is
 long enough. The shipped `intersection_passing` and `temporary_stop` sweeps
@@ -504,8 +521,9 @@ the pick cannot rule this out where the approach is split into several short
 lanelets. `through_junction: false` keeps the walk-back off junction lanelets
 (those tagged `turn_direction`): a pick whose road before the line is clear of
 junctions for less than `offset` is dropped, so every case starts on the
-approach to its own junction. `stop_line_approach` takes it too, to land on
-the same lanelet:
+approach to its own junction; so is a pick whose walk forward would land on
+a junction lanelet. `stop_line_approach` takes it too, to land on the same
+lanelet:
 
 ```yaml
 sweep:
@@ -516,7 +534,7 @@ sweep:
       through_junction: false
 ```
 
-A constraint sees the pick, not where a walk-back puts the spawn. Use
+A constraint sees the pick, not where a walk back or forward puts the spawn. Use
 `sweep.exclude` to drop a case by the values it ends up with once its bindings
 are applied. Each key lists the values a case may not hold there. For example,
 this keeps a spawn walked back from a junction off the lanelets CARLA does not
@@ -850,7 +868,13 @@ is refused, naming the key, as a bad constraint is; so is a `sweep.samples`
 that is not a whole number of at least 1 and a `sweep.seed` that is not a whole
 number from 0 to 2^31 - 1. A key drawn from a distribution may
 not be set by a binding, a route match, the ODD sample or an override of the
-run: the run would follow that value while the sweep said it was drawn.
+run: the run would follow that value while the sweep said it was drawn. That
+holds for an override of a key under it, and of one over it that sets it
+as Hydra applies it -- a mapping that holds it
+(`scenario={stop_line_distance_m: 2}`), a null or a delete -- but not for
+a mapping without it, which Hydra merges around it, nor a config group's
+selection (`scenario=cut_in/left`). Keys are compared by dotted segments
+(`scenario.stop_line_distance_m_max` is another key).
 A setting nothing in the sweep would read is refused rather than ignored
 (#2607): `sweep.samples` above 1 without a distribution, `sweep.bindings`
 without a lanelet constraint (whose pick they derive from), and

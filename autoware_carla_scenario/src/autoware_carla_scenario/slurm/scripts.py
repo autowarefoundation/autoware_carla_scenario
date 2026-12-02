@@ -227,6 +227,13 @@ def _shell_path(path: str) -> str:
     return shlex.quote(path)
 
 
+def _comment_text(text: str) -> str:
+    """*text* as part of one ``#`` comment line of a script: each line break
+    written ``\\n`` or ``\\r``, so no path can end the comment and put a
+    command on a line of its own (#2740)."""
+    return text.replace("\r", "\\r").replace("\n", "\\n")
+
+
 def _remote_dir(remote_cwd: str) -> str:
     """``launcher.remote_cwd`` as one shell word: relative to ``$HOME``."""
     if remote_cwd.startswith("/") or remote_cwd.startswith("~"):
@@ -325,7 +332,7 @@ def job_script(
         "#!/bin/bash",
         "# autoware_carla_scenario: one task of a batch submitted with "
         "launcher=slurm (docs/slurm.md).",
-        f"# Batch: {batch}  submission: {submission}",
+        f"# Batch: {_comment_text(batch)}  submission: {submission}",
         "set -u",
         'TASK="${SLURM_ARRAY_TASK_ID:?this script runs as a SLURM array task}"',
     ]
@@ -499,7 +506,7 @@ def collect_script(
                 "launcher.remote_cwd names the batch's directory: pass its layout"
             )
         lines += [
-            f"# Batch: {layout.batch_dir}",
+            f"# Batch: {_comment_text(str(layout.batch_dir))}",
             "set -u",
             *_passthrough_lines(manifest),
             *_setup_and_env_lines(settings),
@@ -511,8 +518,11 @@ def collect_script(
         ]
         return "\n".join(lines)
     lines += [
-        f"# Batch: {manifest.batch_dir_relative} under launcher.remote_cwd "
-        f"{settings.remote_cwd}",
+        "# Batch: "
+        + _comment_text(
+            f"{manifest.batch_dir_relative} under launcher.remote_cwd "
+            f"{settings.remote_cwd}"
+        ),
         "set -u",
         "",
         *_remote_prologue(manifest, settings, '"collect-${SLURM_JOB_ID}.out"'),

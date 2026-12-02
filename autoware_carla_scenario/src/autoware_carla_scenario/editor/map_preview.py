@@ -120,18 +120,23 @@ class SpawnOffset:
     """Where a swept spawn's derived ``s`` puts it for one pick.
 
     Attributes:
-        lanelet_id: The lanelet the spawn is on: the pick, or the predecessor
-            a ``stop_line_offset`` walks back to when the pick is too short.
+        lanelet_id: The lanelet the spawn is on: the pick, the predecessor
+            a ``stop_line_offset`` walks back to when the pick is too short,
+            or the lanelet after the pick it walks forward to when the stop
+            line is more than the offset past the pick's end (#2730).
         s: The offset along :attr:`lanelet_id`, or ``None`` when there is
             none to show.
-        walked_back: Whether :attr:`lanelet_id` is not the pick.
+        moved: Whether :attr:`lanelet_id` is not the pick.
+        walked_forward: Whether it is a lanelet after the pick, from which
+            the sweep then derives the case's other lanelets (#2730).
         error: Why the binding failed, which is also whether the sweep drops
             the pick.
     """
 
     lanelet_id: int
     s: Optional[float] = None
-    walked_back: bool = False
+    moved: bool = False
+    walked_forward: bool = False
     error: str = ""
 
     @property
@@ -267,6 +272,12 @@ def map_paths(
             raise
         logger.debug("Map source not resolvable yet", exc_info=True)
         return MapPaths(name=document.map.name)
+    except (RuntimeError, OSError, ValueError):
+        # A path no file can have -- a NUL byte, a ``~user`` naming no user,
+        # one too long for the OS -- in a draft written by hand (the form
+        # refuses them): no map, rather than a 500 on every render (#2759).
+        logger.debug("Map paths not resolvable", exc_info=True)
+        return MapPaths(name=document.map.name)
 
 
 @dataclass
@@ -378,7 +389,29 @@ def lanelet2_source(
     if resolved.suffix.lower() != ".osm":
         logger.warning("Refusing map that is not a .osm file: %s", resolved)
         return None
-    return resolved if resolved.is_file() else None
+    return resolved if _is_file(resolved) else None
+
+
+def _is_file(path: Path) -> bool:
+    """``path.is_file()``, ``False`` for a path no file can have.
+
+    On Python 3.10-3.13 ``is_file()`` raises ``OSError`` for a path too long
+    for the OS, and every version raises ``ValueError`` for a NUL byte; a
+    hand-written draft can hold either, and its page must still render
+    (#2759).
+    """
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _exists(path: Path) -> bool:
+    """``path.exists()``, ``False`` for a path too long for the OS (#2759)."""
+    try:
+        return path.exists()
+    except (OSError, ValueError):
+        return False
 
 
 def _inside_map_roots(path: Path) -> Optional[Path]:
@@ -391,14 +424,15 @@ def _inside_map_roots(path: Path) -> Optional[Path]:
     drawing is not parsed for a preview either (#2412).  A relative path is
     the working directory's, as the document's paths are written.
     """
-    path = path.expanduser()
-    if not path.is_absolute():
-        path = Path.cwd() / path
     try:
+        path = path.expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
         resolved = path.resolve()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         # ValueError: a NUL byte in a typed path, which is no map either
-        # (fetch_opendrive answered it with a 500, #2414).
+        # (fetch_opendrive answered it with a 500, #2414).  RuntimeError: a
+        # ``~user`` naming no user, which expanduser() cannot expand (#2759).
         return None
 
     # ``resolve()`` first, so `..` cannot walk out of a root it started in.
@@ -460,7 +494,8 @@ def _file_stamp(path: Path) -> tuple[int, int]:
     """
     try:
         info = path.stat()
-    except OSError:
+    except (OSError, ValueError):
+        # ValueError: a NUL byte, in a hand-written draft (#2759).
         return (0, -1)
     return (info.st_mtime_ns, info.st_size)
 
@@ -760,7 +795,8 @@ def resolve_spawn_offset(
     carries it (:func:`~autoware_carla_scenario.authoring.hydra_config.spawn_s_binding`),
     and the sweeper's own binding resolves it, exactly as
     :func:`~autoware_carla_scenario.sweeper.expand.expand_sweep` does: it may
-    walk back to a predecessor, which moves the spawn there, and a binding that
+    walk back to a predecessor or forward to a lanelet after the pick, which
+    moves the spawn there, and a binding that
     fails drops the pick from the sweep.  ``None`` when the map is not loaded.
     """
     try:
@@ -790,7 +826,8 @@ def resolve_spawn_offset(
         offset = SpawnOffset(
             lanelet_id=picked_id if moved is None else moved,
             s=float(value) if isinstance(value, (int, float)) else None,
-            walked_back=moved is not None and moved != picked_id,
+            moved=moved is not None and moved != picked_id,
+            walked_forward=moved is not None and result.walked_forward,
         )
     with _CACHE_LOCK:
         loaded.offsets[asked] = offset
@@ -879,7 +916,7 @@ def evaluate_area(
         if xodr is not None and _inside_map_roots(xodr) is None:
             result.error = _outside_map_roots_reason(xodr)
             return result
-        if xodr is None or not xodr.expanduser().exists():
+        if xodr is None or not _exists(xodr.expanduser()):
             result.error = (
                 "The road surface is read from the OpenDRIVE map, and there is "
                 "none yet."

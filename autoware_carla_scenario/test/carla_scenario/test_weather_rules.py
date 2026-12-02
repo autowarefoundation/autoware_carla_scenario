@@ -651,7 +651,7 @@ class TestTheRunsGrip:
         assert ego.frictions == pytest.approx([3.5 * 0.35] * 4)
         assert probes.tire_friction(world) == pytest.approx(0.35)
         # A vehicle spawned later gets it too.
-        from autoware_carla_scenario import BaseScenario
+        from autoware_carla_scenario import BaseScenario, EgoConfig, SpawnPointIndex
 
         class _Scenario(BaseScenario):
             def setup(self) -> None: ...
@@ -659,7 +659,7 @@ class TestTheRunsGrip:
             def is_done(self) -> bool:
                 return False
 
-        scenario = _Scenario(MagicMock())
+        scenario = _Scenario(EgoConfig(spawn_location=SpawnPointIndex(0)))
         scenario.register_init(action)
         assert follow_tire_friction in scenario._post_tick_callbacks
 
@@ -1147,6 +1147,216 @@ class TestResolveEnvironment:
         out = resolve_environment({"sun_altitude_angle": -45.0})
         assert out == {"sun_altitude_angle": -45.0}
         assert "names no condition" in caplog.text
+
+
+def _sampled_environment(overrides: list) -> dict:
+    """The ``environment.*`` settings among an ODD-sampled case's
+    *overrides*, as a config gives them."""
+    settings: dict = {}
+    for override in overrides:
+        key, _, value = override.partition("=")
+        if not key.startswith("environment."):
+            continue
+        try:
+            settings[key[len("environment.") :]] = float(value)
+        except ValueError:
+            settings[key[len("environment.") :]] = value
+    return settings
+
+
+class TestNamedConditionAgainstItsField:
+    """A condition named together with a CARLA field set outside the range
+    the rules give it there is kept and warned of, naming both (#2748)."""
+
+    @staticmethod
+    def _warnings(caplog: pytest.LogCaptureFixture) -> list:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "WARNING"
+            and r.getMessage().startswith("environment ")
+            and "names no condition" not in r.getMessage()
+        ]
+
+    @pytest.mark.parametrize(
+        ("settings", "words"),
+        [
+            (
+                {"time_of_day": "night", "sun_altitude_angle": 30.0},
+                ["time_of_day 'night'", "sun_altitude_angle 30 ("],
+            ),
+            (
+                {"time_of_day": "dusk", "sun_azimuth_angle": 90.0},
+                ["time_of_day 'dusk'", "sun_azimuth_angle 90 ("],
+            ),
+            (
+                {
+                    "time_of_day": "dusk",
+                    "sun_altitude_angle": -3.0,
+                    "sun_azimuth_angle": 90.0,
+                },
+                ["sun_azimuth_angle 90 (", "probe reads as 'dawn'"],
+            ),
+            (
+                {"cloud_cover": "clear", "cloudiness": 90.0},
+                ["cloud_cover 'clear'", "cloudiness 90 (", "('overcast')"],
+            ),
+            (
+                {"fog_visibility_range_m": 5000.0, "fog_density": 95.0},
+                ["fog_visibility_range_m 5000.0", "fog_density 95 ("],
+            ),
+            # The next band's own start is outside the slack.
+            (
+                {"time_of_day": "dusk", "sun_altitude_angle": 0.0},
+                ["time_of_day 'dusk'", "sun_altitude_angle 0 ("],
+            ),
+            (
+                {"time_of_day": "night", "sun_altitude_angle": -6.0},
+                ["time_of_day 'night'", "sun_altitude_angle -6 ("],
+            ),
+            (
+                {"time_of_day": "dawn", "sun_azimuth_angle": 180.0},
+                ["time_of_day 'dawn'", "sun_azimuth_angle 180 ("],
+            ),
+        ],
+        ids=[
+            "night-in-day-sun",
+            "dusk-at-dawn-azimuth",
+            "whole-sun",
+            "clear",
+            "fog",
+            "dusk-at-day-start",
+            "night-at-dusk-start",
+            "dawn-at-dusk-azimuth",
+        ],
+    )
+    def test_a_disagreement_is_warned_of_once_and_kept(
+        self,
+        settings: dict,
+        words: list,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            out = resolve_environment(dict(settings))
+        warnings = self._warnings(caplog)
+        assert len(warnings) == 1, warnings
+        for word in words:
+            assert word in warnings[0]
+        # Warned, not refused: what the config set is what the run applies.
+        for key, value in settings.items():
+            assert out[key] == value
+
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {"time_of_day": "day", "sun_altitude_angle": 30.0},
+            {
+                "time_of_day": "dusk",
+                "sun_altitude_angle": -3.0,
+                "sun_azimuth_angle": 270.0,
+            },
+            {"cloud_cover": "overcast", "cloudiness": 90.0},
+            {"fog_visibility_range_m": 50.0, "fog_density": 90.0},
+            # A clear sky the rain clouds over (#1930): the rules give the
+            # cloudiness at the rain too.
+            {"cloud_cover": "clear", "precipitation": 60.0, "cloudiness": 80.0},
+            {"cloud_cover": "clear", "rainfall_rate_mm_h": 20.0, "cloudiness": 92.0},
+            # The 0.01 the rule files leave between bands, which the labels
+            # read back do not.
+            {"cloud_cover": "clear", "cloudiness": 19.995},
+            {"cloud_cover": "partly_cloudy", "cloudiness": 69.995},
+            {"time_of_day": "dawn", "sun_altitude_angle": -0.005},
+            {"time_of_day": "dusk", "sun_azimuth_angle": 359.995},
+            # The fields the rules work out follow the condition.
+            {"time_of_day": "night"},
+            {"cloud_cover": "clear", "rainfall_rate_mm_h": 20.0},
+            {"fog_visibility_range_m": 50.0},
+            {"fog_density": 50.0, "rainfall_rate_mm_h": 1.0},
+        ],
+    )
+    def test_an_agreement_or_a_worked_out_field_is_not_warned_of(
+        self, settings: dict, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment(dict(settings))
+        assert self._warnings(caplog) == []
+
+    def test_the_warning_names_the_config_keys(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment(
+                {"cloud_cover": "clear", "rainfall_rate_mm_h": 20.0, "cloudiness": 80.0}
+            )
+        (warning,) = self._warnings(caplog)
+        assert "at cloud_cover 'clear', rainfall_rate_mm_h 20)" in warning
+
+    @pytest.mark.parametrize(
+        ("rules", "settings"),
+        [
+            (
+                "  carla_sun_altitude:\n    parts:\n      time:\n"
+                "        at: {time_of_day: [day, night]}\n"
+                "        uniform:\n          low: [0, -90]\n"
+                "          high: [90, -6.01]\n",
+                {"time_of_day": "dusk", "sun_altitude_angle": -3.0},
+            ),
+            (
+                "  carla_sun_altitude:\n    parts:\n      time:\n"
+                "        at: {time_of_day: [day, night]}\n"
+                "        uniform:\n          low: [0, -90]\n"
+                "          high: [90, -6.01]\n",
+                {
+                    "time_of_day": "dusk",
+                    "sun_altitude_angle": -3.0,
+                    "sun_azimuth_angle": 270.0,
+                },
+            ),
+            (
+                "  carla_cloudiness:\n    combine: max\n    parts:\n      sky:\n"
+                "        at: {cloudiness: [clear, overcast]}\n"
+                "        uniform:\n          low: [0, 70]\n"
+                "          high: [19.99, 100]\n",
+                {"cloud_cover": "partly_cloudy", "cloudiness": 40.0},
+            ),
+        ],
+        ids=["sun-alone", "whole-sun", "sky"],
+    )
+    def test_rules_that_write_no_range_there_leave_the_run_alone(
+        self,
+        tmp_path: Path,
+        rules: str,
+        settings: dict,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Rules that write the field at fewer labels than the one named
+        cannot compare it: the field is applied as set, as before (#2748)."""
+        path = tmp_path / "fewer.yaml"
+        path.write_text(
+            "version: 3\ntaxonomy: {bundled: default}\nquantities:\n" + rules
+        )
+        use_weather_rules(str(path))
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            out = resolve_environment(dict(settings))
+        for key, value in settings.items():
+            assert out[key] == value
+        assert self._warnings(caplog) == []
+
+    def test_odd_sampled_cases_are_not_warned_of(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A sampled case writes the rules' effects (the fog density, the
+        cloudiness, the sun) beside its conditions, drawn from the rules at
+        them, so within what they give."""
+        from autoware_carla_scenario.odd import OddSampler, default_odd  # noqa: PLC0415
+
+        cases = OddSampler(default_odd(), seed=7).sample(50)
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            for case in cases:
+                settings = _sampled_environment(case.overrides)
+                assert "fog_density" in settings
+                resolve_environment(settings)
+        assert self._warnings(caplog) == []
 
 
 class TestMergedVisibility:

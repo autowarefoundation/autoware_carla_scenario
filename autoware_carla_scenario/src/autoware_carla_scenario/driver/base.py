@@ -24,6 +24,7 @@ from ..config_flags import check_flag
 from ..constants import tick_multiple
 from ..number_settings import finite_number_setting, number_setting
 from ..seed import check_seed, check_whole_number
+from ..sensor.base import check_camera_settings
 from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 from ..sensor.carla_lidar import CarlaLidarSensorConfig
 from .geometry import Pose, Trajectory
@@ -241,63 +242,30 @@ class DriverCameraConfig:
         # number is kept as an int, anything else refused here.
         _check_logical_id("camera", self.logical_id)
         owner = f"camera {self.logical_id!r}"
-        # A float field may likewise hold a bool, which the checks below would
-        # take as 1.0 (fps=true would stream at 1 fps), or a string (#1506).
-        for key, value in (
-            ("fov", self.fov),
-            ("fps", self.fps),
-            ("position_x", self.position_x),
-            ("position_y", self.position_y),
-            ("position_z", self.position_z),
-            ("roll", self.roll),
-            ("pitch", self.pitch),
-            ("yaw", self.yaw),
-        ):
-            _number(f"{owner}: {key}", value)
-        object.__setattr__(
-            self,
-            "image_width",
-            check_whole_number(f"{owner}: image_width", self.image_width),
+        # A float field may likewise hold a bool, which would be taken as 1.0
+        # (fps=true would stream at 1 fps), or a string (#1506); a zero,
+        # negative, NaN or infinite fps would only fail (or misbehave) as the
+        # camera attaches, after the ego has spawned (#1391).  CARLA renders a
+        # pinhole of the horizontal fov, which only spans (0, 180) degrees; a
+        # lens camera is still made with it.  The checks are the sensor
+        # config's (check_camera_settings, #2766).
+        width, height = check_camera_settings(
+            owner,
+            self.image_width,
+            self.image_height,
+            self.fov,
+            self.fps,
+            self.position_x,
+            self.position_y,
+            self.position_z,
+            self.roll,
+            self.pitch,
+            self.yaw,
         )
-        object.__setattr__(
-            self,
-            "image_height",
-            check_whole_number(f"{owner}: image_height", self.image_height),
-        )
-        # A zero, negative, NaN or infinite fps would only fail (or misbehave)
-        # as the camera attaches, after the ego has spawned (#1391).
-        if (
-            self.image_width <= 0
-            or self.image_height <= 0
-            or not math.isfinite(self.fps)
-            or self.fps <= 0.0
-        ):
-            raise ValueError(
-                f"camera {self.logical_id!r}: image size and fps must be positive "
-                f"and finite, got {self.image_width}x{self.image_height} "
-                f"at {self.fps} fps"
-            )
+        object.__setattr__(self, "image_width", width)
+        object.__setattr__(self, "image_height", height)
         # A rate off the tick runs, as it always has, but not at that rate.
         warn_of_frame_rate(owner, self.fps)
-        # CARLA renders a pinhole of the horizontal fov, which only spans
-        # (0, 180) degrees; a lens camera is still made with it.
-        if not 0.0 < self.fov < 180.0:
-            raise ValueError(
-                f"camera {self.logical_id!r}: fov must be in (0, 180) degrees, "
-                f"got {self.fov}"
-            )
-        for key, value in (
-            ("position_x", self.position_x),
-            ("position_y", self.position_y),
-            ("position_z", self.position_z),
-            ("roll", self.roll),
-            ("pitch", self.pitch),
-            ("yaw", self.yaw),
-        ):
-            if not math.isfinite(value):
-                raise ValueError(
-                    f"camera {self.logical_id!r}: {key} must be finite, got {value}"
-                )
 
     @classmethod
     def from_mapping(

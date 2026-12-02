@@ -188,6 +188,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._follower = TrajectoryFollower(control_config)
         #: Autoware's lateral chain, when ``driver.lateral.controller`` is ``mpc``.
         self._lateral: Optional["AutowareLateralChain"] = None
+        #: Whether this run already logged a non-finite MPC angle it skipped.
+        self._warned_steer = False
         if lateral_config is not None and lateral_config.enabled:
             # Imported here: the chain needs scipy, which a pure-pursuit run does not.
             from ..driver.autoware_lateral import AutowareLateralChain  # noqa: PLC0415
@@ -242,8 +244,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: The lanelets of that route, in order, which the road ahead runs along.
         self._route_lanelet_ids: Optional[List[int]] = None
         #: Their centre line, made from them the first time the road ahead is
-        #: sent, and again only when the goal is routed to anew.
+        #: sent in a run (on that run's map), and again when the goal is routed
+        #: to anew.
         self._route_line: Optional[RouteLine] = None
+        #: Whether this run already tried to draw the route line: a route the
+        #: map cannot draw is not tried again each step.
+        self._route_line_tried = False
         #: The road ahead last sent: the ego's pose then and the rig-frame points.
         self._road_ahead: Optional[Tuple[Pose, Any]] = None
         #: The goal as ``(x, y, yaw, z)`` in Autoware's ``map`` frame, a
@@ -314,6 +320,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
             self._route_lanelet_ids = lanelet_ids
             self._route_line = None
+            self._route_line_tried = False
         self._goal_in_map = _in_map_frame(goal)
         if self._handshake is not None:
             self._handshake.route_to(
@@ -395,7 +402,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._follower.reset()
         if self._lateral is not None:
             self._lateral.reset()
+        self._warned_steer = False
         self._plan = Trajectory.empty()
+        # The route line is drawn again, lazily, from the route's lanelets on this
+        # run's map: where the ego was found along it is the previous run's.
+        self._route_line = None
+        self._route_line_tried = False
 
         # CARLA rebuilds the map object on every ``get_map()`` call, so the run's
         # one is taken (the MapManager's, when it holds one) and reused for the
@@ -822,10 +834,15 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         """
         if self._map is None:
             return
-        if self._route_line is None and self._route_lanelet_ids:
+        if (
+            self._route_line is None
+            and not self._route_line_tried
+            and self._route_lanelet_ids
+        ):
             self._route_line = _route_line(self._map, self._route_lanelet_ids)
-            # Made once: a route the map cannot draw is not tried again each step.
-            self._route_lanelet_ids = None
+            # Made once a run: a route the map cannot draw is not tried again
+            # each step.  The lanelets are kept for the next run's map.
+            self._route_line_tried = True
         waypoints = route_waypoints_in_rig(
             self._map,
             actor,
@@ -1176,6 +1193,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 # Rig frame positive left; CARLA steers positive right.
                 command = dataclasses.replace(
                     command, steer=-steer_command(angle, self._follower.config)
+                )
+            elif angle is not None and not self._warned_steer:
+                self._warned_steer = True
+                logger.warning(
+                    "The MPC's steering angle at %d us is not finite; the ego "
+                    "steers by pure pursuit instead (logged once a run)",
+                    now_us,
                 )
         actor.apply_control(command.to_carla_control())
 

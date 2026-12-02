@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -64,6 +65,7 @@ def _run(
     npc_monitor: Any = None,
     tick_error: BaseException | None = None,
     coverage_end_error: BaseException | None = None,
+    coverage_write_error: BaseException | None = None,
     settings_before: Any = None,
 ) -> ScenarioRunner:
     """Run a scenario of three ticks through run_scenario, on stand-ins."""
@@ -127,6 +129,8 @@ def _run(
         clock.return_value.simulated = 0.1
         if coverage_end_error is not None:
             cov.return_value.end.side_effect = coverage_end_error
+        if coverage_write_error is not None:
+            cov.return_value.write.side_effect = coverage_write_error
         result = runner.run_scenario(scenario, reset_world=False)
     assert result is not None and result.passed
     return runner
@@ -139,6 +143,26 @@ def test_the_trajectory_log_ends_with_the_verdict(tmp_path: Path) -> None:
     trajectory.record_result.assert_called_once()
     assert trajectory.record_result.call_args.args[0].passed
     trajectory.close.assert_called_once()
+
+
+def test_a_coverage_file_that_cannot_be_written_keeps_the_result(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The coverage file is best effort, as the gate record: a write that
+    fails (a full disk) is logged and the run's result is still written --
+    without it the queue would count a failed attempt and run the finished
+    case again (#2747)."""
+    write_result = MagicMock()
+    with caplog.at_level(logging.WARNING, logger="autoware_carla_scenario"):
+        _run(
+            tmp_path,
+            MagicMock(active=False),
+            write_result=write_result,
+            coverage_write_error=OSError("No space left on device"),
+        )
+    write_result.assert_called_once()
+    assert write_result.call_args.args[4].passed
+    assert "could not write the coverage file" in caplog.text
 
 
 def test_the_log_goes_to_rerun_once_the_result_is_written(tmp_path: Path) -> None:
