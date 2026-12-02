@@ -125,9 +125,9 @@ map (every metre, 15,223 frames on the road), 3 frames read `0` (62 before)
 and 220 under 0.2 m (279 before), 172 of them on lanes under 2.4 m wide, as
 narrow as the 2 m wide ego allows; along the roads' centre lines nothing
 changed. Off a lane's centre line or turned from it, at a junction's mouth,
-the ego can read nothing where it read `0` before: where the lane found is a
-junction's and turns more than 45 degrees from its axis, and no junction lane
-under it runs within 45 degrees.
+the ego can read nothing where it read `0` before: where the lane found turns
+more than 45 degrees from its axis and no junction lane under it runs within
+45 degrees.
 
 A road user whose box reads no extent (a box of no area: a point or a
 segment) holds only the points on it: it meets the ego when it is on or
