@@ -12,6 +12,9 @@
       "$ref": "#/definitions/MapRecord"
     },
     {
+      "$ref": "#/definitions/SensorsRecord"
+    },
+    {
       "$ref": "#/definitions/TrafficLightRecord"
     },
     {
@@ -77,6 +80,7 @@
     "mapping": {
       "world": "#/definitions/WorldRecord",
       "map": "#/definitions/MapRecord",
+      "sensors": "#/definitions/SensorsRecord",
       "traffic_light": "#/definitions/TrafficLightRecord",
       "warmup": "#/definitions/WarmupRecord",
       "run": "#/definitions/RunRecord",
@@ -224,6 +228,75 @@
         "projector_type",
         "mgrs_offset",
         "z_offset"
+      ],
+      "additionalProperties": false
+    },
+    "SensorsRecord": {
+      "title": "SensorsRecord",
+      "description": "What drew the run's frames, written once, right after `map` (version 2). `carla` is the server; with `canvas.config` the cameras and LiDARs are carla_canvas's, and the configuration it drew them by is named and hashed, so two runs that named one path can be told apart. A run recorded before this record existed has none, and was the server's.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "sensors"
+        },
+        "renderer": {
+          "description": "What rendered the run's sensors: \"carla\", the server, or \"carla_canvas\", the renderer `canvas.config` named.",
+          "enum": [
+            "carla",
+            "carla_canvas"
+          ]
+        },
+        "config": {
+          "description": "The carla_canvas configuration the run drew its sensors by (`canvas.config`, as `use_canvas` resolved it); null when the server rendered them, or when the file could not be read.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FileRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client": {
+          "description": "The installed carla_canvas client, whose plugin drew the frames (e.g. {\"name\": \"carla-canvas\", \"version\": \"0.2.3\"}); null when the server rendered them, or when it is not installed.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "The distribution's name.",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its installed version.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "version"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plugin": {
+          "description": "The typesafe_carla sensor plugin that handed the measurements over (`TYPESAFE_CARLA_SENSOR_PLUGIN`); null when the server rendered them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "renderer",
+        "config",
+        "client",
+        "plugin"
       ],
       "additionalProperties": false
     },
