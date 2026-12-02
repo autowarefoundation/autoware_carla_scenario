@@ -923,6 +923,59 @@ def test_a_route_line_s_road_ahead_is_walked_from_its_end_again_when_the_ego_bac
     assert route[-1, 0] == pytest.approx(20.0, abs=2.0)
 
 
+_FORK_AT_M = 110.0
+_FORK_ANGLE = math.radians(20.0)
+
+
+def _forked(s: float, branch: int) -> tuple:
+    """Local ``(x, y, yaw)`` *s* along a lane along +x that forks at
+    ``_FORK_AT_M``: branch 0 straight on, branch 1 off to the left."""
+    if s <= _FORK_AT_M or branch == 0:
+        return s, 0.0, 0.0
+    d = s - _FORK_AT_M
+    return (
+        _FORK_AT_M + d * math.cos(_FORK_ANGLE),
+        d * math.sin(_FORK_ANGLE),
+        _FORK_ANGLE,
+    )
+
+
+class _Forking:
+    """A lane point *s* along :func:`_forked`'s lane, on *branch*."""
+
+    def __init__(self, s: float, branch: int) -> None:
+        self.s, self.branch = s, branch
+        x, y, _ = _forked(s, branch)
+        # CARLA's y is the local frame's flipped.
+        self.transform = SimpleNamespace(location=SimpleNamespace(x=x, y=-y, z=0.0))
+
+    def next(self, step: float) -> list:
+        if self.s <= _FORK_AT_M < self.s + step:
+            return [_Forking(self.s + step, 0), _Forking(self.s + step, 1)]
+        return [_Forking(self.s + step, self.branch)]
+
+
+def test_past_the_route_line_s_end_the_road_ahead_keeps_to_the_ego_s_branch() -> None:
+    """Past the route's end its roads cannot choose the way at a fork: the road
+    ahead is the branch the ego took, not the first."""
+    line = RouteLine(
+        [(float(x), 0.0, 0.0) for x in range(0, 101, 5)], end=_Forking(99.5, 0)
+    )
+    for s in (100.0, 105.0, 112.0, 120.0, 140.0, 160.0):
+        x, y, yaw = _forked(s, 1)
+        route = route_waypoints_in_rig(
+            None,
+            None,
+            Pose.from_xyz_yaw(x, y, 0.0, yaw),
+            horizon_m=40.0,
+            resolution_m=2.0,
+            route_line=line,
+        )
+        assert route[0] == pytest.approx([0.0, 0.0, 0.0], abs=0.6)
+        if s > _FORK_AT_M:
+            assert route[-1] == pytest.approx([40.0, 0.0, 0.0], abs=2.0)
+
+
 def test_off_road_ego_yields_an_empty_route(caplog: pytest.LogCaptureFixture) -> None:
     carla_map = MagicMock()
     carla_map.get_waypoint.return_value = None

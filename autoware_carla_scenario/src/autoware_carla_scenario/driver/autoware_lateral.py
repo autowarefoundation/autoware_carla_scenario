@@ -1099,9 +1099,18 @@ class TimeSequenceRawOptimizer:
         prev = None if self._prev is None else (self._prev[0], now - self._prev[1])
         pts = raw
         try:
-            pts, self._u_prev, X, status = tso_optimized_points(
+            solved, u, X, status = tso_optimized_points(
                 self.params, raw, speed, steer, accel, self.wheelbase, warm, prev
             )
+            if not (
+                np.isfinite(solved).all()
+                and np.isfinite(u).all()
+                and np.isfinite(X).all()
+            ):
+                # Kept, a NaN would warm-start every later solve and stand in
+                # for every later failed one.
+                raise ValueError("the solution is not finite")
+            pts, self._u_prev = solved, u
             self._prev = (X, now)
             self._ok = pts
         except (np.linalg.LinAlgError, ValueError) as error:
@@ -1295,6 +1304,8 @@ class AutowareLateralChain:
             velocities = [float(v) for v in pts[:, 3]]
             accelerations = [float(a) for a in pts[:, 4]]
         if not bool(np.isfinite(pts).all()):
+            if self.tso is not None:
+                self.tso.reset()  # nothing non-finite to start the next solve from
             self._refuse_plan(stamp_us)
             return
         trajectory = Trajectory.empty()
@@ -1390,12 +1401,13 @@ class AutowareLateralChain:
         if active is None:
             return None
         if not self._mpc_started:
-            self.mpc.reset(steer_rad)
-            self._cmd_prev = steer_rad
+            start = steer_rad if math.isfinite(steer_rad) else 0.0
+            self.mpc.reset(start)
+            self._cmd_prev = start
             self._mpc_started = True
         period = self.mpc_params.ctrl_period
         while now >= self._next_tick - 1e-9:
-            previous = self._cmd_prev
+            previous = self._cmd_prev if math.isfinite(self._cmd_prev) else 0.0
             raw = self.mpc.step(active.reference, now, seen, steer_rad)
             cmd = (
                 self._lateral_stop(raw, seen, now, speed_mps, active)

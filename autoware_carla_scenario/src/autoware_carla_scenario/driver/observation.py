@@ -802,7 +802,9 @@ def _rolled_on(
     """The road ahead of an ego at or past *route_line*'s end, in the rig
     frame: the lane on from *end*, walked up to level with the rig, then on for
     *horizon_m* from there, taking the way onto *route_roads* at a fork.
-    While *end* is still ahead of the rig, the road ahead starts at the rig's
+    On the way to the rig a fork takes the branch nearest the rig, as
+    :func:`_back_to_the_rig` does: the ego is on it, whatever the route's
+    roads, which end before it.  While *end* is still ahead of the rig, the road ahead starts at the rig's
     projection onto the line, *here* along it.
 
     The walk to the rig starts where the last one stopped
@@ -815,7 +817,7 @@ def _rolled_on(
         current = cached
     behind = -float(_in_rig(current, to_rig)[0])
     while behind > step:
-        ahead = _next_on(current, step, route_roads, horizon_m)
+        ahead = _nearest_on(current, step, to_rig)
         if ahead is None:
             break
         nearer = -float(_in_rig(ahead, to_rig)[0])
@@ -824,7 +826,7 @@ def _rolled_on(
         current, behind = ahead, nearer
     route_line.past_end = current
     if behind > _ALREADY_LEVEL_M:
-        level = _next_on(current, behind, route_roads, horizon_m)
+        level = _nearest_on(current, behind, to_rig)
         if level is not None:
             current = level
     points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
@@ -835,6 +837,27 @@ def _rolled_on(
     points.append(to_local_vector(location.x, location.y, location.z))
     points.extend(_walked_on(current, horizon_m, step, route_roads))
     return to_rig.transform_points(np.stack(points))
+
+
+def _nearest_on(
+    current: "carla.Waypoint", step: float, to_rig: Pose
+) -> "Optional[carla.Waypoint]":
+    """The lane point *step* on from *current*, at a fork the branch nearest
+    the rig (*to_rig* maps local into the rig frame); ``None`` where the lane
+    ends."""
+    following = list(current.next(step))
+    if not following:
+        return None
+    best = following[0]
+    if len(following) > 1:
+        best_distance_sq = math.inf
+        for way in following:
+            point = _in_rig(way, to_rig)
+            distance_sq = float(point[0]) ** 2 + float(point[1]) ** 2
+            if distance_sq < best_distance_sq:
+                best = way
+                best_distance_sq = distance_sq
+    return best
 
 
 def _next_on(

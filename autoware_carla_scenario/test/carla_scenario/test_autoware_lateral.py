@@ -304,6 +304,50 @@ def test_a_non_finite_mpc_command_is_not_kept(
     assert after is not None and math.isfinite(after)
 
 
+def test_a_non_finite_tso_solution_is_a_failed_solve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A NaN solution is not kept to warm-start the next solve, nor to stand in
+    for a failed one: the good plans after it are published."""
+    import autoware_carla_scenario.driver.autoware_lateral as lateral  # noqa: PLC0415
+
+    chain = AutowareLateralChain(LateralChainConfig(controller="mpc"))
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan(_straight(), 0), 0, pose, 5.0, 0.0, 0.0)
+    solve = lateral.tso_optimized_points
+
+    def poisoned(*args: object, **kwargs: object) -> tuple:
+        pts, u, X, status = solve(*args, **kwargs)  # type: ignore[arg-type]
+        return pts * np.nan, u * np.nan, X * np.nan, status
+
+    monkeypatch.setattr(lateral, "tso_optimized_points", poisoned)
+    chain.submit(_plan(_straight(), 50_000), 50_000, pose, 5.0, 0.0, 0.0)
+    monkeypatch.undo()
+    assert chain.tso is not None
+    assert chain.tso._u_prev is not None and np.isfinite(chain.tso._u_prev).all()
+    before = chain.published(10**7)
+    for k in range(2, 5):
+        chain.submit(_plan(_straight(), k * 50_000), k * 50_000, pose, 5.0, 0.0, 0.0)
+    after = chain.published(10**7)
+    assert after is not before and after is not None
+    assert after.trajectory.timestamps_us[0] == 4 * 50_000
+    assert np.isfinite(after.points).all()
+
+
+def test_a_non_finite_measured_steer_does_not_start_the_mpc_at_nan() -> None:
+    config = LateralChainConfig(
+        controller="mpc", trajectory_optimizer="none", publish_delay_s=0.0
+    )
+    chain = AutowareLateralChain(config)
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan(_arc(20.0), 0), 0, pose, 5.0, 0.0, 0.0)
+    chain.step(0, pose, 5.0, math.nan)
+    assert math.isfinite(chain._cmd_prev)
+    assert chain.mpc.lpf is not None and math.isfinite(chain.mpc.lpf)
+    command = chain.step(100_000, pose, 5.0, 0.0)
+    assert command is not None and math.isfinite(command)
+
+
 def test_reset_forgets_the_plans() -> None:
     chain = AutowareLateralChain(LateralChainConfig(controller="mpc"))
     pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)

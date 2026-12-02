@@ -399,6 +399,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._lateral.reset()
         self._warned_steer = False
         self._plan = Trajectory.empty()
+        # The route line is drawn again, lazily, on this run's map: where the ego
+        # was found along it is the previous run's.
+        self._route_line = None
 
         # CARLA rebuilds the map object on every ``get_map()`` call, so the run's
         # one is taken (the MapManager's, when it holds one) and reused for the
