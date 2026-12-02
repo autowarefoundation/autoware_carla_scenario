@@ -968,9 +968,15 @@ phase's duration at the jump.
 
 A `traffic_signal` card on a light a controller's phases drive therefore holds
 only **until that controller's next phase change**, which sets every light the
-phase names. An init-phase or untriggered card shows over phase 0 until phase 0
-ends; the validator warns about one, since an author who wrote it usually
-meant it to hold.
+phase names. An init-phase or untriggered card shows over the controller's
+first phase (phase 0, or the phase an init-phase jump chose) until that phase
+ends, or on a delayed controller until it starts (on the run's first tick if an
+init-phase card jumped it); the validator warns about one, since an author who
+wrote it usually meant it to hold.
+
+A *Junction phase* condition (`traffic_signal_controller`) on a controller
+jumped in the init phase reads no phase until the run's first tick, when its
+cycle starts, so an init-phase card triggered by it waits for the run.
 
 The action **jumps** to a named phase and the cycle carries on from there, so a
 junction forced green does not thereby stay green; holding it is a separate

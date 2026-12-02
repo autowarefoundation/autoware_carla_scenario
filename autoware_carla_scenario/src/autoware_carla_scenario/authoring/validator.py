@@ -3469,12 +3469,15 @@ def _check_signal_cards_on_controlled_lights(
 ) -> None:
     """Warn about an init or untriggered light card a controller overrides.
 
-    A signal controller shows its phase 0 from the init phase, and sets every
-    light a phase names at each phase change.  A ``traffic_signal`` card that
-    runs before the run's first phase change -- in the init phase, or with no
-    trigger -- on one of those lights therefore shows over phase 0 only until
-    phase 0 ends (or, for a controller with a delay, until it starts), which an
-    author who wrote it rarely means.  A warning, not an error: a scenario may
+    A signal controller shows its first phase from the init phase -- phase 0,
+    or the phase an init-phase *Set Junction Phase* card jumped it to -- and
+    sets every light a phase names at each phase change.  A
+    ``traffic_signal`` card that runs before the run's first phase change --
+    in the init phase, or with no trigger -- on one of those lights therefore
+    shows over that first phase only until it ends (or, for a controller with
+    a delay, until the controller starts: its delay, or the run's first tick
+    when an init-phase card jumped it), which an author who wrote it rarely
+    means.  A warning, not an error: a scenario may
     want exactly that, a light out of step until the cycle catches it up.
 
     Cards with ``target: ids`` are judged by their ids, and ``target: all``
@@ -3539,7 +3542,8 @@ def _check_signal_cards_on_controlled_lights(
             f"regulatory element(s) {', '.join(str(i) for i in hit)}, which "
             f"signal controller(s) {', '.join(repr(n) for n in controllers)} "
             "drive: the state lasts only until that controller's next phase "
-            "change (or, for one with a start delay, until it starts), when "
+            "change (or, for one with a start delay, until it starts -- on "
+            "the run's first tick if an init-phase card jumped it), when "
             "its phase sets every light it names. Leave those "
             "lights to the controller (jump it to a phase with a Set Junction "
             "Phase card), or trigger the card later.",

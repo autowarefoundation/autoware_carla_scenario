@@ -183,8 +183,9 @@ class SignalController:
     #: phase, or any phase shorter than the gap between ticks.  Never shown,
     #: but they did happen, and :meth:`showed` counts them.
     _passed: "list[int]" = field(default_factory=_no_indices, init=False, repr=False)
-    #: Whether :meth:`prime` showed phase 0 before the cycle started, so the
-    #: tick that starts it does not set the lights a second time.
+    #: Whether :meth:`prime` showed phase 0, or an init-phase jump
+    #: (:meth:`change_phase_to`) the pending phase, before the cycle started,
+    #: so the tick that starts it does not set the lights a second time.
     _primed: bool = field(default=False, init=False, repr=False)
     #: The phase a jump before the first tick chose (#2805): shown since, and
     #: the one the first tick starts the cycle in, rather than phase 0.
