@@ -28,9 +28,31 @@ ROS2_AUTOWARE_CONTROL_ATTRIBUTE: str = "ros2_autoware_control"
 
 @dataclass(frozen=True)
 class SpawnTransform:
-    """Spawn at an explicit :class:`carla.Transform`."""
+    """Spawn at an explicit :class:`carla.Transform`.
+
+    Its location and rotation are refused unless finite when the spawn
+    location is built: a NaN or infinite location would be sent to CARLA as
+    it is, and a NaN yaw makes every spawn retry's offset NaN (#2761).
+
+    Raises:
+        ValueError: naming the coordinate.
+    """
 
     value: "carla.Transform"
+
+    def __post_init__(self) -> None:
+        location = self.value.location
+        rotation = self.value.rotation
+        for name, number in (
+            ("location.x", float(location.x)),
+            ("location.y", float(location.y)),
+            ("location.z", float(location.z)),
+            ("rotation.pitch", float(rotation.pitch)),
+            ("rotation.yaw", float(rotation.yaw)),
+            ("rotation.roll", float(rotation.roll)),
+        ):
+            if not math.isfinite(number):
+                raise ValueError(f"SpawnTransform {name} must be finite, got {number}")
 
 
 @dataclass(frozen=True)
@@ -84,7 +106,8 @@ def spawn_vehicle_actor(
     When the initial spawn at a :class:`SpawnTransform` fails and
     *spawn_retry_max_count* > 0, the function retries by shifting the spawn
     transform across its own heading in increments of *spawn_retry_t_step*
-    metres (and up and down by *spawn_retry_z_step*).  A map spawn point
+    metres (and up and down by *spawn_retry_z_step*): each attempt tries the
+    level shifts first, then the upward ones, then the downward ones.  A map spawn point
     (:class:`SpawnPointIndex`) is tried once: it is the map's own placement.
 
     Args:
@@ -225,8 +248,13 @@ def spawn_vehicle_actor(
             base_z,
         )
 
-        # Signs to try per axis: 0 keeps the base value, ±1 shifts.
-        _SIGNS = ((-1, "-"), (0, "0"), (+1, "+"))
+        # Signs to try per axis: 0 keeps the base value, ±1 shifts.  Level
+        # first, then up, then down: a downward shift helps only under a
+        # ceiling, and behind a blocker taller than the vehicle it passes the
+        # road surface before an upward one clears the blocker, putting the
+        # vehicle under the road (#2761).
+        _T_SIGNS = ((-1, "-"), (0, "0"), (+1, "+"))
+        _Z_SIGNS = ((0, "0"), (+1, "+"), (-1, "-"))
 
         for attempt in range(1, spawn_retry_max_count + 1):
             t_delta = spawn_retry_t_step * attempt
@@ -236,8 +264,8 @@ def spawn_vehicle_actor(
             # and each transform is tried once per attempt, in order (#2534).
             tried: list[tuple[float, float]] = [(0.0, 0.0)]
 
-            for (t_sign, t_label), (z_sign, z_label) in itertools.product(
-                _SIGNS, _SIGNS
+            for (z_sign, z_label), (t_sign, t_label) in itertools.product(
+                _Z_SIGNS, _T_SIGNS
             ):
                 t_offset = t_sign * t_delta
                 z_offset = z_sign * z_delta

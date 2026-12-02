@@ -440,4 +440,47 @@ class TestTheSpawnRetryTriesEachTransformOnce:
                 spawn_retry_z_step=0.5,
             )
 
-        assert [t.location.z for t in tried] == pytest.approx([1.0, 0.5, 1.5, 0.0, 2.0])
+        # Up before down on each attempt (#2761).
+        assert [t.location.z for t in tried] == pytest.approx([1.0, 1.5, 0.5, 2.0, 0.0])
+
+    def test_each_attempt_tries_no_downward_shift_before_the_others(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Behind a blocker taller than the vehicle a downward shift passes the
+        road surface before an upward one clears it: each attempt tries its
+        level and upward shifts first, the same eight shifts as before
+        (#2761)."""
+        from autoware_carla_scenario.entity import _spawn
+        from autoware_carla_scenario.entity._spawn import spawn_vehicle_actor
+
+        world, tried, _actor = TestTheSpawnRetryNeedsNoOpenDrivePose._world(
+            free_after=10**6
+        )
+        monkeypatch.setattr(_spawn, "run_carla_map", lambda w: w.get_map())
+        placed = carla.Transform(
+            carla.Location(x=100.0, y=200.0, z=1.0), carla.Rotation(yaw=0.0)
+        )
+
+        with pytest.raises(RuntimeError):
+            spawn_vehicle_actor(
+                world,
+                "vehicle.mini.cooper",
+                "npc",
+                SpawnTransform(placed),
+                spawn_retry_max_count=2,
+                spawn_retry_t_step=0.5,
+                spawn_retry_z_step=0.5,
+            )
+
+        dz = [round(t.location.z - 1.0, 6) for t in tried[1:]]
+        assert len(dz) == 2 * 8
+        for attempt in range(2):
+            shifts = dz[8 * attempt : 8 * (attempt + 1)]
+            # Level, then up, then down.
+            assert shifts == sorted(shifts, key=lambda d: (d < 0, d > 0))
+            assert [d > 0 for d in shifts].count(True) == 3
+            assert [d < 0 for d in shifts].count(True) == 3
+        # The same shifts as before: two level, three up, three down, each
+        # tried once.
+        spots = [(round(t.location.y, 6), round(t.location.z, 6)) for t in tried]
+        assert len(set(spots)) == len(spots)

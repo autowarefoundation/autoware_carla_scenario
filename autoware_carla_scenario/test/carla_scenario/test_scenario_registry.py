@@ -2603,6 +2603,31 @@ class TestEntityConfigNumbersMustBeFinite:
         with pytest.raises(ValueError, match=match):
             EmergencyVehicleEntityConfig(role_name="e", spawn_location=spawn, **bad)
 
+    @pytest.mark.parametrize(
+        "field", ["initial_speed_kmh", "spawn_retry_t_step", "spawn_retry_z_step"]
+    )
+    @pytest.mark.parametrize("value", [True, False, "3", None, [1.0]])
+    def test_vehicle_configs_refuse_a_number_that_is_none(
+        self, field: str, value: object
+    ) -> None:
+        """#2761: a boolean is not read as 0 or 1, as the Hydra path refuses
+        it, and a string or None is a keyed ValueError, not
+        math.isfinite()'s TypeError."""
+        from autoware_carla_scenario import (
+            EmergencyVehicleEntityConfig,
+            VehicleEntityConfig,
+        )
+
+        spawn = SpawnTransform(carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0)))
+        match = rf"^{field} must be a number, got "
+        bad: dict[str, Any] = {field: value}
+        with pytest.raises(ValueError, match=match):
+            VehicleEntityConfig(role_name="npc", spawn_location=spawn, **bad)
+        with pytest.raises(ValueError, match=match):
+            EgoConfig(spawn_location=spawn, **bad)
+        with pytest.raises(ValueError, match=match):
+            EmergencyVehicleEntityConfig(role_name="e", spawn_location=spawn, **bad)
+
     def test_vehicle_configs_accept_zero(self) -> None:
         from autoware_carla_scenario import VehicleEntityConfig
 

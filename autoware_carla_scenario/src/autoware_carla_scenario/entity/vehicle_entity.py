@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..coordinate.snap import GroundProjectionConfig
 
 from ..entity_role import _refuse_ego_role_name
+from ..number_settings import number_setting
 from ..perception_fault import move_perception_fault
 from ..seed import check_whole_number
 from ..traffic.base import DrivenEntity
@@ -163,13 +164,17 @@ def _vehicle_config_repr_fields(config: VehicleEntityConfig) -> str:
 
 
 def _check_non_negative_finite(name: str, value: float) -> None:
-    """Refuse *value* of the config field *name* unless finite and at least 0.
+    """Refuse *value* of the config field *name* unless a number, finite and
+    at least 0.  A boolean is no number (``True`` is not 1), nor is a string,
+    as the Hydra path reads them
+    (:func:`~autoware_carla_scenario.number_settings.number_setting`, #2761).
 
     Raises:
         ValueError: naming the field.
     """
-    # NaN fails `value >= 0.0` as well.
-    if not (math.isfinite(value) and value >= 0.0):
+    number = number_setting(name, value)
+    # NaN fails `number >= 0.0` as well.
+    if not (math.isfinite(number) and number >= 0.0):
         raise ValueError(f"{name} must be finite and at least 0, got {value}")
 
 
@@ -236,6 +241,9 @@ class VehicleEntity(BackendDriven):
 
         Must be called during :meth:`BaseScenario.setup`, **before** the
         warm-up ticks run.  Spawning after warm-up raises :class:`RuntimeError`.
+        An actor this entity still holds -- a spawn called again, or a
+        retried ``setup()`` of the same scenario -- is destroyed first
+        (:meth:`destroy`), so it is not left in the world (#2761).
 
         Args:
             world: The CARLA world instance.
@@ -256,6 +264,10 @@ class VehicleEntity(BackendDriven):
                 "Spawn operations must be performed in setup() before "
                 "the warm-up phase."
             )
+        # The handle is about to be replaced: the actor it holds would be
+        # left behind, and destroy() would remove only the new one (#2761).
+        if self._vehicle is not None:
+            self.destroy()
 
         self._vehicle = spawn_vehicle_actor(
             world,
@@ -523,6 +535,9 @@ class EmergencyVehicleEntityConfig(VehicleEntityConfig):
         )
         # Never the ego, so not ``Ego`` either (#2046).
         _refuse_ego_role_name(self.role_name, "an emergency vehicle")
+        # A bool, not anything truthy: "false" would put it on a call (#2761).
+        if not isinstance(emergency, bool):
+            raise ValueError(f"emergency must be a bool, got {emergency!r}")
         self.emergency = emergency
 
     # Not a dataclass itself (its constructor is its own), so the dataclass's

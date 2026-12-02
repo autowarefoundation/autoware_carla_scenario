@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -178,6 +179,22 @@ class TestFitting:
 
     def test_no_size_no_choice(self, world: _World) -> None:
         assert fit.fitted_vehicle(world, 0.0, 1.8) is None
+
+    @pytest.mark.parametrize(
+        ("length", "width"),
+        [
+            (math.nan, 1.8),
+            (4.5, math.nan),
+            (math.inf, 1.8),
+            (4.5, math.inf),
+            (-math.inf, 1.8),
+        ],
+    )
+    def test_a_size_not_finite_is_no_choice(
+        self, world: _World, length: float, width: float
+    ) -> None:
+        """#2761: every gap would be NaN, and ``min`` pick the first."""
+        assert fit.fitted_vehicle(world, length, width) is None
 
 
 class TestTheProbes:
