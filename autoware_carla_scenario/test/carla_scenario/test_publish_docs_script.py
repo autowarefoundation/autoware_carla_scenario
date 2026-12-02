@@ -47,6 +47,8 @@ command, rest = args[0], args[1:]
 with open(state_path) as f:
     state = json.load(f)
 if command == "list":
+    if os.environ.get("FAKE_LIST_FAILS"):
+        sys.exit("fake mike: list failed")
     print(json.dumps(state))
 elif command == "deploy":
     positional = []
@@ -235,3 +237,17 @@ def test_latest_mode_is_not_checked(tmp_path: Path) -> None:
     assert process.returncode == 0, process.stdout + process.stderr
     latest = [entry for entry in state if "latest" in entry["aliases"]]
     assert [entry["version"] for entry in latest] == ["31.0.0"]
+
+
+def test_a_failing_mike_list_aborts_rather_than_passing_the_check(
+    tmp_path: Path,
+) -> None:
+    """``mike list`` failing must not read as "no releases online"."""
+    site = _site(*_ONLINE)
+    process, state, calls = _run(
+        tmp_path, site, "older", "30.3.0", env={"FAKE_LIST_FAILS": "1"}
+    )
+    assert process.returncode != 0, process.stdout + process.stderr
+    assert "list failed" in process.stderr
+    assert not [call for call in calls if call.split()[0] != "list"], calls
+    assert state == site

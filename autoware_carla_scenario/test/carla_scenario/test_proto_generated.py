@@ -7,6 +7,9 @@ vendors and generates it.
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import stat
 import sys
 from pathlib import Path
 
@@ -101,3 +104,26 @@ def test_a_regeneration_replaces_the_output(
     ]
     assert sorted(p.name for p in good.output_dir.parent.iterdir()) == ["_proto"]
     assert (good.output_dir / "good_pb2.py").read_text().startswith("# test header\n")
+
+
+def test_a_regeneration_keeps_the_outputs_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The staging directory is made 0700; the swapped-in output must have the
+    old output's mode, or a new directory's when there was none."""
+    pytest.importorskip(
+        "grpc_tools", reason="grpcio-tools is only installed with the dev dependencies"
+    )
+    compiler = _load_compiler()
+    kept = _group(compiler, tmp_path, "kept", _GOOD.replace("good", "kept"))
+    kept.output_dir.chmod(0o750)
+    new = _group(compiler, tmp_path, "new", _GOOD.replace("good", "new"))
+    shutil.rmtree(new.output_dir)
+    monkeypatch.setattr(compiler, "GROUPS", (kept, new))
+
+    assert compiler.main([]) == 0
+
+    mask = os.umask(0o022)
+    os.umask(mask)
+    assert stat.S_IMODE(kept.output_dir.stat().st_mode) == 0o750
+    assert stat.S_IMODE(new.output_dir.stat().st_mode) == 0o777 & ~mask

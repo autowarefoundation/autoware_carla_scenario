@@ -328,6 +328,13 @@ def _check() -> int:
     return 0
 
 
+def _umask() -> int:
+    """Return the process's umask (reading it means setting it, briefly)."""
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
+
+
 def _replace_dir(source: Path, destination: Path) -> None:
     """Move the directory *source* to *destination*, replacing it.
 
@@ -385,6 +392,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             fresh.append((group, staging))
+            # mkdtemp makes the directory 0700; give it the old output's
+            # mode, or a new directory's.
+            if group.output_dir.is_dir():
+                shutil.copymode(group.output_dir, staging)
+            else:
+                staging.chmod(0o777 & ~_umask())
             _generate(group, staging)
         for group, staging in fresh:
             _replace_dir(staging, group.output_dir)

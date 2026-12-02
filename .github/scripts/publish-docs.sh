@@ -17,8 +17,10 @@
 #
 # An older release that would not be among the newest KEEP_RELEASES once
 # published is not deployed at all: its docs would be pruned again in the same
-# push (or by the next one), leaving a green job and no docs online (#2795).
-# The script checks that before deploying, and by default fails with an
+# push, leaving a green job and no docs online (#2795). The check keeps a
+# version out only when it is already outside the newest KEEP_RELEASES; one
+# admitted as the oldest kept is pruned by a later release, as any release
+# is. The script checks that before deploying, and by default fails with an
 # ::error:: that points at the release's .zip and .pdf assets instead;
 # TOO_OLD=skip makes it a ::warning:: and a success, for the Release workflow,
 # whose run finishing an older release must still go on to publish it to PyPI.
@@ -93,10 +95,10 @@ publish() {
   esac
 }
 
-# The releases prune() may delete: those that hold no alias, shaped X.Y.Z.
+# The releases prune() may delete: those that hold no alias, shaped X.Y.Z,
+# read from `mike list --json` on stdin.
 unaliased_releases() {
-  mike list --json \
-    | jq -r '.[] | select((.aliases | length) == 0) | .version
+  jq -r '.[] | select((.aliases | length) == 0) | .version
                  | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))'
 }
 
@@ -106,13 +108,17 @@ unaliased_releases() {
 # deploying (TOO_OLD=skip), pointing at the release's assets either way.
 check_kept() {
   [ "${MODE}" = "older" ] || return 0
-  if mike list --json \
-      | jq -e --arg v "${VERSION}" \
-        'any(.[]; .version == $v and (.aliases | length) > 0)' >/dev/null; then
+  # Each step is an assignment of its own, so a failing `mike list` or jq
+  # aborts the script (set -e) rather than letting the check pass.
+  local listing releases rank
+  listing=$(mike list --json)
+  if jq -e --arg v "${VERSION}" \
+      'any(.[]; .version == $v and (.aliases | length) > 0)' \
+      <<<"${listing}" >/dev/null; then
     return 0
   fi
-  local releases rank
-  releases=$({ unaliased_releases; echo "${VERSION}"; } | sort -V -r -u)
+  releases=$(unaliased_releases <<<"${listing}")
+  releases=$(printf '%s\n%s\n' "${releases}" "${VERSION}" | sed '/^$/d' | sort -V -r -u)
   rank=$(echo "${releases}" | grep -n -x -F "${VERSION}" | cut -d: -f1)
   if [ "${rank}" -le "${KEEP_RELEASES}" ]; then
     return 0
@@ -135,8 +141,9 @@ check_kept() {
 # Deletes the releases older than the newest KEEP_RELEASES. A version that
 # holds an alias (`latest`) and anything not shaped X.Y.Z (`dev`) is kept.
 prune() {
-  local stale
-  stale=$(unaliased_releases \
+  local listing stale
+  listing=$(mike list --json)
+  stale=$(unaliased_releases <<<"${listing}" \
     | sort -V -r \
     | tail -n "+$((KEEP_RELEASES + 1))")
   if [ -z "${stale}" ]; then
