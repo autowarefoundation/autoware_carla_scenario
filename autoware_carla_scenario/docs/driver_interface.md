@@ -444,6 +444,13 @@ Autoware's does. Where the chain differs from the replay:
 - Until the first plan is published (the third tick at the defaults), a moving ego
   (a spawn at speed) tracks the policy's own plan, with `control`'s steering,
   rather than braking for want of a trajectory; an ego at rest is held.
+- A plan with a non-finite position or orientation is refused: the chain keeps the
+  previous plan and warns once a run. A TSO solution that is not finite is taken as
+  a failed solve: as on any failed solve, the TSO's previous good trajectory is
+  published if there is one, else the plan unoptimized. A non-finite MPC command is not used either:
+  the chain holds the previous command and resets the MPC's state to it, warning
+  once a run, and the entity logs, once a run, when it steers by pure pursuit
+  because the chain's angle was not finite.
 
 ### Warming up a policy
 
@@ -923,7 +930,9 @@ that route instead, fixed as a mission route is: the centre line of its lanelets
 from the rig's projection onto it for `route_horizon_m`, however far off it the ego
 runs -- through a junction, where the lanes straight on and to either side overlap,
 or wide of or inside a turn, the lane the ego is nearest does not move it. Past the
-route's end the lane is walked on as above. It is made again only when the goal is
+route's end the road ahead is a rolling window: the lane is walked on from the
+route's end to level with the rig -- at a fork, the branch nearest the rig -- and on
+from there for `route_horizon_m`, as above. It is made again only when the goal is
 routed to again, from the ego's pose then; without a route the map can draw, the
 route follows the ego's lane, taking the route's way at a fork.
 

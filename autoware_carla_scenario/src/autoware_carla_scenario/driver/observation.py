@@ -579,7 +579,8 @@ class RouteLine:
     lanes straight on, to the left and to the right overlap, or wide of or
     inside a turn -- rather than along the lane CARLA finds the ego on.
     *end* is the lane point at the route's end, from which the road ahead is
-    walked on past it.
+    walked on past it; once the ego is past it, from the ego's own place on
+    that lane.
     """
 
     points: List[Tuple[float, float, float]]
@@ -587,6 +588,9 @@ class RouteLine:
     end: "Optional[carla.Waypoint]"
     #: How far along the line the ego was last found.
     progress_m: float
+    #: The lane point past the line's end the ego was last level with, from
+    #: which the next walk to the ego starts; ``None`` while the ego is on it.
+    past_end: "Optional[carla.Waypoint]"
 
     def __init__(
         self,
@@ -609,6 +613,7 @@ class RouteLine:
         self.stations = stations
         self.end = end
         self.progress_m = 0.0
+        self.past_end = None
 
     @property
     def length_m(self) -> float:
@@ -763,10 +768,16 @@ def _along_the_route_line(
 ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
     """:func:`route_waypoints_in_rig` along *route_line*: its points from
     level with the rig for *horizon_m*, walked on from its end when it ends
-    sooner."""
+    sooner.  Once the ego is within a step of its end, or past it, the lane is
+    walked on from the ego's own place on it instead (:func:`_rolled_on`), so
+    the road ahead still starts at the rig and runs *horizon_m*."""
     step = max(resolution_m, 0.1)
     rig = ego_pose.transform_points(np.zeros((1, 3)))[0]
     here = route_line.locate(float(rig[0]), float(rig[1]))
+    end = route_line.end
+    if end is not None and here >= route_line.length_m - step:
+        return _rolled_on(route_line, here, end, ego_pose, horizon_m, step, route_roads)
+    route_line.past_end = None
     points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = [
         np.array([x, y, z])
         for x, y, z in route_line.between(here, here + horizon_m, step)
@@ -777,6 +788,94 @@ def _along_the_route_line(
     if not points:
         return np.zeros((0, 3))
     return ego_pose.inverse().transform_points(np.stack(points))
+
+
+def _rolled_on(
+    route_line: RouteLine,
+    here: float,
+    end: "carla.Waypoint",
+    ego_pose: Pose,
+    horizon_m: float,
+    step: float,
+    route_roads: Optional[set[str]],
+) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    """The road ahead of an ego at or past *route_line*'s end, in the rig
+    frame: the lane on from *end*, walked up to level with the rig, then on for
+    *horizon_m* from there, taking the way onto *route_roads* at a fork.
+    On the way to the rig a fork takes the branch nearest the rig, as
+    :func:`_back_to_the_rig` does: the ego is on it, whatever the route's
+    roads, which end before it.  While *end* is still ahead of the rig, the
+    road ahead starts at the rig's projection onto the line, *here* along it.
+
+    The walk to the rig starts where the last one stopped
+    (``route_line.past_end``), unless the ego has come back behind it.
+    """
+    to_rig = ego_pose.inverse()
+    current = end
+    cached = route_line.past_end
+    if cached is not None and float(_in_rig(cached, to_rig)[0]) <= _ALREADY_LEVEL_M:
+        current = cached
+    behind = -float(_in_rig(current, to_rig)[0])
+    while behind > step:
+        ahead = _nearest_on(current, step, to_rig)
+        if ahead is None:
+            break
+        nearer = -float(_in_rig(ahead, to_rig)[0])
+        if nearer >= behind:
+            break  # the lane turns away from the ego: it is as near as it gets
+        current, behind = ahead, nearer
+    route_line.past_end = current
+    if behind > _ALREADY_LEVEL_M:
+        level = _nearest_on(current, behind, to_rig)
+        if level is not None:
+            current = level
+    points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
+    if behind < -_ALREADY_LEVEL_M:
+        x, y, z = route_line.at(here)
+        points.append(np.array([x, y, z]))
+    location = current.transform.location
+    points.append(to_local_vector(location.x, location.y, location.z))
+    points.extend(_walked_on(current, horizon_m, step, route_roads))
+    return to_rig.transform_points(np.stack(points))
+
+
+def _nearest_on(
+    current: "carla.Waypoint", step: float, to_rig: Pose
+) -> "Optional[carla.Waypoint]":
+    """The lane point *step* on from *current*, at a fork the branch nearest
+    the rig (*to_rig* maps local into the rig frame); ``None`` where the lane
+    ends."""
+    following = list(current.next(step))
+    if not following:
+        return None
+    best = following[0]
+    if len(following) > 1:
+        best_distance_sq = math.inf
+        for way in following:
+            point = _in_rig(way, to_rig)
+            distance_sq = float(point[0]) ** 2 + float(point[1]) ** 2
+            if distance_sq < best_distance_sq:
+                best = way
+                best_distance_sq = distance_sq
+    return best
+
+
+def _next_on(
+    current: "carla.Waypoint",
+    step: float,
+    route_roads: Optional[set[str]],
+    reach_m: float,
+) -> "Optional[carla.Waypoint]":
+    """The lane point *step* on from *current*, the way onto *route_roads* at
+    a fork, else the first; ``None`` where the lane ends."""
+    following = list(current.next(step))
+    if not following:
+        return None
+    if route_roads is not None and len(following) > 1:
+        for way in following:
+            if _leads_onto(way, route_roads, step, reach_m):
+                return way
+    return following[0]
 
 
 def _walked_on(
@@ -792,15 +891,10 @@ def _walked_on(
     current = start
     travelled = 0.0
     while travelled < length_m:
-        following = list(current.next(step))
-        if not following:
+        ahead = _next_on(current, step, route_roads, length_m)
+        if ahead is None:
             break
-        current = following[0]
-        if route_roads is not None and len(following) > 1:
-            for way in following:
-                if _leads_onto(way, route_roads, step, length_m):
-                    current = way
-                    break
+        current = ahead
         travelled += step
         location = current.transform.location
         points.append(to_local_vector(location.x, location.y, location.z))
