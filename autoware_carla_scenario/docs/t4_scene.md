@@ -26,7 +26,9 @@ uv run scenario scenario=cut_in/left t4scene.enabled=true
 | `t4scene.max_distance_m` | float or null | `100.0` | The road users within this distance of the ego are a scene's objects: a positive, finite distance, another value is refused before anything runs; `null` takes all of them (`--max-distance`, `--all-objects`; `--all-objects` ignores `--max-distance`, which is then not checked) |
 
 A batch takes the first case's settings, as it does `t4`'s -- a SLURM batch
-too, whichever task runs a case ([SLURM](slurm.md)). The conversion
+too, whichever task runs a case ([SLURM](slurm.md)); it checks those alone,
+and warns that a later case's `t4scene.enabled` is ignored when the first
+case does not set it. The conversion
 runs on the runner's thread once CARLA is done with the case (the map is read
 once however many cases ran on it). Like the log itself it is best effort: a
 log that cannot be converted is logged as a warning and the run's verdict

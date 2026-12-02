@@ -1269,9 +1269,19 @@ and an example scenario's numbers with the same check (#2398).
 The same check refuses a lanelet id that is not a whole number --
 `ego.spawn_lanelet_id`, `ego.goal_lanelet_id` or an item of
 `ego.waypoint_lanelet_ids` (a list) set to `abc`, `true` or `242.7`, which
-used to be truncated onto another lanelet -- an `ego.entity` that names no
+used to be truncated onto another lanelet -- a null `ego.spawn_lanelet_id`
+(unless a `build_scenario_fn` brings its own spawn, or the scenario's sweep
+sets it in each case it expands), an `ego.entity` that names no
 entity (`autopilot`, `autoware`, `carla_driver`, `ros2`, `hils`), and a
-`typecheck` that is not `auto`, `required` or `off`.
+`typecheck` that is not `auto`, `required` or `off`. The settings of the
+entity `ego.entity` selects are refused up front too, as building it would
+refuse them (#2791): `driver.*` (and `driver.bridge.*`) for `carla_driver`,
+`ros2.*` for `ros2`, `hils.*` for `hils` and the `autoware.*` bridge
+settings for `autoware`, with or without an `autoware.launcher`; so is an
+entity whose group the config leaves out (`ego.entity=carla_driver ~driver`).
+The lanelet sweeper cannot see a scenario package's own `build_scenario_fn`:
+under it, a null spawn in the base config needs a sweep that sets
+`ego.spawn_lanelet_id` (`sweep.constraints` or `sweep.route`).
 
 #### Entity Configuration
 
@@ -1296,7 +1306,9 @@ moved by a retry is localized where it actually stands; a shift of more than
 | `entity.spawn_retry_z_step` | float | `0.5` | Vertical shift per retry, tried up and down (meters); finite, `0` or more (`0`: no vertical shift) |
 
 The two ray distances must be finite and non-negative, and their sum (the
-ray's length) positive; a null one is its default. A ray that cannot hit anything would leave every pose
+ray's length) positive; a null one is its default. Each is read as the
+ego's numbers are: a boolean is refused (`true` is no 1 m ray, #2791) and a
+quoted number is read as the number it spells. A ray that cannot hit anything would leave every pose
 at its estimate (and a negative range means nothing), so a run or batch refuses such a value before anything starts,
 naming the key (`Error: entity.ground_projection_ray_distance_lower must be
 non-negative and finite, got -1.0`).
@@ -1859,6 +1871,11 @@ scenario's own cover items, to `{ScenarioName}_coverage.json`.
 uv run scenario scenario=intersection_passing/left_turn odd=path/to/urban.yaml
 uv run scenario-coverage outputs/ --markdown coverage.md
 ```
+
+The ODD `odd` names is read before anything is built, on every path (a single
+run, a batch -- local, SLURM or Flyte, before it is submitted -- and a lanelet
+sweep): a file that cannot be read or parsed, or a name that is no ODD's
+(`odd=/no/such.yaml`), is refused in one line headed `odd:` (#2791).
 
 Before running, `scenario-odd route` plans each scenario's ego route on the
 Lanelet2 map (no CARLA server) and reports which parts of it are outside the

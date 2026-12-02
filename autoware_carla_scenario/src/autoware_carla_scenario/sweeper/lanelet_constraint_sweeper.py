@@ -435,7 +435,8 @@ def _refuse_before_forking(cfg: DictConfig) -> None:
     from ..t4 import T4UnavailableError  # noqa: PLC0415
 
     try:
-        check_run_config(cfg)
+        # The sweep's base: the spawn its cases set may be null here.
+        check_run_config(cfg, sweeping=True)
         check_run_extras(cfg)
     except RunConfigError as exc:
         print(f"Error: {exc}", file=sys.stderr)  # noqa: T201

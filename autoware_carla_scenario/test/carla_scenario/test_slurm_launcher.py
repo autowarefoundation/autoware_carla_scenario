@@ -800,6 +800,10 @@ def test_slurm_without_sbatch_is_refused_before_the_batch_expands(
         ("scenario.timeout_seconds=true", "scenario.timeout_seconds"),
         # The local queue's own settings, which a task reads only on its node.
         ("server.cooldown_max_retries=-1", "server.cooldown_max_retries"),
+        # #2791: the ODD the queue resolves, and the ego the case builds.
+        ("odd=/no/such.yaml", "odd: cannot read /no/such.yaml"),
+        ("odd=no_such_odd", "odd: no ODD named 'no_such_odd'"),
+        ("ego.spawn_lanelet_id=null", "ego.spawn_lanelet_id"),
     ],
 )
 def test_slurm_refuses_what_a_local_batch_refuses_before_submitting(
@@ -856,8 +860,9 @@ def test_the_check_reads_the_t4scene_settings_as_the_batch_does(
     fake_slurm: SimpleNamespace,
 ) -> None:
     """#1233: the batch's T4Scenes are written with the first case's settings
-    that enables them (build_t4scene_exporter, the queue's first case), so a
-    later case's are not refused under SLURM when a local batch runs them."""
+    (build_t4scene_exporter of the queue's first case), so a later case's are
+    not refused under SLURM when a local batch runs them -- nor when the
+    first case enables none, which the queue then writes none of (#2791)."""
     run = fake_slurm.run
     good = run._compose_config(
         _CONCRETE, ["t4scene.enabled=true", "t4scene.step_s=0.1"]
@@ -867,7 +872,8 @@ def test_the_check_reads_the_t4scene_settings_as_the_batch_does(
     )
     disabled = run._compose_config(_CONCRETE, [])
     run.check_batch_configs([good, bad])
-    for configs in ([bad], [disabled, bad], [bad, good]):
+    run.check_batch_configs([disabled, bad])
+    for configs in ([bad], [bad, good]):
         with pytest.raises(run.RunConfigError, match="t4scene.step_s"):
             run.check_batch_configs(configs)
 

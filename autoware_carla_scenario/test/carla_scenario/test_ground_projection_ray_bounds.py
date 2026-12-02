@@ -177,8 +177,19 @@ def test_the_shipped_entity_values_are_accepted() -> None:
         ),
         pytest.param(
             f"entity.ground_projection_ray_distance_lower={10**400}",
-            "entity.ground_projection_ray_distance_lower must be non-negative",
+            "entity.ground_projection_ray_distance_lower must be finite",
             id="too-big-for-a-float",  # #1652
+        ),
+        # #2791: a boolean is no 1 m (or 0 m) ray, as no number setting is.
+        pytest.param(
+            "entity.ground_projection_ray_distance_upper=true",
+            "entity.ground_projection_ray_distance_upper must be a number, got True",
+            id="true",
+        ),
+        pytest.param(
+            "entity.ground_projection_ray_distance_lower=false",
+            "entity.ground_projection_ray_distance_lower must be a number, got False",
+            id="false",
         ),
     ],
 )
@@ -192,6 +203,16 @@ def test_a_run_config_with_a_ray_that_cannot_hit_is_refused(
         run.build_ground_projection(cfg)
     with pytest.raises(run.RunConfigError, match=key):
         run.check_run_config(cfg)
+
+
+def test_a_quoted_distance_is_the_number_it_spells() -> None:
+    """As every ``entity.*`` number is read (#2398, #2791)."""
+    from autoware_carla_scenario.examples import run
+
+    projection = run.build_ground_projection(
+        _shipped(["entity.ground_projection_ray_distance_upper='3.5'"])
+    )
+    assert projection.ray_distance_upper == 3.5
 
 
 def test_a_ray_of_no_length_is_refused_naming_both_keys() -> None:
