@@ -23,7 +23,12 @@ differently from earlier versions:
   past it;
 - a `SmartPedestrianControllerAction` and an `AdversarialTrafficAction`
   built with `seed=None`, whose streams are keyed by their label, so two of
-  one kind no longer draw alike. Given a `seed`, they draw as before.
+  one kind with different labels no longer draw alike. Given a `seed`, they
+  draw as before.
+
+Two actions of one kind left at their default label (`traffic_source`,
+`smart_pedestrian`, `adversarial_traffic`) and the same seed (or both the
+run's) still draw identically: give each its own `label` to draw apart.
 
 There is nothing to change in a config or a scenario; re-run a seed whose
 traffic a result was compared against to get its new reference.

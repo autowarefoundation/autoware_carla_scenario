@@ -1205,7 +1205,11 @@ It is the seed of:
 | A LiDAR's weather noise (the run's seed mixed with the LiDAR's `logical_id`, so that each LiDAR draws its own) | `driver.lidars[].noise_seed` |
 
 Every one of those seeds is `null` (`None` in Python) by default, and a null seed
-is the run's.
+is the run's. In Python the run's seed lives in `autoware_carla_scenario.seed`:
+the runner sets it from the scenario's `random_seed` before `setup()` (and
+`scenario` sets it from the config before it builds the scenario), and a
+component built with `seed=None` takes it when it is built. A scenario that
+draws for itself seeds its own generator from `self.random_seed`.
 
 Each consumer of a seed draws from a stream of it of its own, not from
 `random.Random(seed)` (#2798): `autoware_carla_scenario.seed.derived_seed(seed,
@@ -1225,7 +1229,8 @@ stream, so:
   where the background traffic's rate source (`seed + 1`), SUMO's parameter
   draws (`seed + 1`) and the hybrid backend's routes (`seed + 2`) used to be
   the next runs' initial vehicles and TrafficManager draws;
-- two actions of one kind draw apart: a `TrafficSourceAction` always draws
+- two actions of one kind draw apart when their labels differ: a
+  `TrafficSourceAction` always draws
   from a stream keyed by its label, whether its seed is given or the run's,
   so `background_traffic`'s initial and rate sources take the same seed and
   place apart (the rate source used to take one past it); a
@@ -1233,16 +1238,14 @@ stream, so:
   with `seed=None` key their stream by their label, as
   `AdversityFeasibleCondition` does. One given a `seed` keeps it: the
   pedestrian's generator is given that seed, and NADE draws its own streams
-  of it ([Adversity](adversity.md)).
+  of it ([Adversity](adversity.md)). Two left at their default label
+  (`traffic_source`, `smart_pedestrian`, `adversarial_traffic`) still draw
+  the same: give each its own `label`.
 
 The same seed (and label) still draws the same, in every process. What a
 given seed draws for the traffic backend's parameters and routes, the
 background traffic, a traffic source and, with `seed=None`, a smart
-pedestrian and NADE differs from earlier versions ([Migrating](migration.md)). In Python the run's seed lives in `autoware_carla_scenario.seed`:
-the runner sets it from the scenario's `random_seed` before `setup()` (and
-`scenario` sets it from the config before it builds the scenario), and a
-component built with `seed=None` takes it when it is built. A scenario that
-draws for itself seeds its own generator from `self.random_seed`.
+pedestrian and NADE differs from earlier versions ([Migrating](migration.md)).
 
 The seed is also what tells a scenario's rollouts apart: runs of one
 scenario and different seeds are its rollouts, which `scenario-wosac` packs
