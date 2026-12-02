@@ -127,8 +127,8 @@ def _attribute_number(attributes: Mapping[str, str], key: str, where: str) -> fl
 
 #: What CARLA's ``sensor.lidar.ray_cast`` blueprint gives the attributes a
 #: configuration leaves out, for the checks that combine attributes (#2809).
-_LIDAR_DEFAULT_CHANNELS = 32.0
-_LIDAR_DEFAULT_POINTS_PER_SECOND = 56000.0
+_LIDAR_DEFAULT_CHANNELS = 32
+_LIDAR_DEFAULT_POINTS_PER_SECOND = 56000
 _LIDAR_DEFAULT_ROTATION_FREQUENCY = 10.0
 _LIDAR_DEFAULT_UPPER_FOV = 10.0
 _LIDAR_DEFAULT_LOWER_FOV = -30.0
@@ -148,15 +148,62 @@ def _lidar_number(
     return default
 
 
+#: The largest integer CARLA's ``int`` attributes hold (a C ``int``).
+_CARLA_INT_MAX = 2147483647
+
+_DIGITS = "0123456789"
+
+
+def _decimal_integer(text: str) -> int:
+    """The integer CARLA reads from *text*, which must be plain decimal digits
+    (a sign, and a ``.`` followed only by zeros, allowed: ``32.0`` is 32), or
+    -1 when it is not such text, or it is beyond :data:`_CARLA_INT_MAX`.
+
+    CARLA reads an ``int`` attribute with ``Atoi``, which stops at the first
+    character that is not a digit: ``6.4e5`` is 6, ``1_000`` is 1 (#2809).
+    """
+    body = text.strip()
+    negative = False
+    if body.startswith("+") or body.startswith("-"):
+        negative = body.startswith("-")
+        body = body[1:]
+    digits, dot, fraction = body.partition(".")
+    if not digits or len(digits) > len(str(_CARLA_INT_MAX)):
+        return -1
+    for c in digits:
+        if c not in _DIGITS:
+            return -1
+    if dot:
+        for c in fraction:
+            if c != "0":
+                return -1
+    value = int(digits)
+    if value > _CARLA_INT_MAX:
+        return -1
+    return -value if negative else value
+
+
 def _positive_whole(attributes: Mapping[str, str], key: str, where: str) -> None:
-    """Refuse the attribute *key*, when given, unless a positive whole number."""
+    """Refuse the integer attribute *key*, when given, unless a positive whole
+    number in plain decimal digits (:func:`_decimal_integer`)."""
     if key in attributes:
-        number = _attribute_number(attributes, key, where)
-        if number < 1.0 or number != math.floor(number):
+        if _decimal_integer(attributes[key]) < 1:
             raise HilsConfigError(
-                f"{where}.{key}: must be a positive whole number, "
-                f"got {attributes[key]!r}"
+                f"{where}.{key}: must be a positive whole number written in "
+                f"decimal digits, at most {_CARLA_INT_MAX} (CARLA reads it up "
+                f"to the first other character), got {attributes[key]!r}"
             )
+
+
+def _lidar_whole(
+    attributes: Mapping[str, str], key: str, default: int, where: str
+) -> int:
+    """The integer attribute *key* as CARLA reads it, or CARLA's *default*
+    when the configuration leaves it out; refused unless positive."""
+    if key not in attributes:
+        return default
+    _positive_whole(attributes, key, where)
+    return _decimal_integer(attributes[key])
 
 
 def check_lidar_tick(attributes: Mapping[str, str], tick: float, where: str) -> None:
@@ -178,18 +225,18 @@ def check_lidar_tick(attributes: Mapping[str, str], tick: float, where: str) -> 
     at the tick of the world it follows when it attaches the sensor.  Call it
     on attributes :func:`_lidar_attributes` accepted.
     """
-    channels = _lidar_number(attributes, "channels", _LIDAR_DEFAULT_CHANNELS, where)
-    points = _lidar_number(
+    channels = _lidar_whole(attributes, "channels", _LIDAR_DEFAULT_CHANNELS, where)
+    points = _lidar_whole(
         attributes, "points_per_second", _LIDAR_DEFAULT_POINTS_PER_SECOND, where
     )
-    fewest = min_points_per_second(int(channels), tick)
+    fewest = min_points_per_second(channels, tick)
     if points < fewest:
         raise HilsConfigError(
-            f"{where}.points_per_second: {points:g} over {channels:g} channels "
+            f"{where}.points_per_second: {points} over {channels} channels "
             f"casts {points * tick / channels:.3g} points per laser per {tick:g} s "
             f"tick, which CARLA rounds to none (fewer than "
             f"{MIN_POINTS_PER_LASER_PER_TICK:g}): must be at least {fewest} "
-            f"for {channels:g} channels"
+            f"for {channels} channels"
         )
     frequency = _lidar_number(
         attributes, "rotation_frequency", _LIDAR_DEFAULT_ROTATION_FREQUENCY, where
@@ -227,7 +274,8 @@ def _lidar_attributes(attributes: Mapping[str, str], where: str) -> None:
     Nor can CARLA cast anything with no lasers, a range of 0 or less, or
     points too few per laser, and the bridge would send nothing, without a
     word (#2809): ``channels`` and ``points_per_second`` must be positive
-    whole numbers and ``range`` positive, the lasers' elevations
+    whole numbers, written in decimal digits as CARLA reads them (``Atoi``:
+    ``6.4e5`` would be 6), and ``range`` positive, the lasers' elevations
     ``-90 <= lower_fov < upper_fov <= 90`` degrees (CARLA's defaults, 10 and
     -30, standing in for one left out; as the driver's LiDAR, also with one
     channel, whose laser is at ``upper_fov``), and the points enough for the

@@ -601,9 +601,10 @@ class _SensorDevice:
                 # once, rather than let the device go quiet (#2809).
                 self._warned_empty = True
                 logger.warning(
-                    "%s: a LiDAR measurement without points (nothing in range, "
-                    "or too few points_per_second per channel); revolutions "
-                    "without points are not sent",
+                    "%s: a LiDAR measurement without points (only sky or "
+                    "nothing in range in view, a narrow field of view, or "
+                    "dropoff_general_rate near 1); revolutions without points "
+                    "are not sent",
                     self.spec.name,
                 )
             if arc is not None:
