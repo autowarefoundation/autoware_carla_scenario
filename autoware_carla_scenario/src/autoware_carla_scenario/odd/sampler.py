@@ -703,8 +703,8 @@ def search_from_config(
     Raises:
         ValueError: On a case that would draw a traffic parameter's std
             while neither the case nor *config_value* gives its mean
-            (:func:`_refuse_lone_stds`), an unknown field, a ``seed`` or ``count`` that is
-            not a whole number, a ``tire_friction`` or ``visibility`` that
+            (:func:`_refuse_lone_stds`), an unknown field, a ``seed`` or
+            ``count`` that is not a whole number, a ``tire_friction`` or ``visibility`` that
             is not true or false, or a ``coverage_from`` that is not a path
             or a list of paths, an ``odd`` that names no ODD, ``knobs`` or
             *controls* that are no mapping, a ``strategy`` that is no name,

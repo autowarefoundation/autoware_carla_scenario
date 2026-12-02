@@ -292,7 +292,8 @@ def test_a_drawn_key_may_not_be_set_by_an_override_or_a_binding(
         )
 
 
-# An override of a parent key of a drawn one set it too, unrefused (#2750).
+# An override of a parent key of a drawn one that wipes or writes it set it
+# too, unrefused (#2750).
 def test_an_override_over_or_under_a_drawn_key_may_not_set_it() -> None:
     sweep = {
         "constraints": {
@@ -303,12 +304,21 @@ def test_an_override_over_or_under_a_drawn_key_may_not_set_it() -> None:
         "scenario={speed: 2.0}",
         "+scenario={speed: 2.0}",
         "scenario.speed.x=1",
+        "~scenario",
     ):
         with pytest.raises(ValueError, match="draws scenario.speed from a"):
             expand_sweep(sweep, None, [override], seed=1)
-    # A key sharing only a text prefix with it is another key.
-    (case,) = expand_sweep(sweep, None, ["scenario.speed_factor=2"], seed=1)
-    assert case[-1] == "scenario.speed_factor=2"
+    # A key sharing only a text prefix with it is another key; a mapping
+    # without it is merged around it, and a config group's selection sets
+    # none of its keys.
+    for override in (
+        "scenario.speed_factor=2",
+        "scenario={speed_factor: 2}",
+        "scenario=cut_in/left",
+    ):
+        (case,) = expand_sweep(sweep, None, [override], seed=1)
+        assert case[-1] == override
+        assert case[0].startswith("scenario.speed=")
 
 
 def test_case_index_picks_among_the_drawn_cases(nishishinjuku: Any) -> None:

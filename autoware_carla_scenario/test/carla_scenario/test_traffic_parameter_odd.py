@@ -383,6 +383,16 @@ def _expand(cfg: Any) -> List[List[str]]:
     )
 
 
+def test_a_mean_the_runs_override_gives_lets_the_std_be_drawn() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_sweep
+
+    override = "traffic.vehicles.speed_factor.mean=1.1"
+    cases = expand_sweep(
+        {"odd_sample": {"count": 2, "seed": 0}}, None, [override], odd=_spread_odd()
+    )
+    assert [c[-1] for c in cases] == [override] * 2
+
+
 def test_an_odd_drawing_the_mean_and_the_std_is_not_refused() -> None:
     from autoware_carla_scenario.sweeper.expand import expand_sweep
 
@@ -404,7 +414,11 @@ def test_an_odd_drawing_the_mean_and_the_std_is_not_refused() -> None:
 def test_an_override_over_a_drawn_spread_is_refused(override: str) -> None:
     from autoware_carla_scenario.sweeper.expand import expand_sweep
 
-    with pytest.raises(ValueError, match="traffic.vehicles.speed_factor.mean is drawn"):
+    with pytest.raises(
+        ValueError,
+        match=r"traffic\.vehicles\.speed_factor\.mean (is drawn|\(drawn) by the ODD's "
+        r"behaviour\.speed_factor",
+    ):
         expand_sweep(
             {"odd_sample": {"count": 1, "seed": 0}},
             None,

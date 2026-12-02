@@ -3,7 +3,8 @@
 The values are odd.sampler's and odd.controls' as they were before the move,
 copied verbatim; odd.sampler and odd.controls must hold the moved objects
 themselves, and :func:`sets_any` must answer as ``_with_quantile``'s test did
-for an override that names a key -- and also for one over or under it (#2750).
+for an override that names a key -- and, for one over it, as Hydra applies
+it (#2750).
 """
 
 from __future__ import annotations
@@ -102,6 +103,13 @@ def _original_sets_any(overrides: list[str], key: str, *fixed: str) -> bool:
     return any(o.lstrip("+").startswith(given) for o in overrides)
 
 
+def _sets_any(overrides: list[str], keys: tuple[str, ...]) -> bool:
+    """:func:`sets_any` of *overrides* as the sweep reads them."""
+    from autoware_carla_scenario.sweeper.expand import _parsed_overrides
+
+    return control_fields.sets_any(_parsed_overrides(overrides), keys)
+
+
 _OVERRIDES = [
     "environment.visibility_quantile=0.5",
     "+environment.visibility_quantile=0.5",
@@ -109,17 +117,13 @@ _OVERRIDES = [
     "environment.visibility_quantile_extra=1",
     "environment.visibility=1",
     "a.b=1",
-    "+",
-    "",
-    "=x",
     "environment.tire_friction=0.7",
-    "+++environment.tire_friction_quantile=0.1",
+    "++environment.tire_friction_quantile=0.1",
 ]
 _KEYS = [
     ("environment.visibility_quantile", "environment.visibility_m"),
     ("environment.tire_friction_quantile", "environment.tire_friction"),
     ("a.b",),
-    ("",),
 ]
 
 
@@ -135,32 +139,62 @@ _KEYS = [
 def test_sets_any_answers_as_the_original(
     overrides: list[str], keys: tuple[str, ...]
 ) -> None:
-    # None of _OVERRIDES sets a key over or under one of _KEYS.
-    assert control_fields.sets_any(overrides, keys) is _original_sets_any(
-        overrides, *keys
-    )
+    # None of _OVERRIDES is of a key over or under one of _KEYS.
+    assert _sets_any(overrides, keys) is _original_sets_any(overrides, *keys)
 
 
-# An override of a parent key set what lies under it, unseen (#2750).
+# An override of a key over a drawn one was taken to set it whatever its
+# value; Hydra merges a mapping, and a value that is no mapping selects a
+# config group (#2750).
 @pytest.mark.parametrize(
     "override,sets",
     [
         ("environment={visibility_m: 30}", True),
         ("+environment={visibility_quantile: 0.5}", True),
+        ("environment={visibility_m: null}", True),
+        ("environment={visibility_m: {x: 1}}", True),
+        ("environment=null", True),
+        ("~environment", True),
         ("++environment.visibility_m.x=1", True),
+        ("~environment.visibility_m", True),
         ("environment.visibility_m=30", True),
+        # Hydra merges the mapping: the visibility is kept.
+        ("environment={time_of_day: night}", False),
+        ("environment={}", False),
+        # A config group's selection.
+        ("environment=foggy", False),
         # Compared by dotted segments: a shared text prefix is another key.
+        ("environment={visibility_m_x: 1}", False),
         ("environment.visibility=1", False),
         ("environment.visibility_m_x=1", False),
         ("env={visibility_m: 30}", False),
-        ("~environment", False),
     ],
 )
-def test_sets_any_sees_a_key_over_or_under_one_of_keys(
+def test_sets_any_reads_an_override_over_a_key_as_hydra_applies_it(
     override: str, sets: bool
 ) -> None:
     keys = ("environment.visibility_quantile", "environment.visibility_m")
-    assert control_fields.sets_any([override], keys) is sets
+    assert _sets_any([override], keys) is sets
+
+
+@pytest.mark.parametrize(
+    "set_key,written,key,sets",
+    [
+        ("a.b", [], "a.b", True),
+        ("a.b.c", [], "a.b", True),
+        ("a", None, "a.b", True),
+        ("a", ["b"], "a.b.c", True),
+        ("a", ["b.c"], "a.b", True),
+        ("a", ["c"], "a.b", False),
+        ("a", [], "a.b", False),
+        ("a.c", None, "a.b", False),
+        ("traffic.vehicles", ["speed"], "traffic.vehicles.speed_factor", False),
+    ],
+)
+def test_sets_key(
+    set_key: str, written: list[str] | None, key: str, sets: bool
+) -> None:
+    assert control_fields.sets_key(set_key, written, key) is sets
 
 
 @pytest.mark.parametrize(

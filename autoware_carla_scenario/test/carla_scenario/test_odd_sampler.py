@@ -2302,7 +2302,9 @@ def test_a_grip_or_visibility_in_the_config_turns_that_draw_off(
     "override",
     [
         "environment={time_of_day: night}",
-        "+environment={time_of_day: night}",
+        "+environment={time_of_day: night, foo: 1}",
+        "environment=null",
+        "~environment",
         "++environment.time_of_day.extra=1",
     ],
 )
@@ -2311,22 +2313,81 @@ def test_an_override_over_or_under_a_drawn_key_is_refused(override: str) -> None
         expand_sweep({"odd_sample": {"count": 2}}, None, [override], odd="default")
 
     message = str(refused.value)
-    assert "sets environment.time_of_day, a key each case draws" in message
-    assert f"environment.time_of_day is drawn by the ODD's {_TIME}" in message
+    key = override.lstrip("~+").split("=")[0]
+    # One reason for the argument, naming what it sets and what draws it.
+    assert f"{key} sets " in message
+    assert f"environment.time_of_day (drawn by the ODD's {_TIME})" in message
+    assert "sweep.odd_sample.knobs" in message
+    assert message.count(f"{key} sets ") == 1
 
 
-def test_a_key_sharing_only_a_text_prefix_with_a_drawn_one_is_not_refused() -> None:
-    # environment.time_of_day_x is no key under environment.time_of_day.
-    cases = expand_sweep(
-        {"odd_sample": {"count": 2, "seed": 1}},
-        None,
-        ["environment.time_of_day_x=1", "environment.sun=1"],
-        odd="default",
+def _traffic_odd() -> OddDefinition:
+    from autoware_carla_scenario.odd.backend import BUILT_IN_PROBES
+
+    probe, unit = BUILT_IN_PROBES["vehicle_speed_factor_mean"]
+    return OddDefinition(
+        "traffic",
+        [OddAttribute("behaviour.speed", probe, unit=unit, buckets=[0.5, 1.0, 1.5])],
     )
 
-    assert [c[-2:] for c in cases] == [
-        ["environment.time_of_day_x=1", "environment.sun=1"]
-    ] * 2
+
+# Hydra merges a mapping into the node, and a value that is no mapping at a
+# parent key selects a config group: neither sets a drawn key under it, and
+# refusing them refused every run choosing its scenario or traffic (#2750).
+@pytest.mark.parametrize(
+    "override",
+    [
+        "traffic.vehicles.speed_factor={std: 0.1}",
+        "traffic.vehicles={lane_changes: true}",
+        "traffic=sumo",
+        "traffic=traffic_manager",
+        "environment={time_of_day: night}",
+    ],
+)
+def test_an_override_over_a_drawn_key_that_does_not_set_it_is_not_refused(
+    override: str,
+) -> None:
+    cases = expand_sweep(
+        {"odd_sample": {"count": 2, "seed": 1}}, None, [override], odd=_traffic_odd()
+    )
+
+    for case in cases:
+        assert case[-1] == override
+        assert any(o.startswith("traffic.vehicles.speed_factor.mean=") for o in case)
+        # The grip and the visibility are still drawn: the mapping keeps them.
+        assert set(_quantiles(case)) == {
+            "environment.tire_friction_quantile",
+            "environment.visibility_quantile",
+        }
+
+
+def test_a_scenario_group_selection_expands_with_its_drawn_parameters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `scenario=cut_in/left` lies over every scenario.* key the cut-in's
+    # controls draw; it selects the group, and sets none of them (#2750).
+    from hydra import compose, initialize_config_dir
+
+    from autoware_carla_scenario.examples import conf as conf_package
+
+    # The map config's default files are relative to the repository root.
+    monkeypatch.chdir(Path(__file__).resolve().parents[3])
+
+    conf_dir = str(Path(conf_package.__file__).parent.resolve())
+    for extra in ([], ["traffic=sumo"]):
+        arguments = [
+            "scenario=cut_in/left",
+            "+sweep.odd_sample.count=1",
+            "+sweep.odd_sample.seed=0",
+            *extra,
+        ]
+        with initialize_config_dir(config_dir=conf_dir, version_base=None):
+            cfg = compose(config_name="config", overrides=arguments)
+
+        (case,) = expand_config(cfg, arguments)
+
+        assert any(o.startswith("scenario.") for o in case[: -len(arguments)])
+        assert case[-len(arguments) :] == arguments
 
 
 def _quantiles(case: list[str]) -> dict[str, float]:

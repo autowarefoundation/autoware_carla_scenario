@@ -816,17 +816,24 @@ environment.time_of_day, values: {night: night}}}` for one label, a narrower
 `range` for a number -- or narrow the ODD; then the case, its weather and
 its coverage follow it. A CARLA weather field the conditions lead to (the
 sun's altitude, the precipitation) and a scenario control's node are refused
-the same way: change the rules they follow instead. An override over a
-drawn key or under it sets it too, and is refused alike:
-`traffic.vehicles.speed_factor={mean: 1.2, std: 0}` and
-`+environment={time_of_day: night}` would replace the drawn
-`traffic.vehicles.speed_factor.mean` and `environment.time_of_day`. Keys
-are compared by dotted segments, so `traffic.vehicles.speed` is not
-`traffic.vehicles.speed_factor`. Overrides of keys no
+the same way: change the rules they follow instead. An override of a key
+under a drawn one is refused alike, and so is one of a key over it that
+sets it as Hydra applies it: a mapping that holds it
+(`traffic.vehicles.speed_factor={mean: 1.2, std: 0}` replaces the drawn
+`traffic.vehicles.speed_factor.mean`), a null or a delete (`~environment`).
+Hydra merges any other mapping into the node, so
+`traffic.vehicles.speed_factor={std: 0.1}` keeps the drawn mean and is
+not refused, and a parent given a value that is no mapping selects a
+config group (`scenario=cut_in/left`, `traffic=sumo`), which no case's
+draws concern. Keys are compared by dotted segments, so
+`traffic.vehicles.speed` is not `traffic.vehicles.speed_factor`. The
+refusal gives one reason per override, naming the drawn keys it sets.
+Overrides of keys no
 case sets (`map=`, `ego.entity=`) are not concerned, and one that names the
-grip or the visibility, or where in its range it is (or a key over it, such
-as `environment={...}`), turns that draw off, as the scenario's config
-holding a value there does, and as a case that names one keeps it ([Tire friction follows the
+grip or the visibility, or where in its range it is (by the same rule:
+`environment={visibility_m: 80}` does, `environment={time_of_day: night}`
+does not), turns that draw off, as the scenario's config holding a value
+there does, and as a case that names one keeps it ([Tire friction follows the
 weather](#tire-friction-follows-the-weather), [Visibility follows the
 conditions](#visibility-follows-the-conditions)).
 
@@ -1594,7 +1601,8 @@ it drove with; a run that set none reads a missing value.
 A std needs a mean: an ODD that binds a `_std` probe (or a sweep knob that
 writes a `.std`) without the matching `_mean` attribute is refused when the
 sweep is expanded, before any case is drawn, unless the scenario's config
-gives that mean (`traffic.vehicles.speed_factor.mean: 1.0`). Every bundled
+(or the run's own override) gives that mean
+(`traffic.vehicles.speed_factor.mean: 1.0`). Every bundled
 traffic group declares `{mean: null, std: null}`, so each case would
 otherwise fail as it starts (`a std needs a mean`). Bind the mean probe too
 (`vehicle_speed_factor_mean` beside `vehicle_speed_factor_std`), or set the
