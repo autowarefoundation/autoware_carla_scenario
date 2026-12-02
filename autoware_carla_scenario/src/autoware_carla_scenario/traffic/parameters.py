@@ -507,10 +507,11 @@ class VehicleParameters:
         speed_factor: Desired speed as a multiple of the speed limit (1.0: at
             the limit, 0.8: 20 % under it).  TrafficManager: the vehicle's
             speed difference.  The one given last wins between it and a speed
-            a scenario sets (``SetSpeedAction``), but a background vehicle's
-            spawn speed is its cap on every backend, which no draw of this
-            lifts: under the TrafficManager it keeps that speed whatever is
-            drawn.  SUMO: the vehicle's speed factor, under that cap
+            a scenario sets (``SetSpeedAction``), but no draw of this lifts or
+            replaces a background vehicle's spawn speed: under the
+            TrafficManager (and ``hybrid``) that is its exact speed, kept
+            whatever is drawn and whatever the road's limit.  SUMO: the
+            vehicle's speed factor, under the spawn speed as a cap
             (``setMaxSpeed``).
         min_gap_m: Gap kept to the vehicle ahead when standing, metres.
         lane_changes: Whether vehicles change lanes of their own accord (to

@@ -1097,7 +1097,8 @@ class TrafficBackend:
                 LibCarla does not cap by the road's speed limit; on SUMO it is
                 a cap (``setMaxSpeed``), under the lane's limit times the
                 vehicle's speed factor.  No draw of ``speed_factor`` lifts or
-                replaces it on either.  It also enters at no more than this.  Finite and at least
+                replaces it on either.  It also enters at no more than this.
+                Finite and at least
                 :data:`~autoware_carla_scenario.constants.MIN_BACKGROUND_SPEED_KMH`
                 (:func:`check_background_speed`).
             blueprint: A CARLA vehicle blueprint, or ``None`` (or ``""``) for

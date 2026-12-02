@@ -744,8 +744,8 @@ def _drivers(
     ]
     backend.close()
     # Closing forgets every draw kept, in CARLA or out of it.
-    assert not getattr(backend, "_records", {})
-    assert not getattr(backend, "_returning", {})
+    assert backend._records == {}
+    assert backend._returning == {}
     assert backend._parked == {}
     return out
 

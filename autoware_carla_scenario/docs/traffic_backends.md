@@ -940,9 +940,9 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   road's speed limit (`Parameters::GetVehicleTargetVelocity` returns an exact
   speed before it looks at the limit), so on a road limited below it the
   vehicle still aims for `speed_kmh`, slowing only for lights, signs, turns
-  and the traffic ahead. Under `sumo` it is a cap (`setMaxSpeed`): the vehicle
-  drives at the lower of it and its lane's limit times its speed factor. It must be finite and at
-  least 1 km/h; `0`, a negative speed, NaN or infinity is refused by
+  and the traffic ahead. Under `sumo` it is a cap (`setMaxSpeed`): the
+  vehicle drives at the lower of it and its lane's limit times its speed
+  factor. It must be finite and at least 1 km/h; `0`, a negative speed, NaN or infinity is refused by
   `TrafficSourceAction`, by `background_traffic.source.speed_kmh` and by the
   editor's validator, because a vehicle that never moves is no traffic (a parked
   car is an entity). **`max_vehicles`** counts every background vehicle on the

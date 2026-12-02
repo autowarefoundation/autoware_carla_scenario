@@ -476,10 +476,11 @@ class TrafficManagerBackend(TrafficBackend):
         self._closed = False
         #: Handle -> actor of every background vehicle spawned this run.
         self._background = {}
-        #: The background vehicles capped at a speed (their spawn speed), by
-        #: actor id: the cap is exactly that on every backend
-        #: (:meth:`TrafficBackend.spawn_background`), so no draw of their
-        #: speed factor lifts it (:meth:`_draw_for`).
+        #: The background vehicles given a speed of their own (their spawn
+        #: speed), by actor id: exactly that speed here, whatever the road's
+        #: limit, as SUMO's is a cap (:meth:`TrafficBackend.spawn_background`),
+        #: so no draw of their speed factor lifts or replaces it
+        #: (:meth:`_draw_for`).
         self._capped = set()
         #: Handle -> the frame a background vehicle was spawned on and where
         #: (x, y, z): until the world ticks, a client reads a new actor as
@@ -1993,10 +1994,11 @@ class TrafficManagerBackend(TrafficBackend):
         was the command.  A speed it was given (:attr:`_exact_kmh`) is kept
         over its speed factor, as a speed given after the draw is, and a route
         it follows keeps the TrafficManager's own lane changes off
-        (:meth:`follow_route`).  A background vehicle's cap (:attr:`_capped`)
-        is kept over every draw of its speed factor, first or not: it is
-        exactly its spawn speed on every backend.  Each value is drawn all the
-        same, so the vehicles after it draw what they would have.
+        (:meth:`follow_route`).  A background vehicle's spawn speed
+        (:attr:`_capped`) is kept over every draw of its speed factor, first
+        or not: it is its exact speed here (a cap on SUMO).  Each value is
+        drawn all the same, so the vehicles after it draw what they would
+        have.
         """
         if not parameters.set_fields():
             return
@@ -2145,7 +2147,7 @@ class TrafficManagerBackend(TrafficBackend):
             return self._records[actor_id]
         return None
 
-    def _parked_draws(self) -> List[_Draws]:
+    def _parked_draws(self) -> list[_Draws]:
         """The draws of the background vehicles out of CARLA, kept for when
         they come back: none here, as this backend's never leave it."""
         return []
