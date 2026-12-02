@@ -12,6 +12,7 @@ registered primitive is editable with no change to this module.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -600,16 +601,22 @@ class EditorService:
         return draft
 
     @staticmethod
-    def content(draft: Draft) -> tuple[str, dict[str, Any]]:
-        """What a save of *draft* stores, less its stamp and revision."""
-        return draft.document.title or draft.title, draft.document.to_yaml_dict()
+    def content(draft: Draft) -> tuple[str, str]:
+        """What a save of *draft* stores, less its stamp and revision.
+
+        The document as canonical JSON text rather than a dict: a document
+        keeps a NaN in its params (#2733), and a NaN is not equal to itself,
+        so two dicts of one unchanged document would compare different.
+        """
+        document = json.dumps(draft.document.to_yaml_dict(), sort_keys=True)
+        return draft.document.title or draft.title, document
 
     def save(
         self,
         draft: Draft,
         client: str = "",
         *,
-        unless_same_as: Optional[tuple[str, dict[str, Any]]] = None,
+        unless_same_as: Optional[tuple[str, str]] = None,
     ) -> Draft:
         """Normalise the layout and persist *draft*.
 

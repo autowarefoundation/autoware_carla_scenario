@@ -7,6 +7,7 @@ deleting or reshuffling it must never change what a scenario does.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -234,6 +235,64 @@ class TestRoundTrip:
     def test_assertions_serialise_under_pass_and_fail_keys(self) -> None:
         raw = yaml.safe_load(dump_document_yaml(new_document()))
         assert set(raw["assertions"]) == {"pass", "fail"}
+
+    @staticmethod
+    def _non_finite_document() -> ScenarioDocument:
+        """The cut-in example with a non-finite number in every kind of params."""
+        document = new_document()
+        action = document.actions[0]
+        action.params["start_after_m"] = float("nan")
+        action.params["lane_change_length_m"] = float("inf")
+        npc = next(e for e in document.entities if e.spawn.mode == "constraint_search")
+        assert npc.spawn.s.binding is not None
+        npc.spawn.s.binding.params["offset"] = float("-inf")
+        length = next(
+            c for c in npc.spawn.constraints[0].walk() if c.type == "lanelet_length"
+        )
+        length.params["value"] = float("nan")
+        return document
+
+    @staticmethod
+    def _non_finite_params(document: ScenarioDocument) -> list[Any]:
+        npc = next(e for e in document.entities if e.spawn.mode == "constraint_search")
+        assert npc.spawn.s.binding is not None
+        length = next(
+            c for c in npc.spawn.constraints[0].walk() if c.type == "lanelet_length"
+        )
+        return [
+            document.actions[0].params["start_after_m"],
+            document.actions[0].params["lane_change_length_m"],
+            npc.spawn.s.binding.params["offset"],
+            length.params["value"],
+        ]
+
+    def _assert_still_non_finite(self, document: ScenarioDocument) -> None:
+        start, length, offset, value = self._non_finite_params(document)
+        assert isinstance(start, float) and math.isnan(start)
+        assert length == float("inf")
+        assert offset == float("-inf")
+        assert isinstance(value, float) and math.isnan(value)
+        # Still the invalid document it was, not one the compiler fills with
+        # the spec defaults (#2733).
+        paths = {i.path for i in validate_document(document).errors}
+        assert {
+            "actions[0].start_after_m",
+            "actions[0].lane_change_length_m",
+        } <= paths
+        assert any(p.endswith("binding.offset") for p in paths)
+
+    def test_a_non_finite_param_survives_a_save(self, tmp_path) -> None:
+        text = dump_document_yaml(self._non_finite_document())
+        assert ".nan" in text and ".inf" in text and "-.inf" in text
+        path = save_document(self._non_finite_document(), tmp_path / "doc.yaml")
+        self._assert_still_non_finite(load_document(path))
+
+    def test_a_non_finite_param_survives_a_draft_round_trip(self, tmp_path) -> None:
+        store = DraftStore(tmp_path)
+        draft = store.create(self._non_finite_document())
+        loaded = DraftStore(tmp_path).get(draft.id)
+        assert loaded is not None
+        self._assert_still_non_finite(loaded.document)
 
     def test_draft_wrapper_is_accepted_by_load_document(self, tmp_path) -> None:
         store = DraftStore(tmp_path)

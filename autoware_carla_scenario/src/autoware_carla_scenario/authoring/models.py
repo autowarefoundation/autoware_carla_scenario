@@ -189,9 +189,20 @@ class _Node(BaseModel):
     same guarantee to the editor: a rejected value has to raise where it is
     assigned, not corrupt the draft and surface as a parse error the next time
     it is opened.
+
+    ``ser_json_inf_nan="constants"`` keeps a non-finite number a float in
+    ``model_dump(mode="json")`` -- which :meth:`ScenarioDocument.to_yaml_dict`
+    writes -- where pydantic would write ``None``: the YAML holds ``.inf`` /
+    ``.nan``, the validator still refuses the field once the document is read
+    back, and a save cannot turn it into "not set", which the compiler fills
+    with the spec's default (#2733).  Subclasses that set their own
+    ``model_config`` inherit it: pydantic merges a subclass's config into its
+    parent's.
     """
 
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    model_config = ConfigDict(
+        extra="forbid", validate_assignment=True, ser_json_inf_nan="constants"
+    )
 
 
 # ---------------------------------------------------------------------------

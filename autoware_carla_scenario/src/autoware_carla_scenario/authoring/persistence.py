@@ -3,7 +3,8 @@
 Drafts are plain YAML files in a directory -- there is no database.  A draft
 wraps the document with a little bookkeeping (title, timestamps) so the editor
 can list them; the document itself is stored verbatim under a ``document`` key,
-so a draft file and an exported ``scenario/document.yaml`` hold the same shape.
+so a draft file and an exported package's ``src/<package>/document.yaml`` hold
+the same shape.
 """
 
 from __future__ import annotations
