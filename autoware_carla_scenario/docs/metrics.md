@@ -41,7 +41,7 @@ value with the aggregation in the last column (`Metric.aggregation`).
 | `offroad_or_collision_at_fault` | | Off the road, or a collision at fault | max |
 | `wrong_lane` | | The ego heads more than 120 degrees away from the driving lane under its centre (and, where junction lanes are under it, from every one of them); nothing off the road | max |
 | `min_distance_to_obstacle_m` | m | Box to box, to the nearest other vehicle or pedestrian; `0` touching, nothing when the ego is alone | min |
-| `min_distance_to_lane_boundary_m` | m | From the ego's box to the edge of the driving lanes around it (lanes beside its own count while their near edge is within 6 m of its centre); `0` off the road | min |
+| `min_distance_to_lane_boundary_m` | m | From the ego's box to the edge of the driving lanes around it (lanes beside its own count while their near edge is within 6 m of its centre; in a junction, the lane under it running closest to its axis, [below](#how-the-lanes-are-read-in-a-junction)); `0` off the road; nothing in a junction where no lane under its centre runs within 45 degrees of its axis | min |
 | `importance_sampling_weight` | ratio | Not AlpaSim's: the run's importance-sampling weight so far, the product of NADE's `p/q` and `(1-p)/(1-q)` (`AdversarialTrafficAction`); `1` without NADE. Weight a batch of runs by its last value to estimate the naturalistic rate of what they count | last |
 | `lateral_reversals` | count | Not AlpaSim's: how many times so far the ego's drift across its lane turned back by 0.1 m or more ([Weaving](#weaving)) | last |
 | `lateral_wobble_m` | m | Not AlpaSim's: how far the ego strayed across its lane about its course over the last 4 s, RMS ([Weaving](#weaving)) | max |
@@ -57,7 +57,8 @@ Where AlpaSim's geometry is not CARLA's, the reading follows CARLA: AlpaSim
 asks whether the union of the lane polygons around the ego covers its box,
 CARLA whether a point is on a driving lane, so `offroad` asks it of the box's
 corners; the lane boundary takes the lanes beside the ego's as parallel strips
-as wide as CARLA says they are there, an approximation through a junction.
+as wide as CARLA says they are there, an approximation where a lane widens or
+bends.
 
 CARLA's point query (`get_waypoint(point, project_to_road=False,
 lane_type=Driving)`) misses a band about 0.2 m wide inside a driving lane,
@@ -94,6 +95,26 @@ passes within that metre of its centre -- where an opposing connector
 overlaps its own. Replaying the ego backwards along every connecting lane of
 the fixture map (430 lanes, every 0.5 m), 13.3% of the frames read `0`;
 driven the right way along their centre lines, 2 frames of one lane read `1`.
+
+### How the lanes are read in a junction
+
+Like `wrong_lane`, `min_distance_to_lane_boundary_m` reads the lane CARLA
+finds under the ego's centre, which in a junction may be a connector crossing
+the ego's path: measured across it, the ego's 4.8 m length counts as width,
+and the ego on the centre line of its own lane reads `0`, the off-road value
+(#2804). So where the lane CARLA finds under the ego's centre is a junction's,
+or its centre line turns more than 45 degrees from the ego's axis (either way
+along it), the ego is measured against the junction lane under its centre
+(within the lane's half width plus 0.1 m of its centre line) whose line runs
+closest to its axis, as a strip on its own -- when that runs 15 degrees closer
+than the lane found and within 45 degrees. Where none does and the lane found is a
+junction's or turns more than 45 degrees from the ego's axis too, it reads
+nothing, as the [weaving](#weaving) does: the ego follows no lane there. On a
+road away from any junction lane, the lane found is measured, as before.
+Driving the ego along the centre lines of every junction lane of the fixture
+map (every metre, 15,223 frames on the road), 3 frames read `0` (62 before)
+and 220 under 0.2 m (279 before), 172 of them on lanes under 2.4 m wide, as
+narrow as the 2 m wide ego allows; on the roads, nothing changed.
 
 A road user whose box reads no extent (a box of no area: a point or a
 segment) holds only the points on it: it meets the ego when it is on or

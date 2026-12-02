@@ -1004,6 +1004,67 @@ def test_along_a_junction_s_connector_is_the_right_way(
     assert 1.0 not in series[WRONG_LANE].values
 
 
+@pytest.mark.parametrize("road_id", [561, 626, 640, 656])
+def test_along_a_junction_s_connector_is_inside_its_lane(
+    fixture_map: Any, road_id: int
+) -> None:
+    """Connectors where the lane under the ego's centre is another approach's,
+    crossing it, which read the distance to the lane boundary ``0`` -- the
+    off-road value -- on its centre line before #2804."""
+    path = _along_lane(fixture_map, road_id, 1)
+    frames = [
+        _ego_frame(
+            k,
+            w.transform.location.x,
+            w.transform.location.y,
+            w.transform.location.z,
+            w.transform.rotation.yaw,
+        )
+        for k, w in enumerate(path)
+    ]
+    series = evaluate_metrics(
+        frames, fixture_map, [MIN_DISTANCE_TO_LANE_BOUNDARY_M, OFFROAD]
+    )
+
+    # Across the middle of the junction, where the connectors cross, the
+    # ego's 2 m wide box is on the road, about half a metre inside its 3 m
+    # lane.
+    crossing = [
+        (offroad, value)
+        for w, offroad, value in zip(
+            path,
+            series[OFFROAD].values,
+            series[MIN_DISTANCE_TO_LANE_BOUNDARY_M].values,
+        )
+        if 20.0 <= w.s <= 32.0
+    ]
+    assert len(crossing) > 20
+    assert all(offroad == 0.0 for offroad, _ in crossing)
+    assert all(value is not None and value > 0.3 for _, value in crossing), crossing
+
+
+def test_across_every_junction_lane_has_no_lane_boundary(fixture_map: Any) -> None:
+    """The ego across connector 561, where no lane under its centre runs
+    within 45 degrees of its axis, follows no lane to be measured against."""
+    waypoint = min(_along_lane(fixture_map, 561, 1), key=lambda w: abs(w.s - 9.0))
+    location = waypoint.transform.location
+    frames = [
+        _ego_frame(
+            0,
+            location.x,
+            location.y,
+            location.z,
+            waypoint.transform.rotation.yaw + 90.0,
+        )
+    ]
+    series = evaluate_metrics(
+        frames, fixture_map, [MIN_DISTANCE_TO_LANE_BOUNDARY_M, OFFROAD]
+    )
+
+    assert series[OFFROAD].values == [0.0]
+    assert series[MIN_DISTANCE_TO_LANE_BOUNDARY_M].values == [None]
+
+
 def test_against_a_road_s_lane_is_still_the_wrong_way(fixture_map: Any) -> None:
     waypoint = _waypoint_at(fixture_map, 98, 2, 50.0)
     series = evaluate_metrics(
