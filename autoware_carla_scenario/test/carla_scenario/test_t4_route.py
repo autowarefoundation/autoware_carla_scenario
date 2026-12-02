@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from autoware_carla_scenario.t4_scene.route import RouteGraph, _resample
+from autoware_carla_scenario.t4_scene.route import (
+    RouteGraph,
+    _resample,
+    _segment_distance,
+    _segment_distance_dense,
+)
 
 
 def _line(*points: tuple[float, float]) -> np.ndarray:
@@ -78,6 +84,22 @@ def test_the_nearest_route_lanelet_is_found_within_reach() -> None:
     graph = _fork()
     assert graph.nearest([1, 2, 3], np.array([15.0, 0.5])) == 1
     assert graph.nearest([1, 2], np.array([15.0, 20.0]), 3.0) is None
+
+
+@pytest.mark.parametrize("points", [0, 1, 3, 7, 8, 9, 23, 64])
+def test_a_route_s_distances_in_blocks_are_those_of_one_block(points: int) -> None:
+    # A point is 2 lines x 3 segments = 6 elements: blocks of 1 and 6 elements
+    # are a point each, 24 and 30 are 4 and 5 points -- routes shorter than a
+    # block, a multiple of it, across its boundary, and empty (#2726).
+    rng = np.random.default_rng(points)
+    lines = rng.uniform(-20.0, 20.0, (2, 4, 2))
+    route = rng.uniform(-25.0, 25.0, (points, 2))
+    dense = _segment_distance_dense(route, lines)
+    for block in (1, 6, 24, 30, 1 << 20):
+        distance, segment = _segment_distance(route, lines, block)
+        assert distance.shape == segment.shape == (points, 2)
+        assert np.array_equal(distance, dense[0])
+        assert np.array_equal(segment, dense[1])
 
 
 def _lanelet_map(gap: float):  # type: ignore[no-untyped-def]
