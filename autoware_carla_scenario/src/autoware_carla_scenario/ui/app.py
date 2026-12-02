@@ -844,16 +844,23 @@ async def recording_file(
     )
 
 
-#: The web viewer's files, by the name the page asks for: the file, and its type.
+#: The types of the web viewer's files.
+_WEB_VIEWER_TYPES = {
+    ".js": "text/javascript",
+    ".wasm": "application/wasm",
+    ".json": "application/json",
+}
+
+#: The web viewer's files, by the name the page asks for: the file, and its
+#: type. They are the files a copy must hold to be served
+#: (``recordings._WEB_VIEWER_FILES``, the one list of them), and ``re_viewer``:
 #: ``index.js`` imports ``./re_viewer`` with no extension (as a bundler would
 #: resolve it), which is ``re_viewer.js``.
 _WEB_VIEWER_FILES = {
-    "index.js": ("index.js", "text/javascript"),
-    "re_viewer": ("re_viewer.js", "text/javascript"),
-    "re_viewer.js": ("re_viewer.js", "text/javascript"),
-    "re_viewer_bg.wasm": ("re_viewer_bg.wasm", "application/wasm"),
-    "package.json": ("package.json", "application/json"),
+    name: (name, _WEB_VIEWER_TYPES[Path(name).suffix])
+    for name in recordings._WEB_VIEWER_FILES
 }
+_WEB_VIEWER_FILES["re_viewer"] = _WEB_VIEWER_FILES["re_viewer.js"]
 
 
 @app.get(recordings.LOCAL_ROUTE + "/{version}/{name}")
