@@ -594,7 +594,14 @@ the card starts, with `partner_reference_ahead_m` (the ego's front: it
 arrives with that point there), `across_partner_m` (the target's point that
 far to the ego's left, square to its heading: an impact location
 `(p / 100 - 0.5) * vehicle width`) and `actor_reference_ahead_m` (the
-target's front).
+target's front). Those offsets are straight lines along and square to the
+route at the crossing: right for straight roads crossing square, off on a
+turn. **`meet: reference_points`** meets by points on the two bodies
+instead -- `partner_reference: {x, y}` on the ego, `actor_reference: {x, y}`
+on the target, each in its own body frame (x forward from its origin, y to
+its left, metres; numbers or `${expr}`) -- finding where on their paths the
+ego's point lies on the target's, each heading its path's tangent there. A
+turning test then needs no map-fitted conflict point.
 
 A Euro NCAP CCCscp-style test: the target car waits on the crossing road,
 then is timed to reach the conflict point with the ego, the last 3.5 s at its
@@ -697,6 +704,97 @@ the impact on the ego's front at 75 % of its width from its right
       final_speed_ms: 8.33
       steady_state_time_s: 3.5
       max_acceleration_mps2: 2.0
+```
+
+A CPTA-style test: the ego turns left at the junction, and a pedestrian
+crossing the road it turns into is timed so that its hip meets the ego's
+front at the impact location, with the ego's heading at that moment -- no
+conflict point, no heading fitted to one map:
+
+```yaml
+version: 1
+id: cpta_like
+title: Pedestrian crossing the road a turning ego enters
+timeout_seconds: 60
+
+route:
+  segments:
+    - kind: lane
+      length: {min: 80}
+    - kind: junction
+      turn: left
+    - kind: lane
+      length: {min: 30}
+  ego_spawn_s: 5.0
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: walker
+    kind: pedestrian
+    spawn: {hidden: true}
+
+actions:
+  - id: walker_enters
+    type: spawn
+    actor: walker
+    trigger:
+      type: route_progress
+      params: {value: 0.0}
+    params:
+      speed_ms: 0.0
+      route_pose: "roadside anchor=junction:0:exit ds=5 side=right kerb_distance=1.0"
+  - id: walker_cross
+    type: routing
+    actor: walker
+    trigger:
+      type: action_state
+      params: {action: walker_enters, state: completeState}
+    params:
+      path_source: route
+      mode: position
+      time_domain: none
+      speed_ms: 0.0
+      route_vertices:
+        - {kind: roadside, anchor: "junction:0:exit", ds: 5.0, side: right, kerb_distance: 1.0}
+        - {kind: roadside, anchor: "junction:0:exit", ds: 5.0, side: left, kerb_distance: 1.0}
+  - id: walker_meets_ego
+    type: arrive_together
+    actor: walker
+    trigger:
+      type: route_progress
+      params: {value: 10.0}
+    params:
+      meet: reference_points
+      # The point on the ego's front (4.553 x 2.096 m) at 25 % of its width
+      # from its right ...
+      partner_reference: {x: 2.2765, y: -0.524}
+      # ... meets the pedestrian's hip, 0.1 m ahead of its origin.
+      actor_reference: {x: 0.1, y: 0.0}
+      final_speed_ms: 1.39          # 5 km/h
+      steady_state_distance_m: 3.0
+      start: hold                   # stand, then 1 m of run-up
+      max_acceleration_mps2: 0.96   # 1.39^2 / (2 x 1 m)
+      max_speed_ms: 2.5
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: 20.0, anchor: "junction:0:exit"}
+  fail:
+    - type: collision
+      params: {}
+    - type: timeout
+      params: {timeout_seconds: 60}
+```
+
+In a document with parameters (the impact location and the VUT's box as
+document parameters, swept over the grid) the reference point is written
+with expressions:
+
+```yaml
+      partner_reference:
+        x: "${vut_length_m / 2}"
+        y: "${(impact_location_pct / 100 - 0.5) * vut_width_m}"
 ```
 
 A CPNA-style pedestrian walks out from the nearside kerb to meet the ego's

@@ -578,6 +578,41 @@ curve. Three offsets place the points about `C`:
 | `across_partner_m` | The entity's point lies this far to the partner's **left** of `C`, measured square to the partner's heading at `C` (negative: right) -- Euro NCAP's impact location `(p / 100 - 0.5) * vut_width`. The entity's path moves the point `u sin θ` across the partner per `u` metres along it, θ the angle from the partner's heading to the entity's (positive towards the partner's left), so the point is `u = across_partner_m / sin θ` along the entity's path from `C`; `|sin θ|` is taken as at least 0.2 (about 11.5°): a shallower crossing is warned about. |
 | `actor_reference_ahead_m` | Then this far back along the entity's path: the entity's own reference point (a bicycle's front wheel) is the one that arrives. |
 
+These straight offsets are exact for straight paths crossing square. On a
+curved partner path -- the VUT turning across a junction -- they are not:
+the VUT's front is half a length ahead of its origin along the heading it
+has *there*, not along the route at `C`, and an oblique crossing puts the
+partner `u cos θ` off. Worked out on a turning test track the impact
+lands 6-30 % of the VUT's width off.
+
+`meet=MeetingPoint.REFERENCE_POINTS` (card: Points *Where reference points
+meet*) meets by **points on the two bodies** instead, as Euro NCAP defines
+an impact: a point on the VUT's front (a fraction of its width) meeting a
+point of the target (a car's front corner, a pedestrian's hip, a bicycle's
+front wheel), with the VUT's heading at that moment.
+
+| Field | Meaning |
+|---|---|
+| `partner_reference` | `(x, y)` (card: `{x, y}`) in the partner's body frame: x forward from its origin, y to its **left**, metres. Default `(0, 0)`, its origin. |
+| `actor_reference` | Likewise in the entity's body frame. |
+
+On the first tick with the entity's run under way and the partner in the
+scene (the partner's path is found as for `PATHS_CROSS`), the action solves
+`partner_ref(s_p) == actor_ref(s_a)`: each body posed on its path at path
+distance `s`, heading the path's tangent there (smooth along a polyline:
+each vertex's tangent the bisector of its segments, blended between them),
+its reference point placed in that frame. The two reference curves are
+sampled every 0.5 m and crossed as polylines, the first crossing along the
+partner's path (ahead of both) refined by Newton's method on the exact
+poses; reference points that never meet are met where they come closest,
+warned about. The two points are then the bodies' origins at `s_p*` and
+`s_a*`, and the action times them as for any points: the partner reaching
+`s_p*` as the entity reaches `s_a*` puts the two reference points together.
+No map-fitted constant is needed: the junction path's curve is the route's.
+For straight paths crossing square (or obliquely, with no offset across the
+partner) the points equal `PATHS_CROSS`'s with `partner_reference_ahead_m =
+x_p`, `across_partner_m = y_p`, `actor_reference_ahead_m = x_a`.
+
 `max_acceleration_mps2` (default 3), `max_deceleration_mps2` (6) and
 `max_speed_ms` (30) are this framework's own: a plan needs limits, which
 the points and speeds alone do not give. Give a pedestrian a `max_speed_ms`
@@ -616,8 +651,21 @@ self.register_pre_tick(ArriveTogetherAction(
     across_partner_m=0.45, actor_reference_ahead_m=2.4, label="cross_sync"))
 ```
 
+```python
+# A pedestrian crossing the road a turning VUT enters, its hip (0.1 m ahead
+# of its origin) meeting the VUT's front at 25 % of its width from its right.
+self.register_pre_tick(ArriveTogetherAction(
+    "walker", meet=MeetingPoint.REFERENCE_POINTS,
+    partner_reference=(4.6 / 2, (25 / 100 - 0.5) * 1.9),
+    actor_reference=(0.1, 0.0),
+    final_speed_ms=5.0 / 3.6, steady_state_distance_m=4.0,
+    start=ArrivalStart.HOLD, max_acceleration_mps2=0.96,
+    max_speed_ms=2.5, label="walker_sync"))
+```
+
 Logical scenarios (a Euro NCAP CCCscp-style crossing car, a CPNA-style
-pedestrian) are written out in
+pedestrian, a CPTA-style pedestrian on a turning VUT's exit road) are
+written out in
 [Logical Scenarios from Routes](logical_scenarios.md#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own).
 
 ### When a road user leaves: `DespawnAction`
