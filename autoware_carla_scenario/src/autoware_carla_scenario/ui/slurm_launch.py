@@ -523,9 +523,16 @@ def _case_states(
         # Typed through a local: Codon 0.19 keeps the Optional of the read
         # record in the tuple.
         submitted: SubmissionRecord = read
-        for task, chunk in enumerate(submitted.chunk_list()):
+        # Chunks that are not lists give no case (task_chunks, #2767).
+        for task, chunk in enumerate(submitted.task_chunks()):
             for item in chunk:
-                given[int(item)] = (index, task, submitted)
+                # An item int() cannot read is no case: a record a hand or
+                # another version wrote may hold anything in a chunk (#2767).
+                try:
+                    number = int(item)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                given[number] = (index, task, submitted)
     out: list[CaseState] = []
     for case in manifest.listed_cases():
         index = case.index()
@@ -692,9 +699,15 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         # Its sbatch has not returned yet; one that timed out has (#1791).
         timed_out = not job and sbatch_timed_out(sub)
         in_flight = not job and not timed_out and sbatch_in_flight(sub)
+        submitted = sub.get("cases")
         tasks = []
-        for task, chunk in enumerate(sub.get("chunks") or []):
+        # None when they are not a list, a chunk that is not one runs no case
+        # (SubmissionRecord.task_chunks, #2767).
+        for task, chunk in enumerate(sub.task_chunks()):
             status = layout.read_task(index, task) or TaskStatus(JsonMembers())
+            # Counted only when a list: a task's file a hand or another
+            # version wrote may hold anything (#2767).
+            done = status.get("done")
             tasks.append(
                 {
                     "task": task,
@@ -704,7 +717,7 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
                     if status.has("state")
                     else "not started",
                     "host": status.get("host"),
-                    "done": len(status.get("done") or []),
+                    "done": len(done) if isinstance(done, list) else 0,
                     "current": status.get("current"),
                     "error": status.get("error"),
                     "peak_rss_mb": status.get("peak_rss_mb"),
@@ -716,7 +729,7 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
                 "job_id": job,
                 "collect_job_id": sub.get("collect_job_id"),
                 "collect_error": sub.get("collect_error"),
-                "cases": len(sub.get("cases") or []),
+                "cases": len(submitted) if isinstance(submitted, list) else 0,
                 # One being submitted is followed as a queued one is.
                 "active": in_flight
                 or (
