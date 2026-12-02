@@ -1758,3 +1758,133 @@ def test_a_t4_camera_intrinsic_is_its_pinhole_as_before(
     ]
     assert all(type(value) is float for row in intrinsic for value in row)
     assert distortion == [0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+class _FailingWorld(_World):
+    """From frame 105 on, an actor the world cannot look up (a server gone),
+    or road user 2 with *position* or *velocity* in place of its own."""
+
+    def __init__(
+        self,
+        *,
+        lookup_fails: bool = False,
+        position: Optional[tuple[float, float, float]] = None,
+        velocity: Optional[tuple[float, float, float]] = None,
+    ) -> None:
+        super().__init__()
+        self.lookup_fails = lookup_fails
+        self.position = position
+        self.velocity = velocity
+
+    def get_snapshot(self) -> _Snapshot:
+        snapshot = super().get_snapshot()
+        if self.frame < 105:
+            return snapshot
+        if self.lookup_fails:
+            snapshot.append(_ActorSnapshot(42, _transform(5.0, 0.0, 0.0), _xyz()))
+        car = snapshot.find(2)
+        assert car is not None
+        if self.position is not None:
+            car._transform = _transform(*self.position)
+        if self.velocity is not None:
+            car._velocity = _xyz(*self.velocity)
+        return snapshot
+
+    def get_actors(self, ids: list[int]) -> list[_Actor]:
+        if 42 in ids:
+            raise RuntimeError("the server is gone")
+        return super().get_actors(ids)
+
+
+def _samples_without_sensor_data(root: Path) -> list[int]:
+    with_data = {d["sample_token"] for d in _table(root, "sample_data")}
+    return [
+        s["timestamp"] for s in _table(root, "sample") if s["token"] not in with_data
+    ]
+
+
+def _record_until_it_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: _World
+) -> Path:
+    """The recorder's own sensors on the ego, ten ticks; the recording stops
+    on the key frame of frame 105."""
+    recording = _start(tmp_path, monkeypatch, world)
+    for frame in range(101, 111):
+        world.frame = frame
+        if frame % 2 == 1:
+            world.sense()
+        recording.record(world)  # type: ignore[arg-type]
+        assert recording.active == (frame < 105)
+    root = recording.close()
+    assert root is not None
+    return root
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"lookup_fails": True},
+        {"position": (float("nan"), 3.5, 0.0)},
+        # Within t4.max_distance_m: refused by the writer, not beforehand.
+        {"velocity": (float("nan"), 0.0, 0.0)},
+    ],
+    ids=["actor-lookup", "nan-position", "nan-velocity-in-range"],
+)
+def test_a_key_frame_that_fails_leaves_no_sample_without_sensor_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: dict[str, Any]
+) -> None:
+    """A key frame failing on what it reads from the world, or on a box the
+    writer refuses, stops the dataset without committing a sample that has
+    an ego pose but no sensor data (#2802): the frames before it are the
+    dataset."""
+    root = _record_until_it_stops(tmp_path, monkeypatch, _FailingWorld(**failure))
+    assert _samples_without_sensor_data(root) == []
+    # The key frames of 101 and 103; that of 105 only when its sensor data
+    # went in before the writer refused the box.
+    assert len(_table(root, "sample")) == (3 if "velocity" in failure else 2)
+
+
+def test_a_box_that_is_not_finite_is_refused_before_the_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With every road user annotated, a velocity that is not finite is
+    refused before the frame is begun: no sample, whatever the writer's
+    distance."""
+    world = _FailingWorld(velocity=(float("inf"), 0.0, 0.0))
+    recording = _start(tmp_path, monkeypatch, world, section={"max_distance_m": None})
+    for frame in range(101, 111):
+        world.frame = frame
+        if frame % 2 == 1:
+            world.sense()
+        recording.record(world)  # type: ignore[arg-type]
+    assert not recording.active
+    root = recording.close()
+    assert root is not None
+    assert _samples_without_sensor_data(root) == []
+    assert len(_table(root, "sample")) == 2
+
+
+def test_a_fed_frame_that_is_not_a_jpeg_leaves_no_sample_without_sensor_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A driver policy's camera frame the writer would refuse, its only sensor
+    data, is refused before the frame is begun (#2802)."""
+    world = _World()
+    jpeg = _jpeg()
+    t4.offer_driver_sensors(-1.25)
+    try:
+        recording = _start(tmp_path, monkeypatch, world, _driver(lidars=()))
+    finally:
+        t4.withdraw_driver_sensors()
+    for frame in range(101, 111):
+        world.frame = frame
+        if frame % 2 == 1:
+            recording.feed_camera_jpeg(
+                frame, "cam_front", jpeg if frame < 105 else b"not a jpeg"
+            )
+        recording.record(world)  # type: ignore[arg-type]
+    assert not recording.active
+    root = recording.close()
+    assert root is not None
+    assert _samples_without_sensor_data(root) == []
+    assert len(_table(root, "sample")) == 2
