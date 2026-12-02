@@ -1613,6 +1613,120 @@ def test_without_locals_a_frame_has_no_variables(
     assert (report / "repro.sh").exists()
 
 
+# ---------------------------------------------------------------------------
+# #2725
+# ---------------------------------------------------------------------------
+
+
+def _raise_with_secret_looking_names(cfg: dict[str, Any]) -> None:
+    github_token = "leak-github-token"  # noqa: F841, S105 - filtered
+    db_password = "leak-db-password"  # noqa: F841, S105
+    access_key = "leak-access-key"  # noqa: F841
+    client_secret = "leak-client-secret"  # noqa: F841, S105
+    token = "leak-token"  # noqa: F841, S105
+    lane_key = "kept-lane-key"  # noqa: F841 - "key" only as the whole name
+    author = "kept-author"  # noqa: F841 - "auth" only as the whole name
+    raise RuntimeError("boom")
+
+
+def _secret_looking_cfg() -> dict[str, Any]:
+    return {
+        "api_token": "leak-api-token",
+        "password": "leak-cfg-password",
+        "lane_key": "kept-cfg-lane-key",
+        "nested": {"aws": {"secret_key": "leak-secret-key"}, "author": "kept-a"},
+        "servers": [{"credential": "leak-credential", "host": "kept-host"}],
+    }
+
+
+def _check_secret_looking_names_filtered(event: dict[str, Any]) -> None:
+    frames = [
+        f for v in event["exception"]["values"] for f in v["stacktrace"]["frames"]
+    ]
+    (frame,) = [
+        f for f in frames if f["function"] == "_raise_with_secret_looking_names"
+    ]
+    variables = frame["vars"]
+    # Not a value marked leak- in any frame's variables (the caller holds cfg
+    # too; the source lines around a frame show the literals).
+    assert "leak-" not in json.dumps([f.get("vars") for f in frames])
+    for name in ("github_token", "db_password", "access_key", "client_secret", "token"):
+        assert variables[name] == "[Filtered]", name
+    assert "kept-lane-key" in variables["lane_key"]
+    assert "kept-author" in variables["author"]
+    cfg = variables["cfg"]
+    assert cfg["api_token"] == "[Filtered]"
+    assert cfg["password"] == "[Filtered]"
+    assert "kept-cfg-lane-key" in cfg["lane_key"]
+    assert cfg["nested"]["aws"]["secret_key"] == "[Filtered]"
+    assert "kept-a" in cfg["nested"]["author"]
+    assert cfg["servers"][0]["credential"] == "[Filtered]"
+    assert "kept-host" in cfg["servers"][0]["host"]
+
+
+def test_a_local_or_nested_key_holding_a_secret_word_is_filtered_written_and_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sentry_sdk.transport import Transport
+
+    sent: list[Any] = []
+
+    class Recorder(Transport):
+        def capture_envelope(self, envelope: Any) -> None:
+            sent.append(envelope)
+
+    with _installed(tmp_path, monkeypatch):
+        sentry_sdk.get_client().transport.upstream = Recorder()  # type: ignore[union-attr]
+        try:
+            _raise_with_secret_looking_names(_secret_looking_cfg())
+        except RuntimeError as exc:
+            report = crash_report.capture(exc)
+    assert report is not None
+    _check_secret_looking_names_filtered(
+        json.loads((report / "event.json").read_text())
+    )
+    (envelope,) = sent
+    event = envelope.get_event()
+    assert event is not None
+    _check_secret_looking_names_filtered(event)
+
+
+def test_scrubbing_a_dict_stops_at_its_depth_bound() -> None:
+    deep: dict[str, Any] = {"password": "leak"}
+    for _ in range(crash_report._SCRUB_DEPTH + 2):
+        deep = {"child": deep}
+    crash_report._scrub_dict(deep)
+    assert "leak" in json.dumps(deep)  # beyond the bound: left as it is
+    shallow = {"a": [{"b": ({"my_token": "leak"},)}]}
+    crash_report._scrub_dict(shallow)
+    assert shallow == {"a": [{"b": ({"my_token": "[Filtered]"},)}]}
+
+
+def test_a_cut_says_how_many_bytes_it_cut_and_keeps_to_the_limit() -> None:
+    from autoware_carla_scenario.crash_report_settings import _truncate
+
+    data = bytes(range(256)) * 4  # 1024 distinct-enough bytes
+    for keep_end in (False, True):
+        out = _truncate(data, 100, keep_end=keep_end)
+        assert len(out) == 100
+        start = out.index(b"[... ")
+        line = out[start:]
+        if not keep_end:
+            kept = out[: start - 1]  # the newline before the line
+            assert data.startswith(kept) and out[start - 1 : start] == b"\n"
+        else:
+            line = out[: out.index(b"]\n") + 2]
+            kept = out[len(line) :]
+            assert data.endswith(kept)
+        cut = int(line.split()[1])
+        assert cut == len(data) - len(kept), keep_end
+    # A limit under the line's length: the kept slice alone, never more.
+    assert _truncate(data, 10) == data[:10]
+    assert _truncate(data, 10, keep_end=True) == data[-10:]
+    assert _truncate(data, 0, keep_end=True) == b""
+    assert _truncate(data, 2000) is data
+
+
 def test_a_removal_first_starts_from_all() -> None:
     every = frozenset(crash_report.ITEMS)
     for text, want in (

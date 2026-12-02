@@ -98,7 +98,9 @@ logger = logging.getLogger(__name__)
 
 #: The converter's application id, so the viewer merges the two recordings.
 APPLICATION_ID = "autoware_carla_scenario"
-#: The name it had when it held the LiDAR alone.
+#: The name it had when it held the LiDAR alone.  Deprecated: nothing in the
+#: package uses it; kept only for code that imports it (use
+#: ``SENSORS_SUFFIX``, #2725).
 LIDAR_SUFFIX = SENSORS_SUFFIX
 #: How to install what this module needs.
 INSTALL_HINT = "pip install 'autoware-carla-scenario[rerun-lidar]'"

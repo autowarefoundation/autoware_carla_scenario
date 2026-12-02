@@ -188,7 +188,7 @@ Every report holds the exception with its stack, `traceback.txt` and
 
 | Item | What it adds |
 |---|---|
-| `locals` | the local variables of every frame, in `event.json`; one whose name looks like a secret (`password`, `token`, `api_key`, ...) shows as `[Filtered]`, as does such a field of a breadcrumb's data |
+| `locals` | the local variables of every frame, in `event.json`; one whose name looks like a secret shows as `[Filtered]` (see below), as does such a key of a dict nested in a local, and such a field of a breadcrumb's data |
 | `log` | `log.txt`, and the log records as the event's breadcrumbs |
 | `config` | `config.yaml`, the run's composed config |
 | `environment` | the environment variables that affect a run, in `context.json` and as `export` lines in `repro.sh` |
@@ -204,6 +204,16 @@ export SCENARIO_CRASH_REPORT_ITEMS=all,-locals          # everything but local v
 export SCENARIO_CRASH_REPORT_SEND_ITEMS=log,config,repro  # write all, send less
 ```
 
+A name looks like a secret when, lowercased, it contains `token`,
+`password`, `passwd`, `secret` or `credential` (`github_token`,
+`db_password`, `client_secret`), or is exactly one of a fixed list that
+includes `api_key`, `apikey`, `access_key`, `secret_key`, `private_key`,
+`auth`, `authorization`, `session`, `sessionid`, `cookie` and `csrf`. `key`,
+`sid` and `auth` count only as the whole name, so `lane_key`, `inside` and
+`author` are kept. The rule applies to the keys of dicts nested in a local, or
+in a list of them, too, a few levels deep. It filters the event once, before
+it is written, so `event.json` and the sent event are filtered alike.
+
 `SCENARIO_CRASH_REPORT_SEND_ITEMS` takes the same form and chooses what is
 sent. Only what a report holds can be sent. The files on disk are written
 whole either way, so you can keep everything locally and send a narrower
@@ -217,8 +227,9 @@ The defaults keep a report useful while bounding what a failing batch can
 write:
 
 - **`MAX_FILE_SIZE` (1 MiB):** applies to `log.txt`, `traceback.txt` and
-  `config.yaml`. A longer file is cut, with a line saying how many bytes were
-  dropped. `log.txt` and `traceback.txt` keep their end, where the error is;
+  `config.yaml`. A longer file is cut to the limit, with a line saying how many
+  bytes were dropped (the room that line takes included); under a limit too
+  small to hold that line, the file is cut without it. `log.txt` and `traceback.txt` keep their end, where the error is;
   `config.yaml` keeps its start. At the default length, `log.txt` fits in this
   limit, and a config is a few kilobytes. `context.json` and `repro.sh` are
   small and never cut: cut, they would be neither JSON nor a script. The

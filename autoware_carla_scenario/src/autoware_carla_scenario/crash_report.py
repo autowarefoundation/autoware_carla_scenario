@@ -66,7 +66,10 @@ source's) is redacted (:func:`~.maps.source.redacted_url`) in everything a
 report writes or sends -- ``context.json``, ``config.yaml``, ``repro.sh``,
 ``log.txt``, ``traceback.txt`` and every string of the event -- so
 ``repro.sh`` says when it holds a redacted URL, whose credentials are to be
-put back before it runs (#2460).
+put back before it runs (#2460).  A value whose key is named like a secret
+-- a local, a field of a breadcrumb's data or of a dict nested in either --
+is ``[Filtered]`` in the event, written and sent alike (:func:`_scrub_dict`,
+:func:`_locals_option`, #2725).
 """
 
 from __future__ import annotations
@@ -253,7 +256,9 @@ def _redacted(value: Any) -> Any:
 
 # sentry-sdk 2.x's ``sentry_sdk.scrubber.DEFAULT_DENYLIST`` and
 # ``DEFAULT_PII_DENYLIST`` (user identity being off), as 2.75 has them; kept
-# here because 3.x has no ``sentry_sdk.scrubber`` at all (#2616).
+# here because 3.x has no ``sentry_sdk.scrubber`` at all (#2616).  A key is
+# filtered when its lowercased name is one of these exactly (#2725 adds the
+# ``*_key`` names below), or holds one of :data:`_DENYLIST_PARTS`.
 _DENYLIST = frozenset(
     name.lower()
     for name in (
@@ -265,19 +270,50 @@ _DENYLIST = frozenset(
         "_csrf", "_csrf_token", "PHPSESSID", "_session", "symfony",
         "user_session", "_xsrf", "XSRF-TOKEN",
         "x_real_ip", "ip_address", "remote_addr",
+        "access_key", "secret_key",
     )
 )  # fmt: skip
 
+#: What a key's lowercased name holds anywhere to be filtered
+#: (``github_token``, ``db_password``, ``client_secret``), as the environment
+#: a report keeps leaves out ``*TOKEN*``, ``*PASSWORD*``, ... (#2725).  Not
+#: ``key``, ``sid`` or ``auth``, which are filtered only as the whole name:
+#: ``lane_key``, ``inside`` and ``author`` are no secrets (:func:`_locals_option`).
+_DENYLIST_PARTS = ("token", "password", "passwd", "secret", "credential")
 
-def _scrub_dict(d: object) -> None:
-    """Filter *d*'s values whose key is named like a secret, as sentry-sdk's
-    ``EventScrubber.scrub_dict`` does: on an event already serialized, so a
-    filtered value is the text ``[Filtered]``, as the SDK's own writes it."""
+#: How deep :func:`_scrub_dict` goes into nested dicts and lists: as deep as
+#: the SDK serializes a local (``MAX_DATABAG_DEPTH``), and then some.
+_SCRUB_DEPTH = 10
+
+
+def _named_like_a_secret(key: object) -> bool:
+    """Whether a dict key *key* is named like a secret (:data:`_DENYLIST`,
+    :data:`_DENYLIST_PARTS`)."""
+    if not isinstance(key, str):
+        return False
+    name = key.lower()
+    return name in _DENYLIST or any(part in name for part in _DENYLIST_PARTS)
+
+
+def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
+    """Filter *d*'s values whose key is named like a secret
+    (:func:`_named_like_a_secret`), in place, and those of the dicts nested in
+    it -- as values, or in lists and tuples -- down to *depth* levels: on an
+    event already serialized, so a filtered value is the text ``[Filtered]``,
+    as the SDK's own scrubber writes it (#2725)."""
+    if depth <= 0:
+        return
+    if isinstance(d, (list, tuple)):
+        for v in d:
+            _scrub_dict(v, depth - 1)
+        return
     if not isinstance(d, dict):
         return
     for k in list(d):
-        if isinstance(k, str) and k.lower() in _DENYLIST:
+        if _named_like_a_secret(k):
             d[k] = "[Filtered]"
+        else:
+            _scrub_dict(d[k], depth - 1)
 
 
 def _scrub_frames(stacktrace: object) -> None:
@@ -323,7 +359,10 @@ def _redact_event(event: Any, _hint: Any) -> Any:
     credentials redacted -- the frames' local variables, the command line
     (``ArgvIntegration``), the run's context, the breadcrumbs -- and what is
     named like a secret filtered (:func:`_scrub_event`): the frames' local
-    variables, the breadcrumbs' data, the extra data, the user.  The SDK
+    variables, the breadcrumbs' data, the extra data, the user, and the dicts
+    nested in them.  It runs once, before the event is written (event.json)
+    and before what of it is sent is chosen (:func:`_for_sending`), so both
+    are scrubbed.  The SDK
     scrubs those itself only when not given ``data_collection``
     (:func:`_locals_option`), and refuses a scrubber of its own with it."""
     _scrub_event(event)
@@ -842,13 +881,17 @@ def _locals_option(include: bool) -> dict[str, Any]:
     also collects user identity by default, which 2.x leaves off
     (``send_default_pii``): it is turned off here, as before.
 
-    A local whose name looks like a secret (``password``, ``token``,
-    ``api_key``, ...) is ``[Filtered]`` either way (#2616).  With
-    ``include_local_variables`` the SDK's default ``EventScrubber`` filters
-    it.  Given ``data_collection`` (2.70 and later take it), the SDK
-    installs no scrubber, and ignores one given: ``before_send`` runs the
-    same scrubber (:func:`_redact_event`), on the breadcrumbs' data and the
-    extra data too.  Not ``stack_frame_variables``' ``denylist`` mode,
+    A local whose name looks like a secret is ``[Filtered]`` either way
+    (#2616), and so is such a key of a dict nested in a local (#2725): a
+    lowercased name holding ``token``, ``password``, ``passwd``, ``secret`` or
+    ``credential``, or one of the exact names of ``_DENYLIST`` (``api_key``,
+    ``access_key``, ``secret_key``, ``private_key``, ``auth``, ``session``,
+    ...).  ``before_send`` filters it (:func:`_redact_event`), on either
+    path, and the breadcrumbs' data and the extra data too: with
+    ``include_local_variables`` the SDK's default ``EventScrubber`` runs
+    first, but matches exact top-level names only; given ``data_collection``
+    (2.70 and later take it), the SDK installs no scrubber, and ignores one
+    given.  Not ``stack_frame_variables``' ``denylist`` mode,
     which filters the locals alone, and every one whose name holds ``key``,
     ``sid`` or ``auth`` (``inside``, ``lane_key``, ``author``).
     """
