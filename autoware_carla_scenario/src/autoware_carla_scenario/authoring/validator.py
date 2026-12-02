@@ -44,7 +44,7 @@ from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
-from .hydra_config import MAP_EXCLUSION_REF
+from .hydra_config import MAP_EXCLUSION_REF, swept_slot
 from .package_names import framework_name_problem, scenario_id_problem
 from .route_progress_checks import route_bound, route_progress_warning
 from ._builders_generated import (
@@ -2809,7 +2809,14 @@ def _check_document_sweep(
         return [], derived_reads
     raw = sweep.to_dict()
     try:
-        check_constraint_keys(raw)
+        # The export adds the cases the grid applies to -- the route search,
+        # or the lanelet constraint the placement sweeps -- beside the
+        # document's own sweep (build_scenario_config): judged as expanding
+        # with them (#2813).
+        check_constraint_keys(
+            raw,
+            expands=document.route is not None or swept_slot(document) is not None,
+        )
         grid = parse_grid(raw, distributions)
     except ValueError as exc:
         out.error("sweep", str(exc))

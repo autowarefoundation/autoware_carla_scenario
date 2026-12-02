@@ -1038,8 +1038,9 @@ condition, reads a drawn or later derived key, a tag named other than
 a tag `sweep.tags` does not define, and a `defaults` value that is no number,
 string or bool. A derived key or tag that reads a key nothing holds, or a
 derived division by zero, is refused when the case is expanded, and so is a
-tag condition comparing values of different types (a string parameter with a
-number, which would never hold, as `sweep.relations` refuse) and a filter
+tag condition comparing values of different types (a string or a bool with a
+number, which would never hold, or always: refused as `sweep.relations`
+refuse it) and a filter
 that keeps no case.
 
 ### Resume from a Specific Scenario

@@ -1328,6 +1328,8 @@ def sweep_section(sweep_cfg: Any) -> dict[str, Any] | None:
 
 def check_constraint_keys(
     sweep: Mapping[Any, Any],
+    *,
+    expands: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Refuse a ``sweep.constraints`` with more than one target key, and a
     ``sweep.constraints``, ``sweep.bindings``, ``sweep.exclude``,
@@ -1353,6 +1355,13 @@ def check_constraint_keys(
     ``sweep.relations`` (:mod:`.relations`).
     Callers run this before loading the map, so a bad config fails at once
     rather than after a clone.
+
+    *expands* says the sweep will have cases to expand that *sweep* does
+    not hold yet: a document's own sweep, checked before its export adds
+    the route search or the lanelet constraint its placement sweeps
+    (``authoring.validator``).  The sections that need cases to apply to
+    (``relations``, ``derived``, ``tags``, ``case_tags_filter``, and those
+    :func:`_check_used` checks) are then judged as in a sweep that expands.
 
     Returns:
         ``sweep.constraints`` split: the lanelet key with its constraints (at
@@ -1400,7 +1409,10 @@ def check_constraint_keys(
     _draw_seed(sweep.get("seed"))
     # The grid's sections (derived, defaults, tags, case_tags_filter).
     parse_grid(sweep, distributions)
-    _check_relations(sweep, _drawn(distributions))
+    expands = bool(
+        expands or constraints_cfg or sweep.get("route") or sweep.get("odd_sample")
+    )
+    _check_relations(sweep, _drawn(distributions), expands=expands)
     bindings_cfg = _section(sweep, "bindings")
     if not isinstance(bindings_cfg, Mapping):
         raise ValueError(
@@ -1438,7 +1450,7 @@ def check_constraint_keys(
             "the sweep has no lanelet constraint; drop sweep.distinct "
             f"({', '.join(distinct)})"
         )
-    if constraints_cfg or sweep.get("route") or sweep.get("odd_sample"):
+    if expands:
         _check_used(sweep, lanelet, _drawn(distributions), bindings_cfg, exclude_cfg)
     else:
         _check_grid_unused(sweep)
@@ -1516,18 +1528,18 @@ def _check_grid_unused(sweep: Mapping[Any, Any]) -> None:
 
 
 def _check_relations(
-    sweep: Mapping[Any, Any], distributions: Mapping[str, Any]
+    sweep: Mapping[Any, Any], distributions: Mapping[str, Any], *, expands: bool
 ) -> None:
     """Refuse a ``sweep.relations`` that does not parse, compares a drawn
-    parameter with a string or a bool, has nothing to apply to (no
-    constraints, route or ODD sample), or -- naming only drawn parameters --
+    parameter with a string or a bool, has nothing to apply to (not
+    *expands*: no constraints, route or ODD sample), or -- naming only drawn parameters --
     cannot hold within their distributions' bounds (Z3, :mod:`.relations`):
     before the map is loaded.  Relations naming a value of the case are
     solved for each case instead."""
     relations = parse_relations(sweep.get("relations"))
     if not relations:
         return
-    if not (sweep.get("constraints") or sweep.get("route") or sweep.get("odd_sample")):
+    if not expands:
         raise ValueError(
             "sweep.relations apply to the cases a sweep expands to, and the "
             "sweep has no constraints, route or odd_sample to expand"

@@ -118,11 +118,10 @@ combination on one match are one case, and a sweep killed before it reached
 half the combinations covers half the cases, however many samples it ran.
 Only the expansion knows which parameters it drew, so the record keeps the
 split: a record written before it (no `drawn_parameters`) holds every
-parameter in `parameters` and keys by them all, as it did, and a run that
-was not expanded (told nothing) records every parameter as part of its case.
-A sweep that draws nothing writes no `drawn_params`, and its records key as
-they did, so a baseline recorded before compares case by case with a
-candidate recorded after.
+parameter in `parameters` and, judged alone, keys by them all, as it did
+(judged with newer records, see below), and a run that was not expanded
+(told nothing) records every parameter as part of its case. A sweep that
+draws nothing writes no `drawn_params`, and its records key as they did.
 
 `scenario.route.case_count` counts the cases the logical scenario has: the
 combinations [`sweep.relations`](logical_scenarios.md#sweep) drop (the N/A
@@ -133,9 +132,26 @@ must run for the coverage to be full; one is dropped only when the relations
 judged the cases drawn on it and kept none. `sweep.case_tags_filter` does not
 shrink it: a filter picks the part of the logical scenario a run runs (the
 Standard cells of a protocol), and the coverage of that run is the share of
-the whole it covered, as `sweep.case_index` running one case is. A gate over
-the Standard cells alone reads the share they make of the whole (22 of 36
-for the [CCRs example](logical_scenarios.md#parameters-and-the-grid)).
+the whole it covered, as `sweep.case_index` running one case is. A filtered
+run therefore never reaches 100%: a gate judging the Standard cells alone
+sets `min_case_coverage` to the share they make of the whole (22 of 36 for
+the [CCRs example](logical_scenarios.md#parameters-and-the-grid), about
+0.61), not 1.0.
+
+With both `sweep.odd_sample` and `sweep.relations`, the relations judge the
+cases drawn from the ODD, so whether a route case counts can depend on what
+was drawn on it: a route case every draw on which a relation refused is not
+counted, though another draw might have kept it. The count then follows the
+draws (the seed, `odd_sample.count`), and runs of two expansions may state
+different counts (the report warns, and takes the largest).
+
+The gate pairs records written before drawn parameters were told apart with
+those written after. When any record of the runs judged together (a
+scenario's runs, or a comparison's baseline and candidate both) names
+drawn parameters, a record with no `drawn_parameters` keys by its
+`parameters` without those names: an old baseline's sample of a cell is the
+case a new candidate's sample of it is, so `scenario-gate --baseline` still
+sees a case that newly fails, and old and new runs mixed count a cell once.
 
 A run that
 was not expanded counts the matches it searched itself (those the ego cannot

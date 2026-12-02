@@ -145,6 +145,39 @@ def test_a_record_written_before_keys_by_every_parameter() -> None:
     assert old.key == ("M [gap=5.5 v=10]", (1,), ())
 
 
+def _run(params: str, drawn: str, passed: bool, count: int = 2) -> GateRecord:
+    return GateRecord(
+        "s",
+        "t",
+        "d",
+        {},
+        GateCase("M", 0, (1,), count, parameters=params, drawn_parameters=drawn),
+        passed,
+    )
+
+
+def test_an_old_baseline_pairs_with_a_new_candidate() -> None:
+    from autoware_carla_scenario.gate.evaluate import compare
+
+    # The baseline was recorded before drawn parameters were told apart.
+    baseline = [_run("gap=5.5 v=10", "", True), _run("gap=7.1 v=20", "", True)]
+    candidate = [_run("v=10", "gap=5.5", False), _run("v=20", "gap=7.1", True)]
+    comparison = compare(baseline, candidate)
+    assert [c.map for c in comparison.newly_failing] == ["M [v=10]"]
+    assert not any("did not run" in w for w in comparison.warnings)
+
+
+def test_old_and_new_records_mixed_count_a_cell_once() -> None:
+    records = [
+        _run("gap=5.5 v=10", "", True),
+        _run("v=10", "gap=6.0", True),
+    ]
+    assert _case_coverage(records) == (0.5, "1 of 2 case(s) on 1 map(s)")
+    # Old records alone key by every parameter, as they did.
+    old = [_run("gap=5.5 v=10", "", True), _run("gap=6.0 v=10", "", True)]
+    assert _case_coverage(old)[1] == "2 of 2 case(s) on 1 map(s)"
+
+
 # -- 2. case_count after the relations ---------------------------------------------
 
 
@@ -209,7 +242,7 @@ def test_values_that_round_alike_are_refused() -> None:
         ValueError, match=r"values\[1\] \(0.1000000001\) and .*values\[0\]"
     ):
         parse_distribution("k", _values(0.1, 0.1000000001))
-    with pytest.raises(ValueError, match="rounded to 1e-9"):
+    with pytest.raises(ValueError, match="rounded to 9 decimals"):
         parse_distribution("k", _values(0, 1e-10))
     with pytest.raises(ValueError, match="repeats the value"):
         parse_distribution("k", _values(0.0, -0.0))

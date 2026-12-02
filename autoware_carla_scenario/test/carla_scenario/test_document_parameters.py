@@ -733,3 +733,37 @@ def test_a_gate_case_of_the_grid_is_told_apart_by_its_parameters() -> None:
         )
         == plain
     )
+
+
+# -- a grid section beside the route search (#2813) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "sweep",
+    [
+        {"derived": {"impact_location_pct": "vut_speed_kmh / 10"}},
+        {"tags": {"fast": "vut_speed_kmh >= 50"}},
+        {"relations": ["vut_speed_kmh >= 20"]},
+    ],
+)
+def test_a_grid_section_alone_applies_to_the_route_searchs_cases(
+    sweep: dict[str, Any],
+) -> None:
+    # The document's sweep holds no constraints; the export adds the route
+    # search beside it, whose matches the section applies to.
+    raw = _raw()
+    raw["sweep"] = sweep
+    document = _document(raw)
+    assert _issues(document) == []
+    config = build_scenario_config(document)
+    assert {"route", *sweep} <= set(config["sweep"])
+
+
+def test_a_grid_section_with_no_cases_to_apply_to_is_an_error() -> None:
+    from autoware_carla_scenario.sweeper.expand import check_constraint_keys
+
+    sweep = {"derived": {"scenario.params.x": "2 * 3"}}
+    with pytest.raises(ValueError, match="sweep.derived apply to the cases"):
+        check_constraint_keys(sweep)
+    # Judged as the validator judges a document whose export adds cases.
+    check_constraint_keys(sweep, expands=True)

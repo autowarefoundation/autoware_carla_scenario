@@ -27,6 +27,7 @@ __all__ = [
     "CriterionChange",
     "CriterionResult",
     "consistency",
+    "drawn_names",
     "find_gate_records",
     "station_values",
 ]
@@ -237,6 +238,17 @@ def _criterion(
     return CriterionResult(name, passed, value, threshold, comparison, detail)
 
 
+def drawn_names(records: Iterable[GateRecord]) -> set[str]:
+    """The names of the parameters any of *records* drew
+    (:meth:`~.record.GateCase.drawn_names`): what
+    :meth:`~.record.GateCase.key_among` leaves out of the key of a record
+    written before drawn parameters were told apart."""
+    names: set[str] = set()
+    for record in records:
+        names.update(record.case.drawn_names())
+    return names
+
+
 def _case_coverage(records: Sequence[GateRecord]) -> tuple[Optional[float], str]:
     """The share of the cases that ran, over every map the runs were on.
 
@@ -248,12 +260,13 @@ def _case_coverage(records: Sequence[GateRecord]) -> tuple[Optional[float], str]
     counts: dict[str, int] = {}
     unknown_maps: set[str] = set()
     run: dict[str, set[tuple[str, tuple[int, ...], tuple[int, ...]]]] = {}
+    drawn = drawn_names(records)
     for record in records:
         case = record.case
         if case.case_count <= 0:
             unknown_maps.add(case.map)
         counts[case.map] = max(counts.get(case.map, 0), case.case_count)
-        run.setdefault(case.map, set()).add(case.key)
+        run.setdefault(case.map, set()).add(case.key_among(drawn))
     unknown = sorted(name or "?" for name in unknown_maps)
     if unknown:
         return None, f"the case count on {', '.join(unknown)} is not known"
@@ -426,10 +439,16 @@ class CaseChange:
 
 def _outcomes(
     records: Sequence[GateRecord],
+    drawn: Optional[set[str]] = None,
 ) -> dict[tuple[str, tuple[int, ...], tuple[int, ...]], tuple[int, int]]:
-    """``(passed runs, runs)`` of each case, by :attr:`GateCase.key`."""
+    """``(passed runs, runs)`` of each case, by :meth:`GateCase.key_among`
+    *drawn* (the names of the parameters drawn, :func:`drawn_names`: of
+    *records* when not given; a comparison gives those of both sides, so
+    an old baseline pairs with a new candidate)."""
+    among = drawn_names(records) if drawn is None else drawn
     out: dict[tuple[str, tuple[int, ...], tuple[int, ...]], tuple[int, int]] = {}
     for record in records:
-        passed, runs = out.get(record.case.key, (0, 0))
-        out[record.case.key] = (passed + int(record.passed), runs + 1)
+        key = record.case.key_among(among)
+        passed, runs = out.get(key, (0, 0))
+        out[key] = (passed + int(record.passed), runs + 1)
     return out

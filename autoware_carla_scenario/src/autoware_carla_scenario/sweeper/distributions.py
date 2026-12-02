@@ -338,8 +338,9 @@ def _values(key: str, raw: Any) -> ValuesDistribution:
                 raise ValueError(f"{where}[{index}] repeats the value {value:g}")
             raise ValueError(
                 f"{where}[{index}] ({value!r}) and {where}[{first}] "
-                f"({values[first]!r}) are the same value once rounded to 1e-9, "
-                "as a case's override writes it; list values at least 1e-9 apart"
+                f"({values[first]!r}) are the same value once rounded to 9 "
+                "decimals, as a case's override writes it; list values that "
+                "differ once rounded to 9 decimals"
             )
         seen[rounded] = index
     return ValuesDistribution(values=values)

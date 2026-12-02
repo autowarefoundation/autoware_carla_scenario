@@ -224,6 +224,37 @@ class GateCase:
         where = f"{self.map} [{self.parameters}]" if self.parameters else self.map
         return where, self.lanelet_ids, self.segment_lanelets
 
+    def drawn_names(self) -> set[str]:
+        """The names of the parameters drawn for this case
+        (:attr:`drawn_parameters`)."""
+        return {
+            pair.split("=", 1)[0] for pair in self.drawn_parameters.split(" ") if pair
+        }
+
+    def key_among(
+        self, drawn: set[str]
+    ) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
+        """:attr:`key`, judged among records of which some told their drawn
+        parameters apart: *drawn* are the names any of them drew.
+
+        A record written before drawn parameters were told apart (no
+        :attr:`drawn_parameters`) holds them in :attr:`parameters`; keyed
+        as it is, a sample of it would never be the case a newer record of
+        the same grid cell is, so an old baseline would pair with no case of
+        a new candidate, and old and new records mixed would count a cell
+        twice (#2813).  Its parameters *drawn* names are left out of its key
+        then.  A record that tells them apart, or none of the records do
+        (*drawn* empty), keys as :attr:`key`."""
+        if self.drawn_parameters or not drawn:
+            return self.key
+        kept = " ".join(
+            pair
+            for pair in self.parameters.split(" ")
+            if pair and pair.split("=", 1)[0] not in drawn
+        )
+        where = f"{self.map} [{kept}]" if kept else self.map
+        return where, self.lanelet_ids, self.segment_lanelets
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "map": self.map,
