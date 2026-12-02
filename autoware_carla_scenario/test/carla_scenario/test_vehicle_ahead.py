@@ -482,6 +482,263 @@ def _unversioned(item: dict[str, Any]) -> dict[str, Any]:
     return {**item, "name": item["name"].removesuffix("@v2")}
 
 
+_GAP = "dynamic.vehicle_ahead_gap"
+_SPEED = "dynamic.vehicle_ahead_relative_speed"
+
+
+def _measured_run(road: LaneMap, passed: bool, gap: float) -> dict[str, Any]:
+    """The coverage file of a 2 s run behind a lead 20 m ahead, drawn at
+    *gap* and recording *passed* (a failure at the end).  The case it
+    records sets the two vehicle-ahead attributes as a scenario's controls
+    do -- knobs of no quantity of the rules (``quantities`` stays empty)."""
+    from openodd.flaky import ParameterSpace
+
+    from autoware_carla_scenario.coverage.collector import CoverageCollector
+
+    ego = _ego(_on(road, "ego", 0, 50.0))
+    lead = _vehicle(2, _on(road, "ego", 0, 70.0))
+    collector = CoverageCollector([], odd=_measured_odd())
+    collector.record_case(
+        SimpleNamespace(
+            index=0,
+            situation=None,
+            values={_GAP: gap, _SPEED: 0.0},
+            buckets={_GAP: "[10, 20)", _SPEED: "[-5, 5)"},
+            overrides=[],
+        ),
+        ParameterSpace(numeric={_GAP: (0.0, 100.0), _SPEED: (-30.0, 30.0)}),
+    )
+    world = _World([ego, lead])
+    collector.start(world, 0.0)
+    for k in range(1, 41):
+        collector.tick(world, 0.05 * k)
+    collector.end(world, 2.0)
+    set_measured_scenario(None)
+    collector.record_outcome(
+        passed, failed_at=None if passed else 2.0, environment="env"
+    )
+    return collector.to_dict("cut_in")
+
+
+def _version_one(doc: dict[str, Any]) -> dict[str, Any]:
+    """*doc* as it was written before the vehicle-ahead measures' version 2:
+    nothing named for a version."""
+    import json
+
+    old: dict[str, Any] = json.loads(json.dumps(doc).replace("@v2", ""))
+    for measure in old["measures"].values():
+        measure["version"] = 1
+    return old
+
+
+def test_coverage_keeps_the_versions_apart_per_cell(straight_road: LaneMap) -> None:
+    """Not only the items: the cells, the samples and the case name the
+    attribute for its version too (#2800), so a pass measured with one gap
+    definition and a fail with the other are no flaky cell, the drift view
+    sets each definition apart -- and two runs of version 2 still pool."""
+    from openodd.flaky import FlakinessModel, ParameterSpace
+    from openodd.view import CasePlot, CoverageView
+
+    from autoware_carla_scenario.coverage import merge_coverage
+    from autoware_carla_scenario.coverage.collector import current_measure_coverage
+
+    passed = _measured_run(straight_road, True, 15.0)
+    failed = _measured_run(straight_road, False, 16.0)
+    gap, speed = f"{_GAP}@v2", f"{_SPEED}@v2"
+    pedestrian = "dynamic.crossing_pedestrian_gap"  # still version 1
+    assert passed["odd"]["cells"]["attributes"] == [gap, speed, pedestrian]
+    assert [a["name"] for a in passed["odd"]["samples"]["attributes"]] == [
+        gap,
+        speed,
+        pedestrian,
+    ]
+    assert [(i["name"], i["attribute"]) for i in passed["items"]] == [
+        (f"odd.{gap}", gap),
+        (f"odd.{speed}", speed),
+        (f"odd.{pedestrian}", pedestrian),
+    ]
+    assert passed["case"]["values"] == {gap: 15.0, speed: 0.0}
+    assert set(passed["case"]["buckets"]) == {gap, speed}
+    assert [d["name"] for d in passed["case"]["space"]] == [gap, speed]
+
+    # A pass of version 1 and a fail of version 2: apart in every cell.
+    apart = [_version_one(passed), failed]
+    report = merge_coverage(apart)
+    groups = {
+        tuple(g.attributes): (g.runs, g.runs_failed) for g in report.cell_flakiness
+    }
+    assert groups == {
+        (_GAP, _SPEED, pedestrian): (1, 0),
+        (gap, speed, pedestrian): (1, 1),
+    }
+    assert report.flaky_cells(min_runs=2) == []
+    assert {gap, _GAP} <= set(CoverageView(apart).attributes)
+    drift = CasePlot(apart).drift()
+    assert drift["runs_without_samples"] == 0
+    assert {a["attribute"]: a["summary"]["runs"] for a in drift["attributes"]} == {
+        _GAP: 1,
+        gap: 1,
+        _SPEED: 1,
+        speed: 1,
+    }
+
+    # Two runs of version 2: one cell, flaky, and one drift per attribute.
+    pooled = [passed, failed]
+    report = merge_coverage(pooled)
+    assert [(g.attributes, g.runs, g.runs_failed) for g in report.cell_flakiness] == [
+        ([gap, speed, pedestrian], 2, 1)
+    ]
+    assert [row.labels for _, row in report.flaky_cells(min_runs=2)] == [
+        ("[10, 20)", "[-5, 5)", "<missing>")
+    ]
+    plot = CasePlot(pooled)
+    assert plot.attributes == [gap, speed]
+    assert {
+        a["attribute"]: a["summary"]["runs"] for a in plot.drift()["attributes"]
+    } == {
+        gap: 2,
+        speed: 2,
+    }
+    # A flaky search draws under the attribute's own name: it reads the
+    # version 2 cases so.
+    current = current_measure_coverage(report, _measured_odd())
+    assert [c.values for c in current.cases] == [
+        {_GAP: 15.0, _SPEED: 0.0},
+        {_GAP: 16.0, _SPEED: 0.0},
+    ]
+    space = ParameterSpace(numeric={_GAP: (0.0, 100.0), _SPEED: (-30.0, 30.0)})
+    assert FlakinessModel(space).observe_report(current, "cut_in") == 2
+
+    # A pass of version 1 beside a fail of version 2: the search observes
+    # only the version 2 case, never a boundary between two definitions.
+    current = current_measure_coverage(merge_coverage(apart), _measured_odd())
+    assert [(c.values, c.passed) for c in current.cases] == [
+        ({_GAP: 16.0, _SPEED: 0.0}, False)
+    ]
+    assert FlakinessModel(space).observe_report(current, "cut_in") == 1
+
+
+def _before_2800(doc: dict[str, Any]) -> dict[str, Any]:
+    """*doc* as version 2 was written before #2800: the items named for the
+    version, the attribute bare everywhere else."""
+    import json
+
+    old: dict[str, Any] = json.loads(json.dumps(doc).replace("@v2", ""))
+    old["items"] = [
+        {**item, "name": new["name"]} for item, new in zip(old["items"], doc["items"])
+    ]
+    return old
+
+
+def test_a_version_2_file_from_before_2800_joins_those_since(
+    straight_road: LaneMap, tmp_path: Any
+) -> None:
+    """A version 2 file written before the attribute was named for its
+    version is read as one written since: by the loaders, its pass and a
+    later fail are one flaky cell, one drift, and one search's cases."""
+    import json
+
+    from openodd.view import CasePlot
+
+    import openodd.report
+    from autoware_carla_scenario.coverage.collector import (
+        current_measure_coverage,
+        with_measure_versions,
+    )
+    from autoware_carla_scenario.coverage.report import (
+        load_and_merge,
+        load_coverage_files,
+        main,
+    )
+    from autoware_carla_scenario.ui.results import _own_coverage
+
+    new = _measured_run(straight_road, False, 16.0)
+    before = _before_2800(_measured_run(straight_road, True, 15.0))
+    assert before["odd"]["cells"]["attributes"][0] == _GAP
+    assert with_measure_versions(new) is new  # written since: as it is
+    version_one = _version_one(new)
+    assert with_measure_versions(version_one) is version_one  # stays apart
+    # An item named for a version whose attribute is not its own (another
+    # group's item, or a name that does not match) renames nothing.
+    for name in ("scenario.vehicle_ahead_gap@v2", f"odd.other.{_GAP}@v2"):
+        stray = _before_2800(new)
+        stray["items"] = [{**stray["items"][0], "name": name}]
+        assert with_measure_versions(stray) is stray
+    read = with_measure_versions(before)
+    assert read is not before and before["case"]["values"] == {_GAP: 15.0, _SPEED: 0.0}
+    assert read["odd"]["cells"]["attributes"] == new["odd"]["cells"]["attributes"]
+    assert [i["attribute"] for i in read["items"]] == [
+        i["attribute"] for i in new["items"]
+    ]
+    assert read["case"]["values"] == {f"{_GAP}@v2": 15.0, f"{_SPEED}@v2": 0.0}
+
+    paths = []
+    for name, doc in (("before", before), ("new", new)):
+        paths.append(tmp_path / f"{name}_coverage.json")
+        paths[-1].write_text(json.dumps(doc), encoding="utf-8")
+    documents = [doc for _, doc in load_coverage_files(paths)]
+    assert _own_coverage(paths[0]) == documents[0]
+    report = load_and_merge(paths)
+    assert [(g.runs, g.runs_failed) for g in report.cell_flakiness] == [(2, 1)]
+    assert len(report.flaky_cells(min_runs=2)) == 1
+    drift = CasePlot(documents).drift()
+    assert {a["attribute"]: a["summary"]["runs"] for a in drift["attributes"]} == {
+        f"{_GAP}@v2": 2,
+        f"{_SPEED}@v2": 2,
+    }
+    current = current_measure_coverage(report, _measured_odd())
+    assert [c.passed for c in current.cases] == [True, False]
+
+    # scenario-coverage reads its files so too, and puts openodd's loader back.
+    loader = openodd.report.load_coverage_files
+    out = tmp_path / "report.json"
+    assert main([str(p) for p in paths] + ["--json", str(out)]) == 0
+    assert openodd.report.load_coverage_files is loader
+    groups = json.loads(out.read_text(encoding="utf-8"))["cell_flakiness"]
+    assert [(g["attributes"][0], g["runs"], g["runs_failed"]) for g in groups] == [
+        (f"{_GAP}@v2", 2, 1)
+    ]
+
+
+def test_an_unversioned_measure_is_written_as_openodd_writes_it(
+    straight_road: LaneMap,
+) -> None:
+    """An ODD of version-1 measures only: the file is openodd's own, byte for
+    byte, but for the ``measures`` it adds."""
+    import json
+
+    from openodd.collector import CoverageCollector as OpenoddCollector
+
+    from autoware_carla_scenario.coverage.collector import CoverageCollector
+    from autoware_carla_scenario.odd import (
+        OddAttribute,
+        OddDefinition,
+        scenario_measure,
+    )
+
+    odd = OddDefinition(
+        "unversioned",
+        [
+            OddAttribute(
+                "dynamic.crossing_pedestrian_gap",
+                scenario_measure("crossing_pedestrian_gap_m"),
+                unit="m",
+                buckets=[0, 10, 20, 30, 50],
+            )
+        ],
+    )
+    collector = CoverageCollector([], odd=odd)
+    world = _World([_ego(_on(straight_road, "ego", 0, 50.0))])
+    collector.start(world, 0.0)
+    collector.tick(world, 0.05)
+    collector.end(world, 0.05)
+    set_measured_scenario(None)
+
+    doc = collector.to_dict("x")
+    assert doc.pop("measures")["crossing_pedestrian_gap_m"]["version"] == 1
+    assert json.dumps(doc) == json.dumps(OpenoddCollector.to_dict(collector, "x"))
+
+
 def test_a_sampler_reads_only_the_current_version() -> None:
     """Version 1's hits are neither aimed past nor added to version 2's: the
     sampler reads the @v2 item, under the attribute's own name, alone."""

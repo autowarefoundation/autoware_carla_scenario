@@ -28,8 +28,11 @@ _DOCS = json.loads(
     )
 )
 
-GAP = "dynamic.vehicle_ahead_gap"
-SPEED = "dynamic.vehicle_ahead_relative_speed"
+# The fixture's files were written before #2800, with the vehicle-ahead
+# attributes bare beside their `@v2` items; the viewer reads them named for
+# the version (coverage.collector.with_measure_versions).
+GAP = "dynamic.vehicle_ahead_gap@v2"
+SPEED = "dynamic.vehicle_ahead_relative_speed@v2"
 
 
 def _tick(t: float, ego: tuple[float, float, float], npc: tuple[float, float]) -> str:
@@ -833,8 +836,12 @@ def test_a_coverage_file_openodd_cannot_read_is_left_out_and_named(
     # The matrix and the plot are the other files'; every case is still listed.
     assert 'class="oo-cov"' in page.text
     assert _drilled(page.text).count("data-outcome=") == 4
+    from autoware_carla_scenario.coverage.collector import with_measure_versions
+
     kept = [
-        json.loads((directory / f"{name}_coverage.json").read_text())
+        with_measure_versions(
+            json.loads((directory / f"{name}_coverage.json").read_text())
+        )
         for name in ("CutIn", "CutIn-2", "CutIn-3")
     ]
     found = results.load_results(tmp_path, "batch", "2026-10-18", "10-00-00")
