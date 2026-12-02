@@ -10,6 +10,8 @@ re-exports it beside the conversions that do not compile.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 __all__ = ["ray_times", "spin_lidar_points", "steady_revolution_start"]
@@ -45,7 +47,22 @@ def steady_revolution_start(
     revolution missed, a stall) the stream restarts on it.  The points are
     re-observed for the start chosen (:func:`spin_lidar_points`), so the
     cloud stays right.
+
+    A *measured* start that is not finite (a revolution without a point
+    averages to NaN) is no measurement: the start follows the period from
+    *previous*, so that one bad revolution does not date every later one
+    NaN (#2742).  A non-finite *previous* counts as none.
+
+    Raises:
+        ValueError: *measured* is not finite and there is no *previous* to
+            follow.
     """
+    if previous is not None and not math.isfinite(previous):
+        previous = None
+    if not math.isfinite(measured):
+        if previous is None:
+            raise ValueError(f"a revolution measured to start at {measured}")
+        return previous + period
     if previous is None:
         return measured
     expected = previous + period

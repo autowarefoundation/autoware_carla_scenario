@@ -70,6 +70,13 @@ then shuts the connection down and counts the run as gone (ending its
 scenario, as above), and the run fails with "The HILS bridge's link failed".
 Waiting for what the peer sends never shortens or lengthens that 10 s.
 
+The bridge answers a run on the connection it asked on, and only while that
+connection lasts: a run that gives up while the bridge is still starting its
+scenario (`hils.ready_timeout_s`) and is followed by the next run at once never
+has its `ready`, `error` or the ECUs' commands sent to that next run; the
+bridge ends the abandoned scenario, and a `start` whose run has already gone
+starts nothing.
+
 Without a run connected (any other `ego.entity`), the bridge streams the ego to
 the ECUs all the same, and the ego appearing and disappearing start and end the
 scenario; the ECUs' commands then go nowhere. The ego of a run that went away
@@ -633,7 +640,10 @@ With `clock: wall` the devices run on real time: periodic messages from
 hilspy's threads, sensor data sent from a thread per device as it arrives
 (the newest data wins when a device falls behind). Use it when the
 simulation runs in real time and the ECUs check timing against their own
-clocks.
+clocks. A LiDAR revolution is then dated by when its arcs arrived, kept on the
+sensor's period; a revolution without a single point (every ray dropped, or
+only sky in view) has nothing to date it by and is not sent, and the next one
+follows the period from the last revolution sent.
 
 ### Sensors rendered by carla_canvas
 

@@ -608,6 +608,14 @@ class _SensorDevice:
                 if dated is not None:
                     fields["timestamp"] = dated
                 return ("scan", fields)
+            if not len(revolution):
+                # Nothing to date it by (no ray hit, #2742): its arcs are
+                # done with, and the next revolution keeps the last one's
+                # start to follow.  Nothing is sent: an empty scan would
+                # need a time of its own, and no packet comes of it.
+                for k in [k for k in self._arcs if k < self._next_arc - 1]:
+                    del self._arcs[k]
+                return None
             # Date the revolution by when CARLA measured it, not by its send, and
             # re-observe it as a turning sensor would (see spin_lidar_points).
             spun, start = self._spin(revolution)
@@ -621,23 +629,31 @@ class _SensorDevice:
         """*revolution*'s points (tagged with their arc) as a spinning sensor's,
         and the time its first ray fires."""
         ids = revolution[:, 4].astype(np.int64)
-        known = np.array(sorted(self._arcs), np.int64)
-        index = np.searchsorted(known, ids)
-        arcs = [self._arcs[int(k)] for k in known]
-        measured = np.array([a[0] for a in arcs])[index]
-        motion = np.array([a[1] for a in arcs])[index]
-        period = self._revolution.period  # type: ignore[union-attr]
-        rays = ray_times(revolution, period)
-        # The start that centres the rays' times on the measuring times, kept
-        # on the sensor's period.
-        start = steady_revolution_start(
-            float(np.mean(measured - rays)), self._last_start, period
-        )
-        self._last_start = start
-        # Arcs before the last one in this revolution are sent whole.
-        for k in [k for k in self._arcs if k < int(ids.max())]:
-            del self._arcs[k]
-        return spin_lidar_points(revolution, measured, motion, start, rays), start
+        last = int(ids.max())
+        try:
+            known = np.array(sorted(self._arcs), np.int64)
+            index = np.searchsorted(known, ids)
+            arcs = [self._arcs[int(k)] for k in known]
+            measured = np.array([a[0] for a in arcs])[index]
+            motion = np.array([a[1] for a in arcs])[index]
+            period = self._revolution.period  # type: ignore[union-attr]
+            rays = ray_times(revolution, period)
+            # The start that centres the rays' times on the measuring times,
+            # kept on the sensor's period.
+            start = steady_revolution_start(
+                float(np.mean(measured - rays)), self._last_start, period
+            )
+            self._last_start = start
+            return (
+                spin_lidar_points(revolution, measured, motion, start, rays),
+                start,
+            )
+        finally:
+            # Arcs before the last one in this revolution are sent whole --
+            # or failed: a stream failing every revolution must not keep
+            # them all (#2742).
+            for k in [k for k in self._arcs if k < last]:
+                del self._arcs[k]
 
     def _send(self, message: Any) -> None:
         try:
@@ -708,6 +724,18 @@ def _discard(
             actor.destroy()
     except Exception:  # noqa: BLE001 - the failure being raised matters more
         logger.log(level, "%s: %s", name, failure, exc_info=True)
+
+
+def _reply(link: Any, conn: Optional[int], message: Mapping[str, Any]) -> None:
+    """Send *message* on *link* to connection *conn* (:meth:`RunnerLink.send`
+    drops it once *conn* is not the current one); to whichever run is
+    connected when *conn* is ``None`` (test-only: a test's two-item event,
+    or its fake link, which takes no *conn*; :class:`RunnerLink`'s events
+    always carry one)."""
+    if conn is None:
+        link.send(message)
+    else:
+        link.send(message, conn)
 
 
 def _drain_queue(items: "queue.Queue[Any]") -> None:
@@ -788,6 +816,13 @@ class HilsBridge:
         self._run_ego: Optional[int] = None
         #: Whether the ECUs' commands go to the run (after its ``ready``).
         self._forwarding = False
+        #: The number of the connection whose run the scenario is
+        #: (:data:`~.link.Event`), ``None`` between scenarios: the commands go
+        #: to that connection only, never to the next run's (under
+        #: :attr:`_forward_lock`, #2742).  ``None`` during a scenario only
+        #: for a test's event without a number, or one the ego appearing
+        #: started, which forwards nothing.
+        self._run_conn: Optional[int] = None
         #: The ECUs' command fields merged, and how many times they changed
         #: (under :attr:`_command_lock`, which is never held while sending).
         self._command: Dict[str, float] = {}
@@ -1241,6 +1276,7 @@ class HilsBridge:
         with self._forward_lock:
             # A command being sent finishes first: none follows ``ended``.
             self._forwarding = False
+            self._run_conn = None
         for sensor_device in self._sensors:
             try:
                 sensor_device.detach()
@@ -1448,7 +1484,11 @@ class HilsBridge:
                 if version == self._forwarded_version or not self._command:
                     return
                 command = dict(self._command)
-            link.send({"type": "command", "mode": self.config.command_mode, **command})
+            _reply(
+                link,
+                self._run_conn,
+                {"type": "command", "mode": self.config.command_mode, **command},
+            )
             self._forwarded_version = version
 
     @property
@@ -1457,9 +1497,20 @@ class HilsBridge:
         with self._command_lock:
             return dict(self._command)
 
-    def _handle(self, event: Event) -> None:
-        """A run's request (:class:`~.link.RunnerLink`)."""
-        kind, message = event
+    def _handle(self, event: "Event | Tuple[str, Dict[str, Any]]") -> None:
+        """A run's request (:class:`~.link.RunnerLink`).
+
+        The answers go to the connection the request came on
+        (:data:`~.link.Event`'s number), and only while it is the current
+        one: a run that gave up while its ``start`` was being served gets
+        neither its ``ready`` nor its commands sent to the next run, and a
+        ``start`` whose connection is gone by the time it is served is
+        skipped (its ``gone`` follows it on the queue, #2742).
+        """
+        kind, message, *rest = event
+        # A two-item event (no connection number) is test-only: the tests
+        # drive _handle directly; RunnerLink's events always carry one.
+        conn: Optional[int] = rest[0] if rest else None
         link = self._link
         if kind == "connect":
             self._session = True
@@ -1474,7 +1525,7 @@ class HilsBridge:
         if kind == "end":
             if self._active:
                 self._finish()
-            link.send({"type": "ended"})
+            _reply(link, conn, {"type": "ended"})
             return
         if kind == "disconnect":
             device = message.get("device")
@@ -1486,14 +1537,21 @@ class HilsBridge:
                     str(message.get("direction", "both")),
                 )
             except ValueError as exc:
-                link.send({"type": "error", "message": f"disconnect: {exc}"})
+                _reply(link, conn, {"type": "error", "message": f"disconnect: {exc}"})
             return
         if kind == "reconnect":
             self.reconnect(str(message.get("id", "")))
             return
         # start
+        if conn is not None and not link.current(conn):
+            # The run gave up (its ready timeout) before its start came up:
+            # nothing is started for it, nor answered to the next run.
+            logger.debug("skipped the start of connection %d: it has gone", conn)
+            return
         if self._active:
             self._finish()
+        with self._forward_lock:
+            self._run_conn = conn
         ego_id = message.get("ego_id")
         self._run_ego = ego_id if isinstance(ego_id, int) else None
         try:
@@ -1506,10 +1564,16 @@ class HilsBridge:
             )
         except RuntimeError as exc:  # the server is down or restarting (#2557)
             logger.error("CARLA cannot be read: %s", exc)
-            link.send({"type": "error", "message": f"CARLA cannot be read: {exc}"})
+            _reply(
+                link, conn, {"type": "error", "message": f"CARLA cannot be read: {exc}"}
+            )
             return
         if ego is None:
-            link.send({"type": "error", "message": f"no ego with actor id {ego_id}"})
+            _reply(
+                link,
+                conn,
+                {"type": "error", "message": f"no ego with actor id {ego_id}"},
+            )
             return
         try:
             self._begin(ego, str(message.get("scenario", "")))
@@ -1520,9 +1584,9 @@ class HilsBridge:
                 "%s",
                 exc,
             )
-            link.send({"type": "error", "message": str(exc)})
+            _reply(link, conn, {"type": "error", "message": str(exc)})
             return
-        link.send({"type": "ready"})
+        _reply(link, conn, {"type": "ready"})
         # Through _forward, so that this command does not overtake a newer
         # one a receiving thread forwards as soon as forwarding starts.
         self._forward(start=True)
