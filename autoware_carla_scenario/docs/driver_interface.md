@@ -653,8 +653,12 @@ driver:
 LiDAR logical ids must be unique non-empty strings, and every number a LiDAR takes must be finite:
 `channels` and `points_per_second` positive whole numbers (`64`, or `64.0`
 and `1.2e6`, which YAML reads as floats, kept as the ints `64` and `1200000`
-for CARLA; not `64.5`), `range_m` positive, `lower_fov_deg` below
-`upper_fov_deg`, `dropoff_general_rate` (the fraction of points CARLA drops at
+for CARLA; not `64.5`), with at least half a point per laser per tick:
+CARLA casts `round(points_per_second × 0.05 / channels)` points per laser each
+tick and none when that rounds to 0, so `points_per_second` must be at least
+`10 × channels` (640 for 64 channels; the error names both keys and that
+minimum), `range_m` positive, `lower_fov_deg` below `upper_fov_deg`, both from
+-90 to 90 degrees, `dropoff_general_rate` (the fraction of points CARLA drops at
 random) from 0 to 1, `weather_noise` not negative, `noise_seed` a whole number
 (`3` or `3.0`; not `1.9`, a boolean or a string) from 0 to 2147483647,
 `fog_density_scale` positive.

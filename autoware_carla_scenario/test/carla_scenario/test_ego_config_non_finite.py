@@ -413,11 +413,27 @@ def test_a_command_source_refuses(key: str, value: float) -> None:
 
 
 @pytest.mark.parametrize(
-    "key",
-    ["fov", "fps", "position_x", "position_y", "position_z", "roll", "pitch", "yaw"],
+    ("key", "match"),
+    [
+        # As every camera config's (check_camera_settings, #2766): a NaN fov
+        # is out of (0, 180), a NaN fps not positive and finite.
+        ("fov", r"fov must be in \(0, 180\) degrees, got nan"),
+        ("fps", "image size and fps must be positive and finite"),
+        *(
+            (key, f"{key} must be finite")
+            for key in (
+                "position_x",
+                "position_y",
+                "position_z",
+                "roll",
+                "pitch",
+                "yaw",
+            )
+        ),
+    ],
 )
-def test_a_ros2_camera_refuses_a_nan(key: str) -> None:
-    with pytest.raises(ValueError, match=f"{key} must be finite"):
+def test_a_ros2_camera_refuses_a_nan(key: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
         Ros2CameraConfig(topic="/camera/image", **{key: _NAN})  # type: ignore[arg-type]
 
 

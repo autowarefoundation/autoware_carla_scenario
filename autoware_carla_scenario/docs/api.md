@@ -225,8 +225,9 @@ the separate `scene_to_scenario_transpiler` package (`scenario-import-t4`).
 
 | Symbol | Description |
 |--------|-------------|
-| `CameraSensorBase`, `CameraSensorConfig` | Provider-agnostic camera sensor interface. |
-| `CarlaCameraSensor`, `CarlaCameraSensorConfig` | CARLA RGB camera implementation, used by the driver rig. |
+| `CameraSensorBase`, `CameraSensorConfig` | Provider-agnostic camera sensor interface. The config refuses what a driver camera refuses: an image size that is not a positive whole number (kept as an int), an fps that is not positive and finite, a `fov` outside (0, 180) degrees, a mount that is not finite. |
+| `CarlaCameraSensor`, `CarlaCameraSensorConfig` | CARLA RGB camera implementation, used by the driver rig; its config is checked as `CameraSensorConfig`'s. |
+| `CarlaLidarSensor`, `CarlaLidarSensorConfig` | CARLA ray-cast LiDAR, used by the driver rig. The config refuses fewer than half a point per laser per tick (`points_per_second` below `10 × channels`, which CARLA sweeps empty) and a field of view outside `-90 <= lower_fov_deg < upper_fov_deg <= 90` ([LiDAR](driver_interface.md#lidar)). |
 
 ## External driver (`autoware_carla_scenario.driver`)
 
