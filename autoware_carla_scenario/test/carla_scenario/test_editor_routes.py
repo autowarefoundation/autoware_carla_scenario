@@ -36,6 +36,11 @@ from autoware_carla_scenario.authoring.persistence import Draft, DraftStore
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.editor import app as editor_app
 from autoware_carla_scenario.editor.app import create_app
+from autoware_carla_scenario.authoring.registry import (
+    action_specs,
+    condition_specs,
+    constraint_specs,
+)
 from autoware_carla_scenario.editor.service import EditorError, EditorService
 
 T = TypeVar("T")
@@ -6761,6 +6766,115 @@ class TestAnEditThatChangesNothingKeepsTheRevision:
         assert response.status_code == 200
         assert _entity(store, draft_id, entity.id).title == "Renamed in tab B"
         assert _draft(store, draft_id).revision == before.revision + 1
+
+    @staticmethod
+    def _post_unchanged(
+        client: TestClient, store: DraftStore, draft_id: str, kind: str, node_id: str
+    ) -> None:
+        """Post *node_id*'s inspector form as rendered; assert nothing is saved."""
+        before = _draft(store, draft_id)
+        content = EditorService.content(before)
+        response = client.post(
+            f"/draft/{draft_id}/{kind}/{node_id}",
+            data=_inspector_post(client, draft_id, kind, node_id),
+            headers={"X-Editor-Client": "tab-a"},
+        )
+        assert response.status_code == 200, (kind, node_id)
+        after = _draft(store, draft_id)
+        assert EditorService.content(after) == content, (kind, node_id)
+        assert after.revision == before.revision, (kind, node_id)
+
+    @pytest.mark.parametrize("kind", ["cut_in", "blank"])
+    def test_a_starters_forms_posted_unchanged_keep_the_revision(
+        self, client: TestClient, store: DraftStore, kind: str
+    ) -> None:
+        """The starter's ``has_adjacent`` holds no ``include_forks``; its form
+        posts the default, which is the value it already had (#2816)."""
+        response = client.post("/new", data={"kind": kind}, follow_redirects=False)
+        draft_id = response.headers["location"].rsplit("/", 1)[-1]
+        document = _document(store, draft_id)
+        for action in document.actions:
+            self._post_unchanged(client, store, draft_id, "action", action.id)
+        roots = [
+            *document.assertions.pass_conditions,
+            *document.assertions.fail_conditions,
+        ]
+        for root in roots:
+            for node in root.walk():
+                self._post_unchanged(client, store, draft_id, "condition", node.id)
+        for slot in document.lanelet_slots():
+            for search_root in slot.choice.constraints:
+                for constraint in search_root.walk():
+                    self._post_unchanged(
+                        client, store, draft_id, "constraint", constraint.id
+                    )
+
+    def test_every_new_node_posted_unchanged_keeps_the_revision(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A new node's optional ``[]``/``""`` params, rendered blank, are what
+        the form posts back, not ``None`` (#2816)."""
+        for spec in action_specs():
+            known = {a.id for a in _document(store, draft_id).actions}
+            client.post(
+                f"/draft/{draft_id}/action",
+                data={"type_id": spec.type_id, "actor": "npc1"},
+            )
+            added = [
+                a.id for a in _document(store, draft_id).actions if a.id not in known
+            ]
+            assert len(added) == 1, spec.type_id
+            self._post_unchanged(client, store, draft_id, "action", added[0])
+        for condition_spec in condition_specs():
+            known = {
+                c.id for c in _document(store, draft_id).assertions.pass_conditions
+            }
+            client.post(
+                f"/draft/{draft_id}/condition",
+                data={"type_id": condition_spec.type_id, "slot": "pass"},
+            )
+            added = [
+                c.id
+                for c in _document(store, draft_id).assertions.pass_conditions
+                if c.id not in known
+            ]
+            assert len(added) == 1, condition_spec.type_id
+            self._post_unchanged(client, store, draft_id, "condition", added[0])
+        for constraint_spec in constraint_specs():
+            slot = _document(store, draft_id).lanelet_slot("npc1.spawn")
+            known = {c.id for c in _present(slot, "slot").choice.constraints}
+            client.post(
+                f"/draft/{draft_id}/constraint",
+                data={"slot": "npc1.spawn", "type_id": constraint_spec.type_id},
+            )
+            slot = _document(store, draft_id).lanelet_slot("npc1.spawn")
+            added = [
+                c.id
+                for c in _present(slot, "slot").choice.constraints
+                if c.id not in known
+            ]
+            assert len(added) == 1, constraint_spec.type_id
+            self._post_unchanged(client, store, draft_id, "constraint", added[0])
+
+    def test_a_draft_holding_none_for_a_blank_default_compares_stably(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A draft saved before #2816 holds ``None`` where a new node holds the
+        field's ``[]`` default: posting its form unchanged still saves nothing."""
+        client.post(
+            f"/draft/{draft_id}/action",
+            data={"type_id": "traffic_signal", "actor": "npc1"},
+        )
+        draft = _draft(store, draft_id)
+        action = draft.document.actions[-1]
+        assert action.params["lanelet2_traffic_light_ids"] == []
+        action.params["lanelet2_traffic_light_ids"] = None
+        store.save(draft)
+        self._post_unchanged(client, store, draft_id, "action", action.id)
+        assert (
+            _action(store, draft_id, action.id).params["lanelet2_traffic_light_ids"]
+            is None
+        )
 
     def test_an_edit_that_changes_something_still_saves(
         self, client: TestClient, store: DraftStore, draft_id: str

@@ -1195,7 +1195,12 @@ edit is saved as it is made), so pressing it leaves the revision, and the
 forms on the page, current. Neither does any other edit that leaves the draft
 as it was -- a card moved left from the first column, actors reordered into
 the order they are in, an inspector form posted unchanged -- so it does not
-make another tab's forms stale (#2759).
+make another tab's forms stale (#2759). That holds for a node just added,
+too: an optional list or text field left blank stores the field's own blank
+default (`[]`, `""`) -- what a new node is seeded with -- and a posted value
+that means what the stored one does (a key the draft does not hold and its
+default, or an older draft's `null` for such a field) leaves the stored one as
+it is (#2816).
 
 ## Save Draft vs Export Wheelhouse
 

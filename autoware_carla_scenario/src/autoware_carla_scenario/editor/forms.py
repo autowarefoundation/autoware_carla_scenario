@@ -11,6 +11,7 @@ compiles (#2135).
 
 from __future__ import annotations
 
+import copy
 import math
 from typing import Any, Mapping, Sequence
 
@@ -38,6 +39,7 @@ __all__ = [
     "bool_choice",
     "field_present",
     "is_nullable_bool",
+    "merge_params",
     "parse_int_list",
     "parse_params",
     "parse_records",
@@ -164,7 +166,13 @@ def parse_value(spec: FieldSpec, raw: Any, *, present: bool) -> Any:
         text = text.strip()
 
     if text == "":
-        return spec.default if spec.required else None
+        if spec.required or _blank_default(spec):
+            # One spelling of "left blank" per field (#2816): a field whose
+            # default is itself blank (``[]``, ``""``) stores that default, as
+            # a new node is seeded with, so a form posted unchanged stores
+            # what it was rendered from.  Copied, so no two nodes share a list.
+            return copy.deepcopy(spec.default)
+        return None
 
     if (
         isinstance(text, str)
@@ -196,6 +204,66 @@ def parse_value(spec: FieldSpec, raw: Any, *, present: bool) -> Any:
     if spec.kind == "route_trajectory":
         return parse_route_vertices(text)
     return text
+
+
+def _blank_default(spec: FieldSpec) -> bool:
+    """Whether *spec*'s default renders as a blank control (``[]``, ``""``)."""
+    default = spec.default
+    return isinstance(default, (list, tuple, str)) and len(default) == 0
+
+
+def _settled(spec: FieldSpec, value: Any, *, present: bool) -> Any:
+    """Return what *value* stored for *spec* means, as the compiler reads it.
+
+    An absent key is the field's default (the compiler's
+    ``params.get(name)``, coerced), and so is an optional field's ``None`` or
+    blank text -- for a field whose default is ``None`` that is ``None``
+    itself.  A required field's ``None`` is kept: the validator tells it from
+    the default.
+    """
+    if not present:
+        return spec.default
+    blank = value is None or (isinstance(value, str) and not value.strip())
+    if blank and not spec.required:
+        return spec.default
+    if spec.kind == "record_list" and isinstance(value, (list, tuple)):
+        return [
+            {
+                sub.name: _settled(sub, row.get(sub.name), present=sub.name in row)
+                for sub in spec.item_fields
+            }
+            if isinstance(row, Mapping)
+            else row
+            for row in value
+        ]
+    if isinstance(value, tuple):
+        return list(value)
+    return value
+
+
+def merge_params(
+    fields: "Sequence[FieldSpec]",
+    params: dict[str, Any],
+    parsed: Mapping[str, Any],
+) -> None:
+    """Store *parsed* -- a form's :func:`parse_params` -- into *params*.
+
+    A field whose posted value means what the stored one does is left as
+    stored: an absent key and its default, or an optional field's ``None``,
+    ``""`` and ``[]`` where that is its default, are one value to the
+    compiler.  So an inspector form posted unchanged leaves the node's params
+    exactly as they were and the draft is not saved (#2759, #2816), whichever
+    of those spellings a draft -- an older one, a starter, a hand-edited one
+    -- holds.
+    """
+    by_name = {spec.name: spec for spec in fields}
+    for name, value in parsed.items():
+        spec = by_name.get(name)
+        if spec is not None:
+            stored = _settled(spec, params.get(name), present=name in params)
+            if stored == _settled(spec, value, present=True):
+                continue
+        params[name] = value
 
 
 def parse_params(
