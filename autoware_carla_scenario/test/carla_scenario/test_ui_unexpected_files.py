@@ -1,17 +1,20 @@
 """A file on disk the viewer does not expect is no 500 (#2767).
 
-* A lone surrogate in a result (``"\\udce9"``, as ``json.dumps`` writes a
-  string of a name that is not UTF-8) or a file name that is not UTF-8 is
-  shown with U+FFFD; the file is still found by its name.
-* A SLURM manifest whose case index or stem makes a file name longer than
-  NAME_MAX is read as no manifest, or the stem as no stem, and a path the
-  system cannot look at is no case's file (``own_file``).
+* A lone surrogate is shown as U+FFFD on the pages and in the API's JSON:
+  one in a result or a SLURM record (``"\\udce9"``, which ``json.dumps``
+  writes of a string holding a name that is not UTF-8), and a file name
+  that is not UTF-8, whose case's files (result, trajectory log, recording)
+  are still found by their names.
+* A SLURM manifest whose case index makes a file name longer than NAME_MAX
+  is read as no manifest; one whose stem does is not used to name the
+  cases' files (they are matched instead); and a path the system cannot
+  look at is no case's file (``own_file``).
 * A batch case label numbered past int()'s digit limit does not break
   ``/compare``.
 * A task status whose ``done``, or a submission whose ``cases``, is not a
   list counts none in the SLURM status; ``chunks`` that are not a list are
   no tasks, a chunk that is not a list a task that runs no case, and a
-  chunk's item that is not an index no case.
+  chunk's item int() cannot read no case.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from fastapi.testclient import TestClient
 
 from autoware_carla_scenario.slurm.manifest import MANIFEST_VERSIONS
 from autoware_carla_scenario.ui import app as app_module
-from autoware_carla_scenario.ui import case_paths, cases, scanner
+from autoware_carla_scenario.ui import case_paths, cases, recording_files, scanner
 
 DATE = "2026-11-07"
 TIME = "12-00-00"
@@ -88,8 +91,17 @@ def test_a_file_name_not_utf8_is_shown_replaced_and_still_found(
     base: Path, client: TestClient
 ) -> None:
     result = json.dumps({"passed": True, "elapsed_seconds": 1.0})
-    _bytes_file(base / "outputs" / DATE / TIME, b"Caf\xe9_result.json", result)
-    _bytes_file(base / "multirun" / DATE / TIME / "0", b"Caf\xe9_result.json", result)
+    single = base / "outputs" / DATE / TIME
+    job = base / "multirun" / DATE / TIME / "0"
+    for directory in (single, job):
+        _bytes_file(directory, b"Caf\xe9_result.json", result)
+        _bytes_file(directory, b"Caf\xe9.trajectory.jsonl", '{"t": 0}\n')
+    _bytes_file(single, b"Caf\xe9.log", "log\n")
+    _bytes_file(single, b"Caf\xe9_coverage.json", "{}")
+    # A recording newer than its log, served as it is.
+    _bytes_file(single, b"Caf\xe9.rrd", "RRD")
+    log = os.stat(os.fsencode(single) + b"/Caf\xe9.trajectory.jsonl").st_mtime
+    os.utime(os.fsencode(single) + b"/Caf\xe9.rrd", (log + 1, log + 1))
     page = client.get("/")
     assert page.status_code == 200
     assert "Caf�" in page.text
@@ -107,6 +119,32 @@ def test_a_file_name_not_utf8_is_shown_replaced_and_still_found(
     assert files is not None
     assert files.result.is_file()
     assert case_paths.display_text(files.stem) == "Caf�"
+    # The case pages show its log and recording, and the command opening it.
+    for url in (
+        f"/session/single/{DATE}/{TIME}/0",
+        f"/session/multirun/{DATE}/{TIME}/0",
+    ):
+        page = client.get(url)
+        assert page.status_code == 200, url
+        assert "Caf�.trajectory.jsonl" in page.text, url
+    made = client.post(f"/api/recording/single/{DATE}/{TIME}/0")
+    assert made.status_code == 200
+    assert made.json()["path"].endswith("/Caf�.rrd")
+    served = client.get(f"/recording/single/{DATE}/{TIME}/0.rrd")
+    assert served.status_code == 200
+    assert served.content == b"RRD"
+    assert "Caf%EF%BF%BD.rrd" in served.headers["content-disposition"]
+
+
+def test_a_cached_recording_of_a_name_not_utf8_is_named(tmp_path: Path) -> None:
+    """Kept by the hash of the log's path as its bytes: a UTF-8 name keeps
+    the name it had."""
+    utf8 = recording_files.cached_recording_name(tmp_path / "Café.trajectory.jsonl")
+    raw = recording_files.cached_recording_name(
+        Path(os.fsdecode(os.fsencode(tmp_path) + b"/Caf\xe9.trajectory.jsonl"))
+    )
+    assert utf8.endswith(".rrd") and raw.endswith(".rrd")
+    assert utf8 != raw
 
 
 # ── A SLURM manifest naming files longer than NAME_MAX ──────────────────────
@@ -223,4 +261,31 @@ def test_chunks_that_are_not_lists_are_no_tasks(
     assert response.status_code == 200
     (submission,) = response.json()["submissions"]
     assert [task["cases"] for task in submission["tasks"]] == tasks
+    assert client.get(f"/session/batch/{DATE}/{TIME}").status_code == 200
+
+
+@pytest.mark.parametrize("where", ["label", "task", "result"])
+def test_a_lone_surrogate_in_a_slurm_record_is_shown_replaced(
+    base: Path, client: TestClient, where: str
+) -> None:
+    def text(name: str, key: str) -> str:
+        return name + ("\udce9" if key == where else "")
+
+    batch = _slurm_batch(base, [{"index": 0, "label": text("a/b", "label")}])
+    slurm = batch / "slurm"
+    (slurm / "submissions" / "0.json").write_text(
+        json.dumps({"index": 0, "cases": [0], "chunks": [[0]], "job_id": None})
+    )
+    (slurm / "tasks" / "0-0.json").write_text(
+        json.dumps({"state": "failed", "error": text("e", "task"), "done": []})
+    )
+    (slurm / "results" / "0.json").write_text(
+        json.dumps(
+            {"index": 0, "result": {"passed": False, "message": text("m", "result")}}
+        )
+    )
+    response = client.get(f"/api/slurm/{DATE}/{TIME}/status")
+    assert response.status_code == 200
+    assert "\ufffd" in response.text
+    assert "\udce9" not in response.text
     assert client.get(f"/session/batch/{DATE}/{TIME}").status_code == 200

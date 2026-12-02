@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shlex
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,12 +19,13 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
-    JSONResponse,
     Response,
     StreamingResponse,
 )
+from fastapi.responses import JSONResponse as _JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 from starlette.convertors import Convertor, register_url_convertor
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -105,13 +107,52 @@ register_url_convertor("index", _IndexConvertor())
 #: is bound to, which ``ui.main`` sets from ``--host`` (:mod:`..web_guard`).
 HOSTS = HostAllowlist()
 
-app = FastAPI(title="Scenario Result Viewer", lifespan=_lifespan)
+#: A lone surrogate, which UTF-8 cannot encode.
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+class JSONResponse(_JSONResponse):
+    """A JSON response whose lone surrogates are shown as U+FFFD: a name that
+    is not UTF-8, or a record holding ``"\\udce9"``, read by any of the
+    readers the API answers with (a SLURM batch's records, a recording's
+    path), would otherwise make encoding the body fail (#2767)."""
+
+    def render(self, content: Any) -> bytes:
+        text = json.dumps(
+            content,
+            ensure_ascii=False,
+            allow_nan=False,
+            indent=None,
+            separators=(",", ":"),
+        )
+        return _SURROGATE.sub("\ufffd", text).encode("utf-8")
+
+
+app = FastAPI(
+    title="Scenario Result Viewer",
+    lifespan=_lifespan,
+    default_response_class=JSONResponse,
+)
 # Refuses cross-site state changes and foreign Host names (DNS rebinding):
 # binding loopback keeps other machines out, not other sites' pages (#1844).
 # It also forbids framing either app on every response (clickjacking, #2053).
 app.add_middleware(RequestGuard, hosts=HOSTS)
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
+
+
+def _shown(value: Any) -> Any:
+    """What a template shows of *value*: a string with its lone surrogates as
+    U+FFFD (:func:`~.case_paths.display_text`), which a page could not
+    encode, whatever file it came from (a stem, a path, a record, #2767)."""
+    if isinstance(value, Markup):
+        return Markup(display_text(value))
+    if isinstance(value, str):
+        return display_text(value)
+    return value
+
+
+templates.env.finalize = _shown
 
 
 def _wants_page(request: Request) -> bool:

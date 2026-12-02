@@ -33,16 +33,16 @@ import re
 from pathlib import Path
 from typing import Any, TypeGuard
 
+from ..run_outputs import RUN_SUFFIXES
+
 # Whether a SLURM case's outcome is stale, compiled by the library check.
 from ..slurm.collect import _stale as _stale
 from ..slurm.collect import stale_reason as stale_reason
-from ..run_outputs import RUN_SUFFIXES
 from ..slurm.manifest import BatchLayout, verdict_of_document
 
 # The path guard, the case stems, a batch's stamp and the overrides a session's jobs
 # share, compiled by the library check; every name stays importable from here.
 from .case_paths import _COMPONENT as _COMPONENT
-from .case_paths import MAX_INDEX
 from .case_paths import _COVERAGE as _COVERAGE
 from .case_paths import _only_case as _only_case
 from .case_paths import _RESULT as _RESULT
@@ -57,11 +57,13 @@ from .case_paths import _stems_in as _stems_in
 from .case_paths import _summary_is_current as _summary_is_current
 from .case_paths import batch_stamp as batch_stamp
 from .case_paths import contained as contained
-from .case_paths import display_text
 from .case_paths import job_dir as job_dir
 from .case_paths import own_file
 from .case_paths import session_dir as session_dir
 from .case_paths import stem_order as stem_order
+
+# The largest case index and what a page shows of a string (#2767).
+from .case_paths import MAX_INDEX, display_text
 
 __all__ = [
     "SESSION_TYPES",
