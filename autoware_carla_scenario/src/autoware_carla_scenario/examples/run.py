@@ -1344,14 +1344,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
             DriverClientConfig,
         )
 
-        driver_cfg = cfg.get("driver")
-        if driver_cfg is None:
-            msg = (
-                "ego.entity=carla_driver requires the 'driver' config group. "
-                "Add 'driver: default' to the defaults list."
-            )
-            raise ValueError(msg)
-
+        driver_cfg = _entity_group(cfg, "carla_driver", "driver")
         driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
         # ``driver.control: null`` means the default gains, as ``ros2.control`` does.
         control = _control_config(driver_dict, "driver")
@@ -1391,14 +1384,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
         )
         from autoware_carla_scenario.ros2 import Ros2EgoConfig  # noqa: PLC0415
 
-        ros2_cfg = cfg.get("ros2")
-        if ros2_cfg is None:
-            msg = (
-                "ego.entity=ros2 requires the 'ros2' config group. "
-                "Add 'ros2: default' to the defaults list."
-            )
-            raise ValueError(msg)
-
+        ros2_cfg = _entity_group(cfg, "ros2", "ros2")
         if not _paced(cfg):
             # Freshness is judged in simulation time while the nodes publish on
             # the wall clock: unpaced, a 10 Hz node's commands land more than
@@ -3042,6 +3028,10 @@ def _check_odd_spec(spec: str | None) -> None:
         resolve_odd(spec)
     except (ImportError, ValueError) as exc:
         raise ValueError(f"odd: {exc}") from None
+    except Exception as exc:  # noqa: BLE001 -- a builder's own code may raise any
+        # A scenario package's builder (``odd=json:loads`` raises a TypeError)
+        # is refused as a YAML file is, its exception named (#2791).
+        raise ValueError(f"odd: {type(exc).__name__}: {exc}") from None
 
 
 def check_batch_configs(
@@ -3900,13 +3890,12 @@ def _check_driver_settings(cfg: DictConfig) -> None:
     """
     if _ego_entity_setting(cfg) != "carla_driver":
         return
-    driver_cfg = cfg.get("driver")
-    if driver_cfg is None:
-        return  # Refused, with its remedy, by build_ego_entity.
+    driver_cfg = _entity_group(cfg, "carla_driver", "driver")
     from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
 
     driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
     _control_config(driver_dict, "driver")
+    _lateral_config(driver_dict)
     driver = DriverClientConfig.from_mapping(driver_dict)
     # Built to be checked, and dropped: no bridge server is started (#2791).
     _driver_bridge_config(driver_dict)
@@ -3920,6 +3909,24 @@ def _check_driver_settings(cfg: DictConfig) -> None:
             "from its renderer_data: driver.lidars needs "
             "driver.send_renderer_data"
         )
+
+
+def _entity_group(cfg: DictConfig, entity: str, group: str) -> Any:
+    """The config group *group* the ego entity *entity* is built from
+    (``driver`` for ``carla_driver``, ``ros2`` for ``ros2``), read as
+    :func:`build_ego_entity` and the checks read it.
+
+    Raises:
+        ValueError: naming the group, when the config has none (``~driver``,
+            #2791).
+    """
+    group_cfg = cfg.get(group)
+    if group_cfg is None:
+        raise ValueError(
+            f"ego.entity={entity} requires the '{group}' config group. "
+            f"Add '{group}: default' to the defaults list."
+        )
+    return group_cfg
 
 
 def _lateral_config(section: Mapping[str, Any]) -> "LateralChainConfig":
@@ -3990,9 +3997,7 @@ def _check_ros2_settings(cfg: DictConfig) -> None:
     """
     if _ego_entity_setting(cfg) != "ros2":
         return
-    ros2_cfg = cfg.get("ros2")
-    if ros2_cfg is None:
-        return  # Refused, with its remedy, by build_ego_entity.
+    ros2_cfg = _entity_group(cfg, "ros2", "ros2")
     from autoware_carla_scenario.ros2 import Ros2EgoConfig  # noqa: PLC0415
 
     ros2_dict = _to_dict(ros2_cfg)

@@ -558,6 +558,9 @@ probes:
   can still read a source pinned to a full commit id, from a cache filled
   beforehand (`scenario-odd show urban.yaml` with the same cache directory)
   and mounted at `$AUTOWARE_CARLA_SCENARIO_ODD_CACHE`.
+- The ODD is read before anything runs, where the run starts: a SLURM or
+  Flyte batch reads it on the host it is submitted from (#2791), so its git
+  sources are fetched there too, and again by each task on its node.
 - The commit each source was read at is written to the coverage file (the
   ODD's `sources`), and `scenario-coverage` lists it, warning when the merged
   runs read different commits of a source.

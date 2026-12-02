@@ -651,7 +651,30 @@ def test_a_single_run_refuses_a_launcher_its_config_selects() -> None:
             ["ego.spawn_lanelet_id=null"],
             r"ego\.spawn_lanelet_id must be a lanelet id \(a whole number\), got None",
         ),
+        # The build's lateral chain and entity groups, read by the check too.
+        (
+            ["ego.entity=carla_driver", "driver.lateral=1"],
+            r"driver\.lateral must be a mapping",
+        ),
+        (
+            ["ego.entity=carla_driver", "driver.lateral.controller=nosuch"],
+            r"driver\.lateral\.controller must be one of",
+        ),
+        (
+            ["ego.entity=carla_driver", "++driver.lateral.nosuch=1"],
+            r"driver\.lateral\.nosuch: Unknown LateralChainConfig key",
+        ),
+        (
+            ["ego.entity=carla_driver", "~driver"],
+            r"ego\.entity=carla_driver requires the 'driver' config group",
+        ),
+        (
+            ["ego.entity=ros2", "~ros2"],
+            r"ego\.entity=ros2 requires the 'ros2' config group",
+        ),
         (["odd=/no/such.yaml"], r"odd: cannot read /no/such\.yaml"),
+        # A builder's own exception, whatever it is.
+        (["odd=json:loads"], r"odd: TypeError: loads\(\) missing"),
         (["odd=no_such_odd"], r"odd: no ODD named 'no_such_odd'"),
         (
             ["entity.ground_projection_ray_distance_upper=true"],
@@ -684,6 +707,7 @@ def test_the_batch_check_refuses_what_the_build_refuses(
         ["ego.entity=carla_driver", "++driver.bridge.address=localhost:50060"],
         # Another entity's settings, which build_ego_entity does not read.
         ["autoware.liveness_timeout_s=nan", "hils.port=0"],
+        ["~driver", "~ros2"],
     ],
 )
 def test_the_checks_read_only_the_selected_entity(
@@ -706,6 +730,9 @@ def test_the_checks_build_the_ego_as_the_run_does(
         (["ego.entity=hils", "hils.port=0"], r"hils\.port"),
         (["ego.entity=carla_driver", "++driver.bridge.address=1"], r"driver\.bridge"),
         (["ego.entity=autoware", "autoware.ready_timeout_ticks=-1"], r"autoware\."),
+        (["ego.entity=carla_driver", "driver.lateral=1"], r"driver\.lateral"),
+        (["ego.entity=carla_driver", "~driver"], r"'driver' config group"),
+        (["ego.entity=ros2", "~ros2"], r"'ros2' config group"),
     ):
         with pytest.raises(ValueError, match=message):
             run.build_ego_entity(_shipped(overrides))

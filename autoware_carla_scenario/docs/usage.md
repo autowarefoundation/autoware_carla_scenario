@@ -1277,7 +1277,11 @@ entity (`autopilot`, `autoware`, `carla_driver`, `ros2`, `hils`), and a
 entity `ego.entity` selects are refused up front too, as building it would
 refuse them (#2791): `driver.*` (and `driver.bridge.*`) for `carla_driver`,
 `ros2.*` for `ros2`, `hils.*` for `hils` and the `autoware.*` bridge
-settings for `autoware`, with or without an `autoware.launcher`.
+settings for `autoware`, with or without an `autoware.launcher`; so is an
+entity whose group the config leaves out (`ego.entity=carla_driver ~driver`).
+The lanelet sweeper cannot see a scenario package's own `build_scenario_fn`:
+under it, a null spawn in the base config needs a sweep that sets
+`ego.spawn_lanelet_id` (`sweep.constraints` or `sweep.route`).
 
 #### Entity Configuration
 
