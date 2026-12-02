@@ -1820,6 +1820,44 @@ def test_a_secret_named_argument_is_filtered(text: str, want: str) -> None:
     assert crash_report._scrub_argument(text) == want
 
 
+def test_secret_named_pairs_of_the_log_are_sent_filtered_and_written_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sentry_sdk.transport import Transport
+
+    sent: list[Any] = []
+
+    class Recorder(Transport):
+        def capture_envelope(self, envelope: Any) -> None:
+            sent.append(envelope)
+
+    with _installed(tmp_path, monkeypatch):
+        sentry_sdk.get_client().transport.upstream = Recorder()  # type: ignore[union-attr]
+        log = logging.getLogger("autoware_carla_scenario.test")
+        log.warning("  sweep case  : %s", "db.password=HUNTER3 seed=3")
+        log.warning("password: HUNTER4")
+        log.warning("lane_key: kept-lane author: kept-author")
+        report = crash_report.capture(_caught())
+    assert report is not None
+    written = (report / "log.txt").read_text()
+    assert "db.password=HUNTER3" in written and "password: HUNTER4" in written
+    (envelope,) = sent
+    for item in envelope.items:
+        data = item.get_bytes()
+        assert b"HUNTER3" not in data and b"HUNTER4" not in data, item.headers
+    files = {
+        item.headers["filename"]: item.get_bytes().decode()
+        for item in envelope.items
+        if item.type == "attachment"
+    }
+    assert "db.password=[Filtered] seed=3" in files["log.txt"]
+    assert "password: [Filtered]" in files["log.txt"]
+    assert "lane_key: kept-lane author: kept-author" in files["log.txt"]
+    event = envelope.get_event()
+    messages = [c.get("message") for c in event["breadcrumbs"]["values"]]
+    assert "password: [Filtered]" in messages
+
+
 def test_an_unclosed_quoted_value_does_not_eat_the_next_pair() -> None:
     assert (
         crash_report._scrub_text("{'token': 'unclosed, 'x': 1}")

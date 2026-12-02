@@ -227,12 +227,16 @@ The rule applies to:
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
   the sent `repro.sh`, written again from that, says to put the values back;
+- the breadcrumbs' messages, and the sent `log.txt`: a `name=value`, a
+  `repr()` pair as above, or a `name: value` (whose value runs to the end of
+  the line) named like a secret, such as a logged `db.password=...` of a
+  sweep case;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` (a config that holds none is written as composed).
 
 It filters the event once, before it is written, so `event.json` and the
 sent event are filtered alike, and `config.yaml` is the same file written
-and sent. The `context.json` and `repro.sh` written to disk, including those
+and sent. The `log.txt`, `context.json` and `repro.sh` written to disk, including those
 of a native-crash report (which is never sent), keep the arguments as given,
 so they can run the case again.
 

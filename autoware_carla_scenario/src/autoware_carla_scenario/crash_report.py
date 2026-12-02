@@ -74,8 +74,9 @@ breadcrumb's data, of the contexts or of a dict nested in any of them, such
 a pair in the ``repr()`` text the SDK writes for what it does not walk, and
 such a key of ``config.yaml`` -- written and sent alike -- and, in the sent
 ``context.json`` and ``repro.sh`` only, such an argument or override
-(``db.password=``, ``+api_token=``; :func:`_scrubbed_context`): the files
-written keep them, to run the case again (:func:`_scrub_dict`,
+(``db.password=``, ``+api_token=``; :func:`_scrubbed_context`), and in the
+breadcrumbs' messages and the sent ``log.txt``, such a ``name=value`` or
+``name: value`` (:func:`_scrub_log_text`): the files written keep them, to run the case again (:func:`_scrub_dict`,
 :func:`_scrub_text`, :func:`_scrubbed_config_yaml`, :func:`_locals_option`,
 #2725).
 """
@@ -389,6 +390,28 @@ def _scrub_text(text: str) -> str:
     return "".join(out)
 
 
+#: The ``name: `` of a ``name: value`` in a log line (or YAML).
+_LOG_NAME = re.compile(r"(?<![\w'\"])([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
+
+
+def _scrub_log_text(text: str) -> str:
+    """*text*, log lines, with every secret-named pair filtered: a
+    ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
+    ``name: value``, whose value runs to the end of the line -- what a run
+    that logs its overrides or config would otherwise send (#2725)."""
+    lines = []
+    for line in _scrub_text(text).split("\n"):
+        for match in _LOG_NAME.finditer(line):
+            name = match.group(1)
+            if _named_like_a_secret(name) or _named_like_a_secret(
+                name.rsplit(".", 1)[-1]
+            ):
+                line = line[: match.end()] + _FILTERED
+                break
+        lines.append(line)
+    return "\n".join(lines)
+
+
 #: A command-line argument that sets a value: Hydra's ``key=value``,
 #: ``+key=``, ``++key=``, ``~key=``, or a ``--flag=value``; the key may be
 #: dotted (``db.password``).
@@ -518,6 +541,9 @@ def _scrub_event(event: Any) -> None:
     for crumb in crumbs or ():
         if isinstance(crumb, dict):
             _scrub_dict(crumb.get("data"))
+            message = crumb.get("message")
+            if isinstance(message, str):
+                crumb["message"] = _scrub_log_text(message)
     for section in ("exception", "threads"):
         found: Any = event.get(section)
         values: Any = found.get("values") if isinstance(found, dict) else None
@@ -708,7 +734,8 @@ class _LocalTransport(Transport):
 def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
     """*envelope* with only what :attr:`Settings.send_items` sends, and
     ``context.json`` and ``repro.sh`` with every secret-named argument's value
-    ``[Filtered]`` (:func:`_scrubbed_context`, #2725)."""
+    ``[Filtered]`` (:func:`_scrubbed_context`), and ``log.txt`` with every
+    secret-named pair's (:func:`_scrub_log_text`, #2725)."""
     left_out = settings.items - settings.send_items
     sent = Envelope(headers=dict(envelope.headers))
     context: dict[str, Any] | None = None
@@ -732,6 +759,9 @@ def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
         data = item.get_bytes()
         if name == "context.json" and context is not None:
             data = json.dumps(context, indent=2).encode()
+        elif name == "log.txt":
+            # The file written keeps every line whole (#2725).
+            data = _scrub_log_text(data.decode("utf-8", "replace")).encode()
         elif name == "repro.sh":
             if context is None:
                 continue  # nothing to write it again from: not sent
