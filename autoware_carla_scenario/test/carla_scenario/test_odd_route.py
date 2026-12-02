@@ -550,6 +550,93 @@ class TestALegBehindItsStart:
         assert [p.s for p in poses] == [8.0, 6.0, 4.0, 2.0]
 
 
+class TestALegBehindItsStartOnTheLaneBeside:
+    """A stop behind the one before it on a lane beside it is not reached by
+    changing lanes there and driving backwards (#2807): round a loop, as on
+    the same lanelet, or no route at all."""
+
+    def test_round_the_loop(self, nishishinjuku: tuple[Any, Any]) -> None:
+        from autoware_carla_scenario.odd.route_plan import route_lanelets, route_poses
+
+        # 130 and 131 run side by side on the block LOOP goes round.
+        lanelet_map, graph = nishishinjuku
+        assert graph.right(lanelet_map.laneletLayer[130]).id == 131
+        start = Lanelet2Pose(130, 0.8 * _length(nishishinjuku, 130))
+        goal = Lanelet2Pose(131, 0.2 * _length(nishishinjuku, 131))
+        route = PlannedRoute(start=start, goal=goal)
+        ids = [int(ll.id) for ll in route_lanelets(route, *nishishinjuku)]
+        assert ids == [130, 131, 305, 285, 299, 130, 131]
+        planned = plan_route(route, *nishishinjuku)
+        assert [i for i, _ in planned] == ids
+        # Round the block, not 0 m.
+        assert sum(m for _, m in planned) > 100.0
+        poses = route_poses(route, *nishishinjuku, 5.0)
+        assert poses[0] == start and poses[-1] == goal
+        # Never back along 131 from where the lane change joins it.
+        first = [p.s for p in poses[: [p.lanelet_id for p in poses].index(305)]]
+        on_131 = first[1:]
+        assert on_131 == sorted(on_131)
+        assert on_131[0] >= _abreast_of(nishishinjuku, 130, start.s, 131) - 1e-6
+
+    def test_no_loop_back_is_no_path(self, nishishinjuku: tuple[Any, Any]) -> None:
+        from autoware_carla_scenario.odd.route_plan import route_lanelets, route_poses
+
+        lanelet_map, graph = nishishinjuku
+        assert graph.left(lanelet_map.laneletLayer[4]).id == 3
+        route = PlannedRoute(start=Lanelet2Pose(4, 50.0), goal=Lanelet2Pose(3, 10.0))
+        # As on the lanelet itself: 4 has no loop back round.
+        with pytest.raises(RouteError, match="no route from lanelet 4 back round"):
+            plan_route(
+                PlannedRoute(start=route.start, goal=Lanelet2Pose(4, 10.0)),
+                *nishishinjuku,
+            )
+        with pytest.raises(RouteError, match=r"lanelet 3 \(goal is behind"):
+            plan_route(route, *nishishinjuku)
+        with pytest.raises(RouteError):
+            route_lanelets(route, *nishishinjuku)
+        with pytest.raises(RouteError):
+            route_poses(route, *nishishinjuku, 5.0)
+        # Straight there, for whatever follows the poses.
+        assert route_poses(route, *nishishinjuku, 5.0, straight_legs=True) == [
+            Lanelet2Pose(3, 10.0)
+        ]
+
+    def test_a_waypoint_behind_on_the_lane_beside(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        with pytest.raises(RouteError, match="waypoint 1 is behind"):
+            plan_route(
+                PlannedRoute(
+                    start=Lanelet2Pose(4, 50.0),
+                    via=(Lanelet2Pose(3, 10.0),),
+                    goal=Lanelet2Pose(3, 60.0),
+                ),
+                *nishishinjuku,
+            )
+
+    @pytest.mark.parametrize(
+        ("start", "goal"),
+        [(0.2, 0.8), (0.5, 0.5), (0.8, 0.95)],
+        ids=["ahead", "abreast", "ahead-past-the-middle"],
+    )
+    def test_ahead_on_the_lane_beside_is_a_lane_change(
+        self, nishishinjuku: tuple[Any, Any], start: float, goal: float
+    ) -> None:
+        route = PlannedRoute(
+            start=Lanelet2Pose(130, start * _length(nishishinjuku, 130)),
+            goal=Lanelet2Pose(131, goal * _length(nishishinjuku, 131)),
+        )
+        assert [i for i, _ in plan_route(route, *nishishinjuku)] == [130, 131]
+
+    def test_a_lane_change_after_another_lanelet_is_from_its_start(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """Only the first lanelet is entered part-way: a lane change from a
+        lanelet the leg follows on to starts where that lanelet does."""
+        route = PlannedRoute(start=Lanelet2Pose(299, 5.0), goal=Lanelet2Pose(131, 0.0))
+        assert [i for i, _ in plan_route(route, *nishishinjuku)] == [299, 130, 131]
+
+
 # ---------------------------------------------------------------------------
 # The verdict
 # ---------------------------------------------------------------------------

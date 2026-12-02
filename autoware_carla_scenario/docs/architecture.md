@@ -1471,7 +1471,10 @@ once `setup()` returns, refuses one that has none. An ego driven by the TrafficM
 a driver policy reads no goal, so a scenario may name none and the routing action is
 simply not registered. The goal reaches the ego config from `ego.goal_lanelet_id` or from
 the scenario itself — `IntersectionPassingScenario` derives it from the route it asserts,
-through `BaseScenario.derive_goal_from_route()`. A scenario keeps a copy of the
+through `BaseScenario.derive_goal_from_route()` (and its waypoints through
+`derive_waypoints_from_route()`, which reads the route from the lanelet after
+the spawn's, as a `DeclarativeScenario` does; a goal derived at the start of the
+spawn lanelet would be behind the spawn and is refused). A scenario keeps a copy of the
 `EgoConfig` it is built with (`scenario.ego_config`), so the goal, the waypoints and the
 snapped spawn it writes stay its own: two scenarios built from one config (the
 `CarlaScenarioFixture` example) do not drive each other's route. The copy is an
