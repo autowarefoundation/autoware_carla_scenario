@@ -42,6 +42,7 @@ from .config import TrafficManagerBackendConfig
 from .final_approach import APPROACH_SPEED_MPS, FinalApproach, lane_changes
 from .parameters import VEHICLE_BOUNDS, Spread, VehicleParameters
 from ..utils.clearance import HIDDEN_BELOW_M
+from ..seed import TRAFFIC_PARAMETERS_STREAM, derived_seed
 from ..world_reset import episode_of
 from ..visibility import (
     DEFAULT_DECEL,
@@ -1935,7 +1936,13 @@ class TrafficManagerBackend(TrafficBackend):
         if tm is None:
             return
         if self._draws is None:
-            self._draws = random.Random(self._random_seed)
+            # A stream of the run's seed of their own, not the seed itself,
+            # which a traffic source (where a vehicle spawns) and the other
+            # consumers of the seed derive theirs from (#2798).
+            seed = self._random_seed
+            self._draws = random.Random(
+                None if seed is None else derived_seed(seed, TRAFFIC_PARAMETERS_STREAM)
+            )
         rng: random.Random = self._draws
         vehicle = _vehicle(actor)
         actor_id = int(actor.id)

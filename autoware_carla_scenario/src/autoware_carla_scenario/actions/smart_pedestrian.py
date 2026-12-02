@@ -40,7 +40,7 @@ from ..pedestrian.skeleton import Vector, directions_from_joints
 from ..prepare.declare import need_prepare
 from ..prepare.pool import running_backend
 from ..kinematics.walker_motion import world_seconds
-from ..seed import check_seed, resolve_seed
+from ..seed import SMART_PEDESTRIAN_STREAM, check_seed, derived_seed, resolve_seed
 from .base import BaseAction, TickTiming
 
 logger = logging.getLogger(__name__)
@@ -117,7 +117,12 @@ class SmartPedestrianControllerAction(BaseAction):
             from the working directory.
         duration_s: Stop after this many simulated seconds.
         seed: The seed of the generator's draws; ``None`` (the default)
-            takes the run's seed (:func:`~autoware_carla_scenario.seed.resolve_seed`).
+            follows the run's seed (:func:`~autoware_carla_scenario.seed.resolve_seed`)
+            through a stream of it keyed by *label*
+            (:func:`~autoware_carla_scenario.seed.derived_seed`), so two
+            pedestrians following the run's seed move apart, and neither
+            draws what another consumer of the run's seed does (#2798).  A
+            seed given is the generator's seed as it is.
         overrides: Take over a control domain of the pedestrian another
             action holds (:attr:`~BaseAction.overrides`).
 
@@ -140,7 +145,8 @@ class SmartPedestrianControllerAction(BaseAction):
     _speed_ms: float
     _keyframes: tuple["_Keyframe", ...]
     _duration_s: Optional[float]
-    _seed: int
+    _seed: int  # the seed given, or the run's
+    _draw_seed: int  # the generator's: _seed, or a stream of the run's
     _poser: WalkerPoser
     _client: Optional[PedestrianMotionClient]
     _session: str
@@ -228,6 +234,13 @@ class SmartPedestrianControllerAction(BaseAction):
         # None takes the run's seed, as the other actions that draw do
         # (:mod:`~autoware_carla_scenario.seed`, #1835).
         self._seed = resolve_seed(seed)
+        # The run's seed is every consumer's: a stream of it keyed by the
+        # label, so two pedestrians following it do not move alike (#2798).
+        self._draw_seed = (
+            self._seed
+            if seed is not None
+            else derived_seed(self._seed, SMART_PEDESTRIAN_STREAM, self.label)
+        )
         self._poser = WalkerPoser(self._entity_name, "SmartPedestrianControllerAction")
         self._client = None
         self._session = ""
@@ -309,7 +322,7 @@ class SmartPedestrianControllerAction(BaseAction):
             self._session,
             (x, y),
             heading,
-            seed=self._seed,
+            seed=self._draw_seed,
             texts=[
                 TextSpan(start_frame=int(round(at * info.fps)), text=text)
                 for at, text in self._texts

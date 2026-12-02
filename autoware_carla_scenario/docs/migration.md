@@ -1,5 +1,33 @@
 # Migrating
 
+## Seeded random streams are independent
+
+Every consumer of a run's seed now draws from a stream of it of its own
+(`autoware_carla_scenario.seed.derived_seed`, #2798,
+[One Seed for the Whole Run](usage.md#one-seed-for-the-whole-run)), where
+several seeded `random.Random` with the seed itself or `seed + 1` / `seed + 2`:
+within a run, where background traffic spawns and how it drives were drawn
+from the same stream, and run `s`'s streams were run `s + 1`'s and
+`s + 2`'s. The streams are now independent, within a run and across runs.
+
+A run still repeats from its seed, but for the same seed these draw
+differently from earlier versions:
+
+- the TrafficManager's (and the `hybrid` backend's) vehicles' traffic
+  parameters (speed factor, gaps, ...);
+- the SUMO backend's routes and spawn choices and its road users' parameter
+  draws, and the `hybrid` backend's routes (SUMO's own `--seed` is unchanged);
+- background traffic (`background_traffic`, with or without its `seed`) and
+  every `TrafficSourceAction`, whose stream is keyed by its label too: the
+  config's rate source now takes `background_traffic.seed` itself, not one
+  past it;
+- a `SmartPedestrianControllerAction` and an `AdversarialTrafficAction`
+  built with `seed=None`, whose streams are keyed by their label, so two of
+  one kind no longer draw alike. Given a `seed`, they draw as before.
+
+There is nothing to change in a config or a scenario; re-run a seed whose
+traffic a result was compared against to get its new reference.
+
 ## Scenario documents read integers as YAML 1.2
 
 A scenario document reads integers as YAML 1.2 does (#2771,

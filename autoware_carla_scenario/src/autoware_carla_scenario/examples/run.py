@@ -156,7 +156,7 @@ from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SETTINGS,
     scenario_hash,
 )
-from autoware_carla_scenario.seed import DEFAULT_SEED, MAX_SEED, set_run_seed
+from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
 from autoware_carla_scenario.server import fog_density_scale_args
 from autoware_carla_scenario.t4 import T4Recorder, T4Settings, T4UnavailableError
 from autoware_carla_scenario.t4_scene import T4SceneExporter
@@ -4668,9 +4668,11 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
             source_action(
                 initial=0,
                 rate=rate,
-                # One past the initial vehicles' seed, wrapped into the seed
-                # range: MAX_SEED's successor is 0, not a seed refused (#1560).
-                seed=(seed + 1) % (MAX_SEED + 1),
+                # The same seed: each source draws from a stream of it keyed
+                # by its label (seed.derived_seed), so the two place apart,
+                # and no run's source draws another run's (seed + 1 was the
+                # next run's initial vehicles' seed, #2798).
+                seed=seed,
                 label="background_source",
             )
         )

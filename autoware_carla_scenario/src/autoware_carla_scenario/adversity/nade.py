@@ -47,7 +47,15 @@ import random
 from dataclasses import dataclass
 from typing import Optional
 
-from ..seed import MAX_SEED, check_whole_number
+from ..seed import (
+    MAX_SEED,
+    NADE_DRAWS_STREAM,
+    NADE_RESPONSES_STREAM,
+    NADE_TRIGGERS_STREAM,
+    check_whole_number,
+    derived_seed,
+    fnv1a_32,
+)
 from .avoidance import (
     AVOID,
     DEFAULT_AVOIDANCE,
@@ -248,9 +256,6 @@ _TRIGGER_BASE = _STREAM_BASE + _STREAMS * (MAX_SEED + 1)
 #: How many triggers a run's seed tells apart: a trigger key is below it.
 _TRIGGER_KEYS = 1 << 30
 
-_FNV_OFFSET = 2166136261
-_FNV_PRIME = 16777619
-
 
 def trigger_key(text: str) -> int:
     """A whole number from 0 to ``2**30 - 1`` that *text* names, the same in
@@ -260,9 +265,7 @@ def trigger_key(text: str) -> int:
     ``hash()``, which CPython salts per process (so a run would not repeat
     from its seed) and Codon computes differently.
     """
-    number = _FNV_OFFSET
-    for char in text:
-        number = ((number ^ ord(char)) * _FNV_PRIME) & 0xFFFFFFFF
+    number = fnv1a_32(text)
     return (number ^ (number >> 30)) & (_TRIGGER_KEYS - 1)
 
 
@@ -347,6 +350,10 @@ class ImportanceSampler:
             crosser's wait).
         settings: NADE's numbers.
         thresholds: The triggers' numbers.
+        label: ``None`` (default) draws from *seed*'s own NADE streams
+            (:func:`stream_seed`); a label draws from streams keyed by it
+            too (:func:`~..seed.derived_seed`), so two samplers following
+            the run's seed -- two actions of one kind -- draw apart (#2798).
     """
 
     settings: NadeSettings
@@ -362,6 +369,8 @@ class ImportanceSampler:
         seed: int = 0,
         settings: NadeSettings = DEFAULT_NADE,
         thresholds: TriggerThresholds = DEFAULT_THRESHOLDS,
+        *,
+        label: Optional[str] = None,
     ) -> None:
         self.settings = settings
         self.thresholds = thresholds
@@ -369,9 +378,18 @@ class ImportanceSampler:
         # Apart, so a trigger's draw (a jaywalker's speed, say) or a victim's
         # response does not shift the sampling's sequence; and apart across
         # seeds, so no stream of one run is another run's (#2024).
-        self._draws = random.Random(stream_seed(seed, _DRAWS))
-        self._triggers = random.Random(stream_seed(seed, _TRIGGERS))
-        self._responses = random.Random(stream_seed(seed, _RESPONSES))
+        if label is None:
+            self._draws = random.Random(stream_seed(seed, _DRAWS))
+            self._triggers = random.Random(stream_seed(seed, _TRIGGERS))
+            self._responses = random.Random(stream_seed(seed, _RESPONSES))
+        else:
+            self._draws = random.Random(derived_seed(seed, NADE_DRAWS_STREAM, label))
+            self._triggers = random.Random(
+                derived_seed(seed, NADE_TRIGGERS_STREAM, label)
+            )
+            self._responses = random.Random(
+                derived_seed(seed, NADE_RESPONSES_STREAM, label)
+            )
         self._sampled_at = -math.inf
 
     def cooling(self, elapsed: float) -> bool:
