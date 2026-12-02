@@ -2501,9 +2501,9 @@ cannot read 2020-12 tuples.</p>
 The records marked (2) in the table below that are not in that list
 (<code>rear_axle</code>, <code>turn_indicators</code>, <code>plan</code>, <code>adversity</code>, <code>waypoint_arrival</code>, <code>collision</code>, <code>walker_fallen</code>, <code>metric</code>,
 <code>spawn</code>, <code>despawn</code>, <code>run</code>, <code>sensors</code>) came later within version 2: a reader of version 2 that does not
-know one skips it. So did the <code>tick</code>'s optional <code>angular_velocity</code> field and
-the <code>collision</code>'s optional <code>start_frame</code> field: a file written before one has
-none.
+know one skips it. So did the <code>tick</code>'s optional <code>angular_velocity</code> field,
+the <code>collision</code>'s optional <code>start_frame</code> field and the <code>adversity</code>'s optional
+<code>run_weight</code> field: a file written before one has none.
 Every change keeps the records there are: a new version adds records (and
 optional fields), so a reader that skips the <code>type</code>s and ignores the fields
 it does not know reads any later file.</p>
@@ -2621,7 +2621,7 @@ lines, and last a <code>condition</code> line for each condition that changed. A
 <tr>
 <td><code>adversity</code> (2)</td>
 <td>on the tick NADE samples an adversity (<code>AdversarialTrafficAction</code>)</td>
-<td><code>frame</code>, <code>t</code>, <code>label</code> (the action's), <code>agent</code>, <code>kind</code> (<code>AdversityKind</code>), <code>location</code> (<code>AdversityLocation</code>), <code>probability</code> (<code>p</code>, cut for an unavoidable one), <code>is_probability</code> (<code>q</code>), <code>weight</code> (the run's, once sampled), <code>avoidable</code>, <code>victims</code>, <code>response</code> (<code>avoid</code>, <code>accept</code> or empty)</td>
+<td><code>frame</code>, <code>t</code>, <code>label</code> (the action's), <code>agent</code>, <code>kind</code> (<code>AdversityKind</code>), <code>location</code> (<code>AdversityLocation</code>), <code>probability</code> (<code>p</code>, cut for an unavoidable one), <code>is_probability</code> (<code>q</code>), <code>weight</code> (the sampling action's own, <code>AdversarialTrafficAction.weight</code>, once sampled: a factor of the run's, the whole of it only when no other action samples importance-sampled), <code>avoidable</code>, <code>victims</code>, <code>response</code> (<code>avoid</code>, <code>accept</code> or empty), <code>run_weight</code> (optional: the run's weight so far, <code>BaseScenario.importance_sampling_weight</code> at the end of the tick -- every action's sampling up to and including that tick; NADE keeps multiplying it by <code>(1-p)/(1-q)</code> on later ticks, so the run's final weight, to reweight a run with, is the <code>importance_sampling_weight</code> metric (or the coverage file's <code>outcome.weight</code>))</td>
 </tr>
 <tr>
 <td><code>waypoint_arrival</code> (2)</td>
@@ -2669,7 +2669,7 @@ generated types keep them as tuples where the target language has them.</p>
   are world-frame m/s (an angular velocity, world-frame deg/s, a pseudovector:
 into a right-handed frame its <code>x</code> and <code>z</code> flip, not its <code>y</code>). Every float is
 rounded to 3 decimals, but for the values of a <code>metric</code> record and the
-<code>probability</code>, <code>is_probability</code> and <code>weight</code> of an <code>adversity</code> record, written
+<code>probability</code>, <code>is_probability</code>, <code>weight</code> and <code>run_weight</code> of an <code>adversity</code> record, written
 as they were computed (an importance-sampling weight, or the probability of a
 rare adversity, is far smaller than a thousandth); their <code>t</code> is rounded as
 every other.</li>
@@ -2857,7 +2857,7 @@ change that a reader of the last version could not skip over is a new
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 08:28:48 UTC"><span class="timeago" datetime="2026-12-02T08:28:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 08:28:48 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 22:24:35 UTC"><span class="timeago" datetime="2026-12-02T22:24:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 22:24:35 UTC">2026-12-02</span>
   </span>
 
     
