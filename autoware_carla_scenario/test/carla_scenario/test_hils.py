@@ -963,6 +963,67 @@ def test_wall_clock_lidar_revolutions_are_dated_by_their_measurement(
         receiver.close()
 
 
+def test_wall_clock_lidar_survives_an_empty_revolution(world: _World) -> None:
+    # A revolution without a point (every ray dropped, only sky in view) has
+    # no time of its own: dated NaN, it dated every later revolution NaN and
+    # silenced the LiDAR for the rest of the scenario (#2742).
+    url = _mem()
+    receiver = hilspy.open(url, "lidar:vlp16", frame="packet")
+    bridge = _bridge(
+        {
+            "clock": "wall",
+            "devices": {
+                "lidar": {
+                    "url": url,
+                    "codec": "lidar:vlp16",
+                    "sensor": {
+                        "blueprint": "sensor.lidar.ray_cast",
+                        "attributes": {"rotation_frequency": 10, "channels": 16},
+                    },
+                }
+            },
+        },
+        world,
+    )
+    try:
+        world.tick()
+        bridge.step()
+        [sensor] = world.sensors
+        assert sensor.callback is not None
+        [device] = bridge._sensors
+        for t in (0.05, 0.10, 0.15, 0.20):
+            sensor.callback(
+                types.SimpleNamespace(
+                    timestamp=t, raw_data=np.zeros((0, 4), np.float32).tobytes()
+                )
+            )
+            world.tick()
+            bridge.step()
+        assert device._last_start is None
+        # Its arcs are done with (the last may still reach into the next).
+        assert len(device._arcs) <= 1
+        for k in range(4):
+            sensor.callback(_lidar_measurement(0.25 + 0.1 * k, 500, 0))
+            world.tick()
+            bridge.step()
+            time.sleep(0.05)
+            sensor.callback(_lidar_measurement(0.30 + 0.1 * k, 500, 1))
+            world.tick()
+            bridge.step()
+            time.sleep(0.05)
+        packets: List[Any] = []
+        deadline = time.time() + 3.0
+        while sum(len(p["x"]) for p in packets) < 4000 and time.time() < deadline:
+            packets.extend(_drain(receiver))
+        assert sum(len(p["x"]) for p in packets) == 4000
+        stamps = [float(p["timestamp"]) for p in packets]
+        assert all(math.isfinite(t) for t in stamps)
+        assert device._last_start is not None and math.isfinite(device._last_start)
+    finally:
+        bridge.close()
+        receiver.close()
+
+
 def test_simulated_clock_lidar_revolutions_are_dated_by_their_measurement(
     world: _World,
 ) -> None:
@@ -3967,6 +4028,70 @@ def test_a_run_sending_garbage_does_not_stop_the_link(bad: str) -> None:
         started = time.monotonic()
         link.close()
         assert time.monotonic() - started < 2.0
+
+
+def test_a_reply_to_a_run_that_has_gone_does_not_reach_the_next() -> None:
+    # Run A sends start and gives up (its ready timeout) while the bridge is
+    # still starting its scenario; run B connects at once.  A's ready (and
+    # the commands after it) must not go to B, and a start whose run has
+    # gone starts nothing (#2742).
+    import queue as queue_module
+
+    from autoware_carla_scenario.hils.link import RunnerLink
+    from autoware_carla_scenario.hils.protocol import LineReader
+
+    events: "queue_module.Queue[Any]" = queue_module.Queue()
+    link = RunnerLink("127.0.0.1:0", events)
+    link.start()
+    port = link.address[1]
+    try:
+        a = _greeted(port)
+        a.sendall(b'{"type": "start", "scenario": "A", "ego_id": 1}\n')
+        assert _until(lambda: events.qsize() >= 2)
+        a.close()
+        assert _until(lambda: not link.connected)
+        b = _greeted(port)
+        with b:
+            assert _until(lambda: events.qsize() >= 4)
+            got = [events.get_nowait() for _ in range(4)]
+            assert [e[0] for e in got] == ["connect", "start", "gone", "connect"]
+            old, new = got[1][2], got[3][2]
+            assert old != new and got[0][2] == got[2][2] == old
+            assert not link.current(old) and link.current(new)
+            # The bridge's answer to A's start, and a command for A's run.
+            assert not link.send({"type": "ready"}, old)
+            assert not link.send({"type": "command", "steer": 0.1}, old)
+            assert link.send({"type": "ended"}, new)
+            assert [m["type"] for m in LineReader(b).read(timeout=2.0)] == ["ended"]
+    finally:
+        link.close()
+
+
+def test_the_bridge_skips_a_start_whose_run_has_gone(world: _World, dbc: Path) -> None:
+    document = _hils_config(_mem(), dbc, lifecycle={})
+    bridge = _bridge(document, world)
+    sent: List[tuple[Any, ...]] = []
+    current = {"conn": 2}
+    bridge._link = types.SimpleNamespace(
+        send=lambda message, conn=None: sent.append((message["type"], conn)),
+        current=lambda conn: conn == current["conn"],
+        close=lambda: None,
+    )
+    try:
+        # A's start comes up after A has gone and B connected: nothing starts.
+        bridge._handle(("start", {"ego_id": 1, "scenario": "A"}, 1))
+        assert not bridge.active and sent == []
+        # B's start is answered on B's connection, as are its commands.
+        bridge._handle(("start", {"ego_id": 1, "scenario": "B"}, 2))
+        assert bridge.active and sent == [("ready", 2)]
+        bridge._command = {"steer": 0.2}
+        bridge._command_version += 1
+        bridge._forward()
+        assert sent[-1] == ("command", 2)
+        bridge._handle(("end", {}, 2))
+        assert sent[-1] == ("ended", 2) and not bridge.active
+    finally:
+        bridge.close()
 
 
 def test_a_run_ends_on_a_broken_reply_from_the_bridge() -> None:

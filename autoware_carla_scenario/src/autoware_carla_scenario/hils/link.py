@@ -7,6 +7,12 @@ the bridge's own thread, in order with its ticks; :meth:`RunnerLink.send`
 answers (from any thread: the ECUs' commands are forwarded from the threads
 receiving them).
 
+Each connection gets a number, and every event carries its connection's: the
+bridge may still be serving one run's ``start`` when that run gives up and the
+next connects, so it answers with the number of the request it answers
+(:meth:`RunnerLink.send`'s *conn*), and a reply whose connection is no longer
+the current one is dropped instead of reaching the next run (#2742).
+
 Threads and the connection: the serving thread alone reads it (a
 :class:`~.protocol.LineReader`, which waits with a select and leaves the
 socket's timeout alone) and alone closes it; senders write it one at a time,
@@ -39,8 +45,9 @@ __all__ = ["SEND_TIMEOUT_S", "RunnerLink"]
 logger = logging.getLogger(__name__)
 
 #: An event for the bridge: ``("connect" | "start" | "end" | "disconnect" |
-#: "reconnect" | "gone", message)``.
-Event = Tuple[str, Dict[str, Any]]
+#: "reconnect" | "gone", message, connection)``, *connection* numbering the
+#: run's connection (from 1, one per connection the link accepts).
+Event = Tuple[str, Dict[str, Any], int]
 
 #: How often the threads look at whether the link is closing, seconds.
 _POLL_S = 0.2
@@ -95,6 +102,10 @@ class RunnerLink:
         )
         self._events = events
         self._conn: Optional[socket.socket] = None
+        #: The number of the connection being served (0 before the first),
+        #: under :attr:`_lock`; it stays when the connection goes, and the
+        #: next connection's is one more.
+        self._conn_number = 0
         self._lock = threading.Lock()
         self._closing = threading.Event()
         self._thread = threading.Thread(
@@ -117,8 +128,17 @@ class RunnerLink:
         self._thread.start()
         logger.info("waiting for scenario runs on %s", format_address(*self.address))
 
-    def send(self, message: Mapping[str, Any]) -> bool:
+    def current(self, conn: int) -> bool:
+        """Whether *conn* numbers the connected run's connection."""
+        with self._lock:
+            return self._conn is not None and self._conn_number == conn
+
+    def send(self, message: Mapping[str, Any], conn: Optional[int] = None) -> bool:
         """Send *message* to the connected run; whether it went.
+
+        With *conn*, the number of the connection *message* answers (an
+        event's), it goes only if that connection is still the current one:
+        a reply to a run that has gone is dropped, not sent to the next.
 
         A send that fails (the run gone, or not reading for
         :data:`SEND_TIMEOUT_S`) may have left part of its line on the
@@ -127,18 +147,26 @@ class RunnerLink:
         """
         data = encode(message)
         with self._lock:
-            conn = self._conn
-            if conn is None:
+            sock = self._conn
+            if sock is None:
+                return False
+            if conn is not None and conn != self._conn_number:
+                logger.debug(
+                    "dropped a %r for connection %d: connection %d is current",
+                    message.get("type"),
+                    conn,
+                    self._conn_number,
+                )
                 return False
             try:
-                conn.sendall(data)
+                sock.sendall(data)
             except OSError as exc:
                 logger.warning("the link with the scenario run failed: %s", exc)
                 # Not closed here: the serving thread may be reading it, and
                 # closes it itself once the shutdown wakes it.
                 self._conn = None
                 try:
-                    conn.shutdown(socket.SHUT_RDWR)
+                    sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
                 return False
@@ -166,6 +194,9 @@ class RunnerLink:
                 logger.exception("the link with a scenario run failed")
 
     def _serve_one(self, conn: socket.socket, peer: Any) -> None:
+        with self._lock:
+            self._conn_number += 1
+            number = self._conn_number
         try:
             logger.info(
                 "scenario run connected from %s",
@@ -176,17 +207,17 @@ class RunnerLink:
             conn.settimeout(SEND_TIMEOUT_S)
             with self._lock:
                 self._conn = conn
-            self.send({"type": "hello", "protocol": PROTOCOL_VERSION})
-            self._events.put(("connect", {}))
-            self._read(conn)
+            self.send({"type": "hello", "protocol": PROTOCOL_VERSION}, number)
+            self._events.put(("connect", {}, number))
+            self._read(conn, number)
         finally:
             with self._lock:
                 self._conn = None
             conn.close()
             logger.info("scenario run disconnected")
-            self._events.put(("gone", {}))
+            self._events.put(("gone", {}, number))
 
-    def _read(self, conn: socket.socket) -> None:
+    def _read(self, conn: socket.socket, number: int) -> None:
         reader = LineReader(conn)
         while not self._closing.is_set() and not reader.closed:
             try:
@@ -197,6 +228,6 @@ class RunnerLink:
             for message in messages:
                 kind = str(message.get("type"))
                 if kind in RUNNER_MESSAGES:
-                    self._events.put((kind, message))
+                    self._events.put((kind, message, number))
                 else:
                     logger.warning("a run sent an unknown message %r", kind)

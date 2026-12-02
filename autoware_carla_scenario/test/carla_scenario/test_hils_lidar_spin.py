@@ -231,10 +231,13 @@ def test_steady_revolution_start_is_bit_identical() -> None:
             None if rng.random() < 0.1 else now - period + float(rng.normal(0.0, 0.01))
         )
         gain = float(rng.choice([0.2, 0.0, 1.0, 0.5]))
+        # Finite ones: a non-finite measured or previous start is no longer
+        # followed (#2742, test_steady_revolution_start_ignores_...).
+        finite = [x for x in specials if math.isfinite(x)]
         if rng.random() < 0.1:
-            measured = float(rng.choice(specials))
+            measured = float(rng.choice(finite))
         if previous is not None and rng.random() < 0.05:
-            previous = float(rng.choice(specials))
+            previous = float(rng.choice(finite))
         if rng.random() < 0.05:
             period = float(rng.choice(specials))
         new = measurements.steady_revolution_start(measured, previous, period, gain)
@@ -245,6 +248,22 @@ def test_steady_revolution_start_is_bit_identical() -> None:
         assert _bits(
             measurements.steady_revolution_start(measured, previous, period)
         ) == _bits(_old_steady_revolution_start(measured, previous, period))
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_steady_revolution_start_ignores_a_non_finite_measurement(
+    bad: float,
+) -> None:
+    # A revolution without a point averages to NaN: the start follows the
+    # period from the last one instead of dating every later one NaN (#2742).
+    steady = measurements.steady_revolution_start
+    assert steady(bad, 10.0, 0.1) == pytest.approx(10.1)
+    # A non-finite previous start counts as none.
+    assert steady(10.3, bad, 0.1) == 10.3
+    with pytest.raises(ValueError):
+        steady(bad, None, 0.1)
+    with pytest.raises(ValueError):
+        steady(bad, bad, 0.1)
 
 
 def test_measurements_re_exports_lidar_spin_s_functions() -> None:
