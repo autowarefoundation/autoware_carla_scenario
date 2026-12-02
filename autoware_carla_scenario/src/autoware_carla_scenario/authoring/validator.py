@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
@@ -37,6 +38,7 @@ from ..trajectory.authoring import (
     relative_vertex_problems,
     vertex_problems,
 )
+from ..action_state import ActionState
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
@@ -71,6 +73,7 @@ from .registry import (
     get_condition_spec,
     get_constraint_spec,
     read_bool,
+    searchable_lanelet_fields,
 )
 
 __all__ = [
@@ -463,6 +466,53 @@ def _check_unknown_params(
             )
 
 
+def _check_searches(
+    out: _Collector,
+    path: str,
+    spec: "ActionSpec | ConditionSpec",
+    node: "ActionNode | ConditionNode",
+) -> None:
+    """Report a ``searches`` entry for a field the sweep cannot search (#2771).
+
+    Only the fields :func:`searchable_lanelet_fields` names become lanelet
+    slots, so an entry on any other key -- a misspelt ``lanelet`` for
+    ``lanelet_id``, a field that is no lanelet -- is read by nothing.  An
+    error when it searches or derives: the document asks for a sweep the run
+    never makes, and runs with the pinned value instead, as the builder drops
+    an ``overrides`` or ``once`` it cannot honour.  A warning when it pins,
+    as for an unknown parameter: it changes nothing either way.
+    """
+    searchable = [f.name for f in searchable_lanelet_fields(spec)]
+    labels = {f.name: f.label for f in spec.fields}
+    for key, choice in node.searches.items():
+        if key in searchable:
+            continue
+        if key in labels:
+            what = (
+                f"{labels[key]} ({key}) is not a lanelet the sweep can search "
+                f"for on {spec.title}"
+            )
+        else:
+            what = f"{spec.title} has no lanelet parameter {key!r}"
+        fields = ", ".join(searchable) if searchable else "none"
+        where = f"{path}.searches.{key}"
+        if choice.searching or choice.deriving:
+            kind = "search" if choice.searching else "derived lanelet"
+            out.error(
+                where,
+                f"{what}, so this {kind} is ignored and the run keeps the "
+                f"pinned value. Searchable lanelet parameters: {fields}.",
+                node.id,
+            )
+        else:
+            out.warn(
+                where,
+                f"{what}; this entry is not used. Searchable lanelet "
+                f"parameters: {fields}.",
+                node.id,
+            )
+
+
 def _check_choices(
     out: _Collector,
     path: str,
@@ -576,6 +626,7 @@ def _check_condition(
     for field_spec in spec.fields:
         _check_field(out, path, field_spec, node.params, refs, node.id)
     _check_unknown_params(out, path, spec.fields, node.params, node.id)
+    _check_searches(out, path, spec, node)
     _check_choices(out, path, spec, node.params, node.id)
 
     if owner is not None and owner in condition_refs(node, "action"):
@@ -1006,10 +1057,21 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
             "fire again (once: false).",
             node.id,
         )
+    elif not node.once and node.phase == "init":
+        # The init phase performs each of its actions once (``run_init``):
+        # there is no later tick for one to fire again on (#2771).
+        out.error(
+            f"{path}.once",
+            f"{spec.title} is in the initialization phase, which performs each "
+            "action once, so it cannot fire again (once: false). Set once to "
+            "true, or move the action onto the tick loop.",
+            node.id,
+        )
 
     for field_spec in spec.fields:
         _check_field(out, path, field_spec, node.params, refs, node.id)
     _check_unknown_params(out, path, spec.fields, node.params, node.id)
+    _check_searches(out, path, spec, node)
     _check_choices(out, path, spec, node.params, node.id)
     if node.type == "routing":
         _check_routing(out, path, node)
@@ -2008,6 +2070,163 @@ def _check_step_order(out: _Collector, document: ScenarioDocument) -> None:
             )
 
 
+#: The compositions under which a referenced action is not needed: a NOT
+#: holds while it has *not* reached the state, and an ANY of two or more
+#: children holds on another branch.
+_OPTIONAL_COMPOSITIONS = frozenset({"any", "not"})
+
+
+def _trigger_waits(node: ConditionNode, required: bool = True) -> dict[str, bool]:
+    """Action id -> whether the condition tree *node* needs that action to fire.
+
+    Needed means reached through nothing but ALL, STICKY and PERSISTENT (and an
+    ANY of one child) and waiting on a state an action reaches only once it
+    fires: an Action State of Standby holds before it has.  An id the tree
+    names in several places is needed if any of them needs it.
+    """
+    found: dict[str, bool] = {}
+    standby = node.type == "action_state" and (
+        str(node.params.get("state") or "") == ActionState.STANDBY.value
+    )
+    for ref in condition_refs(node, "action"):
+        found[ref] = found.get(ref, False) or (required and not standby)
+    optional = node.type == "not" or (node.type == "any" and len(node.children) > 1)
+    for child in node.children:
+        for ref, needed in _trigger_waits(child, required and not optional).items():
+            found[ref] = found.get(ref, False) or needed
+    return found
+
+
+def _cycle_sets(edges: dict[str, set[str]], order: dict[str, int]) -> list[set[str]]:
+    """The strongly connected sets of two or more nodes of *edges*, in *order*.
+
+    The documents are small (tens of actions), so each node's reach is simply
+    searched rather than run through Tarjan's algorithm.
+    """
+    reach: dict[str, set[str]] = {}
+    for start in edges:
+        seen: set[str] = set()
+        queue = deque(edges[start])
+        while queue:
+            node = queue.popleft()
+            if node not in seen:
+                seen.add(node)
+                queue.extend(edges.get(node, ()))
+        reach[start] = seen
+
+    found: list[set[str]] = []
+    covered: set[str] = set()
+    for start in sorted(edges, key=lambda a: order[a]):
+        if start in covered or start not in reach[start]:
+            continue
+        members = {n for n in reach[start] if start in reach.get(n, ())}
+        covered |= members
+        found.append(members)
+    return found
+
+
+def _path(
+    source: str,
+    target: str,
+    edges: dict[str, set[str]],
+    members: set[str],
+    order: dict[str, int],
+) -> list[str]:
+    """The shortest path of one edge or more from *source* to *target* within
+    *members*, both ends included: a cycle when they are the same node."""
+    parents: dict[str, str] = {}
+    queue = deque([source])
+    while queue:
+        node = queue.popleft()
+        for succ in sorted(edges.get(node, ()), key=lambda a: order[a]):
+            if succ not in members:
+                continue
+            if succ == target:
+                path = [node]
+                while path[-1] != source:
+                    path.append(parents[path[-1]])
+                return [*reversed(path), target]
+            if succ not in parents:
+                parents[succ] = node
+                queue.append(succ)
+    return [source, target]  # pragma: no cover -- both are on one cycle
+
+
+def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
+    """Report actions whose triggers wait on each other in a cycle (#2771).
+
+    An action waiting on its own completion is :func:`_check_condition`'s;
+    this is the same deadlock through other actions: ``a_one`` waits on
+    ``a_two`` completing and ``a_two`` on ``a_one``, so neither fires first.
+    An error when every link of the cycle is needed (:func:`_trigger_waits`);
+    a warning when one sits under an ANY or a NOT, or waits for Standby: the
+    cycle need not keep the actions from firing, but none of them can be drawn
+    after everything it waits on, and the canvas leaves their layout as it is
+    (:meth:`~.models.ScenarioDocument.enforce_dependency_order`).
+
+    Only triggers are walked, as :meth:`~.models.ScenarioDocument.action_dependencies`
+    walks them: a waypoint condition holds its entity at a vertex once its
+    action has fired, so it never keeps an action from firing.
+    """
+    order: dict[str, int] = {}
+    for index, action in enumerate(document.actions):
+        order.setdefault(action.id, index)
+    waits: dict[str, dict[str, bool]] = {}
+    for action in document.actions:
+        if action.trigger is None or action.id in waits:
+            continue
+        waits[action.id] = {
+            ref: needed
+            for ref, needed in _trigger_waits(action.trigger).items()
+            # A self-reference is _check_condition's error; an unknown id is
+            # _check_field's.
+            if ref in order and ref != action.id
+        }
+    needed_edges = {a: {r for r, n in e.items() if n} for a, e in waits.items()}
+    all_edges = {a: set(e) for a, e in waits.items()}
+
+    def names(members: set[str]) -> str:
+        return ", ".join(repr(a) for a in sorted(members, key=lambda a: order[a]))
+
+    deadlocked: list[set[str]] = []
+    for members in _cycle_sets(needed_edges, order):
+        deadlocked.append(members)
+        first = min(members, key=lambda a: order[a])
+        cycle = _path(first, first, needed_edges, members, order)
+        out.error(
+            f"actions[{order[first]}].trigger",
+            f"Triggers wait on each other in a cycle: {' -> '.join(cycle)}. "
+            f"Each of {names(members)} needs another of them to fire first, so "
+            "none of them ever fires. Make one of them wait on something "
+            "outside the cycle.",
+            first,
+        )
+    for members in _cycle_sets(all_edges, order):
+        if members in deadlocked:
+            continue
+        # Not every edge inside is needed, or the needed edges alone would
+        # connect the same set: start the cycle shown on one that is not.
+        source, target = min(
+            (
+                (a, r)
+                for a in members
+                for r in all_edges.get(a, ())
+                if r in members and r not in needed_edges[a]
+            ),
+            key=lambda edge: (order[edge[0]], order[edge[1]]),
+        )
+        cycle = [source, *_path(target, source, all_edges, members, order)]
+        out.warn(
+            f"actions[{order[source]}].trigger",
+            f"Triggers refer to each other in a cycle: {' -> '.join(cycle)}. "
+            "Not every link is needed -- one sits under an Any or a Not, or "
+            f"waits for Standby -- so the cycle need not keep {names(members)} "
+            "from firing, but none of them can be drawn after everything it "
+            "waits on.",
+            source,
+        )
+
+
 def _check_hidden_spawns(out: _Collector, document: ScenarioDocument) -> None:
     """An entity spawned out of the world needs something to bring it in.
 
@@ -2153,6 +2372,7 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
         _check_action(out, f"actions[{index}]", action, refs)
 
     _check_step_order(out, document)
+    _check_trigger_cycles(out, document)
     _check_untriggered_actions(out, document)
     _check_init_triggers(out, document)
     _check_duplicate_ego_routing(out, document)
