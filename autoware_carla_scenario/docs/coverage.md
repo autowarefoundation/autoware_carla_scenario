@@ -205,8 +205,9 @@ cruising at 50 km/h stays in `[45, 55)` instead of flickering between two
 buckets whose edge is at 50.
 
 An ODD's item of a measure past its first definition is named for its
-version (`@v2`), so it is never merged with the same attribute measured the
-old way ([Measure versions](odd.md#measure-versions)).
+version (`@v2`), and so is its attribute wherever the file names it, so it
+is never merged with the same attribute measured the old way, nor pooled with
+it in a cell ([Measure versions](odd.md#measure-versions)).
 
 A reading the simulator does not support returns nothing. The item then has
 no samples, the report says so, and the run is not affected. Examples are the
@@ -470,7 +471,10 @@ coverage file only.
   told apart when they are merged or traced.
 - `amount` is the measure a bucket's coverage is read from: `cover_by`, or
   with a `min_stay` the stays long enough to count (`counted.<cover_by>`). An
-  ODD attribute's item also names its `attribute` (the name without `odd.`).
+  ODD attribute's item also names its `attribute`: the name without `odd.`,
+  under which `odd.cells`, `odd.samples` and the `case` name it too
+  (`dynamic.vehicle_ahead_gap@v2` for a measure past its first version, see
+  [Measure versions](odd.md#measure-versions)).
 - `odd.cells` counts every tick in its cell: one bucket of each attribute that
   has buckets (`attributes`, in order), bucketed by openodd exactly as the
   items are. Each row is the cell's labels, its ticks, seconds and the metres the

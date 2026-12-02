@@ -370,14 +370,28 @@ measure past version 1 is written under its version,
 `odd.dynamic.vehicle_ahead_gap@v2`: merged with files written before, the
 report lists `odd.dynamic.vehicle_ahead_gap` (version 1) and
 `odd.dynamic.vehicle_ahead_gap@v2` (version 2) apart, never one bucket's hits
-added to the other's. The mark is `@v<n>`, not `#<n>`: `#<n>` is the suffix
+added to the other's. The attribute is named for its version too wherever
+the file names it beside what was measured or drawn -- the item's
+`attribute`, `odd.cells`, `odd.samples` and the run's `case`
+(`dynamic.vehicle_ahead_gap@v2`) -- because openodd keys everything it
+works out per cell or per attribute by those names: cell flakiness, the
+`--html` ODD matrix, the case plot and the drift view. A run of version 1
+and one of version 2 are therefore two cell tables (openodd warns that the
+runs "measured different ODD attributes"), never one cell where a pass of one
+definition and a fail of the other read as flaky; runs of the same version
+pool as before. The ODD's definition in the file (`structure`, `modules`,
+`unmeasured`) stays as the ODD wrote it: openodd joins runs by none of it.
+Neither does openodd read `measures`, which is why the names carry the
+version. The mark is `@v<n>`, not `#<n>`: `#<n>` is the suffix
 openodd's merge gives an item it meets defined differently (version 1 files
 whose buckets changed merge as `odd.dynamic.vehicle_ahead_gap#2`), and
 openodd's sampler adds up an item's `#<n>` definitions. A coverage-driven
 sweep (`strategy: coverage`) reads only the current version: `OddSampler`
 hands openodd's sampler the `@v2` items under the attribute's own item name
 and leaves the older ones out (`current_measure_coverage`), so a
-`coverage_from` that also holds version 1's files is safe. The 12.0.0
+`coverage_from` that also holds version 1's files is safe. A flaky search
+reads the recorded cases of the current version under the attribute's own
+name too, as it draws them. The 12.0.0
 release wrote version 2 as `#2`; those files read as version 1, and their
 hits are left out of a coverage-driven sweep on purpose: since 12.0.0 a
 vehicle alongside in the next lane no longer counts as ahead, which changed

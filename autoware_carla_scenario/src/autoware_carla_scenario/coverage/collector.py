@@ -17,6 +17,15 @@ its scenario measures mean:
   (``odd.dynamic.vehicle_ahead_gap@v2``), so openodd's merge, which keys an
   item by its name, buckets, event and criteria -- not its text -- never adds
   hits of one definition to another's (docs/odd.md, "Measure versions").
+  The attribute itself is named so (``dynamic.vehicle_ahead_gap@v2``)
+  wherever the file names it beside its values: the item's ``attribute``,
+  ``odd.cells``, ``odd.samples`` and the recorded ``case``.  openodd keys
+  what it computes per cell or per attribute by those names -- cell
+  flakiness and the ODD matrix by the cells' attributes, the case plot and
+  the drift view by the case's and the samples' -- so the runs of two
+  definitions are never pooled there either.  The ODD's definition
+  (``structure``, ``modules``, ``unmeasured``) is left as the ODD wrote it:
+  openodd reads none of it to join runs;
   ``@v<n>``, not ``#<n>``: ``#<n>`` is openodd's own suffix for an item it
   meets defined differently, and its sampler pools those;
   :func:`current_measure_coverage` is the coverage a sampler reads instead;
@@ -27,6 +36,7 @@ its scenario measures mean:
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Mapping
 from importlib import metadata
 from types import SimpleNamespace
@@ -85,8 +95,12 @@ def current_measure_coverage(coverage: Any, odd: Any) -> Any:
     version reads them, under the attribute's own item name, so a
     coverage-driven sweep aims at what the current definition has not
     covered -- never at hits of an older definition, nor both added up.
-    Any other item is kept as it is; *coverage* itself when nothing is
-    versioned."""
+    Any other item is kept as it is.  The recorded cases (``cases``, which a
+    flaky search observes) name such an attribute for its version too: those
+    of the current version are read under the attribute's own name, so they
+    fall in the space the search draws in; a case of another marked version
+    keeps its name, and so never matches that space.  *coverage* itself when
+    nothing is versioned."""
     from ..measures import measure_version  # noqa: PLC0415
 
     if coverage is None or odd is None:
@@ -96,7 +110,12 @@ def current_measure_coverage(coverage: Any, odd: Any) -> Any:
         for name, key in _measured_items(odd).items()
         if measure_version(key) > 1
     }
-    if not current:
+    attributes = {
+        name: measure_version(key)
+        for name, key in _measured_attributes(odd).items()
+        if measure_version(key) > 1
+    }
+    if not current and not attributes:
         return coverage
     entries: list[Any] = []
     for entry in coverage.entries:
@@ -105,7 +124,30 @@ def current_measure_coverage(coverage: Any, odd: Any) -> Any:
             entries.append(entry)
         elif version == current[base]:
             entries.append(_Renamed(entry, base + rest))
-    return SimpleNamespace(entries=entries)
+    cases = [_current_case(case, attributes) for case in getattr(coverage, "cases", ())]
+    return SimpleNamespace(entries=entries, cases=cases)
+
+
+def _current_case(case: Any, current: Mapping[str, int]) -> Any:
+    """A recorded case (openodd's ``CaseRun``) with the attributes of
+    *current* (attribute -> its measure's current version) written for that
+    version read under their own names."""
+    back = {
+        versioned_item_name(name, version): name for name, version in current.items()
+    }
+    if not any(name in back for name in getattr(case, "values", None) or {}):
+        return case
+    space = case.space
+    if space is not None:
+        space = [
+            {**dim, "name": back.get(dim.get("name"), dim.get("name"))} for dim in space
+        ]
+    return dataclasses.replace(
+        case,
+        values={back.get(k, k): v for k, v in case.values.items()},
+        buckets={back.get(k, k): v for k, v in case.buckets.items()},
+        space=space,
+    )
 
 
 def prepare_measures(odd: Any, scenario: Any = None) -> None:
@@ -146,6 +188,47 @@ def _measured_items(odd: Any) -> dict[str, str]:
     return found
 
 
+def _measured_attributes(odd: Any) -> dict[str, str]:
+    """ODD attribute -> the measure key it reads."""
+    from ..odd.scenario_measure import ScenarioMeasure  # noqa: PLC0415
+
+    return {
+        attribute.name: attribute.probe.key
+        for attribute in getattr(odd, "attributes", ())
+        if isinstance(getattr(attribute, "probe", None), ScenarioMeasure)
+    }
+
+
+def _rename_attributes(doc: dict[str, Any], renamed: Mapping[str, str]) -> None:
+    """Name the attributes of *renamed* (attribute -> its versioned name)
+    so wherever *doc* names them beside what was measured or drawn: each
+    item's ``attribute``, ``odd.cells``, ``odd.samples`` and the ``case``.
+    In place; *doc* is left as it is when *renamed* is empty."""
+    if not renamed:
+        return
+    for item in doc.get("items") or ():
+        if item.get("attribute") in renamed:
+            item["attribute"] = renamed[item["attribute"]]
+    odd = doc.get("odd")
+    if isinstance(odd, dict):
+        cells = odd.get("cells")
+        if isinstance(cells, dict) and isinstance(cells.get("attributes"), list):
+            cells["attributes"] = [renamed.get(a, a) for a in cells["attributes"]]
+        samples = odd.get("samples")
+        if isinstance(samples, dict):
+            for column in samples.get("attributes") or ():
+                if isinstance(column, dict) and column.get("name") in renamed:
+                    column["name"] = renamed[column["name"]]
+    case = doc.get("case")
+    if isinstance(case, dict):
+        for field in ("values", "buckets"):
+            if isinstance(case.get(field), dict):
+                case[field] = {renamed.get(k, k): v for k, v in case[field].items()}
+        for dim in case.get("space") or ():
+            if isinstance(dim, dict) and dim.get("name") in renamed:
+                dim["name"] = renamed[dim["name"]]
+
+
 class CoverageCollector(_CoverageCollector):
     """openodd's collector, measuring with the CARLA backend by default, and
     writing what the scenario measures it reads mean (the module docstring)."""
@@ -180,6 +263,7 @@ class CoverageCollector(_CoverageCollector):
             },
         )
         self._measured_items = _measured_items(odd) if odd is not None else {}
+        self._measured_attributes = _measured_attributes(odd) if odd is not None else {}
         self._definitions: dict[str, int] = {}
 
     def end(self, context: Any, elapsed: float) -> None:
@@ -192,8 +276,8 @@ class CoverageCollector(_CoverageCollector):
         self._definitions = vehicle_ahead_definitions()
 
     def to_dict(self, scenario: str) -> dict[str, Any]:
-        """openodd's coverage document, with measure items versioned and the
-        measures the ODD reads described."""
+        """openodd's coverage document, with measure items and attributes
+        versioned and the measures the ODD reads described."""
         from ..measures import (  # noqa: PLC0415
             BUILT_IN_MEASURES,
             VEHICLE_AHEAD_GAP_M,
@@ -213,6 +297,14 @@ class CoverageCollector(_CoverageCollector):
         for cross in doc.get("crosses") or ():
             if isinstance(cross.get("items"), list):
                 cross["items"] = [renamed.get(n, n) for n in cross["items"]]
+        _rename_attributes(
+            doc,
+            {
+                name: versioned_item_name(name, measure_version(key))
+                for name, key in self._measured_attributes.items()
+                if measure_version(key) > 1
+            },
+        )
         definitions = self._definitions or vehicle_ahead_definitions()
         measures: dict[str, Any] = {}
         for key in sorted(set(self._measured_items.values())):
