@@ -731,7 +731,10 @@ pattern's matches, while an unexpanded run (below) searches with the new one.
 
 **A run.** `DeclarativeScenario` takes the match it was given; with none (an
 unexpanded run) it searches the loaded map and takes `match_index`, spawning
-the ego `ego_spawn_s` along it and sending it to the end. Either way the match
+the ego `ego_spawn_s` along it and sending it to the end (the config's
+`ego.spawn_lanelet_id`, the document's `0` for an ego the route places, is
+then not checked against the map's lanelets before the run, as an expanded
+case's spawn on its match is). Either way the match
 becomes the scenario's route (`autoware_carla_scenario.route.set_scenario_route`),
 and the ego is sent along it:
 

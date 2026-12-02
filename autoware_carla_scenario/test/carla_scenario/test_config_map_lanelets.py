@@ -41,6 +41,9 @@ from autoware_carla_scenario.examples.configs import AdversityConfig
 from autoware_carla_scenario.ui import app as app_module
 from autoware_carla_scenario.ui import runner
 
+from ._exported_config import resolved_config
+from .test_route_authoring import _document as _route_document
+
 #: The nishishinjuku fixture map, kept at the repository root.
 _OSM = Path(__file__).resolve().parents[3] / "data" / "nishishinjuku.osm"
 
@@ -219,6 +222,50 @@ class TestConfigLanelets:
         with pytest.raises(run.RunConfigError, match="no lanelet of map"):
             run._run_scenario(cfg, None)
         queue.assert_not_called()
+
+
+class TestALogicalScenarioRun:
+    """A logical scenario run without ``--multirun`` searches the map for its
+    route itself and spawns the ego on the match it takes: the
+    ``ego.spawn_lanelet_id`` its config writes is the document's (``0``, the
+    ego has no spawn of its own) and no lanelet of any map."""
+
+    @staticmethod
+    def _config() -> dict[str, Any]:
+        return resolved_config(_route_document())
+
+    def test_its_ego_spawn_is_the_document_s_none(self) -> None:
+        assert run.config_lanelet_ids(self._config()) == [("ego.spawn_lanelet_id", 0)]
+
+    def test_unexpanded_it_is_not_refused(self) -> None:
+        run.check_config_lanelets([OmegaConf.create(self._config())], _nishishinjuku())
+        # The plain mapping too, as config_lanelet_ids reads either.
+        assert map_fit.lanelet_refusal(self._config(), _nishishinjuku()) is None
+
+    def test_an_expanded_case_s_spawn_is_still_checked(self) -> None:
+        cfg = self._config()
+        # What scenario-expand writes for a match: its lanelets and the
+        # ego's spawn on it, here of another map.
+        cfg["scenario"]["route"]["lanelet_ids"] = [719]
+        cfg["ego"]["spawn_lanelet_id"] = 719
+        with pytest.raises(run.RunConfigError, match="ego.spawn_lanelet_id=719"):
+            run.check_config_lanelets([OmegaConf.create(cfg)], _nishishinjuku())
+        refusal = map_fit.lanelet_refusal(cfg, _nishishinjuku())
+        assert refusal is not None and "ego.spawn_lanelet_id=719" in refusal
+
+    def test_its_other_lanelets_are_still_checked(self) -> None:
+        cfg = self._config()
+        cfg["ego"]["goal_lanelet_id"] = 719
+        with pytest.raises(run.RunConfigError) as raised:
+            run.check_config_lanelets([OmegaConf.create(cfg)], _nishishinjuku())
+        assert "ego.goal_lanelet_id=719" in str(raised.value)
+        assert "ego.spawn_lanelet_id" not in str(raised.value)
+
+    def test_a_document_without_a_route_still_has_its_spawn_checked(self) -> None:
+        cfg = self._config()
+        del cfg["sweep"]
+        with pytest.raises(run.RunConfigError, match="ego.spawn_lanelet_id=0"):
+            run.check_config_lanelets([OmegaConf.create(cfg)], _nishishinjuku())
 
 
 class _Selected(Exception):
