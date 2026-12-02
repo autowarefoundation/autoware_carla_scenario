@@ -5231,9 +5231,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-365 of the package's 502
-modules (73%; about 121,700 of
-205,500 lines) are <code>CHECKED</code>: the kinematics, the
+365 of the package's 503
+modules (73%; about 121,900 of
+205,800 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -7056,7 +7056,7 @@ compiled through their callers all the same. Each is listed with its reason:</p>
 <li><code>value_text.shown</code>: takes a config value of any type (<code>Any</code>: the value a validator refuses, an integer too long for repr() among them), which Codon cannot express; validators that take <code>Any</code> themselves, uncalled or in excluded modules, call it, and the checked number_settings' number_setting(), finite_number_setting() and check_port() (a number or a port setting, #2398), the checked seed's check_whole_number() and check_seed() (a whole number or a seed setting, #2620), the checked serve_bind's check_port() (a web application's port, #2620), traffic.fidelity._number (the traffic options), traffic.sumo.config's option checks (the SUMO backend's), traffic.authoring._number and _spread (the traffic-parameter form's fields), heavy_metrics._check_period (a heavy metric's period), editor.gate_fields.GateField.shown (a gate threshold as the editor shows it, #2442) and sweeper.bindings.RouteThroughBinding.__post_init__ (its depth) call it with the float or int the check types the value with; how it describes an integer too long for repr() is the checked huge_integer()'s</li>
 </ul>
 </details>
-<p>The 137 <code>EXCLUDED</code> modules fall in three groups. Many fit
+<p>The 138 <code>EXCLUDED</code> modules fall in three groups. Many fit
 more than one, so each belongs to the first group that fits it; most are in
 the first:</p>
 <ul>
@@ -7086,7 +7086,7 @@ the first:</p>
 </ul>
 <p>Each is listed with its reason:</p>
 <details class="note">
-<summary>The 137 EXCLUDED modules, and why</summary>
+<summary>The 138 EXCLUDED modules, and why</summary>
 <ul>
 <li><code>autoware_carla_scenario</code>: loads its public names lazily with importlib (a PEP 562 <code>__getattr__</code> returning <code>object</code>), and Codon reads its <code>TYPE_CHECKING</code> re-exports as imports of every subpackage, two of which are neither checked nor modelled: pytest_fixtures (pytest) and registry (omegaconf)</li>
 <li><code>actions.smart_pedestrian</code>: imports pedestrian.motion_client (grpc), pedestrian.ardy, prepare.declare (<code>need_prepare()</code>) and prepare.pool (<code>running_backend()</code>), which are neither checked nor modelled; applies <code>@need_prepare(ArdyBackend)</code> to its class, a class decorator the check does not support, and hands a class as a value (<code>running_backend(ArdyBackend)</code>), which Codon cannot hold; reads a keyframes file with json.loads and uses its values untyped</li>
@@ -7210,6 +7210,7 @@ the first:</p>
 <li><code>ui.scanner</code>: imports the registry (omegaconf, importlib), which is not checked, ui.models (pydantic), whose model declares none of the view models it builds, and ui.cases, which is not checked and has no model (a verdict, a duration and a run's overrides are read with its readers); reads JSON documents of any type (<code>Any</code>); a run's result suffix is the checked run_outputs's (<code>RESULT_SUFFIX</code>, #1704), and the <code>scenario=</code> override a batch case's label gives the checked ui.case_paths's (<code>scenario_overrides()</code>, which _entry_overrides() feeds from the entry it reads, #2354)</li>
 <li><code>ui.sweep_resolver</code>: imports hydra, the registry (omegaconf, importlib) and ui.scanner (the built-in config directory, <code>BUILTIN_CONF_DIR</code>), which is not checked, and, inside resolve_sweep() and fitting_scenarios(), authoring.hydra_config (pydantic, through authoring.models), odd.controls, sweeper.expand and map_fit (omegaconf), which are not checked; holds a composed config as <code>Any</code>, which Codon cannot express; imports <code>OddDraws</code> from odd.sampler (under <code>TYPE_CHECKING</code>), which the odd model does not declare</li>
 <li><code>utils.config</code>: reads the fields of a dataclass it is handed as a class (<code>type</code>, dataclasses.fields) and, in null_as_default(), their annotations, takes the options as <code>Mapping[str, Any]</code> and, in checked_str_list(), checked_section() and checked_mapping_list(), a list setting or a nested options section of any type (<code>value: Any</code>), which Codon cannot express</li>
+<li><code>utils.yaml12</code>: imports yaml: a PyYAML loader class (YAML 1.2's booleans), which Codon has no model for; authoring.persistence and autoware_stack.devcontainer, neither of them checked, read YAML with it</li>
 <li><code>weather_rules</code>: imports openodd (a Rust extension), reads rule files and <code>environment.rules</code> as <code>Mapping[str, Any]</code>, and imports odd.backend inside a function, which Codon cannot express; weather_rules.codon models what visibility and actions.environment use of it; the quantities, the weather inputs, <code>rule_values()</code> and which <code>vehicles</code> entry a vehicle follows (<code>vehicle_entry()</code>) are the checked weather_inputs's (#1732)</li>
 <li><code>web_guard</code>: an ASGI middleware: takes ASGI scopes and messages as <code>MutableMapping[str, Any]</code> and calls the application and <code>send</code> as async callables, which Codon cannot express; imports fastapi; what it decides of the header values it reads off a scope -- the <code>Host</code> names an application answers to (<code>HostAllowlist</code>, <code>is_wildcard()</code>), how a <code>Host</code> header and an <code>Origin</code> read (<code>_split_host()</code>, <code>_parse_origin()</code>, <code>_origin()</code>), and what a request from another site or under a foreign <code>Host</code> is refused with (<code>foreign_site()</code>, <code>refusal()</code>, <code>STATE_CHANGING_METHODS</code>) -- is the checked web_origin's (#2364), which it re-exports; what stays is reading the headers, scheme and method off the scope (<code>_headers()</code>, <code>_foreign_site()</code> and <code>RequestGuard.refusal()</code>, which hand them to web_origin), answering a refusal, the framing headers and the route dependency</li>
 <li><code>wosac</code>: re-exports wosac.convert and wosac.pack, which are not checked, and the generated protobuf modules (wosac._proto), which import google.protobuf</li>

@@ -2723,8 +2723,12 @@ given:</p>
   (<code>/home/aw/autoware</code>) VS Code uses. colcon writes absolute paths into
   <code>install/</code>, so a workspace built in VS Code runs here, and the reverse.
   Compose's variables (<code>${VAR}</code>, <code>${VAR:-default}</code>, <code>${VAR-default}</code>)
-  resolve against the launcher's environment, and in a Compose file
-  <code>$$</code> is a literal <code>$</code>. A <code>devcontainer.json</code> that names its <code>image</code>
+  resolve against the launcher's environment. In a Compose file <code>$$</code> is
+  a literal <code>$</code>, <code>${VAR:+alternative}</code> and <code>${VAR+alternative}</code> resolve
+  too, a <code>${VAR:?error}</code> or <code>${VAR?error}</code> whose variable is missing is
+  an error, as <code>docker compose</code> refuses the file, and an <code>environment</code>
+  value is the text Compose passes: <code>true</code>, not <code>True</code>, and <code>yes</code> or <code>off</code>
+  as written (YAML 1.2's booleans). A <code>devcontainer.json</code> that names its <code>image</code>
   and <code>containerEnv</code> itself resolves <code>${localEnv:VAR}</code> and
   <code>${localEnv:VAR:default}</code> there too, as the dev container CLI does (the
   default ends at the next <code>:</code>), and keeps <code>$$</code> as it is. A
@@ -2794,7 +2798,11 @@ given:</p>
   <code>scenario_mode</code> -- one built from a branch without scenario support --
   is refused here, not after the first scenario has timed out waiting for
   it, unless the launch file <code>autoware.launcher.launch</code> names declares
-  <code>scenario_mode</code> itself (see <a href="#carla-10-autoware_carla_interface_v2">CARLA 1.0</a>).</li>
+  <code>scenario_mode</code> itself -- an XML <code>&lt;arg name="scenario_mode"/&gt;</code>, a
+  Python <code>DeclareLaunchArgument("scenario_mode")</code> or a YAML
+  <code>- arg: {name: scenario_mode}</code>; one that only reads it
+  (<code>$(var scenario_mode)</code>) or passes it to an <code>&lt;include&gt;</code> does not
+  count (see <a href="#carla-10-autoware_carla_interface_v2">CARLA 1.0</a>).</li>
 <li>Containers left behind by a run of yours that was killed are removed.
   Each container carries the <code>autoware_carla_scenario.stack=uid-&lt;your uid&gt;</code>
   label, so another user's are left alone, and the
@@ -3157,7 +3165,8 @@ ODD, aimed at what earlier runs left uncovered, add a <code>sweep.odd_sample</co
 (<a href="../odd/#sampling-scenarios-from-the-odd">Sampling scenarios from the ODD</a>).</p>
 <h2 id="autoware-on-the-host">Autoware on the host<a class="headerlink" href="#autoware-on-the-host" title="Permanent link">&para;</a></h2>
 <p><code>autoware.launcher.type=command</code> runs a command of your own instead, as a
-process group stopped with <code>SIGINT</code>, then <code>SIGTERM</code>, then <code>SIGKILL</code>. It is
+process group stopped with <code>SIGINT</code>, then <code>SIGTERM</code>, then <code>SIGKILL</code> -- the
+<code>SIGKILL</code> even when a second Ctrl-C interrupts the wait in between. It is
 sent <code>SIGTERM</code> if the process that started it dies -- a sweeper job killed at
 its timeout -- so it does not outlive the job. It starts with <code>SIGINT</code> and
 <code>SIGQUIT</code> at their defaults even when the run has them ignored, as a run in the
@@ -3524,7 +3533,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 22:52:32 UTC"><span class="timeago" datetime="2026-12-01T22:52:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 22:52:32 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 05:14:50 UTC"><span class="timeago" datetime="2026-12-02T05:14:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 05:14:50 UTC">2026-12-02</span>
   </span>
 
     
