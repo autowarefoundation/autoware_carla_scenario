@@ -838,9 +838,15 @@ class EditorService:
             key = f"map_{attribute}"
             if key in form:
                 typed = str(form[key]).strip() or None
-                if typed is not None and attribute != "source":
+                if (
+                    typed is not None
+                    and attribute != "source"
+                    and typed != getattr(before, attribute)
+                ):
                     # The whole submission is refused, so the draft keeps
-                    # the path it had (#2759).
+                    # the path it had (#2759).  Only a path newly typed: the
+                    # browser posts every map field, so a bad one a draft
+                    # written by hand holds must not block editing the rest.
                     _check_map_path(typed, _MAP_PATH_LABELS[attribute])
                 setattr(document.map, attribute, typed)
         if document.map.directory and document.map.directory != before.directory:

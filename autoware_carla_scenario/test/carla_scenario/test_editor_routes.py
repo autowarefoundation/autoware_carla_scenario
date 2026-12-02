@@ -6611,10 +6611,27 @@ class TestAMapPathNoFileCanHave:
             data={"slot": "ego.spawn", "load_map": "on"},
         )
         assert preview.status_code == 200
-        # An edit that does not post the map fields goes through.
-        response = client.post(f"/draft/{draft_id}/scenario", data={"title": "Renamed"})
+        # What a browser posts: every field of the Scenario form, the bad
+        # path among them unchanged.  The title edit goes through.
+        target = f"/draft/{draft_id}/scenario"
+        form = _FormPost(target)
+        form.feed(client.get(f"/draft/{draft_id}/inspector/scenario").text)
+        assert form.found, f"no Scenario form posting to {target}"
+        posted = dict(form.data)
+        assert f"map_{field}" in posted
+        posted[f"map_{field}"] = value
+        posted["title"] = "Renamed"
+        response = client.post(target, data=posted)
         assert response.status_code == 200
-        assert _document(store, draft_id).title == "Renamed"
+        stored = _document(store, draft_id)
+        assert stored.title == "Renamed"
+        assert getattr(stored.map, field) == value
+        # The same value typed into another field is still refused.
+        other = next(f for f in _MAP_PATH_FIELDS if f != field)
+        before = getattr(stored.map, other)
+        response = client.post(target, data={f"map_{other}": value})
+        assert f"{_MAP_PATH_LABELS[other]}: " in html.unescape(response.text)
+        assert getattr(_document(store, draft_id).map, other) == before
         # And clearing the field repairs the draft from the form.
         client.post(f"/draft/{draft_id}/scenario", data={f"map_{field}": ""})
         assert getattr(_document(store, draft_id).map, field) is None

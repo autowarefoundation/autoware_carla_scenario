@@ -1015,10 +1015,11 @@ directory** outside the roots resolves to no map, its name is not taken, and
 the inspector says it is outside the roots.
 
 A path no file can have -- one holding a NUL byte, a `~user` naming no user,
-or one too long for the operating system -- is refused by the Scenario form
-with the reason beside it, and the draft keeps the path it had. A draft
-written by hand with such a path still opens: the editor treats it as a map
-it cannot read, and the inspector is where it is fixed (#2759).
+or one the operating system reports as too long -- is refused by the Scenario
+form with the reason beside it, and the draft keeps the path it had. Only a
+path newly typed is checked, so a draft written by hand with such a path still
+opens and the rest of its Scenario form can still be edited: the editor treats
+it as a map it cannot read, and the inspector is where it is fixed (#2759).
 
 That is a bound, not authentication: the editor still has none, so it belongs on
 a network you trust.
