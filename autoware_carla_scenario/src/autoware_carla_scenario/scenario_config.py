@@ -730,7 +730,10 @@ class SweepConfig:
     ``constraints`` may also map scalar parameters to the one distribution
     each is drawn from (``type: uniform`` or ``type: normal``), drawn
     ``samples`` times for each case, from ``seed`` (else the run's), and
-    conditioned on ``relations`` between them (solved with Z3).
+    conditioned on ``relations`` between them (solved with Z3) -- or to the
+    list of values each takes (``type: values``), every combination of
+    which is a case (a grid, with ``derived`` keys, ``defaults`` and case
+    ``tags``: :mod:`autoware_carla_scenario.sweeper.grid`).
     ``odd_sample`` draws the settings of each case from the ODD.  ``exclude``
     maps a key to the values a case may not end with on it, once its bindings
     are applied.
@@ -783,6 +786,26 @@ class SweepConfig:
     #: other randomness (the traffic, the pedestrians).  A whole number from 0
     #: to 2**31 - 1.
     seed: int | None = None
+
+    #: Keys set per case from an expression (the relations' grammar) over
+    #: the enumerated (``type: values``) keys, earlier derived keys,
+    #: ``defaults`` and the config: ``{scenario.params.gvt_speed_kmh:
+    #: "scenario.params.vut_speed_kmh / 2"}``
+    #: (:mod:`autoware_carla_scenario.sweeper.grid`).
+    derived: dict[str, Any] = field(default_factory=dict)
+
+    #: The value of a key that neither a case nor the config holds, for
+    #: ``derived``, ``tags``, ``relations`` and a route search's expressions
+    #: to read: an exported document's parameter defaults.
+    defaults: dict[str, Any] = field(default_factory=dict)
+
+    #: Tag name -> a condition (the relations' grammar); every case carries
+    #: the tags that hold for it as ``scenario.case_tags``.
+    tags: dict[str, Any] = field(default_factory=dict)
+
+    #: Keep only the cases carrying at least one of these tags; empty keeps
+    #: them all.
+    case_tags_filter: list[str] = field(default_factory=list)
 
     #: Keep only the case at this (0-based) index of the expansion; ``None``
     #: keeps them all.  ``++sweep.case_index=0`` on a batch runs each scenario

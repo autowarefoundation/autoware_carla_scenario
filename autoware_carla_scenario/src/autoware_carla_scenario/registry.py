@@ -195,12 +195,20 @@ def register_scenario_document(name: str, loader: ScenarioDocumentLoader) -> Non
 SCENARIO_DOCUMENT_RESOLVER = "scenario_document"
 
 
-def _resolve_scenario_document(name: Any, path: Any) -> Any:
-    """The value ``${scenario_document:<name>,<path>}`` stands for.
+def _resolve_scenario_document(name: Any, path: Any, params: Any = None) -> Any:
+    """The value ``${scenario_document:<name>,<path>[,<params>]}`` stands for.
+
+    A value written as an expression over the document's parameters
+    (``${vut_speed_kmh}``, ``authoring.parameters``) is its number at the
+    parameters' defaults, each replaced by *params*' value where it holds one
+    -- the run's ``scenario.params``, which an export passes as
+    ``${scenario.params}`` -- so the ego's initial speed follows the case a
+    sweep runs.
 
     Raises:
         ValueError: When *name* registered no document, or *path* names no
-            attribute of it or ends on something that is not a plain value.
+            attribute of it or ends on something that is not a plain value,
+            or *params* is not a mapping of the document's parameters.
     """
     reference = f"${{{SCENARIO_DOCUMENT_RESOLVER}:{name},{path}}}"
     document = get_scenario_document(str(name))
@@ -209,6 +217,38 @@ def _resolve_scenario_document(name: Any, path: Any) -> Any:
             f"{reference}: scenario {str(name)!r} registered no document "
             "(is its package installed?)"
         )
+    value = _document_value(document, path, reference)
+    from .authoring.parameters import is_expression  # noqa: PLC0415
+
+    if is_expression(value):
+        from .authoring.parameters import resolve_document  # noqa: PLC0415
+
+        values = _plain_mapping(params, reference)
+        try:
+            value = _document_value(resolve_document(document, values), path, reference)
+        except ValueError as exc:
+            raise ValueError(f"{reference}: {exc}") from exc
+    return value
+
+
+def _plain_mapping(params: Any, reference: str) -> dict[str, Any]:
+    """*params* (a resolver's argument: a DictConfig, a dict or ``None``) as
+    a plain dict."""
+    if params is None:
+        return {}
+    from omegaconf import DictConfig, OmegaConf  # noqa: PLC0415
+
+    if isinstance(params, DictConfig):
+        params = OmegaConf.to_container(params, resolve=True)
+    if not isinstance(params, dict):
+        raise ValueError(
+            f"{reference}: the parameters must be a mapping, got {params!r}"
+        )
+    return {str(key): value for key, value in params.items()}
+
+
+def _document_value(document: Any, path: Any, reference: str) -> Any:
+    """The plain value at the attribute *path* of *document*."""
     value: Any = document
     for part in str(path).split("."):
         if value is None:

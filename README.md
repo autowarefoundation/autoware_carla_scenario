@@ -111,7 +111,10 @@ supported Python (3.10 to 3.14), and publishes both to
 GitHub Pages keeps the docs of `dev` and the newest 20 releases only
 (`.github/scripts/publish-docs.sh`); a site over 1 GB fails to deploy. Every
 release keeps its full documentation as the `.zip` and `.pdf` assets of its
-GitHub Release.
+GitHub Release. An older release outside the newest 20 is therefore not
+deployed to Pages at all: a docs workflow run dispatched for it fails up front
+with an error pointing at those assets, and a release run finishing it skips
+the Pages deploy with a warning.
 
 PyPI uploads use Trusted Publishing, so no API token is stored. Before the
 first release, add a (pending) trusted publisher on PyPI with owner

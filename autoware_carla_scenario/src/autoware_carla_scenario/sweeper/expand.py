@@ -74,7 +74,14 @@ from .constraints import (
     find_matching_lanelets,
     parse_constraint,
 )
-from .distributions import draw_case, fnv1a, is_distribution, parse_distribution
+from .distributions import (
+    ValuesDistribution,
+    draw_case,
+    fnv1a,
+    is_distribution,
+    parse_distribution,
+)
+from .grid import CASE_TAGS_KEY, Grid, case_values, number_text, parse_grid
 from .relations import (
     RelationSolver,
     RelationsUnsatisfiable,
@@ -194,6 +201,12 @@ def expand_sweep(
             expands to, or an argument sets a key a drawn case sets.
     """
     lanelet_constraints, distributions = check_constraint_keys(sweep)
+    grid = parse_grid(sweep, distributions)
+    # The keys enumerated (type: values) are the grid's; the others are drawn.
+    distributions = _drawn(distributions)
+    # A key neither a case nor the config holds reads as sweep.defaults has
+    # it: a document parameter's default, its config key being null.
+    config_value = _with_defaults(config_value, grid.defaults)
     index = _case_index(sweep.get("case_index"))
     # A run without a seed draws as one with DEFAULT_SEED does.
     run_seed = DEFAULT_SEED if seed is None else seed
@@ -203,19 +216,35 @@ def expand_sweep(
     relations = parse_relations(sweep.get("relations"))
     solver = RelationSolver(relations, distributions) if relations else None
     distinct = _distinct_keys(sweep.get("distinct"))
+    run_overrides = [*arguments, *composed]
+    # The grid's combinations, each the overrides it sets (one empty
+    # combination without a grid).
+    combos = _grid_combinations(grid, run_overrides, config_value)
+    if distinct and not grid.empty:
+        # Cases of one lanelet in two combinations are two cases.
+        distinct = [*distinct, *grid.enumerated, *grid.derived]
     if sweep.get("route"):
         if lanelet_constraints:
             raise ValueError(
                 "sweep has both a route search and constraints; a scenario is "
                 "expanded by one of them"
             )
-        base_cases = expand_route(
-            sweep["route"], lanelet_map, exclude=sweep.get("exclude")
+        base_cases = _route_cases(
+            sweep,
+            grid,
+            combos,
+            lanelet_map,
+            run_overrides,
+            config_value,
+            distributions,
         )
         # A route case is on its spawn.
         lanelets = [_case_lanelet(case) for case in base_cases]
     elif lanelet_constraints:
         base_cases, picks = _lanelet_cases(sweep, lanelet_map)
+        # Every lanelet case in every combination of the grid.
+        base_cases = [[*case, *combo] for combo in combos for case in base_cases]
+        picks = [pick for _ in combos for pick in picks]
         lanelet_cases = base_cases
         # sweep.distinct keeps the first case of a start that the relations
         # hold for (#2691): after them, unless the ODD draws come between,
@@ -227,9 +256,9 @@ def expand_sweep(
         # A lanelet case is on its pick, wherever a walk-back moved its
         # spawn (docs/odd.md, "The road a case is on").
         lanelets = list(picks)
-    elif odd_sample or distributions:
-        base_cases = [[]]
-        lanelets = [None]
+    elif odd_sample or distributions or grid.enumerated:
+        base_cases = [list(combo) for combo in combos]
+        lanelets = [None] * len(base_cases)
     else:
         raise ValueError("sweep.constraints is empty; nothing to expand.")
     if odd_sample and base_cases:
@@ -239,16 +268,18 @@ def expand_sweep(
             odd,
             controls,
             drawn,
-            lanelet_map=lanelet_map if base_cases != [[]] else None,
+            lanelet_map=(
+                lanelet_map if any(lid is not None for lid in lanelets) else None
+            ),
             lanelets=lanelets,
             rules=rules,
             environment_rules=environment_rules,
-            arguments=[*arguments, *composed],
+            arguments=run_overrides,
             config_value=config_value,
         )
     if solver is not None and base_cases:
         base_cases = _with_relations_holding(
-            base_cases, solver, [*arguments, *composed], config_value
+            base_cases, solver, run_overrides, config_value
         )
         if distinct:
             # Without ODD draws, the cases kept are lanelet cases, each one
@@ -265,10 +296,12 @@ def expand_sweep(
             _samples(sweep.get("samples")),
             run_seed if draw_seed is None else draw_seed,
             scenario,
-            [*arguments, *composed],
+            run_overrides,
             solver,
             config_value,
         )
+    if grid.tags and base_cases:
+        base_cases = _with_case_tags(base_cases, grid, run_overrides, config_value)
     if index is not None:
         if not 0 <= index < len(base_cases):
             raise ValueError(
@@ -277,6 +310,188 @@ def expand_sweep(
             )
         base_cases = [base_cases[index]]
     return [[*case, *arguments] for case in base_cases]
+
+
+def _with_defaults(
+    config_value: Callable[[str], Any] | None, defaults: Mapping[str, Any]
+) -> Callable[[str], Any] | None:
+    """*config_value*, reading *defaults*' value of a key it holds none of."""
+    if not defaults:
+        return config_value
+
+    def value(key: str) -> Any:
+        held = config_value(key) if config_value is not None else None
+        return defaults.get(key) if held is None else held
+
+    return value
+
+
+def _drawn(distributions: Mapping[str, Any]) -> dict[str, Any]:
+    """The distributions a value is drawn from: *distributions* but the
+    ``type: values`` keys, which the grid enumerates (:mod:`.grid`)."""
+    return {
+        key: value
+        for key, value in distributions.items()
+        if not isinstance(value, ValuesDistribution)
+    }
+
+
+def _grid_combinations(
+    grid: Grid,
+    arguments: Sequence[str],
+    config_value: Callable[[str], Any] | None,
+) -> list[list[str]]:
+    """The overrides each combination of *grid* sets (:meth:`.grid.Grid.combinations`):
+    its enumerated values, then its derived keys.  One empty combination
+    when the grid enumerates and derives nothing.
+
+    Raises:
+        ValueError: If one of *arguments* sets a key the grid sets (the run
+            would follow it while the case said otherwise), or a derived
+            key does not evaluate.
+    """
+    keys = {*grid.enumerated, *grid.derived}
+    clash = _clashes(keys, arguments)
+    if clash:
+        raise ValueError(
+            f"the sweep's grid sets {clash} (sweep.constraints type: values, or "
+            "sweep.derived); an override may not set it too (filter the grid "
+            "with sweep.case_tags_filter, or drop the override)"
+        )
+    names = sorted({key for term in grid.derived.values() for key in term.keys})
+    value_of = case_values(names, arguments, config_value)
+    return [
+        [f"{key}={number_text(value)}" for key, value in pairs]
+        for pairs in grid.combinations(value_of)
+    ]
+
+
+def _route_cases(
+    sweep: Mapping[Any, Any],
+    grid: Grid,
+    combos: list[list[str]],
+    lanelet_map: Any,
+    arguments: Sequence[str],
+    config_value: Callable[[str], Any] | None,
+    drawn: Mapping[str, Any],
+) -> list[list[str]]:
+    """Every combination of the grid on every route match of the map:
+    combinations outer, each followed by its matches.  Every case says how
+    many there are in all (``scenario.route.case_count``): the cases of the
+    logical scenario on this map, which a gate's case coverage counts
+    against.
+
+    A route search written with expressions over a document's parameters
+    (``length: {min: "${vut_speed_kmh / 3.6 * 6}"}``,
+    :mod:`autoware_carla_scenario.authoring.parameters`) is evaluated for
+    each combination, each name read as the key ``scenario.params.<name>``
+    -- the combination's value, else the run's override, the config's or
+    ``sweep.defaults``' -- and searched once per distinct search it gives.
+
+    Raises:
+        ValueError: If an expression names a parameter a distribution draws
+            (drawn after the grid is laid out) or one nothing holds a number
+            for, or has no value for a combination (naming it).
+    """
+    from ..authoring.parameters import (  # noqa: PLC0415 -- pure, no pydantic
+        PARAMS_KEY,
+        ExpressionError,
+        expression_names,
+        has_expression,
+        resolve_route_dict,
+    )
+
+    route = sweep["route"]
+    exclude = sweep.get("exclude")
+    if not has_expression(route):
+        matches = expand_route(route, lanelet_map, exclude=exclude)
+        searches = [matches for _ in combos]
+    else:
+        names = sorted(expression_names(route))
+        keys = {name: f"{PARAMS_KEY}.{name}" for name in names}
+        late = sorted(key for key in keys.values() if key in drawn)
+        if late:
+            raise ValueError(
+                f"sweep.route reads {', '.join(late)}, which a distribution "
+                "draws after the route is searched; enumerate it (type: values) "
+                "or derive it instead"
+            )
+        found: dict[str, list[list[str]]] = {}
+        searches = []
+        for combo in combos:
+            value_of = case_values(
+                list(keys.values()), [*combo, *arguments], config_value
+            )
+            values: dict[str, float] = {}
+            for name, key in keys.items():
+                held = constant_value(value_of(key))
+                if isinstance(held, bool) or not isinstance(held, float):
+                    raise ValueError(
+                        f"sweep.route reads {name} ({key}), which no case, "
+                        "override, config value or sweep.defaults holds a "
+                        "number for"
+                    )
+                values[name] = held
+            try:
+                resolved = resolve_route_dict(route, values)
+            except ExpressionError as exc:
+                where = " ".join(combo) or "the defaults"
+                raise ValueError(f"sweep.route at {where}: {exc}") from None
+            identity = repr(sorted(resolved.items(), key=lambda item: item[0]))
+            if identity not in found:
+                found[identity] = expand_route(resolved, lanelet_map, exclude=exclude)
+            searches.append(found[identity])
+        logger.info(
+            "sweep.route: %d combination(s) searched as %d distinct route search(es).",
+            len(combos),
+            len(found),
+        )
+    cases = [
+        [*combo, *_without_case_count(match)]
+        for combo, matches in zip(combos, searches)
+        for match in matches
+    ]
+    count = f"scenario.route.case_count={len(cases)}"
+    return [[*case, count] for case in cases]
+
+
+def _without_case_count(case: Sequence[str]) -> list[str]:
+    return [o for o in case if _override_key(o) != "scenario.route.case_count"]
+
+
+def _with_case_tags(
+    base_cases: list[list[str]],
+    grid: Grid,
+    arguments: Sequence[str],
+    config_value: Callable[[str], Any] | None,
+) -> list[list[str]]:
+    """*base_cases*, each with the tags that hold for it
+    (``scenario.case_tags=[...]``, :meth:`.grid.Grid.case_tags`), but those
+    ``sweep.case_tags_filter`` does not keep.
+
+    Raises:
+        ValueError: If a tag's condition names a key nothing holds, or the
+            filter keeps no case.
+    """
+    names = sorted({key for relation in grid.tags.values() for key in relation.keys})
+    kept: list[list[str]] = []
+    for case in base_cases:
+        tags = grid.case_tags(case_values(names, [*case, *arguments], config_value))
+        if grid.keeps(tags):
+            kept.append([*case, f"{CASE_TAGS_KEY}={_override_value(tags)}"])
+    if not kept:
+        raise ValueError(
+            f"sweep.case_tags_filter keeps none of the sweep's {len(base_cases)} "
+            f"case(s): none carries {', '.join(grid.tag_filter)}"
+        )
+    if len(kept) < len(base_cases):
+        logger.info(
+            "sweep.case_tags_filter kept %d of %d case(s) (tags %s).",
+            len(kept),
+            len(base_cases),
+            ", ".join(grid.tag_filter),
+        )
+    return kept
 
 
 def _split_constraints(
@@ -1083,7 +1298,9 @@ def check_constraint_keys(
         )
     _samples(sweep.get("samples"))
     _draw_seed(sweep.get("seed"))
-    _check_relations(sweep, distributions)
+    # The grid's sections (derived, defaults, tags, case_tags_filter).
+    parse_grid(sweep, distributions)
+    _check_relations(sweep, _drawn(distributions))
     bindings_cfg = _section(sweep, "bindings")
     if not isinstance(bindings_cfg, Mapping):
         raise ValueError(
@@ -1122,7 +1339,7 @@ def check_constraint_keys(
             f"({', '.join(distinct)})"
         )
     if constraints_cfg or sweep.get("route") or sweep.get("odd_sample"):
-        _check_used(sweep, lanelet, distributions, bindings_cfg, exclude_cfg)
+        _check_used(sweep, lanelet, _drawn(distributions), bindings_cfg, exclude_cfg)
     return lanelet, distributions
 
 

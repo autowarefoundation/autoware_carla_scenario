@@ -183,6 +183,13 @@
         {{ ic.icon('plus', 12) }} Add
       </button>
     </div>
+  {% elif spec.kind in ('int', 'number') and document is not none and document.parameters %}
+    {# A document with parameters may write a number as an expression over
+       them (`${vut_speed_kmh / 3.6}`), which a number input would refuse to
+       hold: a text input, the validator checking what it holds. #}
+    <input type="text" inputmode="decimal" name="{{ name }}" class="ed-input mono"
+           value="{{ '' if current is none else current }}"
+           placeholder="a number or ${expression}">
   {% elif spec.kind == 'int' %}
     <input type="number" step="1" name="{{ name }}" class="ed-input"
            value="{{ '' if current is none else current }}">

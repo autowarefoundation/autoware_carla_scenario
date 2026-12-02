@@ -119,7 +119,15 @@ _MODEL = model_dir() / "autoware_carla_scenario"
 #: mapping (dict[str, Any]), which has no Codon type, or a default no literal
 #: holds (CommonRoadSettings').
 _OMITTED_PARAMETERS: dict[str, set[str]] = {
-    "SweepConfig": {"constraints", "bindings", "exclude", "odd_sample"},
+    "SweepConfig": {
+        "constraints",
+        "bindings",
+        "exclude",
+        "odd_sample",
+        "derived",
+        "defaults",
+        "tags",
+    },
     # A mapping of AutowareBridgeConfig's fields, or None (run.py builds the bridge).
     "DriverConfig": {"bridge"},
     # A condition's details (scenario_runner fills them, outside the check).

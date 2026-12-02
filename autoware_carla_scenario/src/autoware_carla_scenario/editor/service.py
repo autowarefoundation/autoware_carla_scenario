@@ -89,7 +89,8 @@ from ..authoring.validator import (
     validate_document,
 )
 from ..serve_bind import check_port
-from .forms import field_present, parse_int_list, parse_params
+from .forms import field_present, parse_int_list, parse_params, parse_records
+from .parameter_fields import PARAMETERS_FIELD, sweep_fields, sweep_from_rows
 from .form_values import float_field, int_field
 from .gate_fields import (
     GATE_CONSISTENCY_FIELDS,
@@ -810,9 +811,13 @@ class EditorService:
                 except Exception as exc:  # pydantic validation
                     raise EditorError(f"Scenario id: {exc}") from exc
         if "timeout_seconds" in form:
-            document.timeout_seconds = _as_float(
+            document.timeout_seconds = _as_number_or_expression(
                 form["timeout_seconds"], "Timeout", document.timeout_seconds
             )
+        if "parameters_form" in form:
+            document.parameters = _parse_parameters(form)
+        if "sweep_form" in form:
+            document.sweep = _parse_sweep(document, form)
         if "route_yaml" in form:
             document.route = parse_route_yaml(str(form["route_yaml"]))
         if "gate_form" in form:
@@ -1560,7 +1565,7 @@ class EditorService:
                 # size field to clear it from, so naming the blueprint does.
                 entity.size = None
         if "initial_speed_kmh" in form:
-            entity.initial_speed_kmh = _as_float(
+            entity.initial_speed_kmh = _as_number_or_expression(
                 form["initial_speed_kmh"], "Initial speed", entity.initial_speed_kmh
             )
 
@@ -2177,6 +2182,61 @@ def _check_map_path(value: str, label: str) -> None:
             ) from exc
     except ValueError as exc:
         raise EditorError(f"{label}: {exc}.") from exc
+
+
+def _as_number_or_expression(raw: Any, label: str, fallback: Any) -> Any:
+    """*raw* as a number field that may hold an expression over the
+    document's parameters takes it: a ``${...}`` kept as written (the
+    validator checks it), anything else a number (:func:`_as_float`)."""
+    from ..authoring.parameters import is_expression  # noqa: PLC0415
+
+    if is_expression(raw):
+        return str(raw).strip()
+    return _as_float(raw, label, fallback if isinstance(fallback, float) else 0.0)
+
+
+def _parse_parameters(form: Mapping[str, Any]) -> list[Any]:
+    """The Parameters table the inspector posts, its row button applied.
+
+    Raises:
+        EditorError: For a value the table cannot hold (a word in a number).
+    """
+    from ..authoring.models import DocumentParameter  # noqa: PLC0415
+
+    try:
+        rows = parse_records(PARAMETERS_FIELD, form)
+        return [DocumentParameter.model_validate(row) for row in rows]
+    except ValueError as exc:
+        raise EditorError(f"Parameters: {exc}") from exc
+
+
+def _parse_sweep(document: ScenarioDocument, form: Mapping[str, Any]) -> Any:
+    """The sweep the inspector's tables post, their row buttons applied;
+    ``None`` when they say nothing.
+
+    Raises:
+        EditorError: For a value a table cannot hold.
+    """
+    try:
+        rows = {
+            name: parse_records(spec, form) if field_present(spec, form) else []
+            for name, spec in sweep_fields(document).items()
+        }
+        samples = _optional_int(form.get("sweep_samples"), "Samples")
+        seed = _optional_int(form.get("sweep_seed"), "Seed")
+        return sweep_from_rows(rows, samples, seed)
+    except ValueError as exc:
+        raise EditorError(f"Sweep: {exc}") from exc
+
+
+def _optional_int(raw: Any, label: str) -> Optional[int]:
+    text = "" if raw is None else str(raw).strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        raise ValueError(f"{label} must be a whole number, got {text!r}") from None
 
 
 def _as_float(raw: Any, label: str, fallback: float) -> float:

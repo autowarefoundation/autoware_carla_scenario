@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import os
 import re
 import shutil
 import sys
@@ -327,6 +328,36 @@ def _check() -> int:
     return 0
 
 
+def _umask() -> int:
+    """Return the process's umask (reading it means setting it, briefly)."""
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
+
+
+def _replace_dir(source: Path, destination: Path) -> None:
+    """Move the directory *source* to *destination*, replacing it.
+
+    The old *destination* is renamed aside first and removed only once
+    *source* is in its place, so it is never gone without a replacement.
+    Both must be on one file system (*source* is created beside it).
+    """
+    if not destination.exists():
+        os.replace(source, destination)
+        return
+    aside = Path(
+        tempfile.mkdtemp(prefix=f".{destination.name}.old-", dir=destination.parent)
+    )
+    os.replace(destination, aside / destination.name)
+    try:
+        os.replace(source, destination)
+    except BaseException:
+        os.replace(aside / destination.name, destination)
+        aside.rmdir()
+        raise
+    shutil.rmtree(aside)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point.
 
@@ -347,11 +378,34 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         return _check()
 
-    for group in GROUPS:
-        if group.output_dir.is_dir():
-            shutil.rmtree(group.output_dir)
-        _generate(group, group.output_dir)
-        print(f"Wrote generated protobuf modules to {group.output_dir}")
+    # Every group is generated beside its output first, and the outputs are
+    # replaced only once all of them were: a protoc failure leaves the
+    # committed modules as they were rather than deleted.
+    fresh: list[tuple[ProtoGroup, Path]] = []
+    try:
+        for group in GROUPS:
+            group.output_dir.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(
+                tempfile.mkdtemp(
+                    prefix=f".{group.output_dir.name}.new-",
+                    dir=group.output_dir.parent,
+                )
+            )
+            fresh.append((group, staging))
+            # mkdtemp makes the directory 0700; give it the old output's
+            # mode, or a new directory's.
+            if group.output_dir.is_dir():
+                shutil.copymode(group.output_dir, staging)
+            else:
+                staging.chmod(0o777 & ~_umask())
+            _generate(group, staging)
+        for group, staging in fresh:
+            _replace_dir(staging, group.output_dir)
+            print(f"Wrote generated protobuf modules to {group.output_dir}")
+    finally:
+        for _, staging in fresh:
+            if staging.exists():
+                shutil.rmtree(staging)
     return 0
 
 

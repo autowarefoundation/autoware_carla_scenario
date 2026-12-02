@@ -42,6 +42,12 @@ from ..trajectory.authoring import (
 )
 from ..web_guard import HostAllowlist, RequestGuard
 from .forms import bool_choice, is_nullable_bool
+from .parameter_fields import (
+    PARAMETERS_FIELD,
+    parameter_rows,
+    sweep_fields,
+    sweep_rows,
+)
 from .service import EXPORT_DIR_ENV as _EXPORT_DIR_ENV
 from .service import (
     GATE_CONSISTENCY_FIELDS,
@@ -222,6 +228,12 @@ def create_app(
         condition_actions=condition_actions,
         # A logical scenario's route search, as the YAML its inspector edits.
         route_yaml=route_yaml,
+        # The document's parameters and its sweep, as the tables the
+        # scenario inspector edits.
+        parameters_field=PARAMETERS_FIELD,
+        parameter_rows=parameter_rows,
+        sweep_fields=sweep_fields,
+        sweep_rows=sweep_rows,
         # A logical scenario's gate, as the fields its inspector edits.
         gate_fields=GATE_FIELDS,
         gate_consistency_fields=GATE_CONSISTENCY_FIELDS,

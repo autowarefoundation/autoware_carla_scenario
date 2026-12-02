@@ -787,6 +787,42 @@ consistency -- each threshold a row with a checkbox (judged or not), a bar and
 a number, the shares in percent
 ([Gates for Logical Scenarios](gate.md#in-the-scenario-editor)).
 
+## Parameters and the sweep
+
+A test protocol's matrix of cases is one document
+([Parameters and the grid](logical_scenarios.md#parameters-and-the-grid)).
+The scenario inspector edits it in two sections, both lists of records edited
+as a card's are ([A list of records](#a-list-of-records)): a block per row,
+buttons to add, remove and move one, and the whole table posted with the
+inspector's form (`parameters.<i>.<field>`, `parameters.__rows`,
+`parameters.__op`; `editor/parameter_fields.py` holds their field specs).
+
+- **Parameters**: a row per parameter -- *Name*, *Default*, *Unit*,
+  *Description*, *Min*, *Max*. A word in a number is refused with the row it
+  is in, and nothing is stored.
+- **Sweep** (once a parameter is declared): the tables *Values* (a parameter,
+  its kind -- *Values* lists comma-separated values, each a case; *Uniform*
+  and *Normal* draw one from *Low*/*High* or *Mean*/*Std* -- one row each),
+  *Derived* (a parameter and the expression it is worked out by),
+  *Relations* (conditions a case must meet) and *Tags* (a tag and the
+  condition a case carries it under), with *Samples* and *Seed*. Empty
+  tables remove the sweep.
+
+What the tables hold is the validator's to judge, as any field is: a row
+naming no parameter, a relation naming an undeclared one, a value outside the
+parameter's range is reported in the validation panel at its path
+(`sweep.relations[0]`, `sweep.constraints.vut_speed_kmh`).
+
+Once the document has a parameter, every number field -- a card's, a record's,
+the timeout and an entity's initial speed -- is a text input (`inputmode=
+decimal`) that holds a number or an expression, `${vut_speed_kmh / 3.6}`: a
+number input would refuse to hold one. The expression is stored as written
+and shown so; route vertices take expressions inside their text
+(`lane ds=${target_distance_m} offset=${o / 100 * w}`). The validator
+evaluates each at the defaults and at every combination of the sweep's grid,
+naming the combination where one has no value. A document without parameters
+keeps its number inputs.
+
 ## Ego: who drives, and where to
 
 The ego's inspector opens with **Driven by** — the stack that drives it, exported
