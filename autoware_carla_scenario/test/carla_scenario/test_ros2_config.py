@@ -210,7 +210,8 @@ def test_a_camera_refuses_a_fov_outside_0_to_180(fov: float) -> None:
 
 
 def test_a_camera_refuses_a_nan_fov() -> None:
-    with pytest.raises(ValueError, match="fov must be finite"):
+    # A driver camera's message, which the checks share (#2766).
+    with pytest.raises(ValueError, match=r"fov must be in \(0, 180\) degrees, got nan"):
         Ros2CameraConfig(topic=_CAMERA_TOPIC, fov=math.nan)
 
 
@@ -273,7 +274,7 @@ def test_a_camera_hands_carla_an_int_size() -> None:
         ("fov", -30.0, r"fov must be in \(0, 180\) degrees"),
         ("fov", 180.0, r"fov must be in \(0, 180\) degrees"),
         ("fov", 270.0, r"fov must be in \(0, 180\) degrees"),
-        ("fov", math.nan, "fov must be finite"),
+        ("fov", math.nan, r"fov must be in \(0, 180\) degrees, got nan"),
         ("image_width", math.nan, "image_width must be finite"),
         ("image_height", math.nan, "image_height must be finite"),
         ("image_width", math.inf, "image_width must be finite"),

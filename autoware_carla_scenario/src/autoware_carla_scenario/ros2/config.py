@@ -14,6 +14,7 @@ from typing import Any, List, Mapping, Optional, Tuple
 
 from ..constants import MAX_ROS_DOMAIN_ID, US_PER_S
 from ..seed import check_whole_number
+from ..sensor.base import check_camera_settings
 from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 
 __all__ = [
@@ -387,49 +388,28 @@ class Ros2CameraConfig:
             raise ValueError(f"camera {self.logical_id!r} needs a topic")
         owner = f"camera {self.logical_id!r}"
         _check_topic(f"{owner}: topic", self.topic)
-        # A whole number, as a driver camera's (DriverCameraConfig), kept as
-        # an int: CARLA is handed str(image_width), so "960", never "960.0";
-        # 960.5, a bool and a string are refused (#1472).
-        object.__setattr__(
-            self, "image_width", _whole_number(owner, "image_width", self.image_width)
+        # As a driver camera's (DriverCameraConfig), the sensor config's
+        # checks (check_camera_settings, #2766): the size a whole number,
+        # kept as an int, so CARLA is handed "960", never "960.0" (#1472); a
+        # bad size, fps or fov would only fail as the camera attaches, after
+        # the ego has spawned (#1399).
+        width, height = check_camera_settings(
+            owner,
+            self.image_width,
+            self.image_height,
+            self.fov,
+            self.fps,
+            self.position_x,
+            self.position_y,
+            self.position_z,
+            self.roll,
+            self.pitch,
+            self.yaw,
         )
-        object.__setattr__(
-            self,
-            "image_height",
-            _whole_number(owner, "image_height", self.image_height),
-        )
-        for key, value in (
-            ("fov", self.fov),
-            ("fps", self.fps),
-            ("position_x", self.position_x),
-            ("position_y", self.position_y),
-            ("position_z", self.position_z),
-            ("roll", self.roll),
-            ("pitch", self.pitch),
-            ("yaw", self.yaw),
-        ):
-            _check_number(owner, key, value)
-            if not math.isfinite(value):
-                raise ValueError(
-                    f"camera {self.logical_id!r}: {key} must be finite, got {value}"
-                )
-        # As a driver camera's (DriverCameraConfig): a bad size or fov would
-        # only fail as the camera attaches, after the ego has spawned (#1399).
-        if self.image_width <= 0 or self.image_height <= 0 or self.fps <= 0.0:
-            raise ValueError(
-                f"camera {self.logical_id!r}: image size and fps must be positive "
-                f"and finite, got {self.image_width}x{self.image_height} "
-                f"at {self.fps} fps"
-            )
+        object.__setattr__(self, "image_width", width)
+        object.__setattr__(self, "image_height", height)
         # A rate off the tick runs, as it always has, but not at that rate.
         warn_of_frame_rate(owner, self.fps)
-        # CARLA renders a pinhole of the horizontal fov, which only spans
-        # (0, 180) degrees.
-        if not 0.0 < self.fov < 180.0:
-            raise ValueError(
-                f"camera {self.logical_id!r}: fov must be in (0, 180) degrees, "
-                f"got {self.fov}"
-            )
 
     @property
     def header_frame_id(self) -> str:

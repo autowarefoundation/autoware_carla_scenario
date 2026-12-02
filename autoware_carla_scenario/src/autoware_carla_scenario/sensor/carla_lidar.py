@@ -54,6 +54,20 @@ _SWEEP_TIMEOUT: float = 1.0
 _SWEEP_QUEUE_SIZE: int = 2
 
 
+#: The fewest points a laser casts each tick, on average, for CARLA to cast
+#: any: it rounds the points per laser per tick half away from zero.
+MIN_POINTS_PER_LASER_PER_TICK: float = 0.5
+
+
+def min_points_per_second(channels: int) -> int:
+    """The fewest ``points_per_second`` a LiDAR of *channels* lasers (positive)
+    can have and still sweep: :data:`MIN_POINTS_PER_LASER_PER_TICK` points a
+    laser each :data:`~autoware_carla_scenario.constants.FIXED_DELTA_SECONDS`
+    tick, rounded up to a whole number (640 for 64 channels)."""
+    fewest = MIN_POINTS_PER_LASER_PER_TICK * channels / FIXED_DELTA_SECONDS
+    return max(1, int(math.ceil(fewest - 1e-9)))
+
+
 @dataclass(frozen=True)
 class CarlaLidarSensorConfig:
     """Blueprint attributes and mount of one ``sensor.lidar.ray_cast``.
@@ -65,6 +79,13 @@ class CarlaLidarSensorConfig:
     whatever arc the beam covered during one tick, and a policy trained on whole
     sweeps would see a pie slice.  Each sweep therefore holds about
     ``points_per_second * FIXED_DELTA_SECONDS`` points.
+
+    Raises:
+        ValueError: If a setting is out of its domain -- among them fewer than
+            half a point per laser per tick (``points_per_second`` below
+            :func:`min_points_per_second` of ``channels``), which CARLA casts
+            as an empty sweep, and a field of view outside
+            ``-90 <= lower_fov_deg < upper_fov_deg <= 90`` (#2766).
     """
 
     channels: int = 64
@@ -146,8 +167,28 @@ class CarlaLidarSensorConfig:
             raise ValueError("LiDAR channels must be positive")
         if self.range_m <= 0.0 or self.points_per_second <= 0:
             raise ValueError("LiDAR range_m and points_per_second must be positive")
-        if self.lower_fov_deg >= self.upper_fov_deg:
-            raise ValueError("LiDAR lower_fov_deg must be below upper_fov_deg")
+        # CARLA casts round(points_per_second * tick / channels) points per
+        # laser each tick (the LiDAR turns once a tick) and none when that
+        # rounds to 0: every sweep of the run would be empty, with only a
+        # one-time "no LiDAR sweep" warning (#2766).
+        fewest = min_points_per_second(self.channels)
+        if self.points_per_second < fewest:
+            raise ValueError(
+                f"LiDAR points_per_second={self.points_per_second} over "
+                f"channels={self.channels} casts "
+                f"{self.points_per_second * FIXED_DELTA_SECONDS / self.channels:.3g} "
+                f"points per laser per {FIXED_DELTA_SECONDS:g} s tick, which CARLA "
+                f"rounds to none: points_per_second must be at least {fewest} "
+                f"for {self.channels} channels"
+            )
+        # The lasers' elevations: CARLA takes any pair, but beyond straight up
+        # or down a laser folds back over the vertical (#2766).
+        if not -90.0 <= self.lower_fov_deg < self.upper_fov_deg <= 90.0:
+            raise ValueError(
+                "LiDAR lower_fov_deg must be below upper_fov_deg, both in "
+                f"[-90, 90] degrees, got lower_fov_deg={self.lower_fov_deg}, "
+                f"upper_fov_deg={self.upper_fov_deg}"
+            )
         # CARLA takes the rate as the fraction of points it drops, and clamps
         # nothing: 45 empties every sweep and a negative rate drops none, both
         # without a word (#1767).
