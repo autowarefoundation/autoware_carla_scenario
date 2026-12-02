@@ -1034,6 +1034,7 @@ _MODULE_MODELS: dict[str, tuple[Any, tuple[str, ...]]] = {
             "CachedRepo",
             "DERIVED_SUBDIR",
             "GitMapCache",
+            "LISTED_SUFFIX",
             "MapCacheError",
             "is_lfs_pointer",
             "map_root",

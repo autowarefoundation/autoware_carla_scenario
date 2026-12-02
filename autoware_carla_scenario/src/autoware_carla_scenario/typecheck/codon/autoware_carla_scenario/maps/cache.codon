@@ -14,6 +14,7 @@ CACHE_ROOT_ENV = "AUTOWARE_CARLA_SCENARIO_MAP_CACHE"
 AUTOWARE_DATA_DIR_ENV = "AUTOWARE_DATA_DIR"
 DERIVED_SUBDIR = ".derived"
 TIP_SUFFIX = ".tip.json"
+LISTED_SUFFIX = ".listed.json"
 
 
 class MapCacheError(Static[RuntimeError]):

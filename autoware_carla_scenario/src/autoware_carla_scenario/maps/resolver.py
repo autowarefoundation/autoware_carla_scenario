@@ -78,6 +78,10 @@ LOCAL_DERIVED_SUBDIR = "local"
 #: Autoware's projection descriptor, written next to the Lanelet2 map.
 PROJECTOR_INFO_FILENAME = "map_projector_info.yaml"
 
+#: What a git-lfs pointer standing for a map's ``.xodr`` or projection
+#: descriptor is said not to be (:func:`_refuse_lfs_pointer`).
+_POINTER_CONTENT = "the file's content"
+
 #: Projection descriptors :func:`projector_info_path` has warned about, by
 #: path, so a map read many times a run says so once.
 _IGNORED_PROJECTOR_INFO: dict[str, int] = {}
@@ -231,7 +235,7 @@ def projector_info_path(directory: Path) -> Optional[Path]:
     """
     candidate = directory / PROJECTOR_INFO_FILENAME
     if _is_map_file(directory, candidate):
-        _refuse_lfs_pointer(candidate)
+        _refuse_lfs_pointer(candidate, _POINTER_CONTENT)
         found: Optional[Path] = candidate
         return found
     try:
@@ -357,14 +361,14 @@ def _find_xodr(
     # Each through an annotated local: Codon types a tuple by its members, and
     # every return of the function is a tuple of an Optional[Path].
     if len(candidates) == 1:
-        _refuse_lfs_pointer(candidates[0])
+        _refuse_lfs_pointer(candidates[0], _POINTER_CONTENT)
         shipped: Optional[Path] = candidates[0]
         return shipped, False
     if candidates:
         preferred = directory / f"{_short_map_name(name)}.xodr"
         for candidate in candidates:
             if candidate.name == preferred.name:
-                _refuse_lfs_pointer(candidate)
+                _refuse_lfs_pointer(candidate, _POINTER_CONTENT)
                 named: Optional[Path] = candidate
                 return named, False
         names = ", ".join(p.name for p in candidates)
@@ -469,6 +473,10 @@ def resolve_map(
     # unpacked under the map root is still used as it sits, which is the whole
     # reason the cache lives where it does.
     asked = at_directory
+    # What the note said before asking: a commit the remote did not name
+    # (an offline fallback, or a branch that has not moved) is not newly
+    # listable, and must not replace a newer listing's note.
+    noted = store.last_tip(asked)
     at_directory = store.at_tip(asked)
 
     repo = store.checkout(
@@ -496,14 +504,21 @@ def resolve_map(
     # as being there: the note is what an offline resolve and cached_map
     # look the branch up through, so it must never name a commit whose map
     # this machine does not have (#2792).
-    _remember_tip(store, asked, at_directory, repo.commit)
+    _remember_tip(store, asked, at_directory, repo.commit, noted)
     return resolved
 
 
 def _remember_tip(
-    store: GitMapCache, asked: MapSource, at_commit: MapSource, commit: str
+    store: GitMapCache,
+    asked: MapSource,
+    at_commit: MapSource,
+    commit: str,
+    noted: str,
 ) -> None:
     """Note that *asked*'s ref is at *commit*, whose map is now checked out.
+
+    The note is per map directory (*asked*'s path): another map of the
+    branch, resolved after it moved, does not move this one's.
 
     Only for a ref :meth:`~...maps.cache.GitMapCache.at_tip` pinned
     (*at_commit*) to the commit the checkout is at: a pinned source needs no
@@ -511,11 +526,20 @@ def _remember_tip(
     note could send the next resolve to.  A note that cannot be written is a
     warning, not a failure: the map is resolved, and without the note the
     commit is asked for again next time.
+
+    The repository's listing note is moved too, to a commit the remote
+    named just now -- not to *noted*, what the map's note named before.
     """
     if asked.pinned or not at_commit.pinned or not commit or commit != at_commit.ref:
         return
     try:
         store.remember_tip(asked, commit)
+        if commit != noted:
+            # A commit the remote named just now: its entry holds the trees,
+            # so an offline listing of the repository can be answered from
+            # it too.  Not one the note already named (*noted*) -- offline,
+            # that is an older commit than one a listing may have noted.
+            store.remember_listed(asked, commit)
     except OSError as exc:
         logger.warning(
             "Could not record which commit %s of %s is at (%s); using it "
@@ -616,7 +640,7 @@ def _resolve_directory(
     return _describe(None, path, derived, lanelet2_path=lanelet2_path)
 
 
-def _refuse_lfs_pointer(path: Path) -> None:
+def _refuse_lfs_pointer(path: Path, what: str = "a map") -> None:
     """Refuse a map file that is a git-lfs pointer rather than its content.
 
     The ``.osm``, the shipped ``.xodr`` and ``map_projector_info.yaml`` alike:
@@ -624,12 +648,15 @@ def _refuse_lfs_pointer(path: Path) -> None:
     descriptor, silently changes the projection -- rather than a missing
     ``git lfs pull``.
 
+    *what* is what the error says the file is not: ``a map`` for the
+    ``.osm``, the file's content for the others.
+
     Raises:
         MapResolutionError: If *path* is a git-lfs pointer.
     """
     if is_lfs_pointer(path):
         raise MapResolutionError(
-            f"{path} is a git-lfs pointer, not a map. Run "
+            f"{path} is a git-lfs pointer, not {what}. Run "
             "`git lfs pull` in the repository it was copied from."
         )
 

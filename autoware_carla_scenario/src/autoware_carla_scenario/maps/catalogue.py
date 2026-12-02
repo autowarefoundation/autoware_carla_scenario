@@ -13,10 +13,16 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
-from .cache import GitMapCache
-from .resolver import PREFERRED_LANELET2_NAME, PROJECTOR_INFO_FILENAME, _map_name
+from .cache import CachedRepo, GitMapCache
+from .resolver import (
+    PREFERRED_LANELET2_NAME,
+    PROJECTOR_INFO_FILENAME,
+    _is_map_file,
+    _map_name,
+)
 from .source import MapSource
 
 logger = logging.getLogger(__name__)
@@ -154,6 +160,9 @@ def list_maps(
         head, separator, name = path.rpartition("/")
         by_directory.setdefault(head if separator else "", []).append(name)
 
+    # The entry listed, whose map directories a resolve may have checked out.
+    listed = store.peek(at_commit)
+
     entries: list[MapEntry] = []
     for directory, names in sorted(by_directory.items()):
         osm = sorted(name for name in names if name.endswith(".osm"))
@@ -172,6 +181,8 @@ def list_maps(
         # no source picks one out: the resolver refuses the map whatever it is
         # pointed at, so the entry says why rather than offer it (#2792).
         xodr = sorted(found for found in names if found.endswith(".xodr"))
+        if listed is not None and _checked_out(listed, directory):
+            xodr = _map_files(listed.worktree, directory, xodr)
         preferred_xodr = f"{map_name}.xodr"
         problem = ""
         if len(xodr) > 1 and preferred_xodr not in xodr:
@@ -196,3 +207,24 @@ def list_maps(
             )
         )
     return entries
+
+
+def _checked_out(repo: CachedRepo, directory: str) -> bool:
+    """Whether *directory* is on disk in *repo*: one of the directories it
+    checked out, or under one (``""`` is the whole repository)."""
+    return any(
+        done == "" or directory == done or directory.startswith(done + "/")
+        for done in repo.materialised
+    )
+
+
+def _map_files(worktree: Path, directory: str, names: list[str]) -> list[str]:
+    """*names* in *directory* that the resolver takes for the map's files.
+
+    The resolver counts only a file that is one (:func:`~.resolver._is_map_file`:
+    not a link out of the directory, a dangling link or a directory), and the
+    listing follows it where the directory is checked out.  One that is not --
+    the listing itself checks no file out -- is judged by its names.
+    """
+    folder = worktree / directory if directory else worktree
+    return [name for name in names if _is_map_file(folder, folder / name)]
