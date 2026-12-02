@@ -205,14 +205,31 @@ export SCENARIO_CRASH_REPORT_SEND_ITEMS=log,config,repro  # write all, send less
 ```
 
 A name looks like a secret when, lowercased, it contains `token`,
-`password`, `passwd`, `secret` or `credential` (`github_token`,
+`password`, `passwd`, `secret` or `credential` anywhere (`github_token`,
 `db_password`, `client_secret`), or is exactly one of a fixed list that
-includes `api_key`, `apikey`, `access_key`, `secret_key`, `private_key`,
-`auth`, `authorization`, `session`, `sessionid`, `cookie` and `csrf`. `key`,
-`sid` and `auth` count only as the whole name, so `lane_key`, `inside` and
-`author` are kept. The rule applies to the keys of dicts nested in a local, or
-in a list of them, too, a few levels deep. It filters the event once, before
-it is written, so `event.json` and the sent event are filtered alike.
+includes `api_key`, `apikey`, `access_key`, `private_key`, `auth`,
+`authorization`, `session`, `sessionid`, `cookie` and `csrf`. Containing is
+the safe choice: `tokens`, `token_count`, `max_tokens`, `secretary` and
+`password_file` are filtered too. `key`, `sid` and `auth` count only as the
+whole name, so `lane_key`, `inside` and `author` are kept.
+
+The rule applies to:
+
+- the keys of dicts nested in a local, or in a list of them, a few levels
+  deep;
+- the text the Sentry SDK writes in place of a value it does not walk (a
+  dict nested deeper than five levels, a dataclass, a pydantic model, an
+  `argparse.Namespace`): in that `repr()`, the value of `'password': ...` or
+  `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
+  the text kept;
+- the event's contexts (the run's overrides, such as `db.password=...`);
+- `config.yaml`, whose values under a key named like a secret become
+  `[Filtered]` (a config that holds none is written as composed).
+
+It filters the event once, before it is written, so `event.json` and the
+sent event are filtered alike, and `config.yaml` is the same file written
+and sent. `context.json` and `repro.sh` keep the overrides as given, so they
+can run the case again.
 
 `SCENARIO_CRASH_REPORT_SEND_ITEMS` takes the same form and chooses what is
 sent. Only what a report holds can be sent. The files on disk are written

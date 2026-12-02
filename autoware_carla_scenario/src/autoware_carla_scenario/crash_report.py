@@ -67,9 +67,14 @@ report writes or sends -- ``context.json``, ``config.yaml``, ``repro.sh``,
 ``log.txt``, ``traceback.txt`` and every string of the event -- so
 ``repro.sh`` says when it holds a redacted URL, whose credentials are to be
 put back before it runs (#2460).  A value whose key is named like a secret
--- a local, a field of a breadcrumb's data or of a dict nested in either --
-is ``[Filtered]`` in the event, written and sent alike (:func:`_scrub_dict`,
-:func:`_locals_option`, #2725).
+(a lowercased name holding ``token``, ``password``, ``passwd``, ``secret`` or
+``credential`` -- ``tokens``, ``max_tokens``, ``secretary`` too -- or one of
+the exact names of ``_DENYLIST``) is ``[Filtered]``: a local, a field of a
+breadcrumb's data, of the contexts or of a dict nested in any of them, such
+a pair in the ``repr()`` text the SDK writes for what it does not walk, and
+such a key of ``config.yaml`` -- written and sent alike (:func:`_scrub_dict`,
+:func:`_scrub_text`, :func:`_scrubbed_config_yaml`, :func:`_locals_option`,
+#2725).
 """
 
 from __future__ import annotations
@@ -84,6 +89,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shlex
 import shutil
 import socket
@@ -98,6 +104,7 @@ from pathlib import Path
 from typing import IO, Any
 
 import sentry_sdk
+import yaml
 from sentry_sdk.consts import ClientConstructor
 from sentry_sdk.envelope import Envelope, Item
 from sentry_sdk.integrations.argv import ArgvIntegration
@@ -257,8 +264,9 @@ def _redacted(value: Any) -> Any:
 # sentry-sdk 2.x's ``sentry_sdk.scrubber.DEFAULT_DENYLIST`` and
 # ``DEFAULT_PII_DENYLIST`` (user identity being off), as 2.75 has them; kept
 # here because 3.x has no ``sentry_sdk.scrubber`` at all (#2616).  A key is
-# filtered when its lowercased name is one of these exactly (#2725 adds the
-# ``*_key`` names below), or holds one of :data:`_DENYLIST_PARTS`.
+# filtered when its lowercased name is one of these exactly (#2725 adds
+# ``access_key``; ``secret_key`` and the like hold ``secret`` already), or
+# holds one of :data:`_DENYLIST_PARTS` anywhere.
 _DENYLIST = frozenset(
     name.lower()
     for name in (
@@ -270,50 +278,171 @@ _DENYLIST = frozenset(
         "_csrf", "_csrf_token", "PHPSESSID", "_session", "symfony",
         "user_session", "_xsrf", "XSRF-TOKEN",
         "x_real_ip", "ip_address", "remote_addr",
-        "access_key", "secret_key",
+        "access_key",
     )
 )  # fmt: skip
 
 #: What a key's lowercased name holds anywhere to be filtered
 #: (``github_token``, ``db_password``, ``client_secret``), as the environment
-#: a report keeps leaves out ``*TOKEN*``, ``*PASSWORD*``, ... (#2725).  Not
-#: ``key``, ``sid`` or ``auth``, which are filtered only as the whole name:
-#: ``lane_key``, ``inside`` and ``author`` are no secrets (:func:`_locals_option`).
+#: a report keeps leaves out ``*TOKEN*``, ``*PASSWORD*``, ... (#2725).  On
+#: purpose, the safe choice, so are ``tokens``, ``token_count``,
+#: ``max_tokens``, ``secretary`` and ``password_file``.  Not ``key``, ``sid``
+#: or ``auth``, which are filtered only as the whole name: ``lane_key``,
+#: ``inside`` and ``author`` are no secrets (:func:`_locals_option`).
 _DENYLIST_PARTS = ("token", "password", "passwd", "secret", "credential")
 
-#: How deep :func:`_scrub_dict` goes into nested dicts and lists: as deep as
-#: the SDK serializes a local (``MAX_DATABAG_DEPTH``), and then some.
+#: How deep :func:`_scrub_dict` goes into nested dicts and lists: deeper than
+#: the SDK serializes a local (``MAX_DATABAG_DEPTH``, 5), below which it
+#: writes a value's ``repr()`` -- what :func:`_scrub_text` filters.
 _SCRUB_DEPTH = 10
+
+#: A name and what binds a value to it in a ``repr()`` text: a dict's
+#: ``'name': `` or ``"name": `` (group 2), or a dataclass's or a call's
+#: ``name=`` (group 3; not ``==``).
+_REPR_NAME = re.compile(
+    r"""(['"])([A-Za-z_][\w.-]*)\1[ \t]*:[ \t]*|\b([A-Za-z_]\w*)=(?!=)"""
+)
+_OPENING = {"{": "}", "[": "]", "(": ")"}
+_FILTERED = "[Filtered]"
 
 
 def _named_like_a_secret(key: object) -> bool:
-    """Whether a dict key *key* is named like a secret (:data:`_DENYLIST`,
-    :data:`_DENYLIST_PARTS`)."""
+    """Whether a dict key *key* is named like a secret: its lowercased name
+    is one of :data:`_DENYLIST`, or holds one of :data:`_DENYLIST_PARTS`."""
     if not isinstance(key, str):
         return False
     name = key.lower()
     return name in _DENYLIST or any(part in name for part in _DENYLIST_PARTS)
 
 
+def _value_end(text: str, start: int) -> int:
+    """Where the value that starts at *start* of a ``repr()`` text ends: a
+    quoted string at its closing quote; anything else -- a number, ``None``,
+    ``Inner(a='b')``, ``{...}``, ``[...]`` -- at the next ``,``, closing
+    bracket, quote or white space outside the brackets it opens (the quotes
+    inside those skipped)."""
+    n = len(text)
+    if start < n and text[start] in "'\"":
+        quote = text[start]
+        i = start + 1
+        while i < n:
+            if text[i] == "\\":
+                i += 1
+            elif text[i] == quote:
+                return i + 1
+            i += 1
+        return n
+    depth = 0
+    quote = ""
+    i = start
+    while i < n:
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif depth > 0 and c in "'\"":
+            quote = c
+        elif c in _OPENING:
+            depth += 1
+        elif c in "}])":
+            if depth == 0:
+                return i
+            depth -= 1
+        elif depth == 0 and (c in ",'\"" or c.isspace()):
+            return i
+        i += 1
+    return n
+
+
+def _scrub_text(text: str) -> str:
+    """*text* with the value of every pair named like a secret
+    (:func:`_named_like_a_secret`) in it ``[Filtered]``: a dict's
+    ``'password': '...'`` (any quotes, any value) and a dataclass's or a
+    call's ``token='...'`` or ``token=...``.  The SDK writes a value deeper
+    than it serializes, or of a type it does not walk (a dataclass, a
+    pydantic model, a ``Namespace``), as its ``repr()`` (#2725)."""
+    if "=" not in text and ":" not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    for match in _REPR_NAME.finditer(text):
+        if match.start() < pos:
+            continue  # inside a value filtered already
+        name = match.group(2) or match.group(3)
+        if not _named_like_a_secret(name):
+            continue
+        end = _value_end(text, match.end())
+        out.append(text[pos : match.end()])
+        out.append(_FILTERED)
+        pos = end
+    if not out:
+        return text
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
-    """Filter *d*'s values whose key is named like a secret
-    (:func:`_named_like_a_secret`), in place, and those of the dicts nested in
-    it -- as values, or in lists and tuples -- down to *depth* levels: on an
-    event already serialized, so a filtered value is the text ``[Filtered]``,
-    as the SDK's own scrubber writes it (#2725)."""
+    """Filter, in place, *d*'s values whose key is named like a secret
+    (:func:`_named_like_a_secret`), and those of the dicts nested in it -- as
+    values, or in lists and tuples -- down to *depth* levels; and the pairs
+    named like a secret in its string values (:func:`_scrub_text`).  On an
+    event already serialized, so a filtered value is the text
+    ``[Filtered]``, as the SDK's own scrubber writes it (#2725)."""
     if depth <= 0:
         return
-    if isinstance(d, (list, tuple)):
+    if isinstance(d, list):
+        for i, v in enumerate(d):
+            if isinstance(v, str):
+                d[i] = _scrub_text(v)
+            else:
+                _scrub_dict(v, depth - 1)
+        return
+    if isinstance(d, tuple):
         for v in d:
             _scrub_dict(v, depth - 1)
         return
     if not isinstance(d, dict):
         return
     for k in list(d):
+        v = d[k]
         if _named_like_a_secret(k):
-            d[k] = "[Filtered]"
+            d[k] = _FILTERED
+        elif isinstance(v, str):
+            d[k] = _scrub_text(v)
         else:
-            _scrub_dict(d[k], depth - 1)
+            _scrub_dict(v, depth - 1)
+
+
+def _scrubbed_config_yaml(text: str) -> str:
+    """The composed config *text* (YAML) with every value whose key is named
+    like a secret ``[Filtered]`` (:func:`_scrub_dict`), at any depth the
+    bound reaches; *text* itself when it holds none.  A config that is no
+    YAML mapping has its ``name: value`` lines filtered instead (#2725)."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        data = None
+    if not isinstance(data, dict):
+        return _YAML_PAIR.sub(
+            lambda m: m.group(0)
+            if not _named_like_a_secret(m.group(2))
+            else m.group(1) + repr(_FILTERED),
+            text,
+        )
+    scrubbed = copy.deepcopy(data)
+    _scrub_dict(scrubbed)
+    if scrubbed == data:
+        return text
+    return yaml.safe_dump(scrubbed, sort_keys=False, allow_unicode=True)
+
+
+#: A ``name: value`` line of YAML, the value on the line.
+_YAML_PAIR = re.compile(
+    r"""^([ \t]*(?:-[ \t]+)?['"]?([^\s:'"#][^:'"]*?)['"]?[ \t]*:[ \t]+)\S.*$""",
+    re.MULTILINE,
+)
 
 
 def _scrub_frames(stacktrace: object) -> None:
@@ -326,7 +455,8 @@ def _scrub_frames(stacktrace: object) -> None:
 def _scrub_event(event: Any) -> None:
     """What sentry-sdk's default ``EventScrubber.scrub_event`` filters: the
     request (and its headers, cookies, data), the extra data, the user, the
-    breadcrumbs' data, the frames' local variables and the spans' data."""
+    breadcrumbs' data, the frames' local variables and the spans' data --
+    and the contexts (the run's), which it does not (#2725)."""
     if not isinstance(event, dict):
         return
     request = event.get("request")
@@ -336,6 +466,7 @@ def _scrub_event(event: Any) -> None:
             _scrub_dict(request.get(part))
     _scrub_dict(event.get("extra"))
     _scrub_dict(event.get("user"))
+    _scrub_dict(event.get("contexts"))
     crumbs = event.get("breadcrumbs")
     if isinstance(crumbs, dict):
         crumbs = crumbs.get("values")
@@ -359,8 +490,9 @@ def _redact_event(event: Any, _hint: Any) -> Any:
     credentials redacted -- the frames' local variables, the command line
     (``ArgvIntegration``), the run's context, the breadcrumbs -- and what is
     named like a secret filtered (:func:`_scrub_event`): the frames' local
-    variables, the breadcrumbs' data, the extra data, the user, and the dicts
-    nested in them.  It runs once, before the event is written (event.json)
+    variables, the breadcrumbs' data, the extra data, the user, the
+    contexts, the dicts nested in them and the secret-named pairs of their
+    ``repr()`` texts (:func:`_scrub_text`).  It runs once, before the event is written (event.json)
     and before what of it is sent is chosen (:func:`_for_sending`), so both
     are scrubbed.  The SDK
     scrubs those itself only when not given ``data_collection``
@@ -726,7 +858,7 @@ class _Reporter:
             )
         if self.context.config_yaml is not None and "config" in items:
             files["config.yaml"] = _truncate(
-                redacted_url(self.context.config_yaml).encode(),
+                redacted_url(_scrubbed_config_yaml(self.context.config_yaml)).encode(),
                 self.settings.max_file_size,
             )
         return files
@@ -882,11 +1014,13 @@ def _locals_option(include: bool) -> dict[str, Any]:
     (``send_default_pii``): it is turned off here, as before.
 
     A local whose name looks like a secret is ``[Filtered]`` either way
-    (#2616), and so is such a key of a dict nested in a local (#2725): a
-    lowercased name holding ``token``, ``password``, ``passwd``, ``secret`` or
-    ``credential``, or one of the exact names of ``_DENYLIST`` (``api_key``,
-    ``access_key``, ``secret_key``, ``private_key``, ``auth``, ``session``,
-    ...).  ``before_send`` filters it (:func:`_redact_event`), on either
+    (#2616), and so is such a key of a dict nested in a local, or such a
+    pair in the ``repr()`` text the SDK writes for a value it does not walk
+    (#2725): a lowercased name holding ``token``, ``password``, ``passwd``,
+    ``secret`` or ``credential`` (so ``tokens``, ``max_tokens``,
+    ``secretary`` and ``password_file`` too), or one of the exact names of
+    ``_DENYLIST`` (``api_key``, ``access_key``, ``private_key``, ``auth``,
+    ``session``, ...).  ``before_send`` filters it (:func:`_redact_event`), on either
     path, and the breadcrumbs' data and the extra data too: with
     ``include_local_variables`` the SDK's default ``EventScrubber`` runs
     first, but matches exact top-level names only; given ``data_collection``

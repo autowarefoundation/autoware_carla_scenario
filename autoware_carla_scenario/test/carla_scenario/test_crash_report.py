@@ -10,11 +10,13 @@ import sys
 import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 import sentry_sdk
+import yaml
 
 from autoware_carla_scenario import crash_report
 
@@ -1618,7 +1620,19 @@ def test_without_locals_a_frame_has_no_variables(
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class _ReprConfig:
+    """Written by the SDK as its ``repr()``: it walks no dataclass."""
+
+    token: str
+    author: str
+
+
 def _raise_with_secret_looking_names(cfg: dict[str, Any]) -> None:
+    # Deeper than the SDK serializes (MAX_DATABAG_DEPTH): the repr() of the
+    # innermost dict is the value.
+    deep = {"a": {"b": {"c": {"d": {"password": "leak-deep", "n": "kept-n"}}}}}  # noqa: F841
+    obj = _ReprConfig(token="leak-repr", author="kept-repr-author")  # noqa: F841
     github_token = "leak-github-token"  # noqa: F841, S105 - filtered
     db_password = "leak-db-password"  # noqa: F841, S105
     access_key = "leak-access-key"  # noqa: F841
@@ -1662,6 +1676,16 @@ def _check_secret_looking_names_filtered(event: dict[str, Any]) -> None:
     assert "kept-a" in cfg["nested"]["author"]
     assert cfg["servers"][0]["credential"] == "[Filtered]"
     assert "kept-host" in cfg["servers"][0]["host"]
+    # In the repr() texts, only the value of the secret-named pair.
+    innermost = variables["deep"]["a"]["b"]["c"]["d"]
+    assert isinstance(innermost, str)
+    assert "'password': [Filtered]" in innermost and "kept-n" in innermost
+    assert "token=[Filtered]" in variables["obj"]
+    assert "author='kept-repr-author'" in variables["obj"]
+    # The contexts: the run's overrides.
+    overrides = event["contexts"]["run"]["overrides"]
+    assert "db.password=[Filtered]" in overrides
+    assert "seed=3" in overrides
 
 
 def test_a_local_or_nested_key_holding_a_secret_word_is_filtered_written_and_sent(
@@ -1677,18 +1701,78 @@ def test_a_local_or_nested_key_holding_a_secret_word_is_filtered_written_and_sen
 
     with _installed(tmp_path, monkeypatch):
         sentry_sdk.get_client().transport.upstream = Recorder()  # type: ignore[union-attr]
-        try:
-            _raise_with_secret_looking_names(_secret_looking_cfg())
-        except RuntimeError as exc:
-            report = crash_report.capture(exc)
+        with crash_report.run_context(
+            tmp_path / "run",
+            overrides=["db.password=leak-override", "seed=3"],
+            config_yaml=(
+                "db:\n  password: leak-config\n  host: kept-db-host\n"
+                "lane_key: kept-config-lane-key\n"
+            ),
+        ):
+            try:
+                _raise_with_secret_looking_names(_secret_looking_cfg())
+            except RuntimeError as exc:
+                report = crash_report.capture(exc)
     assert report is not None
     _check_secret_looking_names_filtered(
         json.loads((report / "event.json").read_text())
     )
+    config = (report / "config.yaml").read_text()
+    assert "leak-config" not in config
+    assert yaml.safe_load(config) == {
+        "db": {"password": "[Filtered]", "host": "kept-db-host"},
+        "lane_key": "kept-config-lane-key",
+    }
     (envelope,) = sent
     event = envelope.get_event()
     assert event is not None
     _check_secret_looking_names_filtered(event)
+    files = {
+        item.headers["filename"]: item.get_bytes()
+        for item in envelope.items
+        if item.type == "attachment"
+    }
+    assert files["config.yaml"].decode() == config
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("{'password': 'x', 'n': 1}", "{'password': [Filtered], 'n': 1}"),
+        (
+            '{"api_token": "a\\"b", "lane_key": 3}',
+            '{"api_token": [Filtered], "lane_key": 3}',
+        ),
+        ("{'secret': None}", "{'secret': [Filtered]}"),
+        (
+            "{'credentials': {'user': 'u'}, 'author': 'a'}",
+            "{'credentials': [Filtered], 'author': 'a'}",
+        ),
+        ("Cfg(token='x', n=2)", "Cfg(token=[Filtered], n=2)"),
+        ("Cfg(token=Inner(a='b, c'), lane_key=1)", "Cfg(token=[Filtered], lane_key=1)"),
+        (
+            "Namespace(db_password=12, author='a')",
+            "Namespace(db_password=[Filtered], author='a')",
+        ),
+        ("'db.password=xyz'", "'db.password=[Filtered]'"),
+        (
+            "Cfg(lane_key='k', author='a', inside=1)",
+            "Cfg(lane_key='k', author='a', inside=1)",
+        ),
+        ("a == token", "a == token"),
+    ],
+)
+def test_a_secret_named_pair_in_a_repr_text_is_filtered(text: str, want: str) -> None:
+    assert crash_report._scrub_text(text) == want
+
+
+def test_a_config_that_is_no_mapping_has_its_secret_lines_filtered() -> None:
+    text = "- password: leak\n- author: kept\n"
+    assert crash_report._scrubbed_config_yaml(text) == (
+        "- password: '[Filtered]'\n- author: kept\n"
+    )
+    plain = "a: 1\nlane_key: k\n"
+    assert crash_report._scrubbed_config_yaml(plain) is plain
 
 
 def test_scrubbing_a_dict_stops_at_its_depth_bound() -> None:
