@@ -254,6 +254,7 @@ CHECKED: tuple[str, ...] = (
     "autoware_carla_scenario.hils.signals",
     "autoware_carla_scenario.hils.wire",
     "autoware_carla_scenario.hils.yaml11",
+    "autoware_carla_scenario.impact",
     "autoware_carla_scenario.json_finite",
     "autoware_carla_scenario.kinematics",
     "autoware_carla_scenario.kinematics.acceleration",
