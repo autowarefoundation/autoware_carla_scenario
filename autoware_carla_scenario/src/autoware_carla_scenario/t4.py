@@ -125,6 +125,8 @@ _VERSION = "0"
 _FRAME_TIMEOUT_S = 1.0
 #: The actors annotated, by blueprint prefix.
 _ANNOTATED_KINDS = ("vehicle.", "walker.")
+#: What every JPEG starts with (its SOI marker), which the writer checks.
+_JPEG_SOI = b"\xff\xd8"
 
 _lock = threading.Lock()
 #: The recording of the run in progress, which a driver entity feeds.
@@ -807,6 +809,25 @@ class T4Recording:
         jpegs: list[tuple[str, bytes]],
         raw_frames: list[tuple[str, Any]],
     ) -> None:
+        """Write key frame *frame*: the ego's pose on *snapshot*, the boxes
+        around it, the sweeps and camera frames, and the ego's controls.
+
+        The writer cannot drop a frame once it is begun: ``end_frame()``
+        commits the sample, with whatever it was given by then.  So all that
+        reads the world (the new actors looked up and registered, the boxes,
+        the walkers' velocities, the ego's control) and all the writer would
+        refuse that can be told beforehand (a box with a NaN position, or a
+        non-finite state when every road user is annotated; a camera frame
+        that is not a JPEG) comes before ``begin_frame_carla()``: a failure
+        there begins no frame, and the dataset stops on the samples written
+        (#2802).  Between begin and end the sensor data goes first, so a
+        writer call that still fails -- a box the writer refuses for a reason
+        not checked here (a non-finite velocity within
+        ``t4.max_distance_m``) -- leaves a sample that has its sensor data,
+        as every sample does.  What remains is the first sensor call itself
+        failing (an image the writer cannot take), which commits a sample
+        with no sensor data.
+        """
         ego = snapshot.find(self._ego_id)
         if ego is None:
             return
@@ -814,37 +835,53 @@ class T4Recording:
         tf, v = ego.get_transform(), ego.get_velocity()
         w, a = ego.get_angular_velocity(), ego.get_acceleration()
         loc, rot = tf.location, tf.rotation
-        writer.begin_frame_carla(
-            self._epoch_us
-            + int(round((frame - self.start_frame) * FIXED_DELTA_SECONDS * 1e6)),
-            (loc.x, loc.y, loc.z, rot.roll, rot.pitch, rot.yaw),
-            (v.x, v.y, v.z),
-            (w.x, w.y, w.z),
-            (a.x, a.y, a.z),
+        timestamp_us = self._epoch_us + int(
+            round((frame - self.start_frame) * FIXED_DELTA_SECONDS * 1e6)
         )
+        pose = (loc.x, loc.y, loc.z, rot.roll, rot.pitch, rot.yaw)
+        velocity = (v.x, v.y, v.z)
+        angular = (w.x, w.y, w.z)
+        acceleration = (a.x, a.y, a.z)
+        boxes = self._boxes(world, snapshot)
+        # CARLA's intensity is 0-1, T4's 0-255: scaled here, where the
+        # recorder's own sweeps and the fed ones both pass, once.
+        clouds = [t4_lidar_points(cloud) for cloud in points]
+        camera_jpegs: list[tuple[str, bytes, int, int]] = []
+        for logical_id, jpeg in jpegs:
+            resolution = self._resolutions.get(logical_id)
+            if resolution is None:
+                continue
+            if bytes(jpeg[:2]) != _JPEG_SOI:
+                raise ValueError(f"camera {logical_id!r}'s frame is not a JPEG")
+            camera_jpegs.append(
+                (camera_channel(logical_id), jpeg, resolution[0], resolution[1])
+            )
+        state = self._vehicle_state(
+            frame, float(np.sqrt(v.x * v.x + v.y * v.y + v.z * v.z))
+        )
+        # Writer calls only, from here to end_frame().
+        writer.begin_frame_carla(timestamp_us, pose, velocity, angular, acceleration)
         try:
-            self._annotate(world, snapshot)
-            for cloud in points:
-                # CARLA's intensity is 0-1, T4's 0-255: scaled here, where
-                # the recorder's own sweeps and the fed ones both pass, once.
-                writer.add_lidar(LIDAR_CHANNEL, t4_lidar_points(cloud))
-            for logical_id, jpeg in jpegs:
-                resolution = self._resolutions.get(logical_id)
-                if resolution is not None:
-                    writer.add_camera_jpeg(
-                        camera_channel(logical_id), jpeg, *resolution
-                    )
+            for cloud in clouds:
+                writer.add_lidar(LIDAR_CHANNEL, cloud)
+            for channel, jpeg, width, height in camera_jpegs:
+                writer.add_camera_jpeg(channel, jpeg, width, height)
             for channel, image in raw_frames:
                 writer.add_camera(channel, image, "bgra")
-            self._vehicle_state(
-                frame, float(np.sqrt(v.x * v.x + v.y * v.y + v.z * v.z))
-            )
+            if boxes is not None:
+                writer.add_carla_boxes(boxes[0], boxes[1])
+            if state is not None:
+                writer.add_vehicle_state(**state)
         finally:
             writer.end_frame()
 
-    def _annotate(self, world: "carla.World", snapshot: Any) -> None:
-        """Hand the writer the vehicles' and pedestrians' states: one array,
-        which it turns into boxes in the map frame.
+    def _boxes(self, world: "carla.World", snapshot: Any) -> Optional[tuple[Any, Any]]:
+        """The vehicles' and pedestrians' states on *snapshot*, as the
+        writer's ``add_carla_boxes()`` takes them (ids, and one row of nine
+        states each), which it turns into boxes in the map frame; ``None``
+        when there is none.  It looks up and registers the actors new on
+        *snapshot*, and so is called before the frame is begun
+        (:meth:`_write_frame`).
 
         An actor parked out of the world (a hidden spawn, a trajectory entity
         before its start: ``HIDDEN_BELOW_M`` or more below the ground) is
@@ -858,6 +895,12 @@ class T4Recording:
         written before (:class:`~.kinematics.walker_motion.WalkerVelocities`):
         one walking on CARLA's walker controller reports 0 (#924).  Every
         other actor's is what CARLA reports.
+
+        Raises:
+            ValueError: A box the writer would refuse whatever its distance:
+                one with a NaN position, or, when every road user is
+                annotated (``t4.max_distance_m: null``), one with a position
+                or velocity that is not finite.
         """
         seen = self._seen
         new = [s.id for s in snapshot if s.id not in seen]
@@ -886,11 +929,21 @@ class T4Recording:
             rows.append(
                 (loc.x, loc.y, loc.z, rot.roll, rot.pitch, rot.yaw, v.x, v.y, v.z)
             )
-        if ids:
-            self._writer.add_carla_boxes(
-                np.asarray(ids, dtype=np.uint64),
-                np.asarray(rows, dtype=np.float64).reshape(-1, 9),
+        if not ids:
+            return None
+        states = np.asarray(rows, dtype=np.float64).reshape(-1, 9)
+        # The writer drops the boxes beyond t4.max_distance_m before it checks
+        # the rest, from a point of its own: a NaN position is never beyond.
+        refused = np.isnan(states[:, 0:3]).any(axis=1)
+        if self._settings.max_distance_m is None:
+            refused |= ~np.isfinite(states[:, [0, 1, 2, 6, 7, 8]]).all(axis=1)
+        if refused.any():
+            index = int(np.flatnonzero(refused)[0])
+            raise ValueError(
+                f"actor {ids[index]}'s box is not finite: position "
+                f"{states[index, 0:3].tolist()}, velocity {states[index, 6:9].tolist()}"
             )
+        return np.asarray(ids, dtype=np.uint64), states
 
     def _register(self, actor: Any) -> bool:
         """Register *actor* with the writer when it is annotated: a vehicle or
@@ -915,9 +968,11 @@ class T4Recording:
         )
         return True
 
-    def _vehicle_state(self, frame: int, speed: float) -> None:
+    def _vehicle_state(self, frame: int, speed: float) -> Optional[dict[str, Any]]:
         """The ego's pedals and steering on key frame *frame*, beside its
-        *speed* there."""
+        *speed* there, as the writer's ``add_vehicle_state()`` takes them;
+        ``None`` for a gone ego.  Read before the frame is begun
+        (:meth:`_write_frame`)."""
         control = self._controls.get(frame)
         if control is None:
             # Every written key frame has its snapshot, so its control too,
@@ -926,15 +981,15 @@ class T4Recording:
             try:
                 control = self._ego.get_control()
             except Exception:  # noqa: BLE001 - a gone ego has none
-                return
-        self._writer.add_vehicle_state(
-            accel_pedal=100.0 * float(control.throttle),
-            brake_pedal=100.0 * float(control.brake),
+                return None
+        return {
+            "accel_pedal": 100.0 * float(control.throttle),
+            "brake_pedal": 100.0 * float(control.brake),
             # CARLA steers right for positive; the frame is left-positive.
-            steer_pedal=-100.0 * float(control.steer),
-            shift_state="REVERSE" if bool(control.reverse) else "FORWARD",
-            speed=speed,
-        )
+            "steer_pedal": -100.0 * float(control.steer),
+            "shift_state": "REVERSE" if bool(control.reverse) else "FORWARD",
+            "speed": speed,
+        }
 
     def _destroy_sensors(self) -> None:
         for lidar, _ in self._lidars:
