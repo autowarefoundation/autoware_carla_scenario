@@ -141,33 +141,6 @@ class SpeedRamp:
             return None
         return self._duration + (distance - self._ramp_distance) / self.target
 
-    def seconds_to_cover(self, time: float, distance: float) -> Optional[float]:
-        """How long (s) the entity takes, from scenario time *time*, to go
-        *distance* (m, not negative) further; ``None`` if it stops first."""
-        if distance <= 0.0:
-            return 0.0
-        if time < self.start:
-            before = self.initial * (self.start - time)
-            if distance <= before:
-                return distance / self.initial
-            rest = self.time_into(distance - before)
-            if rest is None:
-                return None
-            later: float = rest
-            return (self.start - time) + later
-        into = self.time_into(self.distance_at(time) + distance)
-        if into is None:
-            return None
-        found: float = into
-        return max(0.0, self.start + found - time)
-
-    def left_to_stop(self, time: float) -> Optional[float]:
-        """How far (m) a stopping ramp still goes from *time* until it stands;
-        ``None`` for one that does not stop."""
-        if not self.stops:
-            return None
-        return max(0.0, self._ramp_distance - self.distance_at(time))
-
     def at_rest(self, time: float) -> bool:
         """Whether a stopping ramp has stopped by *time*."""
         return self.stops and time >= self.end - 1e-9
