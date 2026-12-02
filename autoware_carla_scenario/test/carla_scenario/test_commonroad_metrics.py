@@ -65,6 +65,7 @@ def _clean() -> Iterator[None]:
     yield
     cr_session.close_commonroad_workers()
     cr_session._POOL.settings = settings
+    cr_session._POOL.converted = None
 
 
 # ---------------------------------------------------------------------------
@@ -2607,6 +2608,211 @@ def test_a_timeout_longer_than_poll_waits_at_once_is_fine(
     world = _following(opendrive)
     series = evaluate_metrics(_recorded(world, [0.0]), world.get_map(), [CRIME_TTC_S])
     assert series[CRIME_TTC_S].values == [1.0]
+
+
+#: A worker that answers each ``evaluate`` with the size of the map it was
+#: given, so that which map it reads shows in its answers.
+_TELLS_ITS_MAP = textwrap.dedent(
+    """
+    import json, sys
+
+    map_path = None
+    for line in sys.stdin:
+        request = json.loads(line)
+        if request["op"] == "close":
+            break
+        if request["op"] == "init":
+            map_path = request["map"]
+            answer = {"ok": True, "measures": ["crime_ttc_s"]}
+        else:
+            with open(map_path) as f:
+                size = float(len(f.read()))
+            answer = {"ok": True, "values": {"crime_ttc_s": size}, "errors": {}}
+        sys.stdout.write(json.dumps(answer) + "\\n")
+        sys.stdout.flush()
+    """
+)
+
+
+def test_a_map_overwritten_under_the_same_name_gets_workers_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2774: the pool is known by the converted map, not the map's name: an
+    OpenDRIVE overwritten under the same name is not measured on the lanelets
+    of the first; the same map object is not read again."""
+    import hashlib
+
+    script = tmp_path / "worker.py"
+    script.write_text(_TELLS_ITS_MAP)
+    maps = tmp_path / "maps"
+    maps.mkdir()
+
+    def converted(opendrive: str, cache_dir: Optional[Path] = None) -> Path:
+        path = maps / f"{hashlib.sha256(opendrive.encode()).hexdigest()[:16]}.xml"
+        path.write_text(opendrive)
+        return path
+
+    monkeypatch.setattr(cr_session, "commonroad_map", converted)
+    cr_session.configure_commonroad_metrics(
+        command=(sys.executable, str(script)), workers=1
+    )
+    read: list[str] = []
+
+    def carla_map(opendrive: str) -> Any:
+        def to_opendrive() -> str:
+            read.append(opendrive)
+            return opendrive
+
+        return SimpleNamespace(name="Carla/Maps/Town01", to_opendrive=to_opendrive)
+
+    first, second = carla_map("A" * 10), carla_map("B" * 99)
+    (on_first,) = cr_session._workers_for(first)
+    assert on_first.evaluate([CRIME_TTC_S], {}, [], timeout=30)[0] == {
+        CRIME_TTC_S: 10.0
+    }
+    assert cr_session._workers_for(first) == [on_first]
+    (on_second,) = cr_session._workers_for(second)
+    assert on_second is not on_first and not on_first.running()
+    assert on_second.evaluate([CRIME_TTC_S], {}, [], timeout=30)[0] == {
+        CRIME_TTC_S: 99.0
+    }
+    # The same OpenDRIVE in another map object keeps the workers.
+    assert cr_session._workers_for(carla_map("B" * 99)) == [on_second]
+    assert read == ["A" * 10, "B" * 99, "B" * 99]
+    # The map object is not held once the workers are closed.
+    cr_session.close_commonroad_workers()
+    assert cr_session._POOL.converted is None
+
+
+def test_a_converted_map_removed_from_the_cache_is_converted_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2774: the map object's converted path is reused only while the file
+    is there; one removed from the cache is converted again."""
+    calls: list[str] = []
+
+    def converted(opendrive: str, cache_dir: Optional[Path] = None) -> Path:
+        calls.append(opendrive)
+        path = tmp_path / "map.xml"
+        path.write_text(opendrive)
+        return path
+
+    monkeypatch.setattr(cr_session, "commonroad_map", converted)
+    carla_map = SimpleNamespace(name="Carla/Maps/Town01", to_opendrive=lambda: "A")
+    path = cr_session._converted(carla_map)
+    assert cr_session._converted(carla_map) == path and calls == ["A"]
+    path.unlink()
+    assert cr_session._converted(carla_map) == path and calls == ["A", "A"]
+
+
+def test_a_worker_that_stops_reading_is_killed_in_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2774: the timeout covers the write too: a request larger than the
+    pipe's buffer, to a worker that reads nothing, does not block forever."""
+    script = tmp_path / "worker.py"
+    script.write_text(_STUCK)
+    started = _recording_popen(monkeypatch)
+    try:
+        worker = cr_worker.CommonRoadWorker(
+            [sys.executable, str(script)], tmp_path / "map.xml", timeout=30
+        )
+        others = [{"id": i, "x": float(i), "kind": "car"} for i in range(50_000)]
+        raised, took = _bounded(
+            lambda: worker.evaluate([CRIME_TTC_S], {}, others, timeout=0.5), 10
+        )
+        assert isinstance(raised, cr_worker.CommonRoadWorkerError)
+        assert (
+            "did not take the whole request 'evaluate' within 0.5 s; killed it"
+            in str(raised)
+        )
+        assert took < cr_worker._CLOSE_TIMEOUT_S
+        (process,) = started
+        assert process.poll() is not None
+        assert not worker.running()
+        worker.close()  # nothing more to do
+    finally:
+        for process in started:
+            _kill(process)
+
+
+#: A worker that answers its ``init``, then closes its output on the next
+#: request and lingers.
+_CLOSES_ITS_OUTPUT = textwrap.dedent(
+    """
+    import json, os, sys, time
+
+    json.loads(sys.stdin.readline())
+    sys.stdout.write(json.dumps({"ok": True, "measures": ["crime_ttc_s"]}) + "\\n")
+    sys.stdout.flush()
+    sys.stdin.readline()
+    os.close(1)
+    while True:
+        time.sleep(60)
+    """
+)
+
+
+def test_a_worker_that_closes_its_output_and_lingers_is_killed_in_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2774: the end of the output is not waited past the timeout for the
+    worker to exit: it is killed, and the request raises."""
+    script = tmp_path / "worker.py"
+    script.write_text(_CLOSES_ITS_OUTPUT)
+    started = _recording_popen(monkeypatch)
+    try:
+        worker = cr_worker.CommonRoadWorker(
+            [sys.executable, str(script)], tmp_path / "map.xml", timeout=30
+        )
+        raised, took = _bounded(
+            lambda: worker.evaluate([CRIME_TTC_S], {}, [], timeout=0.5), 10
+        )
+        assert isinstance(raised, cr_worker.CommonRoadWorkerError)
+        assert "closed its output without answering 'evaluate'" in str(raised)
+        assert "killed it" in str(raised)
+        assert took < cr_worker._CLOSE_TIMEOUT_S
+        (process,) = started
+        assert process.poll() is not None
+        worker.close()
+    finally:
+        for process in started:
+            _kill(process)
+
+
+#: A worker that answers its ``init``, and exits (3) on the next request.
+_EXITS_ON_A_REQUEST = textwrap.dedent(
+    """
+    import json, sys
+
+    json.loads(sys.stdin.readline())
+    sys.stdout.write(json.dumps({"ok": True, "measures": ["crime_ttc_s"]}) + "\\n")
+    sys.stdout.flush()
+    sys.stdin.readline()
+    sys.exit(3)
+    """
+)
+
+
+def test_a_worker_that_exits_without_answering_reports_its_status(
+    tmp_path: Path,
+) -> None:
+    """The end of the output of a worker that exits is still reported with
+    its exit status, with or without a timeout."""
+    script = tmp_path / "worker.py"
+    script.write_text(_EXITS_ON_A_REQUEST)
+    for timeout in (None, 5.0):
+        worker = cr_worker.CommonRoadWorker(
+            [sys.executable, str(script)], tmp_path / "map.xml", timeout=30
+        )
+        try:
+            with pytest.raises(
+                cr_worker.CommonRoadWorkerError,
+                match=r"exited \(3\) without answering",
+            ):
+                worker.evaluate([CRIME_TTC_S], {}, [], timeout=timeout)
+        finally:
+            worker.close()
 
 
 @pytest.mark.parametrize("block", [None, {}])

@@ -247,7 +247,9 @@ among several workers at once (four, or fewer on a machine with fewer cores).
 The workers read the world's map as CommonRoad: roadgen (>= 0.42.0, the `map`
 extra) converts the world's OpenDRIVE once per machine, cached under
 `~/.cache/autoware_carla_scenario/commonroad`, and stay up for the next run on
-the map. roadgen validates the map before it writes it and has no option to
+the map -- the same OpenDRIVE, not just the same name: a map overwritten under
+its name (`load_map_by_overwriting_xodr`) gets workers of its own (#2774).
+roadgen validates the map before it writes it and has no option to
 skip that: a map it refuses fails the run with "roadgen could not convert ...
 to CommonRoad". The nishishinjuku fixture map (`data/nishishinjuku_carla.xodr`)
 is one (#2065): roadgen reports 520 issues on it, nearly all of them in the
@@ -420,7 +422,11 @@ The metrics are evaluated once the run is over, outside the run's
 simulated-time limits, so a worker is given wall-clock time instead: one that
 has not answered a frame (all the metrics due on it) within
 `request_timeout_s`, 120 s by default, is killed and the run fails with
-`CommonRoadWorkerError`, rather than hold up the batch after it forever. That
+`CommonRoadWorkerError`, rather than hold up the batch after it forever. The
+timeout covers sending the frame too (a worker that stops reading blocks a
+frame larger than the pipe's buffer), and a worker that closes its output
+without answering is given what is left of it to exit (at least 0.1 s and at
+most 5 s; 5 s when the timeout is `None`), then killed (#2774). That
 is many times what the slowest metric takes on a frame (TTR, about 2 s). A
 worker has `start_timeout_s`, 1800 s by default, to start and read the map:
 the first `uv run` builds its environment meanwhile. Either can be `None` to

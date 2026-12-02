@@ -56,6 +56,11 @@ logger = logging.getLogger(__name__)
 #: killing it, in seconds.
 _CLOSE_TIMEOUT_S = 5.0
 
+#: The least time :meth:`CommonRoadWorker.request`, the worker's output
+#: ended, gives it to exit before killing it, in seconds: the end of its
+#: output comes a moment before its exit.
+_EXIT_GRACE_S = 0.1
+
 #: How long :meth:`CommonRoadWorker.close`, the worker gone, waits for a
 #: request still holding a pipe to let go of it, in seconds.
 _PIPE_RELEASE_S = 1.0
@@ -176,10 +181,12 @@ class CommonRoadWorker:
 
         Args:
             request: The request, a JSON object.
-            timeout: How long the worker may take to answer, in seconds;
-                ``None`` waits as long as it takes.  A worker that has not
-                answered in time is killed (its answer would come out of step
-                with the next request's).
+            timeout: How long the worker may take to read *request* and
+                answer it, in seconds; ``None`` waits as long as it takes.  A
+                worker that has not answered in time is killed (its answer
+                would come out of step with the next request's), as is one
+                that has not read the whole request in time, or has closed
+                its output and not exited in time (#2774).
 
         Raises:
             CommonRoadWorkerError: *request* is not JSON-serializable
@@ -207,14 +214,28 @@ class CommonRoadWorker:
             with self._request_lock:
                 # Counted from here, not before the lock: a request that waited
                 # behind a slow one does not spend its own time waiting (#2403).
+                # The write is under it too: a worker that stops reading
+                # blocks a request longer than the pipe's buffer (#2774).
                 deadline = None if timeout is None else time.monotonic() + timeout
                 with self._write_lock:
                     try:
-                        process.stdin.write(encoded)
-                        process.stdin.flush()
+                        sent = self._write_all(
+                            process.stdin, encoded.encode("utf-8"), deadline
+                        )
                     except (OSError, ValueError):
                         self._close_if_closing(process.stdin)
                         raise
+                if not sent:
+                    # Out of time with the request half written: killed, as
+                    # below.  The write lock is released first, for _kill()
+                    # to close the input; the output, no request reading it,
+                    # is closed here.
+                    self._kill()
+                    self._close_pipe(process.stdout, self._read_lock)
+                    raise CommonRoadWorkerError(
+                        f"the CommonRoad worker did not take the whole request "
+                        f"{request.get('op')!r} within {timeout:g} s; killed it"
+                    )
                 with self._read_lock:
                     try:
                         line = self._read_line(process.stdout, deadline)
@@ -239,9 +260,7 @@ class CommonRoadWorker:
             # ValueError: its pipes were closed (close()) meanwhile.
             raise CommonRoadWorkerError(f"the CommonRoad worker failed: {exc}") from exc
         if not line:
-            raise CommonRoadWorkerError(
-                f"the CommonRoad worker exited ({process.wait()}) without answering"
-            )
+            self._end_of_output(request.get("op"), deadline)
         try:
             parsed = json.loads(line)
         except ValueError as exc:
@@ -261,6 +280,70 @@ class CommonRoadWorker:
                 f"{answer.get('error')}"
             )
         return answer
+
+    @staticmethod
+    def _write_all(stdin: Any, data: bytes, deadline: Optional[float]) -> bool:
+        """Write *data* to the worker's input, *stdin*: whether all of it was
+        written by *deadline* (:func:`time.monotonic`, ``None`` for no
+        deadline).
+
+        Written to the descriptor, made non-blocking, a piece at a time as
+        the pipe takes it, waiting with ``poll()`` in between: a blocking
+        write to a worker that has stopped reading would wait past any
+        deadline once the request fills the pipe (#2774).  The file object's
+        buffer is flushed first, so nothing it holds comes after *data*.
+        """
+        stdin.flush()
+        fd = stdin.fileno()
+        os.set_blocking(fd, False)
+        view = memoryview(data)
+        poller = None
+        while view:
+            try:
+                written = os.write(fd, view)
+            except BlockingIOError:
+                written = 0
+            view = view[written:]
+            if not view:
+                break
+            if poller is None:
+                poller = select.poll()
+                poller.register(fd, select.POLLOUT)
+            if deadline is None:
+                wait_ms = _MAX_POLL_MS
+            else:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                wait_ms = min(max(1, int(left * 1000) + 1), _MAX_POLL_MS)
+            # Ready: room in the pipe, or an error (the worker gone), which
+            # the write above then raises (BrokenPipeError).
+            poller.poll(wait_ms)
+        return True
+
+    def _end_of_output(self, op: Any, deadline: Optional[float]) -> None:
+        """Raise the error of a worker whose output ended before it answered
+        *op*: with its exit status once it has exited, which it is given the
+        time left to *deadline* (at most :data:`_CLOSE_TIMEOUT_S`, and at
+        least :data:`_EXIT_GRACE_S`, for a worker that has just exited) to do;
+        a worker that has not by then -- it closed its output and lingers --
+        is killed with its process group (#2774)."""
+        process = self._process
+        wait_s = _CLOSE_TIMEOUT_S
+        if deadline is not None:
+            wait_s = min(wait_s, max(_EXIT_GRACE_S, deadline - time.monotonic()))
+        try:
+            returncode = process.wait(timeout=wait_s)
+        except subprocess.TimeoutExpired:
+            self._kill()
+            self._close_pipe(process.stdout, self._read_lock)
+            raise CommonRoadWorkerError(
+                f"the CommonRoad worker closed its output without answering "
+                f"{op!r}, and had not exited {wait_s:.1f} s later; killed it"
+            ) from None
+        raise CommonRoadWorkerError(
+            f"the CommonRoad worker exited ({returncode}) without answering"
+        )
 
     def _read_line(self, stdout: Any, deadline: Optional[float]) -> Optional[str]:
         """The next line the worker writes on *stdout*, with its newline;
