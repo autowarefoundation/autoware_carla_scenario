@@ -603,7 +603,7 @@ NAMED_COLORS: dict[str, tuple[int, int, int]] = {
 }
 #: The kinds of entity a colour is applied to: those spawned from a vehicle
 #: blueprint, whose ``color`` attribute it sets.
-COLOR_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle"})
+COLOR_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle", "bicycle"})
 
 
 def color_attribute(text: str) -> str:

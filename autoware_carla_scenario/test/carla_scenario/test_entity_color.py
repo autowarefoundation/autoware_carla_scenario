@@ -36,6 +36,7 @@ from autoware_carla_scenario.entity._spawn import (
 )
 from autoware_carla_scenario.entity.ego import EgoVehicle
 from autoware_carla_scenario.entity.vehicle_entity import (
+    BicycleEntityConfig,
     MotorcycleEntityConfig,
     VehicleEntity,
     VehicleEntityConfig,
@@ -118,7 +119,7 @@ def test_a_pedestrian_takes_no_colour() -> None:
 
 
 @pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize("kind", ["vehicle", "motorcycle"])
+@pytest.mark.parametrize("kind", ["vehicle", "motorcycle", "bicycle"])
 def test_a_vehicle_like_kind_takes_one(kind: str, index: int) -> None:
     document = _document(kind=kind)
     document.entities[index].color = "10,20,30"
@@ -228,6 +229,11 @@ class TestTheBlueprintsColour:
         )
         assert config.color == "1,2,3"
         assert config != MotorcycleEntityConfig("npc1", config.spawn_location)
+        bicycle = BicycleEntityConfig(
+            "npc1", SpawnTransform(_transform()), color="4,5,6"
+        )
+        assert bicycle.color == "4,5,6"
+        assert bicycle != BicycleEntityConfig("npc1", bicycle.spawn_location)
 
 
 # -- the run -------------------------------------------------------------------

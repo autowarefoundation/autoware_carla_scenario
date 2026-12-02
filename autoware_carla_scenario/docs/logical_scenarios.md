@@ -948,8 +948,8 @@ straight ahead of it).
   ```yaml
   - {id: child, kind: pedestrian, vehicle_type: "auto:child", spawn: {hidden: true}}
   ```
-* `color` paints a vehicle, the ego or a motorcycle: `"R,G,B"` (three whole
-  numbers 0-255, `"50,50,50"`) or a name -- `black`, `dark_grey`, `grey`,
+* `color` paints a vehicle, the ego, a motorcycle or a bicycle: `"R,G,B"`
+  (three whole numbers 0-255, `"50,50,50"`) or a name -- `black`, `dark_grey`, `grey`,
   `silver`, `white`, `red`, `dark_red`, `blue`, `dark_blue`, `green`,
   `dark_green`, `yellow`, `orange` (`NAMED_COLORS`; any case, `gray` for
   `grey`). It is set as the blueprint's `color` attribute when the vehicle

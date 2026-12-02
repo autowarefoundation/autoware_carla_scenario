@@ -528,6 +528,7 @@ class BicycleEntityConfig(VehicleEntityConfig):
         spawn_retry_z_step: float = 0.5,
         od_pose: Optional["OpenDrivePose"] = None,
         ground_projection: Optional["GroundProjectionConfig"] = None,
+        color: Optional[str] = None,
     ) -> None:
         super().__init__(
             role_name=role_name,
@@ -539,6 +540,7 @@ class BicycleEntityConfig(VehicleEntityConfig):
             spawn_retry_z_step=spawn_retry_z_step,
             od_pose=od_pose,
             ground_projection=ground_projection,
+            color=color,
         )
         # Never the ego, so not ``Ego`` either (#2046).
         _refuse_ego_role_name(self.role_name, "a bicycle")

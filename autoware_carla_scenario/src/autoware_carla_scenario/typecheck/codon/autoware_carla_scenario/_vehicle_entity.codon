@@ -208,10 +208,11 @@ class BicycleEntityConfig(VehicleEntityConfig):
     def __init__(self, role_name, spawn_location: SpawnLocation, vehicle_type: str = ANY_BICYCLE,
                  initial_speed_kmh: float = 0.0, spawn_retry_max_count: int = 0,
                  spawn_retry_t_step: float = 0.1, spawn_retry_z_step: float = 0.5,
-                 od_pose: Optional[OpenDrivePose] = None, ground_projection = None):
+                 od_pose: Optional[OpenDrivePose] = None, ground_projection = None,
+                 color: Optional[str] = None):
         super().__init__(role_name, spawn_location, vehicle_type, initial_speed_kmh,
                          spawn_retry_max_count, spawn_retry_t_step, spawn_retry_z_step,
-                         od_pose, ground_projection)
+                         od_pose, ground_projection, color)
 
 
 # A VehicleEntity ridden on a bicycle's blueprint: everything else is
