@@ -434,11 +434,18 @@ def lane_between(
         ids = [start.lanelet_id]
         spans = [(from_s, max(to_s, from_s))]
     else:
-        found = _shortest_following(graph, first, first_length - from_s, last, limit)
-        if found is None:
+        if start.lanelet_id == end.lanelet_id:
+            # Behind *start* on its own lanelet: a way round, not one drive.
+            behind: Optional[list[Lanelet2Pose]] = None
+            return behind
+        # The routing graph's own shortest path (cost 0: distance), no lane
+        # change; how long it may be is judged below.
+        path = graph.shortestPath(first, last, 0, False)
+        if path is None or len(path) > LANE_PATH_MAX_LANELETS:
             none: Optional[list[Lanelet2Pose]] = None
             return none
-        ids = found
+        for lanelet in path:
+            ids.append(int(lanelet.id))
         for index, lanelet_id in enumerate(ids):
             begin = from_s if index == 0 else 0.0
             stop = to_s if index == len(ids) - 1 else _length(layer[lanelet_id])
@@ -472,46 +479,3 @@ def lane_between(
         )
         along += step
     return poses
-
-
-def _shortest_following(
-    graph: RoutingGraph,
-    first: ConstLanelet,
-    first_left: float,
-    last: ConstLanelet,
-    limit: float,
-) -> Optional[list[int]]:
-    """The lanelet ids of the shortest way from *first* (*first_left* m of
-    it to go) through following lanelets into *last*, both included, no
-    longer than *limit* to *last*'s start; ``None`` without one."""
-    target = int(last.id)
-    # Dijkstra over a handful of lanelets: the frontier scanned for its least.
-    frontier: list[tuple[float, list[int], ConstLanelet]] = [
-        (first_left, [int(first.id)], first)
-    ]
-    settled: dict[int, float] = {}
-    while frontier:
-        best = 0
-        for k in range(1, len(frontier)):
-            if frontier[k][0] < frontier[best][0]:
-                best = k
-        cost, ids, lanelet = frontier.pop(best)
-        if cost > limit or len(ids) > LANE_PATH_MAX_LANELETS:
-            continue
-        for following in graph.following(lanelet):
-            next_id = int(following.id)
-            if next_id == target:
-                way = list(ids)
-                way.append(next_id)
-                return way
-            if next_id in ids:
-                continue
-            reached = cost + _length(following)
-            if next_id in settled and settled[next_id] <= reached:
-                continue
-            settled[next_id] = reached
-            way = list(ids)
-            way.append(next_id)
-            frontier.append((reached, way, following))
-    none: Optional[list[int]] = None
-    return none
