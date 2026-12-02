@@ -39,7 +39,9 @@ from autoware_carla_scenario.actions._arrival_plan import (
 )
 from autoware_carla_scenario.actions._speed_profile import SpeedRamp
 from autoware_carla_scenario.actions._path_crossing import (
+    body_point,
     find_crossing,
+    find_reference_meeting,
     meeting_offset,
     point_along,
 )
@@ -485,6 +487,8 @@ class TestConstruction:
             ({"max_acceleration_mps2": 0.0}, "max_acceleration"),
             ({"max_speed_ms": math.nan}, "max_speed_ms"),
             ({"final_speed_ms": True}, "final_speed_ms"),
+            ({"partner_reference": (1.0, math.inf)}, "partner_reference y"),
+            ({"actor_reference": (1.0, 2.0, 3.0)}, "actor_reference"),
         ],
     )
     def test_inconsistent_or_out_of_range_is_refused(
@@ -735,6 +739,184 @@ class TestWherePathsCross:
 
 
 # ---------------------------------------------------------------------------
+# Meeting by body reference points
+# ---------------------------------------------------------------------------
+
+#: The VUT (the partner): its box, and its turn -- 130 m along +x to the
+#: origin, then a quarter circle of 20 m about (0, -20) to heading -y.
+_VUT_LENGTH = 4.6
+_VUT_WIDTH = 1.9
+_ARC_STEPS = 60
+_TURN = [(-130.0, 0.0)] + _arc(0.0, -20.0, 20.0, 90.0, 0.0) + [(20.0, -120.0)]
+#: The target crosses straight along -y at x = 14 (CARLA: heading -90°).
+_CROSS = [(14.0, 120.0), (14.0, -200.0)]
+
+
+def _turn_pose(s: float) -> tuple[float, float, float, float]:
+    """The VUT's true pose *s* m along :data:`_TURN`: on the line, then on
+    the circle with the circle's own tangent (not the polyline's)."""
+    if s <= 130.0:
+        return (-130.0 + s, 0.0, 1.0, 0.0)
+    step = math.radians(90.0 / _ARC_STEPS)
+    chord = 2.0 * 20.0 * math.sin(step / 2.0)
+    theta = math.radians(90.0) - (s - 130.0) / chord * step
+    return (
+        20.0 * math.cos(theta),
+        -20.0 + 20.0 * math.sin(theta),
+        math.sin(theta),
+        -math.cos(theta),
+    )
+
+
+def _cross_pose(s: float) -> tuple[float, float, float, float]:
+    return (14.0, 120.0 - s, 0.0, -1.0)
+
+
+def _impact(pct: float) -> tuple[float, float]:
+    """A point on the VUT's front at *pct* % of its width from its right."""
+    return (_VUT_LENGTH / 2.0, (pct / 100.0 - 0.5) * _VUT_WIDTH)
+
+
+#: (the VUT's reference, the target's): a pedestrian's hip (0.1 m ahead of
+#: its origin) on the front at 50, 10 and 90 %; a car's front-left corner on
+#: the front centre; a car's front on the VUT's right side at 75 % of its
+#: length from its front.
+_REFERENCE_CASES = [
+    (_impact(50.0), (0.1, 0.0)),
+    (_impact(10.0), (0.1, 0.0)),
+    (_impact(90.0), (0.1, 0.0)),
+    (_impact(50.0), (2.3, 0.9)),
+    ((_VUT_LENGTH / 2.0 - 0.75 * _VUT_LENGTH, -_VUT_WIDTH / 2.0), (2.3, 0.0)),
+]
+
+
+class TestReferencePoints:
+    @pytest.mark.parametrize(("partner_ref", "actor_ref"), _REFERENCE_CASES)
+    def test_the_points_meet_on_a_turning_partner(
+        self, partner_ref: tuple[float, float], actor_ref: tuple[float, float]
+    ) -> None:
+        meeting = find_reference_meeting(_CROSS, _TURN, actor_ref, partner_ref)
+        assert meeting.meets
+        theirs = body_point(_turn_pose(meeting.partner_along), partner_ref)
+        mine = body_point(_cross_pose(meeting.along), actor_ref)
+        assert math.dist(theirs, mine) <= 0.01
+        assert (meeting.x, meeting.y) == pytest.approx(mine, abs=1e-6)
+
+    def test_a_body_point_is_forward_and_left(self) -> None:
+        # CARLA is left-handed (y to the right seen from above): heading +y
+        # has its left at +x, heading +x its left at -y.
+        assert body_point((0.0, 0.0, 0.0, 1.0), (2.0, 1.0)) == (1.0, 2.0)
+        assert body_point((0.0, 0.0, 1.0, 0.0), (2.0, 1.0)) == (2.0, -1.0)
+
+    @pytest.mark.parametrize(
+        ("angle", "across"), [(90.0, 0.6), (90.0, -0.9), (60.0, 0.0), (-45.0, 0.0)]
+    )
+    def test_straight_paths_meet_as_where_the_paths_cross(
+        self, angle: float, across: float
+    ) -> None:
+        # Square crossings with an across offset, oblique ones without: the
+        # offsets of meet=paths_cross are then exact, and the two agree.
+        angle_rad = math.radians(angle)
+        start = (50.0 - 40.0 * math.cos(angle_rad), -40.0 * math.sin(angle_rad))
+        path = _ray(*start, angle)
+        partner_path = _ray(-20.0, 0.0, 0.0)
+        crossing = find_crossing(path, partner_path)
+        old_along = crossing.along + meeting_offset(crossing, across) - 2.0
+        old_partner = crossing.partner_along - 2.4
+        meeting = find_reference_meeting(path, partner_path, (2.0, 0.0), (2.4, across))
+        assert meeting.along == pytest.approx(old_along, abs=1e-6)
+        assert meeting.partner_along == pytest.approx(old_partner, abs=1e-6)
+
+    def test_an_oblique_crossing_off_centre_is_the_protocols(self) -> None:
+        # At 60° with the impact 0.6 m left: paths_cross put the partner
+        # u cos θ off (u = 0.6 / sin θ; here the target comes from the
+        # VUT's left, so the VUT's point is reached that much earlier).
+        path = _ray(50.0 - 20.0, -40.0 * math.sin(math.radians(60.0)), 60.0)
+        partner_path = _ray(-20.0, 0.0, 0.0)
+        meeting = find_reference_meeting(path, partner_path, (2.0, 0.0), (2.4, 0.6))
+        crossing = find_crossing(path, partner_path)
+        u = 0.6 / math.sin(math.radians(60.0))
+        assert meeting.partner_along == pytest.approx(
+            crossing.partner_along - 2.4 - u * 0.5, abs=1e-6
+        )
+
+    def test_points_that_never_meet_meet_where_closest(self) -> None:
+        meeting = find_reference_meeting(
+            _ray(0.0, 10.0, 0.0), _ray(0.0, 0.0, 0.0), (0.0, 0.0), (0.0, 0.0)
+        )
+        assert not meeting.meets and meeting.gap == pytest.approx(10.0)
+
+    @pytest.mark.parametrize(("partner_ref", "actor_ref"), _REFERENCE_CASES)
+    def test_together_on_a_turning_partner_at_a_constant_speed(
+        self, partner_ref: tuple[float, float], actor_ref: tuple[float, float]
+    ) -> None:
+        # The VUT (npc2) turns at 10 m/s in POSITION mode; the target crosses
+        # at x = 14, timed by the card.  As the target reaches its point, the
+        # two reference points coincide.
+        partner_path = Trajectory(
+            "turn", [TrajectoryVertex(CarlaWorldPose(x, y, 0.0)) for x, y in _TURN]
+        )
+        crossing_path = Trajectory(
+            "crossing",
+            [TrajectoryVertex(CarlaWorldPose(x, y, 0.0)) for x, y in _CROSS],
+        )
+        car = _Actor(x=14.0, y=120.0, yaw=-90.0)
+        other = _Actor(x=-130.0, y=0.0, speed=10.0)
+        other.attributes = {"role_name": "npc2"}
+        register_entity("npc1", _Entity(car))
+        register_entity("npc2", _Entity(other))
+        try:
+            mine = RoutingAction(
+                "npc1", trajectory=crossing_path, mode=RoutingMode.POSITION
+            )
+            theirs = RoutingAction(
+                "npc2", trajectory=partner_path, mode=RoutingMode.POSITION
+            )
+            sync = ArriveTogetherAction(
+                "npc1",
+                partner="npc2",
+                meet=MeetingPoint.REFERENCE_POINTS,
+                final_speed_ms=4.0,
+                steady_state_time_s=2.0,
+                start=ArrivalStart.HOLD,
+                max_acceleration_mps2=2.0,
+                partner_reference=partner_ref,
+                actor_reference=actor_ref,
+            )
+            world = _Scene([car, other])
+            elapsed = 0.0
+            target: Optional[float] = None
+            arrived: Optional[tuple[float, float]] = None
+            for _ in range(int(round(20.0 / _DT))):
+                before = (mine._distance, theirs._distance)
+                for action in (theirs, mine, sync):
+                    action.tick(world, elapsed)
+                if target is None and sync._placed:
+                    found = mine._path_position(sync._x, sync._y, elapsed)
+                    assert found is not None
+                    target = before[0] + found[0]
+                after = (mine._distance, theirs._distance)
+                if (
+                    arrived is None
+                    and target is not None
+                    and before[0] < target <= after[0]
+                ):
+                    f = (target - before[0]) / (after[0] - before[0])
+                    arrived = (target, before[1] + f * (after[1] - before[1]))
+                car.step(_DT, driven=False)
+                other.step(_DT, driven=False)
+                elapsed += _DT
+            assert arrived is not None
+            along, partner_along = arrived
+            theirs_point = body_point(_turn_pose(partner_along), partner_ref)
+            mine_point = body_point(_cross_pose(along), actor_ref)
+            assert math.dist(theirs_point, mine_point) <= 0.01
+        finally:
+            unregister_entity("npc1")
+            unregister_entity("npc2")
+
+
+# ---------------------------------------------------------------------------
 # The document: spec, builder, validator
 # ---------------------------------------------------------------------------
 
@@ -838,9 +1020,9 @@ class TestSpec:
         )
         errors, warnings = _issues(document)
         assert errors == [] and warnings == [
-            "actions[1].meet: Where the paths cross, the ego's path is the "
-            "scenario route; without a route search it is taken as straight "
-            "ahead of the ego."
+            "actions[1].meet: Where the paths cross (or reference points "
+            "meet), the ego's path is the scenario route; without a route "
+            "search it is taken as straight ahead of the ego."
         ]
         action = _built(document)
         assert isinstance(action, ArriveTogetherAction)
@@ -849,6 +1031,26 @@ class TestSpec:
         assert action._at is None and action._partner_at is None
         assert action._final_speed == 8.33 and action._steady_time == 3.5
         assert action._across == 0.45 and action._partner_ahead == 2.4
+
+    def test_it_builds_where_reference_points_meet(self) -> None:
+        document = _document(
+            {
+                "meet": "reference_points",
+                "partner_reference": {"x": 2.3, "y": -0.38},
+                "actor_reference": {"x": 0.1},
+                "final_speed_ms": 1.39,
+                "start": "hold",
+            }
+        )
+        errors, _ = _issues(document)
+        assert errors == []
+        action = _built(document)
+        assert action._meet is MeetingPoint.REFERENCE_POINTS
+        assert action._partner_reference == (2.3, -0.38)
+        assert action._actor_reference == (0.1, 0.0)
+        assert action._start is ArrivalStart.HOLD
+        unset = _built(_document({"meet": "reference_points"}))
+        assert unset._partner_reference == (0.0, 0.0)
 
     def test_it_builds_at_lanelet_positions(self) -> None:
         document = _document(
@@ -919,6 +1121,39 @@ class TestValidator:
             for w in warnings
         )
 
+    def test_reference_points_are_read_only_where_they_meet(self) -> None:
+        reference = {"partner_reference": {"x": 2.3, "y": 0.5}}
+        _, warnings = _issues(_document({**_CROSSING, **reference}))
+        assert any("actions[1].partner_reference" in w for w in warnings)
+        errors, warnings = _issues(
+            _document(
+                {
+                    "meet": "reference_points",
+                    "across_partner_m": 0.5,
+                    **reference,
+                }
+            )
+        )
+        assert errors == []
+        assert any("actions[1].across_partner_m" in w for w in warnings)
+        assert not any("partner_reference" in w for w in warnings)
+
+    def test_a_reference_point_is_a_record_of_numbers(self) -> None:
+        errors, _ = _issues(
+            _document({"meet": "reference_points", "partner_reference": [1, 2]})
+        )
+        assert any("must be a record" in e for e in errors)
+        errors, warnings = _issues(
+            _document(
+                {
+                    "meet": "reference_points",
+                    "actor_reference": {"x": "front", "z": 1.0},
+                }
+            )
+        )
+        assert any("actions[1].actor_reference.x" in e for e in errors)
+        assert any("actions[1].actor_reference" in w and "z" in w for w in warnings)
+
     def test_unread_fields_are_warnings(self) -> None:
         _, warnings = _issues(
             _document(
@@ -934,7 +1169,7 @@ class TestValidator:
         assert any("actions[1].position" in w and "not read" in w for w in warnings)
 
 
-@pytest.mark.parametrize("scenario_id", ["cccscp_like", "cpna_like"])
+@pytest.mark.parametrize("scenario_id", ["cccscp_like", "cpna_like", "cpta_like"])
 def test_the_documented_scenarios_are_valid_documents(scenario_id: str) -> None:
     """docs/logical_scenarios.md's Arrive Together examples validate and
     compile, without a warning."""
