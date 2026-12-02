@@ -436,6 +436,24 @@ class SubmissionRecord:
         else:
             return list(chunks)
 
+    def task_chunks(self) -> list[list[int]]:
+        """The record's ``chunks`` as the viewer reads them, a list of the
+        cases each task runs: none when they are not a list (missing,
+        ``null``, a number, a string, an object a hand or another version
+        left), and a chunk that is not a list is a task that runs none, so
+        that the tasks keep their numbers.  One bad record must not break
+        the viewer's SLURM status (#2767), where :meth:`chunk_list` raises
+        what iterating them raised.  Each case is the value the chunk holds
+        (an int in a record its submitter wrote), which Python alone hands
+        on."""
+        chunks = json.loads(_value_json(self.members, "chunks"))
+        if not isinstance(chunks, list):
+            return []
+        if TYPE_CHECKING:
+            return [[int(case) for case in chunk] for chunk in chunks]
+        else:
+            return [list(chunk) if isinstance(chunk, list) else [] for chunk in chunks]
+
     def chunk_cases(self) -> list[int]:
         """The cases of the record's ``chunks``, chunk after chunk, as
         ``[case for chunk in record["chunks"] for case in chunk]`` gave

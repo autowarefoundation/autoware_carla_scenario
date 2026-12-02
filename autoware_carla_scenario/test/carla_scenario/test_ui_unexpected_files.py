@@ -9,7 +9,9 @@
 * A batch case label numbered past int()'s digit limit does not break
   ``/compare``.
 * A task status whose ``done``, or a submission whose ``cases``, is not a
-  list counts none in the SLURM status.
+  list counts none in the SLURM status; ``chunks`` that are not a list are
+  no tasks, a chunk that is not a list a task that runs no case, and a
+  chunk's item that is not an index no case.
 """
 
 from __future__ import annotations
@@ -197,4 +199,28 @@ def test_done_and_cases_that_are_not_lists_count_none(
     (submission,) = response.json()["submissions"]
     assert submission["cases"] == 0
     assert submission["tasks"][0]["done"] == 0
+    assert client.get(f"/session/batch/{DATE}/{TIME}").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("chunks", "tasks"),
+    [
+        (5, []),
+        ({"0": [0]}, []),
+        ([5, [0]], [[], [0]]),
+        ([["a", None, 0]], [["a", None, 0]]),
+    ],
+    ids=["number", "object", "chunk-not-a-list", "item-not-an-index"],
+)
+def test_chunks_that_are_not_lists_are_no_tasks(
+    base: Path, client: TestClient, chunks: Any, tasks: list[Any]
+) -> None:
+    batch = _slurm_batch(base, [{"index": 0, "label": "a/b"}])
+    (batch / "slurm" / "submissions" / "0.json").write_text(
+        json.dumps({"index": 0, "cases": [0], "chunks": chunks, "job_id": None})
+    )
+    response = client.get(f"/api/slurm/{DATE}/{TIME}/status")
+    assert response.status_code == 200
+    (submission,) = response.json()["submissions"]
+    assert [task["cases"] for task in submission["tasks"]] == tasks
     assert client.get(f"/session/batch/{DATE}/{TIME}").status_code == 200

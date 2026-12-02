@@ -44,9 +44,15 @@ def _original_case_states(
     given: dict[int, tuple[int, int, dict[str, Any]]] = {}
     for index in layout.submissions():
         sub = layout.read_submission(index)
-        for task, chunk in enumerate(sub.get("chunks") or []):
-            for case in chunk:
-                given[int(case)] = (index, task, sub)
+        chunks = sub.get("chunks")
+        # Chunks that are not a list, or a chunk that is not, give no case.
+        for task, chunk in enumerate(chunks if isinstance(chunks, list) else []):
+            for case in chunk if isinstance(chunk, list) else []:
+                # An item int() cannot read is no case (#2767).
+                try:
+                    given[int(case)] = (index, task, sub)
+                except (TypeError, ValueError, OverflowError):
+                    continue
     out = []
     for case in manifest.get("cases") or []:
         index = int(case["index"])
