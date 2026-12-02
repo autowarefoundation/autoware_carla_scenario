@@ -197,11 +197,15 @@ SHA-256, so a reader can load the very map the run was on.
   refuses a cut-off last line: that log's conversion fails.
 - **A number can be null.** JSON has no NaN or infinity, so a value of an
   actor state (`actors`), a control input's throttle, steer or brake
-  (`control`), or a vector (`angular_velocity`, a light's `location`, an
-  actor's `extent` or `center`, a polyline's points) that was
+  (`control`), a vector (`angular_velocity`, a light's `location`, an
+  actor's `extent` or `center`, a polyline's points), a traffic light's
+  `boxes` and `stops`, a `collision`'s `impulse`, a `walker_fallen`'s `drop`
+  and `tilt`, or a `plan`'s `inference_seconds` and `debug_scalars` that was
   NaN or infinity is written as `null`, and the schema allows it there
-  (`ActorState`, `Vector3`, `VehicleControl`). Read it as unknown, not as 0.
-  An actor's `id` and a control's `gear` are never null.
+  (`ActorState`, `Vector3`, `VehicleControl`, `LightBox`, `StopWaypoint`,
+  ...). Read it as unknown, not as 0. An actor's `id`, a control's `gear`
+  and a `plan`'s `points` are never null (a point that is not finite is
+  left out).
 - **Only egos have controls.** `control` carries actors whose `role` is
   `ego` or `hero` (any case). `steer` is normalised to [-1, 1]; it is not a
   wheel angle.

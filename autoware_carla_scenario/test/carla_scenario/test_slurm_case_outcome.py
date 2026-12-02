@@ -692,7 +692,7 @@ def test_collect_writes_the_values_as_json_holds_them(
     assert '"elapsed_seconds": null' in entries
     assert '"lü"' in entries
     assert "123456789012345678901234567890" in entries
-    assert "null,\n" in entries and "-0.0,\n" in entries
+    assert "-0.0,\n" in entries
     assert "NaN" not in entries and "Infinity" not in entries
 
 

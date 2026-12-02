@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -532,8 +531,6 @@ def test_a_live_recorder_that_cannot_start_never_removes_dev_null(
     live = LiveT4Scene(1)
     live.start(_NoLightsWorld())
 
-    assert os.devnull not in unlinked
-    assert "/dev/null" not in unlinked
     assert unlinked == []
 
 

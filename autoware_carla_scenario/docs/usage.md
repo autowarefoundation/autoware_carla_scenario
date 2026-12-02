@@ -207,6 +207,11 @@ same way, as its scenario list does.
   hand it to the next case. A batch resumed into its own directory
   (`--resume-into`, [Resume from a Specific Scenario](#resume-from-a-specific-scenario))
   replaces the outputs of the cases it runs again by these stems
+- `batch_results.json` is strict JSON, as each run's `_result.json` is: a
+  number that is not finite (a TTC of infinity in a condition's details) is
+  `null`, never `NaN` or `Infinity`. A resumed batch (`--resume-into`) and
+  `scenario-slurm collect` rewrite such values of an older summary or task
+  record as `null` too
 - A summary table is printed at the end with per-scenario pass/fail status
 - A case that cannot run at all -- its run raises on every attempt
   (`server.cooldown_max_retries`), e.g. a spawn point with no ground under it --

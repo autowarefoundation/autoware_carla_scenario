@@ -994,9 +994,16 @@
           "maxItems": 2
         },
         "impulse": {
-          "description": "The magnitude of the collision's normal impulse (N*s); at a contact's end, the strongest during it.",
-          "type": "number",
-          "minimum": 0
+          "description": "The magnitude of the collision's normal impulse (N*s); at a contact's end, the strongest during it. Null for a value JSON has no number for (NaN, infinity).",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "ego": {
           "description": "Whether one side is the ego.",
@@ -1060,12 +1067,18 @@
           "type": "string"
         },
         "drop": {
-          "description": "How far (m) it dropped below the lowest it stood over its last four looks (0 when it tipped over without dropping).",
-          "type": "number"
+          "description": "How far (m) it dropped below the lowest it stood over its last four looks (0 when it tipped over without dropping). Null for a value JSON has no number for (NaN, infinity): a walker whose pose CARLA reports as NaN counts as fallen.",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "tilt": {
-          "description": "How far (deg) it is tipped over: the larger of its pitch and roll.",
-          "type": "number"
+          "description": "How far (deg) it is tipped over: the larger of its pitch and roll. Null for a value JSON has no number for (NaN, infinity): a walker whose pose CARLA reports as NaN counts as fallen.",
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1306,36 +1319,57 @@
     },
     "LightBox": {
       "title": "LightBox",
-      "description": "[x, y, z, ex, ey, ez, yaw]: a light head's box centre in the world frame (m), its half size (m), and its yaw (deg).",
+      "description": "[x, y, z, ex, ey, ez, yaw]: a light head's box centre in the world frame (m), its half size (m), and its yaw (deg). A value that is not finite (NaN or infinity, as CARLA may report one) is written as null, as JSON has no such number: a reader takes null for an unknown value.",
       "type": "array",
       "items": [
         {
           "description": "x (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "y (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "z (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "ex, half size along x (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "ey, half size along y (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "ez, half size along z (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "yaw (deg)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         }
       ],
       "additionalItems": false,
@@ -1343,24 +1377,36 @@
     },
     "StopWaypoint": {
       "title": "StopWaypoint",
-      "description": "[x, y, z, yaw]: a stop-line waypoint in the world frame (m) and its yaw (deg).",
+      "description": "[x, y, z, yaw]: a stop-line waypoint in the world frame (m) and its yaw (deg). A value that is not finite (NaN or infinity, as CARLA may report one) is written as null, as JSON has no such number: a reader takes null for an unknown value.",
       "type": "array",
       "items": [
         {
           "description": "x (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "y (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "z (m)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         {
           "description": "yaw (deg)",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         }
       ],
       "additionalItems": false,
