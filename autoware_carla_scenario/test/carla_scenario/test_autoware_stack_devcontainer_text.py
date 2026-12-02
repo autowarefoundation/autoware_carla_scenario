@@ -7,6 +7,7 @@ moved name, as the same objects."""
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -109,11 +110,23 @@ def test_strip_jsonc_leaves_parseable_json() -> None:
         ("${A-d}", {"A": "x"}, "x"),
         ("${A-d}", {}, "d"),
         ("${A-d}", {"A": ""}, ""),
+        # #2736: ${VAR:+alt}: the alternative when set and not empty.
+        ("${A:+d}", {"A": "x"}, "d"),
+        ("${A:+d}", {"A": ""}, ""),
+        ("${A:+d}", {}, ""),
+        # ${VAR+alt}: the alternative when set, even empty.
+        ("${A+d}", {"A": "x"}, "d"),
+        ("${A+d}", {"A": ""}, "d"),
+        ("${A+d}", {}, ""),
+        # ${VAR:?error} / ${VAR?error}: the value when there is one.
+        ("${A:?must be set}", {"A": "x"}, "x"),
+        ("${A?must be set}", {"A": "x"}, "x"),
+        ("${A?must be set}", {"A": ""}, ""),
         # Not a variable: left as it is.
         ("$A", {"A": "x"}, "$A"),
         ("${1A}", {"1A": "x"}, "${1A}"),
         ("${A", {"A": "x"}, "${A"),
-        ("${A:+d}", {"A": "x"}, "${A:+d}"),
+        ("${A:=d}", {"A": "x"}, "${A:=d}"),
         # #2664: `$$` is Compose's escape for a literal `$`.
         ("$${A}", {"A": "x"}, "${A}"),
         ("a$$b", {}, "a$b"),
@@ -125,6 +138,32 @@ def test_strip_jsonc_leaves_parseable_json() -> None:
 )
 def test_interpolate(value: str, env: dict[str, str], expected: str) -> None:
     assert devcontainer_text._interpolate(value, env) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "env", "message"),
+    [
+        (
+            "${A:?must be set}",
+            {},
+            "required variable A is missing a value: must be set",
+        ),
+        (
+            "${A:?must be set}",
+            {"A": ""},
+            "required variable A is missing a value: must be set",
+        ),
+        ("x-${A?no A}", {}, "required variable A is missing a value: no A"),
+        ("${A:?}", {}, "required variable A is missing a value"),
+    ],
+)
+def test_interpolate_refuses_a_missing_required_variable(
+    value: str, env: dict[str, str], message: str
+) -> None:
+    """#2736: it reached the container as the literal text; Compose refuses
+    the file."""
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        devcontainer_text._interpolate(value, env)
 
 
 @pytest.mark.parametrize(
