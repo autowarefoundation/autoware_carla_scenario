@@ -149,8 +149,11 @@ def expand_sweep(
     already composed into its config, which its caller adds to the cases
     itself) that sets a key a knob or an effect of the ODD draws is refused,
     as the run would follow it while the case records the value drawn
-    (#1995); one that sets the grip or the visibility (or the quantile of
-    either) turns that draw off, as a case that names it draws none.  *controls* are
+    (#1995) -- as is one that sets a key a drawn one lies under, or one
+    under a drawn one (#2750); one that sets the grip or the visibility (or
+    the quantile of either) turns that draw off, as a case that names it
+    draws none, and so does the scenario's config holding one
+    (*config_value*, #2750).  *controls* are
     the scenario's (its config's ``controls``): what its parameters set; *rules*
     are the nodes it adds to the rules (its ``scenario_rules``), which a
     control with a ``quantity`` writes; *environment_rules* are the run's
@@ -169,7 +172,9 @@ def expand_sweep(
     *scenario*'s name and the case (:mod:`.distributions`).  Before that,
     a case the relations cannot hold for is dropped.  *config_value* reads a
     key of the scenario's config (:func:`config_lookup`): what a case holds
-    for a key a relation names and the case does not set.
+    for a key a relation names and the case does not set, whether the config
+    names the grip or the visibility, and whether it gives the mean of a
+    traffic parameter whose std the ODD draws (:func:`.sampler.search_from_config`).
 
     ``sweep.distinct`` keeps the first lanelet case of each tuple of its
     keys' values that the relations hold for (:func:`_distinct_cases`):
@@ -237,6 +242,7 @@ def expand_sweep(
             rules=rules,
             environment_rules=environment_rules,
             arguments=[*arguments, *composed],
+            config_value=config_value,
         )
     if solver is not None and base_cases:
         base_cases = _with_relations_holding(
@@ -314,8 +320,13 @@ def _draw_seed(value: Any) -> int | None:
 
 def _clashes(keys: set[str], overrides: Sequence[str]) -> str:
     """The keys of *keys* that *overrides* set, sorted and joined; empty when
-    none do."""
-    return ", ".join(sorted(keys & {_override_key(o) for o in overrides}))
+    none do.  An override sets a key it names, one under it, or one it lies
+    under (``a.b={c: 1}`` sets ``a.b.c``; :func:`.control_fields.keys_overlap`,
+    #2750)."""
+    from ..odd.control_fields import keys_overlap  # noqa: PLC0415
+
+    named = {_override_key(o) for o in overrides}
+    return ", ".join(sorted(k for k in keys if any(keys_overlap(k, n) for n in named)))
 
 
 def config_lookup(cfg: Any) -> Callable[[str], Any]:
@@ -620,6 +631,7 @@ def _with_odd_samples(
     rules: Mapping[str, Any] | None = None,
     environment_rules: Any = None,
     arguments: Sequence[str] = (),
+    config_value: Callable[[str], Any] | None = None,
 ) -> list[list[str]]:
     """``odd_sample.count`` cases (as many as base cases by default), each a
     base case -- a lanelet or a route match -- and settings drawn from the ODD.
@@ -634,7 +646,9 @@ def _with_odd_samples(
 
     *arguments* are the run's own overrides: one that sets a key a drawn
     case sets is refused (:func:`_refuse_overridden`); one that sets the grip
-    or the visibility, or its quantile, turns that draw off."""
+    or the visibility, or its quantile, turns that draw off, as the
+    scenario's config holding a value there does (*config_value*,
+    :func:`config_lookup`, #2750)."""
     from openodd import ParameterSpace  # noqa: PLC0415
 
     from ..odd.control_fields import sets_any  # noqa: PLC0415
@@ -654,8 +668,17 @@ def _with_odd_samples(
         # Read strictly first (check_sample_settings()): "ture" is refused
         # whatever the arguments say (#1756).  The run names the grip or the
         # visibility, or where it is: the case draws none, as a case that
-        # names one keeps it.
-        if sample_draws(raw, name) and sets_any(arguments, (key, *fixed)):
+        # names one keeps it -- and so does the scenario's own config (#2750):
+        # the run follows its value, so a quantile drawn would be recorded
+        # and searched over for nothing.
+        named = (key, *fixed)
+        if sample_draws(raw, name) and (
+            sets_any(arguments, named)
+            or (
+                config_value is not None
+                and any(config_value(k) is not None for k in named)
+            )
+        ):
             raw[name] = False
     readings: list[dict[str, tuple[str, Any]]] = []
     buckets: list[dict[str, str]] = []
@@ -678,6 +701,7 @@ def _with_odd_samples(
         drawn=drawn,
         rules=rules,
         environment_rules=environment_rules,
+        config_value=config_value,
     )
     wanted = len(base_cases) if count is None else count
     if search is not None:
@@ -756,16 +780,27 @@ def _refuse_overridden(
     flaky search learns from it (#1995).  Pinning the value instead would
     need it read back into a bucket, which a value outside the ODD's has
     not; the sweep's own knobs pin it exactly, so the message says how.
+    An argument clashes with a drawn key it names, lies under or holds
+    (``traffic.vehicles.speed_factor={mean: 1.2}`` sets the drawn
+    ``traffic.vehicles.speed_factor.mean``, #2750), compared by dotted
+    segments (:func:`.control_fields.keys_overlap`).
 
     Raises:
         ValueError: Naming each key overridden, what draws it, and how to
             hold it instead.
     """
+    from ..odd.control_fields import keys_overlap  # noqa: PLC0415
+
     keys = {_override_key(a) for a in arguments}
     if not keys:
         return
     drawn = {_override_key(o) for sample in samples for o in sample.overrides}
-    clashes = sorted(keys & drawn)
+    # Each drawn key clashing, with the argument keys that set it.
+    clashes = {
+        d: sorted(a for a in keys if keys_overlap(a, d))
+        for d in sorted(drawn)
+        if any(keys_overlap(a, d) for a in keys)
+    }
     if not clashes:
         return
     from ..odd.registry import resolve_odd  # noqa: PLC0415
@@ -784,8 +819,11 @@ def _refuse_overridden(
         scenario_backend(rules, environment_rules),
     )
     reasons: list[str] = []
-    for key in clashes:
+    for key, by in clashes.items():
         kind, name = settings.get(key, ("", ""))
+        parents = [a for a in by if a != key]
+        if parents:
+            reasons.append(f"{', '.join(parents)} sets {key}, a key each case draws")
         if kind == "attribute":
             reasons.append(
                 f"{key} is drawn by the ODD's {name}; pin it in the sweep "

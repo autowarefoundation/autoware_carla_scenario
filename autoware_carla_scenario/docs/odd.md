@@ -816,10 +816,17 @@ environment.time_of_day, values: {night: night}}}` for one label, a narrower
 `range` for a number -- or narrow the ODD; then the case, its weather and
 its coverage follow it. A CARLA weather field the conditions lead to (the
 sun's altitude, the precipitation) and a scenario control's node are refused
-the same way: change the rules they follow instead. Overrides of keys no
+the same way: change the rules they follow instead. An override over a
+drawn key or under it sets it too, and is refused alike:
+`traffic.vehicles.speed_factor={mean: 1.2, std: 0}` and
+`+environment={time_of_day: night}` would replace the drawn
+`traffic.vehicles.speed_factor.mean` and `environment.time_of_day`. Keys
+are compared by dotted segments, so `traffic.vehicles.speed` is not
+`traffic.vehicles.speed_factor`. Overrides of keys no
 case sets (`map=`, `ego.entity=`) are not concerned, and one that names the
-grip or the visibility, or where in its range it is, turns that draw off,
-as a case that names one keeps it ([Tire friction follows the
+grip or the visibility, or where in its range it is (or a key over it, such
+as `environment={...}`), turns that draw off, as the scenario's config
+holding a value there does, and as a case that names one keeps it ([Tire friction follows the
 weather](#tire-friction-follows-the-weather), [Visibility follows the
 conditions](#visibility-follows-the-conditions)).
 
@@ -1284,7 +1291,8 @@ any case is drawn), and
 `environment.tire_friction` fixes the grip whatever the weather (it wins over
 the quantile, and a case that names one draws no quantile; the ODD's
 `tire_friction` probe draws it through that knob). A run whose own overrides
-name the grip or its quantile draws none either.
+or whose scenario's config name the grip or its quantile (a value that is not
+null) draws none either.
 
 The vehicles in the world when the action fires are scaled then; a scenario
 with such an action -- the config's, or its own -- also runs
@@ -1360,7 +1368,8 @@ case at the median (read as `tire_friction` is,
 [strictly](usage.md#the-switches)). An ODD that names the visibility itself
 (the `visibility` probe) sets it through its own knob,
 `environment.visibility_m`, and a case with one keeps it, as does a run
-whose own overrides name the visibility or its quantile. A run that names no
+whose own overrides or whose scenario's config name the visibility or its
+quantile (a value that is not null). A run that names no
 condition records none, and its traffic sees as it always did; each run
 starts with none, whatever the last left.
 
@@ -1581,6 +1590,15 @@ A case drawn with `behaviour.speed_factor` in `[0.8, 0.9)` and
 draws its own speed factor from that normal distribution. The probes read
 what the run set, every tick, so the run's coverage records the mean and std
 it drove with; a run that set none reads a missing value.
+
+A std needs a mean: an ODD that binds a `_std` probe (or a sweep knob that
+writes a `.std`) without the matching `_mean` attribute is refused when the
+sweep is expanded, before any case is drawn, unless the scenario's config
+gives that mean (`traffic.vehicles.speed_factor.mean: 1.0`). Every bundled
+traffic group declares `{mean: null, std: null}`, so each case would
+otherwise fail as it starts (`a std needs a mean`). Bind the mean probe too
+(`vehicle_speed_factor_mean` beside `vehicle_speed_factor_std`), or set the
+mean in the config, around which the std is then drawn.
 
 A parameter the run's backend does not support is still refused: an ODD that
 draws a reaction time is an ODD for the `sumo` backend, and a case of it run

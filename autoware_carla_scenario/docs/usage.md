@@ -850,7 +850,10 @@ is refused, naming the key, as a bad constraint is; so is a `sweep.samples`
 that is not a whole number of at least 1 and a `sweep.seed` that is not a whole
 number from 0 to 2^31 - 1. A key drawn from a distribution may
 not be set by a binding, a route match, the ODD sample or an override of the
-run: the run would follow that value while the sweep said it was drawn.
+run: the run would follow that value while the sweep said it was drawn. That
+holds for a key over it or under it too (`scenario={stop_line_distance_m: 2}`
+sets `scenario.stop_line_distance_m`), compared by dotted segments
+(`scenario.stop_line_distance_m_max` is another key).
 A setting nothing in the sweep would read is refused rather than ignored
 (#2607): `sweep.samples` above 1 without a distribution, `sweep.bindings`
 without a lanelet constraint (whose pick they derive from), and

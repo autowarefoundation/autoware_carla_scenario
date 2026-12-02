@@ -2,7 +2,8 @@
 
 The values are odd.sampler's and odd.controls' as they were before the move,
 copied verbatim; odd.sampler and odd.controls must hold the moved objects
-themselves, and :func:`sets_any` must answer as ``_with_quantile``'s test did.
+themselves, and :func:`sets_any` must answer as ``_with_quantile``'s test did
+for an override that names a key -- and also for one over or under it (#2750).
 """
 
 from __future__ import annotations
@@ -134,6 +135,44 @@ _KEYS = [
 def test_sets_any_answers_as_the_original(
     overrides: list[str], keys: tuple[str, ...]
 ) -> None:
+    # None of _OVERRIDES sets a key over or under one of _KEYS.
     assert control_fields.sets_any(overrides, keys) is _original_sets_any(
         overrides, *keys
     )
+
+
+# An override of a parent key set what lies under it, unseen (#2750).
+@pytest.mark.parametrize(
+    "override,sets",
+    [
+        ("environment={visibility_m: 30}", True),
+        ("+environment={visibility_quantile: 0.5}", True),
+        ("++environment.visibility_m.x=1", True),
+        ("environment.visibility_m=30", True),
+        # Compared by dotted segments: a shared text prefix is another key.
+        ("environment.visibility=1", False),
+        ("environment.visibility_m_x=1", False),
+        ("env={visibility_m: 30}", False),
+        ("~environment", False),
+    ],
+)
+def test_sets_any_sees_a_key_over_or_under_one_of_keys(
+    override: str, sets: bool
+) -> None:
+    keys = ("environment.visibility_quantile", "environment.visibility_m")
+    assert control_fields.sets_any([override], keys) is sets
+
+
+@pytest.mark.parametrize(
+    "a,b,overlap",
+    [
+        ("a.b", "a.b", True),
+        ("a", "a.b", True),
+        ("a.b.c", "a.b", True),
+        ("traffic.vehicles.speed", "traffic.vehicles.speed_factor", False),
+        ("traffic.vehicles.speed_factor", "traffic.vehicles.speed", False),
+        ("a.b", "a.c", False),
+    ],
+)
+def test_keys_overlap_compares_dotted_segments(a: str, b: str, overlap: bool) -> None:
+    assert control_fields.keys_overlap(a, b) is overlap

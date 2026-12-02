@@ -292,6 +292,25 @@ def test_a_drawn_key_may_not_be_set_by_an_override_or_a_binding(
         )
 
 
+# An override of a parent key of a drawn one set it too, unrefused (#2750).
+def test_an_override_over_or_under_a_drawn_key_may_not_set_it() -> None:
+    sweep = {
+        "constraints": {
+            "scenario.speed": [{"type": "uniform", "low": 0.5, "high": 3.0}]
+        }
+    }
+    for override in (
+        "scenario={speed: 2.0}",
+        "+scenario={speed: 2.0}",
+        "scenario.speed.x=1",
+    ):
+        with pytest.raises(ValueError, match="draws scenario.speed from a"):
+            expand_sweep(sweep, None, [override], seed=1)
+    # A key sharing only a text prefix with it is another key.
+    (case,) = expand_sweep(sweep, None, ["scenario.speed_factor=2"], seed=1)
+    assert case[-1] == "scenario.speed_factor=2"
+
+
 def test_case_index_picks_among_the_drawn_cases(nishishinjuku: Any) -> None:
     every = expand_sweep(_sweep(samples=2), nishishinjuku, seed=3)
     one = expand_sweep(_sweep(samples=2, case_index=3), nishishinjuku, seed=3)
