@@ -7488,7 +7488,12 @@ the network, keep a copy that the viewer serves itself:</p>
 (<code>VIEWER_CACHE_DIR</code> moves the cache) and is used from then on.
 <code>VIEWER_RERUN_WEB_VIEWER</code> overrides where the viewer comes from: an unpacked
 copy of the package (a directory), a mirror of it (a URL), or <code>none</code> for no
-embedded viewer (the page then names the recording only).</p>
+embedded viewer (the page then names the recording only). A directory that
+lacks a file of the package (<code>index.js</code>, <code>re_viewer.js</code>, <code>re_viewer_bg.wasm</code>,
+<code>package.json</code>), or a relative or <code>~</code> path naming none, falls back to the
+cached copy, else the CDN, with a warning (once) naming what is missing; an
+absolute path naming no directory is taken as a URL on the viewer's own host
+(a mirror).</p>
 <h3 id="results-on-the-odd">Results on the ODD<a class="headerlink" href="#results-on-the-odd" title="Permanent link">&para;</a></h3>
 <p>A session's page links its results on the ODD
 (<code>/session/{type}/{date}/{time}/odd</code>): openodd's coverage matrix
@@ -7545,7 +7550,8 @@ session's page) compares two or more sessions of the same scenarios
 <li>else the same, or run by one session only (new, or gone).</li>
 </ul>
 <p>Beside it, the change of each metric (the mean of the last session's runs
-  less the first's; bold when more than 5%), each run's verdict linking to
+  less the first's; bold when it is more than 5% of the first's and more
+  than 0.05), each run's verdict linking to
   its page, and <em>side by side</em>: the first run of the first session and the
   last run of the last in two Rerun viewers on one page
   (<code>/compare/runs?run=type/date/time/index&amp;run=...</code>).
@@ -8054,7 +8060,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:55:35 UTC"><span class="timeago" datetime="2026-12-01T03:55:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:55:35 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 01:56:56 UTC"><span class="timeago" datetime="2026-12-02T01:56:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 01:56:56 UTC">2026-12-02</span>
   </span>
 
     
