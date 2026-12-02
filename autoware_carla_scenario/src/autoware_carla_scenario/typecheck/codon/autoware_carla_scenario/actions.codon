@@ -290,11 +290,14 @@ class EnvironmentAction(BaseAction):
                  wind_speed_kmh = None, cloud_cover = None, tire_friction = None,
                  tire_friction_quantile = None,
                  visibility_m = None,
+                 street_lights: str = "unchanged",
+                 building_lights: str = "unchanged",
                  label: str = "environment",
                  once: bool = True):
         _keyword_only(_kw, "EnvironmentAction(): rainfall_rate_mm_h, "
                       "fog_visibility_range_m, wind_speed_kmh, cloud_cover, tire_friction, "
-                      "tire_friction_quantile, visibility_m, label and once")
+                      "tire_friction_quantile, visibility_m, street_lights, building_lights, "
+                      "label and once")
         _expect_optional_float(cloudiness)
         _expect_optional_float(precipitation)
         _expect_optional_float(precipitation_deposits)
@@ -323,6 +326,10 @@ class EnvironmentAction(BaseAction):
 
     @property
     def sets_visibility(self) -> bool:
+        raise NotImplementedError()
+
+    @property
+    def sets_lights(self) -> bool:
         raise NotImplementedError()
 
     @property
@@ -503,6 +510,24 @@ class TurnIndicatorAction(BaseAction):
         _keyword_only(_kw, "TurnIndicatorAction(): label, once and overrides")
         _expect_role(entity_name)
         super().__init__(label, condition, timing, once=once)
+
+
+class VehicleLightsAction(BaseAction):
+    def __init__(self, label):
+        compile_error("VehicleLightsAction(): no constructor takes these arguments "
+                      "(required: entity_name)")
+
+    def __init__(self, entity_name, low_beam: str = "unchanged", high_beam: str = "unchanged",
+                 position: str = "unchanged", fog: str = "unchanged", condition = None,
+                 timing: TickTiming = TickTiming("pre_tick"), *_kw,
+                 label: str = "vehicle_lights", once: bool = True, overrides: bool = False):
+        _keyword_only(_kw, "VehicleLightsAction(): label, once and overrides")
+        _expect_role(entity_name)
+        super().__init__(label, condition, timing, once=once)
+
+    @property
+    def settings(self) -> Dict[str, str]:
+        raise NotImplementedError()
 
 
 class EmergencyAction(BaseAction):

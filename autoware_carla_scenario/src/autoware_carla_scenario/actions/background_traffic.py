@@ -39,7 +39,13 @@ from ..action_state import ActionState
 from ..conditions import BaseCondition
 from ..conditions.always_true import NeverCondition
 from ..kinematics.walker_motion import simulated_seconds
-from ..seed import check_seed, check_whole_number, resolve_seed
+from ..seed import (
+    TRAFFIC_SOURCE_STREAM,
+    check_seed,
+    check_whole_number,
+    derived_seed,
+    resolve_seed,
+)
 from ..traffic.base import check_background_speed
 from ..utils.clearance import HIDDEN_BELOW_M
 from .base import BaseAction, TickTiming
@@ -316,7 +322,13 @@ class TrafficSourceAction(_BackendAction):
         blueprint: CARLA blueprint, or ``None`` for the backend's own.
         seed: Seeds the choice of lanelet and position, for a reproducible run;
             ``None`` (default) takes the run's seed
-            (:mod:`~autoware_carla_scenario.seed`).
+            (:mod:`~autoware_carla_scenario.seed`).  The draws come from a
+            stream of the seed keyed by *label*
+            (:func:`~autoware_carla_scenario.seed.derived_seed`), not from
+            the seed itself: two sources given the same seed -- or both
+            following the run's -- place apart, and none draws what the
+            traffic backend draws from the run's seed for how its vehicles
+            drive (#2798).  The same seed and label place the same.
         avoid: A sink's constraints, which the source keeps clear of: no
             lanelet they match is part of its region, and a spot on one of
             their lanelets -- where a lanelet of the region overlaps it in
@@ -349,7 +361,8 @@ class TrafficSourceAction(_BackendAction):
     _speed_kmh: float
     _min_gap: float
     _blueprint: Optional[str]
-    _seed: int
+    _seed: int  # the seed given, or the run's
+    _stream_seed: int  # what _rng is seeded with: derived_seed of _seed
     _rng: random.Random
     _handles: set[str]
     _started: bool
@@ -436,7 +449,8 @@ class TrafficSourceAction(_BackendAction):
         self._min_gap = min_gap_m
         self._blueprint = blueprint
         self._seed = resolve_seed(seed)
-        self._rng = random.Random(self._seed)
+        self._stream_seed = derived_seed(self._seed, TRAFFIC_SOURCE_STREAM, self.label)
+        self._rng = random.Random(self._stream_seed)
         self._handles: set[str] = set()
         self._started = False
         self._last_time: Optional[float] = None
@@ -448,7 +462,7 @@ class TrafficSourceAction(_BackendAction):
         BaseAction.reset(
             self
         )  # named: Codon 0.19 cannot dispatch super() two classes up
-        self._rng = random.Random(self._seed)
+        self._rng = random.Random(self._stream_seed)
         self._handles = set()
         self._started = False
         self._last_time = None

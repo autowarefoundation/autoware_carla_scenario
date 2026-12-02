@@ -1173,9 +1173,7 @@ A seed -- `seed`, `sweep.odd_sample.seed`, and each component's own below
 route search's counts are ([Logical Scenarios](logical_scenarios.md)). The
 upper bound is what the simulators take: CARLA's pedestrian seed is a 32-bit
 unsigned integer and SUMO's `--seed` a 32-bit signed one, so a larger seed
-used to fail every case once CARLA had started (#1560). The background
-traffic source draws from one past `background_traffic.seed`, which wraps to
-0 past 2147483647;
+used to fail every case once CARLA had started (#1560).
 `sweep.odd_sample.count` is a whole number of at least 1. Any other value is
 refused before anything starts, naming the key, on every path: a single run,
 a batch (local or SLURM), a lanelet sweep and `scenario-expand` (which reads
@@ -1212,6 +1210,42 @@ the runner sets it from the scenario's `random_seed` before `setup()` (and
 `scenario` sets it from the config before it builds the scenario), and a
 component built with `seed=None` takes it when it is built. A scenario that
 draws for itself seeds its own generator from `self.random_seed`.
+
+Each consumer of a seed draws from a stream of it of its own, not from
+`random.Random(seed)` (#2798): `autoware_carla_scenario.seed.derived_seed(seed,
+stream, label=None)` gives `2**62 + stream * 2**31 + seed`, one stream id per
+consumer (the TrafficManager's and the hybrid backend's vehicles' parameters,
+SUMO's routes and its parameter draws, the hybrid backend's routes), and, for
+an action, `2**62 + 2**61 + (stream * 2**31 + seed) * 2**26 + key`, `key` a
+26-bit FNV-1a hash of its label, not `hash()`, which Python salts per process.
+Both are one-to-one over seeds and streams and past every seed and every NADE
+stream, so:
+
+- within a run, the streams are independent: where a background vehicle
+  spawns (a `TrafficSourceAction`) says nothing of how it drives (the traffic
+  backend's parameter draws), where both used to draw from `Random(seed)`;
+- across runs, run `s`'s streams are none of run `s + 1`'s, so a batch over
+  consecutive seeds -- the rollouts of a scenario -- draws independent runs,
+  where the background traffic's rate source (`seed + 1`), SUMO's parameter
+  draws (`seed + 1`) and the hybrid backend's routes (`seed + 2`) used to be
+  the next runs' initial vehicles and TrafficManager draws;
+- two actions of one kind draw apart when their labels differ: a
+  `TrafficSourceAction` always draws
+  from a stream keyed by its label, whether its seed is given or the run's,
+  so `background_traffic`'s initial and rate sources take the same seed and
+  place apart (the rate source used to take one past it); a
+  `SmartPedestrianControllerAction` and an `AdversarialTrafficAction` built
+  with `seed=None` key their stream by their label, as
+  `AdversityFeasibleCondition` does. One given a `seed` keeps it: the
+  pedestrian's generator is given that seed, and NADE draws its own streams
+  of it ([Adversity](adversity.md)). Two left at their default label
+  (`traffic_source`, `smart_pedestrian`, `adversarial_traffic`) still draw
+  the same: give each its own `label`.
+
+The same seed (and label) still draws the same, in every process. What a
+given seed draws for the traffic backend's parameters and routes, the
+background traffic, a traffic source and, with `seed=None`, a smart
+pedestrian and NADE differs from earlier versions ([Migrating](migration.md)).
 
 The seed is also what tells a scenario's rollouts apart: runs of one
 scenario and different seeds are its rollouts, which `scenario-wosac` packs

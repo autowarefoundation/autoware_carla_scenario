@@ -53,6 +53,7 @@ __all__ = [
     "CountRange",
     "EgoDriver",
     "AUTO_MODEL",
+    "PEDESTRIAN_AUTO_MODELS",
     "Entity",
     "EntitySize",
     "DEFAULT_MODELS",
@@ -99,7 +100,7 @@ __all__ = [
 #: Bumped whenever the on-disk shape of a document changes incompatibly.
 DOCUMENT_FORMAT_VERSION = 1
 
-EntityKind = Literal["ego", "vehicle", "motorcycle", "pedestrian"]
+EntityKind = Literal["ego", "vehicle", "motorcycle", "bicycle", "pedestrian"]
 #: The CARLA blueprint an entity of each kind gets when nothing says otherwise.
 #: A pedestrian is not a vehicle with a different model -- it spawns from a
 #: different blueprint family, is driven by nothing, and has no goal -- so the
@@ -110,13 +111,15 @@ DEFAULT_MODELS: dict[str, str] = {
     # Whichever motorcycle the running CARLA has: which ones a build has
     # differs between builds (``entity.MotorcycleEntity``).
     "motorcycle": "auto",
+    # Whichever bicycle the running CARLA has (``entity.BicycleEntity``).
+    "bicycle": "auto",
     # 0001-0014 are gone from CARLA 0.10; 0015 is in every release.
     "pedestrian": "walker.pedestrian.0015",
 }
 #: A kind that performs actions as another kind does: an action spec names the
-#: kinds it is for (``ActionSpec.actor_kinds``), and a motorcycle may do
-#: whatever a vehicle may.
-_ACTS_AS: dict[str, str] = {"motorcycle": "vehicle"}
+#: kinds it is for (``ActionSpec.actor_kinds``), and a motorcycle or a
+#: bicycle may do whatever a vehicle may.
+_ACTS_AS: dict[str, str] = {"motorcycle": "vehicle", "bicycle": "vehicle"}
 
 
 def actor_kind(kind: str) -> str:
@@ -532,8 +535,15 @@ class GoalSpec(LaneletChoice):
 #: An entity's ``vehicle_type`` that names no blueprint: for a vehicle, the
 #: vehicle of the running CARLA nearest the entity's :attr:`Entity.size`,
 #: chosen when it is spawned (:mod:`autoware_carla_scenario.entity.fit`); for a
-#: motorcycle, whichever motorcycle the running CARLA has.
+#: motorcycle or a bicycle, whichever motorcycle or bicycle the running CARLA
+#: has.
 AUTO_MODEL = "auto"
+#: A pedestrian's ``vehicle_type`` naming no blueprint: a walker of the
+#: running CARLA chosen by its blueprint's ``age`` when it is spawned -- any
+#: (``auto``), a child's or an adult's -- the first by id, so every run on
+#: one server spawns the same one (``entity.pedestrian_entity.ANY_WALKER``,
+#: ``ANY_CHILD``, ``ANY_ADULT``, which a test holds these to).
+PEDESTRIAN_AUTO_MODELS: tuple[str, ...] = (AUTO_MODEL, "auto:child", "auto:adult")
 
 
 class EntitySize(_Node):
@@ -560,10 +570,16 @@ class Entity(_Node):
     kind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform
     are the ones whose spec names its kind.
 
+    A pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or
+    ``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running
+    CARLA of that age, chosen when it is spawned.
+
     A ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint
     (:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does
     whatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default
-    ``auto``, whichever motorcycle the running CARLA has.
+    ``auto``, whichever motorcycle the running CARLA has.  A ``bicycle`` is
+    the same on a bicycle's blueprint
+    (:class:`~autoware_carla_scenario.entity.BicycleEntity`).
 
     A vehicle other than the ego may have ``vehicle_type: auto`` and a
     :attr:`size`: it is then the vehicle of the running CARLA whose bounding

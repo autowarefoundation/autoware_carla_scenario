@@ -21,7 +21,7 @@ from ..impact import (
     moving_velocity,
     sweep_to_contact,
 )
-from ..utils.polygon import Box, ground_box
+from ..utils.polygon import Box, box_centre, ground_box
 
 __all__ = ["CollisionCondition", "CollisionTargetType"]
 
@@ -129,25 +129,20 @@ def _measured(
     return (speeds, impact)
 
 
-def _box_centre(box: Box) -> tuple[float, float]:
-    return (sum(p[0] for p in box) / len(box), sum(p[1] for p in box) / len(box))
-
-
 def _moved_body(body: _Body, before: _Body, span_s: float) -> _Body:
     """*body* with its velocity checked against its motion since *before*,
     its state *span_s* seconds earlier
     (:func:`~autoware_carla_scenario.impact.moving_velocity`): CARLA reports
     0 for a walker on its controller and for an actor placed each tick."""
     velocity = moving_velocity(
-        body.velocity, _box_centre(before.box), _box_centre(body.box), span_s
+        body.velocity, box_centre(before.box), box_centre(body.box), span_s
     )
     return _Body(body.box, body.yaw_deg, velocity)
 
 
-def _body(actor: "carla.Actor") -> _Body:
-    """*actor*'s state as the client's snapshot has it (raises what the
-    reads raise)."""
-    transform = actor.get_transform()
+def _body(actor: "carla.Actor", transform: "carla.Transform") -> _Body:
+    """*actor*'s state as the client's snapshot has it, *transform* where it
+    is (raises what the reads raise)."""
     velocity = actor.get_velocity()
     return _Body(
         ground_box(actor, transform),
@@ -168,7 +163,10 @@ class CollisionTargetType(enum.Enum):
     Attributes:
         ANY: No restriction -- any collision counts.  The default, and what
             the condition meant before it could be told otherwise.
-        VEHICLE: Cars, vans, motorcycles.
+        VEHICLE: Cars, vans, motorcycles, bicycles: every ``vehicle.``.
+        BICYCLE: Bicycles alone: vehicles whose blueprint's ``base_type`` is
+            ``bicycle``, as CARLA's bicycles' is (a bicycle's id names no
+            class).  Its value is that base type, not a prefix.
         PEDESTRIAN: Walkers.
         STATIC: Street furniture, barriers, props: actors whose blueprint id
             starts ``static.``.  Map geometry (a wall, a kerb) is no actor,
@@ -179,13 +177,18 @@ class CollisionTargetType(enum.Enum):
     VEHICLE = "vehicle."
     PEDESTRIAN = "walker."
     STATIC = "static."
+    BICYCLE = "bicycle"
 
-    def matches(self, type_id: Optional[str]) -> bool:
-        """Whether a CARLA blueprint id belongs to this class."""
+    def matches(self, type_id: Optional[str], base_type: str = "") -> bool:
+        """Whether a CARLA blueprint id belongs to this class; *base_type*
+        is the blueprint's ``base_type`` attribute (empty when it has none),
+        which :attr:`BICYCLE` reads."""
         if self is CollisionTargetType.ANY:
             return True
         if type_id is None:
             return False
+        if self is CollisionTargetType.BICYCLE:
+            return type_id.startswith("vehicle.") and base_type.lower() == self.value
         return type_id.startswith(self.value)
 
 
@@ -585,7 +588,7 @@ class CollisionCondition(BaseCondition):
             snapshot = world.get_snapshot()
             frame = int(snapshot.frame)
             time_s = float(snapshot.timestamp.elapsed_seconds)
-            ego_body = _body(ego)
+            ego_body = _body(ego, ego.get_transform())
         except Exception:
             return
         if self._history and self._history[-1].frame == frame:
@@ -599,17 +602,18 @@ class CollisionCondition(BaseCondition):
                 ]
             except Exception:
                 self._neighbours = []
-        centre = _box_centre(ego_body.box)
+        centre = box_centre(ego_body.box)
         others: dict[int, _Body] = {}
         for actor in self._neighbours:
             try:
-                location = actor.get_transform().location
+                transform = actor.get_transform()
+                location = transform.location
                 if (
                     math.hypot(location.x - centre[0], location.y - centre[1])
                     > _NEIGHBOUR_RADIUS_M
                 ):
                     continue
-                others[int(actor.id)] = _body(actor)
+                others[int(actor.id)] = _body(actor, transform)
             except Exception:
                 continue
         if self._history:
@@ -644,7 +648,11 @@ class CollisionCondition(BaseCondition):
             # The ego under any of its role names (canonical_role_name).
             target: str = self._target
             return _role_name(other) == canonical_role_name(target)
-        return self._target_type.matches(other.type_id)
+        # Not attributes.get(), which Codon's dict needs a default of the
+        # value type for.
+        attributes = other.attributes
+        base_type = attributes["base_type"] if "base_type" in attributes else ""
+        return self._target_type.matches(other.type_id, base_type)
 
     def _on_collision(
         self, event: "carla.CollisionEvent", generation: Optional[int] = None

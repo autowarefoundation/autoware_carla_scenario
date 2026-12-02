@@ -88,6 +88,7 @@ from .utils.clearance import HIDDEN_BELOW_M, actor_vertical_span, level_gap
 from .utils.polygon import (
     Box,
     Point,
+    box_centre,
     box_distance,
     boxes_meet,
     ground_box,
@@ -383,13 +384,6 @@ class Metric:
 # ---------------------------------------------------------------------------
 
 
-def _centre(box: Box) -> Point:
-    return (
-        sum(p[0] for p in box) / len(box),
-        sum(p[1] for p in box) / len(box),
-    )
-
-
 def _radius(box: Box, centre: Point) -> float:
     return math.hypot(box[0][0] - centre[0], box[0][1] - centre[1])
 
@@ -457,10 +451,10 @@ class _Frame:
         self.ego_yaw = ego_yaw
         self.ego_z = ego_z
         self.ego_box = ego_box
-        self.ego_centre = _centre(ego_box) if ego_box else (0.0, 0.0)
+        self.ego_centre = box_centre(ego_box) if ego_box else (0.0, 0.0)
         self.ego_radius = _radius(ego_box, self.ego_centre) if ego_box else 0.0
         self.others = others
-        self.others_centre = [_centre(box) for box in others]
+        self.others_centre = [box_centre(box) for box in others]
         self.others_radius = [
             _radius(box, centre) for box, centre in zip(others, self.others_centre)
         ]
@@ -1034,7 +1028,9 @@ def track_ego_motion(world: "carla.World", elapsed: float) -> None:
         try:
             transform = ego.get_transform()
             waypoint = _driving_waypoint(
-                world, _centre(ground_box(ego, transform)), float(transform.location.z)
+                world,
+                box_centre(ground_box(ego, transform)),
+                float(transform.location.z),
             )
         except Exception:
             waypoint = None
@@ -1257,14 +1253,14 @@ def _before(
             pre: _Before = earlier
             if key in pre.others:
                 velocity = moving_velocity(
-                    velocity, _centre(pre.others[key][0]), _centre(other), span
+                    velocity, box_centre(pre.others[key][0]), box_centre(other), span
                 )
         others[key] = (other, velocity)
     ego_velocity = _velocity(ego)
     if earlier is not None:
         pre_ego: _Before = earlier
         ego_velocity = moving_velocity(
-            ego_velocity, _centre(pre_ego.ego_box), _centre(frame.ego_box), span
+            ego_velocity, box_centre(pre_ego.ego_box), box_centre(frame.ego_box), span
         )
     return _Before(
         frame.ego_box, frame.ego_yaw, ego_velocity, max_speed_mps, others, time_s

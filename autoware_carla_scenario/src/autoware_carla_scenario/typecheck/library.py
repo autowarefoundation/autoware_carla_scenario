@@ -85,6 +85,7 @@ CHECKED: tuple[str, ...] = (
     "autoware_carla_scenario.actions.traffic_signal_controller",
     "autoware_carla_scenario.actions.turn",
     "autoware_carla_scenario.actions.turn_indicator",
+    "autoware_carla_scenario.actions.vehicle_lights",
     "autoware_carla_scenario.actions.walk_straight",
     "autoware_carla_scenario.adversity",
     "autoware_carla_scenario.adversity.avoidance",

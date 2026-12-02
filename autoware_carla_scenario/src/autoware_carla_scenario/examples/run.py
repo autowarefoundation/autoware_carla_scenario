@@ -156,7 +156,7 @@ from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SETTINGS,
     scenario_hash,
 )
-from autoware_carla_scenario.seed import DEFAULT_SEED, MAX_SEED, set_run_seed
+from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
 from autoware_carla_scenario.server import fog_density_scale_args
 from autoware_carla_scenario.t4 import T4Recorder, T4Settings, T4UnavailableError
 from autoware_carla_scenario.t4_scene import T4SceneExporter
@@ -4272,7 +4272,14 @@ def add_environment(cfg: DictConfig, scenario: BaseScenario) -> None:
     # the visibility quantile are the rules' alone; the cloud cover is
     # recorded as the run's, which the ODD measures (rain may render the sky
     # cloudier, #1930).
+    # The lights are switches, not weather: the rules read none of them.
+    switches: dict[str, Any] = {
+        key: settings.pop(key)
+        for key in ("street_lights", "building_lights")
+        if key in settings
+    }
     settings = resolve_environment(settings)
+    settings.update(switches)
     settings.pop("time_of_day", None)
     settings.pop("visibility_quantile", None)
     from autoware_carla_scenario import EnvironmentAction  # noqa: PLC0415
@@ -4287,7 +4294,10 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
     :class:`~autoware_carla_scenario.EnvironmentAction` takes, or that the
     weather rules read (``visibility_quantile``) -- but ``time_of_day`` and
     ``cloud_cover``, one of the taxonomy's labels (``day``, ``dusk``,
-    ``night``, ``dawn``; ``clear``, ``partly_cloudy``, ``overcast``).
+    ``night``, ``dawn``; ``clear``, ``partly_cloudy``, ``overcast``) --
+    and ``street_lights`` and ``building_lights``, a light switch
+    (``unchanged``, ``on``, ``off``; the boolean YAML reads an unquoted
+    ``on`` / ``off`` as is taken for it).
 
     Raises:
         ValueError: naming the key, as :func:`add_environment` documents,
@@ -4299,6 +4309,7 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
 
     from autoware_carla_scenario import EnvironmentAction  # noqa: PLC0415
     from autoware_carla_scenario.actions.environment import (  # noqa: PLC0415
+        LIGHT_SWITCHES,
         _refusal,
     )
     from autoware_carla_scenario.odd.probes import (  # noqa: PLC0415
@@ -4307,7 +4318,12 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
     )
 
     # The settings that take one of the taxonomy's labels, not a number.
-    label_settings = {"time_of_day": TIMES_OF_DAY, "cloud_cover": CLOUD_COVERS}
+    label_settings = {
+        "time_of_day": TIMES_OF_DAY,
+        "cloud_cover": CLOUD_COVERS,
+        "street_lights": LIGHT_SWITCHES,
+        "building_lights": LIGHT_SWITCHES,
+    }
 
     env_cfg = cfg.get("environment")
     raw = {} if env_cfg is None else _to_dict(env_cfg)
@@ -4328,6 +4344,10 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
             )
         if value is None:
             continue
+        if key in ("street_lights", "building_lights") and isinstance(value, bool):
+            # YAML 1.1, which Hydra reads, takes an unquoted on / off for a
+            # boolean.
+            value = "on" if value else "off"
         if key in label_settings:
             labels = label_settings[key]
             if value not in labels:
@@ -4668,9 +4688,11 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
             source_action(
                 initial=0,
                 rate=rate,
-                # One past the initial vehicles' seed, wrapped into the seed
-                # range: MAX_SEED's successor is 0, not a seed refused (#1560).
-                seed=(seed + 1) % (MAX_SEED + 1),
+                # The same seed: each source draws from a stream of it keyed
+                # by its label (seed.derived_seed), so the two place apart,
+                # and no run's source draws another run's (seed + 1 was the
+                # next run's initial vehicles' seed, #2798).
+                seed=seed,
                 label="background_source",
             )
         )

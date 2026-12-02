@@ -28,3 +28,11 @@ def check_seed(key: str, seed: int) -> int:
 
 def resolve_seed(seed: Optional[int]) -> int:
     raise NotImplementedError()
+
+
+def fnv1a_32(text: str) -> int:
+    raise NotImplementedError()
+
+
+def derived_seed(seed: int, stream: int, label: Optional[str] = None) -> int:
+    raise NotImplementedError()

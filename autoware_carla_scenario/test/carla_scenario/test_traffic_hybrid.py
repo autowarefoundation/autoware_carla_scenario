@@ -595,6 +595,20 @@ def test_closing_forgets_the_vehicles_out_of_carla_and_stops_sumo(make: Any) -> 
     backend.close()  # twice is harmless
 
 
+@needs_sumo
+def test_the_routes_draw_from_a_stream_of_their_own(make: Any) -> None:
+    """Not Random(seed + 2), which was run seed + 2's TrafficManager draws
+    (#2798): a stream of the run's seed (3, as make() prepares it) of its own."""
+    import random
+
+    from autoware_carla_scenario.seed import HYBRID_ROUTES_STREAM, derived_seed
+
+    run = make(engine="queue")
+    routes = run.backend._route_rng.getstate()
+    assert routes == random.Random(derived_seed(3, HYBRID_ROUTES_STREAM)).getstate()
+    assert routes != random.Random(3 + 2).getstate()
+
+
 def test_a_missing_network_is_refused(tmp_path: Path) -> None:
     from autoware_carla_scenario.traffic import TrafficBackendUnavailable
 

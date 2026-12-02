@@ -1092,6 +1092,10 @@ class TrajectoryRun(BaseAction):
         from carla_driver_interface.geometry import Pose  # noqa: PLC0415
         from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
 
+        ramp = self._ramp
+        if ramp is not None and self._time_reference is None:
+            profile: SpeedRamp = ramp
+            return self._profile_plan(here, profile)
         resolved = self._resolved
         assert resolved is not None
         plan = Plan.empty()
@@ -1100,10 +1104,6 @@ class TrajectoryRun(BaseAction):
         last = here + _PLAN_HORIZON_M
         if not resolved.closed:
             last = min(last, resolved.length)
-        ramp = self._ramp
-        if ramp is not None and self._time_reference is None:
-            profile: SpeedRamp = ramp
-            return self._profile_plan(here, profile)
         previous_us: Optional[int] = None
         while distance <= last + 1e-9:
             sample = resolved.at_distance(distance)
@@ -1134,9 +1134,6 @@ class TrajectoryRun(BaseAction):
         (:attr:`_ramp_origin`), so a vehicle that falls behind the profile
         is shown how far (the controller's position term closes the gap);
         a stopping profile's plan ends where it stands."""
-        from carla_driver_interface.geometry import Pose  # noqa: PLC0415
-        from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
-
         resolved = self._resolved
         assert resolved is not None
         origin = here if self._ramp_origin is None else self._ramp_origin
@@ -1183,21 +1180,7 @@ class TrajectoryRun(BaseAction):
             else:
                 seconds: float = took
                 stamps.append(min(ramp.start + seconds, now + _PLAN_FAR_S))
-        plan = Plan.empty()
-        previous_us: Optional[int] = None
-        for along, stamp in zip(distances, stamps):
-            sample = resolved.at_distance(along)
-            stamp_us = int(round(stamp * 1e6))
-            if previous_us is not None and stamp_us <= previous_us:
-                stamp_us = previous_us + 1
-            plan.append(
-                stamp_us,
-                Pose.from_xyz_yaw(
-                    sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
-                ),
-            )
-            previous_us = stamp_us
-        return plan
+        return _stamped_plan(resolved, distances, stamps)
 
     def _pace(self) -> float:
         """The speed (m/s) an untimed run goes at now: its speed profile's,
@@ -1270,8 +1253,9 @@ class TrajectoryRun(BaseAction):
             # card ticked after the routing action): the step is taken again
             # on the new one, so the profile does not depend on which of the
             # two ticks first.
-            self._distance += retimed.distance_between(at, at + dt) - step
-            self._stepped = (at, dt, retimed.distance_between(at, at + dt))
+            restep = retimed.distance_between(at, at + dt)
+            self._distance += restep - step
+            self._stepped = (at, dt, restep)
         self._ramp = retimed
         self._speed = float(target_speed)
         return ""
@@ -1577,9 +1561,6 @@ class TrajectoryRun(BaseAction):
 
     def _timeline_plan(self, here: float, stop: Optional[float]) -> "_Plan":
         """The path ahead of *here*, stamped from the timeline, for the controller."""
-        from carla_driver_interface.geometry import Pose  # noqa: PLC0415
-        from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
-
         resolved = self._resolved
         timeline = self._timeline
         assert resolved is not None and timeline is not None
@@ -1604,21 +1585,7 @@ class TrajectoryRun(BaseAction):
         ]
         if stop is not None:
             stamps = _brake_to(stop, distances, stamps)
-        plan = Plan.empty()
-        previous_us: Optional[int] = None
-        for distance, stamp in zip(distances, stamps):
-            sample = resolved.at_distance(distance)
-            stamp_us = int(round(stamp * 1e6))
-            if previous_us is not None and stamp_us <= previous_us:
-                stamp_us = previous_us + 1
-            plan.append(
-                stamp_us,
-                Pose.from_xyz_yaw(
-                    sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
-                ),
-            )
-            previous_us = stamp_us
-        return plan
+        return _stamped_plan(resolved, distances, stamps)
 
     def _walk_timeline(
         self, world: "carla.World", actor: "carla.Actor", here: float
@@ -1829,6 +1796,30 @@ def _spread(distances: list[float]) -> list[float]:
             continue
         out.append(distance)
     return out
+
+
+def _stamped_plan(
+    resolved: ResolvedTrajectory, distances: list[float], stamps: list[float]
+) -> "_Plan":
+    """The controller's plan: the point *distances* along *resolved*, each at
+    its scenario-time stamp (s) in *stamps*, one microsecond after the one
+    before where they would not run forward."""
+    from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+    from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
+
+    plan = Plan.empty()
+    previous_us: Optional[int] = None
+    for distance, stamp in zip(distances, stamps):
+        sample = resolved.at_distance(distance)
+        stamp_us = int(round(stamp * 1e6))
+        if previous_us is not None and stamp_us <= previous_us:
+            stamp_us = previous_us + 1
+        plan.append(
+            stamp_us,
+            Pose.from_xyz_yaw(sample.x, -sample.y, sample.z, -math.radians(sample.yaw)),
+        )
+        previous_us = stamp_us
+    return plan
 
 
 def _check_profile(

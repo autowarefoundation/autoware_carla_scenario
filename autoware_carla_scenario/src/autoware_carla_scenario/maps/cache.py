@@ -78,6 +78,7 @@ __all__ = [
     "MapCacheError",
     "is_lfs_pointer",
     "map_root",
+    "LISTED_SUFFIX",
     "TIP_SUFFIX",
 ]
 
@@ -99,11 +100,20 @@ REPOS_SUBDIR = ".repos"
 #: out of both the downloaded trees and the git checkouts.
 DERIVED_SUBDIR = ".derived"
 
-#: Suffix of the note recording which commit a branch last resolved to.  It sits
-#: *beside* that ref's cache entry rather than inside it, because a resolve made
-#: while the remote was unreachable clones under the branch's own name and
-#: replaces that directory wholesale.
+#: Suffix of the note recording which commit a branch's map was last checked
+#: out at -- one per map directory (:meth:`GitMapCache.tip_file`), and one per
+#: ref for an abbreviation's expansion.  It sits *beside* that ref's cache
+#: entry rather than inside it, because a resolve made while the remote was
+#: unreachable clones under the branch's own name and replaces that directory
+#: wholesale.
 TIP_SUFFIX = ".tip.json"
+
+#: Suffix of the note recording which commit a branch was last *listed* at
+#: (:meth:`GitMapCache.remember_listed`).  Apart from :data:`TIP_SUFFIX`'s,
+#: because a listing checks no map out: that note is what a resolve and
+#: ``cached_map`` look a branch up through, and must name a commit whose map
+#: is on disk (#2792).
+LISTED_SUFFIX = ".listed.json"
 
 #: How many times a sparse checkout is attempted while another git process
 #: holds the entry's index or sparse-checkout file (``*.lock``), and the pause
@@ -356,7 +366,24 @@ class GitMapCache:
         return any(_repository_key(origin) == wanted for origin in origins)
 
     def tip_file(self, source: MapSource) -> Path:
-        """Return where *source*'s ref-to-commit note is kept."""
+        """Return where the note of the commit *source*'s map was last
+        checked out at is kept.
+
+        One note per ref *and map directory* (``source.path``): a sparse
+        checkout holds only the directories resolved in it, so the commit
+        one map of a branch was checked out at says nothing about another
+        map of it -- resolving ``#maps/U`` after the branch moved must not
+        send an offline ``#maps/T`` to a commit with no ``maps/T`` on disk
+        (#2792).  Named ``<entry>.<digest of the path><TIP_SUFFIX>``,
+        beside the entry.
+        """
+        entry = self.entry_dir(source)
+        digest = hashlib.sha256(source.path.encode("utf-8")).hexdigest()[:10]
+        return entry.parent / f"{entry.name}.{digest}{TIP_SUFFIX}"
+
+    def _ref_tip_file(self, source: MapSource) -> Path:
+        """Where *source*'s per-ref note is kept: an abbreviation's expansion,
+        or the note of a cache written before notes were per map directory."""
         entry = self.entry_dir(source)
         return entry.parent / f"{entry.name}{TIP_SUFFIX}"
 
@@ -373,12 +400,20 @@ class GitMapCache:
 
         This is the one place the resolver touches the network without being
         asked to fetch, so it fails soft: a machine with no route to the remote
-        gets the source back unchanged and carries on with whatever it cached,
+        gets the commit the ref was last *materialised* at (:meth:`last_tip`),
+        or the source back unchanged, and carries on with whatever it cached,
         which is what it would have done before.
+
+        Asking records nothing for a branch (#2792): the commit the remote
+        names may never be cloned -- the clone fails, or the caller only lists
+        the repository -- and a note naming it would send the next offline
+        resolve, and :func:`~...maps.resolver.cached_map`, to a commit this
+        machine does not have.  The resolver records it with
+        :meth:`remember_tip` once that commit's map is checked out.
 
         A ref the remote has no branch or tag of, but that is spelled like an
         abbreviated commit hash, is expanded to the full one
-        (:meth:`_expand_commit`), and remembered like a branch's commit, so it
+        (:meth:`_expand_commit`), and that *is* remembered at once, so it
         resolves offline afterwards too.
 
         An expansion is remembered for good, and used from then on without
@@ -391,6 +426,23 @@ class GitMapCache:
             MapCacheError: If the ref is an abbreviated hash that matches no
                 commit of the remote's branches and tags, or more than one.
         """
+        return self._at_tip(source, False)
+
+    def listing_tip(self, source: MapSource) -> MapSource:
+        """:meth:`at_tip` for browsing *source*'s repository.
+
+        The same question, asked the same way, and as with :meth:`at_tip`
+        nothing is recorded for a branch: what a listing clones is the
+        repository's commit and tree objects, with no map checked out, so it
+        must not move the note a resolve falls back on (#2792).  Offline it
+        falls back to the commit the ref was last listed or resolved at
+        (:meth:`remember_listed`, which a resolve writes too), whose commit
+        and tree objects are on disk.
+        """
+        return self._at_tip(source, True)
+
+    def _at_tip(self, source: MapSource, listing: bool) -> MapSource:
+        """:meth:`at_tip`, or with *listing* :meth:`listing_tip`."""
         if source.pinned:
             return source
         expanded = self._expanded_tip(source)
@@ -402,7 +454,7 @@ class GitMapCache:
             # line only when a pattern names it.  `--` ends the options before
             # the URL; ls-remote stops parsing them at the URL, so the
             # patterns after it are never read as options either (#1848).
-            listing = self._git(
+            listing_text = self._git(
                 None,
                 "ls-remote",
                 "--",
@@ -417,7 +469,7 @@ class GitMapCache:
             # to, so handing the branch back would look under a name nothing
             # was ever filed under and re-clone from a remote that is not
             # answering.
-            remembered = self.last_tip(source)
+            remembered = self._last_listed(source) if listing else self.last_tip(source)
             logger.warning(
                 "Could not ask %s which commit %s is at; using %s.",
                 redacted_url(source.repo_url),
@@ -425,7 +477,7 @@ class GitMapCache:
                 f"the cached {remembered[:10]}" if remembered else "what is cached",
             )
             return source.at(remembered) if remembered else source
-        commit = _exact_tip(listing, ref)
+        commit = _exact_tip(listing_text, ref)
         expansion = False
         if not commit and source.ref and looks_like_commit(source.ref):
             # No branch or tag of that name: the commit it abbreviates.
@@ -435,36 +487,91 @@ class GitMapCache:
         if not at_commit.pinned:
             logger.warning("%s names no ref in %s.", ref, redacted_url(source.repo_url))
             return source
-        try:
-            self._write_tip(source, at_commit.ref, expansion)
-        except OSError as exc:
-            # A root this process cannot write (another user's, read-only)
-            # still serves what it holds: without the note the commit is
-            # asked for again next time, as it was before notes existed.
-            logger.warning(
-                "Could not record which commit %s of %s is at in %s (%s); "
-                "using it without the note.",
-                ref,
-                redacted_url(source.repo_url),
-                self.tip_file(source),
-                exc,
-            )
+        if expansion:
+            # The commit an abbreviation names never moves, so it is recorded
+            # now: whether or not it is ever cloned, it is the commit meant.
+            try:
+                self._write_tip(self._ref_tip_file(source), source, at_commit.ref, True)
+            except OSError as exc:
+                # A root this process cannot write (another user's, read-only)
+                # still serves what it holds: without the note the commit is
+                # asked for again next time, as it was before notes existed.
+                logger.warning(
+                    "Could not record which commit %s of %s is at in %s (%s); "
+                    "using it without the note.",
+                    ref,
+                    redacted_url(source.repo_url),
+                    self._ref_tip_file(source),
+                    exc,
+                )
         return at_commit
 
     def remember_tip(self, source: MapSource, commit: str) -> None:
-        """Write the note that *source*'s ref is at *commit*, as given.
+        """Write the note that *source*'s map is checked out at *commit*.
 
-        The note :meth:`last_tip` reads back, and :meth:`at_tip` falls back on
-        when the remote does not answer.  :meth:`at_tip` writes it itself each
-        time it resolves a ref; this writes one without asking the remote --
-        for a commit resolved elsewhere -- and never as an abbreviation's
-        expansion.  *commit* is not checked: a note that names no commit is
-        written, and :meth:`last_tip` ignores it.
+        The note :meth:`last_tip` reads back, which :meth:`at_tip` falls back
+        on when the remote does not answer and
+        :func:`~...maps.resolver.cached_map` looks a branch up through.  It is
+        per ref and map directory (:meth:`tip_file`), and the resolver writes
+        it once a resolve has *commit*'s map checked out (#2792), so it only
+        ever names a commit whose entry holds that map.  It is never an
+        abbreviation's expansion, which is noted per ref by :meth:`at_tip`.
+        A note that already records *commit* is left as it is.  *commit* is
+        not checked: a note that names no commit is written, and
+        :meth:`last_tip` ignores it.
+
+        Written in one rename (:func:`_write_atomically`), so a reader --
+        another process, :func:`~...maps.resolver.cached_map` on an editor
+        thread -- sees the old note or the new one, whole.
 
         Raises:
             OSError: If the note cannot be written.
         """
-        self._write_tip(source, commit, False)
+        if commit and self._read_note(self.tip_file(source), source) == commit:
+            return
+        self._write_tip(self.tip_file(source), source, commit, False)
+
+    def listed_file(self, source: MapSource) -> Path:
+        """Return where the commit *source*'s ref was last listed at is noted."""
+        entry = self.entry_dir(source)
+        return entry.parent / f"{entry.name}{LISTED_SUFFIX}"
+
+    def remember_listed(self, source: MapSource, commit: str) -> None:
+        """Note that *source*'s repository was listed at *commit*.
+
+        :func:`~...maps.catalogue.list_maps` writes it once the listing at
+        *commit* succeeded, so an offline listing finds that commit's entry
+        again (:meth:`listing_tip`).  Kept apart from :meth:`remember_tip`'s
+        note: a listing checks no map out, so it must not decide where a
+        resolve, or :func:`~...maps.resolver.cached_map`, looks (#2792).
+
+        The resolver writes it too, for the commit it checked a map out at.
+        A note that already records *commit* is left as it is, as
+        :meth:`remember_tip` leaves its own.
+
+        Raises:
+            OSError: If the note cannot be written.
+        """
+        if commit and self._read_note(self.listed_file(source), source) == commit:
+            return
+        self._write_tip(self.listed_file(source), source, commit, False)
+
+    def _last_listed(self, source: MapSource) -> str:
+        """The commit *source*'s ref was last listed or resolved at, or ``""``.
+
+        Failing a listing note, the per-ref note an older cache wrote, if
+        that commit's entry was cloned: a listing needs its trees only.
+        """
+        listed = self._read_note(self.listed_file(source), source)
+        if listed:
+            return listed
+        tip = self.last_tip(source)
+        if tip:
+            return tip
+        old = self._read_note(self._ref_tip_file(source), source)
+        if old and self.peek(source.at(old)) is not None:
+            return old
+        return ""
 
     def _expanded_tip(self, source: MapSource) -> str:
         """The commit *source*'s abbreviated ref was expanded to, or ``""``.
@@ -476,18 +583,21 @@ class GitMapCache:
         """
         if not source.ref or not looks_like_commit(source.ref):
             return ""
+        path = self._ref_tip_file(source)
         try:
-            raw = self.tip_file(source).read_text(encoding="utf-8")
+            raw = path.read_text(encoding="utf-8")
         except OSError:
             return ""
         if _json_field(raw, "expanded") != "True":
             return ""
-        commit = self.last_tip(source)
+        commit = self._read_note(path, source)
         return commit if commit.startswith(source.ref.lower()) else ""
 
-    def _write_tip(self, source: MapSource, commit: str, expanded: bool) -> None:
-        """Write *source*'s ref-to-commit note; *expanded* for an abbreviation."""
-        path = self.tip_file(source)
+    def _write_tip(
+        self, path: Path, source: MapSource, commit: str, expanded: bool
+    ) -> None:
+        """Write a ref-to-commit note of *source* at *path*; *expanded* for an
+        abbreviation."""
         path.parent.mkdir(parents=True, exist_ok=True)
         fields: list[tuple[str, str]] = [
             ("repo_url", json.dumps(redacted_url(source.repo_url))),
@@ -568,23 +678,55 @@ class GitMapCache:
         return commits[0]
 
     def last_tip(self, source: MapSource) -> str:
-        """Return the commit *source*'s ref last resolved to, or ``""``.
+        """Return the commit *source*'s map was last checked out at, or ``""``.
 
-        Empty for a pinned source, which is already the commit, and for a ref
-        this cache has never resolved.
+        That is the commit of the last resolve that checked the map in
+        *source*'s directory out at that ref (:meth:`remember_tip`).  Without
+        such a note, the per-ref note -- an abbreviation's expansion, or one
+        a cache written before notes were per map directory -- answers, but
+        only when that commit's entry has the directory checked out: an older
+        version noted a branch's commit before cloning it, and for any map
+        of the repository.  Empty for a pinned source, which is already the
+        commit, and for a ref this cache has never resolved there.
+        """
+        commit = self._read_note(self.tip_file(source), source)
+        if commit:
+            return commit
+        old = self._read_note(self._ref_tip_file(source), source)
+        if not old:
+            return ""
+        cached = self.peek(source.at(old))
+        if cached is None:
+            return ""
+        if "" in cached.materialised or source.path in cached.materialised:
+            return old
+        return ""
+
+    @staticmethod
+    def _read_note(path: Path, source: MapSource) -> str:
+        """The commit the note at *path* records for *source*, or ``""``.
+
+        ``""`` for a pinned source, a missing note and a note naming no
+        commit.
         """
         if source.pinned:
             return ""
         try:
-            raw = self.tip_file(source).read_text(encoding="utf-8")
+            raw = path.read_text(encoding="utf-8")
         except OSError:
             return ""
-        commit = _json_field(raw, "commit") or ""
+        # A plain `str` local: Codon types `x or ""` as an Optional.
+        commit = ""
+        field = _json_field(raw, "commit")
+        if field is not None:
+            commit = field
         try:
-            return commit if source.at(commit).pinned else ""
+            if not source.at(commit).pinned:
+                return ""
         except MapSourceError:
             # A note that is not a ref at all (#1848) is as good as none.
             return ""
+        return commit
 
     # -- reading --------------------------------------------------------
 

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Optional, Union
 
+from ...seed import HYBRID_ROUTES_STREAM, derived_seed
 from ...utils.clearance import _offset_of, actor_box_centre
 from ..base import (
     SimulationFidelity,
@@ -233,7 +234,11 @@ class HybridTrafficBackend(TrafficManagerBackend):
         self._roads = MesoRoads(sumolib.net.readNet(str(net_file)))
         self._step_s = float(context.fixed_delta_seconds)
         # Routes from a stream of their own: the same seed, the same routes.
-        self._route_rng = random.Random(context.random_seed + 2)
+        # A stream of the run's seed (derived_seed), not seed + 2, which was
+        # run seed + 2's TrafficManager draws (#2798).
+        self._route_rng = random.Random(
+            derived_seed(context.random_seed, HYBRID_ROUTES_STREAM)
+        )
         out = run_output_dir(context)
         # SUMO itself only for its mesoscopic model: the queue model needs
         # sumolib and the network, not a SUMO installation.

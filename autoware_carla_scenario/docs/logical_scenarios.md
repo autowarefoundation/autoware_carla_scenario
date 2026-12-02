@@ -371,6 +371,22 @@ The validator warns about one whose target is `all`, or `ids` naming a
 controlled light; a `route` card's lights are found only when it fires, so it is
 not judged.
 
+### Night: the `environment` card
+
+CARLA has no clock: a night run is a **Set Weather** card (`environment`,
+init phase) with the sun below the horizon -- `sun_altitude_angle: -30` in
+Euro NCAP's night tests. CARLA lights the level's street lights as the sun
+sets; `street_lights` (and `building_lights`) switch them, `unchanged` by
+default, `on` or `off` for the rest of the run (CARLA's day/night cycle is
+turned off). A night test "without street lights":
+
+```yaml
+- id: night
+  type: environment
+  phase: init
+  params: {sun_altitude_angle: -30.0, street_lights: "off"}
+```
+
 ### Bringing an entity in: the `spawn` card
 
 An entity spawned `hidden` is brought into the scene by a **Spawn** card
@@ -523,6 +539,22 @@ speed without an acceleration, a rate that is not positive and a speed that
 is negative, and warns about a Change Path Speed card on an entity no such
 card drives.
 
+### A vehicle's lights: the `vehicle_lights` card
+
+A vehicle's own lights -- the ego's too -- are a **Vehicle Lights** card
+(`vehicle_lights`): `low_beam`, `high_beam`, `position` and `fog`, each
+`unchanged` (the default), `on` or `off`. They share CARLA's light state with
+the turn indicators, and neither puts the other out: a `turn_indicator`
+card, or an Autoware ego's own indicator commands, keep the beams lit.
+
+```yaml
+- id: target_dipped_beams
+  type: vehicle_lights
+  actor: target
+  phase: init
+  params: {low_beam: "on", position: "on"}
+```
+
 ### Entities in a logical scenario
 
 * The **ego** needs no spawn lanelet and, with `ego_goal: true`, no goal: the
@@ -545,14 +577,32 @@ card drives.
   once out of sight to read its box, so the choice follows the server's
   version and assets rather than a table written for one (`entity.fit`).
   With none fitting, or a size that is not finite and positive, it is the
-  kind's default. `auto` on a pedestrian, or
-  without a size, is a validation error, and so is a size on an entity that
-  names its blueprint: nothing would read it.
+  kind's default. `auto` without a size is a validation error, and so is a
+  size on an entity that names its blueprint: nothing would read it.
+* A **pedestrian** names its walker blueprint, or is chosen by its age on the
+  running CARLA: `vehicle_type: auto:child` is the first `walker.pedestrian.*`
+  blueprint, by id, whose `age` attribute is `child` (0049 on CARLA 1.0, of
+  0049-0052), `auto:adult` the first adult's, `auto` the first of any age --
+  the same walker every run on one server. These take no size, and no other
+  kind takes `auto:child` or `auto:adult`.
+
+  ```yaml
+  - {id: child, kind: pedestrian, vehicle_type: "auto:child", spawn: {hidden: true}}
+  ```
 * A `motorcycle` (`kind: motorcycle`) is an NPC vehicle on a motorcycle's
   blueprint (`MotorcycleEntity`) and may do whatever a `vehicle` may. Its
   `vehicle_type` is `auto` by default: whichever motorcycle the running CARLA
   has. It takes no size; a blueprint it names must be a motorcycle's, which
   the run checks when it spawns it.
+* A `bicycle` (`kind: bicycle`) is the same on a bicycle's blueprint
+  (`BicycleEntity`, `base_type` `bicycle`): whichever bicycle the running
+  CARLA has by default, every action a `vehicle` may (a route follow along
+  route poses, Spawn/Despawn, Set Speed, ...), and a `collision` condition's
+  `target_type: BICYCLE` is a collision with one.
+
+  ```yaml
+  - {id: cyclist, kind: bicycle, spawn: {hidden: true}}
+  ```
 
 ## Parameters and the grid
 

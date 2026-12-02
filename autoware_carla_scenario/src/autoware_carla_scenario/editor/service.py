@@ -1503,6 +1503,7 @@ class EditorService:
         "ego": "ego",
         "vehicle": "npc",
         "motorcycle": "moto",
+        "bicycle": "bike",
         "pedestrian": "walker",
     }
 

@@ -612,12 +612,29 @@ def rule_symbol(rule: object) -> str:
     return wanted
 
 
+#: What each of a vehicle's lights is set to: ``VehicleLightsAction``'s
+#: (``utils.vehicles.LIGHT_SETTINGS``, which a test holds this to).
+_VEHICLE_LIGHT_SETTINGS: tuple[SelectOption, ...] = (
+    SelectOption("unchanged", "Unchanged"),
+    SelectOption("on", "On"),
+    SelectOption("off", "Off"),
+)
+
 #: A vehicle's turn indicators, by ``TurnIndicatorState`` member.
 _TURN_INDICATOR_STATES: tuple[SelectOption, ...] = (
     SelectOption("OFF", "Off"),
     SelectOption("LEFT", "Left"),
     SelectOption("RIGHT", "Right"),
     SelectOption("HAZARD", "Hazard (both)"),
+)
+
+#: A light the run may switch: ``EnvironmentAction``'s *street_lights* and
+#: *building_lights* (``actions.environment.LIGHT_SWITCHES``, which a test
+#: holds this to).
+_LIGHT_SWITCHES: tuple[SelectOption, ...] = (
+    SelectOption("unchanged", "Unchanged"),
+    SelectOption("on", "On"),
+    SelectOption("off", "Off"),
 )
 
 #: Mirrors ``perception_fault.PerceivedCategory``.
@@ -1098,12 +1115,37 @@ register_action_spec(
                 maximum=360.0,
                 help="Compass direction of the sun.",
             ),
+            FieldSpec(
+                name="street_lights",
+                label="Street lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_LIGHT_SWITCHES,
+                help=(
+                    "Unchanged: CARLA lights them when the sun sets.  On or "
+                    "Off: every street light so, for the rest of the run.  "
+                    "Night without street lights: Sun altitude -30, Off."
+                ),
+            ),
+            FieldSpec(
+                name="building_lights",
+                label="Building lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_LIGHT_SWITCHES,
+                help="The buildings' lights, as Street lights.",
+            ),
         ),
         description=(
-            "Set the weather and the position of the sun.  Every field left "
-            "empty keeps what the world already has, so a scenario that wants "
-            "rain does not have to restate the time of day and reset it by "
-            "accident.  Time of day is the sun's angle: CARLA has no clock."
+            "Set the weather and the position of the sun, and switch the "
+            "street and building lights.  Every field left empty keeps what "
+            "the world already has, so a scenario that wants rain does not "
+            "have to restate the time of day and reset it by accident.  Time "
+            "of day is the sun's angle: CARLA has no clock; night is a "
+            "negative sun altitude (-30 in Euro NCAP's night tests), and a "
+            "night without street lights also switches them off."
         ),
     )
 )
@@ -1173,6 +1215,58 @@ register_action_spec(
         description=(
             "Light the vehicle's turn indicators (or hazard lights, or neither); "
             "they stay so until set again."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="vehicle_lights",
+        title="Vehicle Lights",
+        category="Vehicle / Lights",
+        builder="build_vehicle_lights_action",
+        target="..actions:VehicleLightsAction",
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="low_beam",
+                label="Low beams",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="high_beam",
+                label="High beams",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="position",
+                label="Position lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="fog",
+                label="Fog lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+                help="Front and rear: CARLA has one fog light switch.",
+            ),
+        ),
+        description=(
+            "Switch a vehicle's (the ego's too) low beams, high beams, "
+            "position and fog lights; Unchanged leaves a light as it is.  The "
+            "turn indicators are left as they are, and keep the beams as they "
+            "are; the lights stay so until set again."
         ),
     )
 )
@@ -5387,6 +5481,7 @@ register_condition_spec(
                     SelectOption("ANY", "Anything"),
                     SelectOption("VEHICLE", "Vehicle"),
                     SelectOption("PEDESTRIAN", "Pedestrian"),
+                    SelectOption("BICYCLE", "Bicycle"),
                     SelectOption("STATIC", "Static object"),
                 ),
                 required=False,

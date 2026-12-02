@@ -81,7 +81,12 @@ class AdversarialTrafficAction(BaseAction):
         timing: Tick phase (``PRE_TICK`` or ``POST_TICK``).
         label: Human-readable identifier.
         seed: Seeds the sampling and the triggers' draws; ``None``
-            (default) takes the run's seed (:mod:`~autoware_carla_scenario.seed`).
+            (default) takes the run's seed (:mod:`~autoware_carla_scenario.seed`),
+            keyed by *label* (:func:`~autoware_carla_scenario.seed.derived_seed`),
+            so two of these actions following the run's seed draw apart, and
+            none draws what another consumer of the run's seed does (#2798).
+            A seed given draws NADE's own streams of it
+            (:func:`~..adversity.nade.stream_seed`), whatever the label.
         settings: NADE's numbers; TeraSim's by default.
         thresholds: The triggers' numbers; TeraSim's by default.
         following_mode: How a sampled adversity is driven: ``FOLLOW`` (the
@@ -103,6 +108,7 @@ class AdversarialTrafficAction(BaseAction):
     _adversities: list[NadeAdversity]
     _sampler: ImportanceSampler
     _seed: int
+    _stream_label: Optional[str]  # the label the streams are keyed by, if any
     _settings: NadeSettings
     _thresholds: TriggerThresholds
     _following_mode: TrajectoryFollowingMode
@@ -148,9 +154,14 @@ class AdversarialTrafficAction(BaseAction):
             seed = check_seed("seed", seed)
         self._adversities = list(adversities)
         self._seed = resolve_seed(seed)
+        # The run's seed is shared with every other consumer of it: keyed by
+        # the label, so two actions following it do not draw alike (#2798).
+        self._stream_label = self.label if seed is None else None
         self._settings = settings
         self._thresholds = thresholds
-        self._sampler = ImportanceSampler(self._seed, settings, thresholds)
+        self._sampler = ImportanceSampler(
+            self._seed, settings, thresholds, label=self._stream_label
+        )
         self._following_mode = following_mode
         self._executions = []
         self._choices = []
@@ -165,7 +176,9 @@ class AdversarialTrafficAction(BaseAction):
         """Sample the next run as the first (:meth:`BaseAction.reset`): its
         weight from 1, no cooldown, the same draws from the seed."""
         super().reset()
-        self._sampler = ImportanceSampler(self._seed, self._settings, self._thresholds)
+        self._sampler = ImportanceSampler(
+            self._seed, self._settings, self._thresholds, label=self._stream_label
+        )
         # Closed, not only dropped: what they hold is given back even when the
         # action is reset without the runner (#1298).
         self._close_executions()

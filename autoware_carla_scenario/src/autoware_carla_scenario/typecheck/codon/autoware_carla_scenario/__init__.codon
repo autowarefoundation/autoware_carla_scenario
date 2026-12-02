@@ -14,7 +14,7 @@ from .actions import (ConstructionSettings, ConstructionZoneAction, URBAN_CONSTR
                       PerceivedCategory, PerceptionFaultInjectionAction,
                       RunTrafficRuleAction, StopCrossingAction, RoutingAction, RoutingMode,
                       SetSpeedAction, FollowSpeedAction, StalledObjectAction, TickTiming, collision_objects, TrafficLightTarget, TrafficSignalAction,
-                      TrafficSignalControllerAction, TurnAction, TurnIndicatorAction,
+                      TrafficSignalControllerAction, TurnAction, TurnIndicatorAction, VehicleLightsAction,
                       WalkStraightAction, PlayMotionAction, SmartPedestrianControllerAction, TimedPrompt, WalkWaypoint,
                       TrafficParametersAction, TrafficSourceAction, TrafficSinkAction)
 from ._bridge_pose import BridgePose
@@ -53,7 +53,7 @@ from .coordinate import (CarlaWorldPose, CoordinateFrame, FrameMismatchError,
                          to_map_frame, to_opendrive)
 from .driver.egodriver_client import EgoDriverGrpcClient
 from .entity import (CarlaDriverEntity, EgoVehicle, EmergencyVehicleEntity, EmergencyVehicleEntityConfig,
-                     MotorcycleEntity, MotorcycleEntityConfig,
+                     MotorcycleEntity, MotorcycleEntityConfig, BicycleEntity, BicycleEntityConfig,
                      PedestrianEntity, PedestrianEntityConfig, SpawnLocation,
                      SpawnPointIndex, SpawnTransform, VehicleEntity, VehicleEntityConfig)
 from .entity_role import EntityRole

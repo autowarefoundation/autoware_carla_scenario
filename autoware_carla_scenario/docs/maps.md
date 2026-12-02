@@ -152,7 +152,12 @@ pointer file of a few hundred bytes, which is what keeps fetching a 2 MB map
 from costing 22 MB. `git lfs pull` runs only while one of those files is still
 a pointer -- not for a repository without LFS, and not on **Refresh** or **Pin
 to commit** when nothing changed -- so git-lfs is needed only for a map that
-keeps its files in LFS, and then a missing one is reported as such.
+keeps its files in LFS, and then a missing one is reported as such. A `.osm`,
+the `.xodr` the map uses or `map_projector_info.yaml` that is still a git-lfs
+pointer -- a pull that failed, a directory copied without `git lfs pull` -- is
+refused, saying to run `git lfs pull`, rather than read as a broken map, an
+OpenDRIVE to install into CARLA, or a descriptor that silently changes the
+projection and origin.
 
 A repository can carry symlinks, so each file is checked for where it really
 is. The `.osm`, the `.xodr` and `map_projector_info.yaml` are used only when
@@ -300,7 +305,20 @@ moves lands at a *new path* rather than replacing the bytes under an old one.
 Anything holding a parsed map keyed on its path therefore notices.
 
 A machine that cannot reach the remote falls back to the commit that ref last
-resolved to, so an offline run still works exactly as it did before.
+resolved to, so an offline run still works exactly as it did before. That
+commit is noted per map directory (`<entry>.<hash of the path>.tip.json`
+beside the entries under `.repos/`) and only once a resolve has that map
+checked out at it -- not when `ls-remote` answers. A clone cut off after the
+remote answered, a branch that moved while it was only browsed in the Map
+library, or another map of the same branch resolved after it moved therefore
+leaves the note naming the commit whose map is on disk, and the editor's
+"downloaded" state follows the same note. Browsing keeps a note of its own
+(`<entry>.listed.json`), which only an offline listing reads. An abbreviated
+commit hash is noted per ref (`<entry>.tip.json`) as soon as it is expanded:
+the commit it names never moves. A cache written by an older version, whose
+per-ref note may name a commit that was never checked out, is read through
+that note only where its commit's entry has the map checked out; otherwise
+the map resolves again on the next online resolve, which writes the new note.
 
 The OpenDRIVE roads pyxodr builds from a map (some 15 seconds of every run on
 a large map) are kept in the same root too, under `.derived/road_network/`,
@@ -501,7 +519,12 @@ hd_map.local           # -> True
 
 **Map library** in the header browses a repository and lists every map in it.
 Each one either starts a new scenario or, when you arrived from a draft, becomes
-that scenario's map.
+that scenario's map. A directory holding several `.osm` and none named
+`lanelet2_map.osm` is listed with one of them picked out in its source; one
+holding several `.xodr` and none named after the directory, which no source can
+resolve, is listed with the reason and no button to use it (where the
+directory is already checked out, a `.xodr` that is a link out of it does
+not count, as for the resolver).
 
 The Scenario inspector carries the same thing per scenario: the source, whether
 it is downloaded and whether it is pinned, and buttons to download, refresh, pin
@@ -540,6 +563,7 @@ without one. A map whose CARLA assets need it installed is run with
 | --- | --- |
 | `git is not installed` | The cache clones with `git`; install it. |
 | A map resolves but the `.osm` is a few hundred bytes | git-lfs did not pull it. Install `git-lfs`, then **Refresh**. |
+| `is a git-lfs pointer, not a map` / `is a git-lfs pointer, not the file's content` | The `.osm`, or the `.xodr` or `map_projector_info.yaml`, named is a git-lfs pointer: its content was never pulled. Run `git lfs pull` where it came from, or **Refresh** a source. |
 | `holds git-lfs pointers in place of its map files, and git-lfs is not installed` | The map keeps its files in LFS. Install `git-lfs` (and put it on `PATH`), then resolve it again. |
 | `is ambiguous in` / `names no branch, tag or commit in` | An abbreviated commit hash matches several commits, or none of the remote's branches and tags. Write more of it, or the full hash. |
 | `does not name a directory in the repository` | The `#path` is wrong for that ref. Browse the repository in the Map library. |

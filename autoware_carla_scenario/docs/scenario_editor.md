@@ -28,11 +28,19 @@ There is no editor-only runtime. Every action a document names is built by
 `autoware_carla_scenario.conditions`, and every spawn constraint is evaluated by
 the same `sweeper.constraints` engine a `--multirun` sweep uses.
 
-An entity is of one of four kinds, picked when it is added (**+ Actor**): the
-`ego`, a `vehicle`, a `motorcycle` or a `pedestrian`. A motorcycle is spawned
-as a `MotorcycleEntity`, by default on whichever motorcycle the running CARLA
-has (`vehicle_type: auto`), and its track offers every action a vehicle's
-does; the traffic backends drive it as a motorcycle (docs/traffic_backends.md).
+An entity is of one of five kinds, picked when it is added (**+ Actor**): the
+`ego`, a `vehicle`, a `motorcycle`, a `bicycle` or a `pedestrian`. A
+motorcycle is spawned as a `MotorcycleEntity`, by default on whichever
+motorcycle the running CARLA has (`vehicle_type: auto`), and its track offers
+every action a vehicle's does; the traffic backends drive it as a motorcycle
+(docs/traffic_backends.md). A bicycle is the same on a bicycle's blueprint
+(`BicycleEntity`, `base_type` `bicycle`: `vehicle.bh.crossbike`,
+`vehicle.diamondback.century`, `vehicle.gazelle.omafiets` on CARLA 1.0); SUMO
+drives it as a `bicycle`, and a Collision card's *With any* can name a
+`Bicycle`.
+
+A pedestrian's blueprint (*vehicle type*) may be `auto:child`, `auto:adult`
+or `auto`: the first walker, by id, of that `age` on the running CARLA.
 
 ## Which map: the Map library
 

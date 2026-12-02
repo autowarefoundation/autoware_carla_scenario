@@ -131,7 +131,10 @@ parameter's bounds (drawn again until it is inside them -- a truncated
 normal). The traffic is a population of drivers, not one driver copied. Every
 numeric parameter also takes a plain value instead, in a config and in Python
 alike: a number (or a `std` of 0) gives every road user exactly that value. The
-draws come from the run's seed: the same seed, the same drivers. A value out of
+draws come from the run's seed -- a stream of it of their own, apart from
+where the vehicles spawn and their routes (#2798,
+[One Seed for the Whole Run](usage.md#one-seed-for-the-whole-run)): the
+same seed, the same drivers. A value out of
 its bounds, or a negative `std`, is refused by its full key and shown as
 written: `traffic.bicycles.min_gap_m.mean must be within [0, inf] (got '-1')`.
 
@@ -1303,7 +1306,7 @@ mirrored. `traffic.options.net_path` runs on an existing `.net.xml` instead.
 | Scenario pedestrians (`PedestrianEntity`, e.g. `WalkStraightAction`) | CARLA (`scenario_pedestrians=traffic_manager`, default), or SUMO (`scenario_pedestrians=sumo`) | published, or walked |
 | Other CARLA pedestrians (`walker.pedestrian.*`) | CARLA | published as SUMO persons (`publish_walkers`, on by default) |
 | SUMO's pedestrians (`randomTrips.py --pedestrians`, `pedestrians.enabled`) | SUMO | native; mirrored into CARLA as walkers near the ego |
-| Scenario bicycles (a vehicle whose blueprint's `base_type` is `bicycle`) | as the scenario's other vehicles | published or driven, as a SUMO `bicycle` |
+| Scenario bicycles (`BicycleEntity`, or any vehicle whose blueprint's `base_type` is `bicycle`) | as the scenario's other vehicles | published or driven, as a SUMO `bicycle` |
 | SUMO's bicycles (`randomTrips.py --vclass bicycle`, `bicycles.enabled`) | SUMO | native; mirrored into CARLA as bicycles near the ego |
 | Scenario motorcycles (`MotorcycleEntity`, or any vehicle whose blueprint's `base_type` is `motorcycle`) | as the scenario's other vehicles | published or driven, as a SUMO `motorcycle` |
 | Scenario emergency vehicles (`EmergencyVehicleEntity`, or any vehicle whose blueprint's `special_type` is `emergency`) | as the scenario's other vehicles | published or driven, as a SUMO `emergency` vehicle with a bluelight device |

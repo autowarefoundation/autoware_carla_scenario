@@ -78,6 +78,10 @@ LOCAL_DERIVED_SUBDIR = "local"
 #: Autoware's projection descriptor, written next to the Lanelet2 map.
 PROJECTOR_INFO_FILENAME = "map_projector_info.yaml"
 
+#: What a git-lfs pointer standing for a map's ``.xodr`` or projection
+#: descriptor is said not to be (:func:`_refuse_lfs_pointer`).
+_POINTER_CONTENT = "the file's content"
+
 #: Projection descriptors :func:`projector_info_path` has warned about, by
 #: path, so a map read many times a run says so once.
 _IGNORED_PROJECTOR_INFO: dict[str, int] = {}
@@ -220,9 +224,18 @@ def projector_info_path(directory: Path) -> Optional[Path]:
     way.  Because ignoring the descriptor changes the projection and the
     origin, and so every coordinate on the map, it is logged as a warning, once
     per path.
+
+    A descriptor that is a git-lfs pointer -- checked out without ``git lfs
+    pull`` -- is refused as the ``.osm`` is, rather than read as a YAML that
+    is not a mapping and replaced by the default projection and origin
+    without a word (#2792).
+
+    Raises:
+        MapResolutionError: If the descriptor is a git-lfs pointer.
     """
     candidate = directory / PROJECTOR_INFO_FILENAME
     if _is_map_file(directory, candidate):
+        _refuse_lfs_pointer(candidate, _POINTER_CONTENT)
         found: Optional[Path] = candidate
         return found
     try:
@@ -326,7 +339,9 @@ def _find_xodr(
     named after the map (``<name>.xodr``: the directory's name, or the
     repository's for a map at its root): the file is what
     ``map.overwrite_xodr`` installs into CARLA, so it is never picked by
-    the alphabet (#2269).
+    the alphabet (#2269).  A shipped file that is a git-lfs pointer is
+    refused, as the ``.osm`` is: handed out as the map's OpenDRIVE, it would
+    be installed into CARLA or fail in pyxodr as a broken file (#2792).
 
     Args:
         directory: The map directory.
@@ -337,7 +352,8 @@ def _find_xodr(
 
     Raises:
         MapResolutionError: If *directory* holds several ``.xodr`` and none
-            of them is ``<name>.xodr``.
+            of them is ``<name>.xodr``, or the one chosen is a git-lfs
+            pointer.
     """
     candidates = sorted(
         p for p in directory.glob("*.xodr") if _is_map_file(directory, p)
@@ -345,12 +361,14 @@ def _find_xodr(
     # Each through an annotated local: Codon types a tuple by its members, and
     # every return of the function is a tuple of an Optional[Path].
     if len(candidates) == 1:
+        _refuse_lfs_pointer(candidates[0], _POINTER_CONTENT)
         shipped: Optional[Path] = candidates[0]
         return shipped, False
     if candidates:
         preferred = directory / f"{_short_map_name(name)}.xodr"
         for candidate in candidates:
             if candidate.name == preferred.name:
+                _refuse_lfs_pointer(candidate, _POINTER_CONTENT)
                 named: Optional[Path] = candidate
                 return named, False
         names = ", ".join(p.name for p in candidates)
@@ -454,7 +472,12 @@ def resolve_map(
     # It is deliberately *after* the shortcut above: a map Autoware's own setup
     # unpacked under the map root is still used as it sits, which is the whole
     # reason the cache lives where it does.
-    at_directory = store.at_tip(at_directory)
+    asked = at_directory
+    # What the note said before asking: a commit the remote did not name
+    # (an offline fallback, or a branch that has not moved) is not newly
+    # listable, and must not replace a newer listing's note.
+    noted = store.last_tip(asked)
+    at_directory = store.at_tip(asked)
 
     repo = store.checkout(
         at_directory,
@@ -474,9 +497,57 @@ def resolve_map(
                 f"{parsed.redacted_uri} names a link to a directory outside the "
                 "repository."
             )
-        return _describe(parsed, directory, derived, commit=repo.commit)
+        resolved = _describe(parsed, directory, derived, commit=repo.commit)
     except OSError as exc:
         raise _unreadable(parsed, exc) from exc
+    # Only now, with the map checked out at that commit, is the branch noted
+    # as being there: the note is what an offline resolve and cached_map
+    # look the branch up through, so it must never name a commit whose map
+    # this machine does not have (#2792).
+    _remember_tip(store, asked, at_directory, repo.commit, noted)
+    return resolved
+
+
+def _remember_tip(
+    store: GitMapCache,
+    asked: MapSource,
+    at_commit: MapSource,
+    commit: str,
+    noted: str,
+) -> None:
+    """Note that *asked*'s ref is at *commit*, whose map is now checked out.
+
+    The note is per map directory (*asked*'s path): another map of the
+    branch, resolved after it moved, does not move this one's.
+
+    Only for a ref :meth:`~...maps.cache.GitMapCache.at_tip` pinned
+    (*at_commit*) to the commit the checkout is at: a pinned source needs no
+    note, and one resolved offline under its own name has no commit entry a
+    note could send the next resolve to.  A note that cannot be written is a
+    warning, not a failure: the map is resolved, and without the note the
+    commit is asked for again next time.
+
+    The repository's listing note is moved too, to a commit the remote
+    named just now -- not to *noted*, what the map's note named before.
+    """
+    if asked.pinned or not at_commit.pinned or not commit or commit != at_commit.ref:
+        return
+    try:
+        store.remember_tip(asked, commit)
+        if commit != noted:
+            # A commit the remote named just now: its entry holds the trees,
+            # so an offline listing of the repository can be answered from
+            # it too.  Not one the note already named (*noted*) -- offline,
+            # that is an older commit than one a listing may have noted.
+            store.remember_listed(asked, commit)
+    except OSError as exc:
+        logger.warning(
+            "Could not record which commit %s of %s is at (%s); using it "
+            "without the note.",
+            asked.ref or "HEAD",
+            asked.redacted_uri,
+            str(exc),
+        )
 
 
 def _unreadable(source: MapSource, exc: OSError) -> MapResolutionError:
@@ -569,18 +640,23 @@ def _resolve_directory(
     return _describe(None, path, derived, lanelet2_path=lanelet2_path)
 
 
-def _refuse_lfs_pointer(lanelet2_path: Path) -> None:
-    """Refuse a Lanelet2 map that is a git-lfs pointer rather than the map.
+def _refuse_lfs_pointer(path: Path, what: str = "a map") -> None:
+    """Refuse a map file that is a git-lfs pointer rather than its content.
 
-    Handed to a Lanelet2 parser, a pointer reports a broken map rather than a
-    missing ``git lfs pull``.
+    The ``.osm``, the shipped ``.xodr`` and ``map_projector_info.yaml`` alike:
+    handed to its reader, a pointer reports a broken file -- or, for the
+    descriptor, silently changes the projection -- rather than a missing
+    ``git lfs pull``.
+
+    *what* is what the error says the file is not: ``a map`` for the
+    ``.osm``, the file's content for the others.
 
     Raises:
-        MapResolutionError: If *lanelet2_path* is a git-lfs pointer.
+        MapResolutionError: If *path* is a git-lfs pointer.
     """
-    if is_lfs_pointer(lanelet2_path):
+    if is_lfs_pointer(path):
         raise MapResolutionError(
-            f"{lanelet2_path} is a git-lfs pointer, not a map. Run "
+            f"{path} is a git-lfs pointer, not {what}. Run "
             "`git lfs pull` in the repository it was copied from."
         )
 
@@ -614,7 +690,8 @@ def cached_map(
 
     Returns:
         The resolved map, or ``None`` if it is not cached, not downloaded,
-        cached only as a git-lfs pointer, or its directory cannot be read.
+        cached only as a git-lfs pointer (its ``.osm``, its ``.xodr`` or its
+        ``map_projector_info.yaml``), or its directory cannot be read.
 
     Raises:
         MapSourceError: If *source* is not a usable URI.
@@ -677,7 +754,9 @@ def _cached_map(
         )
     except MapResolutionError:
         # Several .xodr and none named after the map: ambiguous, as several
-        # .osm are above, and resolve_map says why (#2269).
+        # .osm are above (#2269); or the .xodr or the projection descriptor
+        # is a git-lfs pointer, as the .osm can be (#2792).  resolve_map
+        # says why.
         return None
 
 

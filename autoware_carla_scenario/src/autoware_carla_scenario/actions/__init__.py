@@ -21,6 +21,7 @@ from .traffic_signal import TrafficLightTarget, TrafficSignalAction
 from .traffic_signal_controller import TrafficSignalControllerAction
 from .turn import TurnAction, TurnDirection
 from .turn_indicator import TurnIndicatorAction
+from .vehicle_lights import VehicleLightsAction
 from .background_traffic import TrafficSinkAction, TrafficSourceAction
 from .traffic_parameters import TrafficParametersAction
 from .walk_straight import WalkStraightAction
@@ -53,5 +54,6 @@ __all__ = [
     "TrafficParametersAction",
     "TrafficSinkAction",
     "TrafficSourceAction",
+    "VehicleLightsAction",
     "WalkStraightAction",
 ]

@@ -60,7 +60,7 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
-from .utils.polygon import Box, Point, boxes_meet, segment_meets_box
+from .utils.polygon import Box, Point, box_centre, boxes_meet, segment_meets_box
 
 __all__ = [
     "CONTACT_DEPTH_M",
@@ -226,19 +226,12 @@ def _mid(a: Point, b: Point) -> Point:
     return ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
 
 
-def _centre(box: Box) -> Point:
-    return (
-        sum(p[0] for p in box) / len(box),
-        sum(p[1] for p in box) / len(box),
-    )
-
-
 def _clip(a: Point, b: Point, box: Box) -> Optional[tuple[float, float]]:
     """The stretch of segment *ab* inside the convex *box*, as the fractions
     ``(t0, t1)`` along it (``0`` at *a*, ``1`` at *b*); ``None`` when none is,
     or the box has no area (Cyrus-Beck: each edge's inside is the side its
     centre is on)."""
-    centre = _centre(box)
+    centre = box_centre(box)
     t0, t1 = 0.0, 1.0
     dx, dy = b[0] - a[0], b[1] - a[1]
     count = len(box)
@@ -389,7 +382,7 @@ def _frame_of(ego_box: Box, ego_yaw_deg: float) -> tuple[_Axes, float, float]:
         forward = ((front[0] - rear[0]) / length, (front[1] - rear[1]) / length)
     # CARLA's frame is left-handed: the right of +x is +y.
     right: Point = (-forward[1], forward[0])
-    axes: _Axes = (_centre(ego_box), forward, right)
+    axes: _Axes = (box_centre(ego_box), forward, right)
     return (axes, length / 2.0, width / 2.0)
 
 
@@ -547,7 +540,7 @@ def _overlap_contact(ego_box: Box, other_box: Box, axes: _Axes) -> tuple[str, Po
         return (name, _in_ego(_face_point(a, b, other_box), axes))
     # Across both sides, or wholly inside the ego's box: its centre, on the
     # side it is towards.
-    point = _in_ego(_centre(other_box), axes)
+    point = _in_ego(box_centre(other_box), axes)
     return ("right" if point[1] >= 0.0 else "left", point)
 
 
@@ -557,6 +550,6 @@ def _face_point(a: Point, b: Point, other_box: Box) -> Point:
     area (a pedestrian of no extent)."""
     stretch = _clip(a, b, other_box)
     if stretch is None:
-        return _nearest_on_segment(_centre(other_box), a, b)
+        return _nearest_on_segment(box_centre(other_box), a, b)
     t = (stretch[0] + stretch[1]) / 2.0
     return (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))

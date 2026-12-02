@@ -2110,8 +2110,13 @@ class TestResolveDirectory:
             match=r"TownB holds several OpenDRIVE files \(Draft\.xodr, Final\.xodr\)",
         ):
             resolve_map(uri, cache=cache)
-        # The editor's cached look is as undecided as a resolve is.
-        assert cached_map(uri, cache=cache) is None
+        # The editor's cached look at that commit is as undecided as a
+        # resolve is; the branch's note still names the commit whose map
+        # last resolved, as an offline resolve would use (#2792).
+        at_head = MapSource.parse(uri).at(_head(origin_repo))
+        assert cached_map(at_head, cache=cache) is None
+        cached = cached_map(uri, cache=cache)
+        assert cached is not None and cached.commit == resolved.commit
 
     def test_accepts_the_osm_itself(self, local_map: Path, cache: GitMapCache) -> None:
         (local_map / "other.osm").write_text(_OSM)
@@ -4527,6 +4532,8 @@ class TestMapsScanFollowUps:
         from autoware_carla_scenario.maps import cache as cache_module
 
         first = resolve_map(_uri(origin_repo), cache=cache)
+        # A note that already names the commit is not written again (#2792).
+        cache.tip_file(MapSource.parse(_uri(origin_repo))).unlink()
         write = cache_module._write_atomically
 
         def _refuse(path: Path, text: str) -> None:
@@ -4791,3 +4798,310 @@ class TestARepositoryRootMap:
             ).name
             == "TownA"
         )
+
+
+_LFS_POINTER = (
+    "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\n"
+    "size 123\n"
+)
+
+
+class TestMapTipNoteScan:
+    """The periodic scan of ``maps/`` (#2792)."""
+
+    @staticmethod
+    def _move_branch(repo: Path, path: str) -> None:
+        """Commit a new file at *path* in *repo*, moving ``main`` on."""
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(_OSM if path.endswith(".osm") else "moved\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", f"Add {path}")
+
+    @staticmethod
+    def _offline(repo: Path) -> None:
+        """Make *repo* unreachable, as a remote with no route to it is."""
+        (repo / ".git").rename(repo.parent / "unreachable.git")
+
+    # -- the branch note moves only with a checkout ---------------------------
+
+    def test_a_clone_cut_off_after_ls_remote_keeps_the_offline_fallback(
+        self,
+        origin_repo: Path,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        uri = _uri(origin_repo)
+        first = resolve_map(uri, cache=cache)
+        self._move_branch(origin_repo, "autoware_maps/TownA/README")
+
+        def _cut_off(self: GitMapCache, source: MapSource) -> Any:
+            raise MapCacheError("git fetch failed: connection reset")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(GitMapCache, "_clone", _cut_off)
+            with pytest.raises(MapCacheError, match="connection reset"):
+                resolve_map(uri, cache=cache)
+
+        # The note still names the commit whose map is on disk.
+        assert cache.last_tip(MapSource.parse(uri)) == first.commit
+        self._offline(origin_repo)
+        cached = cached_map(uri, cache=cache)
+        assert cached is not None and cached.commit == first.commit
+        again = resolve_map(uri, cache=cache)
+        assert again.commit == first.commit
+        assert again.lanelet2_path == first.lanelet2_path
+
+    def test_a_resolve_moves_the_note_once_the_map_is_checked_out(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        uri = _uri(origin_repo)
+        resolve_map(uri, cache=cache)
+        self._move_branch(origin_repo, "autoware_maps/TownA/README")
+
+        moved = resolve_map(uri, cache=cache)
+        assert moved.commit == _head(origin_repo)
+        assert cache.last_tip(MapSource.parse(uri)) == moved.commit
+        cached = cached_map(uri, cache=cache)
+        assert cached is not None and cached.commit == moved.commit
+
+    def test_a_map_that_fails_to_resolve_does_not_move_the_note(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        uri = _uri(origin_repo)
+        first = resolve_map(uri, cache=cache)
+        (origin_repo / "autoware_maps" / "TownA" / "lanelet2_map.osm").unlink()
+        _git(origin_repo, "add", "-A")
+        _git(origin_repo, "commit", "--quiet", "-m", "Lose TownA's map")
+
+        with pytest.raises(MapResolutionError, match="no Lanelet2"):
+            resolve_map(uri, cache=cache)
+        assert cache.last_tip(MapSource.parse(uri)) == first.commit
+
+    def test_browsing_the_library_does_not_move_the_note(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        uri = _uri(origin_repo)
+        first = resolve_map(uri, cache=cache)
+        self._move_branch(origin_repo, "autoware_maps/TownC/lanelet2_map.osm")
+
+        listed = list_maps(f"git+file://{origin_repo}@main", cache=cache)
+        assert [entry.name for entry in listed] == ["TownA", "TownB", "TownC"]
+
+        assert cache.last_tip(MapSource.parse(uri)) == first.commit
+        cached = cached_map(uri, cache=cache)
+        assert cached is not None and cached.commit == first.commit
+        self._offline(origin_repo)
+        assert resolve_map(uri, cache=cache).commit == first.commit
+        # An offline listing still lists the commit it was last listed at.
+        assert [
+            entry.name
+            for entry in list_maps(f"git+file://{origin_repo}@main", cache=cache)
+        ] == ["TownA", "TownB", "TownC"]
+
+    def test_an_offline_listing_takes_the_newer_of_listed_and_resolved(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        repository = f"git+file://{origin_repo}@main"
+        list_maps(repository, cache=cache)
+        self._move_branch(origin_repo, "autoware_maps/TownC/lanelet2_map.osm")
+        resolve_map(_uri(origin_repo, "autoware_maps/TownC"), cache=cache)
+
+        self._offline(origin_repo)
+        names = [entry.name for entry in list_maps(repository, cache=cache)]
+        assert names == ["TownA", "TownB", "TownC"]
+
+    def test_an_expansion_is_noted_at_once_and_kept(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        """An abbreviation still resolves offline, and a resolve does not
+        turn its note into a branch's (which would ask the remote again)."""
+        head = _head(origin_repo)
+        source = MapSource.parse(_uri(origin_repo, ref=head[:10]))
+        assert cache.at_tip(source).ref == head
+        note = cache._ref_tip_file(source).read_text(encoding="utf-8")
+        assert json.loads(note)["expanded"] is True
+
+        resolve_map(source, cache=cache)
+        assert json.loads(cache._ref_tip_file(source).read_text(encoding="utf-8"))[
+            "expanded"
+        ]
+        self._offline(origin_repo)
+        assert resolve_map(source, cache=cache).commit == head
+
+    # -- git-lfs pointers other than the .osm ---------------------------------
+
+    def test_a_pointer_opendrive_is_refused(
+        self, local_map: Path, cache: GitMapCache
+    ) -> None:
+        (local_map / "TownL.xodr").write_text(_LFS_POINTER)
+        with pytest.raises(MapResolutionError) as refused:
+            resolve_directory(local_map, cache=cache)
+        assert str(refused.value) == (
+            f"{local_map / 'TownL.xodr'} is a git-lfs pointer, not the file's "
+            "content. Run `git lfs pull` in the repository it was copied from."
+        )
+
+    def test_a_pointer_opendrive_among_several_is_refused(
+        self, local_map: Path, cache: GitMapCache
+    ) -> None:
+        (local_map / "TownL.xodr").write_text(_LFS_POINTER)
+        (local_map / "other.xodr").write_text("<OpenDRIVE/>")
+        with pytest.raises(MapResolutionError, match="TownL.xodr is a git-lfs"):
+            resolve_directory(local_map, cache=cache)
+
+    def test_a_pointer_projection_descriptor_is_refused(
+        self, local_map: Path, cache: GitMapCache
+    ) -> None:
+        from autoware_carla_scenario.maps.resolver import projector_info_path
+
+        descriptor = local_map / "map_projector_info.yaml"
+        descriptor.write_text(_LFS_POINTER)
+        with pytest.raises(MapResolutionError) as refused:
+            resolve_directory(local_map, cache=cache)
+        assert str(refused.value) == (
+            f"{descriptor} is a git-lfs pointer, not the file's content. Run "
+            "`git lfs pull` in the repository it was copied from."
+        )
+        with pytest.raises(MapResolutionError, match="git-lfs pointer"):
+            projector_info_path(local_map)
+
+    @pytest.mark.parametrize(
+        "name", ["TownA.xodr", "map_projector_info.yaml"], ids=["xodr", "projector"]
+    )
+    def test_cached_map_reports_a_pointer_as_not_downloaded(
+        self, origin_repo: Path, cache: GitMapCache, name: str
+    ) -> None:
+        """As for a pointer .osm: the map is not there until it is pulled."""
+        directory = cache.root / "autoware_maps" / "TownA"
+        directory.mkdir(parents=True)
+        (directory / "lanelet2_map.osm").write_text(_OSM)
+        (directory / name).write_text(_LFS_POINTER)
+        (cache.root / ".provisioned_from").write_text(f"file://{origin_repo}\n")
+
+        assert cached_map(_uri(origin_repo), cache=cache) is None
+        with pytest.raises(MapResolutionError, match="git lfs pull"):
+            resolve_map(_uri(origin_repo), cache=cache)
+
+    # -- the library flags what the resolver refuses ---------------------------
+
+    def test_several_opendrive_files_none_named_after_the_map_are_flagged(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map", "a.xodr", "b.xodr")
+        (entry,) = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert entry.problem == (
+            "Holds several OpenDRIVE files (a.xodr, b.xodr) and none is named "
+            "town01-map.xodr. Keep the map's own and name it town01-map.xodr."
+        )
+        with pytest.raises(MapResolutionError, match="several OpenDRIVE"):
+            resolve_map(entry.source, cache=cache)
+
+    def test_several_opendrive_files_one_named_after_the_map_are_offered(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map", "a.xodr", "town01-map.xodr")
+        (entry,) = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert entry.problem == "" and entry.has_xodr
+        resolved = resolve_map(entry.source, cache=cache)
+        assert resolved.xodr_path is not None
+        assert resolved.xodr_path.name == "town01-map.xodr"
+
+    def test_the_editor_shows_why_and_offers_no_button(
+        self, editor: "TestClient", tmp_path: Path
+    ) -> None:
+        repo = _root_map_repo(tmp_path / "town01-map", "a.xodr", "b.xodr")
+        page = editor.get("/maps", params={"repo": f"file://{repo}@main"}).text
+        assert "data-map-problem" in page
+        assert "Holds several OpenDRIVE files (a.xodr, b.xodr)" in page
+        assert "New scenario" not in page
+
+    # -- the note is per map directory ----------------------------------------
+
+    @staticmethod
+    def _filtering_remote(origin_repo: Path) -> None:
+        """Serve partial clones over file:// as GitHub does: ``--filter=blob:
+        none`` is honoured, so a blob not checked out is not on disk."""
+        _git(origin_repo, "config", "uploadpack.allowfilter", "true")
+
+    def test_another_map_of_a_moved_branch_does_not_move_this_ones_note(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        self._filtering_remote(origin_repo)
+        town_a, town_b = _uri(origin_repo), _uri(origin_repo, "autoware_maps/TownB")
+        first = resolve_map(town_a, cache=cache)
+        # Both maps change, so TownA's blob at the new commit is one the
+        # checkout of TownB alone never fetches.
+        for town in ("TownA", "TownB"):
+            path = origin_repo / "autoware_maps" / town / "lanelet2_map.osm"
+            path.write_text(_OSM + f"<!-- {town} moved -->\n")
+        _git(origin_repo, "commit", "--quiet", "-am", "Move both maps")
+        moved = resolve_map(town_b, cache=cache)
+        assert moved.commit != first.commit
+
+        assert cache.last_tip(MapSource.parse(town_a)) == first.commit
+        assert cache.last_tip(MapSource.parse(town_b)) == moved.commit
+        self._offline(origin_repo)
+        cached = cached_map(town_a, cache=cache)
+        assert cached is not None and cached.commit == first.commit
+        assert resolve_map(town_a, cache=cache).commit == first.commit
+        assert resolve_map(town_b, cache=cache).commit == moved.commit
+
+    def test_an_old_per_ref_note_is_read_where_its_map_is_checked_out(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        """A cache an older version wrote: one note per ref."""
+        uri = _uri(origin_repo)
+        source = MapSource.parse(uri)
+        first = resolve_map(uri, cache=cache)
+        cache.tip_file(source).rename(cache._ref_tip_file(source))
+
+        assert cache.last_tip(source) == first.commit
+        self._offline(origin_repo)
+        cached = cached_map(uri, cache=cache)
+        assert cached is not None and cached.commit == first.commit
+        assert resolve_map(uri, cache=cache).commit == first.commit
+
+    def test_an_old_per_ref_note_naming_a_commit_without_the_map_is_ignored(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        """An older version noted the branch before cloning, and for any map:
+        a commit whose entry lacks this map is not where it is."""
+        uri = _uri(origin_repo)
+        source = MapSource.parse(uri)
+        resolve_map(_uri(origin_repo, "autoware_maps/TownB"), cache=cache)
+        cache.tip_file(source.with_path("autoware_maps/TownB")).rename(
+            cache._ref_tip_file(source)
+        )
+        assert cache.last_tip(source) == ""
+        assert cached_map(uri, cache=cache) is None
+        # Online, the next resolve recovers and writes the map's own note.
+        resolved = resolve_map(uri, cache=cache)
+        assert cache.last_tip(source) == resolved.commit
+
+    def test_a_resolve_alone_lets_the_repository_be_listed_offline(
+        self, origin_repo: Path, cache: GitMapCache
+    ) -> None:
+        resolve_map(_uri(origin_repo), cache=cache)
+        self._offline(origin_repo)
+        names = [
+            entry.name
+            for entry in list_maps(f"git+file://{origin_repo}@main", cache=cache)
+        ]
+        assert names == ["TownA", "TownB"]
+
+    def test_a_linked_out_opendrive_does_not_count_once_checked_out(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """As the resolver counts them: a link out of the directory is not one
+        of the map's files, so the one left is the map's."""
+        outside = tmp_path / "outside.xodr"
+        outside.write_text("<OpenDRIVE/>")
+        repo = _root_map_repo(tmp_path / "town01-map", "a.xodr")
+        (repo / "b.xodr").symlink_to(outside)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Link an OpenDRIVE from outside")
+        uri = f"git+file://{repo}@main"
+        assert resolve_map(uri, cache=cache).xodr_path is not None
+
+        (entry,) = list_maps(uri, cache=cache)
+        assert entry.problem == ""

@@ -44,7 +44,7 @@ from ._exported_config import resolved_config
 CONF = Path(examples_package.__file__).parent / "conf"
 
 #: Where each kind sits in :func:`_base`'s entity list.
-INDEX = {"ego": 0, "vehicle": 1, "pedestrian": 2, "motorcycle": 3}
+INDEX = {"ego": 0, "vehicle": 1, "pedestrian": 2, "motorcycle": 3, "bicycle": 4}
 
 #: Fields that are not values the run is configured with.
 NOT_RUNTIME = {
@@ -63,6 +63,7 @@ def _base() -> ScenarioDocument:
                 {"id": "car", "kind": "vehicle", "spawn": {"lanelet_id": 243}},
                 {"id": "walker", "kind": "pedestrian", "spawn": {"lanelet_id": 244}},
                 {"id": "moto", "kind": "motorcycle", "spawn": {"lanelet_id": 245}},
+                {"id": "bike", "kind": "bicycle", "spawn": {"lanelet_id": 246}},
             ],
             "assertions": {
                 "pass": [{"type": "elapsed_time", "params": {"duration_seconds": 5.0}}],
@@ -217,6 +218,7 @@ def _cases() -> Iterator[tuple[str, str, str, Mutation, Mutation]]:
         "ego": "vehicle.tesla.model3",
         "vehicle": "vehicle.tesla.model3",
         "motorcycle": "vehicle.yamaha.yzf",
+        "bicycle": "vehicle.gazelle.omafiets",
     }
     for kind in INDEX:
         walker = kind == "pedestrian"
