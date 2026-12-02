@@ -210,8 +210,11 @@ class ConstructionZoneAction(_BackendAction):
         # elapsed is a running sum of the tick, so a time that is a whole
         # number of ticks can come out a hair short of it; without the
         # tolerance the zone would appear (and go) one tick late.
-        end = self._end_time
-        over = end is not None and self._elapsed >= end - 1e-9
+        over = False
+        closes = 0.0
+        if self._end_time is not None:
+            closes = self._end_time
+            over = self._elapsed >= closes - 1e-9
         if not self._placed and over:
             # Its window closed before it was placed (a trigger, or a long
             # tick, after end_time): placing it would only spawn and destroy
@@ -220,11 +223,11 @@ class ConstructionZoneAction(_BackendAction):
             # Read with _clear's tolerance, so a zone due to go on this very
             # tick is not placed either.
             logger.warning(
-                "%s: not placed -- at %.3f s its window (%.3f s to %s s) has " "closed",
+                "%s: not placed -- at %.3f s its window (%.3f s to %.3f s) has closed",
                 self.label,
                 self._elapsed,
                 self._start_time,
-                end,
+                closes,
             )
             self._cleared = True
             return

@@ -135,6 +135,26 @@ def test_a_repeating_despawn_of_an_entity_already_gone_says_so_once(
     assert _not_in_the_world(caplog) == 1
 
 
+def test_a_repeating_despawn_of_a_prop_already_gone_says_so_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """As for an entity: a prop no longer standing is said once (#2719)."""
+    from autoware_carla_scenario.actions.despawn import DespawnAction
+
+    action = DespawnAction(name="gone_prop", once=False)
+    world = _world()
+    with caplog.at_level(logging.WARNING):
+        for tick in range(6):
+            action.tick(world, tick * 0.05)
+    said = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "no prop 'gone_prop' to remove" in record.getMessage()
+    ]
+    assert len(said) == 1
+
+
 def test_despawn_entity_still_says_a_missing_entity_by_default(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

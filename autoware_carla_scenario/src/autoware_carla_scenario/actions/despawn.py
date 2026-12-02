@@ -119,7 +119,9 @@ class DespawnAction(BaseAction):
 
             if remove_prop(self._name):
                 logger.info("%s: prop '%s' removed", self.label, self._name)
-            else:
+            elif self._report_missing():
+                # Gone already: a repeating despawn finds it so on every
+                # firing, said once (#2719).
                 logger.warning("%s: no prop '%s' to remove", self.label, self._name)
             return
         actor_id = despawn_entity(world, self._entity_name, self.label, warn=False)
