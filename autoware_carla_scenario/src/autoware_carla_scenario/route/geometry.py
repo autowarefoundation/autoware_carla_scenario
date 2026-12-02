@@ -26,7 +26,8 @@ The definitions are the ones ``docs/logical_scenarios.md`` states:
 * the **members** of a junction are the paths through it that are reachable
   from the ego's way through the routing graph's ``conflicting`` relation,
   within :data:`JUNCTION_RADIUS_M`; a member is named by the first junction
-  lanelet of its path (where it enters), and its **approach** is that
+  lanelet of its path (where it enters), its **turn** is that of the whole
+  path through the junction, and its **approach** is that
   lanelet's heading where it enters, against the ego's (see
   :func:`approach_of`);
 * a **crosswalk** (a lanelet of subtype ``crosswalk``) is on the junction's
@@ -163,8 +164,9 @@ class JunctionMember:
         lanelet: The path's first junction lanelet: where it enters.
         approach: ``same``, ``left``, ``right`` or ``opposite``
             (:func:`approach_of`), by that lanelet's heading.
-        turn: The path's turn: ``straight``, or the one non-straight
-            ``turn_direction`` of its lanelets (``mixed`` for both ways).
+        turn: The turn of the whole path through the junction:
+            ``straight``, or the one non-straight ``turn_direction`` of its
+            lanelets (``mixed`` for both ways).
         conflicts: Whether any lanelet of the path conflicts with the ego's
             way through.
     """
@@ -385,13 +387,13 @@ class MapFeatures:
             self.graph.previous(lanelet), _start_heading(lanelet), ahead=False
         )
 
-    def path_reach(self, entry: ConstLanelet) -> tuple[float, float, float]:
-        """``(before, through, after)`` of the path entering a junction on
-        *entry* (its first junction lanelet), in metres: the road before it,
-        back to the junction before or a dead end; its junction lanelets from
-        *entry* on; the road after them, on to the next junction or a dead
-        end.  Each walked the straightest way, as a crossing pose's
-        ``distance`` is, and no further than :data:`PATH_REACH_MAX_M`.
+    def path_reach(self, entry: ConstLanelet) -> tuple[float, float]:
+        """``(before, after)`` of the path entering a junction on *entry* (its
+        first junction lanelet), in metres: the road before it, back to the
+        junction before or a dead end; the road after its junction lanelets
+        from *entry* on, on to the next junction or a dead end.  Each walked
+        the straightest way, as a crossing pose's ``distance`` is, and no
+        further than :data:`PATH_REACH_MAX_M`.
         """
         seen = {int(entry.id)}
         before = 0.0
@@ -406,7 +408,6 @@ class MapFeatures:
             seen.add(int(previous.id))
             before += self.length(previous)
             current = previous
-        through = self.length(entry)
         current = entry
         for _hop in range(_MAX_JUNCTION_HOPS):
             on = self.straightest_following(current)
@@ -416,7 +417,6 @@ class MapFeatures:
             if not self.is_junction(following) or int(following.id) in seen:
                 break
             seen.add(int(following.id))
-            through += self.length(following)
             current = following
         after = 0.0
         while after < PATH_REACH_MAX_M:
@@ -429,7 +429,7 @@ class MapFeatures:
             seen.add(int(road.id))
             after += self.length(road)
             current = road
-        return before, through, after
+        return before, after
 
     def straightest_following(self, lanelet: ConstLanelet) -> Optional[ConstLanelet]:
         """The successor that turns least out of it, or ``None``."""
@@ -998,11 +998,12 @@ class MapFeatures:
                 members[oid] = other
                 frontier.append(other)
         # A member part-way along another path through the junction is
-        # classified, and placed, by where that path enters: its first
-        # junction lanelet.
+        # placed by where that path enters (its first junction lanelet), and
+        # classified by the whole path: the part of a turn split in two
+        # lanelets before the turning one is not a path of its own (#2724).
         paths: dict[tuple[int, str], JunctionMember] = {}
         for oid in sorted(members):
-            path = self._path_into(members[oid])
+            path = self._path_through(members[oid])
             first = path[0]
             if int(first.id) in own:
                 continue  # a branch off the ego's own way
@@ -1030,6 +1031,22 @@ class MapFeatures:
                 break
             enters: ConstLanelet = entering
             path.insert(0, enters)
+        return path
+
+    def _path_through(self, lanelet: ConstLanelet) -> list[ConstLanelet]:
+        """The path through its junction *lanelet* is on: :meth:`_path_into`
+        it, then on through the straightest junction successors (at most
+        :data:`_MAX_JUNCTION_HOPS`), to where it leaves the junction."""
+        path = self._path_into(lanelet)
+        for _hop in range(_MAX_JUNCTION_HOPS):
+            after = [p for p in self.following(path[-1]) if self.is_junction(p)]
+            if not after:
+                break
+            leaving = _straightest(after, _end_heading(path[-1]), ahead=True)
+            if leaving is None or any(int(leaving.id) == int(p.id) for p in path):
+                break
+            leaves: ConstLanelet = leaving
+            path.append(leaves)
         return path
 
     # -- crosswalks ----------------------------------------------------------

@@ -387,7 +387,7 @@ class _Search:
                     chosen = min(
                         options, key=lambda m: (not m.conflicts, int(m.lanelet.id))
                     )
-                before, _through, after = f.path_reach(chosen.lanelet)
+                before, after = f.path_reach(chosen.lanelet)
                 if not path.before.contains(before) or not path.after.contains(after):
                     return False
         if seg.crosswalk_entry != "any" or seg.crosswalk_exit != "any":
