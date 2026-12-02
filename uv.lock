@@ -427,7 +427,7 @@ requires-dist = [
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=1.1.0" },
     { name = "tqdm", specifier = ">=4.67.1" },
     { name = "traci", marker = "extra == 'sumo'", specifier = ">=1.23" },
-    { name = "typesafe-carla", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = ">=0.8.8,<0.9" },
+    { name = "typesafe-carla", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = ">=0.8.15,<0.9" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
     { name = "z3-solver", specifier = ">=4.13,<4.15.5" },
 ]
@@ -5285,15 +5285,15 @@ wheels = [
 
 [[package]]
 name = "typesafe-carla"
-version = "0.8.8"
+version = "0.8.15"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typesafe-carla-toolchain" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ec/20/ebe9be8e1f7f1d278e024d90efe004f7a2dae41c5af0c7e80de965cf800c/typesafe_carla-0.8.8.tar.gz", hash = "sha256:faa40a55f8d12caeb8c126e8c2cd196c61d824eb06da7969c2edfcb0bf67382d", size = 734732, upload-time = "2026-11-24T07:42:18.343Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/34/d6/eac90ad6ff2b60da84ef392569a467a2f4de3416ba82cf4ad47d7ee7fa6d/typesafe_carla-0.8.15.tar.gz", hash = "sha256:b008cd1e98720d4128bba0864b927395236e4f8fb2edd13f56f200c2e34bc7fc", size = 741904, upload-time = "2026-12-02T13:45:49.02Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9c/b0/5f8f74b2630af7703497ce91b009c1e234be4f92122e4f97fd388bec7be8/typesafe_carla-0.8.8-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f5f5dd0ce7f4e3df1a53df73c0253c91e75f30e247094f1637e2792bdedcb2ad", size = 17834013, upload-time = "2026-11-24T07:42:12.337Z" },
-    { url = "https://files.pythonhosted.org/packages/d4/c1/4260a9faf6eb4c929a6c28d8d35a512698eb6843869f96217075b93fdb3c/typesafe_carla-0.8.8-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8be02e2f0057a438651f3672bf306aba1d036c7e4f2b9a33b5cbdea95483b187", size = 18931622, upload-time = "2026-11-24T07:42:14.986Z" },
+    { url = "https://files.pythonhosted.org/packages/55/a3/42b75f45c699280c41298339c2ee9c010d7cd245233dda6b206f4cc070a6/typesafe_carla-0.8.15-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c60216b427b5df6056eff0beac0b2db26ea1239da8be7758f99015c73ebe3216", size = 17868879, upload-time = "2026-12-02T13:45:43.63Z" },
+    { url = "https://files.pythonhosted.org/packages/82/42/79403a973e2b13f7088964c44269f4be7adcc4a65fa1ca55a9e4ca72b118/typesafe_carla-0.8.15-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4d048c913c02ee6d41c872522bbbf7a6e45b044c19d3dc98c36039a09ddb6878", size = 18969051, upload-time = "2026-12-02T13:45:46.652Z" },
 ]
 
 [[package]]
