@@ -391,10 +391,15 @@ hands openodd's sampler the `@v2` items under the attribute's own item name
 and leaves the older ones out (`current_measure_coverage`), so a
 `coverage_from` that also holds version 1's files is safe. A flaky search
 (`flaky` in `sweep.odd_sample`) observes only the recorded cases of the
-current version, read under the attribute's own name as it draws them; a
-case of version 1 -- or of any other version -- is left out, so the boundary
-it fits between passing and failing never joins one definition's passes to
-another's failures.
+current version, read under the attribute's own name as it draws them: a
+case that names the measured attribute for version 1 -- or for any other
+version -- is left out, so the boundary it fits between passing and failing
+never joins one definition's passes to another's failures on that
+attribute. This holds only for cases that name the measured attribute. A
+sweep whose measure control writes a quantity of the rules (cut_in's
+`vehicle_ahead_gap_m`, say) records the quantity in its case, not the
+attribute, so its version 1 and version 2 cases still pool in the flaky
+search.
 
 Files written before #2800 named only the item for its version and left the
 attribute bare in `odd.cells`, `odd.samples` and the `case`. The framework's

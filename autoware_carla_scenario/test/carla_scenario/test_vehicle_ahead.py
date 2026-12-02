@@ -658,6 +658,12 @@ def test_a_version_2_file_from_before_2800_joins_those_since(
     assert with_measure_versions(new) is new  # written since: as it is
     version_one = _version_one(new)
     assert with_measure_versions(version_one) is version_one  # stays apart
+    # An item named for a version whose attribute is not its own (another
+    # group's item, or a name that does not match) renames nothing.
+    for name in ("scenario.vehicle_ahead_gap@v2", f"odd.other.{_GAP}@v2"):
+        stray = _before_2800(new)
+        stray["items"] = [{**stray["items"][0], "name": name}]
+        assert with_measure_versions(stray) is stray
     read = with_measure_versions(before)
     assert read is not before and before["case"]["values"] == {_GAP: 15.0, _SPEED: 0.0}
     assert read["odd"]["cells"]["attributes"] == new["odd"]["cells"]["attributes"]

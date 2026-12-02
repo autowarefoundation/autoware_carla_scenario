@@ -222,7 +222,8 @@ def _measured_attributes(odd: Any) -> dict[str, str]:
 def _versioned_attributes(doc: Mapping[str, Any]) -> dict[str, str]:
     """Attribute -> the name it is written under in *doc*: for each item
     named for a version past the first (``odd.X@v2``) whose ``attribute`` is
-    not, ``X`` -> ``X@v2``."""
+    ``X`` itself, ``X`` -> ``X@v2``; an item named otherwise renames
+    nothing."""
     found: dict[str, str] = {}
     items = doc.get("items")
     for item in items if isinstance(items, list) else ():
@@ -231,8 +232,8 @@ def _versioned_attributes(doc: Mapping[str, Any]) -> dict[str, str]:
         name, attribute = item.get("name"), item.get("attribute")
         if not isinstance(name, str) or not isinstance(attribute, str):
             continue
-        _, version, rest = _split_versioned(name)
-        if version > 1 and not rest and _split_versioned(attribute)[1] == 1:
+        base, version, rest = _split_versioned(name)
+        if version > 1 and not rest and base == f"odd.{attribute}":
             found[attribute] = versioned_item_name(attribute, version)
     return found
 
