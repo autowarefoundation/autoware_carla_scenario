@@ -46,6 +46,10 @@ _JOIN_TOLERANCE_M = 0.3
 _REJOIN_AFTER_POINTS = 4
 #: How far a road-ahead point may be from a lanelet's centreline and be on it.
 _MAX_OFFSET_M = 2.5
+#: Elements of one ``[points, lanelets, segments]`` block of
+#: :func:`_segment_distance`: its ``[..., 2]`` float64 temporaries are about
+#: 16 MB each, whatever the drive's length.
+_DISTANCE_BLOCK = 1 << 20
 
 
 class RouteGraph:
@@ -311,11 +315,36 @@ def _resample(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
 
 
 def _segment_distance(
-    points: npt.NDArray[np.float64], lines: npt.NDArray[np.float64]
+    points: npt.NDArray[np.float64],
+    lines: npt.NDArray[np.float64],
+    block: int = _DISTANCE_BLOCK,
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.intp]]:
     """Distance from each of ``[R, 2]`` *points* to each of ``[L, P, 2]``
     *lines*, and the segment it falls on.  To the segments, not the stations:
-    a long lanelet's stations can be tens of metres apart."""
+    a long lanelet's stations can be tens of metres apart.
+
+    A few points at a time, so that the temporaries stay near *block*
+    ``[points, lanelets, segments]`` elements however long the route: a
+    driven route has a point per metre, and its box takes in most of a map
+    (#2726).  Each point's row is computed alone, so the result is the same.
+    """
+    rows = max(1, block // max(1, lines.shape[0] * (lines.shape[1] - 1)))
+    if len(points) <= rows:
+        return _segment_distance_dense(points, lines)
+    parts = [
+        _segment_distance_dense(points[i : i + rows], lines)
+        for i in range(0, len(points), rows)
+    ]
+    return (
+        np.concatenate([d for d, _ in parts]),
+        np.concatenate([s for _, s in parts]),
+    )
+
+
+def _segment_distance_dense(
+    points: npt.NDArray[np.float64], lines: npt.NDArray[np.float64]
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.intp]]:
+    """:func:`_segment_distance` for every point at once."""
     start, step = lines[:, :-1], np.diff(lines, axis=1)  # [L, S, 2]
     length2 = np.maximum((step**2).sum(-1), 1e-12)
     offset = points[:, None, None, :] - start[None]  # [R, L, S, 2]
