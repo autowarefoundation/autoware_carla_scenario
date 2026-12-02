@@ -34,6 +34,7 @@ from . import cases, recordings, results, runner, scanner, slurm_launch
 from .case_paths import (
     INDEX_DIGITS,
     batch_session_url,
+    display_text,
     is_index,
     own_file,
     session_order,
@@ -838,8 +839,9 @@ async def recording_file(
     return FileResponse(
         path,
         media_type="application/octet-stream",
-        # Its name beside the log, also when it is kept in the cache instead.
-        filename=recordings.recording_path(trajectory).name,
+        # Its name beside the log, also when it is kept in the cache instead;
+        # one that is not UTF-8 with U+FFFD, which a header can encode (#2767).
+        filename=display_text(recordings.recording_path(trajectory).name),
         content_disposition_type="inline",
     )
 

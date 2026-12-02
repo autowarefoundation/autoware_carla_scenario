@@ -50,6 +50,7 @@ __all__ = [
     "batch_session_url",
     "batch_stamp",
     "contained",
+    "display_text",
     "job_dir",
     "job_index",
     "own_file",
@@ -176,8 +177,27 @@ def own_file(path: Path) -> bool:
     link. The case's directory was found under the viewer's base
     (:func:`contained`); a link in it may name any file on the machine (one
     in an unpacked results archive, say), so the viewer neither reads nor
-    serves one."""
-    return not path.is_symlink() and path.is_file()
+    serves one. ``False`` too for a path the system cannot look at (a name
+    longer than NAME_MAX, ENAMETOOLONG, which Python before 3.14 raises):
+    no file of the case's, rather than an error on every page (#2767)."""
+    try:
+        return not path.is_symlink() and path.is_file()
+    except OSError:
+        return False
+
+
+def display_text(text: str) -> str:
+    """*text* with each lone surrogate replaced by U+FFFD, to be shown.
+
+    A file name that is not UTF-8 reads as a stem holding surrogate escapes
+    (``os.fsdecode``), and ``json.loads`` reads ``"\\udce9"`` as a lone
+    surrogate (what ``json.dumps`` writes of such a name); neither can be
+    encoded as UTF-8, so a page showing one failed (#2767). Only what is
+    shown is replaced: a stem a path is built with stays as it was read, so
+    that the path still names the file."""
+    if text.isascii():
+        return text
+    return "".join(["\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in text])
 
 
 def job_dir(base: Path, date: str, time: str, index: int) -> Optional[Path]:

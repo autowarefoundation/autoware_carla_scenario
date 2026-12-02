@@ -35,7 +35,7 @@ from typing import Any
 
 from .case_paths import _job_indices as _job_indices
 from .case_paths import _override_label as _override_label
-from .case_paths import own_file
+from .case_paths import display_text, own_file
 from .cases import (
     CaseFiles,
     batch_entries,
@@ -388,7 +388,7 @@ def session_scenarios(base: Path, session_type: str, date: str, time: str) -> se
         label = _override_label(_hydra_overrides(job)) if job is not None else None
         if label is None:
             files = case_files(base, session_type, date, time, index)
-            label = files.stem if files else "unknown"
+            label = display_text(files.stem) if files else "unknown"
         out.add(scenario_of(label))
     return out
 
@@ -453,7 +453,10 @@ def load_results(
             # crashed): pending, as the session pages count it
             # (cases.has_result), not an error (#2543).
             result = document if has_result(document) else {}
-            label = _override_label(overrides) or (files.stem if files else "unknown")
+            # The stem shown, a name that is not UTF-8 with U+FFFD (#2767).
+            label = _override_label(overrides) or (
+                display_text(files.stem) if files else "unknown"
+            )
             out.append(
                 CaseResult(
                     index=index,
@@ -500,7 +503,7 @@ def skipped_coverage(results: list[CaseResult]) -> list[str]:
     """The coverage files the views leave out because openodd cannot read
     them (#2012), by file name (the case's label without one)."""
     return [
-        r.files.coverage.name if r.files is not None else r.label
+        display_text(r.files.coverage.name) if r.files is not None else r.label
         for r in results
         if isinstance(r.coverage, dict) and not r.coverage_viewable
     ]

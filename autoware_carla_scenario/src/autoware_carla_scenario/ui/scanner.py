@@ -16,6 +16,7 @@ from .case_paths import (
     _job_of,
     _only_case,
     _stat,
+    display_text,
     job_index,
     own_file,
     result_path,
@@ -232,7 +233,8 @@ def _extract_scenario_name(result: dict[str, Any] | None, job_dir: Path) -> str:
     # Derive from the *_result.json filename
     path = result_path(job_dir)
     if path is not None:
-        return path.name[: -len(RESULT_SUFFIX)]
+        # Shown: a name that is not UTF-8 with U+FFFD (#2767).
+        return display_text(path.name[: -len(RESULT_SUFFIX)])
     return "unknown"
 
 
