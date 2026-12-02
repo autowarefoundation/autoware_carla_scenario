@@ -19,6 +19,7 @@ from ..impact import (
     first_contact,
     measure_impact,
     moving_velocity,
+    sweep_to_contact,
 )
 from ..utils.polygon import Box, ground_box
 
@@ -34,8 +35,10 @@ _NOT_AN_ACTOR = "not an actor"
 _Speeds = tuple[float, float, float]
 
 #: How many ticks of the ego's and its neighbours' state are kept, to find
-#: the last before a collision the sensor reports a tick or two late.
-_HISTORY_TICKS = 4
+#: the last before a collision the sensor reports late: a tick or two, and up
+#: to four for a car placed each tick that the ego runs into (Euro NCAP
+#: CCCscp farside: the boxes meet 2-4 ticks before the sensor says so).
+_HISTORY_TICKS = 8
 
 #: How near (m) to the centre of the ego's box a road user's origin must be
 #: for its state to be kept each tick: anything that can hit the ego before
@@ -77,6 +80,17 @@ class _Tick:
         self.time_s = time_s
         self.ego = ego
         self.others = others
+
+
+def _overlapping(tick: _Tick, key: int) -> bool:
+    """Whether the ego's box and actor *key*'s overlap in *tick*."""
+    body = tick.ego
+    neighbour = tick.others[key]
+    swept = sweep_to_contact(body.box, body.velocity, neighbour.box, neighbour.velocity)
+    if swept is None:
+        return False
+    t_enter, t_exit = swept
+    return t_enter <= 0.0 <= t_exit
 
 
 class _Event:
@@ -449,6 +463,22 @@ class CollisionCondition(BaseCondition):
                 found = tick
         return found
 
+    def _tick_apart(self, tick: _Tick, key: int) -> _Tick:
+        """*tick*, or -- where the ego's box and actor *key*'s overlap in it
+        already -- the latest tick kept before it in which they do not: the
+        sensor reports a contact up to a few ticks after the boxes meet (a
+        car placed each tick), when the impact has already slowed the ego.
+        *tick* itself when no earlier tick has them apart (or the actor)."""
+        if key not in tick.others or not _overlapping(tick, key):
+            return tick
+        found = tick
+        for earlier in self._history:
+            if earlier.frame >= tick.frame or key not in earlier.others:
+                continue
+            if not _overlapping(earlier, key):
+                found = earlier
+        return found
+
     def _measure_event(
         self, event: _Event
     ) -> tuple[Optional[_Speeds], Optional[ImpactMeasurement]]:
@@ -470,6 +500,10 @@ class CollisionCondition(BaseCondition):
         ego: "carla.Actor" = on_event
         other = event.other
         tick = self._tick_before(event.frame)
+        if tick is not None and other is not None:
+            # The last tick before the boxes met, should the sensor have
+            # reported the contact ticks after they did.
+            tick = self._tick_apart(tick, int(other.id))
         if tick is not None:
             kept: _Tick = tick
             if other is None:

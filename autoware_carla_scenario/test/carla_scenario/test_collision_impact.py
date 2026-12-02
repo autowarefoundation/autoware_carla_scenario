@@ -246,6 +246,30 @@ class TestMeasuredBeforeTheImpact:
         assert _Ccrs(condition).run_to_contact(late=True) is not None
         assert condition.get_details()["ego_speed_kmh"] == pytest.approx(19.8)
 
+    @pytest.mark.parametrize("late_ticks", [2, 4])
+    def test_an_event_reported_ticks_after_the_boxes_met_reads_the_tick_before(
+        self, late_ticks: int
+    ) -> None:
+        # Euro NCAP CCCscp farside: the sensor reports the contact 2-4 ticks
+        # after the boxes meet, the ego already slowed by the impact; the
+        # tick before the boxes overlap is the one measured.
+        condition = CollisionCondition(target="target", label="hit")
+        run = _Ccrs(condition)
+        assert run.check() is None
+        for _ in range(4):
+            run.tick()
+            assert run.check() is None
+        for _ in range(late_ticks):
+            run.tick_after()
+            run.ego.velocity = _v(5.0 / 3.6, 0.0)
+            run.ego._at = _v(run.ego._at.x + 0.05, 0.0)
+            assert run.check() is None
+        condition._on_collision(_hit_event(run.ego, run.target, run.world))
+        assert run.check() is not None
+        details = condition.get_details()
+        assert details["ego_speed_kmh"] == pytest.approx(19.8)
+        assert details["impact_location_pct"] == pytest.approx(50.0)
+
     def test_a_speed_floor_is_judged_on_the_speed_before_the_impact(self) -> None:
         # The contact tick's relative speed (-1.6 km/h) is under the floor.
         condition = CollisionCondition(
