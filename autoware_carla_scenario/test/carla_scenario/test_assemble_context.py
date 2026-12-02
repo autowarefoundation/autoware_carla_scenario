@@ -9,6 +9,7 @@ here against a package scaffolded the way users create them.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import zipfile
@@ -289,3 +290,59 @@ def test_an_out_beside_the_inputs_still_works(tmp_path: Path) -> None:
     assert (tmp_path / "x" / "ctx" / "scenario" / "pyproject.toml").is_file()
     assert (tmp_path / "x" / "keep.txt").read_text() == "kept"
     assert (framework / "pyproject.toml").is_file()
+
+
+def _shim_bin(root: Path, log: Path) -> Path:
+    """`rm`, `cp`, `tar` and `mkdir` that only log, so a run cannot touch `/`.
+
+    `mkdir -p` of a spelling of `/` -- the assembler creating its --out -- is
+    a no-op, so the shim lets that one through; every other call is logged
+    and fails.
+    """
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    for name in ("rm", "cp", "tar", "mkdir"):
+        allowed = (
+            'if [ "$1" = -p ] && [ $# -eq 2 ] && '
+            '[ "$(cd "$2" 2>/dev/null && pwd -P)" = / ]; then exit 0; fi\n'
+            if name == "mkdir"
+            else ""
+        )
+        shim = bin_dir / name
+        shim.write_text(f'#!/bin/sh\n{allowed}echo "{name} $*" >> "{log}"\nexit 99\n')
+        shim.chmod(0o755)
+    return bin_dir
+
+
+@pytest.mark.parametrize("out", ["/", "//", "/.", "/tmp/.."])
+def test_the_filesystem_root_is_refused_as_out(tmp_path: Path, out: str) -> None:
+    """`/` holds every input, and `//framework` matched none of the checks.
+
+    Run with shims in place of the commands that write, so even a regression
+    here only logs what it would have done to `/`.
+    """
+    framework = _minimal_framework(tmp_path / "framework")
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    log = tmp_path / "calls.log"
+    bin_dir = _shim_bin(tmp_path, log)
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            str(package),
+            "--framework",
+            str(framework),
+            "--out",
+            out,
+        ],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+    )
+    assert result.returncode == 1, result.stderr
+    assert "filesystem root" in result.stderr
+    assert not log.exists(), log.read_text()

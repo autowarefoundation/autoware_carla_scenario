@@ -1434,3 +1434,24 @@ class TestOwnPytestConfig:
         assert "uv pip install -e path/to/own_ini_pkg" in readme
         assert "framework's root" in readme
         assert "uv run --active --no-sync" in readme
+        # The package's tests, too, run from the framework's root.
+        assert "(`uv run pytest`)" not in readme
+        assert "uv run pytest path/to/own_ini_pkg" in readme
+
+    def test_the_template_readme_runs_its_tests_from_the_framework_root(
+        self,
+    ) -> None:
+        readme = (_TEMPLATE_SRC.parent / "README.md").read_text("utf-8")
+        assert "(`uv run pytest`)" not in readme
+        assert "uv run pytest examples/scenario_package_template" in readme
+
+    def test_the_guard_docstring_names_fail_at_collect(self, tmp_path: Path) -> None:
+        """The generated guard no longer claims pytest skips an empty glob."""
+        result = create_scenario_package("own_ini_pkg", output_dir=tmp_path)
+        for test in (
+            result.root / "tests" / "test_typecheck.py",
+            _TEMPLATE_SRC.parent / "tests" / "test_typecheck.py",
+        ):
+            text = test.read_text("utf-8")
+            assert "pytest would skip" not in text
+            assert "fail_at_collect" in text

@@ -40,8 +40,11 @@ Usage: assemble-context.sh --scenario <dir> --out <dir>
                      pyproject.toml). Required.
   --out              Directory to assemble the build context in. Created if
                      missing. Its framework/ and scenario/ subdirectories
-                     are replaced; anything else in it is left alone. It
-                     must not be (or lie inside) --scenario, and neither
+                     are replaced and its slim-venv.py and venv-layer.sh
+                     overwritten; anything else in it is left alone, and
+                     so ends up in the Docker build context too -- use a
+                     fresh directory. It must not be the filesystem root
+                     or be (or lie inside) --scenario, and neither
                      subdirectory may be or contain --scenario or
                      --framework. Required.
   --framework        uv workspace root providing the framework packages.
@@ -84,6 +87,17 @@ framework_dir="$(abspath "${framework_dir}")"
 mkdir -p "${out_dir}"
 out_dir="$(abspath "${out_dir}")"
 
+# The filesystem root holds every input, and `pwd -P` spells it `/`, so the
+# checks below, which append a `/`, would compare against `//...` and match
+# nothing: refuse it outright rather than rely on them.
+case "${out_dir}" in
+    *[!/]*) ;;
+    *)
+        echo "assemble-context.sh: --out must not be the filesystem root (/); it holds --framework and --scenario. Choose a fresh directory instead." >&2
+        exit 1
+        ;;
+esac
+
 case "${out_dir}/:${scenario_dir}/" in
     "${scenario_dir}/"*|*":${out_dir}/"*)
         echo "assemble-context.sh: --out and --scenario must not contain one another" >&2
@@ -94,7 +108,9 @@ esac
 # `rm -rf` below replaces these two, so neither may be, or hold, an input:
 # with the framework at <X>/framework and `--out <X>` (building by hand), it
 # would delete the framework checkout before reading it.
-for target in "${out_dir}/framework" "${out_dir}/scenario"; do
+# Trailing slashes are stripped so the targets are spelled as the inputs are.
+out_base="${out_dir%"${out_dir##*[!/]}"}"
+for target in "${out_base}/framework" "${out_base}/scenario"; do
     for input in "${framework_dir}" "${scenario_dir}"; do
         case "${input}/" in
             "${target}/"*)

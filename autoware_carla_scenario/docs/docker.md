@@ -392,11 +392,13 @@ docker run --rm -i --entrypoint python \
 ```
 
 `assemble-context.sh` replaces the `framework/` and `scenario/` directories
-under `--out` and leaves the rest of it alone, so it refuses an `--out` where
-either of them would be, or would hold, the framework checkout (`--framework`,
-this repository by default) or the scenario package: with the framework
-checked out at `<X>/framework`, `--out <X>` would delete it. A fresh directory
-such as `/tmp/scenario-ctx` is always safe.
+under `--out`, overwrites its `slim-venv.py` and `venv-layer.sh`, and leaves
+the rest of it alone -- so anything else a reused `--out` holds ends up in the
+build context too. It refuses an `--out` that is the filesystem root, or where
+`framework/` or `scenario/` would be, or would hold, the framework checkout
+(`--framework`, this repository by default) or the scenario package: with the
+framework checked out at `<X>/framework`, `--out <X>` would delete it. A fresh
+directory such as `/tmp/scenario-ctx` is always safe.
 
 ## Running a scenario
 

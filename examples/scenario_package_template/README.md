@@ -84,7 +84,15 @@ every config passed, 1 when one failed the check, and 2 when it could not run:
 no Codon compiler, no config matching `scenario=`, or an override of a key
 the config does not have (the message suggests the closest key).
 
-`tests/test_typecheck.py` runs the same check under pytest (`uv run pytest`).
+`tests/test_typecheck.py` runs the same check under pytest, also from the
+framework's root:
+
+```bash
+uv run pytest examples/scenario_package_template
+```
+
+pytest then reads this package's own `[tool.pytest.ini_options]`, not the
+framework's.
 
 ## Making it a workspace member (optional)
 
