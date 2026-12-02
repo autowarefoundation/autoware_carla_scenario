@@ -233,7 +233,7 @@ class CommonRoadWorker:
                     self._kill()
                     self._close_pipe(process.stdout, self._read_lock)
                     raise CommonRoadWorkerError(
-                        f"the CommonRoad worker did not read "
+                        f"the CommonRoad worker did not take the whole request "
                         f"{request.get('op')!r} within {timeout:g} s; killed it"
                     )
                 with self._read_lock:
@@ -339,7 +339,7 @@ class CommonRoadWorker:
             self._close_pipe(process.stdout, self._read_lock)
             raise CommonRoadWorkerError(
                 f"the CommonRoad worker closed its output without answering "
-                f"{op!r}, and had not exited {wait_s:g} s later; killed it"
+                f"{op!r}, and had not exited {wait_s:.1f} s later; killed it"
             ) from None
         raise CommonRoadWorkerError(
             f"the CommonRoad worker exited ({returncode}) without answering"

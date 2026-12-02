@@ -65,6 +65,7 @@ def _clean() -> Iterator[None]:
     yield
     cr_session.close_commonroad_workers()
     cr_session._POOL.settings = settings
+    cr_session._POOL.converted = None
 
 
 # ---------------------------------------------------------------------------
@@ -2678,6 +2679,30 @@ def test_a_map_overwritten_under_the_same_name_gets_workers_of_its_own(
     # The same OpenDRIVE in another map object keeps the workers.
     assert cr_session._workers_for(carla_map("B" * 99)) == [on_second]
     assert read == ["A" * 10, "B" * 99, "B" * 99]
+    # The map object is not held once the workers are closed.
+    cr_session.close_commonroad_workers()
+    assert cr_session._POOL.converted is None
+
+
+def test_a_converted_map_removed_from_the_cache_is_converted_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2774: the map object's converted path is reused only while the file
+    is there; one removed from the cache is converted again."""
+    calls: list[str] = []
+
+    def converted(opendrive: str, cache_dir: Optional[Path] = None) -> Path:
+        calls.append(opendrive)
+        path = tmp_path / "map.xml"
+        path.write_text(opendrive)
+        return path
+
+    monkeypatch.setattr(cr_session, "commonroad_map", converted)
+    carla_map = SimpleNamespace(name="Carla/Maps/Town01", to_opendrive=lambda: "A")
+    path = cr_session._converted(carla_map)
+    assert cr_session._converted(carla_map) == path and calls == ["A"]
+    path.unlink()
+    assert cr_session._converted(carla_map) == path and calls == ["A", "A"]
 
 
 def test_a_worker_that_stops_reading_is_killed_in_time(
@@ -2697,7 +2722,10 @@ def test_a_worker_that_stops_reading_is_killed_in_time(
             lambda: worker.evaluate([CRIME_TTC_S], {}, others, timeout=0.5), 10
         )
         assert isinstance(raised, cr_worker.CommonRoadWorkerError)
-        assert "did not read 'evaluate' within 0.5 s; killed it" in str(raised)
+        assert (
+            "did not take the whole request 'evaluate' within 0.5 s; killed it"
+            in str(raised)
+        )
         assert took < cr_worker._CLOSE_TIMEOUT_S
         (process,) = started
         assert process.poll() is not None

@@ -425,7 +425,8 @@ has not answered a frame (all the metrics due on it) within
 `CommonRoadWorkerError`, rather than hold up the batch after it forever. The
 timeout covers sending the frame too (a worker that stops reading blocks a
 frame larger than the pipe's buffer), and a worker that closes its output
-without answering is given what is left of it to exit, then killed (#2774). That
+without answering is given what is left of it to exit (at least 0.1 s and at
+most 5 s; 5 s when the timeout is `None`), then killed (#2774). That
 is many times what the slowest metric takes on a frame (TTR, about 2 s). A
 worker has `start_timeout_s`, 1800 s by default, to start and read the map:
 the first `uv run` builds its environment meanwhile. Either can be `None` to

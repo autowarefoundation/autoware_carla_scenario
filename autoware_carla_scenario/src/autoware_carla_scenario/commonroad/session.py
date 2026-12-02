@@ -10,7 +10,8 @@ When a run that reads a CommonRoad metric is over,
 off altogether (:attr:`CommonRoadSettings.heavy_metrics`).
 It converts the world's map to CommonRoad (:mod:`.map`, once per machine),
 starts :attr:`CommonRoadSettings.workers` workers on it (:mod:`.worker`, kept
-for the next run on the map: the same OpenDRIVE, not just the same name, #2774), and shares the frames out among them, each
+for the next run on the map: the same OpenDRIVE, not just the same name,
+#2774), and shares the frames out among them, each
 worker evaluating its share in turn while the others do theirs.
 
 A run that reads a CommonRoad metric needs the workers: when they cannot be
@@ -363,7 +364,8 @@ class _Pool:
     map_path: Optional[Path]
     #: The map object last converted, the cache directory and the scenario
     #: it was converted to: the same map object is not read and hashed again
-    #: (a run asks once per period).  Held, so its id is not reused.
+    #: (a run asks once per period).  Held, so its id is not reused, until
+    #: the workers are closed.
     converted: Optional[tuple[Any, Optional[Path], Path]]
 
     def __init__(self) -> None:
@@ -423,9 +425,11 @@ def _workers_for(carla_map: Any) -> list[CommonRoadWorker]:
             and all(worker.running() for worker in workers)
         ):
             return workers
-        close_commonroad_workers()
+        converted = _POOL.converted
+        close_commonroad_workers()  # which forgets the map object
         started = _start_workers(map_path)
         _POOL.workers, _POOL.map_path = started, map_path
+        _POOL.converted = converted
         _close_at_exit()
         return started
 
@@ -436,7 +440,12 @@ def _converted(carla_map: Any) -> Path:
     last asked for, with the same cache directory."""
     cache_dir = _POOL.settings.cache_dir
     last = _POOL.converted
-    if last is not None and last[0] is carla_map and last[1] == cache_dir:
+    if (
+        last is not None
+        and last[0] is carla_map
+        and last[1] == cache_dir
+        and last[2].is_file()  # not removed from the cache meanwhile
+    ):
         return last[2]
     name = str(carla_map.name)
     try:
@@ -665,6 +674,8 @@ def close_commonroad_workers() -> None:
     with _POOL_LOCK:
         workers = _POOL.workers
         _POOL.workers, _POOL.map_path = [], None
+        # Not holding the map object for the rest of the process.
+        _POOL.converted = None
     _close_all(workers)
 
 
