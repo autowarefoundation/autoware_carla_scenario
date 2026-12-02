@@ -3003,7 +3003,7 @@ A full example, using every feature this page describes:</p>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">      </span><span class="nt">lanes_right</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{}</span><span class="w">             </span><span class="c1"># {} = any</span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">      </span><span class="nt">opposite_lane</span><span class="p">:</span><span class="w"> </span><span class="s">"yes"</span><span class="w">        </span><span class="c1"># any | yes | no (bare YAML yes/no accepted)</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">      </span><span class="nt">shape</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">straight</span><span class="w">             </span><span class="c1"># any | straight | curved_left | curved_right</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">      </span><span class="nt">stop_line</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">any</span><span class="w">              </span><span class="c1"># at the segment's end (its last lanelet)</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">      </span><span class="nt">stop_line</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">any</span><span class="w">              </span><span class="c1"># at the segment's end (its last lanelet, up to where it ends)</span>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">      </span><span class="nt">traffic_light_stop_line</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">any</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">junction</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="w">      </span><span class="nt">turn</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left</span><span class="w">                  </span><span class="c1"># any | left | right | straight</span>
@@ -3204,12 +3204,12 @@ lanelet with a <code>turn_direction</code> tag):</p>
 <tr>
 <td><code>stop_line</code></td>
 <td><code>any</code> / <code>yes</code> / <code>no</code></td>
-<td>Whether its <strong>last</strong> lanelet owns a stop line (any of the three patterns <code>has_stop_line</code> uses).</td>
+<td>Whether its <strong>last</strong> lanelet owns a stop line (any of the three patterns <code>has_stop_line</code> uses) that the segment reaches. A last segment cut short by its <code>length.max</code> part-way into its last lanelet reaches only a stop line no further along the lanelet than where it ends (within 0.1 m): <code>yes</code> never matches a route that ends before the stop line, and <code>no</code> matches one that does.</td>
 </tr>
 <tr>
 <td><code>traffic_light_stop_line</code></td>
 <td><code>any</code> / <code>yes</code> / <code>no</code></td>
-<td>Whether its last lanelet's stop line is a traffic light's.</td>
+<td>Whether its last lanelet's stop line is a traffic light's -- one the segment reaches, as for <code>stop_line</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -4217,7 +4217,7 @@ so a hand-written scenario using them passes the <a href="../typecheck/">static 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 19:54:28 UTC"><span class="timeago" datetime="2026-12-02T19:54:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 19:54:28 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 20:56:38 UTC"><span class="timeago" datetime="2026-12-02T20:56:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 20:56:38 UTC">2026-12-02</span>
   </span>
 
     
