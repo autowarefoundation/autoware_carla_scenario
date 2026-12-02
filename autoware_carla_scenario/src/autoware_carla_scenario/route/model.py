@@ -55,8 +55,10 @@ __all__ = [
     "STRAIGHT_MAX_TURN_DEG",
     "TRISTATE",
     "TURNS",
+    "anchor_needs_map",
     "anchor_problem",
     "parse_anchor",
+    "parse_cross",
     "parse_route_search",
 ]
 
@@ -720,6 +722,12 @@ class RouteMatch:
             ValueError: On an anchor that names something the route lacks.
         """
         kind, index, end = parse_anchor(anchor or "start")
+        if kind == "cross" or end == "centre":
+            raise ValueError(
+                f"anchor {anchor!r} is placed on the map, not by the route's "
+                "segments alone: resolve it on the route's frame "
+                "(route.positions.route_anchor_s)"
+            )
         if kind == "start":
             return 0.0
         if kind == "end":
@@ -908,14 +916,26 @@ class RouteMatch:
 # Anchors
 # ---------------------------------------------------------------------------
 
-#: ``start``, ``end``, ``segment:K:start|end`` or ``junction:K:entry|exit``.
+#: ``start``, ``end``, ``segment:K:start|end``, ``junction:K:entry|exit|centre``
+#: or ``cross:K:<approach>[:<turn>[:<path>]]``.
 ANCHOR_PATTERN = re.compile(
-    r"^(?:(start|end)|(segment):(\d+):(start|end)|(junction):(\d+):(entry|exit))$"
+    r"^(?:(start|end)|(segment):(\d+):(start|end)"
+    r"|(junction):(\d+):(entry|exit|centre)"
+    r"|(cross):(\d+):((?:same|left|right|opposite)"
+    r"(?::(?:left|right|straight|any)(?::[1-9]\d*)?)?))$"
 )
+
+#: The anchors whose route s needs the map, not only the match: where another
+#: path crosses the route, the junction's centre (:func:`anchor_needs_map`).
+_MAP_ANCHORS = ("cross", "centre")
 
 
 def parse_anchor(anchor: str) -> tuple[str, int, str]:
     """``(kind, index, end)`` of an anchor; ``start``/``end`` give index ``-1``.
+
+    ``cross:K:<approach>[:<turn>[:<path>]]`` gives ``("cross", K,
+    "<approach>[:<turn>[:<path>]]")`` (:func:`parse_cross`), and
+    ``junction:K:centre`` ``("junction", K, "centre")``.
 
     Raises:
         ValueError: On text that is not an anchor.
@@ -924,14 +944,45 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
     if match is None:
         raise ValueError(
             f"{anchor!r} is not a route anchor: write start, end, "
-            "segment:K:start, segment:K:end, junction:K:entry or junction:K:exit"
+            "segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, "
+            "junction:K:centre or cross:K:<approach>[:<turn>[:<path>]]"
         )
     # str(): Codon's group() is an Optional[str]; these groups always matched.
     if match.group(1):
         return str(match.group(1)), -1, ""
     if match.group(2):
         return "segment", int(match.group(3)), str(match.group(4))
-    return "junction", int(match.group(6)), str(match.group(7))
+    if match.group(5):
+        return "junction", int(match.group(6)), str(match.group(7))
+    return "cross", int(match.group(9)), str(match.group(10))
+
+
+def parse_cross(end: str) -> tuple[str, Optional[str], Optional[int]]:
+    """``(approach, turn, path)`` of a ``cross`` anchor's *end*
+    (``"<approach>[:<turn>[:<path>]]"``, :func:`parse_anchor`): the turn
+    ``None`` for any (left out, or ``any``), the path ``None`` when left out
+    -- as a :class:`~autoware_carla_scenario.trajectory.RouteCrossingPose`
+    with that approach, turn and path picks its path."""
+    parts = end.split(":")
+    approach = parts[0]
+    turn: Optional[str] = None
+    if len(parts) > 1 and parts[1] != "any":
+        turn = parts[1]
+    path: Optional[int] = None
+    if len(parts) > 2:
+        path = int(parts[2])
+    return approach, turn, path
+
+
+def anchor_needs_map(anchor: Optional[str]) -> bool:
+    """Whether *anchor*'s route s needs the map's geometry
+    (``cross:...``, ``junction:K:centre``), not only the match's segments:
+    resolved by :func:`~autoware_carla_scenario.route.positions.route_anchor_s`.
+    """
+    if anchor is None or not str(anchor).strip():
+        return False
+    kind, _index, end = parse_anchor(anchor)
+    return kind in _MAP_ANCHORS or end in _MAP_ANCHORS
 
 
 def anchor_problem(
@@ -946,6 +997,6 @@ def anchor_problem(
         return str(exc)
     if kind == "segment" and index >= segment_count:
         return f"anchor {anchor!r}: the route has {segment_count} segment(s)"
-    if kind == "junction" and index >= junction_count:
+    if kind in ("junction", "cross") and index >= junction_count:
         return f"anchor {anchor!r}: the route has {junction_count} junction(s)"
     return None

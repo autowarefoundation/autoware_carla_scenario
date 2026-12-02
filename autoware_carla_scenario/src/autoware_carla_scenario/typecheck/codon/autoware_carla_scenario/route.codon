@@ -139,6 +139,13 @@ class RouteFrame:
         raise NotImplementedError()
 
     @property
+    def anchors(self) -> Dict[str, float]:
+        raise NotImplementedError()
+
+    def crossing_with(self, points: List[Tuple[float, float]]) -> Optional[Tuple[float, float]]:
+        raise NotImplementedError()
+
+    @property
     def length(self) -> float:
         raise NotImplementedError()
 

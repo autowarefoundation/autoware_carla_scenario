@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 __all__ = [
     "clear_scenario_route",
     "lane_place",
+    "scenario_anchor_s",
     "scenario_route",
     "scenario_route_frame",
     "set_scenario_route",
@@ -114,6 +115,28 @@ def scenario_route_frame() -> "RouteFrame":
         manager = MapManager.get_instance()
         _FRAME = RouteFrame(_ROUTE, manager.lanelet_map, manager.routing_graph)
     return _FRAME
+
+
+def scenario_anchor_s(anchor: Optional[str]) -> float:
+    """Route s of *anchor* on the scenario's route: the match's own anchors
+    from its segments, those placed on the map (``cross:...``,
+    ``junction:K:centre``) on its frame
+    (:func:`~.positions.route_anchor_s`).
+
+    Raises:
+        ValueError: With no route, or an anchor it cannot give.
+    """
+    from .model import anchor_needs_map  # noqa: PLC0415
+
+    route = _ROUTE
+    if route is None:
+        raise ValueError("the scenario has no route to place an anchor on")
+    match: RouteMatch = route
+    if not anchor_needs_map(anchor):
+        return match.anchor_s(anchor)
+    from .positions import route_anchor_s  # noqa: PLC0415
+
+    return route_anchor_s(scenario_route_frame(), anchor)
 
 
 def lane_place(

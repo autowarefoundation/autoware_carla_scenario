@@ -452,7 +452,17 @@ ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
     "opposite": (RouteOppositePose, ("ds", "lane", "offset", "yaw", "anchor")),
     "crossing": (
         RouteCrossingPose,
-        ("junction", "approach", "distance", "turn", "offset", "yaw", "d_lane", "path"),
+        (
+            "junction",
+            "approach",
+            "distance",
+            "turn",
+            "offset",
+            "yaw",
+            "d_lane",
+            "path",
+            "origin",
+        ),
     ),
     "crosswalk": (RouteCrosswalkPose, ("junction", "leg", "side", "along", "yaw")),
     "roadside": (
@@ -462,7 +472,7 @@ ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
 }
 
 #: Keys holding text, not numbers.
-_TEXT_KEYS = frozenset({"approach", "turn", "leg", "side", "anchor"})
+_TEXT_KEYS = frozenset({"approach", "turn", "leg", "side", "anchor", "origin"})
 #: Keys holding a whole number.
 _WHOLE_KEYS = frozenset({"d_lane", "lane", "junction", "path"})
 #: Keys that may be left unstated (``None``).

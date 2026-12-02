@@ -3756,11 +3756,15 @@ register_action_spec(
                     "lane ds= offset= d_lane= yaw= anchor= | "
                     "opposite ds= lane= offset= yaw= anchor= | "
                     "crossing junction= approach=same|left|right|opposite distance= "
-                    "turn= offset= yaw= d_lane= | "
+                    "turn= offset= yaw= d_lane= path= origin=entry|cross|centre | "
                     "crosswalk junction= leg=entry|exit side=left|right along= "
                     "yaw= | roadside ds= side= kerb_distance= yaw= anchor=.  "
                     "ds counts from the anchor (start, end, segment:K:start|end, "
-                    "junction:K:entry|exit) or, without one, from the ego.  "
+                    "junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, "
+                    "without one, from the ego.  A crossing's distance counts "
+                    "from its junction entry, or with origin=cross from where it "
+                    "crosses the route, origin=centre from its point nearest the "
+                    "junction's centre.  "
                     "Placed when the action starts."
                 ),
             ),
@@ -4929,7 +4933,9 @@ register_condition_spec(
                 required=False,
                 help=(
                     "start, end, segment:K:start, segment:K:end, "
-                    "junction:K:entry or junction:K:exit (K from 0)."
+                    "junction:K:entry, junction:K:exit, junction:K:centre or "
+                    "cross:K:<approach>[:<turn>[:<path>]] -- where that path "
+                    "through junction K crosses the route (K from 0)."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),
