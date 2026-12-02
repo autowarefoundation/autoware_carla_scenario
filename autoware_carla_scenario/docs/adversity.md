@@ -424,6 +424,13 @@ placed: a closure Autoware cannot see is one it drives into. At `end_time` the
 props are removed and the lane is reopened; when the run ends, the lane is
 reopened and the runner takes the props away with every other.
 
+`start_time` and `end_time` are scenario times, not times since the action's
+trigger. A zone whose `end_time` has passed when it would be placed -- its
+condition held only at or after `end_time` -- is never placed: no prop is
+spawned, no lane closed and no background vehicle removed. A warning names the
+action and the times, and the action completes, so an `action_state`
+condition waiting for it sees it end (#2719).
+
 ```python
 from autoware_carla_scenario import ConstructionSettings, ConstructionZoneAction
 

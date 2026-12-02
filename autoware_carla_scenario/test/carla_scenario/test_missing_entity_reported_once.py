@@ -109,3 +109,39 @@ def test_a_perception_fault_on_a_missing_actor_is_said_once(
         for _ in range(5):
             action.execute(world)
     assert _not_found(caplog) == 1
+
+
+def _not_in_the_world(caplog: pytest.LogCaptureFixture) -> int:
+    return sum(
+        1
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "is not in the world" in record.getMessage()
+    )
+
+
+def test_a_repeating_despawn_of_an_entity_already_gone_says_so_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Instantaneous and repeating, it fires on every tick its trigger holds;
+    the entity gone, each firing found it so and said it again (#2719)."""
+    from autoware_carla_scenario.actions.despawn import DespawnAction
+
+    action = DespawnAction("gone", once=False)
+    world = _world()
+    with caplog.at_level(logging.WARNING):
+        for tick in range(6):
+            action.tick(world, tick * 0.05)
+    assert _not_in_the_world(caplog) == 1
+
+
+def test_despawn_entity_still_says_a_missing_entity_by_default(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Its other caller, the fallen-walker cleanup, keeps its warning."""
+    from autoware_carla_scenario.actions.despawn import despawn_entity
+
+    with caplog.at_level(logging.WARNING):
+        assert despawn_entity(_world(), "gone", "fallen walker") is None
+        assert despawn_entity(_world(), "gone", "fallen walker") is None
+    assert _not_in_the_world(caplog) == 2
