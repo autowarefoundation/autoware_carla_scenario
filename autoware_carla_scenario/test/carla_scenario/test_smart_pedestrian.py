@@ -29,8 +29,12 @@ from autoware_carla_scenario import (
     SmartPedestrianControllerAction,
     SpawnTransform,
     TimedPrompt,
+    WalkStraightAction,
     WalkWaypoint,
 )
+from autoware_carla_scenario.action_state import ActionState
+from autoware_carla_scenario.actions.base import control_holder
+from autoware_carla_scenario.control_domain import ControlDomain
 from autoware_carla_scenario.entity.pedestrian_entity import walker_control_speed
 from autoware_carla_scenario.entity.registry import register_entity, unregister_entity
 from autoware_carla_scenario.kinematics.walker_motion import WalkerVelocities
@@ -484,6 +488,49 @@ class TestSmartPedestrianControllerAction:
         assert not action.moving
         assert generator.sessions == {}
 
+    @pytest.mark.parametrize("case", ["missing", "over_at_once"])
+    def test_a_motion_over_on_its_trigger_tick_holds_that_tick_alone(
+        self, scene: _Scene, generator: _Generator, tmp_path: Path, case: str
+    ) -> None:
+        """No walker, or a motion over the moment it opens (a lone keyframe
+        at 0 s): the action holds the pedestrian for the tick it fired on
+        alone, not into the next one, where another action commanding it
+        conflicted (#2752)."""
+        if case == "missing":
+            name = "nobody"
+            action = SmartPedestrianControllerAction(name, "walks on")
+        else:
+            name = "walker1"
+            keyframes = tmp_path / "poses.json"
+            keyframes.write_text(
+                json.dumps(
+                    {
+                        "keyframes": [
+                            {
+                                "time_s": 0.0,
+                                "joints": {n: list(p) for n, p in _BODY.items()},
+                            }
+                        ]
+                    }
+                )
+            )
+            action = SmartPedestrianControllerAction(name, keyframes=str(keyframes))
+        action.tick(scene.world, 0.0)
+        assert action.state is not ActionState.STANDBY
+        assert not action.moving
+        for domain in (
+            ControlDomain.LONGITUDINAL,
+            ControlDomain.LATERAL,
+            ControlDomain.ANIMATION,
+        ):
+            assert control_holder(name, domain, 0.0) is not None
+            assert control_holder(name, domain, DT) is None
+        # The next tick, a walk commands the pedestrian.
+        WalkStraightAction(name, speed_ms=1.0).tick(scene.world, DT)
+        # Its run ends as it did.
+        action.tick(scene.world, DT)
+        assert action.state is ActionState.END_TRANSITION
+
     def test_a_generator_of_another_contract_is_refused(
         self, generator: _Generator, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -548,6 +595,55 @@ class TestSmartPedestrianControllerAction:
         )
         with pytest.raises(ValueError, match=f"{name.split()[-1]} must be finite"):
             SmartPedestrianControllerAction("walker1", **kwargs)
+
+    @pytest.mark.parametrize("value", [True, False, "1", None])
+    def test_a_prompt_time_must_be_a_real_number(self, value: Any) -> None:
+        # #2752: True read as 1 s; a string raised a TypeError.
+        with pytest.raises(ValueError, match="prompt's time_s must be a finite"):
+            SmartPedestrianControllerAction(
+                "walker1", prompts=[TimedPrompt(value, "x")]
+            )
+
+    @pytest.mark.parametrize("value", [True, False, "1", None])
+    @pytest.mark.parametrize("axis", ["x", "y"])
+    def test_a_waypoint_must_be_real_numbers(self, axis: str, value: Any) -> None:
+        # #2752: True read as 1 m, and float() took "1".
+        point = {"x": 1.0, "y": 2.0, axis: value}
+        with pytest.raises(ValueError, match=f"waypoint 1's {axis} must be a finite"):
+            SmartPedestrianControllerAction(
+                "walker1",
+                waypoints=[WalkWaypoint(0.0, 0.0), WalkWaypoint(**point)],
+            )
+
+    def test_whole_numbers_are_taken_as_times_and_points(self) -> None:
+        action = SmartPedestrianControllerAction(
+            "walker1", prompts=[TimedPrompt(2, "x")], waypoints=[WalkWaypoint(1, -2)]
+        )
+        assert action._texts == ((2.0, "x"),)  # noqa: SLF001
+        assert action._waypoints == ((1.0, -2.0),)  # noqa: SLF001
+
+    @pytest.mark.parametrize("value", ["true", "false", '"1"', "null"])
+    @pytest.mark.parametrize(
+        "field, entry",
+        [
+            ("time_s", '"time_s": %s, "joints": {"pelvis": [0, 0, 1]}'),
+            ("joint pelvis", '"time_s": 1, "joints": {"pelvis": [0, %s, 1]}'),
+            ("x", '"time_s": 1, "x": %s, "y": 0, "joints": {"pelvis": [0, 0, 1]}'),
+            ("y", '"time_s": 1, "x": 0, "y": %s, "joints": {"pelvis": [0, 0, 1]}'),
+            ("yaw_deg", '"time_s": 1, "yaw_deg": %s, "joints": {"pelvis": [0, 0, 1]}'),
+        ],
+        ids=["time_s", "joint", "x", "y", "yaw_deg"],
+    )
+    def test_a_keyframe_value_must_be_a_real_number(
+        self, tmp_path: Path, field: str, entry: str, value: str
+    ) -> None:
+        # #2752: a boolean loaded as 0 or 1, float() took a string.
+        bad = tmp_path / "bad.json"
+        bad.write_text('{"keyframes": [{%s}]}' % (entry % value))
+        with pytest.raises(
+            ValueError, match=f"not a keyframes file \\({field} must be a finite"
+        ):
+            SmartPedestrianControllerAction("walker1", keyframes=str(bad))
 
     @pytest.mark.parametrize("time_s", ["NaN", "Infinity", "-Infinity"])
     def test_a_non_finite_keyframe_time_is_refused(
