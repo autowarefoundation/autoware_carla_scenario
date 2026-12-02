@@ -440,16 +440,16 @@ class TestTheSpawnRetryTriesEachTransformOnce:
                 spawn_retry_z_step=0.5,
             )
 
-        # Up before down on each attempt (#2761).
+        # Up before down within each attempt; attempt 1's downward shift
+        # still comes before attempt 2's upward one (#2761).
         assert [t.location.z for t in tried] == pytest.approx([1.0, 1.5, 0.5, 2.0, 0.0])
 
     def test_each_attempt_tries_no_downward_shift_before_the_others(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Behind a blocker taller than the vehicle a downward shift passes the
-        road surface before an upward one clears it: each attempt tries its
-        level and upward shifts first, the same eight shifts as before
-        (#2761)."""
+        """Within each attempt the level shifts come first, then the upward
+        ones, then the downward ones -- the same eight shifts as before, in
+        that order within the attempt only (#2761)."""
         from autoware_carla_scenario.entity import _spawn
         from autoware_carla_scenario.entity._spawn import spawn_vehicle_actor
 

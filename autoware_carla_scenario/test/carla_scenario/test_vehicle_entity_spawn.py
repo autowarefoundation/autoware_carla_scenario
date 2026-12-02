@@ -10,6 +10,7 @@ until the next run's leftover sweep.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 from typing import Any, List
 
 import pytest
@@ -51,6 +52,16 @@ class TestTheTransformIsFinite:
     def test_a_non_finite_one_is_refused(self, kwargs: dict, name: str) -> None:
         with pytest.raises(ValueError, match=rf"^SpawnTransform {name} must be finite"):
             SpawnTransform(_transform(**kwargs))
+
+    @pytest.mark.parametrize("value", [None, "abc"])
+    def test_a_coordinate_that_is_no_number_is_refused(self, value: object) -> None:
+        """A ValueError naming it, not float()'s TypeError naming nothing."""
+        location = SimpleNamespace(x=value, y=0.0, z=0.0)
+        rotation = SimpleNamespace(pitch=0.0, yaw=0.0, roll=0.0)
+        with pytest.raises(
+            ValueError, match=r"^SpawnTransform location\.x must be a number, got "
+        ):
+            SpawnTransform(SimpleNamespace(location=location, rotation=rotation))  # type: ignore[arg-type]
 
 
 class _Actor:

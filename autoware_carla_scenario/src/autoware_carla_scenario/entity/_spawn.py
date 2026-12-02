@@ -30,9 +30,10 @@ ROS2_AUTOWARE_CONTROL_ATTRIBUTE: str = "ros2_autoware_control"
 class SpawnTransform:
     """Spawn at an explicit :class:`carla.Transform`.
 
-    Its location and rotation are refused unless finite when the spawn
-    location is built: a NaN or infinite location would be sent to CARLA as
-    it is, and a NaN yaw makes every spawn retry's offset NaN (#2761).
+    Its location and rotation are refused unless finite numbers when the
+    spawn location is built: a NaN or infinite location would be sent to
+    CARLA as it is, and a NaN yaw makes every spawn retry's offset NaN
+    (#2761).
 
     Raises:
         ValueError: naming the coordinate.
@@ -43,16 +44,37 @@ class SpawnTransform:
     def __post_init__(self) -> None:
         location = self.value.location
         rotation = self.value.rotation
-        for name, number in (
-            ("location.x", float(location.x)),
-            ("location.y", float(location.y)),
-            ("location.z", float(location.z)),
-            ("rotation.pitch", float(rotation.pitch)),
-            ("rotation.yaw", float(rotation.yaw)),
-            ("rotation.roll", float(rotation.roll)),
-        ):
-            if not math.isfinite(number):
-                raise ValueError(f"SpawnTransform {name} must be finite, got {number}")
+        _check_coordinate("location.x", location.x)
+        _check_coordinate("location.y", location.y)
+        _check_coordinate("location.z", location.z)
+        _check_coordinate("rotation.pitch", rotation.pitch)
+        _check_coordinate("rotation.yaw", rotation.yaw)
+        _check_coordinate("rotation.roll", rotation.roll)
+
+
+def _check_coordinate(name: str, value: float) -> None:
+    """Refuse *value*, the :class:`SpawnTransform` coordinate *name*, unless a
+    finite number: not ``None`` or a string, which ``float()`` refuses with a
+    ``TypeError`` or a ``ValueError`` naming no coordinate, nor a NaN or an
+    infinity.
+
+    Raises:
+        ValueError: naming the coordinate.
+    """
+    # One clause per exception type, for the static check (docs/typecheck.md):
+    # Codon 0.19 does not take a tuple.
+    try:
+        number = float(value)
+    except TypeError:
+        raise ValueError(
+            f"SpawnTransform {name} must be a number, got {value!r}"
+        ) from None
+    except ValueError:
+        raise ValueError(
+            f"SpawnTransform {name} must be a number, got {value!r}"
+        ) from None
+    if not math.isfinite(number):
+        raise ValueError(f"SpawnTransform {name} must be finite, got {number}")
 
 
 @dataclass(frozen=True)
@@ -107,7 +129,9 @@ def spawn_vehicle_actor(
     *spawn_retry_max_count* > 0, the function retries by shifting the spawn
     transform across its own heading in increments of *spawn_retry_t_step*
     metres (and up and down by *spawn_retry_z_step*): each attempt tries the
-    level shifts first, then the upward ones, then the downward ones.  A map spawn point
+    level shifts first, then the upward ones, then the downward ones (within
+    the attempt only: its downward shifts still come before the next
+    attempt's upward ones).  A map spawn point
     (:class:`SpawnPointIndex`) is tried once: it is the map's own placement.
 
     Args:
@@ -248,11 +272,11 @@ def spawn_vehicle_actor(
             base_z,
         )
 
-        # Signs to try per axis: 0 keeps the base value, ±1 shifts.  Level
-        # first, then up, then down: a downward shift helps only under a
-        # ceiling, and behind a blocker taller than the vehicle it passes the
-        # road surface before an upward one clears the blocker, putting the
-        # vehicle under the road (#2761).
+        # Signs to try per axis: 0 keeps the base value, ±1 shifts.  Within
+        # an attempt, level first, then up, then down, so when several shifts
+        # of one attempt would clear, the level or upward one wins (#2761).
+        # The order is within an attempt only: attempt n's downward shifts
+        # are still tried before attempt n+1's upward ones.
         _T_SIGNS = ((-1, "-"), (0, "0"), (+1, "+"))
         _Z_SIGNS = ((0, "0"), (+1, "+"), (-1, "-"))
 

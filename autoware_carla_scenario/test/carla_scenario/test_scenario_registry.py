@@ -2607,7 +2607,7 @@ class TestEntityConfigNumbersMustBeFinite:
         "field", ["initial_speed_kmh", "spawn_retry_t_step", "spawn_retry_z_step"]
     )
     @pytest.mark.parametrize("value", [True, False, "3", None, [1.0]])
-    def test_vehicle_configs_refuse_a_number_that_is_none(
+    def test_vehicle_configs_refuse_a_value_that_is_not_a_number(
         self, field: str, value: object
     ) -> None:
         """#2761: a boolean is not read as 0 or 1, as the Hydra path refuses
