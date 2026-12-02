@@ -138,11 +138,13 @@ class TestYaml12Integers:
     def test_a_lanelet_id_with_a_leading_zero_is_its_decimal_value(self) -> None:
         document = new_document()
         text = dump_document_yaml(document).replace(
-            "lanelet_id: 183", "lanelet_id: 0183", 1
+            "lanelet_id: 183", "lanelet_id: 0123", 1
         )
-        assert "lanelet_id: 0183" in text
+        assert "lanelet_id: 0123" in text
         reread = ScenarioDocument.model_validate(load_yaml(text))
-        assert 183 in [slot.lanelet_id for slot in reread.lanelet_slots()]
+        # YAML 1.1 read 0123 as octal 83.
+        ids = [slot.lanelet_id for slot in reread.lanelet_slots()]
+        assert 123 in ids and 83 not in ids
 
     @pytest.mark.parametrize(
         "value", ["09", "010", "0o17", "0x1F", "1:30", "-12", "+3", "1e3", 10, -4]

@@ -290,12 +290,14 @@ and the canvas draws it that way:
 * **Triggers may not wait on each other in a cycle.** `a_one` waiting on
   `a_two` completing while `a_two` waits on `a_one` can never fire either, so
   the validator refuses it, naming the actions in order
-  (`a_one -> a_two -> a_one`). When one link of the cycle sits under an *Any*
-  (of two or more children) or a *Not*, or waits for *Standby*, the actions
-  can still fire and it is a warning instead -- but no layout draws each card
-  after everything it waits on, so the canvas leaves those cards where they
-  are. Waypoint conditions are not part of it: they hold an entity at a vertex
-  only once its card has fired.
+  (`a_one -> a_two -> a_one`). A link counts unless the action can fire
+  without it: it sits under an *Any* with a branch that waits on nothing in
+  the cycle, or under a *Not* that holds while its child is pending
+  (`holds_when_pending`; a default *Not* stays pending with its child), or it
+  waits for *Standby*. Such a cycle is a warning instead -- the actions can
+  fire, but no layout draws each card after everything it waits on, so the
+  canvas leaves those cards where they are. Waypoint conditions are not part
+  of it: they hold an entity at a vertex only once its card has fired.
 
 That makes the step axis mean exactly one thing: **left of** is "already
 finished, and something here is waiting on it". It still says nothing about
@@ -336,8 +338,9 @@ Three rules make it readable:
   Cards whose action cannot fire again (*Stalled Object*, *Construction Zone*,
   *Urban Construction Zone*, *Adversarial Traffic (NADE)*) do not offer it, and the
   validator refuses `once: false` on them. Nor does a card in the
-  initialization phase, which performs each of its actions once: the validator
-  refuses `once: false` there too.
+  initialization phase, which performs each of its actions once: a document
+  that says `once: false` there is read as `once: true`, and the validator
+  refuses one set in code.
 * **One actor reacting to another is a reference, not a coincidence.**
   "Swerve once NPC1 has cut in" is a `Lane Change` clip on the ego track whose
   trigger is an **Action state** condition naming NPC1's cut-in and the state

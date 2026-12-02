@@ -131,7 +131,11 @@ class TestTriggerCycles:
                     {"type": "elapsed_time", "params": {"duration_seconds": 5}},
                 ],
             },
-            {"type": "not", "children": [_waits("a_two")]},
+            {
+                "type": "not",
+                "params": {"holds_when_pending": True},
+                "children": [_waits("a_two")],
+            },
             _waits("a_two", "standbyState"),
         ],
         ids=["any", "not", "standby"],
@@ -145,39 +149,85 @@ class TestTriggerCycles:
         assert "a_one -> a_two -> a_one" in issues[0].message
         assert validate_document(document).ok
 
-    def test_an_any_of_one_child_is_needed(self) -> None:
-        trigger = {"type": "any", "children": [_waits("a_two")]}
+    def test_a_default_not_waits_while_its_child_is_pending(self) -> None:
+        """A NOT without holds_when_pending stays pending with its child."""
+        trigger = {"type": "not", "children": [_waits("a_two")]}
         document = _document({"a_one": trigger, "a_two": _waits("a_one")})
-        assert [i.severity for i in _cycle_issues(document)] == ["error"]
+        issues = _cycle_issues(document)
+        assert [(i.severity, i.object_id) for i in issues] == [("error", "a_one")]
+        assert not validate_document(document).ok
 
-    def test_a_deadlock_inside_a_wider_cycle_reports_both(self) -> None:
-        """a_one and a_two deadlock; a_three joins them only through an Any."""
+    def test_an_any_whose_every_branch_waits_in_the_cycle_is_needed(self) -> None:
+        trigger = {
+            "type": "any",
+            "children": [_waits("a_two"), _waits("a_three", "runningState")],
+        }
         document = _document(
             {
-                "a_one": {
-                    "type": "all",
-                    "children": [
-                        _waits("a_two"),
-                        {
-                            "type": "any",
-                            "children": [
-                                _waits("a_three"),
-                                {
-                                    "type": "elapsed_time",
-                                    "params": {"duration_seconds": 1},
-                                },
-                            ],
-                        },
-                    ],
-                },
+                "a_one": trigger,
                 "a_two": _waits("a_one"),
                 "a_three": _waits("a_one"),
             }
         )
         issues = _cycle_issues(document)
+        assert [i.severity for i in issues] == ["error"]
+        assert "'a_one', 'a_two', 'a_three'" in issues[0].message
+
+    def test_an_any_of_one_child_is_needed(self) -> None:
+        trigger = {"type": "any", "children": [_waits("a_two")]}
+        document = _document({"a_one": trigger, "a_two": _waits("a_one")})
+        assert [i.severity for i in _cycle_issues(document)] == ["error"]
+
+    @staticmethod
+    def _a_one_waits_on_a_two_and_maybe_a_three() -> dict[str, Any]:
+        return {
+            "type": "all",
+            "children": [
+                _waits("a_two"),
+                {
+                    "type": "any",
+                    "children": [
+                        _waits("a_three"),
+                        {"type": "elapsed_time", "params": {"duration_seconds": 1}},
+                    ],
+                },
+            ],
+        }
+
+    def test_a_deadlock_inside_a_wider_cycle_reports_both(self) -> None:
+        """a_one and a_two deadlock; a_three joins them only through Anys."""
+        maybe_a_one = {
+            "type": "any",
+            "children": [
+                _waits("a_one"),
+                {"type": "elapsed_time", "params": {"duration_seconds": 2}},
+            ],
+        }
+        document = _document(
+            {
+                "a_one": self._a_one_waits_on_a_two_and_maybe_a_three(),
+                "a_two": _waits("a_one"),
+                "a_three": maybe_a_one,
+            }
+        )
+        issues = _cycle_issues(document)
         assert [i.severity for i in issues] == ["error", "warning"]
         assert "a_one -> a_two -> a_one" in issues[0].message
-        assert "a_one -> a_three -> a_one" in issues[1].message
+        assert "a_three" not in issues[0].message
+        assert "a_three -> a_one -> a_three" in issues[1].message
+
+    def test_an_action_waiting_only_on_the_deadlock_is_in_it(self) -> None:
+        """a_three's own trigger needs a_one, so it never fires either."""
+        document = _document(
+            {
+                "a_one": self._a_one_waits_on_a_two_and_maybe_a_three(),
+                "a_two": _waits("a_one"),
+                "a_three": _waits("a_one"),
+            }
+        )
+        issues = _cycle_issues(document)
+        assert [i.severity for i in issues] == ["error"]
+        assert "'a_one', 'a_two', 'a_three'" in issues[0].message
 
     def test_the_editor_shows_the_cycle(self, tmp_path: Path) -> None:
         """The layout is left alone and the draft still opens."""
@@ -300,6 +350,20 @@ class TestColumnHint:
 
 
 class TestInitOnce:
+    @pytest.mark.parametrize("key", ["phase", "timing"])
+    def test_a_stored_once_false_on_an_init_action_reads_as_true(
+        self, key: str
+    ) -> None:
+        """The editor offers no box to clear it, so reading it fixes it."""
+        document = _document({"a_one": None})
+        raw = document.to_yaml_dict()
+        raw["actions"][0].pop("phase")
+        raw["actions"][0].update({key: "init", "once": False})
+        reread = ScenarioDocument.model_validate(load_yaml(dump_yaml(raw)))
+        assert reread.actions[0].phase == "init"
+        assert reread.actions[0].once
+        assert validate_document(reread).ok
+
     def _init_action(self, once: bool) -> ScenarioDocument:
         document = _document({"a_one": None})
         document.actions[0].phase = "init"

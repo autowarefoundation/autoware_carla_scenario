@@ -1064,7 +1064,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
             f"{path}.once",
             f"{spec.title} is in the initialization phase, which performs each "
             "action once, so it cannot fire again (once: false). Set once to "
-            "true, or move the action onto the tick loop.",
+            "true -- the editor does when it reads the document -- or move the "
+            "action onto the tick loop.",
             node.id,
         )
 
@@ -2070,31 +2071,31 @@ def _check_step_order(out: _Collector, document: ScenarioDocument) -> None:
             )
 
 
-#: The compositions under which a referenced action is not needed: a NOT
-#: holds while it has *not* reached the state, and an ANY of two or more
-#: children holds on another branch.
-_OPTIONAL_COMPOSITIONS = frozenset({"any", "not"})
+def _blocked(node: ConditionNode, stuck: set[str]) -> bool:
+    """Whether the condition tree *node* cannot hold before an action in
+    *stuck* has fired.
 
-
-def _trigger_waits(node: ConditionNode, required: bool = True) -> dict[str, bool]:
-    """Action id -> whether the condition tree *node* needs that action to fire.
-
-    Needed means reached through nothing but ALL, STICKY and PERSISTENT (and an
-    ANY of one child) and waiting on a state an action reaches only once it
-    fires: an Action State of Standby holds before it has.  An id the tree
-    names in several places is needed if any of them needs it.
+    An Action State waits on its action unless the state is Standby, which
+    holds before the action fires.  ALL, STICKY, PERSISTENT (and any other
+    composition) are blocked by a blocked child; ANY only when every child
+    is; NOT only when it does not hold while its child is pending
+    (``holds_when_pending``, off by default): the default one stays pending
+    while its child is.
     """
-    found: dict[str, bool] = {}
-    standby = node.type == "action_state" and (
-        str(node.params.get("state") or "") == ActionState.STANDBY.value
-    )
-    for ref in condition_refs(node, "action"):
-        found[ref] = found.get(ref, False) or (required and not standby)
-    optional = node.type == "not" or (node.type == "any" and len(node.children) > 1)
-    for child in node.children:
-        for ref, needed in _trigger_waits(child, required and not optional).items():
-            found[ref] = found.get(ref, False) or needed
-    return found
+    refs = condition_refs(node, "action")
+    if refs:
+        standby = node.type == "action_state" and (
+            str(node.params.get("state") or "") == ActionState.STANDBY.value
+        )
+        if not standby and any(ref in stuck for ref in refs):
+            return True
+    if node.type == "any":
+        return bool(node.children) and all(
+            _blocked(child, stuck) for child in node.children
+        )
+    if node.type == "not" and _holds_when_pending(node):
+        return False
+    return any(_blocked(child, stuck) for child in node.children)
 
 
 def _cycle_sets(edges: dict[str, set[str]], order: dict[str, int]) -> list[set[str]]:
@@ -2158,11 +2159,17 @@ def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
     An action waiting on its own completion is :func:`_check_condition`'s;
     this is the same deadlock through other actions: ``a_one`` waits on
     ``a_two`` completing and ``a_two`` on ``a_one``, so neither fires first.
-    An error when every link of the cycle is needed (:func:`_trigger_waits`);
-    a warning when one sits under an ANY or a NOT, or waits for Standby: the
-    cycle need not keep the actions from firing, but none of them can be drawn
-    after everything it waits on, and the canvas leaves their layout as it is
-    (:meth:`~.models.ScenarioDocument.enforce_dependency_order`).
+
+    The actions that never fire are the largest set each of whose triggers is
+    :func:`_blocked` by the set itself: start from every triggered action and
+    drop the ones that could fire, until none can.  Each cycle among what is
+    left is an error.  A cycle of references that is not among them -- one
+    link under an ANY with another way to hold, a NOT that holds while its
+    child is pending, or a wait for Standby -- is a warning: the actions can
+    fire, but none of them can be drawn after everything it waits on, and the
+    canvas leaves their layout as it is
+    (:meth:`~.models.ScenarioDocument.enforce_dependency_order`).  An action
+    that only waits on a cycle is not reported again.
 
     Only triggers are walked, as :meth:`~.models.ScenarioDocument.action_dependencies`
     walks them: a waypoint condition holds its entity at a vertex once its
@@ -2171,28 +2178,38 @@ def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
     order: dict[str, int] = {}
     for index, action in enumerate(document.actions):
         order.setdefault(action.id, index)
-    waits: dict[str, dict[str, bool]] = {}
+    triggers: dict[str, ConditionNode] = {}
     for action in document.actions:
-        if action.trigger is None or action.id in waits:
-            continue
-        waits[action.id] = {
-            ref: needed
-            for ref, needed in _trigger_waits(action.trigger).items()
+        if action.trigger is not None:
+            triggers.setdefault(action.id, action.trigger)
+    edges = {
+        action_id: {
+            ref
+            for node in trigger.walk()
+            for ref in condition_refs(node, "action")
             # A self-reference is _check_condition's error; an unknown id is
             # _check_field's.
-            if ref in order and ref != action.id
+            if ref in order and ref != action_id
         }
-    needed_edges = {a: {r for r, n in e.items() if n} for a, e in waits.items()}
-    all_edges = {a: set(e) for a, e in waits.items()}
+        for action_id, trigger in triggers.items()
+    }
+
+    stuck = set(triggers)
+    while True:
+        firing = {a for a in stuck if not _blocked(triggers[a], stuck)}
+        if not firing:
+            break
+        stuck -= firing
+    stuck_edges = {a: edges[a] & stuck for a in stuck}
 
     def names(members: set[str]) -> str:
         return ", ".join(repr(a) for a in sorted(members, key=lambda a: order[a]))
 
     deadlocked: list[set[str]] = []
-    for members in _cycle_sets(needed_edges, order):
+    for members in _cycle_sets(stuck_edges, order):
         deadlocked.append(members)
         first = min(members, key=lambda a: order[a])
-        cycle = _path(first, first, needed_edges, members, order)
+        cycle = _path(first, first, stuck_edges, members, order)
         out.error(
             f"actions[{order[first]}].trigger",
             f"Triggers wait on each other in a cycle: {' -> '.join(cycle)}. "
@@ -2201,25 +2218,19 @@ def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
             "outside the cycle.",
             first,
         )
-    for members in _cycle_sets(all_edges, order):
+    for members in _cycle_sets(edges, order):
         if members in deadlocked:
             continue
-        # Not every edge inside is needed, or the needed edges alone would
-        # connect the same set: start the cycle shown on one that is not.
-        source, target = min(
-            (
-                (a, r)
-                for a in members
-                for r in all_edges.get(a, ())
-                if r in members and r not in needed_edges[a]
-            ),
-            key=lambda edge: (order[edge[0]], order[edge[1]]),
-        )
-        cycle = [source, *_path(target, source, all_edges, members, order)]
+        # Not all of them are stuck, or the stuck ones alone would form this
+        # same set: start the cycle shown at one that can fire.
+        source = min(members - stuck, key=lambda a: order[a])
+        target = min(edges[source] & members, key=lambda a: order[a])
+        cycle = [source, *_path(target, source, edges, members, order)]
         out.warn(
             f"actions[{order[source]}].trigger",
             f"Triggers refer to each other in a cycle: {' -> '.join(cycle)}. "
-            "Not every link is needed -- one sits under an Any or a Not, or "
+            "Not every link is needed -- one sits under an Any with another "
+            "way to hold, or a Not that holds while its child is pending, or "
             f"waits for Standby -- so the cycle need not keep {names(members)} "
             "from firing, but none of them can be drawn after everything it "
             "waits on.",

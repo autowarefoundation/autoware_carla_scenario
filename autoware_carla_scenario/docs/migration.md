@@ -1,5 +1,14 @@
 # Migrating
 
+## Scenario documents read integers as YAML 1.2
+
+A scenario document reads integers as YAML 1.2 does (#2771,
+[Save Draft vs Export Wheelhouse](scenario_editor.md#save-draft-vs-export-wheelhouse)):
+an unquoted all-digit value with a leading zero, such as `09` or `0123`, is
+now a decimal integer, where YAML 1.1 read it as text (`09`) or octal
+(`0123` is 83), so a text parameter loses the leading zero; quote such values
+(`'09'`). A repeated mapping key is now refused.
+
 ## T4Scenes follow tier4/T4Scene's contract
 
 The T4Scenes a run writes (`.t4scene.pb`) and sends a policy
