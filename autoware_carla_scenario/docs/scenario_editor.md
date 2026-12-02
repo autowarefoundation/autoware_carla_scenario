@@ -1441,7 +1441,7 @@ not needing to know which Python the target runs before exporting.
 | What | Pinned by |
 | --- | --- |
 | `autoware-carla-scenario` | exact version, or an exact commit SHA (see [How the framework is pinned](#how-the-framework-is-pinned)) |
-| `typesafe-carla` | the framework's own requirement (`>=0.8.7,<0.9`), locked in `uv.lock` like everything else |
+| `typesafe-carla` | the framework's own requirement (`>=0.8.15,<0.9`), locked in `uv.lock` like everything else |
 | Python | `.python-version`, exact patch version |
 | uv | `[tool.uv] required-version`, when uv's version could be read |
 | Where it installs | `[tool.uv] required-environments`: Linux x86_64 and aarch64 under every interpreter the wheelhouse is built for, so `uv.lock` never picks a release that lacks a wheel or an sdist for one of them |
