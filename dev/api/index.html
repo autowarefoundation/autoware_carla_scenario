@@ -3457,11 +3457,15 @@ the separate <code>scene_to_scenario_transpiler</code> package (<code>scenario-i
 <tbody>
 <tr>
 <td><code>CameraSensorBase</code>, <code>CameraSensorConfig</code></td>
-<td>Provider-agnostic camera sensor interface.</td>
+<td>Provider-agnostic camera sensor interface. The config refuses what a driver camera refuses: an image size that is not a positive whole number (kept as an int), an fps that is not positive and finite, a <code>fov</code> outside (0, 180) degrees, a mount that is not finite.</td>
 </tr>
 <tr>
 <td><code>CarlaCameraSensor</code>, <code>CarlaCameraSensorConfig</code></td>
-<td>CARLA RGB camera implementation, used by the driver rig.</td>
+<td>CARLA RGB camera implementation, used by the driver rig; its config is checked as <code>CameraSensorConfig</code>'s.</td>
+</tr>
+<tr>
+<td><code>CarlaLidarSensor</code>, <code>CarlaLidarSensorConfig</code></td>
+<td>CARLA ray-cast LiDAR, used by the driver rig. The config refuses fewer than half a point per laser per tick (<code>points_per_second</code> below <code>10 × channels</code>, which CARLA sweeps empty) and a field of view outside <code>-90 &lt;= lower_fov_deg &lt; upper_fov_deg &lt;= 90</code> (<a href="../driver_interface/#lidar">LiDAR</a>).</td>
 </tr>
 </tbody>
 </table>
@@ -4263,7 +4267,7 @@ packages, in <code>autoware_carla_scenario.examples.run</code> unless noted:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 10:24:44 UTC"><span class="timeago" datetime="2026-12-02T10:24:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 10:24:44 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 11:15:24 UTC"><span class="timeago" datetime="2026-12-02T11:15:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 11:15:24 UTC">2026-12-02</span>
   </span>
 
     
