@@ -9,7 +9,8 @@ it.  This module answers with the ramp to start now
 (:class:`~._speed_profile.SpeedRamp`: a target speed and a rate); the next
 tick asks again from where the entity then is, so only the first part of a
 plan is ever followed, and the plan closes the loop on the partner's actual
-progress.
+progress.  The ramp need not start now: :attr:`ArrivalPlan.delay` may put its
+start between two ticks.
 
 **With a final speed** the profile is, in order of preference:
 
@@ -19,18 +20,35 @@ progress.
    ``vf T + (v0 - vf) t / 2`` with the ramp ``t`` seconds long, so
    ``t = 2 (D - vf T) / (v0 - vf)``, taken when ``0 < t <= T`` and the rate
    ``|vf - v0| / t`` is within its limit;
-2. otherwise three phases at the limits: ramp to a cruise speed ``vc`` at
+2. otherwise, when the entity has time to spare, ``v0`` held for ``w``
+   seconds, then the ramp to ``vf`` at the full rate ``a`` (``ta = |vf - v0|
+   / a`` seconds long), then ``vf`` held.  It covers ``vf T + (v0 - vf)(w +
+   ta / 2)``, so the latest moment to start that ramp is, in closed form,
+
+       ``w = (D - vf T) / (v0 - vf) - ta / 2``  (``0 <= w <= T - ta``),
+
+   and the ramp is started exactly then (:func:`latest_ramp_delay`), not on
+   the tick before or after it.  An entity launched from rest at its limit
+   is then on its plan to the millimetre, and a caller that keeps a plan
+   while it still arrives on time (as Arrive Together does) never has to
+   correct it.  *overrun* lets the ramp end a little after ``T`` -- into a
+   steady state that follows, where the point after it is still reached on
+   time -- so an entity a little ahead of a ramp at the limit waits a moment
+   instead of braking;
+3. otherwise three phases at the limits: ramp to a cruise speed ``vc`` at
    full rate, hold it, ramp to ``vf`` at full rate on arrival.  It covers
    ``vc T - (vc - v0)|vc - v0| / 2a1 - (vc - vf)|vc - vf| / 2a2``, which
    grows with ``vc`` wherever the two ramps fit in the time (its slope is the
    time left to cruise), so ``vc`` is found by bisection.  As the entity
-   cruises on, the single ramp of 1 becomes possible at exactly the limit,
-   which is the second ramp of this profile: the two agree.
+   cruises on, profile 2 becomes possible, and agrees with this one's last
+   ramp.  Should it still be missed by rounding, a cruise with less than a
+   tick (*tick*) left starts its last ramp at once, a little gentler than
+   the limit, spread over the time left.
 
-Re-planned once a tick, the switch from the cruise to the last ramp would
-fall up to a tick late and need a rate a little above the limit; a cruise
-with less than a tick (*tick*) left starts its last ramp at once instead, a
-little gentler than the limit, spread over the time left.
+With ``hold=True`` profile 2 comes first: the entity keeps its speed (stands,
+from rest) and changes to the final speed at the full rate at the latest
+moment -- how a Euro NCAP crossing target launches at its run-up
+acceleration -- whenever that arrives on time.
 
 **Without a final speed** it is a ramp at full rate to the cruise speed that
 covers the distance in the time, then that speed held: the least change of
@@ -48,7 +66,7 @@ from __future__ import annotations
 import math
 from typing import Optional
 
-__all__ = ["ARRIVAL_SLACK_M", "ArrivalPlan", "plan_arrival"]
+__all__ = ["ARRIVAL_SLACK_M", "ArrivalPlan", "latest_ramp_delay", "plan_arrival"]
 
 #: How far (m) a plan may miss the point and still be on time: a single
 #: ramp's start falls on a tick, so the profile's distance can be off by the
@@ -73,6 +91,8 @@ class ArrivalPlan:
             the limits allow.
         error: How far (m) short of the point the plan arrives at the time
             (negative: past it).
+        delay: How long (s) from now the ramp starts; the speed is held
+            until then (0: at once).
     """
 
     target: float
@@ -80,18 +100,28 @@ class ArrivalPlan:
     cruise: float
     reachable: bool
     error: float
+    delay: float
 
-    def __init__(self, target: float, rate: float, cruise: float, error: float) -> None:
+    def __init__(
+        self,
+        target: float,
+        rate: float,
+        cruise: float,
+        error: float,
+        delay: float = 0.0,
+    ) -> None:
         self.target = float(target)
         self.rate = float(rate)
         self.cruise = float(cruise)
         self.error = float(error)
+        self.delay = max(0.0, float(delay))
         self.reachable = abs(error) <= ARRIVAL_SLACK_M
 
     def __repr__(self) -> str:
         return (
             f"ArrivalPlan(target={self.target:.3f}, rate={self.rate:.3f}, "
-            f"cruise={self.cruise:.3f}, reachable={self.reachable})"
+            f"cruise={self.cruise:.3f}, delay={self.delay:.4f}, "
+            f"reachable={self.reachable})"
         )
 
 
@@ -176,6 +206,42 @@ def _ramp_then_hold(v0: float, target: float, rate: float, time: float) -> float
     return 0.5 * (v0 + target) * took + target * (time - took)
 
 
+def latest_ramp_delay(
+    speed: float,
+    distance: float,
+    time: float,
+    final_speed: float,
+    rate: float,
+    overrun: float = 0.0,
+) -> Optional[float]:
+    """How long (s) to hold *speed* before ramping to *final_speed* at
+    *rate* (then holding it) to cover *distance* in *time* exactly, or
+    ``None`` when that profile cannot (no change of speed to make, the
+    ramp would have to have started already, or it would not end in time).
+
+    The closed form of the module: ``w = (D - vf T) / (v0 - vf) - ta / 2``,
+    ``ta = |vf - v0| / rate``, taken when ``0 <= w <= T - ta + overrun`` (to
+    within a nanosecond, clamped into it).  *overrun* (s) lets the ramp end
+    that much after *time*: where the final speed is then held on to a
+    point further on (a steady state), the profile still reaches that point
+    on time -- ``vf T + (v0 - vf)(w + ta / 2)`` is the same equation with
+    the steady state added to both sides -- only its first moments are not
+    yet at the final speed.
+    """
+    change = final_speed - speed
+    if abs(change) <= 1e-9 or rate <= 0.0:
+        none: Optional[float] = None
+        return none
+    took = abs(change) / rate
+    wait = (distance - final_speed * time) / (speed - final_speed) - 0.5 * took
+    late = max(0.0, overrun)
+    if wait < -1e-9 or wait + took > time + late + 1e-9:
+        missing: Optional[float] = None
+        return missing
+    found: float = min(max(wait, 0.0), max(time - took + late, 0.0))
+    return found
+
+
 def plan_arrival(
     speed: float,
     distance: float,
@@ -185,6 +251,8 @@ def plan_arrival(
     max_deceleration: float,
     max_speed: float,
     tick: float = 0.0,
+    hold: bool = False,
+    overrun: float = 0.0,
 ) -> ArrivalPlan:
     """The ramp to start now to cover *distance* in *time* (see the module).
 
@@ -198,9 +266,17 @@ def plan_arrival(
         max_deceleration: The most it may fall (m/s², > 0).
         max_speed: The most it may be (m/s, > 0).
         tick: How long (s) until the plan is next made: a cruise with less
-            than this left before its last ramp starts that ramp now, at the
-            (slightly gentler) rate that still arrives on time, rather than a
+            than this left before its last ramp starts that ramp within it,
+            at the limit (:attr:`ArrivalPlan.delay` from now), rather than a
             tick late at a rate above the limit.
+        hold: With a final speed, keep the speed and change to the final
+            speed at the full rate at the latest moment
+            (:func:`latest_ramp_delay`), whenever that arrives on time,
+            rather than ramp at the gentlest rate now.
+        overrun: How long (s) past *time* that change at the full rate may
+            end (:func:`latest_ramp_delay`): for a final speed held on to a
+            point beyond (a steady state), so an entity a little ahead of
+            its plan waits a moment longer instead of braking.
 
     Returns:
         The plan; its :attr:`~ArrivalPlan.reachable` says whether it arrives
@@ -219,6 +295,15 @@ def plan_arrival(
         # No time left: as fast as allowed (or the final speed), late.
         late = vf if has_final else cap
         return ArrivalPlan(late, _rate(v0, late, up, down), late, distance)
+    latest: Optional[float] = None
+    if has_final:
+        latest = latest_ramp_delay(
+            v0, distance, time, vf, _rate(v0, vf, up, down), overrun
+        )
+    if hold and latest is not None:
+        # Held, then the change at the full rate at the latest moment.
+        wait: float = latest
+        return ArrivalPlan(vf, _rate(v0, vf, up, down), vf, 0.0, wait)
     if has_final:
         # 1. One ramp to the final speed, then the final speed held.
         if abs(v0 - vf) <= 1e-9:
@@ -230,7 +315,12 @@ def plan_arrival(
                 rate = abs(vf - v0) / took
                 if rate <= _rate(v0, vf, up, down) * (1.0 + 1e-9):
                     return ArrivalPlan(vf, rate, vf, 0.0)
-    # 2. Ramps at the limits about a cruise speed.
+    if latest is not None:
+        # 2. The speed held, then the change at the full rate at the latest
+        # moment (possibly between two ticks): on the plan exactly.
+        due: float = latest
+        return ArrivalPlan(vf, _rate(v0, vf, up, down), vf, 0.0, due)
+    # 3. Ramps at the limits about a cruise speed.
     profile = _Profile(v0, vf, has_final, time, up, down)
     best = min(v0, cap)
     if has_final and profile.busy(vf) < profile.busy(best):

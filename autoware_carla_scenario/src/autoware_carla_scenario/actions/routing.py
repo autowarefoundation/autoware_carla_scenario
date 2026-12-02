@@ -811,7 +811,9 @@ class RoutingAction(TrajectoryRun):
         walker: PedestrianEntity = pedestrian
         self._walk_route(world, walker)
 
-    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+    def _retime_path(
+        self, target_speed: float, rate: float, at: float, delay: float = 0.0
+    ) -> str:
         """Change the pace of a ``follow``/``position`` run under way
         (:meth:`TrajectoryRun._retime_path`); a ``driver`` run's pace is its
         driver's, set by a target speed, and is not retimed."""
@@ -822,7 +824,7 @@ class RoutingAction(TrajectoryRun):
                 "position mode"
             )
         # Named, not super(), as _stopped is.
-        return TrajectoryRun._retime_path(self, target_speed, rate, at)
+        return TrajectoryRun._retime_path(self, target_speed, rate, at, delay)
 
     def _path_position(
         self, x: float, y: float, at: float

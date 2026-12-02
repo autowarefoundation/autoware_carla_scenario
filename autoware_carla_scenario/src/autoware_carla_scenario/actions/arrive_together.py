@@ -45,6 +45,7 @@ from ._path_crossing import (
     meeting_offset,
     point_along,
 )
+from ._speed_profile import SpeedRamp
 from .base import BaseAction, TickTiming, control_holding
 
 if TYPE_CHECKING:
@@ -52,7 +53,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ArriveTogetherAction", "MeetingPoint"]
+__all__ = ["ArrivalStart", "ArriveTogetherAction", "MeetingPoint"]
 
 #: Below this speed (m/s) the partner is standing: it has no time of arrival,
 #: and the entity's pace is left as it is until it moves.
@@ -60,12 +61,30 @@ PARTNER_STANDSTILL_MPS = 0.1
 #: A point further than this (m) from the entity's path is warned about: the
 #: entity arrives where the point projects onto its path.
 OFF_PATH_WARN_M = 3.0
+#: Bisection steps of :func:`_time_to_cover`: 60 halvings take any interval
+#: of time to well below a microsecond.
+_BISECTIONS = 60
 #: How long (s) a plan has to stay short of the point before that is warned
 #: about: a ramp's start falls on a tick, which a plan corrects on the next.
 UNREACHABLE_WARN_S = 1.0
 #: How far (m) the straight line a partner driven along no path is taken to
 #: follow reaches ahead of it (``meet="paths_cross"``).
 PARTNER_RAY_M = 300.0
+#: Over how long (s) the partner's measured speed is averaged for its time
+#: of arrival: a speed read once a tick carries the simulator's noise, which
+#: a plan made from it every tick would chase.
+PARTNER_SPEED_WINDOW_S = 0.5
+#: How late or early (in ticks) the plan in force may predict the entity's
+#: arrival before it is made again: inside this dead band it is kept, so
+#: noise in the partner's time of arrival does not jerk the entity about.
+ARRIVAL_DEAD_BAND_TICKS = 0.5
+#: The least dead band (s), for a world that reports no tick.
+ARRIVAL_DEAD_BAND_MIN_S = 1e-3
+#: How many ticks into the steady state the last ramp to the final speed may
+#: end (``overrun`` of :func:`~._arrival_plan.plan_arrival`): an entity a
+#: little ahead of a ramp at its limit then waits a moment, rather than
+#: braking and ramping back up.
+RAMP_OVERRUN_TICKS = 2.0
 
 
 class MeetingPoint(enum.Enum):
@@ -76,6 +95,18 @@ class MeetingPoint(enum.Enum):
     #: Where the partner's path first crosses the entity's, found as the run
     #: begins (see :class:`ArriveTogetherAction`).
     PATHS_CROSS = "paths_cross"
+
+
+class ArrivalStart(enum.Enum):
+    """How an :class:`ArriveTogetherAction` changes its entity's speed to the
+    final speed (see ``start``)."""
+
+    #: At the gentlest constant rate that arrives on time, from now.
+    GENTLE = "gentle"
+    #: Keep the speed (stand, from rest), then change to the final speed at
+    #: the full rate at the latest moment that still arrives on time: a Euro
+    #: NCAP target launched at its run-up acceleration.
+    HOLD = "hold"
 
 
 class _Outcome:
@@ -184,8 +215,29 @@ class ArriveTogetherAction(BaseAction):
     (:func:`~._arrival_plan.plan_arrival`: with a final speed, one ramp to it
     at the gentlest rate that arrives on time, then constant; when that
     cannot be, ramps at the limits about a cruise speed), and the run is
-    retimed to its first ramp.  Re-planned every tick, the plan closes the
+    retimed to its first ramp -- which may start between two ticks (a ramp
+    at the limit started at exactly the moment the closed form gives, see
+    :mod:`._arrival_plan`).  Re-planned every tick, the plan closes the
     loop on the partner's actual progress.
+
+    **Stability.**  The partner's speed is averaged over the last
+    :data:`PARTNER_SPEED_WINDOW_S` seconds, and the plan in force is kept --
+    not made again -- while it still predicts the entity's arrival within
+    half a tick of the partner's (:data:`ARRIVAL_DEAD_BAND_TICKS`), it ends
+    at the final speed (when there is one) and nothing else has retimed the
+    run.  A plan made again on every reading would answer the noise in a
+    measured speed with a brake and a ramp the limits cannot undo in time
+    (an entity ahead is slowed gently; one behind cannot go beyond its
+    limit), always arriving late.
+
+    **Start.**  With ``start=ArrivalStart.HOLD`` and a final speed the
+    entity keeps its speed -- stands, from rest -- and changes to the final
+    speed at the full rate (*max_acceleration_mps2* up,
+    *max_deceleration_mps2* down) at the latest moment that arrives on time;
+    with ``GENTLE`` (default) it ramps at the gentlest rate that does, from
+    now.  Placed exactly its run-up and steady state before its point, a
+    Euro NCAP target launches the same way either way; ``HOLD`` keeps the
+    run-up acceleration wherever it stands.
 
     **Final speed and steady state.**  The final speed is *final_speed_ms*,
     or the partner's speed plus *final_speed_delta_ms*, or times
@@ -232,6 +284,8 @@ class ArriveTogetherAction(BaseAction):
         max_acceleration_mps2: The most the entity's speed may rise (m/s²).
         max_deceleration_mps2: The most it may fall (m/s²).
         max_speed_ms: The most it may be (m/s).
+        start: How it changes to the final speed: gently from now, or held
+            then at the full rate at the latest moment.
         partner_reference_ahead_m: ``meet=PATHS_CROSS``: the partner's
             reference point this far (m) ahead of its origin.
         across_partner_m: ``meet=PATHS_CROSS``: the entity's point this far
@@ -270,6 +324,7 @@ class ArriveTogetherAction(BaseAction):
     _max_acceleration: float
     _max_deceleration: float
     _max_speed: float
+    _start: ArrivalStart
     _partner_ahead: float
     _across: float
     _actor_ahead: float
@@ -287,6 +342,8 @@ class ArriveTogetherAction(BaseAction):
     _partner_target_s: Optional[float]
     _short_since: Optional[float]
     _plan: Optional[ArrivalPlan]
+    _committed: Optional[SpeedRamp]
+    _speeds: list[tuple[float, float]]
     _said: set[str]
 
     def __init__(
@@ -332,6 +389,7 @@ class ArriveTogetherAction(BaseAction):
         max_acceleration_mps2: float = 3.0,
         max_deceleration_mps2: float = 6.0,
         max_speed_ms: float = 30.0,
+        start: ArrivalStart = ArrivalStart.GENTLE,
         partner_reference_ahead_m: float = 0.0,
         across_partner_m: float = 0.0,
         actor_reference_ahead_m: float = 0.0,
@@ -441,6 +499,7 @@ class ArriveTogetherAction(BaseAction):
         self._max_acceleration = float(max_acceleration_mps2)
         self._max_deceleration = float(max_deceleration_mps2)
         self._max_speed = float(max_speed_ms)
+        self._start = start
         self._partner_ahead = float(partner_reference_ahead_m)
         self._across = float(across_partner_m)
         self._actor_ahead = float(actor_reference_ahead_m)
@@ -464,6 +523,8 @@ class ArriveTogetherAction(BaseAction):
         self._partner_target_s = None
         self._short_since = None
         self._plan = None
+        self._committed = None
+        self._speeds = []
         self._said = set()
 
     def reset(self) -> None:
@@ -569,7 +630,8 @@ class ArriveTogetherAction(BaseAction):
                 "no_partner", f"its partner '{self._partner}' is not in the scene"
             )
             return
-        partner_left, partner_speed = partner
+        partner_left, measured = partner
+        partner_speed = self._average_speed(at, measured)
         if partner_left <= self._partner_tolerance:
             self._finish(
                 f"'{self._partner}' reached its point at t={at:.2f} s, with "
@@ -607,25 +669,86 @@ class ArriveTogetherAction(BaseAction):
                 if left <= hold_distance:
                     self._begin_steady(driving, pace, kept, at, eta, left)
                     return
+        tick = tick_seconds(world)
+        distance = left - steady_distance
+        time = eta - steady_time
+        overrun = 0.0
+        if self._steady_time is not None:
+            # Into a steady state its partner's time of arrival begins: the
+            # entity's own arrival after it is still on time.
+            overrun = min(steady_time, RAMP_OVERRUN_TICKS * tick)
+        if self._keeps_plan(pace, at, distance, time, final, tick, overrun):
+            return
         plan = plan_arrival(
             pace,
-            left - steady_distance,
-            eta - steady_time,
+            distance,
+            time,
             final,
             self._max_acceleration,
             self._max_deceleration,
             self._max_speed,
-            tick_seconds(world),
+            tick,
+            self._start is ArrivalStart.HOLD,
+            overrun,
         )
         self._plan = plan
-        why = driving._retime_path(plan.target, plan.rate, at)
+        why = driving._retime_path(plan.target, plan.rate, at, plan.delay)
         if why:
             self._finish(
                 f"the path speed of '{self._entity_name}' cannot be changed: {why}",
                 warn=True,
             )
             return
+        self._committed = SpeedRamp(at + plan.delay, pace, plan.target, plan.rate)
         self._watch_reach(plan, at, left, eta)
+
+    def _average_speed(self, at: float, measured: float) -> float:
+        """The partner's speed (m/s) averaged over the last
+        :data:`PARTNER_SPEED_WINDOW_S` seconds, *measured* now included."""
+        kept: list[tuple[float, float]] = []
+        for sample in self._speeds:
+            when, _speed = sample
+            if at - when < PARTNER_SPEED_WINDOW_S - 1e-9 and when <= at:
+                kept.append(sample)
+        kept.append((at, measured))
+        self._speeds = kept
+        total = 0.0
+        for sample in kept:
+            _when, speed = sample
+            total += speed
+        return total / len(kept)
+
+    def _keeps_plan(
+        self,
+        pace: float,
+        at: float,
+        distance: float,
+        time: float,
+        final: Optional[float],
+        tick: float,
+        overrun: float,
+    ) -> bool:
+        """Whether the plan in force still arrives on time (see the class's
+        *Stability*): it covers *distance* within the dead band of *time*,
+        ends at *final* (when given) by then (or *overrun* seconds after),
+        and is the run's pace still."""
+        committed = self._committed
+        if committed is None or time <= 0.0:
+            return False
+        ramp: SpeedRamp = committed
+        if abs(ramp.speed_at(at) - pace) > 1e-6:
+            # Retimed by something else since.
+            return False
+        if ramp.target < PARTNER_STANDSTILL_MPS:
+            return False
+        if ramp.end > at + time + overrun + 1e-9:
+            return False
+        if final is not None:
+            wanted: float = final
+            if abs(ramp.target - wanted) > max(0.01, 0.005 * wanted):
+                return False
+        band = max(ARRIVAL_DEAD_BAND_TICKS * tick, ARRIVAL_DEAD_BAND_MIN_S)
+        return abs(_time_to_cover(ramp, at, distance) - at - time) <= band
 
     def _watch_reach(
         self, plan: ArrivalPlan, at: float, left: float, eta: float
@@ -665,7 +788,7 @@ class ArriveTogetherAction(BaseAction):
         rate = self._max_acceleration
         if kept < pace:
             rate = self._max_deceleration
-        why = driving._retime_path(kept, rate, at)
+        why = driving._retime_path(kept, rate, at, 0.0)
         if why:
             self._finish(
                 f"the path speed of '{self._entity_name}' cannot be changed: {why}",
@@ -673,6 +796,7 @@ class ArriveTogetherAction(BaseAction):
             )
             return
         self._steady = True
+        self._committed = None
         self._kept_final = kept
         logger.info(
             "%s: steady state from t=%.2f s: '%s' holds %.2f m/s for its last "
@@ -903,6 +1027,29 @@ class ArriveTogetherAction(BaseAction):
             # Behind it: passed.
             distance = -distance
         return (distance, speed)
+
+
+def _time_to_cover(ramp: SpeedRamp, at: float, distance: float) -> float:
+    """The scenario time at which *ramp* (then its target speed held) has
+    gone *distance* metres from scenario time *at*: its distance is
+    monotonic in time, so bisected (``inf`` for a ramp that stops short).
+    A *distance* behind (negative) was gone that long ago at the speed now."""
+    if distance <= 0.0:
+        return at + distance / max(ramp.speed_at(at), PARTNER_STANDSTILL_MPS)
+    start = ramp.distance_at(at)
+    low = at
+    high = max(at, ramp.end) + 1.0
+    if ramp.target > 0.0:
+        high += distance / ramp.target
+    if ramp.distance_at(high) - start < distance:
+        return math.inf
+    for _ in range(_BISECTIONS):
+        middle = 0.5 * (low + high)
+        if ramp.distance_at(middle) - start < distance:
+            low = middle
+        else:
+            high = middle
+    return 0.5 * (low + high)
 
 
 def _route_ahead(x: float, y: float) -> list[tuple[float, float]]:

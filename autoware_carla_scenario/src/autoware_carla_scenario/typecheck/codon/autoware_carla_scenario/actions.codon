@@ -819,6 +819,36 @@ class MeetingPoint:
         raise KeyError(name)
 
 
+@tuple
+class ArrivalStart:
+    value: str
+    GENTLE: ClassVar[ArrivalStart] = ArrivalStart("gentle")
+    HOLD: ClassVar[ArrivalStart] = ArrivalStart("hold")
+
+    # Enum's name (#307): Codon has no Enum to give a framework enum one.
+    @property
+    def name(self) -> str:
+        if self == ArrivalStart.GENTLE:
+            return "GENTLE"
+        if self == ArrivalStart.HOLD:
+            return "HOLD"
+        raise ValueError("not a member of ArrivalStart")
+
+    # What `for m in E`, `list(E)` and `E["A"]` read: the checker rewrites
+    # them (#437). Declared in Python's order, as the test checks.
+    @staticmethod
+    def _acs_members() -> List[ArrivalStart]:
+        return [ArrivalStart.GENTLE, ArrivalStart.HOLD]
+
+    @staticmethod
+    def _acs_by_name(name: str) -> ArrivalStart:
+        if name == "GENTLE":
+            return ArrivalStart.GENTLE
+        if name == "HOLD":
+            return ArrivalStart.HOLD
+        raise KeyError(name)
+
+
 class ArriveTogetherAction(BaseAction):
     def __init__(self, label):
         compile_error("ArriveTogetherAction(): no constructor takes these arguments "
@@ -831,6 +861,7 @@ class ArriveTogetherAction(BaseAction):
                  steady_state_distance_m = None, tolerance_m: float = 0.0,
                  partner_tolerance_m: float = 0.0, max_acceleration_mps2: float = 3.0,
                  max_deceleration_mps2: float = 6.0, max_speed_ms: float = 30.0,
+                 start: ArrivalStart = ArrivalStart("gentle"),
                  partner_reference_ahead_m: float = 0.0, across_partner_m: float = 0.0,
                  actor_reference_ahead_m: float = 0.0, condition = None,
                  timing: TickTiming = TickTiming("pre_tick"), *_kw,

@@ -1213,10 +1213,14 @@ class TrajectoryRun(BaseAction):
         origin = here if self._ramp_origin is None else self._ramp_origin
         return here >= origin + profile.ramp_distance - _RAMP_STOP_BAND_M
 
-    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+    def _retime_path(
+        self, target_speed: float, rate: float, at: float, delay: float = 0.0
+    ) -> str:
         """Change the pace of the run under way from scenario time *at*: ramp
         from the speed it has then to *target_speed* (m/s; 0 stops the entity
-        on its path) at *rate* (m/s²).  What a
+        on its path) at *rate* (m/s²), starting *delay* seconds after *at*
+        (the speed it has then held until; a start between two ticks is
+        stepped exactly in ``position`` mode).  What a
         :class:`~.follow_speed.FollowSpeedAction` asks of the action holding
         the entity's longitudinal control (:meth:`BaseAction._retime_path`).
 
@@ -1245,7 +1249,7 @@ class TrajectoryRun(BaseAction):
         if ramp is not None:
             profile: SpeedRamp = ramp
             current = profile.speed_at(at)
-        retimed = SpeedRamp(at, current, target_speed, rate)
+        retimed = SpeedRamp(at + max(0.0, delay), current, target_speed, rate)
         # Measured from where the vehicle is when next driven (_drive).
         self._ramp_origin = None
         stepped_from, dt, step = self._stepped

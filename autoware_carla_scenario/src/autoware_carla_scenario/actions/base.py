@@ -349,11 +349,14 @@ class BaseAction(ABC):
         self._missing_reported = True
         return True
 
-    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+    def _retime_path(
+        self, target_speed: float, rate: float, at: float, delay: float = 0.0
+    ) -> str:
         """Change the pace of the path run this action drives its entity
         along, from scenario time *at*: to *target_speed* (m/s) at *rate*
-        (m/s²) -- what a :class:`~.follow_speed.FollowSpeedAction` asks of the
-        action holding its entity's longitudinal control.
+        (m/s²), the ramp starting *delay* seconds after *at* (the pace held
+        until then) -- what a :class:`~.follow_speed.FollowSpeedAction` asks
+        of the action holding its entity's longitudinal control.
 
         Returns:
             ``""`` once retimed, else why not: by default, that the action
