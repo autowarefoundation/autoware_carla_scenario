@@ -37,7 +37,9 @@ if TYPE_CHECKING:
     from lanelet2.routing import RoutingGraph
 
 __all__ = [
+    "LANE_PATH_MAX_LANELETS",
     "advance_along_lane",
+    "lane_between",
     "reference_lane_pose",
     "reference_lane_pose_of",
     "relative_lane_pose",
@@ -387,3 +389,93 @@ def reference_lane_pose_of(pose: CarlaWorldPose) -> Lanelet2Pose:
         -math.radians(pose.yaw),
         pose.z + manager.z_offset,
     )
+
+
+#: The most lanelets :func:`lane_between` walks from one pose to the next.
+LANE_PATH_MAX_LANELETS = 16
+#: How much longer than the straight line between them (a factor, plus
+#: :data:`_LANE_PATH_SLACK_M`) the way along the lanes may be: further, the
+#: two poses are not on one drive along them (a lane the other way round a
+#: block), and :func:`lane_between` finds none.
+_LANE_PATH_MAX_DETOUR = 2.0
+_LANE_PATH_SLACK_M = 20.0
+
+
+def lane_between(
+    lanelet_map: LaneletMap,
+    graph: RoutingGraph,
+    start: Lanelet2Pose,
+    end: Lanelet2Pose,
+    step: float,
+) -> Optional[list[Lanelet2Pose]]:
+    """The poses every *step* metres along the lanes from *start* to *end*,
+    both left out: the shortest way through following lanelets (no lane
+    change) from *start*'s lanelet to *end*'s, along their centrelines, the
+    lateral offset ``t`` moving evenly from *start*'s to *end*'s along it.
+
+    ``None`` when there is no such way -- *end* behind *start*, on a lane
+    beside it (a lane change), beyond :data:`LANE_PATH_MAX_LANELETS` lanelets
+    -- or it is more than twice the straight line between them (plus 20 m)
+    long; an empty list when they are nearer than *step* along it.
+    """
+    layer = lanelet_map.laneletLayer
+    first = layer[start.lanelet_id]
+    first_length = _length(first)
+    from_s = min(max(start.s, 0.0), first_length)
+    to_s = end.s
+    ax, ay = _point_at(_centreline(first), from_s)
+    last = layer[end.lanelet_id]
+    to_s = min(max(to_s, 0.0), _length(last))
+    bx, by = _point_at(_centreline(last), to_s)
+    limit = _LANE_PATH_MAX_DETOUR * math.hypot(bx - ax, by - ay) + _LANE_PATH_SLACK_M
+    ids: list[int] = []
+    spans: list[tuple[float, float]] = []
+    if start.lanelet_id == end.lanelet_id and to_s >= from_s - 1e-9:
+        ids = [start.lanelet_id]
+        spans = [(from_s, max(to_s, from_s))]
+    else:
+        if start.lanelet_id == end.lanelet_id:
+            # Behind *start* on its own lanelet: a way round, not one drive.
+            behind: Optional[list[Lanelet2Pose]] = None
+            return behind
+        # The routing graph's own shortest path (cost 0: distance), no lane
+        # change; how long it may be is judged below.
+        path = graph.shortestPath(first, last, 0, False)
+        if path is None or len(path) > LANE_PATH_MAX_LANELETS:
+            none: Optional[list[Lanelet2Pose]] = None
+            return none
+        for lanelet in path:
+            ids.append(int(lanelet.id))
+        for index, lanelet_id in enumerate(ids):
+            begin = from_s if index == 0 else 0.0
+            stop = to_s if index == len(ids) - 1 else _length(layer[lanelet_id])
+            spans.append((begin, stop))
+    total = 0.0
+    for begin, stop in spans:
+        total += stop - begin
+    if total > limit:
+        too_far: Optional[list[Lanelet2Pose]] = None
+        return too_far
+    poses: list[Lanelet2Pose] = []
+    if step <= 0.0:
+        return poses
+    along = step
+    index = 0
+    passed = 0.0
+    while along < total - 0.5 * step and index < len(ids):
+        begin, stop = spans[index]
+        if along > passed + (stop - begin) + 1e-9:
+            passed += stop - begin
+            index += 1
+            continue
+        share = along / total
+        poses.append(
+            Lanelet2Pose(
+                ids[index],
+                begin + (along - passed),
+                start.t + (end.t - start.t) * share,
+                0.0,
+            )
+        )
+        along += step
+    return poses

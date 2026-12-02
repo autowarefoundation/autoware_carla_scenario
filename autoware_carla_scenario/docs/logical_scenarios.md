@@ -269,6 +269,19 @@ from 0.
   crossing road abreast of a junction's mouth -- stops it there, on that
   road, rather than carrying the kerb along it. Faces along the route.
 
+**Between two vertices the path follows the lanes.** Where a vertex and the
+next are both placed on lanes (`lane`, `opposite`, `crossing`) and the next
+is reached from the first through following lanelets -- no lane change --
+the path between them runs along those lanelets' centrelines, a point every
+2 m, the lateral offset (`offset`) moving evenly from the first vertex's to
+the next's: round a curved approach road, through a turn across a junction
+on the turn's own lanelet. A stretch the lanes do not join (a lane change, a
+`crosswalk` or `roadside` vertex, a way along the lanes more than twice the
+straight line plus 20 m) is a straight line, as is every stretch of a closed
+path or of one whose vertices wait on a time or a condition (they count the
+vertices as written). So a target needs no vertex added at its junction
+entry to stay on its lane: two vertices, its start and its end, will do.
+
 A pose the map cannot give -- no opposite lane there, no crosswalk on that
 leg, no lanelet from that approach, a `ds` running off the map -- raises when
 the action starts, naming the vertex and what is missing. The validator checks
