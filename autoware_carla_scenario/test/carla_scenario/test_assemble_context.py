@@ -171,3 +171,121 @@ def test_missing_or_outside_member_file_fails_loudly(
     )
     assert result.returncode != 0
     assert message in result.stderr
+
+
+def _minimal_framework(root: Path) -> Path:
+    """A one-member uv workspace the assembler accepts, at *root*."""
+    (root / "member" / "src" / "member").mkdir(parents=True)
+    (root / "member" / "src" / "member" / "__init__.py").write_text("")
+    (root / "member" / "pyproject.toml").write_text('[project]\nname = "member"\n')
+    (root / "uv.lock").write_text("")
+    (root / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["member"]\n')
+    return root
+
+
+def _tree(root: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(root)): path.read_text()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize(
+    ("framework_at", "scenario_at", "out_at"),
+    [
+        # docs/docker.md's "Building by hand" with the framework checked out
+        # as <X>/framework and the context assembled in <X> (#2784).
+        ("x/framework", "elsewhere/pkg", "x"),
+        # <out>/framework holds the framework rather than being it.
+        ("x/framework/repo", "elsewhere/pkg", "x"),
+        # <out>/scenario is, or holds, the framework.
+        ("x/scenario", "elsewhere/pkg", "x"),
+        ("x/scenario/repo", "elsewhere/pkg", "x"),
+        # <out>/framework holds the scenario package, the framework elsewhere.
+        ("fw", "x/framework/pkg", "x"),
+    ],
+)
+def test_an_out_that_would_remove_an_input_is_refused(
+    tmp_path: Path, framework_at: str, scenario_at: str, out_at: str
+) -> None:
+    """`rm -rf <out>/framework <out>/scenario` must never reach an input."""
+    framework = _minimal_framework(tmp_path / framework_at)
+    package = tmp_path / scenario_at
+    package.mkdir(parents=True)
+    (package / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    before = {"framework": _tree(framework), "scenario": _tree(package)}
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            str(package),
+            "--framework",
+            str(framework),
+            "--out",
+            str(tmp_path / out_at),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    # A scenario package under <out> trips the older --out/--scenario check.
+    assert "would replace" in result.stderr or "must not contain" in result.stderr
+    assert {"framework": _tree(framework), "scenario": _tree(package)} == before
+
+
+def test_an_out_reached_through_a_symlink_is_refused(tmp_path: Path) -> None:
+    """The check compares the directories, not two spellings of their paths."""
+    framework = _minimal_framework(tmp_path / "x" / "framework")
+    (tmp_path / "link").symlink_to(tmp_path / "x")
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            str(package),
+            "--framework",
+            str(framework),
+            "--out",
+            str(tmp_path / "link"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert (framework / "pyproject.toml").is_file()
+
+
+def test_an_out_beside_the_inputs_still_works(tmp_path: Path) -> None:
+    """Only the two replaced subdirectories matter; siblings are fine."""
+    framework = _minimal_framework(tmp_path / "x" / "fw")
+    package = tmp_path / "x" / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    (tmp_path / "x" / "keep.txt").write_text("kept")
+
+    subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            str(package),
+            "--framework",
+            str(framework),
+            "--out",
+            str(tmp_path / "x" / "ctx"),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert (tmp_path / "x" / "ctx" / "framework" / "uv.lock").is_file()
+    assert (tmp_path / "x" / "ctx" / "scenario" / "pyproject.toml").is_file()
+    assert (tmp_path / "x" / "keep.txt").read_text() == "kept"
+    assert (framework / "pyproject.toml").is_file()

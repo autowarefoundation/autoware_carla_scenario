@@ -25,6 +25,18 @@ dev = ["pytest"]
 requires = ["uv_build>=0.9.7,<0.10.0"]
 build-backend = "uv_build"
 
+[tool.pytest.ini_options]
+# Declared, and minimal on purpose. pytest walks *up* from the test directory
+# looking for a config file, so a package unpacked inside another project
+# inherits that project's `addopts` -- plugins this package does not install
+# among them, which fails the run before a test is collected. Owning the
+# section makes this package its own rootdir wherever it is put.
+testpaths = ["tests"]
+# A parametrization whose cases are computed (a glob, say) and come out empty
+# fails at collection instead of being skipped, so a check cannot silently
+# stop running.
+empty_parameter_set_mark = "fail_at_collect"
+
 [tool.uv.build-backend]
 # Note the table name: uv reads `tool.uv.build-backend` and silently ignores
 # any other spelling, so a misconfigured manifest looks fine until you unzip

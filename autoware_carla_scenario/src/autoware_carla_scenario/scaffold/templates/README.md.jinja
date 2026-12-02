@@ -22,9 +22,16 @@ live here, outside the framework.
 
 ## Use it
 
+Install the package into the framework's environment and run it from there:
+from the root of the framework checkout (the directory holding its
+`pyproject.toml` and `.venv`), as the framework's tutorial does. Running
+`uv run` in this package's own directory would not do: this is a uv project of
+its own, so `uv run` there creates a separate `.venv` and `uv.lock` and installs
+`autoware-carla-scenario` from PyPI instead of using the framework you have.
+
 ```bash
-# Install into the same environment as the framework.
-uv pip install -e .
+# From the framework's root: install this package into its environment.
+uv pip install -e path/to/{{ package_name }}
 
 # Run the scenario — it is discoverable by name, no framework edits required.
 uv run scenario scenario={{ scenario_name }}/default map=nishishinjuku
@@ -34,11 +41,18 @@ uv run scenario scenario='{{ scenario_name }}/*' map=nishishinjuku
 uv run scenario scenario={{ scenario_name }}/default scenario.timeout_seconds=20
 ```
 
+From another directory, activate the framework's environment
+(`source <framework>/.venv/bin/activate`) and call `scenario ...` directly, or
+use `uv run --active --no-sync scenario ...`. Without `--no-sync`, uv first
+syncs this project into the active environment, which can replace the
+framework there with the release from PyPI.
+
 ## Check it
 
 The static check compiles each scenario with Codon and reports a type error,
 a misspelled config key or a bad value at its line, before CARLA starts (see
-the framework's *Static Check* documentation):
+the framework's *Static Check* documentation). Run it where you run the
+scenario, from the framework's root:
 
 ```bash
 # Only this package's scenarios: about 15 s per config.

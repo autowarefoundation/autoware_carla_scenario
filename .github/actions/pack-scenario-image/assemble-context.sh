@@ -39,7 +39,11 @@ Usage: assemble-context.sh --scenario <dir> --out <dir>
   --scenario         Generated scenario package (the directory holding its
                      pyproject.toml). Required.
   --out              Directory to assemble the build context in. Created if
-                     missing; existing content is removed. Required.
+                     missing. Its framework/ and scenario/ subdirectories
+                     are replaced; anything else in it is left alone. It
+                     must not be (or lie inside) --scenario, and neither
+                     subdirectory may be or contain --scenario or
+                     --framework. Required.
   --framework        uv workspace root providing the framework packages.
                      Defaults to this repository.
 USAGE
@@ -59,8 +63,10 @@ done
 [ -n "${scenario_dir}" ] || { echo "assemble-context.sh: --scenario is required" >&2; usage; }
 [ -n "${out_dir}" ] || { echo "assemble-context.sh: --out is required" >&2; usage; }
 
+# Physical paths (symlinks resolved), so the containment checks below compare
+# the directories themselves, not two spellings of them.
 abspath() {
-    (cd "$1" >/dev/null 2>&1 && pwd) || { echo "assemble-context.sh: no such directory: $1" >&2; exit 1; }
+    (cd "$1" >/dev/null 2>&1 && pwd -P) || { echo "assemble-context.sh: no such directory: $1" >&2; exit 1; }
 }
 
 scenario_dir="$(abspath "${scenario_dir}")"
@@ -84,6 +90,20 @@ case "${out_dir}/:${scenario_dir}/" in
         exit 1
         ;;
 esac
+
+# `rm -rf` below replaces these two, so neither may be, or hold, an input:
+# with the framework at <X>/framework and `--out <X>` (building by hand), it
+# would delete the framework checkout before reading it.
+for target in "${out_dir}/framework" "${out_dir}/scenario"; do
+    for input in "${framework_dir}" "${scenario_dir}"; do
+        case "${input}/" in
+            "${target}/"*)
+                echo "assemble-context.sh: --out ${out_dir} would replace ${target}, which holds ${input}; choose an --out outside both --framework and --scenario (e.g. a fresh temporary directory)" >&2
+                exit 1
+                ;;
+        esac
+    done
+done
 
 rm -rf "${out_dir:?}"/framework "${out_dir:?}"/scenario
 mkdir -p "${out_dir}/framework" "${out_dir}/scenario"
