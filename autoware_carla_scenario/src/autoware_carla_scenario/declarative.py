@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
@@ -147,8 +147,10 @@ class DeclarativeScenarioConfig:
             the constraint sweeper too, and the sweeper only knows how to write
             a Hydra key.
         route: A logical scenario's route match, as ``scenario-expand``
-            writes it (:meth:`~autoware_carla_scenario.route.model.RouteMatch.to_config`).
-            Empty -- a run that was not expanded -- searches the map the run
+            writes it (:meth:`~autoware_carla_scenario.route.model.RouteMatch.to_config`),
+            with the expansion's ``case_count`` and ``drawn_params`` (the
+            parameters drawn for the case, which its gate case does not key
+            by).  Empty -- a run that was not expanded -- searches the map the run
             is on and takes the document's ``route.match_index``.
         params: The document's parameter values, ``{name: value}``
             (``scenario.params.<name>``), each in place of its default;
@@ -225,6 +227,11 @@ class DeclarativeScenario(BaseScenario):
         # the scenario runs that concrete document, every expression a number.
         self._params = _params_setting(self._config.params)
         self._case_tags = _tags_setting(self._config.case_tags)
+        # The parameters the expansion drew for this case: recorded beside its
+        # gate case, not as part of it (docs/gate.md, "Case coverage").
+        self._drawn_params = _drawn_params_setting(
+            (self._config.route or {}).get("drawn_params")
+        )
         self._compiled: CompiledScenario = compile_document(
             self._document, params=self._params
         )
@@ -697,10 +704,11 @@ class DeclarativeScenario(BaseScenario):
                 segment_kinds=tuple(seg.kind for seg in match.segments),
                 segment_ends=tuple(float(seg.end) for seg in match.segments),
                 segment_lanelets=tuple(len(seg.lanelet_ids) for seg in match.segments),
-                parameters=" ".join(
-                    f"{name}={value}"
-                    for name, value in sorted(self._params.items())
-                    if value is not None
+                parameters=_parameters_text(
+                    self._params, lambda name: name not in self._drawn_params
+                ),
+                drawn_parameters=_parameters_text(
+                    self._params, lambda name: name in self._drawn_params
                 ),
             ),
             passed=result.passed,
@@ -994,6 +1002,35 @@ def _spawn_pose(entity: Entity) -> Lanelet2Pose:
         s=spawn.s.value,
         t=spawn.t,
         heading=spawn.heading,
+    )
+
+
+def _drawn_params_setting(value: Any) -> frozenset[str]:
+    """``scenario.route.drawn_params``: the names of the parameters the
+    expansion drew for the case (a distribution, the ODD), which its gate
+    case does not key by (:class:`~autoware_carla_scenario.gate.record.GateCase`).
+
+    Raises:
+        ValueError: When it is not a list, naming the key.
+    """
+    if value is None:
+        return frozenset()
+    if isinstance(value, (str, bytes, Mapping)) or not hasattr(value, "__iter__"):
+        raise ValueError(
+            "scenario.route.drawn_params must be a list of parameter names, got "
+            f"{shown(value)}"
+        )
+    return frozenset(str(name) for name in value)
+
+
+def _parameters_text(params: Mapping[str, Any], keep: Callable[[str], bool]) -> str:
+    """The parameters of *params* that *keep* (a predicate over a name)
+    keeps and that hold a value, as a gate case writes them: ``name=value``
+    pairs sorted by name, joined by spaces."""
+    return " ".join(
+        f"{name}={value}"
+        for name, value in sorted(params.items())
+        if value is not None and keep(name)
     )
 
 

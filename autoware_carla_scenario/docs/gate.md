@@ -104,10 +104,40 @@ recorded (no `segment_lanelets`) is told apart by its map and lanelets alone,
 and is the same case as a record of those lanelets with a split. A document
 with [parameters and a grid](logical_scenarios.md#parameters-and-the-grid)
 runs every combination of its grid on every match, and
-`scenario.route.case_count` counts them all (combinations times their
+`scenario.route.case_count` counts them (combinations times their
 matches); each run records the parameters it was given (`parameters`,
 `name=value` pairs sorted by name), and one route run at two combinations is
-two cases. A run that
+two cases.
+
+A case is its grid cell, not the values drawn for it. A parameter a
+distribution (`uniform`, `normal`) or the ODD draws is a sample of the cell,
+not a cell of its own: the expansion names the parameters it drew for each
+case (`++scenario.route.drawn_params=[gap]`), and the run records them apart
+(`drawn_parameters`), outside the case's key. So the `samples` runs of one
+combination on one match are one case, and a sweep killed before it reached
+half the combinations covers half the cases, however many samples it ran.
+Only the expansion knows which parameters it drew, so the record keeps the
+split: a record written before it (no `drawn_parameters`) holds every
+parameter in `parameters` and keys by them all, as it did, and a run that
+was not expanded (told nothing) records every parameter as part of its case.
+A sweep that draws nothing writes no `drawn_params`, and its records key as
+they did, so a baseline recorded before compares case by case with a
+candidate recorded after.
+
+`scenario.route.case_count` counts the cases the logical scenario has: the
+combinations [`sweep.relations`](logical_scenarios.md#sweep) drop (the N/A
+cells) are no cases of it, and are not counted, so a run of every case
+reaches 100%. It counts each combination on each match once, however many
+samples run there. A route case the ODD draws no case on still counts, as it
+must run for the coverage to be full; one is dropped only when the relations
+judged the cases drawn on it and kept none. `sweep.case_tags_filter` does not
+shrink it: a filter picks the part of the logical scenario a run runs (the
+Standard cells of a protocol), and the coverage of that run is the share of
+the whole it covered, as `sweep.case_index` running one case is. A gate over
+the Standard cells alone reads the share they make of the whole (22 of 36
+for the [CCRs example](logical_scenarios.md#parameters-and-the-grid)).
+
+A run that
 was not expanded counts the matches it searched itself (those the ego cannot
 be placed on included, which an expansion skips). A record with no count (a run told nothing) makes the
 criterion fail: the share cannot be known, whatever the other records on its
@@ -153,7 +183,8 @@ logged):
     "segment_kinds": ["lane", "junction", "lane"],
     "segment_ends": [60.0, 78.5, 118.5],
     "segment_lanelets": [2, 1, 1],
-    "parameters": ""
+    "parameters": "",
+    "drawn_parameters": ""
   },
   "outcome": {"passed": true, "message": "...", "elapsed_seconds": 21.4, "failure_category": null},
   "files": {

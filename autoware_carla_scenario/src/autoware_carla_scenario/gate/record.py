@@ -187,7 +187,15 @@ class GateCase:
             (``scenario.params``: a case of the document's grid), as
             ``name=value`` pairs sorted by name and joined by spaces; empty
             for a document with none.  Two combinations of the grid on one
-            route are two cases.
+            route are two cases.  A parameter the expansion drew for the run
+            (a ``uniform`` or ``normal`` distribution, the ODD: named by
+            ``scenario.route.drawn_params``) is not among them but in
+            :attr:`drawn_parameters`: each sample of one grid cell is the
+            same case.  A record written before the drawn parameters were
+            told apart holds them here too.
+        drawn_parameters: The parameters the expansion drew for the run, as
+            :attr:`parameters` writes them; not part of :attr:`key`.  Empty
+            when none was drawn, and in a record written before.
     """
 
     map: str
@@ -198,6 +206,7 @@ class GateCase:
     segment_ends: tuple[float, ...] = ()
     segment_lanelets: tuple[int, ...] = ()
     parameters: str = ""
+    drawn_parameters: str = ""
 
     @property
     def key(self) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
@@ -209,7 +218,9 @@ class GateCase:
         A case of a document's grid keys by its parameters too, beside the
         map (``Town10HD_Opt [vut_speed_kmh=10]``): one route run at two
         combinations is two cases, as ``scenario.route.case_count`` counts
-        them."""
+        them.  The parameters drawn for it (:attr:`drawn_parameters`) are
+        not part of it: ``case_count`` counts a grid cell once however many
+        samples of it run (#2813)."""
         where = f"{self.map} [{self.parameters}]" if self.parameters else self.map
         return where, self.lanelet_ids, self.segment_lanelets
 
@@ -223,6 +234,7 @@ class GateCase:
             "segment_ends": [round(v, 4) for v in self.segment_ends],
             "segment_lanelets": list(self.segment_lanelets),
             "parameters": self.parameters,
+            "drawn_parameters": self.drawn_parameters,
         }
 
     @classmethod
@@ -247,6 +259,7 @@ class GateCase:
             segment_ends=_segment_ends(raw),
             segment_lanelets=_wholes(raw, "segment_lanelets"),
             parameters=str(raw.get("parameters") or ""),
+            drawn_parameters=str(raw.get("drawn_parameters") or ""),
         )
 
 

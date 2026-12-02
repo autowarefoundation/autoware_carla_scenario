@@ -106,11 +106,24 @@ class NormalDistribution:
     low: float = -math.inf
     high: float = math.inf
 
+    def _bounds(self) -> tuple[float, float, float]:
+        """``(sign, low, high)``: the bounds in standard deviations from the
+        mean, mirrored (*sign* ``-1.0``) when both lie above it.
+
+        The normal's CDF is 1 less a tail there, and near 1 a float holds
+        few values: ``[8, 9]`` standard deviations up would draw a handful
+        of distinct values (#2813).  Mirrored, the same tail is the CDF
+        itself, near 0, where a float keeps its precision."""
+        low = (self.low - self.mean) / self.std
+        high = (self.high - self.mean) / self.std
+        if low > 0.0:
+            return -1.0, -high, -low
+        return 1.0, low, high
+
     def mass(self) -> float:
         """The normal's probability inside ``[low, high]``."""
-        return _STANDARD.cdf((self.high - self.mean) / self.std) - _STANDARD.cdf(
-            (self.low - self.mean) / self.std
-        )
+        _sign, low, high = self._bounds()
+        return _STANDARD.cdf(high) - _STANDARD.cdf(low)
 
     def truncated(self, low: float, high: float) -> NormalDistribution:
         """The distribution inside ``[low, high]`` (``low < high``, both within
@@ -121,13 +134,16 @@ class NormalDistribution:
     def draw(self, rng: random.Random) -> float:
         """A value of the distribution, from *rng*: drawn uniformly between the
         bounds' quantiles and taken through the normal's quantile function, so
-        a truncated normal is one draw, not a rejection loop."""
-        lo = _STANDARD.cdf((self.low - self.mean) / self.std)
-        hi = _STANDARD.cdf((self.high - self.mean) / self.std)
+        a truncated normal is one draw, not a rejection loop.  Bounds both
+        above the mean are drawn between on the mirrored side and mirrored
+        back (:meth:`_bounds`), keeping the upper tail's precision."""
+        sign, low, high = self._bounds()
+        lo = _STANDARD.cdf(low)
+        hi = _STANDARD.cdf(high)
         # Kept inside (0, 1), which the quantile function needs: random() can
         # return 0.0, and a far bound can put lo or hi at 0 or 1.
         p = min(max(rng.uniform(lo, hi), 1e-300), 1.0 - 1e-16)
-        value = self.mean + self.std * _STANDARD.inv_cdf(p)
+        value = self.mean + sign * self.std * _STANDARD.inv_cdf(p)
         # Rounding at a bound may step a hair outside it.
         return min(max(value, self.low), self.high)
 
@@ -293,7 +309,8 @@ def _values(key: str, raw: Any) -> ValuesDistribution:
     Raises:
         ValueError: Naming the key, if *raw* is not a list, is empty, holds
             something that is no finite number (a boolean, a blank, a word),
-            or holds a value twice.
+            or holds a value twice -- or two values that its overrides would
+            write alike, rounded to 1e-9.
     """
     where = f"sweep.constraints.{key}.values"
     if (
@@ -308,9 +325,21 @@ def _values(key: str, raw: Any) -> ValuesDistribution:
     ]
     if not values:
         raise ValueError(f"{where} is empty: list at least one value (each is a case)")
-    seen: set[float] = set()
+    # A case's override writes its value rounded to 1e-9
+    # (:func:`.grid.number_text`): two values that round alike would be one
+    # case run twice (#2813).  Rounded values are distinct exactly when
+    # their override texts are.
+    seen: dict[float, int] = {}
     for index, value in enumerate(values):
-        if value in seen:
-            raise ValueError(f"{where}[{index}] repeats the value {value:g}")
-        seen.add(value)
+        rounded = round(value, 9)
+        if rounded in seen:
+            first = seen[rounded]
+            if values[first] == value:
+                raise ValueError(f"{where}[{index}] repeats the value {value:g}")
+            raise ValueError(
+                f"{where}[{index}] ({value!r}) and {where}[{first}] "
+                f"({values[first]!r}) are the same value once rounded to 1e-9, "
+                "as a case's override writes it; list values at least 1e-9 apart"
+            )
+        seen[rounded] = index
     return ValuesDistribution(values=values)

@@ -834,7 +834,7 @@ sweep:
 |---|---|---|
 | `uniform` | `low`, `high` (`low < high`) | every value in `[low, high]` equally likely |
 | `normal` | `mean`, `std` (`> 0`), optional `low`, `high` | a normal, truncated to `[low, high]` when bounds are given: drawn from its shape inside them, never clipped |
-| `values` | `values` (a list of distinct finite numbers, at least one) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
+| `values` | `values` (a list of distinct finite numbers, at least one, no two that round alike to 1e-9 as their overrides write them) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
 
 Each case of the sweep -- a lanelet the constraints match, a route match, a
 case drawn from the ODD, or the one case of a sweep with only distributions,
@@ -880,7 +880,9 @@ A setting nothing in the sweep would read is refused rather than ignored
 (#2607): `sweep.samples` above 1 without a distribution, `sweep.bindings`
 without a lanelet constraint (whose pick they derive from), and
 `sweep.exclude` without a lanelet constraint or a route search (whose cases it
-drops).
+drops), and `sweep.derived`, `sweep.tags` and `sweep.case_tags_filter` in a
+sweep with no constraints, route search or `odd_sample` (no cases to set a
+key on, tag or filter: the scenario would run once as if concrete, #2813).
 
 #### Relations between parameters (Z3)
 
@@ -1029,13 +1031,16 @@ sweep:
   it); filter the grid instead.
 
 Refused before anything is expanded, naming the key: an empty or non-number
-`values` list or a repeated value, a `derived` that does not parse, is a
+`values` list or a repeated value (two values that round alike to 1e-9 too,
+which their overrides would write as one), a `derived` that does not parse, is a
 condition, reads a drawn or later derived key, a tag named other than
 `[a-z0-9_]+`, a tag condition that does not parse, a `case_tags_filter` naming
 a tag `sweep.tags` does not define, and a `defaults` value that is no number,
 string or bool. A derived key or tag that reads a key nothing holds, or a
 derived division by zero, is refused when the case is expanded, and so is a
-filter that keeps no case.
+tag condition comparing values of different types (a string parameter with a
+number, which would never hold, as `sweep.relations` refuse) and a filter
+that keeps no case.
 
 ### Resume from a Specific Scenario
 

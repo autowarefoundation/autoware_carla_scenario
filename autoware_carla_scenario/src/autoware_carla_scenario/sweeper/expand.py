@@ -192,6 +192,13 @@ def expand_sweep(
 
     With ``sweep.case_index``, only the case at that (0-based) index is kept.
 
+    A route sweep's ``scenario.route.case_count`` is the number of its route
+    cases (combinations times matches) the relations keep, once each however
+    many samples run, before ``sweep.case_tags_filter`` and
+    ``sweep.case_index`` pick the ones to run; each case names the document
+    parameters drawn for it, ``++scenario.route.drawn_params=[...]``, which
+    its gate case does not key by (:func:`_with_route_counts`, #2813).
+
     Raises:
         ValueError: If ``sweep`` has none of constraints, a route search and
             ``odd_sample``, or both constraints and a route search, or a
@@ -223,6 +230,12 @@ def expand_sweep(
     if distinct and not grid.empty:
         # Cases of one lanelet in two combinations are two cases.
         distinct = [*distinct, *grid.enumerated, *grid.derived]
+    # A route sweep's cases before anything drops, repeats or draws for
+    # them: what scenario.route.case_count counts (_with_route_counts).
+    route_cases: list[list[str]] | None = None
+    # The cases the relations judged, and those they kept.
+    judged: list[list[str]] = []
+    held: list[list[str]] = []
     if sweep.get("route"):
         if lanelet_constraints:
             raise ValueError(
@@ -238,6 +251,7 @@ def expand_sweep(
             config_value,
             distributions,
         )
+        route_cases = base_cases
         # A route case is on its spawn.
         lanelets = [_case_lanelet(case) for case in base_cases]
     elif lanelet_constraints:
@@ -278,9 +292,11 @@ def expand_sweep(
             config_value=config_value,
         )
     if solver is not None and base_cases:
+        judged = base_cases
         base_cases = _with_relations_holding(
             base_cases, solver, run_overrides, config_value
         )
+        held = base_cases
         if distinct:
             # Without ODD draws, the cases kept are lanelet cases, each one
             # of its own (_lanelet_cases), still for its pick.
@@ -299,6 +315,12 @@ def expand_sweep(
             run_overrides,
             solver,
             config_value,
+        )
+    if route_cases is not None:
+        # Before the tag filter: a filtered run still counts the whole
+        # logical scenario (docs/gate.md, "Case coverage").
+        base_cases = _with_route_counts(
+            base_cases, route_cases, judged, held, {*grid.enumerated, *grid.derived}
         )
     if grid.tags and base_cases:
         base_cases = _with_case_tags(base_cases, grid, run_overrides, config_value)
@@ -379,7 +401,8 @@ def _route_cases(
     combinations outer, each followed by its matches.  Every case says how
     many there are in all (``scenario.route.case_count``): the cases of the
     logical scenario on this map, which a gate's case coverage counts
-    against.
+    against -- rewritten once the relations have dropped theirs
+    (:func:`_with_route_counts`).
 
     A route search written with expressions over a document's parameters
     (``length: {min: "${vut_speed_kmh / 3.6 * 6}"}``,
@@ -453,6 +476,80 @@ def _route_cases(
     ]
     count = f"scenario.route.case_count={len(cases)}"
     return [[*case, count] for case in cases]
+
+
+#: The key a route case names the parameters drawn for it with: those its
+#: gate case does not key by (docs/gate.md, "Case coverage").
+DRAWN_PARAMS_KEY = "scenario.route.drawn_params"
+
+
+def _route_case_of(
+    case: Sequence[str], index_of: Mapping[tuple[str, ...], int], lengths: set[int]
+) -> int | None:
+    """The index of the route case *case* was made from (each case of a
+    route sweep starts with the overrides of its route case, *index_of*'s
+    keys, of one of *lengths*), or ``None``."""
+    for length in lengths:
+        found = index_of.get(tuple(case[:length]))
+        if found is not None:
+            return found
+    return None
+
+
+def _with_route_counts(
+    cases: list[list[str]],
+    route_cases: Sequence[Sequence[str]],
+    judged: Sequence[Sequence[str]],
+    held: Sequence[Sequence[str]],
+    grid_keys: set[str],
+) -> list[list[str]]:
+    """*cases*, each with ``scenario.route.case_count`` rewritten to the
+    number of *route_cases* (the grid's combinations times their matches)
+    that ``sweep.relations`` keep, and the document parameters drawn for it
+    named (:data:`DRAWN_PARAMS_KEY`).
+
+    A route case the relations dropped -- an N/A cell of the grid -- is not
+    a case of the logical scenario, and a gate's case coverage must not
+    count it against the runs (#2813): one is dropped when the relations
+    judged cases of it (*judged*: one per route case, or the cases drawn
+    from the ODD on it) and kept none (*held*).  A route case the ODD drew
+    no case on still counts, as it does without relations.  The count is
+    per route case, not per sample drawn for it.
+
+    A parameter a case sets (``scenario.params.<name>``) that is not one of
+    *grid_keys* (enumerated or derived) was drawn for it: a distribution's
+    sample or the ODD's.  Its run records it beside its gate case, not as
+    part of the case, so the samples of one grid cell on one match are one
+    case, as ``case_count`` counts them (#2813).  A case with none drawn
+    names none, as before."""
+    from ..authoring.parameters import PARAMS_KEY  # noqa: PLC0415 -- pure
+
+    index_of = {tuple(case): i for i, case in enumerate(route_cases)}
+    lengths = {len(case) for case in route_cases}
+    dropped = {_route_case_of(case, index_of, lengths) for case in judged} - {
+        _route_case_of(case, index_of, lengths) for case in held
+    }
+    dropped.discard(None)
+    count = f"scenario.route.case_count={len(route_cases) - len(dropped)}"
+    prefix = f"{PARAMS_KEY}."
+    out: list[list[str]] = []
+    for case in cases:
+        drawn = sorted(
+            {
+                key[len(prefix) :]
+                for key in (_override_key(o) for o in case)
+                if key.startswith(prefix) and key not in grid_keys
+            }
+        )
+        # In place: a case's overrides keep their order.
+        rewritten = [
+            count if _override_key(o) == "scenario.route.case_count" else o
+            for o in case
+        ]
+        if drawn:
+            rewritten.append(f"++{DRAWN_PARAMS_KEY}=[{','.join(drawn)}]")
+        out.append(rewritten)
+    return out
 
 
 def _without_case_count(case: Sequence[str]) -> list[str]:
@@ -1248,7 +1345,9 @@ def check_constraint_keys(
     in a sweep that expands, bindings without a lanelet constraint,
     ``sweep.exclude`` without one or a route search, and a ``sweep.samples``
     above 1 without a distribution (#2607); ``sweep.distinct`` is a list of
-    keys, refused without a lanelet constraint.
+    keys, refused without a lanelet constraint; and, in a sweep that expands
+    nothing, ``sweep.derived``, ``sweep.tags`` and ``sweep.case_tags_filter``
+    (#2813).
     Its other keys may each hold a distribution (:mod:`.distributions`),
     checked here with ``sweep.samples``, ``sweep.seed`` and
     ``sweep.relations`` (:mod:`.relations`).
@@ -1263,7 +1362,8 @@ def check_constraint_keys(
         ValueError: If ``sweep.constraints`` has more than one key, or one of
             those sections is not shaped as above (#1951), or a route search
             has bindings, or bindings, ``exclude``, ``samples`` or
-            ``distinct`` would be ignored (#2607), or ``distinct`` is not a
+            ``distinct`` would be ignored (#2607), or ``derived``, ``tags``
+            or ``case_tags_filter`` would (#2813), or ``distinct`` is not a
             list of keys.
     """
     # Only a missing section or null is empty: [], 0, false or "" is not a
@@ -1340,6 +1440,8 @@ def check_constraint_keys(
         )
     if constraints_cfg or sweep.get("route") or sweep.get("odd_sample"):
         _check_used(sweep, lanelet, _drawn(distributions), bindings_cfg, exclude_cfg)
+    else:
+        _check_grid_unused(sweep)
     return lanelet, distributions
 
 
@@ -1389,6 +1491,27 @@ def _check_used(
             "sweep.samples repeats each case with values drawn from the "
             "distributions in sweep.constraints, and the sweep has none; drop "
             "sweep.samples"
+        )
+
+
+def _check_grid_unused(sweep: Mapping[Any, Any]) -> None:
+    """Refuse a ``sweep.derived``, ``sweep.tags`` or ``sweep.case_tags_filter``
+    in a sweep that expands nothing (no constraints, route search or ODD
+    sample), rather than run the scenario once as if it were concrete with
+    no derived key set and no tag written (#2813), as :func:`_check_used`
+    refuses sections nothing reads (#2607) and ``sweep.relations`` are
+    refused (:func:`_check_relations`).  ``sweep.defaults``, which an export
+    writes for every document with a sweep, sets nothing and is let be."""
+    unused = [
+        f"sweep.{key}"
+        for key in ("derived", "tags", "case_tags_filter")
+        if sweep.get(key)
+    ]
+    if unused:
+        raise ValueError(
+            f"{', '.join(unused)} apply to the cases a sweep expands to, and "
+            "the sweep has no constraints, route or odd_sample to expand; drop "
+            f"{', '.join(unused)}, or give the sweep cases to expand"
         )
 
 
