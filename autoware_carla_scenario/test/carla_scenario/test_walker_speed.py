@@ -356,6 +356,31 @@ def test_a_new_run_measures_its_walkers_afresh() -> None:
     assert read_measure(CROSSING_PEDESTRIAN_SPEED_MS, world) is None  # type: ignore[arg-type]
 
 
+@pytest.mark.usefixtures("_no_scenario")
+def test_a_walker_behind_a_nearer_one_reads_the_gap_it_set_off_at() -> None:
+    """Two walkers set off together, 10 m and 30 m ahead of an ego at
+    10 m/s: once the ego has passed the near one, the far one reads the gap
+    it set off at, not the gap the ego had closed it to by then (#2749)."""
+    ego = _Actor(1, "vehicle.ego", (0.0, 0.0), (10.0, 0.0), role=str(EGO_ROLE_NAME))
+    near = _Actor(2, "walker.pedestrian.0001", (10.0, -3.0), role="near")
+    far = _Actor(3, "walker.pedestrian.0002", (30.0, -3.0), role="far")
+    world = _World([ego, near, far])
+    ego_step = 10.0 * _TICK_S
+    set_off: Optional[float] = None
+    gap: Optional[float] = None
+    for _ in range(30):  # 1.5 s: the ego passes the near walker at 1 s
+        gap = read_measure(CROSSING_PEDESTRIAN_GAP_M, world)  # type: ignore[arg-type]
+        if set_off is None and gap is not None:
+            set_off = far.at.x - ego.at.x  # the first frame both are moving
+            assert gap == pytest.approx(near.at.x - ego.at.x)  # the near one
+        _step(world, near)
+        far.at.y += _STEP_M
+        ego.at.x += ego_step
+    assert set_off == pytest.approx(30.0 - ego_step)
+    assert far.at.x - ego.at.x < 20.0  # the ego has closed in since
+    assert gap == pytest.approx(set_off)
+
+
 # ---------------------------------------------------------------------------
 # A walker on its controller watching for a threat off the kerb
 # ---------------------------------------------------------------------------
