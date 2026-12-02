@@ -96,10 +96,11 @@ class AdversarialTrafficAction(BaseAction):
             registered entities.
 
     Raises:
-        ValueError: If an adversity's probability is outside [0, 1], or
-            *seed* (when given) is not a whole number (``2`` or ``2.0``, read
-            as 2; not ``2.5``, NaN, infinity or a boolean) or is negative.
-            The error names the parameter.
+        ValueError: If *seed* (when given) is not a whole number (``2`` or
+            ``2.0``, read as 2; not ``2.5``, NaN, infinity or a boolean) or is
+            negative.  The error names the parameter.  (An adversity's
+            probability outside [0, 1] is refused when the
+            :class:`NadeAdversity` is built.)
     """
 
     REISSUES_BY_DEFAULT = True
@@ -134,12 +135,6 @@ class AdversarialTrafficAction(BaseAction):
         following_mode: TrajectoryFollowingMode = TrajectoryFollowingMode.FOLLOW,
         drive_background: bool = True,
     ) -> None:
-        for adversity in adversities:
-            if not 0.0 <= adversity.probability <= 1.0:
-                raise ValueError(
-                    f"{adversity.kind.value}: a probability is in [0, 1], "
-                    f"not {adversity.probability}"
-                )
         forever: BaseCondition = NeverCondition()
         super().__init__(
             label=label,
@@ -200,7 +195,10 @@ class AdversarialTrafficAction(BaseAction):
 
     @property
     def weight(self) -> float:
-        """The run's importance-sampling weight so far: 1 until a challenger."""
+        """This action's importance-sampling weight so far: 1 until a
+        challenger.  The run's is the product over its actions
+        (:attr:`BaseScenario.importance_sampling_weight`), this one's alone
+        only when no other action samples importance-sampled (#2815)."""
         return self._sampler.weight
 
     @property

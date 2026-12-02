@@ -172,6 +172,10 @@ every draw yet still weight the run by `p / q`, under-weighting it in
 silence. The editor's Adversarial Traffic card declares the same bounds, so
 it reports such a value while the document is edited.
 
+`NadeAdversity` refuses a `probability` outside [0, 1] (or NaN) in the
+same way, when it is built (#2815): handed to `ImportanceSampler` it would
+give the run a negative, above-1 or NaN weight.
+
 `AvoidanceSettings` (the `avoidance` of `NadeSettings`) refuses its own in
 the same way (#1463): an `avoid_probability`, `avoid_is_probability` or
 `unavoidable_factor` outside [0, 1]; a negative or non-finite `buffer` or
@@ -281,7 +285,9 @@ product of every action's weight, which is 1.0 without NADE. You can read it:
 - as the built-in metric `importance_sampling_weight` (aggregation `last`;
   see [Metrics](metrics.md));
 - in the trajectory log, where each sampled adversity is an `adversity`
-  record with its `p`, its `q`, the weight at that point, the victims and the
+  record with its `p`, its `q`, the weights at that point -- `weight`, the
+  sampling action's own, and `run_weight`, the run's (the product, which
+  differs when a run has more than one NADE action) -- the victims and the
   response (see [Trajectory Log](trajectory_log.md)).
 - in the run's coverage file, as `outcome.weight`: a run is importance
   sampled when one of its actions is (`BaseScenario.outcome_weight`; NADE

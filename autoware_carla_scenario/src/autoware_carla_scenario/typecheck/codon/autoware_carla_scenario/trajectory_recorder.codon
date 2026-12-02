@@ -55,7 +55,7 @@ class TrajectoryRecorder:
     def record_action(self, phase: str, index: int, label: str, action_type: str, state: str) -> None:
         raise NotImplementedError()
 
-    def record_adversity(self, label: str, event) -> None:
+    def record_adversity(self, label: str, event, run_weight: Optional[float] = None) -> None:
         raise NotImplementedError()
 
     # The runner's waypoint arrivals (BaseAction.take_waypoint_arrivals()),
