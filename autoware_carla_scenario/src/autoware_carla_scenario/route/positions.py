@@ -40,6 +40,7 @@ from .frame import RouteFrame
 from .geometry import (
     BESIDE_MAX_TURN_DEG,
     JunctionMember,
+    _joined_centreline,
     _segment_intersection,
     paths_from_left,
 )
@@ -169,14 +170,6 @@ def _chosen_member(
     return min(members, key=lambda m: (not m.conflicts, int(m.lanelet.id)))
 
 
-def _path_lanelets(
-    frame: RouteFrame, first: ConstLanelet
-) -> tuple[list[ConstLanelet], int]:
-    """The lanelets of the path through a junction entered by *first*
-    (:meth:`~.geometry.MapFeatures.path_lanelets`)."""
-    return frame.features.path_lanelets(first)
-
-
 def crossing_path(
     frame: RouteFrame,
     junction: int,
@@ -193,22 +186,10 @@ def crossing_path(
         ValueError: If the junction has no such path.
     """
     chosen = _chosen_member(frame, junction, approach, turn, path)
-    lanelets, before = _path_lanelets(frame, chosen.lanelet)
-    points: list[tuple[float, float]] = []
-    entry = 0.0
-    for index, lanelet in enumerate(lanelets):
-        line = _centreline(lanelet)
-        if index == before:
-            entry = _polyline_length(points)
-        for point in line:
-            if (
-                points
-                and math.hypot(point[0] - points[-1][0], point[1] - points[-1][1])
-                < 1e-9
-            ):
-                continue
-            points.append(point)
-    return int(chosen.lanelet.id), points, entry
+    lanelets, before = frame.features.path_lanelets(chosen.lanelet)
+    # The joined lanelets before the junction are a prefix of the whole.
+    entry = _polyline_length(_joined_centreline(lanelets[:before]))
+    return int(chosen.lanelet.id), _joined_centreline(lanelets), entry
 
 
 def _polyline_length(points: list[tuple[float, float]]) -> float:
@@ -240,7 +221,7 @@ def junction_centre(frame: RouteFrame, junction: int) -> tuple[float, float]:
         seen.add(int(own.id))
         lanelets.append(own)
     for member in features.junction_members(way):
-        through, before = _path_lanelets(frame, member.lanelet)
+        through, before = features.path_lanelets(member.lanelet)
         for index, lanelet in enumerate(through):
             if index < before or not features.is_junction(lanelet):
                 continue

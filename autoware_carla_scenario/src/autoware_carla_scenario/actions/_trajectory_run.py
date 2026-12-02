@@ -1268,6 +1268,31 @@ class TrajectoryRun(BaseAction):
         self._speed = float(target_speed)
         return ""
 
+    def _path_here(self, at: float) -> Optional[tuple[ResolvedTrajectory, float]]:
+        """``(the run's path, how far along it the entity is)`` at scenario
+        time *at* -- ``POSITION`` mode, where this tick's step began (or
+        begins), ``FOLLOW`` where the entity was last found on it -- for
+        :meth:`_path_position` and :meth:`_path_ahead`; ``None`` without a
+        run under way."""
+        none: Optional[tuple[ResolvedTrajectory, float]] = None
+        under_way = (
+            self.state is ActionState.START_TRANSITION
+            or self.state is ActionState.RUNNING
+        )
+        resolved = self._resolved
+        if not under_way or not self._begun or resolved is None:
+            return none
+        path: ResolvedTrajectory = resolved
+        here = self._distance
+        stepped_from, _dt, step = self._stepped
+        if (
+            self._following_mode is TrajectoryFollowingMode.POSITION
+            and abs(stepped_from - at) <= 1e-9
+        ):
+            # Placed this tick where the step began.
+            here -= step
+        return (path, here)
+
     def _path_position(
         self, x: float, y: float, at: float
     ) -> Optional[tuple[float, float, float]]:
@@ -1292,25 +1317,15 @@ class TrajectoryRun(BaseAction):
         Returns:
             ``None`` without a run under way.
         """
-        under_way = (
-            self.state is ActionState.START_TRANSITION
-            or self.state is ActionState.RUNNING
-        )
-        resolved = self._resolved
-        if not under_way or not self._begun or resolved is None:
-            return None
-        path: ResolvedTrajectory = resolved
+        none: Optional[tuple[float, float, float]] = None
+        found = self._path_here(at)
+        if found is None:
+            return none
+        on_path: tuple[ResolvedTrajectory, float] = found
+        path, here = on_path
         target = path.project(x, y)
         sample = path.at_distance(target)
         off = math.hypot(sample.x - x, sample.y - y)
-        here = self._distance
-        stepped_from, _dt, step = self._stepped
-        if (
-            self._following_mode is TrajectoryFollowingMode.POSITION
-            and abs(stepped_from - at) <= 1e-9
-        ):
-            # Placed this tick where the step began.
-            here -= step
         left = target - here
         if path.closed and path.length > 1e-6:
             left = left % path.length
@@ -1330,21 +1345,11 @@ class TrajectoryRun(BaseAction):
         (:meth:`BaseAction._path_ahead`); no points without a run under way.
         """
         points: list[tuple[float, float]] = []
-        under_way = (
-            self.state is ActionState.START_TRANSITION
-            or self.state is ActionState.RUNNING
-        )
-        resolved = self._resolved
-        if not under_way or not self._begun or resolved is None:
+        found = self._path_here(at)
+        if found is None:
             return points
-        path: ResolvedTrajectory = resolved
-        here = self._distance
-        stepped_from, _dt, step = self._stepped
-        if (
-            self._following_mode is TrajectoryFollowingMode.POSITION
-            and abs(stepped_from - at) <= 1e-9
-        ):
-            here -= step
+        on_path: tuple[ResolvedTrajectory, float] = found
+        path, here = on_path
         end = path.length
         if path.closed:
             end = here + path.length
