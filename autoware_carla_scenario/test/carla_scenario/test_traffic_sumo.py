@@ -1801,11 +1801,12 @@ class _JunctionVehicles:
     """The traci vehicle domain of one vehicle standing in a junction behind
     a published foe standing across its way."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, ego_yields: bool = True) -> None:
         self.speed_mode = {"v0": 31}
         self.lane_change_mode = {"v0": 1621}
         self.lane = {"v0": ":J1_0_0"}
         self.speed = {"v0": 0.0, "foe": 0.0}
+        self.ego_yields = ego_yields
 
     def getSpeedMode(self, sumo_id: str) -> int:
         return self.speed_mode[sumo_id]
@@ -1826,7 +1827,22 @@ class _JunctionVehicles:
         return self.speed[sumo_id]
 
     def getJunctionFoes(self, sumo_id: str, distance: float) -> list[Any]:
-        return [("foe", 0.0, 0.0, 0.0, False, True)]
+        # SUMO's tuple: (foeId, egoDist, foeDist, egoExitDist, foeExitDist,
+        # egoLane, foeLane, egoResponse, foeResponse); egoResponse is True
+        # when v0 must give way to the foe.
+        return [
+            (
+                "foe",
+                2.0,
+                3.0,
+                12.0,
+                13.0,
+                self.lane[sumo_id],
+                ":J1_4_0",
+                self.ego_yields,
+                not self.ego_yields,
+            )
+        ]
 
     def setColor(self, sumo_id: str, color: Any) -> None:
         pass
@@ -1892,6 +1908,190 @@ def test_a_vehicle_released_without_its_actor_while_unstuck_gets_its_mode_back()
     backend._unstick_junctions(4.0)
     assert vehicles.speed_mode["v0"] == 31
     assert backend._unstuck == {}
+
+
+def _junction_backend(vehicles: _JunctionVehicles) -> Any:
+    """A backend driving v0, with the scenario's vehicle "foe" published."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
+    backend._traci = SimpleNamespace(vehicle=vehicles)
+    backend._running = True
+    backend._driven["v0"] = SimpleNamespace(actor=None, role_name="npc")
+    backend._external["foe"] = object()
+    return backend
+
+
+def test_a_vehicle_giving_way_to_a_standing_published_foe_goes_on_through() -> None:
+    """Standing 2 s in the junction, giving way to a published vehicle that
+    stands across its way (SUMO's egoResponse), a vehicle goes on through it
+    disregarding the right of way (#2734)."""
+    vehicles = _JunctionVehicles(ego_yields=True)
+    backend = _junction_backend(vehicles)
+    backend._unstick_junctions(0.0)
+    assert "v0" not in backend._unstuck  # not 2 s yet
+    backend._unstick_junctions(3.0)
+    assert backend._unstuck == {"v0": 31}
+    assert vehicles.speed_mode["v0"] == (31 | 32) & ~8  # disregarding it
+
+
+def test_a_vehicle_with_the_right_of_way_held_by_a_standing_foe_goes_on() -> None:
+    """A vehicle whose foe gives way to it (SUMO's foeResponse) has the right
+    of way, yet SUMO holds it in the junction behind that foe when it stands
+    across its path: published and standing, it goes on through too
+    (#2734)."""
+    vehicles = _JunctionVehicles(ego_yields=False)
+    backend = _junction_backend(vehicles)
+    backend._unstick_junctions(0.0)
+    backend._unstick_junctions(3.0)
+    assert backend._unstuck == {"v0": 31}
+    assert vehicles.speed_mode["v0"] == (31 | 32) & ~8
+
+
+def test_a_vehicle_held_by_a_moving_published_foe_is_not_unstuck() -> None:
+    """A published foe that is still moving gets out of the way: the vehicle
+    it holds keeps its speed mode."""
+    vehicles = _JunctionVehicles(ego_yields=False)
+    vehicles.speed["foe"] = 3.0
+    backend = _junction_backend(vehicles)
+    backend._unstick_junctions(0.0)
+    backend._unstick_junctions(3.0)
+    assert backend._unstuck == {}
+    assert vehicles.speed_mode["v0"] == 31
+
+
+def test_a_vehicle_standing_off_the_junction_is_not_unstuck() -> None:
+    """Standing on a road lane -- at its stop line, not in the junction -- a
+    vehicle is left to give way, even to a standing published foe (#2734)."""
+    vehicles = _JunctionVehicles(ego_yields=True)
+    vehicles.lane["v0"] = "E1_0"
+    backend = _junction_backend(vehicles)
+    backend._unstick_junctions(0.0)
+    backend._unstick_junctions(3.0)
+    assert backend._unstuck == {}
+    assert vehicles.speed_mode["v0"] == 31
+
+
+def test_an_arrived_bicycle_drops_its_blueprint() -> None:
+    """A bicycle that left SUMO for good forgets the blueprint drawn for its
+    mirror; one the mesoscopic model holds keeps it, to come back as the
+    same bicycle, and so does a car's background blueprint (#2734)."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig())
+    backend._traci = SimpleNamespace(
+        simulation=SimpleNamespace(getArrivedIDList=lambda: ["b0", "b1", "c0"])
+    )
+    backend._vclasses = {"b0": "bicycle", "b1": "bicycle", "c0": "passenger"}
+    backend._blueprints = {
+        "b0": "vehicle.bh.crossbike",
+        "b1": "vehicle.bh.crossbike",
+        "c0": "vehicle.tesla.model3",
+    }
+    backend._meso = {"b1"}  # type: ignore[assignment]
+    backend._forget_arrived()
+    assert backend._blueprints == {
+        "b1": "vehicle.bh.crossbike",
+        "c0": "vehicle.tesla.model3",
+    }
+    assert backend._vclasses == {}
+
+
+@needs_sumo
+def test_sumo_junction_foes_on_a_priority_cross(tmp_path: Path) -> None:
+    """SUMO's getJunctionFoes gives egoResponse (the second to last item)
+    True for the vehicle that must give way, as _unstick_junctions reads it
+    (#2734): on a priority cross, the minor road's vehicle, not the major's.
+    And a major road vehicle with the right of way stands in the junction
+    behind a minor road vehicle stopped across its path (foeResponse True)
+    until its speed mode disregards the right of way."""
+    import sumolib
+    import traci
+
+    (tmp_path / "x.nod.xml").write_text(
+        '<nodes><node id="C" x="0" y="0" type="priority"/>'
+        '<node id="W" x="-200" y="0"/><node id="E" x="200" y="0"/>'
+        '<node id="S" x="0" y="-200"/><node id="N" x="0" y="200"/></nodes>'
+    )
+    (tmp_path / "x.edg.xml").write_text(
+        "<edges>"
+        + "".join(
+            f'<edge id="{e}" from="{e[0]}" to="{e[1]}" priority="{p}" '
+            'numLanes="1" speed="13.9"/>'
+            for e, p in (("WC", 2), ("CE", 2), ("SC", 1), ("CN", 1))
+        )
+        + "</edges>"
+    )
+    net = tmp_path / "x.net.xml"
+    subprocess.run(
+        [
+            sumolib.checkBinary("netconvert"),
+            "-n",
+            str(tmp_path / "x.nod.xml"),
+            "-e",
+            str(tmp_path / "x.edg.xml"),
+            "-o",
+            str(net),
+            "--no-turnarounds",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    label = f"foes-{tmp_path.name}"
+    traci.start(
+        [sumolib.checkBinary("sumo"), "-n", str(net), "--no-step-log", "true"],
+        label=label,
+    )
+    conn = traci.getConnection(label)
+    try:
+        conn.route.add("maj", ["WC", "CE"])
+        conn.route.add("min", ["SC", "CN"])
+        conn.vehicle.add("major", "maj", departPos="150", departSpeed="10")
+        conn.vehicle.add("minor", "min", departPos="150", departSpeed="10")
+        minor: Any = ()
+        major: Any = ()
+        for _ in range(40):
+            conn.simulationStep()
+            if {"major", "minor"} <= set(conn.vehicle.getIDList()):
+                minor = conn.vehicle.getJunctionFoes("minor", 100.0)
+                major = conn.vehicle.getJunctionFoes("major", 100.0)
+                if minor:
+                    break
+        conn.vehicle.remove("major")
+        conn.vehicle.remove("minor")
+        # A minor road vehicle stops across the junction; the major road's
+        # comes up behind it.
+        conn.vehicle.add("blocker", "min", departPos="185", departSpeed="5")
+        conn.vehicle.add("held", "maj", departPos="120", departSpeed="10")
+        stopped = False
+        for _ in range(30):
+            conn.simulationStep()
+            ids = set(conn.vehicle.getIDList())
+            if (
+                not stopped
+                and "blocker" in ids
+                and conn.vehicle.getLaneID("blocker").startswith(":")
+            ):
+                conn.vehicle.setSpeedMode("blocker", 0)
+                conn.vehicle.setSpeed("blocker", 0.0)
+                stopped = True
+        held_lane = conn.vehicle.getLaneID("held")
+        held_speed = conn.vehicle.getSpeed("held")
+        held = conn.vehicle.getJunctionFoes("held", 30.0)
+        mode = conn.vehicle.getSpeedMode("held")
+        conn.vehicle.setSpeedMode("held", (mode | 32) & ~8)
+        for _ in range(10):
+            conn.simulationStep()
+        released_lane = conn.vehicle.getLaneID("held")
+    finally:
+        conn.close()
+    assert [(f[0], f[-2], f[-1]) for f in minor] == [("major", True, False)]
+    assert [(f[0], f[-2], f[-1]) for f in major] == [("minor", False, True)]
+    assert stopped
+    assert held_lane.startswith(":")  # in the junction
+    assert held_speed < 0.1
+    assert [(f[0], f[-2], f[-1]) for f in held] == [("blocker", False, True)]
+    assert not released_lane.startswith(":")  # through it
 
 
 @needs_sumo
