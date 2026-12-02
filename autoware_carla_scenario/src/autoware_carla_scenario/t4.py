@@ -817,7 +817,7 @@ class T4Recording:
         reads the world (the new actors looked up and registered, the boxes,
         the walkers' velocities, the ego's control) and all the writer would
         refuse that can be told beforehand (a box with a NaN position, or a
-        non-finite state when every road user is annotated; a camera frame
+        non-finite position or velocity when every road user is annotated; a camera frame
         that is not a JPEG) comes before ``begin_frame_carla()``: a failure
         there begins no frame, and the dataset stops on the samples written
         (#2802).  Between begin and end the sensor data goes first, so a
@@ -932,8 +932,9 @@ class T4Recording:
         if not ids:
             return None
         states = np.asarray(rows, dtype=np.float64).reshape(-1, 9)
-        # The writer drops the boxes beyond t4.max_distance_m before it checks
-        # the rest, from a point of its own: a NaN position is never beyond.
+        # The writer (autoware_carla_scenario_t4 0.1.1) drops the boxes beyond
+        # t4.max_distance_m before it checks the rest, from a point of its own:
+        # a NaN position is never beyond. Rotations are never refused.
         refused = np.isnan(states[:, 0:3]).any(axis=1)
         if self._settings.max_distance_m is None:
             refused |= ~np.isfinite(states[:, [0, 1, 2, 6, 7, 8]]).all(axis=1)
