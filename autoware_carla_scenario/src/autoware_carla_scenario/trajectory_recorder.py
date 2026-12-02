@@ -75,7 +75,9 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   "probability", "is_probability", "weight", "avoidable", "victims",
   "response", "run_weight"}`` -- an adversity NADE sampled, on its tick
   (#397): ``weight`` the sampling action's, ``run_weight`` (optional) the
-  run's, the product over its actions, at the end of that tick (#2815).
+  run's weight so far, every action's sampling up to and including that
+  tick -- not the run's final weight, which the ``importance_sampling_weight``
+  metric (or the coverage file's ``outcome.weight``) has (#2815).
 * ``{"type": "waypoint_arrival", "frame", "t", "label", "entity", "vertex",
   "kind", "mode", "target_t", "actual_t", "error_s"}`` -- a routed entity
   reached a waypoint with a time or a departure condition: when it was due
@@ -603,9 +605,12 @@ class TrajectoryRecorder:
         """Write an adversity NADE sampled (:class:`AdversityEvent`) on the
         tick last recorded, from the action labelled *label*.
 
-        Its ``weight`` is that action's; *run_weight*, the run's
-        (``BaseScenario.importance_sampling_weight``, the product over its
-        actions), is written beside it as ``run_weight`` when given (#2815).
+        Its ``weight`` is that action's; *run_weight*, the run's weight so
+        far (``BaseScenario.importance_sampling_weight`` at the end of the
+        tick: every action's sampling up to and including that tick), is
+        written beside it as ``run_weight`` when given.  The run's final
+        weight, to reweight a run with, is the ``importance_sampling_weight``
+        metric (or the coverage file's ``outcome.weight``) (#2815).
         """
         if self._out is None:
             return

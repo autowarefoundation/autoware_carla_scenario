@@ -188,7 +188,8 @@ def test_an_adversity_probability_out_of_0_1_is_refused(value: float) -> None:
     # check, where p = 1.5 gave a weight of -0.5, p = -0.2 one of 1.2 and a
     # NaN p a NaN weight.
     with pytest.raises(
-        ValueError, match=f"^probability must be in \\[0, 1\\], not {value}$"
+        ValueError,
+        match=f"^brake_check: probability must be in \\[0, 1\\], not {value}$",
     ):
         NadeAdversity(AdversityKind.BRAKE_CHECK, AdversityLocation.ANY, value)
 

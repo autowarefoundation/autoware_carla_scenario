@@ -916,12 +916,12 @@
           "maximum": 1
         },
         "weight": {
-          "description": "The importance-sampling weight of the action that sampled it (`AdversarialTrafficAction.weight`) once it was sampled, its victims' response included: a factor of the run's (`run_weight`), the whole of it only when no other action samples importance-sampled.",
+          "description": "The importance-sampling weight of the action that sampled it (`AdversarialTrafficAction.weight`) once it was sampled, its victims' response included: a factor of the run's weight so far (`run_weight`), the whole of it only when no other action samples importance-sampled.",
           "type": "number",
           "minimum": 0
         },
         "run_weight": {
-          "description": "The run's importance-sampling weight (`BaseScenario.importance_sampling_weight`, the product over its actions) at the end of the tick it was sampled on, every action's sampling that tick included. Optional: a file written before it was added has none.",
+          "description": "The run's importance-sampling weight so far (`BaseScenario.importance_sampling_weight` at the end of the tick it was sampled on): every action's sampling up to and including that tick. Not the run's final weight: NADE keeps multiplying it on later ticks; the run's final weight, to reweight a run with, is the `importance_sampling_weight` metric (or the coverage file's `outcome.weight`). Optional: a file written before it was added has none.",
           "type": "number",
           "minimum": 0
         },

@@ -113,7 +113,11 @@ class NadeAdversity:
     probability: float
 
     def __post_init__(self) -> None:
-        _check_probability("probability", self.probability)
+        if not (0.0 <= self.probability <= 1.0):  # NaN fails it too
+            raise ValueError(
+                f"{self.kind.value}: probability must be in [0, 1], "
+                f"not {self.probability}"
+            )
 
 
 @dataclass(frozen=True)
