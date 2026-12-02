@@ -213,19 +213,69 @@ def command_is_applicable(command: Command, source: CommandSourceConfig) -> bool
 
 
 #: How many recent write intervals of each topic :class:`SteerAccelPairer`
-#: estimates the publisher's cycle from.  It takes one of the shortest: a lost
-#: message or a stall only ever makes an interval longer (two cycles, or more),
-#: so it cannot lengthen the estimate as long as a single-cycle interval or two
-#: remain among the last few of either topic (#2758).
-_CYCLE_INTERVALS: int = 16
+#: estimates the publisher's cycle from (:func:`_cycle_ns`).  Longer, it rides
+#: out longer runs of losses; shorter, it follows a drop in the publisher's
+#: rate sooner (a drop to a whole fraction of the rate looks like a steady
+#: loss until the faster intervals have left).
+_CYCLE_INTERVALS: int = 12
 
-#: From how many recorded intervals :class:`SteerAccelPairer` takes the second
-#: shortest rather than the shortest, so that one short interval alone (a write
-#: made up after a late one, the first after a change of rate) does not narrow
-#: the window for the next :data:`_CYCLE_INTERVALS` cycles.  Below it, the
-#: shortest: with few intervals, the one single-cycle interval among them may
-#: be all that shows the cycle (#2758).
-_CYCLE_OUTLIER_AFTER: int = 8
+#: How much better than the median the best whole-multiple reading of the
+#: intervals must fit (:func:`_cycle_ns`), as the ratio of their misfits, to
+#: be taken over the median.
+_MULTIPLE_FIT_RATIO: float = 0.5
+
+
+def _multiple(interval: int, cycle: int) -> int:
+    """How many cycles of *cycle* the *interval* spans, at least one."""
+    return max(1, (interval + cycle // 2) // cycle)
+
+
+def _misfit(intervals: List[int], cycle: int) -> float:
+    """How far *intervals* are from whole multiples of *cycle*, summed in
+    cycles."""
+    total = 0.0
+    for interval in intervals:
+        total += abs(interval - _multiple(interval, cycle) * cycle) / cycle
+    return total
+
+
+def _cycle_ns(intervals: List[int]) -> int:
+    """The publisher's cycle, estimated from recent write *intervals* (each
+    positive, of either topic).
+
+    The median, unless the intervals read far better as whole multiples of a
+    shorter one (#2758).  Jitter spreads intervals on both sides of the cycle,
+    which the median rides out; a lost message lengthens one to two cycles or
+    more, and while few intervals are recorded, or after a run of losses, those
+    can be the median, which would widen the window to a whole cycle.  So each
+    interval no shorter than a third of the median is tried as the cycle: if
+    the intervals, each read as the nearest whole number of cycles of it (at
+    least one), miss those multiples by less than :data:`_MULTIPLE_FIT_RATIO`
+    of how far they miss the median's, the cycle is the median of the
+    intervals each divided by its number of cycles.  Jitter, which leaves the
+    intervals no closer to the multiples of a shorter cycle than to the
+    median, keeps the median.
+    """
+    ordered = sorted(intervals)
+    middle = ordered[len(ordered) // 2]
+    middle_misfit = _misfit(ordered, middle)
+    best = middle
+    best_misfit = middle_misfit
+    for candidate in reversed(ordered):
+        if candidate * 3 < middle:
+            break
+        misfit = _misfit(ordered, candidate)
+        if misfit < best_misfit:
+            best = candidate
+            best_misfit = misfit
+    if best == middle or best_misfit > _MULTIPLE_FIT_RATIO * middle_misfit:
+        return middle
+    normalised: List[int] = []
+    for interval in ordered:
+        normalised.append(interval // _multiple(interval, best))
+    normalised.sort()
+    return normalised[len(normalised) // 2]
+
 
 #: :meth:`SteerAccelPairer._match`'s verdicts.
 _PAIR: int = 0
@@ -248,18 +298,20 @@ class SteerAccelPairer:
     two halves of a cycle pair as long as they are written closer to each
     other than to the neighbouring cycles' halves, and a half whose partner was
     lost is too far from the next cycle's to be mistaken for it.  The cycle is
-    the shortest of the last few write intervals of each topic (the second
-    shortest once :data:`_CYCLE_OUTLIER_AFTER` are recorded, so one short
-    interval alone does not narrow the window): a lost message leaves an
-    interval of two cycles, which a median or a mean would take for the cycle
-    while few intervals are recorded, widening the window to a whole cycle so
-    that a half paired with the other topic's half of the previous cycle
-    (#2758); a loss can only lengthen an interval, never shorten it.  Jitter in
-    the write times can shorten one, which only narrows the window.
-    Until two samples of one topic have given an interval, any two halves
-    pair; and while every interval recorded spans several cycles (halves lost
-    from the very first cycles on), the estimate is that longer cycle, which no
-    timestamp can tell from a slower publisher's.
+    estimated from the last :data:`_CYCLE_INTERVALS` write intervals of each
+    topic, pooled (:func:`_cycle_ns`): their median, unless they read far
+    better as whole multiples of a shorter cycle, as the intervals a lost
+    message lengthens to two cycles or more do (#2758: the median of a few
+    such intervals widened the window to a whole cycle, so a half paired with
+    the other topic's half of the previous cycle).  Until two samples of one
+    topic have given an interval, any two halves pair; and while every
+    interval recorded spans several cycles (halves lost from the very first
+    cycles on), the estimate is that longer cycle, which no timestamp can tell
+    from a slower publisher's.  For the same reason a drop in the publisher's
+    rate to a whole fraction of it reads as losses until the faster intervals
+    have left, up to :data:`_CYCLE_INTERVALS` cycles; that costs cycles only
+    if the slower publisher writes its two halves further apart than half the
+    faster cycle.
 
     At most one half is pending, so a silent topic cannot grow memory, and an
     unmatched half is dropped rather than paired with a later cycle's, so a
@@ -307,11 +359,10 @@ class SteerAccelPairer:
         ``None`` while the cycle has not been measured yet (any two pair)."""
         if self._fixed_window_ns is not None:
             return self._fixed_window_ns
-        intervals = sorted(self._steering_intervals + self._acceleration_intervals)
+        intervals = self._steering_intervals + self._acceleration_intervals
         if not intervals:
             return None
-        rank = 1 if len(intervals) >= _CYCLE_OUTLIER_AFTER else 0
-        return intervals[rank] // 2
+        return _cycle_ns(intervals) // 2
 
     @property
     def dropped(self) -> int:
