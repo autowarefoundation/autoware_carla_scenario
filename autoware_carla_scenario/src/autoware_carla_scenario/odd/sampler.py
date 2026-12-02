@@ -712,6 +712,7 @@ def search_from_config(
             nor true or false (:func:`sample_flaky`,
             :func:`check_sample_settings`).
     """
+    from ..coverage.collector import current_measure_coverage  # noqa: PLC0415
     from ..coverage.report import load_and_merge  # noqa: PLC0415
     from .registry import resolve_odd  # noqa: PLC0415
 
@@ -780,7 +781,13 @@ def search_from_config(
         scenario = options.pop("scenario", None)
         search = FlakySearch(sampler, seed=seed, **options)
         if coverage is not None:
-            search.observe_report(coverage, None if scenario is None else str(scenario))
+            # Only the cases of a measure's current version, under the
+            # attribute's own name as the search draws them; those of any
+            # other version are left out (current_measure_coverage).
+            search.observe_report(
+                current_measure_coverage(coverage, definition),
+                None if scenario is None else str(scenario),
+            )
     return sampler, search, count
 
 

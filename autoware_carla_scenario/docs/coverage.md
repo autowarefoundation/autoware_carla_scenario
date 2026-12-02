@@ -205,8 +205,9 @@ cruising at 50 km/h stays in `[45, 55)` instead of flickering between two
 buckets whose edge is at 50.
 
 An ODD's item of a measure past its first definition is named for its
-version (`@v2`), so it is never merged with the same attribute measured the
-old way ([Measure versions](odd.md#measure-versions)).
+version (`@v2`), and so is its attribute wherever the file names it, so it
+is never merged with the same attribute measured the old way, nor pooled with
+it in a cell ([Measure versions](odd.md#measure-versions)).
 
 A reading the simulator does not support returns nothing. The item then has
 no samples, the report says so, and the run is not affected. Examples are the
@@ -391,7 +392,12 @@ A tick without an ego position is left out, since `SPATIAL_EXTENT` may not be
 empty. OpenODD wants every number to carry a unit: give numeric attributes a
 `unit`, or their column has none. A name such as `env.rain.duration` beside an
 attribute `env.rain` is written as OpenODD writes a measure of an element: the
-key `rain.duration` under `env`. Times are UTC. Coverage files written before samples were recorded are skipped with a
+key `rain.duration` under `env`. An attribute mapped onto a measure past its
+first version keeps its versioned name ([Measure
+versions](odd.md#measure-versions)): its column is
+`dynamic.vehicle_ahead_gap@v2;m`, its taxonomy ID `vehicle_ahead_gap@v2`,
+and its key in the taxonomy YAML `"vehicle_ahead_gap@v2"`, so a COD of version
+2 is never read as one of version 1. Times are UTC. Coverage files written before samples were recorded are skipped with a
 warning. Scenario cover items are not taxonomy concepts and stay in the
 coverage file only.
 
@@ -470,7 +476,10 @@ coverage file only.
   told apart when they are merged or traced.
 - `amount` is the measure a bucket's coverage is read from: `cover_by`, or
   with a `min_stay` the stays long enough to count (`counted.<cover_by>`). An
-  ODD attribute's item also names its `attribute` (the name without `odd.`).
+  ODD attribute's item also names its `attribute`: the name without `odd.`,
+  under which `odd.cells`, `odd.samples` and the `case` name it too
+  (`dynamic.vehicle_ahead_gap@v2` for a measure past its first version, see
+  [Measure versions](odd.md#measure-versions)).
 - `odd.cells` counts every tick in its cell: one bucket of each attribute that
   has buckets (`attributes`, in order), bucketed by openodd exactly as the
   items are. Each row is the cell's labels, its ticks, seconds and the metres the
