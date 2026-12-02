@@ -140,8 +140,10 @@ def reserve_timestamped_dir(
     A name is taken when ``mkdir`` fails and the path exists; with
     *dangling_links_taken* (the default), a symbolic link that resolves to
     nothing takes it too, as a ``FileExistsError`` says, which Codon does not
-    name.  ``ui.runner`` passes ``False``: its copy raised there.  Any other
-    failure (permissions, a full disk) is raised.
+    name.  ``ui.runner`` passes ``False``: its copy raised there.  A
+    ``{root}/{date}`` that another run's clean-up (:func:`_remove_if_empty`)
+    removed between the two ``mkdir`` calls is made again (#2778).  Any
+    other failure (permissions, a full disk) is raised.
     """
     name = timestamped_dir(root, now)
     (base / name).parent.mkdir(parents=True, exist_ok=True)
@@ -152,6 +154,11 @@ def reserve_timestamped_dir(
         try:
             path.mkdir()
         except OSError:
+            if not path.parent.is_dir():
+                # Another run's clean-up removed the empty {root}/{date}
+                # (_remove_if_empty) since it was made (#2778): make it again.
+                path.parent.mkdir(parents=True, exist_ok=True)
+                continue
             if not (path.exists() or (dangling_links_taken and path.is_symlink())):
                 raise
             suffix += 1
@@ -165,7 +172,9 @@ def _remove_if_empty(directory: Path, parents: int = 0) -> None:
 
     Then its first *parents* parents, each while it is left empty: 2 for a
     reserved ``{root}/{date}/{time}``, so a refused run leaves no empty
-    ``{root}/{date}`` (nor ``{root}``) behind (#2778).
+    ``{root}/{date}`` (nor ``{root}``) behind (#2778) -- one that was there,
+    empty, before the run included.  A run reserving its directory in the
+    meantime makes them again (:func:`reserve_timestamped_dir`).
     """
     for _ in range(parents + 1):
         try:
