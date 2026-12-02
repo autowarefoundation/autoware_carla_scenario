@@ -867,6 +867,62 @@ def test_past_the_route_line_s_end_the_road_ahead_is_walked_on() -> None:
     assert len(route) > 6 and route[-1, 0] > 10.0
 
 
+class _AlongX:
+    """A lane point at CARLA ``(x, 0)`` on a lane along CARLA's +x."""
+
+    def __init__(self, x: float) -> None:
+        self.x = x
+        self.transform = SimpleNamespace(location=SimpleNamespace(x=x, y=0.0, z=0.0))
+
+    def next(self, step: float) -> list:
+        return [_AlongX(self.x + step)]
+
+
+@pytest.mark.parametrize("ego_x", [99.0, 120.0, 150.0, 185.0, 400.0])
+def test_past_the_route_line_s_end_the_road_ahead_rolls_on_with_the_ego(
+    ego_x: float,
+) -> None:
+    """#2744: past a route line's end the road ahead starts at the rig and runs
+    the horizon, however far past the ego is, rather than ending where the
+    route's end plus the horizon is."""
+    line = RouteLine(
+        [(float(x), 0.0, 0.0) for x in range(0, 101, 5)], end=_AlongX(99.5)
+    )
+    carla_map = MagicMock()
+    for x in (50.0, ego_x - 30.0, ego_x):  # the ego drives on past the end
+        route = route_waypoints_in_rig(
+            carla_map,
+            None,
+            Pose.from_xyz_yaw(x, 0.0, 0.0, 0.0),
+            horizon_m=80.0,
+            resolution_m=2.0,
+            route_line=line,
+        )
+    carla_map.get_waypoint.assert_not_called()
+    assert route[0, 0] == pytest.approx(0.0, abs=0.6)
+    assert route[-1, 0] == pytest.approx(80.0, abs=2.0)
+    assert np.all(np.diff(route[:, 0]) > 0.0)
+
+
+def test_a_route_line_s_road_ahead_is_walked_from_its_end_again_when_the_ego_backs() -> (
+    None
+):
+    line = RouteLine(
+        [(float(x), 0.0, 0.0) for x in range(0, 101, 5)], end=_AlongX(99.5)
+    )
+    for x in (150.0, 110.0):
+        route = route_waypoints_in_rig(
+            None,
+            None,
+            Pose.from_xyz_yaw(x, 0.0, 0.0, 0.0),
+            horizon_m=20.0,
+            resolution_m=2.0,
+            route_line=line,
+        )
+    assert route[0, 0] == pytest.approx(0.0, abs=0.6)
+    assert route[-1, 0] == pytest.approx(20.0, abs=2.0)
+
+
 def test_off_road_ego_yields_an_empty_route(caplog: pytest.LogCaptureFixture) -> None:
     carla_map = MagicMock()
     carla_map.get_waypoint.return_value = None

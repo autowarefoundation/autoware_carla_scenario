@@ -188,6 +188,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._follower = TrajectoryFollower(control_config)
         #: Autoware's lateral chain, when ``driver.lateral.controller`` is ``mpc``.
         self._lateral: Optional["AutowareLateralChain"] = None
+        #: Whether this run already logged a non-finite MPC angle it skipped.
+        self._warned_steer = False
         if lateral_config is not None and lateral_config.enabled:
             # Imported here: the chain needs scipy, which a pure-pursuit run does not.
             from ..driver.autoware_lateral import AutowareLateralChain  # noqa: PLC0415
@@ -395,6 +397,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._follower.reset()
         if self._lateral is not None:
             self._lateral.reset()
+        self._warned_steer = False
         self._plan = Trajectory.empty()
 
         # CARLA rebuilds the map object on every ``get_map()`` call, so the run's
@@ -1176,6 +1179,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 # Rig frame positive left; CARLA steers positive right.
                 command = dataclasses.replace(
                     command, steer=-steer_command(angle, self._follower.config)
+                )
+            elif angle is not None and not self._warned_steer:
+                self._warned_steer = True
+                logger.warning(
+                    "The MPC's steering angle at %d us is not finite; the ego "
+                    "steers by pure pursuit instead (logged once a run)",
+                    now_us,
                 )
         actor.apply_control(command.to_carla_control())
 

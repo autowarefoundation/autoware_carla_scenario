@@ -1205,6 +1205,38 @@ def test_an_ego_at_rest_is_held_until_the_mpc_s_first_plan() -> None:
     assert pedals[:2] == [(0.0, pytest.approx(0.6)), (0.0, pytest.approx(0.6))]
 
 
+def test_a_non_finite_mpc_angle_is_logged_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#2744: the entity steers by pure pursuit when the MPC's angle is not
+    finite, and says so, once a run."""
+    from autoware_carla_scenario.driver.autoware_lateral import (  # noqa: PLC0415
+        LateralChainConfig,
+    )
+
+    config = DriverClientConfig(send_renderer_data=False, rear_axle_offset_m=-1.4)
+    entity = CarlaDriverEntity(
+        config,
+        client=_FakeDriverClient(config),
+        lateral_config=LateralChainConfig(controller="mpc"),
+    )
+    actor = _actor()
+    actor.get_velocity.return_value = SimpleNamespace(x=8.0, y=0.0, z=0.0)
+    entity._vehicle = actor  # noqa: SLF001 - stands in for spawn()
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    chain = entity._lateral  # noqa: SLF001 - the chain the entity steers by
+    assert chain is not None
+    chain.step = lambda *args, **kwargs: math.nan  # type: ignore[method-assign]
+    with caplog.at_level("WARNING"):
+        for tick in range(4):
+            entity.on_tick(world, tick * _TICK_S)
+    assert caplog.text.count("steering angle") == 1
+    assert all(
+        math.isfinite(call.args[0].steer) for call in actor.apply_control.call_args_list
+    )
+
+
 # ---------------------------------------------------------------------------
 # A policy served by the scenario itself
 # ---------------------------------------------------------------------------
