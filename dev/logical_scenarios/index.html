@@ -3747,7 +3747,13 @@ not tested. One document carries the whole matrix:</p>
 </code></pre></div>
 <p>This expands to 36 cases (8 speeds by 5 locations, 10 km/h at 0 % only), each
 on every route match of the map: <code>scenario-expand scenario=ccrs_grid
-++sweep.case_tags_filter=[standard]</code> lists the 22 Standard ones.</p>
+++sweep.case_tags_filter=[standard]</code> lists the 22 Standard ones. Each case
+says how many there are on the map, <code>scenario.route.case_count=36</code> times the
+matches -- the 4 N/A cells the relation drops are not counted -- for the
+gate's case coverage, which reaches 100% when every one of them has run. The
+filtered run writes the same count: it runs 22 of the logical scenario's 36
+cases per match, and its coverage is 22/36 (<a href="../gate/#case-coverage">Case
+coverage</a>).</p>
 <h3 id="parameters"><code>parameters</code><a class="headerlink" href="#parameters" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -3867,8 +3873,14 @@ reads the run's parameters too: an export writes it
 <p><code>sweep.case_tags_filter</code> (a run's option, not the document's) keeps the cases
 carrying at least one of the tags it lists, before <code>sweep.case_index</code> counts
 them. With a route search, every combination runs on every match:
-<code>scenario.route.case_count</code> is then the number of cases on the map, combinations
-times matches, which the gate's case coverage counts against.</p>
+<code>scenario.route.case_count</code> is then the number of cases on the map, the
+combinations <code>relations</code> keep times the matches, which the gate's case
+coverage counts against. It is counted before <code>sweep.case_tags_filter</code>: a
+filtered run still counts the whole logical scenario, and covers the share of
+it the filter kept. A drawn parameter (<code>uniform</code>, <code>normal</code>) makes samples of a
+case, not cases: each combination on each match is counted once, however
+many <code>samples</code> run, and the gate keys a run by its combination alone
+(<a href="../gate/#case-coverage">Case coverage</a>).</p>
 <h3 id="route-search-expressions">Route search expressions<a class="headerlink" href="#route-search-expressions" title="Permanent link">&para;</a></h3>
 <p>A protocol run at 10 to 130 km/h needs a straight of some 40 m at the low end
 and over 200 m at the high one: a fixed <code>length.min</code> either drops every fast
@@ -3892,7 +3904,7 @@ distances and lengths may be expressions too:</p>
   on each of <em>its</em> matches: cases are combinations times their own matches,
   and a combination whose route the map does not have runs nowhere (the log
   says how many searches there were). <code>scenario.route.case_count</code> is the
-  number of all those cases on the map.</li>
+  number of all those cases on the map that <code>relations</code> keep.</li>
 <li><strong>The export</strong> keeps the expressions in <code>sweep.route</code> as written, escaped
   (<code>\${...}</code>) so that Hydra does not take them for interpolations; they
   name the document's parameters, not config keys.</li>
@@ -4217,7 +4229,7 @@ so a hand-written scenario using them passes the <a href="../typecheck/">static 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 20:56:38 UTC"><span class="timeago" datetime="2026-12-02T20:56:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 20:56:38 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 21:47:29 UTC"><span class="timeago" datetime="2026-12-02T21:47:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 21:47:29 UTC">2026-12-02</span>
   </span>
 
     

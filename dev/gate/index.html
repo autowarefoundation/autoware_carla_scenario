@@ -2710,10 +2710,51 @@ recorded (no <code>segment_lanelets</code>) is told apart by its map and lanelet
 and is the same case as a record of those lanelets with a split. A document
 with <a href="../logical_scenarios/#parameters-and-the-grid">parameters and a grid</a>
 runs every combination of its grid on every match, and
-<code>scenario.route.case_count</code> counts them all (combinations times their
+<code>scenario.route.case_count</code> counts them (combinations times their
 matches); each run records the parameters it was given (<code>parameters</code>,
 <code>name=value</code> pairs sorted by name), and one route run at two combinations is
-two cases. A run that
+two cases.</p>
+<p>A case is its grid cell, not the values drawn for it. A parameter a
+distribution (<code>uniform</code>, <code>normal</code>) or the ODD draws is a sample of the cell,
+not a cell of its own: the expansion names the parameters it drew for each
+case (<code>++scenario.route.drawn_params=[gap]</code>), and the run records them apart
+(<code>drawn_parameters</code>), outside the case's key. So the <code>samples</code> runs of one
+combination on one match are one case, and a sweep killed before it reached
+half the combinations covers half the cases, however many samples it ran.
+Only the expansion knows which parameters it drew, so the record keeps the
+split: a record written before it (no <code>drawn_parameters</code>) holds every
+parameter in <code>parameters</code> and, judged alone, keys by them all, as it did
+(judged with newer records, see below), and a run that was not expanded
+(told nothing) records every parameter as part of its case. A sweep that
+draws nothing writes no <code>drawn_params</code>, and its records key as they did.</p>
+<p><code>scenario.route.case_count</code> counts the cases the logical scenario has: the
+combinations <a href="../logical_scenarios/#sweep"><code>sweep.relations</code></a> drop (the N/A
+cells) are no cases of it, and are not counted, so a run of every case
+reaches 100%. It counts each combination on each match once, however many
+samples run there. A route case the ODD draws no case on still counts, as it
+must run for the coverage to be full; one is dropped only when the relations
+judged the cases drawn on it and kept none. <code>sweep.case_tags_filter</code> does not
+shrink it: a filter picks the part of the logical scenario a run runs (the
+Standard cells of a protocol), and the coverage of that run is the share of
+the whole it covered, as <code>sweep.case_index</code> running one case is. A filtered
+run therefore never reaches 100%: a gate judging the Standard cells alone
+sets <code>min_case_coverage</code> to the share they make of the whole (22 of 36 for
+the <a href="../logical_scenarios/#parameters-and-the-grid">CCRs example</a>, about
+0.61), not 1.0.</p>
+<p>With both <code>sweep.odd_sample</code> and <code>sweep.relations</code>, the relations judge the
+cases drawn from the ODD, so whether a route case counts can depend on what
+was drawn on it: a route case every draw on which a relation refused is not
+counted, though another draw might have kept it. The count then follows the
+draws (the seed, <code>odd_sample.count</code>), and runs of two expansions may state
+different counts (the report warns, and takes the largest).</p>
+<p>The gate pairs records written before drawn parameters were told apart with
+those written after. When any record of the runs judged together (a
+scenario's runs, or a comparison's baseline and candidate both) names
+drawn parameters, a record with no <code>drawn_parameters</code> keys by its
+<code>parameters</code> without those names: an old baseline's sample of a cell is the
+case a new candidate's sample of it is, so <code>scenario-gate --baseline</code> still
+sees a case that newly fails, and old and new runs mixed count a cell once.</p>
+<p>A run that
 was not expanded counts the matches it searched itself (those the ego cannot
 be placed on included, which an expansion skips). A record with no count (a run told nothing) makes the
 criterion fail: the share cannot be known, whatever the other records on its
@@ -2752,19 +2793,20 @@ logged):</p>
 <a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="w">    </span><span class="nt">"segment_kinds"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"lane"</span><span class="p">,</span><span class="w"> </span><span class="s2">"junction"</span><span class="p">,</span><span class="w"> </span><span class="s2">"lane"</span><span class="p">],</span>
 <a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="w">    </span><span class="nt">"segment_ends"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">60.0</span><span class="p">,</span><span class="w"> </span><span class="mf">78.5</span><span class="p">,</span><span class="w"> </span><span class="mf">118.5</span><span class="p">],</span>
 <a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="w">    </span><span class="nt">"segment_lanelets"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">],</span>
-<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="w">    </span><span class="nt">"parameters"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span>
-<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="w">  </span><span class="p">},</span>
-<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="w">  </span><span class="nt">"outcome"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"passed"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"elapsed_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">21.4</span><span class="p">,</span><span class="w"> </span><span class="nt">"failure_category"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">},</span>
-<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="w">  </span><span class="nt">"files"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a><span class="w">    </span><span class="nt">"result"</span><span class="p">:</span><span class="w"> </span><span class="s2">"logical_left_turn-3_result.json"</span><span class="p">,</span>
-<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a><span class="w">    </span><span class="nt">"coverage"</span><span class="p">:</span><span class="w"> </span><span class="s2">"logical_left_turn-3_coverage.json"</span><span class="p">,</span>
-<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a><span class="w">    </span><span class="nt">"trajectory"</span><span class="p">:</span><span class="w"> </span><span class="s2">"logical_left_turn-3.trajectory.jsonl"</span>
-<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a><span class="w">  </span><span class="p">},</span>
-<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a><span class="w">  </span><span class="nt">"ego"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a><span class="w">    </span><span class="nt">"columns"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"t"</span><span class="p">,</span><span class="w"> </span><span class="s2">"s"</span><span class="p">,</span><span class="w"> </span><span class="s2">"lateral_m"</span><span class="p">,</span><span class="w"> </span><span class="s2">"speed_mps"</span><span class="p">],</span>
-<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a><span class="w">    </span><span class="nt">"rows"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">5.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.02</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mf">0.05</span><span class="p">,</span><span class="w"> </span><span class="mf">5.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.02</span><span class="p">,</span><span class="w"> </span><span class="mf">0.1</span><span class="p">],</span><span class="w"> </span><span class="s2">"..."</span><span class="p">]</span>
-<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a><span class="p">}</span>
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="w">    </span><span class="nt">"parameters"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="w">    </span><span class="nt">"drawn_parameters"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span>
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="w">  </span><span class="p">},</span>
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="w">  </span><span class="nt">"outcome"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"passed"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"elapsed_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">21.4</span><span class="p">,</span><span class="w"> </span><span class="nt">"failure_category"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">},</span>
+<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a><span class="w">  </span><span class="nt">"files"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a><span class="w">    </span><span class="nt">"result"</span><span class="p">:</span><span class="w"> </span><span class="s2">"logical_left_turn-3_result.json"</span><span class="p">,</span>
+<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a><span class="w">    </span><span class="nt">"coverage"</span><span class="p">:</span><span class="w"> </span><span class="s2">"logical_left_turn-3_coverage.json"</span><span class="p">,</span>
+<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a><span class="w">    </span><span class="nt">"trajectory"</span><span class="p">:</span><span class="w"> </span><span class="s2">"logical_left_turn-3.trajectory.jsonl"</span>
+<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a><span class="w">  </span><span class="p">},</span>
+<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a><span class="w">  </span><span class="nt">"ego"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a><span class="w">    </span><span class="nt">"columns"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"t"</span><span class="p">,</span><span class="w"> </span><span class="s2">"s"</span><span class="p">,</span><span class="w"> </span><span class="s2">"lateral_m"</span><span class="p">,</span><span class="w"> </span><span class="s2">"speed_mps"</span><span class="p">],</span>
+<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a><span class="w">    </span><span class="nt">"rows"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">5.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.02</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mf">0.05</span><span class="p">,</span><span class="w"> </span><span class="mf">5.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.02</span><span class="p">,</span><span class="w"> </span><span class="mf">0.1</span><span class="p">],</span><span class="w"> </span><span class="s2">"..."</span><span class="p">]</span>
+<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a><span class="p">}</span>
 </code></pre></div>
 <ul>
 <li><code>digest</code> is the SHA-256 of the document the run ran, its <code>ui</code> layout left
@@ -3160,7 +3202,7 @@ whatever its <code>gate_record(result, file_stem)</code> method returns (a
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 17:05:32 UTC"><span class="timeago" datetime="2026-12-02T17:05:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 17:05:32 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 21:47:29 UTC"><span class="timeago" datetime="2026-12-02T21:47:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 21:47:29 UTC">2026-12-02</span>
   </span>
 
     
