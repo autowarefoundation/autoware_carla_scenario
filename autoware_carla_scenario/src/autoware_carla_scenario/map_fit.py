@@ -248,17 +248,12 @@ def _route_placed_lanelet_keys(cfg: Any) -> frozenset[str]:
     anything else, and for what cannot be read (the run reports it).
     """
     try:
-        if isinstance(cfg, DictConfig):
-            route = OmegaConf.select(cfg, "sweep.route")
-            matched = OmegaConf.select(cfg, "scenario.route.lanelet_ids")
-        elif isinstance(cfg, Mapping):
-            sweep = cfg.get("sweep")
-            route = sweep.get("route") if isinstance(sweep, Mapping) else None
-            scenario = cfg.get("scenario")
-            placed = scenario.get("route") if isinstance(scenario, Mapping) else None
-            matched = placed.get("lanelet_ids") if isinstance(placed, Mapping) else None
-        else:
-            return frozenset()
+        # A DictConfig is a Mapping too, so one walk reads either.
+        sweep = cfg.get("sweep") if isinstance(cfg, Mapping) else None
+        route = sweep.get("route") if isinstance(sweep, Mapping) else None
+        scenario = cfg.get("scenario") if isinstance(cfg, Mapping) else None
+        placed = scenario.get("route") if isinstance(scenario, Mapping) else None
+        matched = placed.get("lanelet_ids") if isinstance(placed, Mapping) else None
         if not route or matched:
             return frozenset()
         return frozenset(("ego.spawn_lanelet_id",))
