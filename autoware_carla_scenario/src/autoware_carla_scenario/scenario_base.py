@@ -596,6 +596,8 @@ class BaseScenario(ABC):
         lanelet and any before it are not waypoints, a waypoint at their
         start being behind the spawn (#2807), as a declarative scenario's
         route is read (:class:`~autoware_carla_scenario.declarative.DeclarativeScenario`).
+        A route that names nothing after the spawn lanelet derives none (and
+        logs so, at debug level).
 
         Waypoints already named elsewhere win, and an empty route leaves them
         empty -- a run with no particular way there is a legitimate run.
@@ -612,6 +614,11 @@ class BaseScenario(ABC):
         if spawn is not None and spawn.lanelet_id in ids:
             ids = ids[ids.index(spawn.lanelet_id) + 1 :]
         if not ids:
+            logger.debug(
+                "%s: the route %s ends on the spawn lanelet; no waypoints",
+                type(self).__name__,
+                list(route_lanelet_ids),
+            )
             return
         goal = self.goal_pose
         ends_at_the_goal = goal is None or goal.lanelet_id == ids[-1]

@@ -1938,8 +1938,11 @@ to the goal (`ego.goal_lanelet_id`, `ego.goal_s`), as the shortest path in
 the map's routing graph, leg by leg. A leg never drives backwards: one that
 ends behind where it begins -- on the same lanelet, or on a lane beside it
 reached by changing lanes alone (more than 0.5 m behind, abreast) -- goes
-round a loop to it, and is not planned when there is none. A scenario that
-derives its goal in `setup()` from `scenario.expected_route_lanelet_ids`, as
+round a loop to it, and is not planned when there is none. Behind is judged
+geometrically, abreast across the lanes: on a curve the lanes' own `s` differ,
+so a goal at the same `s` on the outer lane beside (the longer one) can count
+as behind. A
+scenario that derives its goal in `setup()` from `scenario.expected_route_lanelet_ids`, as
 `intersection_passing` does, gets that goal here too (a configured goal
 wins). A goal derived any other way is only known once the scenario runs:
 that route is reported as not planned. So is an exported scenario on a map of

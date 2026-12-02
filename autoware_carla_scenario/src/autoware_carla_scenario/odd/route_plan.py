@@ -280,9 +280,9 @@ def _same_lanelet_leg(
     return _round_leg(routing_graph, starts, ends)
 
 
-#: How far behind where a leg begins its end may be, abreast on the lanelet
-#: the leg begins on, and still be reached by changing lanes there (m): the
-#: lanes beside one another are not quite parallel.
+#: How far behind where a leg's last lane changes begin its end may be,
+#: abreast on the lane it ends on, and still be reached by changing lanes
+#: (m): the lanes beside one another are not quite parallel.
 _ABREAST_TOLERANCE = 0.5
 
 
@@ -297,14 +297,12 @@ def _other_lanelet_leg(
     *end* is behind *begin*.
 
     The shortest path from one of *starts* to one of *ends* -- unless it
-    only changes lanes, from the lanelet it begins on to the one *end* is
-    on, and *end* is behind *begin*, abreast on the lanelet it begins on
-    (#2807): changing lanes there would drive backwards.  Such a path is
+    ends with lane changes to *end*, and *end* is behind where it entered
+    them, abreast (#2807): changing lanes there would drive backwards.  Such a path is
     passed over for another of *starts* or *ends*, and with none left the
     leg goes round a loop to *end*, as :func:`_same_lanelet_leg` goes:
-    *end* is behind.  A path that reaches the lanes it changes across by
-    following a lanelet enters them at their beginning, which nothing
-    abreast of is behind.
+    *end* is behind.  The lane changes a path makes after following a
+    lanelet are entered at that lanelet's beginning (:func:`_runs_back`).
     """
     best: list[ConstLanelet] = []
     best_length = 0.0
@@ -331,20 +329,36 @@ def _runs_back(
     end: Lanelet2Pose,
     routing_graph: RoutingGraph,
 ) -> bool:
-    """Whether the leg from *begin* to *end* along *lanelets* only changes
-    lanes and *end*, abreast on the first lanelet, is behind *begin*."""
-    for i in range(len(lanelets) - 1):
-        if lanelets[i + 1].id in {ll.id for ll in routing_graph.following(lanelets[i])}:
-            # A lanelet follows the one before: the lane changes after it
-            # start at its beginning, behind which _abreast finds nothing.
-            return False
-    lengths = _lengths(lanelets)
+    """Whether the leg from *begin* to *end* along *lanelets* ends with lane
+    changes to a point behind where it entered them.
+
+    The last run of lane changes is entered at *begin* when it starts on
+    the first lanelet, else at the beginning of the lanelet it starts on,
+    reached by following the one before.  That point, carried abreast
+    across each lane changed to, is compared with *end* on the last
+    lanelet: a lane beside that starts earlier (staggered) has room behind
+    it, which a comparison on the first lanelet of the run, whose arc
+    lengths start at 0, would not see.
+    """
     last = len(lanelets) - 1
-    u = _along(lanelets[last], lengths[last], _clamp(end.s, lengths[last]))
-    for i in range(last - 1, -1, -1):
-        u = _abreast(lanelets[i + 1], lengths[i + 1], u, lanelets[i], lengths[i])
-    at = _along(lanelets[0], lengths[0], _clamp(begin.s, lengths[0]))
-    return u < at - _ABREAST_TOLERANCE
+    first = last
+    while first > 0 and lanelets[first].id not in {
+        ll.id for ll in routing_graph.following(lanelets[first - 1])
+    }:
+        first -= 1
+    if first == last:
+        # Not reached by a lane change: no run of them to end behind.
+        return False
+    lengths = _lengths(lanelets)
+    u = (
+        _along(lanelets[first], lengths[first], _clamp(begin.s, lengths[first]))
+        if first == 0
+        else 0.0
+    )
+    for i in range(first, last):
+        u = _abreast(lanelets[i], lengths[i], u, lanelets[i + 1], lengths[i + 1])
+    at = _along(lanelets[last], lengths[last], _clamp(end.s, lengths[last]))
+    return at < u - _ABREAST_TOLERANCE
 
 
 def _round_leg(

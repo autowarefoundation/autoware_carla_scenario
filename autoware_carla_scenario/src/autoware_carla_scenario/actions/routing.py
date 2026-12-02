@@ -68,6 +68,7 @@ from .base import TickTiming
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
+    from lanelet2.routing import LaneletPath
 
     from ..driver.control import ControlConfig
 
@@ -1444,7 +1445,8 @@ class RoutingAction(TrajectoryRun):
 
         A waypoint written off the lanes (at the roadside, inside a junction)
         is placed on the lanelet under it, which may be one the route cannot
-        drive to next -- the opposite lane, a crossing branch.  Such a
+        drive to next -- the opposite lane, a crossing branch, or behind the
+        stop before, on its lanelet or on one a lane change reaches.  Such a
         waypoint is left out, with :attr:`_stop_vertices`, rather than lose
         the whole route; its time or condition goes with it: it is dropped
         from the pace marks too (:attr:`_mark_points`, :attr:`_mark_lanes`),
@@ -1452,6 +1454,7 @@ class RoutingAction(TrajectoryRun):
         logged.
         """
         from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+        from ..odd.route_plan import _runs_back  # noqa: PLC0415
         from ..trajectory.relative_lane import reference_lane_pose_of  # noqa: PLC0415
 
         start = self._start_pose
@@ -1470,7 +1473,12 @@ class RoutingAction(TrajectoryRun):
                 path = graph.shortestPath(
                     layer[int(last.lanelet_id)], layer[int(stop.lanelet_id)]
                 )
-                reachable = path is not None
+                if path is not None:
+                    # Not by changing lanes to behind the stop before, as
+                    # behind it on its own lanelet is not: the route there
+                    # would run back, or round the block (#2807).
+                    found: LaneletPath = path
+                    reachable = not _runs_back(list(found), last, stop, graph)
             if not reachable:
                 continue
             kept.append(stop)

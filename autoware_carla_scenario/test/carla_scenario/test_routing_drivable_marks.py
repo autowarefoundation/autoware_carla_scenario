@@ -7,9 +7,12 @@ waypoint placed on it is left out, and its gate must not reach the pacer.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 from unittest import mock
+
+import pytest
 
 import autoware_carla_scenario.coordinate.map_manager as map_manager
 import autoware_carla_scenario.trajectory.relative_lane as relative_lane
@@ -114,3 +117,57 @@ def test_every_waypoint_reachable_keeps_every_mark() -> None:
     assert _drivable(action, stops) == stops
     assert action._stop_vertices == [1, 2]
     assert _pace(action) == [(1, 10.0, True), (2, 20.0, False)]
+
+
+# ---------------------------------------------------------------------------
+# Behind the stop before, on a lane beside it (#2807)
+# ---------------------------------------------------------------------------
+
+_DATA = Path(__file__).resolve().parents[3] / "data"
+
+
+@pytest.fixture(scope="module")
+def nishishinjuku() -> tuple[Any, Any]:
+    from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+    from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
+
+    lanelet_map = load_lanelet2_map(
+        _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
+    )
+    return lanelet_map, create_routing_graph(lanelet_map)
+
+
+def _drivable_on(
+    nishishinjuku: tuple[Any, Any], start: Lanelet2Pose, stops: list[Lanelet2Pose]
+) -> list[Lanelet2Pose]:
+    action = _action()
+    action._stop_vertices = list(range(1, len(stops) + 1))
+    fake = SimpleNamespace(lanelet_map=nishishinjuku[0], routing_graph=nishishinjuku[1])
+    with (
+        mock.patch.object(map_manager.MapManager, "get_instance", return_value=fake),
+        mock.patch.object(relative_lane, "reference_lane_pose_of", return_value=start),
+    ):
+        return action._drivable(stops)
+
+
+def test_a_waypoint_behind_on_the_lane_beside_is_left_out(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """Lanelet 3 is the left neighbour of 4 (no loop back round): a stop on
+    it 40 m behind is left out, as one behind on 4 itself is, rather than
+    lose the whole route to a RouteError."""
+    graph = nishishinjuku[1]
+    assert graph.left(nishishinjuku[0].laneletLayer[4]).id == 3
+    start = Lanelet2Pose(lanelet_id=4, s=50.0)
+    behind = Lanelet2Pose(lanelet_id=3, s=10.0)
+    ahead = Lanelet2Pose(lanelet_id=3, s=100.0)
+    assert _drivable_on(nishishinjuku, start, [behind, ahead]) == [ahead]
+    assert _drivable_on(nishishinjuku, start, [Lanelet2Pose(4, 10.0), ahead]) == [ahead]
+
+
+def test_a_waypoint_ahead_on_the_lane_beside_is_kept(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    start = Lanelet2Pose(lanelet_id=4, s=50.0)
+    stops = [Lanelet2Pose(lanelet_id=3, s=60.0), Lanelet2Pose(lanelet_id=3, s=100.0)]
+    assert _drivable_on(nishishinjuku, start, stops) == stops

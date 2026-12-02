@@ -628,6 +628,61 @@ class TestALegBehindItsStartOnTheLaneBeside:
         )
         assert [i for i, _ in plan_route(route, *nishishinjuku)] == [130, 131]
 
+    def test_two_lane_changes_to_behind(self, nishishinjuku: tuple[Any, Any]) -> None:
+        """3, 4 and 98 side by side, left to right: across both to behind."""
+        from autoware_carla_scenario.odd.route_plan import route_lanelets
+
+        lanelet_map, graph = nishishinjuku
+        layer = lanelet_map.laneletLayer
+        assert graph.right(layer[3]).id == 4 and graph.right(layer[4]).id == 98
+        ahead = PlannedRoute(
+            start=Lanelet2Pose(3, 0.2 * _length(nishishinjuku, 3)),
+            goal=Lanelet2Pose(98, 0.8 * _length(nishishinjuku, 98)),
+        )
+        assert [int(ll.id) for ll in route_lanelets(ahead, *nishishinjuku)] == [
+            3,
+            4,
+            98,
+        ]
+        behind = PlannedRoute(
+            start=Lanelet2Pose(3, 0.8 * _length(nishishinjuku, 3)),
+            goal=Lanelet2Pose(98, 0.2 * _length(nishishinjuku, 98)),
+        )
+        with pytest.raises(RouteError, match=r"lanelet 98 \(goal is behind"):
+            route_lanelets(behind, *nishishinjuku)
+
+    def test_a_staggered_lane_beside_is_measured_on_itself(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """115 starts about 10 m before 114, beside it: a goal on 115 before
+        114's start is behind a leg that follows on to 114 and changes lanes,
+        though abreast on 114 it would clamp to its start."""
+        from autoware_carla_scenario.odd.route_plan import _runs_back
+
+        lanelet_map, graph = nishishinjuku
+        layer = lanelet_map.laneletLayer
+        assert graph.right(layer[114]).id == 115
+        before = graph.previous(layer[114])[0]
+        path = [before, layer[114], layer[115]]
+        begin = Lanelet2Pose(int(before.id), 0.0)
+        assert _runs_back(path, begin, Lanelet2Pose(115, 2.0), graph)
+        assert not _runs_back(path, begin, Lanelet2Pose(115, 20.0), graph)
+
+    def test_a_two_way_road_is_driven_the_other_way_round(self) -> None:
+        """On a *bidirectional* graph the leg takes the lanes against their
+        direction rather than change lanes to behind (#2807)."""
+        from autoware_carla_scenario.odd.route_plan import route_lanelets, route_poses
+
+        lanelet_map, graph = _two_way_lanes()
+        route = PlannedRoute(start=Lanelet2Pose(1, 8.0), goal=Lanelet2Pose(2, 2.0))
+        path = route_lanelets(route, lanelet_map, graph, bidirectional=True)
+        assert [(int(ll.id), ll.inverted()) for ll in path] == [(1, True), (2, True)]
+        poses = route_poses(route, lanelet_map, graph, 2.0, bidirectional=True)
+        assert poses[0] == route.start and poses[-1] == route.goal
+        assert [p.s for p in poses] == sorted((p.s for p in poses), reverse=True)
+        with pytest.raises(RouteError, match="goal is behind, beside it"):
+            route_lanelets(route, lanelet_map, graph)
+
     def test_a_lane_change_after_another_lanelet_is_from_its_start(
         self, nishishinjuku: tuple[Any, Any]
     ) -> None:
@@ -1266,6 +1321,40 @@ class TestRoutePoses:
         assert [int(ll.id) for ll in route_lanelets(LEFT_TURN, *nishishinjuku)] == [
             i for i, _ in plan_route(LEFT_TURN, *nishishinjuku)
         ]
+
+
+def _two_way_lanes() -> tuple[Any, Any]:
+    """Two two-way lanes side by side along x, 0..10: 1 below y = 0, 2 above,
+    a lane change apart."""
+    import lanelet2.routing
+    import lanelet2.traffic_rules
+    from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
+
+    ids = iter(range(100, 1000))
+
+    def line(y: float) -> Any:
+        return LineString3d(
+            next(ids),
+            [Point3d(next(ids), x, y, 0.0) for x in (0.0, 10.0)],
+            AttributeMap({"type": "line_thin", "subtype": "dashed"}),
+        )
+
+    lanelet_map = LaneletMap()
+    low, middle, high = line(-2.0), line(0.0), line(2.0)
+    for lanelet_id, (left, right) in ((1, (middle, low)), (2, (high, middle))):
+        lanelet_map.add(
+            Lanelet(
+                lanelet_id,
+                left,
+                right,
+                AttributeMap({"type": "lanelet", "subtype": "road", "one_way": "no"}),
+            )
+        )
+    rules = lanelet2.traffic_rules.create(
+        lanelet2.traffic_rules.Locations.Germany,
+        lanelet2.traffic_rules.Participants.Vehicle,
+    )
+    return lanelet_map, lanelet2.routing.RoutingGraph(lanelet_map, rules)
 
 
 def _walkway_pair() -> tuple[Any, Any]:
