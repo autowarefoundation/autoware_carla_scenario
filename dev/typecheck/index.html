@@ -5231,9 +5231,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-370 of the package's 511
-modules (72%; about 126,900 of
-216,200 lines) are <code>CHECKED</code>: the kinematics, the
+373 of the package's 514
+modules (73%; about 129,700 of
+219,900 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5351,7 +5351,7 @@ tooling around a run that need nothing Codon lacks. A checked package's
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 370 CHECKED modules</summary>
+<summary>The 373 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5373,8 +5373,16 @@ with the first paragraph of its docstring:</p>
 <td>Drive a planned adversarial command, then hand the vehicle back (#391).</td>
 </tr>
 <tr>
+<td><code>actions._arrival_plan</code></td>
+<td>The speed to go at now to cover a distance in a time: Arrive Together's plan.</td>
+</tr>
+<tr>
 <td><code>actions._departures</code></td>
 <td>When an entity following a trajectory is where: the departures it knows of.</td>
+</tr>
+<tr>
+<td><code>actions._path_crossing</code></td>
+<td>Where two paths cross, and the points two road users meet there.</td>
 </tr>
 <tr>
 <td><code>actions._road_threat</code></td>
@@ -5399,6 +5407,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>actions.adversarial_traffic</code></td>
 <td>NADE as an action: adversarial traffic around the ego, importance sampled (#395).</td>
+</tr>
+<tr>
+<td><code>actions.arrive_together</code></td>
+<td>Arrive Together: time a road user to reach its point when another reaches its own.</td>
 </tr>
 <tr>
 <td><code>actions.background_traffic</code></td>

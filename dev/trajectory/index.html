@@ -1839,6 +1839,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Arriving together: timing a road user to reach its point when another reaches its own
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#when-a-road-user-leaves-despawnaction" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2502,6 +2513,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Arriving together: timing a road user to reach its point when another reaches its own
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#when-a-road-user-leaves-despawnaction" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3100,6 +3122,271 @@ after it. How each mode follows it:</p>
 vary them: a robustness layer's ±2 m/s² on the rate is a different
 <code>rate_mps2</code>. A CCRb-style logical scenario is written out in
 <a href="../logical_scenarios/#braking-and-accelerating-targets">Logical Scenarios from Routes</a>.</p>
+<h3 id="arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own">Arriving together: timing a road user to reach its point when another reaches its own<a class="headerlink" href="#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own" title="Permanent link">&para;</a></h3>
+<p>A crossing car that must be at the conflict point exactly when the ego is, a
+pedestrian who must step out in front of the ego at a set place however fast
+the ego comes: what such a test fixes is <em>where</em> two road users are at one
+moment, not when the scenario started. <strong><code>ArriveTogetherAction</code></strong> -- the
+<strong>Arrive Together</strong> card, <code>type: arrive_together</code> -- times an entity that a
+<code>RoutingAction</code> in <code>follow</code> or <code>position</code> mode drives along a path (no time
+reference, no waypoint conditions) so it reaches its point when its
+<strong>partner</strong> (the ego by default) reaches the partner's, predicted from the
+partner's actual progress. It retimes the run as <code>FollowSpeedAction</code> does --
+only how fast the entity goes along its path, never where (no routing, no
+lateral change) -- claims no control domain (no conflict with the run,
+nothing handed back to traffic), and is re-planned on every tick.</p>
+<p><strong>Each tick, until the steady state.</strong> The partner's time of arrival is the
+distance it has left to its point over its speed: the distance it has
+covered towards its point over the last 0.5 s, over that time (its position
+carries none of the noise a velocity read once a tick does; the mean of its
+velocity readings over the window while the window is shorter than 0.2 s, or
+where the two differ by more than 20 %, a jump in the measured distance).
+That distance is
+measured along the scenario route (route s) for the ego in a scenario with a
+route search; along its path for a partner a path run drives; otherwise in a
+straight line (negative once the point is behind it). A partner below
+0.1 m/s has no time of arrival: the entity's pace is left as it is until the
+partner moves. The entity's distance is along its own path (to where its
+point projects onto it), its speed the run's pace. The pace is then planned
+to cover that distance in that time within <code>max_acceleration_mps2</code>,
+<code>max_deceleration_mps2</code> and <code>max_speed_ms</code> (<code>actions._arrival_plan</code>):</p>
+<ul>
+<li>with a final speed, <strong>one ramp to it at the gentlest constant rate that
+  arrives on time, then the final speed held</strong> (a ramp of <code>t</code> s from <code>v0</code> to
+  <code>vf</code> covers <code>vf T + (v0 - vf) t / 2</code> in <code>T</code>, so
+  <code>t = 2 (D - vf T) / (v0 - vf)</code>);</li>
+<li>where that ramp would not end in time (the entity has time to spare),
+  <strong>the speed held, then the ramp to <code>vf</code> at the full rate started at the
+  latest moment</strong>: held <code>w</code> s, then <code>ta = |vf - v0| / a</code> s at the limit
+  <code>a</code>, it covers <code>vf T + (v0 - vf)(w + ta / 2)</code>, so
+  <code>w = (D - vf T) / (v0 - vf) - ta / 2</code> in closed form, and the ramp starts
+  exactly <code>w</code> s from now -- between two ticks if that is when it falls --
+  not on the tick before or after;</li>
+<li>where neither fits (the rate limit is too low), ramps at the limits about
+  a cruise speed <code>vc</code> -- to it, hold it, to <code>vf</code> on arrival (<code>vc</code> by
+  bisection: the distance covered grows with <code>vc</code> wherever both ramps fit);
+  the cruise turns into the previous profile, so the two agree;</li>
+<li>without a final speed, a ramp at the limit to the speed that arrives on
+  time, then held: the least change of speed.</li>
+</ul>
+<p>Only the first ramp of each plan is applied before the next tick re-plans it,
+which closes the loop on the partner: a partner that speeds up or slows down
+is followed. <strong>The plan in force is kept</strong> while it still predicts the
+entity's arrival within half a tick of the partner's, ends at the final
+speed and is still the run's pace: re-planned on every reading, a plan
+answers the noise in the partner's speed with a brake and a ramp the limits
+cannot undo in time (an entity a little ahead is slowed gently, one a little
+behind cannot go beyond its limit) -- and arrives late every time. For the
+same reason, with a steady state by time the last ramp at the full rate may
+end up to two ticks into the steady state (the point after it is still
+reached on time): an entity a hair ahead of a launch at its limit waits a
+moment instead of braking. A plan of <code>start: hold</code> not launched yet is made
+again every tick all the same: that only moves the launch (the speed stays
+as it is until then), so the entity pulls away at the moment the latest
+reading gives.</p>
+<p><strong><code>start</code>.</strong> <code>ArrivalStart.GENTLE</code> (default) prefers the gentlest ramp now,
+as above. <code>ArrivalStart.HOLD</code> (card: Start <code>hold</code>) prefers the second
+profile: with a final speed the entity <strong>keeps its speed -- stands, from
+rest -- and changes to the final speed at the full rate
+(<code>max_acceleration_mps2</code> up, <code>max_deceleration_mps2</code> down) at the latest
+moment that arrives on time</strong>. That is how a Euro NCAP crossing target
+launches: give <code>max_acceleration_mps2</code> its run-up acceleration and it keeps
+that acceleration wherever it stands, its run-up taking up the rest. (A
+target stood exactly its run-up and steady phase before its point launches
+the same way with either.)</p>
+<p><strong>Final speed and steady state.</strong> <code>final_speed_ms</code>, or the partner's speed
+plus <code>final_speed_delta_ms</code>, or times <code>final_speed_factor</code> (read every tick
+until the steady state, then kept), clamped to <code>[0, max_speed_ms]</code>. With
+<code>steady_state_time_s</code> the steady state begins once the partner's time of
+arrival is that short; with <code>steady_state_distance_m</code>, once the entity is
+that near its point. The plan before it aims at where and when the steady
+state begins. From then on the entity holds its final speed to its point
+<strong>whatever the partner does</strong>: Euro NCAP's "assuming no system reaction" --
+the ego braking after that point (its AEB working) does not slow the target.
+A steady state needs a final speed.</p>
+<p>The speed held is the final speed <strong>trimmed by at most 1 %</strong> so the entity
+arrives exactly when the partner is predicted to as the steady state begins:
+the plan before it is kept inside its half-tick dead band (and its last ramp
+may overrun), so the steady state begins a fraction of a tick early or late
+-- up to 0.025 s at 20 Hz, a quarter of a metre at 40 km/h -- an error the
+final speed held exactly would carry to the point. The change to the trimmed
+speed is spread over 0.5 s (half the time left at most; at the limit rate
+for a final speed not reached yet). 1 % over a 4 s steady state absorbs
+0.04 s; at 40 km/h it is 0.4 km/h, inside Euro NCAP's speed tolerance.</p>
+<p><strong>End.</strong> Over when the entity reaches its point: within <code>tolerance_m</code> of it
+along its path, or past it. The routing run goes on at the pace it was left
+at (the final speed, say), until its own end. It is also over, with a
+warning, when the partner reaches its point (within <code>partner_tolerance_m</code>, or
+past it) before the steady state and before the entity arrives -- they did
+not arrive together -- and when the run cannot be retimed (a timed run). A
+point the limits cannot meet (too far for the time, too near even waiting at
+a standstill, a ramp that does not fit) is flown at the limits, best effort,
+and warned about once the plan has been short for a second. An entity no
+path run drives yet is waited for (said once); one whose run ends before it
+arrives ends the action, said.</p>
+<p><strong>The points.</strong> <code>meet=MeetingPoint.POSITIONS</code> (default): <code>position</code> (the
+entity's) and <code>partner_position</code>, any position a trajectory vertex takes,
+placed once as the action fires -- a route pose (map independent), a
+Lanelet2 pose, a CARLA world pose. A point off the entity's path counts
+where it projects onto the path (more than 3 m off is warned about).</p>
+<p><code>meet=MeetingPoint.PATHS_CROSS</code>: the action finds them, on its first tick
+with the entity's run under way and the partner in the scene. The point <code>C</code>
+is where the partner's path -- the ego's: the scenario route's reference line
+from where the ego is; another entity's: the path its own path run drives
+it along; else the straight line ahead of it -- <strong>first crosses the entity's
+path</strong>, ahead of both (paths that never cross meet where they come closest,
+warned about). That is the conflict point of a turn across a junction, which
+no route pose names on every map: the ego's path through the junction is a
+curve. Three offsets place the points about <code>C</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>partner_reference_ahead_m</code></td>
+<td>The partner's point is this far before <code>C</code> along its path: its reference point (its front bumper -- half its length ahead of its origin) reaches <code>C</code> as it arrives.</td>
+</tr>
+<tr>
+<td><code>across_partner_m</code></td>
+<td>The entity's point lies this far to the partner's <strong>left</strong> of <code>C</code>, measured square to the partner's heading at <code>C</code> (negative: right) -- Euro NCAP's impact location <code>(p / 100 - 0.5) * vut_width</code>. The entity's path moves the point <code>u sin θ</code> across the partner per <code>u</code> metres along it, θ the angle from the partner's heading to the entity's (positive towards the partner's left), so the point is <code>u = across_partner_m / sin θ</code> along the entity's path from <code>C</code>; <code>|sin θ|</code> is taken as at least 0.2 (about 11.5°): a shallower crossing is warned about.</td>
+</tr>
+<tr>
+<td><code>actor_reference_ahead_m</code></td>
+<td>Then this far back along the entity's path: the entity's own reference point (a bicycle's front wheel) is the one that arrives.</td>
+</tr>
+</tbody>
+</table>
+<p>These straight offsets are exact for straight paths crossing square. On a
+curved partner path -- the VUT turning across a junction -- they are not:
+the VUT's front is half a length ahead of its origin along the heading it
+has <em>there</em>, not along the route at <code>C</code>, and an oblique crossing puts the
+partner <code>u cos θ</code> off. Worked out on a turning test track the impact
+lands 6-30 % of the VUT's width off.</p>
+<p><code>meet=MeetingPoint.REFERENCE_POINTS</code> (card: Points <em>Where reference points
+meet</em>) meets by <strong>points on the two bodies</strong> instead, as Euro NCAP defines
+an impact: a point on the VUT's front (a fraction of its width) meeting a
+point of the target (a car's front corner, a pedestrian's hip, a bicycle's
+front wheel), with the VUT's heading at that moment.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>partner_reference</code></td>
+<td><code>(x, y)</code> (card: <code>{x, y}</code>) in the partner's body frame: x forward from its origin, y to its <strong>left</strong>, metres. Default <code>(0, 0)</code>, its origin.</td>
+</tr>
+<tr>
+<td><code>actor_reference</code></td>
+<td>Likewise in the entity's body frame.</td>
+</tr>
+</tbody>
+</table>
+<p>On the first tick with the entity's run under way and the partner in the
+scene (the partner's path is found as for <code>PATHS_CROSS</code>), the action solves
+<code>partner_ref(s_p) == actor_ref(s_a)</code>: each body posed on its path at path
+distance <code>s</code>, heading the path's tangent there (smooth along a polyline:
+each vertex's tangent the bisector of its segments, blended between them),
+its reference point placed in that frame. The two reference curves are
+sampled every 0.5 m and crossed as polylines, the first crossing along the
+partner's path (ahead of both) refined by Newton's method on the exact
+poses; reference points that never meet are met where they come closest,
+warned about. The two points are then the bodies' origins at <code>s_p*</code> and
+<code>s_a*</code>, and the action times them as for any points: the partner reaching
+<code>s_p*</code> as the entity reaches <code>s_a*</code> puts the two reference points together.
+No map-fitted constant is needed: the junction path's curve is the route's.
+For straight paths crossing square (or obliquely, with no offset across the
+partner) the points equal <code>PATHS_CROSS</code>'s with <code>partner_reference_ahead_m =
+x_p</code>, <code>across_partner_m = y_p</code>, <code>actor_reference_ahead_m = x_a</code>.</p>
+<p><code>max_acceleration_mps2</code> (default 3), <code>max_deceleration_mps2</code> (6) and
+<code>max_speed_ms</code> (30) are this framework's own: a plan needs limits, which
+the points and speeds alone do not give. Give a pedestrian a <code>max_speed_ms</code>
+it can walk or run.</p>
+<p>In OpenSCENARIO terms this is the <code>SynchronizeAction</code>; its attributes map so:</p>
+<table>
+<thead>
+<tr>
+<th>OpenSCENARIO XML</th>
+<th>Here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>masterEntityRef</code></td>
+<td><code>partner</code></td>
+</tr>
+<tr>
+<td><code>TargetPositionMaster</code></td>
+<td><code>partner_position</code></td>
+</tr>
+<tr>
+<td><code>TargetPosition</code></td>
+<td><code>position</code></td>
+</tr>
+<tr>
+<td><code>targetToleranceMaster</code></td>
+<td><code>partner_tolerance_m</code> (along the partner's path, not a circle)</td>
+</tr>
+<tr>
+<td><code>targetTolerance</code></td>
+<td><code>tolerance_m</code> (along the entity's path, not a circle)</td>
+</tr>
+<tr>
+<td><code>FinalSpeed/AbsoluteSpeed@value</code></td>
+<td><code>final_speed_ms</code></td>
+</tr>
+<tr>
+<td><code>FinalSpeed/RelativeSpeedToMaster</code> (<code>delta</code> / <code>factor</code>)</td>
+<td><code>final_speed_delta_ms</code> / <code>final_speed_factor</code></td>
+</tr>
+<tr>
+<td><code>TargetTimeSteadyState@time</code></td>
+<td><code>steady_state_time_s</code></td>
+</tr>
+<tr>
+<td><code>TargetDistanceSteadyState@distance</code></td>
+<td><code>steady_state_distance_m</code></td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">ArriveTogetherAction</span><span class="p">,</span> <span class="n">MeetingPoint</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="p">)</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1"># A crossing car on a straight path through the junction, standing until</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1"># timed: it arrives at the ego's path when the ego does, its front 2.4 m</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1"># past its origin meeting a point 0.45 m left of the ego's centre line, the</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="c1"># last 3.5 s at 20 km/h whatever the ego does then.</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span><span class="n">RoutingAction</span><span class="p">(</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>    <span class="s2">"crossing"</span><span class="p">,</span> <span class="n">trajectory</span><span class="o">=</span><span class="n">crossing_path</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">RoutingMode</span><span class="o">.</span><span class="n">FOLLOW</span><span class="p">,</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>    <span class="n">speed</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"cross"</span><span class="p">))</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span><span class="n">ArriveTogetherAction</span><span class="p">(</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>    <span class="s2">"crossing"</span><span class="p">,</span> <span class="n">meet</span><span class="o">=</span><span class="n">MeetingPoint</span><span class="o">.</span><span class="n">PATHS_CROSS</span><span class="p">,</span>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>    <span class="n">final_speed_ms</span><span class="o">=</span><span class="mf">20.0</span> <span class="o">/</span> <span class="mf">3.6</span><span class="p">,</span> <span class="n">steady_state_time_s</span><span class="o">=</span><span class="mf">3.5</span><span class="p">,</span>
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>    <span class="n">max_acceleration_mps2</span><span class="o">=</span><span class="mf">2.0</span><span class="p">,</span> <span class="n">partner_reference_ahead_m</span><span class="o">=</span><span class="mf">2.4</span><span class="p">,</span>
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>    <span class="n">across_partner_m</span><span class="o">=</span><span class="mf">0.45</span><span class="p">,</span> <span class="n">actor_reference_ahead_m</span><span class="o">=</span><span class="mf">2.4</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"cross_sync"</span><span class="p">))</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># A pedestrian crossing the road a turning VUT enters, its hip (0.1 m ahead</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="c1"># of its origin) meeting the VUT's front at 25 % of its width from its right.</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span><span class="n">ArriveTogetherAction</span><span class="p">(</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="s2">"walker"</span><span class="p">,</span> <span class="n">meet</span><span class="o">=</span><span class="n">MeetingPoint</span><span class="o">.</span><span class="n">REFERENCE_POINTS</span><span class="p">,</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="n">partner_reference</span><span class="o">=</span><span class="p">(</span><span class="mf">4.6</span> <span class="o">/</span> <span class="mi">2</span><span class="p">,</span> <span class="p">(</span><span class="mi">25</span> <span class="o">/</span> <span class="mi">100</span> <span class="o">-</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">*</span> <span class="mf">1.9</span><span class="p">),</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">actor_reference</span><span class="o">=</span><span class="p">(</span><span class="mf">0.1</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="n">final_speed_ms</span><span class="o">=</span><span class="mf">5.0</span> <span class="o">/</span> <span class="mf">3.6</span><span class="p">,</span> <span class="n">steady_state_distance_m</span><span class="o">=</span><span class="mf">4.0</span><span class="p">,</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="n">start</span><span class="o">=</span><span class="n">ArrivalStart</span><span class="o">.</span><span class="n">HOLD</span><span class="p">,</span> <span class="n">max_acceleration_mps2</span><span class="o">=</span><span class="mf">0.96</span><span class="p">,</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>    <span class="n">max_speed_ms</span><span class="o">=</span><span class="mf">2.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"walker_sync"</span><span class="p">))</span>
+</code></pre></div>
+<p>Logical scenarios (a Euro NCAP CCCscp-style crossing car, a CPNA-style
+pedestrian, a CPTA-style pedestrian on a turning VUT's exit road) are
+written out in
+<a href="../logical_scenarios/#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own">Logical Scenarios from Routes</a>.</p>
 <h3 id="when-a-road-user-leaves-despawnaction">When a road user leaves: <code>DespawnAction</code><a class="headerlink" href="#when-a-road-user-leaves-despawnaction" title="Permanent link">&para;</a></h3>
 <p>A route's end is where the road user's recording ends, but its driver does not
 know that: a vehicle the TrafficManager drives carries on wherever its traffic
@@ -3110,27 +3397,27 @@ the collision log stops listening to it, its actor is destroyed and the entity
 is unregistered. An action still naming it afterwards logs that once and does
 nothing (a routing run on it ends); a condition reads it as absent. The run
 writes a <code>despawn</code> record to the <a href="../trajectory_log/">trajectory log</a>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">npc1_leaves</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">despawn</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">actor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">npc1</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nt">trigger</span><span class="p">:</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">action_state</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">    </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">action</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1_drive</span><span class="p p-Indicator">,</span><span class="nt"> state</span><span class="p">:</span><span class="w"> </span><span class="nv">completeState</span><span class="p p-Indicator">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">npc1_leaves</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">despawn</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">actor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">npc1</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">trigger</span><span class="p">:</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">action_state</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">    </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">action</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1_drive</span><span class="p p-Indicator">,</span><span class="nt"> state</span><span class="p">:</span><span class="w"> </span><span class="nv">completeState</span><span class="p p-Indicator">}</span>
 </code></pre></div>
 <p>A <code>driver</code> route written out as waypoints runs until the entity reaches its
 last one, timed or not, so its completion is the moment it arrives.</p>
 <p>A road user the ego has left behind for good can leave too: one standing at
 least 30 m behind the ego along the road reads, in a trigger,</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">any</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nt">children</span><span class="p">:</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">action_state</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">action</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1_drive</span><span class="p p-Indicator">,</span><span class="nt"> state</span><span class="p">:</span><span class="w"> </span><span class="nv">completeState</span><span class="p p-Indicator">}}</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">all</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nt">children</span><span class="p">:</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">action_state</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">action</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1_drive</span><span class="p p-Indicator">,</span><span class="nt"> state</span><span class="p">:</span><span class="w"> </span><span class="nv">runningState</span><span class="p p-Indicator">}}</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">standstill</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">entity</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1</span><span class="p p-Indicator">,</span><span class="nt"> duration</span><span class="p">:</span><span class="w"> </span><span class="nv">5.0</span><span class="p p-Indicator">}}</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">entity_distance</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">    </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> target</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1</span><span class="p p-Indicator">,</span><span class="nt"> measure</span><span class="p">:</span><span class="w"> </span><span class="nv">lane</span><span class="p p-Indicator">,</span><span class="nt"> signed</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">,</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="nt">             rule</span><span class="p">:</span><span class="w"> </span><span class="nv">less_than_or_equal</span><span class="p p-Indicator">,</span><span class="nt"> distance</span><span class="p">:</span><span class="w"> </span><span class="nv">-30.0</span><span class="p p-Indicator">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">any</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nt">children</span><span class="p">:</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">action_state</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">action</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1_drive</span><span class="p p-Indicator">,</span><span class="nt"> state</span><span class="p">:</span><span class="w"> </span><span class="nv">completeState</span><span class="p p-Indicator">}}</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">all</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">children</span><span class="p">:</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">action_state</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">action</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1_drive</span><span class="p p-Indicator">,</span><span class="nt"> state</span><span class="p">:</span><span class="w"> </span><span class="nv">runningState</span><span class="p p-Indicator">}}</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">standstill</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">entity</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1</span><span class="p p-Indicator">,</span><span class="nt"> duration</span><span class="p">:</span><span class="w"> </span><span class="nv">5.0</span><span class="p p-Indicator">}}</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">entity_distance</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">    </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> target</span><span class="p">:</span><span class="w"> </span><span class="nv">npc1</span><span class="p p-Indicator">,</span><span class="nt"> measure</span><span class="p">:</span><span class="w"> </span><span class="nv">lane</span><span class="p p-Indicator">,</span><span class="nt"> signed</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">,</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="nt">             rule</span><span class="p">:</span><span class="w"> </span><span class="nv">less_than_or_equal</span><span class="p p-Indicator">,</span><span class="nt"> distance</span><span class="p">:</span><span class="w"> </span><span class="nv">-30.0</span><span class="p p-Indicator">}</span>
 </code></pre></div>
 <p><code>signed</code> (lane frame only) measures how far the target is ahead of the
 subject along the road, the way the subject faces, negative behind it
@@ -3252,50 +3539,50 @@ in an earlier run is not this one's; they are closed with the action. Within
 a run, whatever state a condition object keeps is its own: a
 <code>StickyCondition</code> latched on one lap of a closed path stays latched on the
 next.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">EGO_ROLE_NAME</span><span class="p">,</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="n">ComparisonRule</span><span class="p">,</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="n">ElapsedTimeCondition</span><span class="p">,</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">EntityDistanceCondition</span><span class="p">,</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    <span class="n">MapPose</span><span class="p">,</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="n">RoutingAction</span><span class="p">,</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">RoutingMode</span><span class="p">,</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">Trajectory</span><span class="p">,</span>
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>    <span class="n">TrajectoryTimeCondition</span> <span class="k">as</span> <span class="n">At</span><span class="p">,</span>
-<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>    <span class="n">TrajectoryTiming</span><span class="p">,</span>
-<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>    <span class="n">TrajectoryVertex</span><span class="p">,</span>
-<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="p">)</span>
-<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>
-<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a><span class="n">crossing</span> <span class="o">=</span> <span class="n">Trajectory</span><span class="p">(</span>
-<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>    <span class="s2">"walker_crossing"</span><span class="p">,</span>
-<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a>    <span class="p">[</span>
-<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a>        <span class="n">TrajectoryVertex</span><span class="p">(</span><span class="n">MapPose</span><span class="p">(</span><span class="mf">81200.0</span><span class="p">,</span> <span class="mf">50100.0</span><span class="p">),</span> <span class="n">At</span><span class="p">(</span><span class="mf">0.0</span><span class="p">)),</span>
-<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a>        <span class="c1"># At the kerb: wait until the ego is within 25 m, then step out.</span>
-<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>        <span class="n">TrajectoryVertex</span><span class="p">(</span>
-<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a>            <span class="n">MapPose</span><span class="p">(</span><span class="mf">81205.0</span><span class="p">,</span> <span class="mf">50100.0</span><span class="p">),</span>
-<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a>            <span class="n">EntityDistanceCondition</span><span class="p">(</span>
-<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a>                <span class="s2">"walker1"</span><span class="p">,</span> <span class="n">EGO_ROLE_NAME</span><span class="p">,</span> <span class="mf">25.0</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
-<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"ego_close"</span><span class="p">,</span>
-<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a>            <span class="p">),</span>
-<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a>        <span class="p">),</span>
-<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a>        <span class="c1"># Across by 11 s -- or, if the ego came late, at 1.4 m/s.</span>
-<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a>        <span class="n">TrajectoryVertex</span><span class="p">(</span><span class="n">MapPose</span><span class="p">(</span><span class="mf">81205.0</span><span class="p">,</span> <span class="mf">50110.0</span><span class="p">),</span> <span class="n">At</span><span class="p">(</span><span class="mf">11.0</span><span class="p">)),</span>
-<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a>    <span class="p">],</span>
-<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a><span class="p">)</span>
-<a id="__codelineno-5-31" name="__codelineno-5-31" href="#__codelineno-5-31"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
-<a id="__codelineno-5-32" name="__codelineno-5-32" href="#__codelineno-5-32"></a>    <span class="n">RoutingAction</span><span class="p">(</span>
-<a id="__codelineno-5-33" name="__codelineno-5-33" href="#__codelineno-5-33"></a>        <span class="s2">"walker1"</span><span class="p">,</span>
-<a id="__codelineno-5-34" name="__codelineno-5-34" href="#__codelineno-5-34"></a>        <span class="n">trajectory</span><span class="o">=</span><span class="n">crossing</span><span class="p">,</span>
-<a id="__codelineno-5-35" name="__codelineno-5-35" href="#__codelineno-5-35"></a>        <span class="n">time_reference</span><span class="o">=</span><span class="n">TrajectoryTiming</span><span class="p">(),</span>
-<a id="__codelineno-5-36" name="__codelineno-5-36" href="#__codelineno-5-36"></a>        <span class="n">mode</span><span class="o">=</span><span class="n">RoutingMode</span><span class="o">.</span><span class="n">FOLLOW</span><span class="p">,</span>
-<a id="__codelineno-5-37" name="__codelineno-5-37" href="#__codelineno-5-37"></a>        <span class="n">speed</span><span class="o">=</span><span class="mf">1.4</span><span class="p">,</span>
-<a id="__codelineno-5-38" name="__codelineno-5-38" href="#__codelineno-5-38"></a>        <span class="n">label</span><span class="o">=</span><span class="s2">"cross"</span><span class="p">,</span>
-<a id="__codelineno-5-39" name="__codelineno-5-39" href="#__codelineno-5-39"></a>    <span class="p">)</span>
-<a id="__codelineno-5-40" name="__codelineno-5-40" href="#__codelineno-5-40"></a><span class="p">)</span>
-<a id="__codelineno-5-41" name="__codelineno-5-41" href="#__codelineno-5-41"></a>
-<a id="__codelineno-5-42" name="__codelineno-5-42" href="#__codelineno-5-42"></a><span class="c1"># A trajectory built elsewhere (a recording, a lanelet route): `gated` replaces</span>
-<a id="__codelineno-5-43" name="__codelineno-5-43" href="#__codelineno-5-43"></a><span class="c1"># what the vertices named depart on, a time included.</span>
-<a id="__codelineno-5-44" name="__codelineno-5-44" href="#__codelineno-5-44"></a><span class="n">held</span> <span class="o">=</span> <span class="n">recorded</span><span class="o">.</span><span class="n">gated</span><span class="p">({</span><span class="mi">12</span><span class="p">:</span> <span class="n">ElapsedTimeCondition</span><span class="p">(</span><span class="mf">20.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"not_before_20s"</span><span class="p">)})</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>    <span class="n">EGO_ROLE_NAME</span><span class="p">,</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="n">ComparisonRule</span><span class="p">,</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="n">ElapsedTimeCondition</span><span class="p">,</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">EntityDistanceCondition</span><span class="p">,</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="n">MapPose</span><span class="p">,</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="n">RoutingAction</span><span class="p">,</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>    <span class="n">RoutingMode</span><span class="p">,</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>    <span class="n">Trajectory</span><span class="p">,</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>    <span class="n">TrajectoryTimeCondition</span> <span class="k">as</span> <span class="n">At</span><span class="p">,</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>    <span class="n">TrajectoryTiming</span><span class="p">,</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>    <span class="n">TrajectoryVertex</span><span class="p">,</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="p">)</span>
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>
+<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="n">crossing</span> <span class="o">=</span> <span class="n">Trajectory</span><span class="p">(</span>
+<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>    <span class="s2">"walker_crossing"</span><span class="p">,</span>
+<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a>    <span class="p">[</span>
+<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a>        <span class="n">TrajectoryVertex</span><span class="p">(</span><span class="n">MapPose</span><span class="p">(</span><span class="mf">81200.0</span><span class="p">,</span> <span class="mf">50100.0</span><span class="p">),</span> <span class="n">At</span><span class="p">(</span><span class="mf">0.0</span><span class="p">)),</span>
+<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a>        <span class="c1"># At the kerb: wait until the ego is within 25 m, then step out.</span>
+<a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a>        <span class="n">TrajectoryVertex</span><span class="p">(</span>
+<a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a>            <span class="n">MapPose</span><span class="p">(</span><span class="mf">81205.0</span><span class="p">,</span> <span class="mf">50100.0</span><span class="p">),</span>
+<a id="__codelineno-7-22" name="__codelineno-7-22" href="#__codelineno-7-22"></a>            <span class="n">EntityDistanceCondition</span><span class="p">(</span>
+<a id="__codelineno-7-23" name="__codelineno-7-23" href="#__codelineno-7-23"></a>                <span class="s2">"walker1"</span><span class="p">,</span> <span class="n">EGO_ROLE_NAME</span><span class="p">,</span> <span class="mf">25.0</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
+<a id="__codelineno-7-24" name="__codelineno-7-24" href="#__codelineno-7-24"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"ego_close"</span><span class="p">,</span>
+<a id="__codelineno-7-25" name="__codelineno-7-25" href="#__codelineno-7-25"></a>            <span class="p">),</span>
+<a id="__codelineno-7-26" name="__codelineno-7-26" href="#__codelineno-7-26"></a>        <span class="p">),</span>
+<a id="__codelineno-7-27" name="__codelineno-7-27" href="#__codelineno-7-27"></a>        <span class="c1"># Across by 11 s -- or, if the ego came late, at 1.4 m/s.</span>
+<a id="__codelineno-7-28" name="__codelineno-7-28" href="#__codelineno-7-28"></a>        <span class="n">TrajectoryVertex</span><span class="p">(</span><span class="n">MapPose</span><span class="p">(</span><span class="mf">81205.0</span><span class="p">,</span> <span class="mf">50110.0</span><span class="p">),</span> <span class="n">At</span><span class="p">(</span><span class="mf">11.0</span><span class="p">)),</span>
+<a id="__codelineno-7-29" name="__codelineno-7-29" href="#__codelineno-7-29"></a>    <span class="p">],</span>
+<a id="__codelineno-7-30" name="__codelineno-7-30" href="#__codelineno-7-30"></a><span class="p">)</span>
+<a id="__codelineno-7-31" name="__codelineno-7-31" href="#__codelineno-7-31"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
+<a id="__codelineno-7-32" name="__codelineno-7-32" href="#__codelineno-7-32"></a>    <span class="n">RoutingAction</span><span class="p">(</span>
+<a id="__codelineno-7-33" name="__codelineno-7-33" href="#__codelineno-7-33"></a>        <span class="s2">"walker1"</span><span class="p">,</span>
+<a id="__codelineno-7-34" name="__codelineno-7-34" href="#__codelineno-7-34"></a>        <span class="n">trajectory</span><span class="o">=</span><span class="n">crossing</span><span class="p">,</span>
+<a id="__codelineno-7-35" name="__codelineno-7-35" href="#__codelineno-7-35"></a>        <span class="n">time_reference</span><span class="o">=</span><span class="n">TrajectoryTiming</span><span class="p">(),</span>
+<a id="__codelineno-7-36" name="__codelineno-7-36" href="#__codelineno-7-36"></a>        <span class="n">mode</span><span class="o">=</span><span class="n">RoutingMode</span><span class="o">.</span><span class="n">FOLLOW</span><span class="p">,</span>
+<a id="__codelineno-7-37" name="__codelineno-7-37" href="#__codelineno-7-37"></a>        <span class="n">speed</span><span class="o">=</span><span class="mf">1.4</span><span class="p">,</span>
+<a id="__codelineno-7-38" name="__codelineno-7-38" href="#__codelineno-7-38"></a>        <span class="n">label</span><span class="o">=</span><span class="s2">"cross"</span><span class="p">,</span>
+<a id="__codelineno-7-39" name="__codelineno-7-39" href="#__codelineno-7-39"></a>    <span class="p">)</span>
+<a id="__codelineno-7-40" name="__codelineno-7-40" href="#__codelineno-7-40"></a><span class="p">)</span>
+<a id="__codelineno-7-41" name="__codelineno-7-41" href="#__codelineno-7-41"></a>
+<a id="__codelineno-7-42" name="__codelineno-7-42" href="#__codelineno-7-42"></a><span class="c1"># A trajectory built elsewhere (a recording, a lanelet route): `gated` replaces</span>
+<a id="__codelineno-7-43" name="__codelineno-7-43" href="#__codelineno-7-43"></a><span class="c1"># what the vertices named depart on, a time included.</span>
+<a id="__codelineno-7-44" name="__codelineno-7-44" href="#__codelineno-7-44"></a><span class="n">held</span> <span class="o">=</span> <span class="n">recorded</span><span class="o">.</span><span class="n">gated</span><span class="p">({</span><span class="mi">12</span><span class="p">:</span> <span class="n">ElapsedTimeCondition</span><span class="p">(</span><span class="mf">20.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"not_before_20s"</span><span class="p">)})</span>
 </code></pre></div>
 <p><strong>By mode.</strong></p>
 <ul>
@@ -3388,26 +3675,26 @@ many it has, and <strong>Speed where no time paces</strong> sets the action's <c
 (<code>follow_speed</code>) on the same entity can retime later. In
 the document they are a list on the action, each a vertex and a condition
 node:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nt">actions</span><span class="p">:</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">a_walker</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">routing</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nt">actor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">walker1</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">params</span><span class="p">:</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="nt">path_source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vertices</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">follow</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span><span class="nt">vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">81200.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50100.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">null</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">81205.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50100.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">null</span><span class="p p-Indicator">],</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">               </span><span class="p p-Indicator">[</span><span class="nv">81205.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50110.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">null</span><span class="p p-Indicator">]]</span>
-<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">    </span><span class="nt">time_domain</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">relative</span>
-<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">    </span><span class="nt">speed_ms</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.4</span>
-<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="w">  </span><span class="nt">advance_conditions</span><span class="p">:</span>
-<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">vertex</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span>
-<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="w">    </span><span class="nt">condition</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">trajectory_time</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">time</span><span class="p">:</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">}}</span>
-<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">vertex</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2</span><span class="w">          </span><span class="c1"># the second vertex</span>
-<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="w">    </span><span class="nt">condition</span><span class="p">:</span>
-<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a><span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">entity_distance</span>
-<a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="nv">walker1</span><span class="p p-Indicator">,</span><span class="nt"> target</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> rule</span><span class="p">:</span><span class="w"> </span><span class="nv">less_than</span><span class="p p-Indicator">,</span><span class="nt"> distance</span><span class="p">:</span><span class="w"> </span><span class="nv">25.0</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">vertex</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3</span>
-<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="w">    </span><span class="nt">condition</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">trajectory_time</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">time</span><span class="p">:</span><span class="w"> </span><span class="nv">11.0</span><span class="p p-Indicator">}}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nt">actions</span><span class="p">:</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">a_walker</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">routing</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">  </span><span class="nt">actor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">walker1</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">  </span><span class="nt">params</span><span class="p">:</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">    </span><span class="nt">path_source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vertices</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">    </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">follow</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">    </span><span class="nt">vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">81200.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50100.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">null</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">81205.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50100.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">null</span><span class="p p-Indicator">],</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="w">               </span><span class="p p-Indicator">[</span><span class="nv">81205.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50110.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">null</span><span class="p p-Indicator">]]</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="w">    </span><span class="nt">time_domain</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">relative</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="w">    </span><span class="nt">speed_ms</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.4</span>
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="w">  </span><span class="nt">advance_conditions</span><span class="p">:</span>
+<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">vertex</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span>
+<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="w">    </span><span class="nt">condition</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">trajectory_time</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">time</span><span class="p">:</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">}}</span>
+<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">vertex</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2</span><span class="w">          </span><span class="c1"># the second vertex</span>
+<a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="w">    </span><span class="nt">condition</span><span class="p">:</span>
+<a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">entity_distance</span>
+<a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a><span class="w">      </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="nv">walker1</span><span class="p p-Indicator">,</span><span class="nt"> target</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> rule</span><span class="p">:</span><span class="w"> </span><span class="nv">less_than</span><span class="p p-Indicator">,</span><span class="nt"> distance</span><span class="p">:</span><span class="w"> </span><span class="nv">25.0</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-8-19" name="__codelineno-8-19" href="#__codelineno-8-19"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">vertex</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3</span>
+<a id="__codelineno-8-20" name="__codelineno-8-20" href="#__codelineno-8-20"></a><span class="w">    </span><span class="nt">condition</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">trajectory_time</span><span class="p p-Indicator">,</span><span class="nt"> params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">time</span><span class="p">:</span><span class="w"> </span><span class="nv">11.0</span><span class="p p-Indicator">}}</span>
 </code></pre></div>
 <p>The compiler builds each condition with the same builders as a trigger, and
 the validator checks them as it checks a trigger, plus where they sit and the
@@ -3500,7 +3787,7 @@ the same projector.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 17:05:40 UTC"><span class="timeago" datetime="2026-12-02T17:05:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 17:05:40 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 22:46:15 UTC"><span class="timeago" datetime="2026-12-02T22:46:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 22:46:15 UTC">2026-12-02</span>
   </span>
 
     
