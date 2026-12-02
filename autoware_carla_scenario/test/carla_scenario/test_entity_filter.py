@@ -304,6 +304,30 @@ class TestEntityCountCondition:
         assert count == 2 and type(count) is int
 
 
+class TestNamesMatchTheSpawnedRoleName:
+    """#2717: a pattern matches the role name an actor was spawned under as
+    well as the canonical one, so the ego spawned as ``hero`` is ``hero``."""
+
+    HERO = _Actor(11, "vehicle.mini.cooper", "hero", 0.0, 0.0)
+    NPC = _Actor(12, "vehicle.lincoln.mkz", "npc1", 20.0, 0.0)
+
+    @pytest.mark.parametrize("pattern", ["hero", "h*", "Ego", "E?o"])
+    def test_the_ego_spawned_as_hero_is_taken_by_either_name(
+        self, pattern: str
+    ) -> None:
+        world = _world(self.HERO, self.NPC)
+        entities = EntityFilter(names=(pattern,), reference="npc1")
+        assert _names(entities, world) == ["Ego"]
+
+    def test_a_pattern_matching_neither_takes_nothing(self) -> None:
+        world = _world(self.HERO, self.NPC)
+        assert _names(EntityFilter(names=("ego",), reference="npc1"), world) == []
+
+    def test_the_reference_is_still_left_out(self) -> None:
+        world = _world(self.HERO, self.NPC)
+        assert _names(EntityFilter(names=("hero", "npc*")), world) == ["npc1"]
+
+
 class TestRoleNamesReadOnce:
     """#2336: ``actor.attributes`` builds a dict through the FFI on every
     read, so a role name is read once an actor, for the world's episode."""

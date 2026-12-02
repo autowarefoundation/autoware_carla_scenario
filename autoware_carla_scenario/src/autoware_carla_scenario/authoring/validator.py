@@ -37,7 +37,7 @@ from ..trajectory.authoring import (
     relative_vertex_problems,
     vertex_problems,
 )
-from ..constants import MIN_BACKGROUND_SPEED_KMH
+from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
@@ -1497,6 +1497,9 @@ def _check_equal_tolerance(
         return
     if str(_value(node, "rule")) != "equal_to" or not field_spec.unit:
         return
+    if node.type == "elapsed_time":
+        _check_elapsed_equal(out, path, node, tolerance)
+        return
     if tolerance is None or tolerance <= EQUAL_TO_DEFAULT_TOLERANCE:
         out.warn(
             f"{path}.tolerance",
@@ -1506,6 +1509,47 @@ def _check_equal_tolerance(
             f"(say 0.1 {field_spec.unit}), or use ≤ or ≥.",
             node.id,
         )
+
+
+def _check_elapsed_equal(
+    out: _Collector, path: str, node: ConditionNode, tolerance: Optional[float]
+) -> None:
+    """An Elapsed time ``=`` fires on a tick within its tolerance of the
+    duration (#2717).
+
+    The clock is not measured but stepped, a whole :data:`FIXED_DELTA_SECONDS`
+    at a time, and :class:`~..conditions.ElapsedTimeCondition` compares with
+    ``1e-9`` s of slack, so a duration that is a whole number of ticks fires
+    on that tick with the default tolerance; one between two ticks fires on
+    none unless the tolerance reaches the nearer.
+    """
+    duration = _node_number(node, "duration_seconds")
+    if duration is None or duration <= 0:
+        return
+    tick = FIXED_DELTA_SECONDS
+    nearest = max(1, round(duration / tick)) * tick
+    gap = abs(nearest - duration)
+    allowed = (0.0 if tolerance is None else tolerance) + 1e-9
+    if gap <= allowed:
+        return
+    # Rounded up, to the millisecond, so the tolerance it names does fire.
+    needed = math.ceil(gap * 1000.0 - 1e-6) / 1000.0
+    other = nearest - tick if duration < nearest else nearest + tick
+    # The clock is first checked a tick in: no tick below it is "beside".
+    beside = (
+        f" -- one of {math.ceil((tick - gap) * 1000.0 - 1e-6) / 1000.0:g} s "
+        f"or more fires on the other tick beside it ({other:g} s) too --"
+        if other >= tick - 1e-9
+        else ""
+    )
+    out.warn(
+        f"{path}.tolerance",
+        f'Elapsed time "=" {duration:g} s falls between two ticks of the '
+        f"scenario clock ({tick:g} s steps), so the rule would never fire: "
+        f"give a tolerance of at least {needed:g} s to fire on the nearest "
+        f"tick ({nearest:g} s) alone{beside} or use ≥.",
+        node.id,
+    )
 
 
 def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> None:

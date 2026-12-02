@@ -977,7 +977,7 @@ FieldSpec(
 
 A card that measures a continuous quantity -- Speed, Acceleration, Relative
 speed, Distance, Distance to a place, Distance to an area, TTC, TTC to a place, Time headway, Route
-progress, Metric -- offers `=` among its predicates, and a measured value
+progress, Metric, Elapsed time -- offers `=` among its predicates, and a measured value
 practically never lands exactly on a threshold. Each of these cards has an
 optional **Tolerance (=)** field, in the card's own unit: `=` holds while the
 value is within that much of the threshold, either side, so "Speed = 10 m/s,
@@ -987,10 +987,10 @@ and an `=` card shows its tolerance as `± 0.05` beside the value.
 Left blank, the tolerance is the runtime's 1e-6, so a document written before
 the field existed loads and runs as it did; the validator warns about such a
 card instead, since its rule would never fire. A negative tolerance is an
-error. Elapsed time and Road users matching have no tolerance field: the
-scenario clock advances in fixed steps, so `=` holds on the tick that reaches
-a duration that is a whole number of steps (use `≥` for any other), and a
-count is a whole number. The Lanelet
+error. The scenario clock advances in fixed steps, so an Elapsed time `=` on
+a duration between two ticks (5.03 s on a 0.05 s tick) needs a tolerance of
+half a tick to fire on the nearest one. Road users matching has no tolerance
+field: a count is a whole number. The Lanelet
 length spawn constraint has none either, so `=` on it is warned about: bound
 the length with `≥` and `≤` instead.
 

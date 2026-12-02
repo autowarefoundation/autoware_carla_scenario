@@ -42,7 +42,7 @@ from ..metrics import BUILT_IN_METRICS
 # value_text, which imports nothing else).  Every
 # seed field is bounded by MAX_SEED, as its constructor's check_seed is.
 from ..seed import MAX_SEED
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from collections.abc import Iterator, Mapping
 from typing import Any, Literal, Optional
 
@@ -5040,6 +5040,9 @@ register_condition_spec(
                 default=5.0,
                 unit="s",
             ),
+            # The clock moves a tick at a time, so "=" on a duration between
+            # ticks never fired without one (#2717).
+            replace(_tolerance_field("s", "half the tick, 0.025 s"), minimum=0.0),
         ),
         description="Scenario clock reaches a threshold (passes).",
     )

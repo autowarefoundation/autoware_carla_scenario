@@ -183,11 +183,14 @@ class _RoleNames:
     world: Optional["carla.World"]
     episode: int
     names: dict[int, Optional[str]]
+    # The role name each was spawned under, as it is (``hero``, say).
+    raw: dict[int, Optional[str]]
 
     def __init__(self) -> None:
         self.world = None
         self.episode = -1
         self.names = {}
+        self.raw = {}
 
 
 _ROLE_NAMES = _RoleNames()
@@ -202,12 +205,36 @@ def _role_name_in(world: "carla.World", actor: "carla.Actor") -> Optional[str]:
         _ROLE_NAMES.world = world
         _ROLE_NAMES.episode = episode
         _ROLE_NAMES.names = {}
+        _ROLE_NAMES.raw = {}
     key = int(actor.id)
     if key in _ROLE_NAMES.names:
         return _ROLE_NAMES.names[key]
     name = _role_name(actor)
     _ROLE_NAMES.names[key] = name
     return name
+
+
+def _raw_role_name_in(world: "carla.World", actor: "carla.Actor") -> Optional[str]:
+    """The ``role_name`` attribute of *actor*, one of *world*'s, as it was
+    spawned (``hero`` rather than ``"Ego"``), or ``None`` if it has none.
+
+    Only the ego's differs from :func:`_role_name_in`'s
+    (:func:`canonical_role_name` returns any other as it is); its own is
+    read once for the world's episode (:class:`_RoleNames`).
+    """
+    name = _role_name_in(world, actor)
+    if name is None or name != "Ego":
+        return name
+    key = int(actor.id)
+    if key in _ROLE_NAMES.raw:
+        return _ROLE_NAMES.raw[key]
+    raw: Optional[str] = None
+    attributes = actor.attributes
+    if "role_name" in attributes:
+        spawned: str = attributes["role_name"]
+        raw = spawned
+    _ROLE_NAMES.raw[key] = raw
+    return raw
 
 
 def find_actor_in_list(

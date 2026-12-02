@@ -360,6 +360,60 @@ class TestPlaceClear:
         assert looked == [(30.0, 0.0, 45.0), (32.0, 0.0, 45.0)]
 
 
+class _UnreadableWorld:
+    """A world every call on which times out, as a stalled simulator's."""
+
+    id = 1
+
+    def __getattr__(self, name: str) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("time-out of 10000ms while waiting for the simulator")
+
+        return call
+
+
+class TestPlaceClearUnreadableWorld:
+    """#2717: a world that cannot be read is not a clear place."""
+
+    def test_an_unreadable_world_is_not_clear_said_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        pose = CarlaWorldPose(x=0.0, y=0.0, z=0.0, yaw=0.0)
+        condition = PlaceClearCondition(pose, 5.0, 2.0, label="pc")
+        world: Any = _UnreadableWorld()
+        with caplog.at_level(logging.WARNING, logger=place_module.__name__):
+            assert condition.check(world, 1.0) is None
+            assert condition.check(world, 1.05) is None
+        said = [
+            r.getMessage() for r in caplog.records if r.name == place_module.__name__
+        ]
+        assert len(said) == 1
+        assert "could not be read" in said[0]
+
+    def test_a_second_outage_is_said_again(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        readable = {"on": False}
+
+        def look(world: Any, *args: Any) -> int:
+            return -1 if readable["on"] else place_module._UNREADABLE
+
+        monkeypatch.setattr(place_module, "_occupant", look)
+        pose = CarlaWorldPose(x=0.0, y=0.0, z=0.0, yaw=0.0)
+        condition = PlaceClearCondition(pose, 5.0, 2.0, label="pc")
+        world: Any = _UnreadableWorld()
+        with caplog.at_level(logging.WARNING, logger=place_module.__name__):
+            assert condition.check(world, 1.0) is None
+            assert condition.check(world, 1.05) is None
+            readable["on"] = True
+            result = condition.check(world, 1.1)
+            assert result is not None and result.passed
+            readable["on"] = False
+            assert condition.check(world, 1.15) is None
+        said = [r for r in caplog.records if r.name == place_module.__name__]
+        assert len(said) == 2
+
+
 class TestEntityPositionDistance:
     @staticmethod
     def _near(position: Any = _AHEAD) -> EntityPositionDistanceCondition:

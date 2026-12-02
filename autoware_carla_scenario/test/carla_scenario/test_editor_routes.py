@@ -1343,7 +1343,12 @@ class TestPredicateEditing:
             data={"rule": "greater_than", "duration_seconds": "12"},
         )
         updated = _condition(store, draft_id, node.id)
-        assert updated.params == {"rule": "greater_than", "duration_seconds": 12.0}
+        # The tolerance a form left blank keeps its default (#2717).
+        assert updated.params == {
+            "rule": "greater_than",
+            "duration_seconds": 12.0,
+            "tolerance": 1e-6,
+        }
 
     def test_deleting_the_only_trigger_condition_clears_the_trigger(
         self, client: TestClient, store: DraftStore, draft_id: str

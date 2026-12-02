@@ -45,7 +45,9 @@ class PlaceClearCondition(BaseCondition):
     (spawned out of sight) does not count; one put on the place this very
     tick, which the world's snapshot does not show yet, does.  Typically an
     entity's appearance spot, so that it is not brought in on top of another
-    road user.  Other road users'
+    road user.  While the world cannot be read (a simulator time-out, say)
+    the place is not known to be clear, so the condition does not hold
+    (said once, as a warning).  Other road users'
     outlines are their bounding boxes where they stand, ahead of a car's
     origin; the rectangle itself is centred on *position*, no actor's box
     being known to it (a vehicle spawned on *position* puts its origin there,
@@ -75,6 +77,7 @@ class PlaceClearCondition(BaseCondition):
     _unplaced: bool
     _said_unplaced: bool
     _said_blocker: int
+    _said_unreadable: bool
 
     def __init__(
         self,
@@ -113,6 +116,7 @@ class PlaceClearCondition(BaseCondition):
         self._unplaced = False
         self._said_unplaced = False
         self._said_blocker = -1
+        self._said_unreadable = False
 
     def reset(self) -> None:
         """Place it afresh next time it is looked at (:meth:`BaseCondition.reset`):
@@ -123,6 +127,7 @@ class PlaceClearCondition(BaseCondition):
         self._unplaced = False
         self._said_unplaced = False
         self._said_blocker = -1
+        self._said_unreadable = False
 
     def get_details(self) -> dict[str, Any]:
         details: dict[str, Any] = {
@@ -154,8 +159,8 @@ class PlaceClearCondition(BaseCondition):
 
         Returns:
             ScenarioResult with passed=True while nothing stands there,
-            ``None`` while something does (its actor said once), or while
-            the place is nowhere.
+            ``None`` while something does (its actor said once), while the
+            world cannot be read (said once), or while the place is nowhere.
         """
         spot = self._spot
         if spot is None or self._follows:
@@ -176,6 +181,20 @@ class PlaceClearCondition(BaseCondition):
             self._margin,
             self._spot_z,
         )
+        if blocker == _UNREADABLE:
+            if not self._said_unreadable:
+                self._said_unreadable = True
+                logger.warning(
+                    "%s: the world could not be read at %.2fs; the place (%.1f, %.1f)"
+                    " is not taken as clear",
+                    self.label,
+                    elapsed,
+                    x,
+                    y,
+                )
+            return None
+        # Read again: a later outage is said too.
+        self._said_unreadable = False
         if blocker >= 0:
             if blocker != self._said_blocker:
                 self._said_blocker = blocker
@@ -248,6 +267,10 @@ class PlaceClearCondition(BaseCondition):
         return (x0, y0, yaw_deg)
 
 
+# What _occupant() returns when the world cannot be read.
+_UNREADABLE = -2
+
+
 def _occupant(
     world: "carla.World",
     x: float,
@@ -260,11 +283,13 @@ def _occupant(
 ) -> int:
     """The id of a road user whose outline comes within *margin* of the
     rectangle at CARLA ``(x, y)`` facing *yaw*, on the level of road at
-    height *z* (``None``: on any), or ``-1``."""
+    height *z* (``None``: on any), ``-1`` where there is none, or
+    ``_UNREADABLE`` where the world cannot be read: a simulator time-out is
+    not a clear place."""
     from ..utils.clearance import overlaps  # noqa: PLC0415
 
     try:
         found = overlaps(world, -1, x, y, yaw, half_length, half_width, margin, z=z)
     except (AttributeError, RuntimeError):
-        return -1
+        return _UNREADABLE
     return -1 if found is None else int(found)
