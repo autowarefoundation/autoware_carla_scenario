@@ -49,6 +49,12 @@ def test_the_scenario_compiles(
 
 
 def test_every_scenario_has_a_config() -> None:
-    """An empty glob must fail: pytest would skip the check above with no cases."""
+    """An empty glob must fail, not skip the check above for want of cases.
+
+    Under this package's own pytest config (``empty_parameter_set_mark =
+    "fail_at_collect"`` in ``pyproject.toml``) the empty parametrization above
+    already fails at collection; this names the scenario that has no config
+    when the tests run under a config that would skip it instead.
+    """
     missing = [scenario_cls.__name__ for scenario_cls, _, paths in CASES if not paths]
     assert not missing, f"no *.yaml config under {CONF} for {missing}"

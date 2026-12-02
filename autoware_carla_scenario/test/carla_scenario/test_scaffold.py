@@ -807,8 +807,9 @@ class TestCreateScenarioPackage:
     ) -> None:
         """An empty conf dir fails the package's tests rather than skip them (#1214).
 
-        Only the guard runs (``-k``): the compile test needs Codon and takes
-        minutes, and with no config it has no case to run anyway.
+        Only the guard is selected (``-k``): the compile test needs Codon and
+        takes minutes. With no config the empty parametrization of the compile
+        test fails collection first, under the package's own pytest config.
         """
         import os  # noqa: PLC0415
         import subprocess  # noqa: PLC0415
@@ -845,8 +846,10 @@ class TestCreateScenarioPackage:
         if with_configs:
             assert result.returncode == 0, output
         else:
-            assert result.returncode == 1, output
-            assert "no *.yaml config under" in output
+            # The package's own `empty_parameter_set_mark = "fail_at_collect"`
+            # (#2784) stops the run at collection, before the guard runs.
+            assert result.returncode == 2, output
+            assert "Empty parameter set in 'test_the_scenario_compiles'" in output
 
     def test_refuses_existing_without_force(self, tmp_path: Path) -> None:
         create_scenario_package("dup_pkg", output_dir=tmp_path)
@@ -1361,3 +1364,94 @@ class TestGoalFromRoute:
         finally:
             for name in [m for m in sys.modules if m.split(".")[0] == "goal_ego_pkg"]:
                 del sys.modules[name]
+
+
+# ---------------------------------------------------------------------------
+# The package owns its pytest configuration (#2784)
+# ---------------------------------------------------------------------------
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_EXPORT_TEMPLATE = (
+    _REPO_ROOT
+    / "autoware_carla_scenario"
+    / "src"
+    / "autoware_carla_scenario"
+    / "authoring"
+    / "templates"
+    / "pyproject.toml.jinja"
+)
+
+
+class TestOwnPytestConfig:
+    """pytest walks *up* for a config file, so a package without one inherits
+    its parent project's -- this repository's ``addopts = "-n auto"`` among
+    them, which fails ``uv run pytest`` on a plugin (pytest-xdist) the package
+    does not install.  The Scenario Editor's export declares the table for the
+    same reason; the scaffold and the template must too.
+    """
+
+    _EXPECTED = {
+        "testpaths": ["tests"],
+        "empty_parameter_set_mark": "fail_at_collect",
+    }
+
+    def test_a_scaffolded_package_declares_it(self, tmp_path: Path) -> None:
+        result = create_scenario_package("own_ini_pkg", output_dir=tmp_path)
+        data = tomllib.loads((result.root / "pyproject.toml").read_text("utf-8"))
+        assert data["tool"]["pytest"]["ini_options"] == self._EXPECTED
+        assert (result.root / "tests").is_dir()
+
+    def test_the_package_template_declares_it(self) -> None:
+        data = tomllib.loads(
+            (_TEMPLATE_SRC.parent / "pyproject.toml").read_text("utf-8")
+        )
+        assert data["tool"]["pytest"]["ini_options"] == self._EXPECTED
+        assert (_TEMPLATE_SRC.parent / "tests").is_dir()
+
+    def test_scaffold_template_and_export_agree(self, tmp_path: Path) -> None:
+        """The three manifests carry the same table, comments included."""
+
+        def section(text: str) -> str:
+            start = text.index("[tool.pytest.ini_options]")
+            end = text.index("\n[", start)
+            return text[start:end]
+
+        result = create_scenario_package("own_ini_pkg", output_dir=tmp_path)
+        scaffolded = section((result.root / "pyproject.toml").read_text("utf-8"))
+        template = section((_TEMPLATE_SRC.parent / "pyproject.toml").read_text("utf-8"))
+        export = section(_EXPORT_TEMPLATE.read_text("utf-8"))
+        assert scaffolded == template == export
+
+    def test_the_readme_runs_from_the_framework_environment(
+        self, tmp_path: Path
+    ) -> None:
+        """``uv run`` in the package's own directory makes a second environment
+        with the framework from PyPI, so the README must not send users there.
+        """
+        result = create_scenario_package("own_ini_pkg", output_dir=tmp_path)
+        readme = (result.root / "README.md").read_text("utf-8")
+        assert "uv pip install -e .\n" not in readme
+        assert "uv pip install -e path/to/own_ini_pkg" in readme
+        assert "framework's root" in readme
+        assert "uv run --active --no-sync" in readme
+        # The package's tests, too, run from the framework's root.
+        assert "(`uv run pytest`)" not in readme
+        assert "uv run pytest path/to/own_ini_pkg" in readme
+
+    def test_the_template_readme_runs_its_tests_from_the_framework_root(
+        self,
+    ) -> None:
+        readme = (_TEMPLATE_SRC.parent / "README.md").read_text("utf-8")
+        assert "(`uv run pytest`)" not in readme
+        assert "uv run pytest examples/scenario_package_template" in readme
+
+    def test_the_guard_docstring_names_fail_at_collect(self, tmp_path: Path) -> None:
+        """The generated guard no longer claims pytest skips an empty glob."""
+        result = create_scenario_package("own_ini_pkg", output_dir=tmp_path)
+        for test in (
+            result.root / "tests" / "test_typecheck.py",
+            _TEMPLATE_SRC.parent / "tests" / "test_typecheck.py",
+        ):
+            text = test.read_text("utf-8")
+            assert "pytest would skip" not in text
+            assert "fail_at_collect" in text

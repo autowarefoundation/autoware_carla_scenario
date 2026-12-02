@@ -9,6 +9,7 @@ here against a package scaffolded the way users create them.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import zipfile
@@ -171,3 +172,177 @@ def test_missing_or_outside_member_file_fails_loudly(
     )
     assert result.returncode != 0
     assert message in result.stderr
+
+
+def _minimal_framework(root: Path) -> Path:
+    """A one-member uv workspace the assembler accepts, at *root*."""
+    (root / "member" / "src" / "member").mkdir(parents=True)
+    (root / "member" / "src" / "member" / "__init__.py").write_text("")
+    (root / "member" / "pyproject.toml").write_text('[project]\nname = "member"\n')
+    (root / "uv.lock").write_text("")
+    (root / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["member"]\n')
+    return root
+
+
+def _tree(root: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(root)): path.read_text()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize(
+    ("framework_at", "scenario_at", "out_at"),
+    [
+        # docs/docker.md's "Building by hand" with the framework checked out
+        # as <X>/framework and the context assembled in <X> (#2784).
+        ("x/framework", "elsewhere/pkg", "x"),
+        # <out>/framework holds the framework rather than being it.
+        ("x/framework/repo", "elsewhere/pkg", "x"),
+        # <out>/scenario is, or holds, the framework.
+        ("x/scenario", "elsewhere/pkg", "x"),
+        ("x/scenario/repo", "elsewhere/pkg", "x"),
+        # <out>/framework holds the scenario package, the framework elsewhere.
+        ("fw", "x/framework/pkg", "x"),
+    ],
+)
+def test_an_out_that_would_remove_an_input_is_refused(
+    tmp_path: Path, framework_at: str, scenario_at: str, out_at: str
+) -> None:
+    """`rm -rf <out>/framework <out>/scenario` must never reach an input."""
+    framework = _minimal_framework(tmp_path / framework_at)
+    package = tmp_path / scenario_at
+    package.mkdir(parents=True)
+    (package / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    before = {"framework": _tree(framework), "scenario": _tree(package)}
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            str(package),
+            "--framework",
+            str(framework),
+            "--out",
+            str(tmp_path / out_at),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    # A scenario package under <out> trips the older --out/--scenario check.
+    assert "would replace" in result.stderr or "must not contain" in result.stderr
+    assert {"framework": _tree(framework), "scenario": _tree(package)} == before
+
+
+def test_an_out_reached_through_a_symlink_is_refused(tmp_path: Path) -> None:
+    """The check compares the directories, not two spellings of their paths."""
+    framework = _minimal_framework(tmp_path / "x" / "framework")
+    (tmp_path / "link").symlink_to(tmp_path / "x")
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            str(package),
+            "--framework",
+            str(framework),
+            "--out",
+            str(tmp_path / "link"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert (framework / "pyproject.toml").is_file()
+
+
+def test_an_out_beside_the_inputs_still_works(tmp_path: Path) -> None:
+    """Only the two replaced subdirectories matter; siblings are fine."""
+    framework = _minimal_framework(tmp_path / "x" / "fw")
+    package = tmp_path / "x" / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    (tmp_path / "x" / "keep.txt").write_text("kept")
+
+    subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            str(package),
+            "--framework",
+            str(framework),
+            "--out",
+            str(tmp_path / "x" / "ctx"),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert (tmp_path / "x" / "ctx" / "framework" / "uv.lock").is_file()
+    assert (tmp_path / "x" / "ctx" / "scenario" / "pyproject.toml").is_file()
+    assert (tmp_path / "x" / "keep.txt").read_text() == "kept"
+    assert (framework / "pyproject.toml").is_file()
+
+
+def _shim_bin(root: Path, log: Path) -> Path:
+    """`rm`, `cp`, `tar` and `mkdir` that only log, so a run cannot touch `/`.
+
+    `mkdir -p` of a spelling of `/` -- the assembler creating its --out -- is
+    a no-op, so the shim lets that one through; every other call is logged
+    and fails.
+    """
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    for name in ("rm", "cp", "tar", "mkdir"):
+        allowed = (
+            'if [ "$1" = -p ] && [ $# -eq 2 ] && '
+            '[ "$(cd "$2" 2>/dev/null && pwd -P)" = / ]; then exit 0; fi\n'
+            if name == "mkdir"
+            else ""
+        )
+        shim = bin_dir / name
+        shim.write_text(f'#!/bin/sh\n{allowed}echo "{name} $*" >> "{log}"\nexit 99\n')
+        shim.chmod(0o755)
+    return bin_dir
+
+
+@pytest.mark.parametrize("out", ["/", "//", "/.", "/tmp/.."])
+def test_the_filesystem_root_is_refused_as_out(tmp_path: Path, out: str) -> None:
+    """`/` holds every input, and `//framework` matched none of the checks.
+
+    Run with shims in place of the commands that write, so even a regression
+    here only logs what it would have done to `/`.
+    """
+    framework = _minimal_framework(tmp_path / "framework")
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    log = tmp_path / "calls.log"
+    bin_dir = _shim_bin(tmp_path, log)
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            str(package),
+            "--framework",
+            str(framework),
+            "--out",
+            out,
+        ],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+    )
+    assert result.returncode == 1, result.stderr
+    assert "filesystem root" in result.stderr
+    assert not log.exists(), log.read_text()
