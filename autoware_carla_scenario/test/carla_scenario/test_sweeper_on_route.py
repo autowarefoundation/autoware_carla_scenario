@@ -21,7 +21,8 @@ class _Layer:
     """A lanelet layer: iterated over, and looked up by id."""
 
     def __init__(self, ids: list[int]) -> None:
-        self._lanelets = {i: SimpleNamespace(id=i) for i in ids}
+        # No subtype: a road, as find_matching_lanelets reads it (#2730).
+        self._lanelets = {i: SimpleNamespace(id=i, attributes={}) for i in ids}
 
     def __iter__(self) -> Any:
         return iter(self._lanelets.values())
