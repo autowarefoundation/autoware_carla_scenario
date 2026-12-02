@@ -30,7 +30,13 @@ from fastapi.testclient import TestClient
 
 from autoware_carla_scenario.slurm.manifest import MANIFEST_VERSIONS
 from autoware_carla_scenario.ui import app as app_module
-from autoware_carla_scenario.ui import case_paths, cases, recording_files, scanner
+from autoware_carla_scenario.ui import (
+    case_paths,
+    cases,
+    recording_files,
+    recordings,
+    scanner,
+)
 
 DATE = "2026-11-07"
 TIME = "12-00-00"
@@ -134,6 +140,25 @@ def test_a_file_name_not_utf8_is_shown_replaced_and_still_found(
     assert served.status_code == 200
     assert served.content == b"RRD"
     assert "Caf%EF%BF%BD.rrd" in served.headers["content-disposition"]
+
+
+def test_an_error_naming_a_file_not_utf8_keeps_its_detail(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An HTTP error answered with JSON (a client that does not ask for a
+    page) sends a detail holding a lone surrogate with U+FFFD."""
+    _bytes_file(base / "outputs" / DATE / TIME, b"Caf\xe9.trajectory.jsonl", "{}\n")
+
+    def fail(trajectory: Path) -> Path:
+        raise recordings.RecordingError(f"Converting {trajectory.name} failed")
+
+    monkeypatch.setattr(recordings, "ensure_recording", fail)
+    response = client.get(
+        f"/recording/single/{DATE}/{TIME}/0.rrd",
+        headers={"accept": "*/*", "sec-fetch-site": "same-origin"},
+    )
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Converting Caf\ufffd.trajectory.jsonl failed"}
 
 
 def test_a_cached_recording_of_a_name_not_utf8_is_named(tmp_path: Path) -> None:

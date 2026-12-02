@@ -25,6 +25,7 @@ from fastapi.responses import (
 from fastapi.responses import JSONResponse as _JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from fastapi.utils import is_body_allowed_for_status_code
 from markupsafe import Markup
 from starlette.convertors import Convertor, register_url_convertor
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -169,8 +170,18 @@ async def _http_error(request: Request, exc: Exception) -> Response:
     """A missing session or case (or any other HTTP error) as a page with a
     way back to the sessions list, for a browser (#2344); JSON, as FastAPI
     answers it, for ``/api/*`` and for a client that does not accept HTML."""
-    if not isinstance(exc, StarletteHTTPException) or not _wants_page(request):
+    if not isinstance(exc, StarletteHTTPException):
         return await http_exception_handler(request, exc)  # type: ignore[arg-type]
+    if not _wants_page(request):
+        headers = getattr(exc, "headers", None)
+        if not is_body_allowed_for_status_code(exc.status_code):
+            return Response(status_code=exc.status_code, headers=headers)
+        # FastAPI's handler, with the app's JSONResponse: a detail holding a
+        # lone surrogate (a file name that is not UTF-8) is sent with U+FFFD,
+        # not lost to an encoding error (#2767).
+        return JSONResponse(
+            {"detail": exc.detail}, status_code=exc.status_code, headers=headers
+        )
     try:
         phrase = HTTPStatus(exc.status_code).phrase
     except ValueError:
