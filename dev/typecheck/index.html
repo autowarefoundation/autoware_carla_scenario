@@ -5232,8 +5232,8 @@ lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
 365 of the package's 503
-modules (73%; about 121,900 of
-205,800 lines) are <code>CHECKED</code>: the kinematics, the
+modules (73%; about 122,000 of
+205,900 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -7008,7 +7008,7 @@ compiled through their callers all the same. Each is listed with its reason:</p>
 <li><code>sweeper.bindings._check_offset</code>: checks a stop-line offset as a YAML document or the editor wrote it (<code>value: Any</code>: an int, a float or numpy's numbers), which Codon cannot express; StopLineOffsetBinding's and StopLineApproachBinding's __post_init__ call it with their own field, so its body is compiled through them</li>
 <li><code>sweeper.bindings.parse_binding</code>: reads a YAML mapping of values of any type (<code>Any</code>: numbers, strings, booleans, lists, mappings or None), which Codon cannot express</li>
 <li><code>sweeper.constraints._bind_children</code>: reads the children of a constraint of any kind with hasattr (<code>constraint: Any</code>), which Codon cannot express; the constraints' _bind_set_level() call it with themselves, so its body is compiled through them</li>
-<li><code>sweeper.constraints._bind_set_level_constraints</code>: walks a constraint tree of any node (<code>constraint: Any</code>: a Constraint, or any object with <code>constraints</code> or <code>constraint</code>), which Codon cannot express; find_matching_lanelets calls it with each Constraint, so its body is compiled through it</li>
+<li><code>sweeper.constraints._bind_set_level_constraints</code>: walks a constraint tree of any node (<code>constraint: Any</code>: a Constraint, or any object with <code>constraints</code> or <code>constraint</code>), which Codon cannot express; _matching_lanelets (which find_matching_lanelets calls) calls it with each Constraint, so its body is compiled through it</li>
 <li><code>sweeper.constraints._cache_ids</code>: sets <code>_cached_ids</code> on a frozen constraint of any kind with <code>object.__setattr__</code> (<code>constraint: Any</code>), which Codon cannot express; the set-level constraints' _bind_set_level() call it with themselves, so its body is compiled through them</li>
 <li><code>sweeper.constraints._check_length</code>: checks a lanelet_length value as a YAML document or the editor wrote it (<code>value: Any</code>: an int, a float or numpy's numbers), which Codon cannot express; LaneletLengthConstraint's __post_init__ calls it with its own field, so its body is compiled through it</li>
 <li><code>sweeper.constraints._lanelet_id</code>: reads one lanelet id as a YAML document or the editor wrote it (<code>value: Any</code>: an int, a whole float or a string of digits), which Codon cannot express; EqualsConstraint's __post_init__ calls it with its own field, and _lanelet_ids, which InSetConstraint and OnRouteConstraint call, with each of theirs, so its body is compiled through them</li>

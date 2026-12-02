@@ -4602,7 +4602,12 @@ value itself (<code>seed=1,2</code>, <code>'seed=range(0,32)'</code>, the rollou
 <p><code>sweep.constraints</code> sweeps <strong>one</strong> parameter: it holds a single target key
 (such as <code>ego.spawn_lanelet_id</code>) with its list of constraints, and every other
 parameter a case needs is derived from the matched lanelet by
-<code>sweep.bindings</code>. A <code>sweep.constraints</code> with a second key of lanelet constraints
+<code>sweep.bindings</code>. Only lanelets a vehicle drives on are matched: a crosswalk,
+walkway, stairs, road shoulder, bicycle lane or parking lot never is, whatever
+the constraints say, so a constraint that holds on a missing attribute (<code>not
+has_adjacent</code>, <code>lanelet_length</code>, <code>not is_junction</code>) does not spawn the ego on
+the kerb (#2730). The inner constraints of <code>previous_of</code> and <code>following_of</code>
+still see every lanelet. A <code>sweep.constraints</code> with a second key of lanelet constraints
 is refused with an error when the sweep is expanded, rather than searched
 together with the first. Its other keys may name scalar parameters drawn from a
 distribution instead (<a href="#drawing-scalar-parameters-from-distributions">Drawing scalar parameters from distributions</a>).
@@ -4622,8 +4627,14 @@ lanelet key beside the <code>s</code> it writes (<code>ego.spawn_s</code> moves
 <code>ego.spawn_lanelet_id</code>, <code>ego.goal_s</code> moves <code>ego.goal_lanelet_id</code>,
 <code>scenario.spawn_overrides.&lt;entity&gt;.s</code> moves
 <code>scenario.spawn_overrides.&lt;entity&gt;.lanelet_id</code>). So an NPC placed 300 m before
-the stop line walks back on its own while the ego stays on the pick. A
-walk-back of any other key has no lanelet to move and is refused. A
+the stop line walks back on its own while the ego stays on the pick. Where
+the stop line is on a lanelet after the pick, more than <code>offset</code> metres in,
+the spawn walks forward the same way: onto the lanelet that holds it, along
+the lanes the binding followed to the line, rather than stopping at the
+pick's end (#2730). When the swept key's own spawn walks forward, every
+binding reads the lanelet it moved to as "the pick" (<code>matched</code> gives that
+lanelet, <code>route_through</code> starts there). A walk of any other key has no
+lanelet to move and is refused. A
 <code>stop_line_approach</code> binding with the same offset names the same lanelet, and
 two bindings that set one key to different values on a pick (a
 <code>stop_line_approach</code> with another offset than its spawn's <code>stop_line_offset</code>,
@@ -4639,15 +4650,16 @@ say) are refused with an error rather than one silently winning:</p>
 </code></pre></div>
 <p>The <code>offset</code> of <code>stop_line_offset</code> and <code>stop_line_approach</code> is a finite number
 of metres, at least 0; a string (<code>"15"</code>), <code>.nan</code>, a bool or a negative offset
-is refused with an error naming the binding. Since a walk-back of the swept
-key's own spawn (<code>ego.spawn_s</code> when the sweep picks <code>ego.spawn_lanelet_id</code>)
-replaces the pick, several picks that walk back to the same predecessor can
-end as the same case. Each distinct case runs once, as the first of those
+is refused with an error naming the binding. Since a walk of the swept key's
+own spawn (<code>ego.spawn_s</code> when the sweep picks <code>ego.spawn_lanelet_id</code>)
+replaces the pick, several picks that walk back to the same predecessor, or
+forward to the same lanelet, can end as the same case. Each distinct case runs once, as the first of those
 picks gives it, and the log names the picks that were merged.</p>
 <p>A walk-back that runs out of predecessors before it has covered the offset
 fails, and the sweep drops the pick with a warning naming how much road there
 is behind the line: no spawn on that road is <code>offset</code> metres before it, so
-every case a sweep expands to starts the full offset before its line (#2392).
+every case a sweep expands to starts the full offset before its line (#2392),
+whichever way the spawn walks (#2730).
 At each step the walk-back takes the routing graph's first predecessor, so a
 pick is dropped when that lane runs out, even if another lane before it is
 long enough. The shipped <code>intersection_passing</code> and <code>temporary_stop</code> sweeps
@@ -4667,8 +4679,9 @@ the pick cannot rule this out where the approach is split into several short
 lanelets. <code>through_junction: false</code> keeps the walk-back off junction lanelets
 (those tagged <code>turn_direction</code>): a pick whose road before the line is clear of
 junctions for less than <code>offset</code> is dropped, so every case starts on the
-approach to its own junction. <code>stop_line_approach</code> takes it too, to land on
-the same lanelet:</p>
+approach to its own junction; so is a pick whose walk forward would land on
+a junction lanelet. <code>stop_line_approach</code> takes it too, to land on the same
+lanelet:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nt">sweep</span><span class="p">:</span>
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">bindings</span><span class="p">:</span>
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span><span class="nt">ego.spawn_s</span><span class="p">:</span>
@@ -4676,7 +4689,7 @@ the same lanelet:</p>
 <a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">      </span><span class="nt">offset</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">50.0</span>
 <a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">      </span><span class="nt">through_junction</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
 </code></pre></div>
-<p>A constraint sees the pick, not where a walk-back puts the spawn. Use
+<p>A constraint sees the pick, not where a walk back or forward puts the spawn. Use
 <code>sweep.exclude</code> to drop a case by the values it ends up with once its bindings
 are applied. Each key lists the values a case may not hold there. For example,
 this keeps a spawn walked back from a junction off the lanelets CARLA does not
@@ -8060,7 +8073,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 03:14:50 UTC"><span class="timeago" datetime="2026-12-02T03:14:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 03:14:50 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 06:26:11 UTC"><span class="timeago" datetime="2026-12-02T06:26:11+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 06:26:11 UTC">2026-12-02</span>
   </span>
 
     
