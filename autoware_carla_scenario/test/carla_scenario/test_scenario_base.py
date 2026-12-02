@@ -628,6 +628,7 @@ class TestGoalOnTheEgoConfig:
             "ground_projection": GroundProjectionConfig(ray_distance_upper=42.0),
             "goal_pose": Lanelet2Pose(lanelet_id=265, s=12.5),
             "waypoint_poses": [Lanelet2Pose(lanelet_id=7, s=1.0)],
+            "color": "1,2,3",
         }
         ego = _make_ego_config()
         fields = {f.name for f in dataclasses.fields(VehicleEntityConfig)}

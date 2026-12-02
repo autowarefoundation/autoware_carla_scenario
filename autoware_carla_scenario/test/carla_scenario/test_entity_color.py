@@ -161,7 +161,8 @@ class _World:
 
 def _transform() -> Any:
     location = SimpleNamespace(x=0.0, y=0.0, z=0.0)
-    return SimpleNamespace(location=location, rotation=SimpleNamespace(yaw=0.0))
+    rotation = SimpleNamespace(pitch=0.0, yaw=0.0, roll=0.0)
+    return SimpleNamespace(location=location, rotation=rotation)
 
 
 def _spawn(world: _World, color: Any) -> Any:
