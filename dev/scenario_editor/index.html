@@ -4214,6 +4214,12 @@ lists and reads its files, and the inspector would show the <code>.osm</code> it
 the Lanelet2 path and the directory's name as the CARLA map name, so a <strong>Map
 directory</strong> outside the roots resolves to no map, its name is not taken, and
 the inspector says it is outside the roots.</p>
+<p>A path no file can have -- one holding a NUL byte, a <code>~user</code> naming no user,
+or one the operating system reports as too long -- is refused by the Scenario
+form with the reason beside it, and the draft keeps the path it had. Only a
+path newly typed is checked, so a draft written by hand with such a path still
+opens and the rest of its Scenario form can still be edited: the editor treats
+it as a map it cannot read, and the inspector is where it is fixed (#2759).</p>
 <p>That is a bound, not authentication: the editor still has none, so it belongs on
 a network you trust.</p>
 <h2 id="an-edit-a-swap-a-revision">An edit, a swap, a revision<a class="headerlink" href="#an-edit-a-swap-a-revision" title="Permanent link">&para;</a></h2>
@@ -4302,7 +4308,10 @@ onto the row that took its place: it is dropped, as a change pending while
 the author moves on to another object is.</p>
 <p><strong>Save Draft</strong> writes nothing when the draft is already stored as it is (every
 edit is saved as it is made), so pressing it leaves the revision, and the
-forms on the page, current.</p>
+forms on the page, current. Neither does any other edit that leaves the draft
+as it was -- a card moved left from the first column, actors reordered into
+the order they are in, an inspector form posted unchanged -- so it does not
+make another tab's forms stale (#2759).</p>
 <h2 id="save-draft-vs-export-wheelhouse">Save Draft vs Export Wheelhouse<a class="headerlink" href="#save-draft-vs-export-wheelhouse" title="Permanent link">&para;</a></h2>
 <p><strong>Save Draft</strong> writes the working document to <code>scenario_drafts/draft_&lt;hex&gt;.yaml</code>
 (or the directory <code>--drafts</code> / <code>SCENARIO_EDITOR_DRAFTS</code> names), the file named
@@ -4845,7 +4854,7 @@ egress rule cannot take the layout with it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 04:09:28 UTC"><span class="timeago" datetime="2026-12-02T04:09:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 04:09:28 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 08:29:49 UTC"><span class="timeago" datetime="2026-12-02T08:29:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 08:29:49 UTC">2026-12-02</span>
   </span>
 
     
