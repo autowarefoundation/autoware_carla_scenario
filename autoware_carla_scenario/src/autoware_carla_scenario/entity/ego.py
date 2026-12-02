@@ -194,6 +194,10 @@ class EgoVehicle(BackendDriven):
     def spawn(self, world: "carla.World", config: EgoConfig) -> "carla.Actor":
         """Spawn the ego vehicle.
 
+        An actor this entity still holds is let go of first (:meth:`destroy`:
+        destroyed, unless :attr:`attaches_to_existing_actor`), so a spawn
+        called again does not leave it in the world (#2761).
+
         Args:
             world: The CARLA world instance.
             config: Ego vehicle spawn configuration.
@@ -207,6 +211,10 @@ class EgoVehicle(BackendDriven):
             RuntimeError: If the vehicle could not be spawned at the
                 requested location.
         """
+        # The handle is about to be replaced: the actor it holds would be
+        # left behind, and destroy() would remove only the new one (#2761).
+        if self._vehicle is not None:
+            self.destroy()
         self._vehicle = spawn_vehicle_actor(
             world,
             config.vehicle_type,

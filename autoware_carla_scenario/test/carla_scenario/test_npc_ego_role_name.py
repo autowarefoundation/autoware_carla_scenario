@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 import pytest
+import typesafe_carla.carla as carla
 
 from autoware_carla_scenario.autoware_bridge import FakeAutowareBridge
 from autoware_carla_scenario.constants import EGO_ROLE_NAME
@@ -54,7 +55,7 @@ def _emergency(role: str) -> VehicleEntityConfig:
 def _pedestrian(role: str) -> PedestrianEntityConfig:
     return PedestrianEntityConfig(
         role_name=role,
-        spawn_location=SpawnTransform(None),  # type: ignore[arg-type]
+        spawn_location=SpawnTransform(carla.Transform()),
     )
 
 

@@ -262,6 +262,12 @@ class TestTheEntity:
         assert config.vehicle_type == ANY_EMERGENCY_VEHICLE
         assert config.emergency is False
 
+    @pytest.mark.parametrize("value", ["false", "true", 1, 0, None])
+    def test_the_config_refuses_an_emergency_that_is_no_bool(self, value: Any) -> None:
+        """#2761: ``"false"`` is truthy, and would put it on a call."""
+        with pytest.raises(ValueError, match=r"^emergency must be a bool, got "):
+            _config(emergency=value)
+
     def test_it_is_spawned_as_the_emergency_vehicle_resolved_siren_off(
         self, spawned: List[Tuple[str, str]]
     ) -> None:

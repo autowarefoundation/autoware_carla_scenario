@@ -17,6 +17,7 @@ their ``special_type``, or their id on CARLA 0.10, which gives them none).
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Optional
 
 from ..utils.vehicles import is_emergency_vehicle_type
@@ -122,8 +123,12 @@ def vehicle_sizes(world: carla.World) -> dict[str, tuple[float, float]]:
 def fitted_vehicle(world: carla.World, length: float, width: float) -> Optional[str]:
     """The candidate vehicle of *world* whose box is nearest *length* x
     *width* (m): the least sum of the squared relative differences of the
-    two.  ``None`` when *world* has none, or the size is not one."""
-    if length <= 0.0 or width <= 0.0:
+    two.  ``None`` when *world* has none, or the size is not one: a length
+    and a width each finite and above 0 (a NaN would make every gap NaN, and
+    ``min`` pick the first vehicle, #2761)."""
+    if not (math.isfinite(length) and length > 0.0):
+        return None
+    if not (math.isfinite(width) and width > 0.0):
         return None
     sizes = vehicle_sizes(world)
     if len(sizes) == 0:

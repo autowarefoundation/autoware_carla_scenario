@@ -413,7 +413,8 @@ far enough away.
   each candidate (a car, van, truck or bus; no emergency vehicle) is spawned
   once out of sight to read its box, so the choice follows the server's
   version and assets rather than a table written for one (`entity.fit`).
-  With none fitting, it is the kind's default. `auto` on a pedestrian, or
+  With none fitting, or a size that is not finite and positive, it is the
+  kind's default. `auto` on a pedestrian, or
   without a size, is a validation error, and so is a size on an entity that
   names its blueprint: nothing would read it.
 * A `motorcycle` (`kind: motorcycle`) is an NPC vehicle on a motorcycle's
