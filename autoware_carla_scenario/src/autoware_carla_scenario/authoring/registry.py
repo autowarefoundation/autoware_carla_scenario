@@ -262,11 +262,13 @@ class FieldSpec:
         item_fields: For a ``record_list`` field, the fields of each record,
             checked and coerced as a primitive's own are.
         minimum: For a ``number`` or whole-number field, the least value it
-            may hold, inclusive (``0.0``: not negative).
+            may hold, inclusive (``0.0``: not negative).  For an ``int_list``,
+            the least each item may hold.
         exclusive_minimum: For a ``number`` or whole-number field, a value it
-            must stay above (``0.0``: positive).
+            must stay above (``0.0``: positive).  For an ``int_list``, a value
+            each item must stay above.
         maximum: For a ``number`` or whole-number field, the most it may
-            hold, inclusive.
+            hold, inclusive.  For an ``int_list``, the most each item may hold.
 
     The bounds are the runtime's: a constructor that raises for a value is
     stated here, so the validator refuses the document that would carry it
@@ -3614,6 +3616,8 @@ register_action_spec(
                 kind="int_list",
                 default=[],
                 required=False,
+                # Each id: one of 0 or below names no signal (#2805).
+                minimum=1,
                 help="Required, and only used, when Target is 'Selected Lanelet2 IDs'.",
             ),
             FieldSpec(
@@ -5536,7 +5540,10 @@ register_condition_spec(
                 name="lanelet2_regulatory_element_id",
                 label="Lanelet2 regulatory element ID",
                 kind="int",
-                default=0,
+                # Blank until typed: an id of 0 or below names no signal, so a
+                # condition on one never holds (#2805).
+                default=None,
+                minimum=1,
                 help=(
                     "Typed, not picked: the viewer's regulatory layer reports "
                     "the linestring that draws a sign, not the id of the "

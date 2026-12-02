@@ -938,7 +938,9 @@ map:
 
 A state may name a `lanelet2_regulatory_element_id` instead of a `group`, which
 is the escape hatch for a single light — including the case below, where the
-junction's impossible state is the thing under test.
+junction's impossible state is the thing under test. Lanelet2 ids are positive:
+the validator refuses 0 or a negative id in a group, a state, a *Set Traffic
+Signal* card's ids and a *Traffic signal state* condition (#2805).
 
 `autoware_carla_scenario.signals` turns those declarations into running
 `SignalController` objects at scenario setup. Each is registered as a
@@ -957,11 +959,24 @@ from the run's start however long the wait took, and that tick does not set the
 lights again. A controller with a delay is left to CARLA until its delay is
 over, as before.
 
+A jump made in the init phase (a *Set Junction Phase* card there) works the same
+way (#2805): it sets the named phase's lights, and the run's first tick starts
+the cycle in that phase, for its full `duration_seconds`, without setting them
+again. The wait is not counted against it, and a controller offset from this one
+measures its delay from the run's first tick. A jump during the run starts the
+phase's duration at the jump.
+
 A `traffic_signal` card on a light a controller's phases drive therefore holds
 only **until that controller's next phase change**, which sets every light the
-phase names. An init-phase or untriggered card shows over phase 0 until phase 0
-ends; the validator warns about one, since an author who wrote it usually
-meant it to hold.
+phase names. An init-phase or untriggered card shows over the controller's
+first phase (phase 0, or the phase an init-phase jump chose) until that phase
+ends, or on a delayed controller until it starts (on the run's first tick if an
+init-phase card jumped it); the validator warns about one, since an author who
+wrote it usually meant it to hold.
+
+A *Junction phase* condition (`traffic_signal_controller`) on a controller
+jumped in the init phase reads no phase until the run's first tick, when its
+cycle starts, so an init-phase card triggered by it waits for the run.
 
 The action **jumps** to a named phase and the cycle carries on from there, so a
 junction forced green does not thereby stay green; holding it is a separate

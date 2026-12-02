@@ -207,6 +207,16 @@ def _check_signal_groups(out: _Issues, declared: list[SignalGroup]) -> SignalGro
                 f"Signal group {name!r} drives no signal, so a phase naming it "
                 "would set nothing.",
             )
+        for signal in group.regulatory_element_ids:
+            # A Lanelet2 id is positive: one of 0 or below names no signal, so
+            # the phases naming the group would not drive it (#2805).
+            if signal <= 0:
+                out.error(
+                    f"{path}.lanelet2_regulatory_element_ids",
+                    f"Signal group {name!r}: regulatory element ids are "
+                    f"positive, not {signal}.",
+                )
+                break
         if len(ids) != len(group.regulatory_element_ids):
             out.warn(
                 f"{path}.lanelet2_regulatory_element_ids",
@@ -363,6 +373,14 @@ def _check_signal_phase_subject(
             path,
             f"Phase {phase.name!r} has a state that names no signal -- give it "
             "either a signal group or a regulatory element id.",
+        )
+        return
+    if signal is not None and signal <= 0:
+        # A Lanelet2 id is positive: one of 0 or below names no signal (#2805).
+        out.error(
+            f"{path}.lanelet2_regulatory_element_id",
+            f"Phase {phase.name!r}: regulatory element ids are positive, "
+            f"not {signal}.",
         )
         return
     if group and group not in groups.members:

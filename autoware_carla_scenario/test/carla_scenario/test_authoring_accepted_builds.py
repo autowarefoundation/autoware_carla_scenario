@@ -236,6 +236,101 @@ def test_a_traffic_signal_card_on_ids_needs_some(
         assert "lanelet2_traffic_light_ids" in report.errors[0].message
 
 
+@pytest.mark.parametrize("ids", [[0], [-5], [3, 0], [1, -1]])
+def test_a_traffic_signal_card_s_ids_are_positive(ids: list[int]) -> None:
+    """An id of 0 or below names no Lanelet2 regulatory element (#2805)."""
+    spec = registry.get_action_spec("traffic_signal")
+    assert spec is not None
+    values = registry.default_params(spec.fields)
+    values.update(target="ids", lanelet2_traffic_light_ids=ids)
+    document = _document(
+        action={
+            "id": "a",
+            "type": "traffic_signal",
+            "params": values,
+            "trigger": {"type": "elapsed_time", "params": {"duration_seconds": 1.0}},
+        }
+    )
+    report = validate_document(document)
+    assert [issue.path for issue in report.errors] == [
+        "actions[0].lanelet2_traffic_light_ids"
+    ], _errors(report)
+    bad = next(i for i in ids if i <= 0)
+    assert report.errors[0].message.endswith(f"must be at least 1, not {bad}.")
+
+
+@pytest.mark.parametrize(
+    ("signal", "message"),
+    [
+        (None, "is required."),
+        (0, "must be at least 1."),
+        (-3, "must be at least 1."),
+        (7, None),
+    ],
+)
+def test_a_traffic_signal_condition_names_a_positive_id(
+    signal: Optional[int], message: Optional[str]
+) -> None:
+    """Its default used to be 0: a condition that validated, warned once at
+    run time and never held (#2805)."""
+    spec = registry.get_condition_spec("traffic_signal")
+    assert spec is not None
+    params = registry.default_params(spec.fields)
+    assert params["lanelet2_regulatory_element_id"] is None
+    params["lanelet2_regulatory_element_id"] = signal
+    document = _document(trigger={"type": "traffic_signal", "params": params})
+    errors = [
+        issue
+        for issue in validate_document(document).errors
+        if issue.path.endswith(".lanelet2_regulatory_element_id")
+    ]
+    if message is None:
+        assert errors == []
+    else:
+        assert len(errors) == 1
+        assert errors[0].message.endswith(message)
+
+
+@pytest.mark.parametrize(
+    ("signal_groups", "state", "path"),
+    [
+        (
+            [{"name": "ns", "lanelet2_regulatory_element_ids": [0, -1]}],
+            {"group": "ns", "state": "green"},
+            "map.signal_groups[0].lanelet2_regulatory_element_ids",
+        ),
+        (
+            [{"name": "ns", "lanelet2_regulatory_element_ids": [4, -2]}],
+            {"group": "ns", "state": "green"},
+            "map.signal_groups[0].lanelet2_regulatory_element_ids",
+        ),
+        (
+            [],
+            {"lanelet2_regulatory_element_id": 0, "state": "green"},
+            "map.traffic_signal_controllers[0].phases[0].states[0]"
+            ".lanelet2_regulatory_element_id",
+        ),
+    ],
+)
+def test_a_signal_table_s_ids_are_positive(
+    signal_groups: list[dict[str, Any]], state: dict[str, Any], path: str
+) -> None:
+    """A signal group's members and a phase state's element are Lanelet2
+    regulatory element ids, positive as the cards' are (#2805)."""
+    raw = _document().model_dump(mode="json")
+    raw["map"]["signal_groups"] = signal_groups
+    raw["map"]["traffic_signal_controllers"] = [
+        {
+            "name": "c",
+            "phases": [{"name": "p", "duration_seconds": 5, "states": [state]}],
+        }
+    ]
+    report = validate_document(ScenarioDocument.model_validate(raw))
+    errors = [issue for issue in report.errors if issue.path == path]
+    assert len(errors) == 1, _errors(report)
+    assert "regulatory element ids are positive, not " in errors[0].message
+
+
 @pytest.mark.parametrize(
     ("lanelet_id", "accepted"),
     [(0, False), (-1, False), (None, False), (_LANELET, True)],
@@ -727,6 +822,9 @@ def _outside(spec: FieldSpec) -> list[float]:
 
 
 def _inside(spec: FieldSpec, value: Any) -> bool:
+    if isinstance(value, list):
+        # An int_list's bounds hold each item (#2805).
+        return all(_inside(spec, item) for item in value)
     return (
         (spec.exclusive_minimum is None or value > spec.exclusive_minimum)
         and (spec.minimum is None or value >= spec.minimum)
@@ -740,14 +838,21 @@ _ALL_SPECS: list[Any] = [*registry.action_specs(), *registry.condition_specs()]
 @pytest.mark.parametrize("card", _ALL_SPECS, ids=lambda s: s.type_id)
 def test_a_bounded_fields_default_is_within_its_bounds(card: Any) -> None:
     for spec in _bounded(card.fields):
-        assert spec.kind in ("number", "int"), spec.name
+        assert spec.kind in ("number", "int", "int_list"), spec.name
         if spec.default is not None:
             assert _inside(spec, spec.default), (card.type_id, spec.name)
 
 
-def _issue_paths(
-    type_id: str, fields: tuple[FieldSpec, ...], name: str, value: float
-) -> list[str]:
+def _field_value(fields: tuple[FieldSpec, ...], name: str, value: float) -> Any:
+    """*value* as field *name* holds it: an int_list's bounds are its items'."""
+    for spec in fields:
+        if spec.name == name and spec.kind == "int_list":
+            return [int(value)]
+    return value
+
+
+def _issue_paths(card: Any, name: str, value: float) -> list[str]:
+    type_id, fields = card.type_id, card.fields
     params = registry.default_params(fields)
     for spec in fields:
         if spec.kind == "record_list" and any(i.name == name for i in spec.item_fields):
@@ -755,10 +860,11 @@ def _issue_paths(
                 {**registry.default_params(spec.item_fields), name: value}
             ]
     if name in params:
-        params[name] = value
-    if registry.get_action_spec(type_id) is not None:
-        action_spec = registry.get_action_spec(type_id)
-        assert action_spec is not None
+        params[name] = _field_value(fields, name, value)
+    # By the card, not its type id: an action and a condition may share one
+    # (``traffic_signal``).
+    if isinstance(card, registry.ActionSpec):
+        action_spec = card
         actor = None
         if action_spec.scope != "environment":
             actor = _ENTITIES[action_spec.actor_kinds[0]]
@@ -788,7 +894,7 @@ def _issue_paths(
 def test_the_validator_refuses_a_value_outside_a_fields_bounds(
     card: Any, name: str, value: float
 ) -> None:
-    paths = _issue_paths(card.type_id, card.fields, name, value)
+    paths = _issue_paths(card, name, value)
     assert any(p.endswith(f".{name}") for p in paths), paths
 
 
@@ -1213,7 +1319,7 @@ def _with_value(
             rows = params.get(spec.name) or [registry.default_params(spec.item_fields)]
             params[spec.name] = [{**row, name: value} for row in rows]
     if name in params:
-        params[name] = value
+        params[name] = _field_value(fields, name, value)
     return params
 
 
@@ -1247,8 +1353,10 @@ def test_a_value_on_a_fields_bounds_is_accepted_and_builds(
 
 def _validated(card: Any, params: dict[str, Any]) -> tuple[ValidationReport, Any]:
     """The report on *card* carrying *params*, and how to build it."""
-    action_spec = registry.get_action_spec(card.type_id)
-    if action_spec is not None:
+    # By the card, not its type id: an action and a condition may share one
+    # (``traffic_signal``).
+    if isinstance(card, registry.ActionSpec):
+        action_spec = card
         actor = None
         if action_spec.scope != "environment":
             actor = _ENTITIES[action_spec.actor_kinds[0]]
