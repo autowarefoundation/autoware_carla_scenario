@@ -483,8 +483,13 @@ def _failure_json(failure: Failure) -> str:
     return members.object_text()
 
 
-def _error_result(message: str) -> RecordedResult:
-    """The outcome reported for a case that has none to report: ``ERROR``."""
+def _error_result(message: str, recording_json: str = "null") -> RecordedResult:
+    """The outcome reported for a case that has none to report: ``ERROR``.
+
+    *recording_json* is the JSON text of the Rerun recording the case's
+    record names (``rerun_recording``, ``null`` for none), which the outcome
+    names too: a ``rerun_error`` the task recorded is of that recording, and
+    the summary lists it only beside one (#2819)."""
     failure = Failure("", FailureCategory.INFRASTRUCTURE, 0.0, message)
     members = JsonMembers()
     members.set_text("passed", "false")
@@ -492,7 +497,19 @@ def _error_result(message: str) -> RecordedResult:
     members.set_text("elapsed_seconds", "0.0")
     members.set_text("condition_statuses", "[]")
     members.set_text("failure", _failure_json(failure))
+    if recording_json != "null":
+        members.set_text("rerun_recording", recording_json)
     return RecordedResult(members)
+
+
+def _recording_json(result: JsonMembers | None) -> str:
+    """The JSON text of the Rerun recording *result*, a case's recorded
+    result, names (its ``rerun_recording``): ``null`` for none, or for no
+    result."""
+    if result is None:
+        return "null"
+    members: JsonMembers = result
+    return _value_json(members, "rerun_recording")
 
 
 def _no_verdict_message(layout: BatchLayout, case: int, again: str) -> str:
@@ -609,14 +626,21 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             stale.append(position)
             results.append(_error_result(_stale_message(reason, again)))
             continue
-        # Reported whatever the result holds: the task recorded why (#1726).
+        # Reported whatever the result holds: the task recorded why (#1726),
+        # beside the recording it names, which a result with no verdict names
+        # too; with none named, the summary has none to list it under (#2819).
         rerun_error = record.rerun_error
         if rerun_error is not None:
             rerun_errors[position] = rerun_error
         result = record.result()
         if result is None or recorded_verdict(record) is None:
             unreadable.append(position)
-            results.append(_error_result(_no_verdict_message(layout, index, again)))
+            results.append(
+                _error_result(
+                    _no_verdict_message(layout, index, again),
+                    _recording_json(result),
+                )
+            )
             continue
         results.append(RecordedResult(result))
         if record.errored:

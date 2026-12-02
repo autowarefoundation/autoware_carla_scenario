@@ -175,7 +175,8 @@ def test_the_file_is_what_the_dict_merge_wrote(
     errored: list[int],
     rerun_errors: dict[int, str],
 ) -> None:
-    results = [_Result(data)]
+    # A recording to fail: a rerun_error is written beside one only (#2819).
+    results = [_Result(data, recording="a.rrd")]
     path = write_batch_result_json(
         ["case"],
         results,
@@ -188,6 +189,24 @@ def test_the_file_is_what_the_dict_merge_wrote(
     text = path.read_text(encoding="utf-8")
     assert text == _merged(["case"], results, overrides, errored, rerun_errors)
     assert len(json.loads(text)[0]) == text.count('\n    "')
+
+
+def test_a_rerun_error_of_no_recording_is_not_written(tmp_path: Path) -> None:
+    """#2819: a case's rerun_error is written beside the recording its result
+    names; with none named (no attribute, or None) there is none it is of."""
+    path = write_batch_result_json(
+        ["a", "b", "c"],
+        [
+            _Result({"passed": True}, recording="a.rrd"),
+            _Result({"passed": True}),
+            _Result({"passed": True}, recording=False),
+        ],
+        tmp_path,
+        rerun_errors={0: "E: a", 1: "E: b", 2: "E: c", 3: "E: none"},
+    )
+
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    assert [e.get("rerun_error") for e in entries] == ["E: a", None, None]
 
 
 def test_pending_writes_the_cases_not_run_yet_as_slurm_does(tmp_path: Path) -> None:

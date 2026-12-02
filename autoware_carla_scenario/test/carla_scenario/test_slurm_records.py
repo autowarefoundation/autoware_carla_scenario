@@ -51,9 +51,34 @@ def _same(a: Any, b: Any) -> bool:
     return bool(a == b)
 
 
+def _finite(data: Any) -> bool:
+    """Whether every float in *data*, at any depth, is finite: without
+    recursion, which a document nested as deep as json writes would
+    exhaust."""
+    pending = [data]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, float) and not math.isfinite(value):
+            return False
+        if isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, (list, tuple)):
+            pending.extend(value)
+    return True
+
+
 def _written(tmp_path: Path, data: Any) -> bytes:
+    """What ``write_json`` writes of *data*; of a document with NaN or an
+    infinity, which it refuses (#2819) and an older record may hold, what it
+    wrote before: ``json.dumps(indent=2)`` and a newline."""
     path = tmp_path / "doc.json"
     path.unlink(missing_ok=True)
+    if not _finite(data):
+        # UnicodeEncodeError (a lone surrogate written first) is a ValueError.
+        with pytest.raises(ValueError):
+            write_json(path, data)
+        assert not path.exists()
+        return _dumped(data).encode("utf-8")
     write_json(path, data)
     return path.read_bytes()
 

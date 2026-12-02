@@ -154,12 +154,18 @@ def write_json(path: Path, data: Any) -> None:
 
     The file is the user's alone (``0600``, as ``mkstemp`` creates it): the
     manifest holds the environment the batch was submitted with.
+
+    Strict JSON only: a float that is not finite raises :class:`ValueError`
+    (nothing is written) rather than be written as ``NaN`` or ``Infinity``,
+    which strict parsers (jq, ``JSON.parse``) refuse.  A caller with such
+    values writes them through
+    :func:`~autoware_carla_scenario.json_finite.finite_json` (#2819).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(data, stream, indent=2, ensure_ascii=False)
+            json.dump(data, stream, indent=2, ensure_ascii=False, allow_nan=False)
             stream.write("\n")
         os.replace(tmp, path)
     except BaseException:
