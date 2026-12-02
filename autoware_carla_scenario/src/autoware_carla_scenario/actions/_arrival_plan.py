@@ -66,7 +66,14 @@ from __future__ import annotations
 import math
 from typing import Optional
 
-__all__ = ["ARRIVAL_SLACK_M", "ArrivalPlan", "latest_ramp_delay", "plan_arrival"]
+__all__ = [
+    "ARRIVAL_SLACK_M",
+    "ArrivalPlan",
+    "latest_ramp_delay",
+    "plan_arrival",
+    "trim_rate",
+    "trimmed_steady_speed",
+]
 
 #: How far (m) a plan may miss the point and still be on time: a single
 #: ramp's start falls on a tick, so the profile's distance can be off by the
@@ -204,6 +211,74 @@ def _ramp_then_hold(v0: float, target: float, rate: float, time: float) -> float
         sign = 1.0 if target > v0 else -1.0
         return v0 * time + 0.5 * sign * rate * time * time
     return 0.5 * (v0 + target) * took + target * (time - took)
+
+
+def trim_rate(
+    speed: float, held: float, up: float, down: float, settle: float
+) -> float:
+    """The rate (m/s²) to change from *speed* to *held* at: over *settle*
+    seconds, at most the limit (*up* or *down*); the limit for no
+    *settle*."""
+    limit = _rate(speed, held, up, down)
+    change = abs(held - speed)
+    if settle <= 0.0 or change <= 1e-12:
+        return limit
+    return min(limit, change / settle)
+
+
+def _held_covered(
+    speed: float, held: float, up: float, down: float, settle: float, time: float
+) -> float:
+    """How far (m) a change from *speed* to *held* (:func:`trim_rate`), then
+    *held* kept, goes in *time*."""
+    if abs(held - speed) <= 1e-12:
+        return held * time
+    rate = trim_rate(speed, held, up, down, settle)
+    return _ramp_then_hold(speed, held, rate, time)
+
+
+def trimmed_steady_speed(
+    speed: float,
+    distance: float,
+    time: float,
+    final_speed: float,
+    max_acceleration: float,
+    max_deceleration: float,
+    trim: float,
+    settle: float = 0.0,
+) -> float:
+    """The speed (m/s) to hold for a steady state: *final_speed* trimmed by
+    at most the fraction *trim* so a change to it from *speed* -- over
+    *settle* seconds, at most at the limit rate (:func:`trim_rate`) -- then
+    it held, covers *distance* in *time* exactly.
+
+    A plan that is kept while it predicts the arrival within a dead band
+    enters its steady state up to that band early or late; holding the
+    final speed exactly would keep that error to the point.  The covered
+    distance rises with the held speed, so the speed is bisected; outside
+    the trim it is clamped to the nearer edge (the error then only
+    shrinks).  Without time left, or with a final speed of 0, the final
+    speed itself.
+    """
+    vf = max(0.0, final_speed)
+    if time <= 1e-9 or vf <= 0.0 or trim <= 0.0:
+        return vf
+    up = max_acceleration
+    down = max_deceleration
+    low = vf * (1.0 - trim)
+    high = vf * (1.0 + trim)
+    if _held_covered(speed, low, up, down, settle, time) >= distance:
+        return low
+    if _held_covered(speed, high, up, down, settle, time) <= distance:
+        return high
+    for _ in range(_BISECTIONS):
+        middle = 0.5 * (low + high)
+        if _held_covered(speed, middle, up, down, settle, time) < distance:
+            low = middle
+        else:
+            high = middle
+    found: float = 0.5 * (low + high)
+    return found
 
 
 def latest_ramp_delay(

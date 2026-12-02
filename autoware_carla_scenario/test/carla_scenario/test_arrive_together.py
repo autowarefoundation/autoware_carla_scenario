@@ -36,6 +36,13 @@ from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions._arrival_plan import (
     latest_ramp_delay,
     plan_arrival,
+    trim_rate,
+    trimmed_steady_speed,
+)
+from autoware_carla_scenario.actions.arrive_together import (
+    ARRIVAL_DEAD_BAND_TICKS,
+    STEADY_TRIM_FRACTION,
+    STEADY_TRIM_SETTLE_S,
 )
 from autoware_carla_scenario.actions._speed_profile import SpeedRamp
 from autoware_carla_scenario.actions._path_crossing import (
@@ -265,6 +272,39 @@ class TestPlanArrival:
         )
 
 
+class TestSteadyTrim:
+    """The steady state's speed: the final speed trimmed so the arrival the
+    plan's dead band left early or late is exact."""
+
+    @pytest.mark.parametrize("late_ticks", [-ARRIVAL_DEAD_BAND_TICKS, -0.2, 0.0, 0.3])
+    def test_a_dead_band_error_is_absorbed(self, late_ticks: float) -> None:
+        # At the final speed, 4 s from the point by the partner's reading,
+        # the entity is late_ticks of a 0.05 s tick off: the speed it holds
+        # covers the distance in exactly the time.
+        vf, eta, dt = 40.0 / 3.6, 4.0, 0.05
+        left = vf * (eta + late_ticks * dt)
+        for settle in (0.0, 0.5):
+            held = trimmed_steady_speed(vf, left, eta, vf, 2.0, 6.0, 0.01, settle)
+            assert abs(held / vf - 1.0) <= 0.01
+            # Changed to it over *settle* (at the limit for none), then held.
+            ramp = SpeedRamp(0.0, vf, held, trim_rate(vf, held, 2.0, 6.0, settle))
+            assert ramp.distance_between(0.0, eta) == pytest.approx(left, abs=1e-9)
+
+    def test_beyond_the_trim_it_is_clamped(self) -> None:
+        vf = 10.0
+        # Further than the trim covers: its top; nearer: its bottom.
+        assert trimmed_steady_speed(vf, 50.0, 4.0, vf, 2.0, 6.0, 0.01) == pytest.approx(
+            10.1
+        )
+        assert trimmed_steady_speed(vf, 30.0, 4.0, vf, 2.0, 6.0, 0.01) == pytest.approx(
+            9.9
+        )
+        # No trim, no time or standing: the final speed.
+        assert trimmed_steady_speed(vf, 50.0, 4.0, vf, 2.0, 6.0, 0.0) == vf
+        assert trimmed_steady_speed(vf, 50.0, 0.0, vf, 2.0, 6.0, 0.01) == vf
+        assert trimmed_steady_speed(0.0, 1.0, 4.0, 0.0, 2.0, 6.0, 0.01) == 0.0
+
+
 #: Euro NCAP crossing cases (VUT, target km/h): the target at rest exactly its
 #: run-up (2 m/s²) and a 4 s steady phase before its point.
 _LAUNCHES = [(20.0, 20.0), (50.0, 40.0), (70.0, 30.0)]
@@ -347,12 +387,18 @@ class TestLaunchFromRest:
                 partner_at = elapsed + _DT * -partner_before / (v_ego * _DT)
             elapsed += _DT
         assert entity_at is not None and partner_at is not None
-        assert abs(entity_at - partner_at) <= _DT
-        # Never pulled back: from the launch on the pace only rises.
+        # Sub-tick: the partner's speed read from its progress, the steady
+        # state's speed trimmed to the arrival the plan's dead band left.
+        assert abs(entity_at - partner_at) <= 1e-3
+        # Never pulled back: from the launch on the pace only rises, but for
+        # the steady state's trim (gentle, within STEADY_TRIM_FRACTION).
         drops = [
             (k, b - c) for k, (b, c) in enumerate(zip(paces, paces[1:])) if c < b - 1e-9
         ]
-        assert not drops, drops
+        assert sum(drop for _k, drop in drops) <= STEADY_TRIM_FRACTION * vf + 1e-9
+        gentle = STEADY_TRIM_FRACTION * vf * _DT / STEADY_TRIM_SETTLE_S
+        assert all(drop <= gentle + 1e-9 for _k, drop in drops), drops
+        assert max(paces) <= vf * (1.0 + STEADY_TRIM_FRACTION) + 1e-9
 
 
 # ---------------------------------------------------------------------------

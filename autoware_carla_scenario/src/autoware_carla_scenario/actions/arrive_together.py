@@ -37,7 +37,12 @@ from ..trajectory.model import (
     RouteRoadsidePose,
     TrajectoryVertex,
 )
-from ._arrival_plan import ArrivalPlan, plan_arrival
+from ._arrival_plan import (
+    ArrivalPlan,
+    plan_arrival,
+    trim_rate,
+    trimmed_steady_speed,
+)
 from ._path_crossing import (
     MIN_CROSSING_SINE,
     PathCrossing,
@@ -75,6 +80,13 @@ PARTNER_RAY_M = 300.0
 #: of arrival: a speed read once a tick carries the simulator's noise, which
 #: a plan made from it every tick would chase.
 PARTNER_SPEED_WINDOW_S = 0.5
+#: The least span (s) of that window over which the partner's speed is read
+#: from its progress towards its point rather than from its velocity.
+PARTNER_PROGRESS_MIN_S = 0.2
+#: How far (a fraction) the speed read from the partner's progress may be off
+#: the mean of its velocity readings before it is distrusted (a jump in the
+#: measured distance, such as a projection onto the route skipping ahead).
+PARTNER_PROGRESS_MAX_GAP = 0.2
 #: How late or early (in ticks) the plan in force may predict the entity's
 #: arrival before it is made again: inside this dead band it is kept, so
 #: noise in the partner's time of arrival does not jerk the entity about.
@@ -86,6 +98,17 @@ ARRIVAL_DEAD_BAND_MIN_S = 1e-3
 #: little ahead of a ramp at its limit then waits a moment, rather than
 #: braking and ramping back up.
 RAMP_OVERRUN_TICKS = 2.0
+#: How far (a fraction of it) the speed held through the steady state may be
+#: off the final speed so the entity arrives exactly when its partner is then
+#: predicted to: the plan before it is kept inside a dead band, so the steady
+#: state begins up to half a tick (and the ramp's overrun) early or late, an
+#: error the final speed held exactly would carry to the point.  1 % over a
+#: 4 s steady state absorbs 0.04 s; at 40 km/h it is 0.4 km/h.
+STEADY_TRIM_FRACTION = 0.01
+#: Over how long (s) the steady state's speed changes to its trimmed value
+#: (at most at the limit rate; at once at the limit for a final speed not yet
+#: reached): gently, not as a step.
+STEADY_TRIM_SETTLE_S = 0.5
 
 
 class MeetingPoint(enum.Enum):
@@ -263,15 +286,17 @@ class ArriveTogetherAction(BaseAction):
     :mod:`._arrival_plan`).  Re-planned every tick, the plan closes the
     loop on the partner's actual progress.
 
-    **Stability.**  The partner's speed is averaged over the last
-    :data:`PARTNER_SPEED_WINDOW_S` seconds, and the plan in force is kept --
+    **Stability.**  The partner's speed is read from its progress over the
+    last :data:`PARTNER_SPEED_WINDOW_S` seconds (:meth:`_average_speed`),
+    and the plan in force is kept --
     not made again -- while it still predicts the entity's arrival within
     half a tick of the partner's (:data:`ARRIVAL_DEAD_BAND_TICKS`), it ends
     at the final speed (when there is one) and nothing else has retimed the
     run.  A plan made again on every reading would answer the noise in a
     measured speed with a brake and a ramp the limits cannot undo in time
     (an entity ahead is slowed gently; one behind cannot go beyond its
-    limit), always arriving late.
+    limit), always arriving late.  A ``HOLD`` plan not launched yet is made
+    again all the same: that only moves the launch.
 
     **Start.**  With ``start=ArrivalStart.HOLD`` and a final speed the
     entity keeps its speed -- stands, from rest -- and changes to the final
@@ -292,7 +317,11 @@ class ArriveTogetherAction(BaseAction):
     point less the final speed held for the steady state's time, or its
     distance).  From then on the entity is retimed once to its final speed
     (at the limit rate, if it is not there already) and holds it to its
-    point whatever its partner does.
+    point whatever its partner does -- the final speed trimmed by at most
+    :data:`STEADY_TRIM_FRACTION`, changed to over
+    :data:`STEADY_TRIM_SETTLE_S`, so it arrives exactly when its partner is
+    then predicted to (the dead band above leaves the steady state's start
+    a fraction of a tick off; :func:`~._arrival_plan.trimmed_steady_speed`).
 
     **End.**  The run is over when the entity reaches its point: within
     *tolerance_m* of it along its path, or past it.  Its path run goes on at
@@ -392,7 +421,7 @@ class ArriveTogetherAction(BaseAction):
     _short_since: Optional[float]
     _plan: Optional[ArrivalPlan]
     _committed: Optional[SpeedRamp]
-    _speeds: list[tuple[float, float]]
+    _speeds: list[tuple[float, float, float]]
     _said: set[str]
 
     def __init__(
@@ -687,7 +716,7 @@ class ArriveTogetherAction(BaseAction):
             )
             return
         partner_left, measured = partner
-        partner_speed = self._average_speed(at, measured)
+        partner_speed = self._average_speed(at, measured, partner_left)
         if partner_left <= self._partner_tolerance:
             self._finish(
                 f"'{self._partner}' reached its point at t={at:.2f} s, with "
@@ -758,21 +787,37 @@ class ArriveTogetherAction(BaseAction):
         self._committed = SpeedRamp(at + plan.delay, pace, plan.target, plan.rate)
         self._watch_reach(plan, at, left, eta)
 
-    def _average_speed(self, at: float, measured: float) -> float:
-        """The partner's speed (m/s) averaged over the last
-        :data:`PARTNER_SPEED_WINDOW_S` seconds, *measured* now included."""
-        kept: list[tuple[float, float]] = []
+    def _average_speed(self, at: float, measured: float, left: float) -> float:
+        """The partner's speed (m/s) over the last
+        :data:`PARTNER_SPEED_WINDOW_S` seconds: the distance it has covered
+        towards its point (*left* now) over the time, once the window spans
+        :data:`PARTNER_PROGRESS_MIN_S` -- its position carries none of the
+        noise its velocity reading does -- else, or where that differs from
+        the readings by more than :data:`PARTNER_PROGRESS_MAX_GAP` (a jump in
+        the measured distance), the mean of the readings, *measured* now
+        included."""
+        kept: list[tuple[float, float, float]] = []
         for sample in self._speeds:
-            when, _speed = sample
+            when, _speed, _left = sample
             if at - when < PARTNER_SPEED_WINDOW_S - 1e-9 and when <= at:
                 kept.append(sample)
-        kept.append((at, measured))
+        kept.append((at, measured, left))
         self._speeds = kept
         total = 0.0
         for sample in kept:
-            _when, speed = sample
+            _when, speed, _was = sample
             total += speed
-        return total / len(kept)
+        mean = total / len(kept)
+        first_at, _first_speed, first_left = kept[0]
+        span = at - first_at
+        if span + 1e-9 < PARTNER_PROGRESS_MIN_S:
+            return mean
+        progress = (first_left - left) / span
+        if progress < 0.0 or abs(progress - mean) > PARTNER_PROGRESS_MAX_GAP * max(
+            mean, PARTNER_STANDSTILL_MPS
+        ):
+            return mean
+        return progress
 
     def _keeps_plan(
         self,
@@ -796,6 +841,11 @@ class ArriveTogetherAction(BaseAction):
             # Retimed by something else since.
             return False
         if ramp.target < PARTNER_STANDSTILL_MPS:
+            return False
+        if self._start is ArrivalStart.HOLD and ramp.start > at + 1e-9:
+            # Still held before its launch: made again, which only moves the
+            # launch (the speed stays as it is until then), so the entity
+            # pulls away at the moment the latest reading gives.
             return False
         if ramp.end > at + time + overrun + 1e-9:
             return False
@@ -841,9 +891,31 @@ class ArriveTogetherAction(BaseAction):
         """Hold the final speed to the point from now on, whatever the
         partner does."""
         kept = min(max(final, 0.0), self._max_speed)
-        rate = self._max_acceleration
-        if kept < pace:
-            rate = self._max_deceleration
+        # A change within the trim is spread over STEADY_TRIM_SETTLE_S (half
+        # the time left at most); a larger one, to a final speed not yet
+        # reached, is made at the limit rate.
+        settle = 0.0
+        if abs(kept - pace) <= 2.0 * STEADY_TRIM_FRACTION * kept:
+            settle = min(STEADY_TRIM_SETTLE_S, 0.5 * eta)
+        # Trimmed (within STEADY_TRIM_FRACTION) to arrive exactly when the
+        # partner is now predicted to: the plan before was kept inside its
+        # dead band, so the steady state begins a fraction of a tick off.
+        kept = min(
+            trimmed_steady_speed(
+                pace,
+                left,
+                eta,
+                kept,
+                self._max_acceleration,
+                self._max_deceleration,
+                STEADY_TRIM_FRACTION,
+                settle,
+            ),
+            self._max_speed,
+        )
+        rate = trim_rate(
+            pace, kept, self._max_acceleration, self._max_deceleration, settle
+        )
         why = driving._retime_path(kept, rate, at, 0.0)
         if why:
             self._finish(

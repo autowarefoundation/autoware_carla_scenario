@@ -479,9 +479,12 @@ lateral change) -- claims no control domain (no conflict with the run,
 nothing handed back to traffic), and is re-planned on every tick.
 
 **Each tick, until the steady state.** The partner's time of arrival is the
-distance it has left to its point over its speed, measured every tick and
-averaged over the last 0.5 s (a speed read once a tick carries the
-simulator's noise). That distance is
+distance it has left to its point over its speed: the distance it has
+covered towards its point over the last 0.5 s, over that time (its position
+carries none of the noise a velocity read once a tick does; the mean of its
+velocity readings over the window while the window is shorter than 0.2 s, or
+where the two differ by more than 20 %, a jump in the measured distance).
+That distance is
 measured along the scenario route (route s) for the ego in a scenario with a
 route search; along its path for a partner a path run drives; otherwise in a
 straight line (negative once the point is behind it). A partner below
@@ -520,7 +523,10 @@ behind cannot go beyond its limit) -- and arrives late every time. For the
 same reason, with a steady state by time the last ramp at the full rate may
 end up to two ticks into the steady state (the point after it is still
 reached on time): an entity a hair ahead of a launch at its limit waits a
-moment instead of braking.
+moment instead of braking. A plan of `start: hold` not launched yet is made
+again every tick all the same: that only moves the launch (the speed stays
+as it is until then), so the entity pulls away at the moment the latest
+reading gives.
 
 **`start`.** `ArrivalStart.GENTLE` (default) prefers the gentlest ramp now,
 as above. `ArrivalStart.HOLD` (card: Start `hold`) prefers the second
@@ -543,6 +549,16 @@ state begins. From then on the entity holds its final speed to its point
 **whatever the partner does**: Euro NCAP's "assuming no system reaction" --
 the ego braking after that point (its AEB working) does not slow the target.
 A steady state needs a final speed.
+
+The speed held is the final speed **trimmed by at most 1 %** so the entity
+arrives exactly when the partner is predicted to as the steady state begins:
+the plan before it is kept inside its half-tick dead band (and its last ramp
+may overrun), so the steady state begins a fraction of a tick early or late
+-- up to 0.025 s at 20 Hz, a quarter of a metre at 40 km/h -- an error the
+final speed held exactly would carry to the point. The change to the trimmed
+speed is spread over 0.5 s (half the time left at most; at the limit rate
+for a final speed not reached yet). 1 % over a 4 s steady state absorbs
+0.04 s; at 40 km/h it is 0.4 km/h, inside Euro NCAP's speed tolerance.
 
 **End.** Over when the entity reaches its point: within `tolerance_m` of it
 along its path, or past it. The routing run goes on at the pace it was left

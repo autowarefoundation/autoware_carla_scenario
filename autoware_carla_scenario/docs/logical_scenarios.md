@@ -612,7 +612,10 @@ rest -- and changes to its final speed at `max_acceleration_mps2` at the
 latest moment that still arrives on time: a Euro NCAP target launched at
 its run-up acceleration, wherever it was stood. The plan is kept while it
 still arrives within half a tick of the ego, so the noise in the ego's
-measured speed does not brake a launched target back.
+measured speed does not brake a launched target back; the speed held through
+the steady state is then trimmed (by at most 1 %, gently) to take up what
+is left of that half tick, so the target arrives with the ego to well under
+a millisecond.
 
 The points are route poses (`lane anchor=junction:0:entry ds=...`, `crossing
 ...`) as a Spawn card's `route_pose` takes them -- or a lanelet and s, which
