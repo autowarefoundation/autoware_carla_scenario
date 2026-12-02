@@ -77,7 +77,13 @@ from typing import TYPE_CHECKING, Callable, Optional
 from .constants import EGO_ROLE_NAME
 from .entity_role import find_actor_in_world
 from .failure import FailureCategory
-from .impact import MPS_TO_KMH, ImpactMeasurement, first_contact, measure_impact
+from .impact import (
+    MPS_TO_KMH,
+    ImpactMeasurement,
+    first_contact,
+    measure_impact,
+    moving_velocity,
+)
 from .utils.clearance import HIDDEN_BELOW_M, actor_vertical_span, level_gap
 from .utils.polygon import (
     Box,
@@ -867,6 +873,12 @@ class _Before:
     already exchanged the impact's momentum, and the ego has lost most of its
     speed.  The impact is measured from this one, the last before the boxes
     met (:func:`_impact_in`).
+
+    The velocities are the recorded ones checked against each road user's
+    motion since the frame kept before, at :attr:`time_s`
+    (:func:`~autoware_carla_scenario.impact.moving_velocity`): an actor
+    placed each tick -- a vehicle on a trajectory in ``position`` mode --
+    reports 0 while it drives on.
     """
 
     ego_box: Box
@@ -874,6 +886,8 @@ class _Before:
     ego_velocity: tuple[float, float]
     max_speed_mps: float
     others: dict[int, tuple[Box, tuple[float, float]]]
+    #: The frame's simulated time (s), ``None`` when not known.
+    time_s: Optional[float]
 
     def __init__(
         self,
@@ -882,12 +896,14 @@ class _Before:
         ego_velocity: tuple[float, float],
         max_speed_mps: float,
         others: dict[int, tuple[Box, tuple[float, float]]],
+        time_s: Optional[float] = None,
     ) -> None:
         self.ego_box = ego_box
         self.ego_yaw = ego_yaw
         self.ego_velocity = ego_velocity
         self.max_speed_mps = max_speed_mps
         self.others = others
+        self.time_s = time_s
 
 
 class _Motion:
@@ -1206,20 +1222,53 @@ def _velocity(actor: "carla.Actor") -> tuple[float, float]:
     return (float(velocity.x), float(velocity.y))
 
 
-def _before(frame: _Frame, max_speed_mps: float) -> Optional[_Before]:
-    """*frame* as :class:`_Before` keeps it; ``None`` without an ego."""
+def _before(
+    frame: _Frame,
+    max_speed_mps: float,
+    time_s: Optional[float] = None,
+    previous: Optional[_Before] = None,
+) -> Optional[_Before]:
+    """*frame*, at *time_s*, as :class:`_Before` keeps it, its velocities
+    checked against the motion since *previous*, the frame kept before it
+    (:func:`~autoware_carla_scenario.impact.moving_velocity`); ``None``
+    without an ego."""
     on_frame = frame.ego
     if on_frame is None or not frame.has_ego:
         return None
     # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     ego: "carla.Actor" = on_frame
+    span = -1.0
+    earlier: Optional[_Before] = None
+    if previous is not None and time_s is not None:
+        kept: _Before = previous
+        now: float = time_s
+        if kept.time_s is not None:
+            then: float = kept.time_s
+            span = now - then
+            earlier = kept
     others: dict[int, tuple[Box, tuple[float, float]]] = {}
     for i, other in enumerate(frame.others):
         if i >= len(frame.others_actor) or frame.others_gap[i] > 0.0:
             continue
         actor = frame.others_actor[i]
-        others[int(actor.id)] = (other, _velocity(actor))
-    return _Before(frame.ego_box, frame.ego_yaw, _velocity(ego), max_speed_mps, others)
+        key = int(actor.id)
+        velocity = _velocity(actor)
+        if earlier is not None:
+            pre: _Before = earlier
+            if key in pre.others:
+                velocity = moving_velocity(
+                    velocity, _centre(pre.others[key][0]), _centre(other), span
+                )
+        others[key] = (other, velocity)
+    ego_velocity = _velocity(ego)
+    if earlier is not None:
+        pre_ego: _Before = earlier
+        ego_velocity = moving_velocity(
+            ego_velocity, _centre(pre_ego.ego_box), _centre(frame.ego_box), span
+        )
+    return _Before(
+        frame.ego_box, frame.ego_yaw, ego_velocity, max_speed_mps, others, time_s
+    )
 
 
 class _Found:
@@ -1344,7 +1393,9 @@ def _impact(world: "carla.World") -> Optional[_Motion]:
         frame = _frame(world)
         found = _impact_in(frame, motion.before, motion.max_speed_mps)
         if found is None:
-            motion.before = _before(frame, motion.max_speed_mps)
+            motion.before = _before(
+                frame, motion.max_speed_mps, motion.at, motion.before
+            )
         else:
             # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             impact: _Found = found

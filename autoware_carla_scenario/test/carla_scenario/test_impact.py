@@ -15,8 +15,11 @@ import pytest
 from autoware_carla_scenario import ComparisonRule, MetricCondition
 from autoware_carla_scenario.impact import (
     CONTACT_DEPTH_M,
+    MAX_POSE_SPAN_S,
     first_contact,
     measure_impact,
+    moving_velocity,
+    pose_velocity,
     sweep_to_contact,
 )
 from autoware_carla_scenario.metric_batch import FrameRecorder, evaluate_metrics
@@ -320,6 +323,48 @@ class TestFirstContact:
         )
 
 
+class TestMovingVelocity:
+    def test_the_poses_velocity_is_their_difference_over_the_time(self) -> None:
+        assert pose_velocity((1.0, 2.0), (1.5, 1.0), 0.5) == pytest.approx((1.0, -2.0))
+
+    @pytest.mark.parametrize("span", [0.0, -0.05, MAX_POSE_SPAN_S + 0.01, math.nan])
+    def test_poses_not_of_consecutive_ticks_say_nothing(self, span: float) -> None:
+        assert pose_velocity((0.0, 0.0), (0.1, 0.0), span) is None
+
+    def test_a_teleport_says_nothing(self) -> None:
+        # 50 m in a tick: put where its run starts, not driven there.
+        assert pose_velocity((0.0, 0.0), (50.0, 0.0), 0.05) is None
+        assert moving_velocity((0.0, 0.0), (0.0, 0.0), (50.0, 0.0), 0.05) == (
+            0.0,
+            0.0,
+        )
+
+    def test_a_walker_reporting_0_while_it_walks_reads_its_walk(self) -> None:
+        walked = moving_velocity((0.0, 0.0), (0.0, 0.0), (0.0694, 0.0), 0.05)
+        assert walked == pytest.approx((1.388, 0.0))
+
+    def test_a_vehicle_placed_each_tick_reads_its_motion(self) -> None:
+        # 20 km/h, ``set_transform`` each tick: CARLA reports 0, or a stale
+        # velocity the other way.
+        for reported in [(0.0, 0.0), (-5.0, 0.0)]:
+            moved = moving_velocity(reported, (10.0, 3.0), (10.0, 3.2778), 0.05)
+            assert moved == pytest.approx((0.0, 5.556))
+
+    def test_a_physics_actor_keeps_its_reported_velocity(self) -> None:
+        # Braking at 1 g, ticked at 20 Hz: the poses average the tick before,
+        # 0.25 m/s faster than the speed at the tick.
+        assert moving_velocity((19.0, 0.0), (0.0, 0.0), (0.9625, 0.0), 0.05) == (
+            19.0,
+            0.0,
+        )
+        # Standing, and moving slower than the margin.
+        assert moving_velocity((0.0, 0.0), (0.0, 0.0), (0.0, 0.0), 0.05) == (0.0, 0.0)
+        assert moving_velocity((0.0, 0.0), (0.0, 0.0), (0.02, 0.0), 0.05) == (0.0, 0.0)
+
+    def test_with_nothing_before_the_reported_velocity_stands(self) -> None:
+        assert moving_velocity((0.0, 0.0), None, (5.0, 0.0), 0.05) == (0.0, 0.0)
+
+
 # ---------------------------------------------------------------------------
 # The metrics, from a run's recorded frames
 # ---------------------------------------------------------------------------
@@ -357,7 +402,11 @@ def test_a_braking_ego_hitting_a_stationary_car() -> None:
     target = _car(2, (5.0, 1.0))  # half overlap, on the ego's right
     values = _replay(
         _approach(
-            [(-10.0, 15.0), (-6.0, 12.0), (-2.0, 8.0), (0.5, 6.0), (0.8, 2.0)], target
+            # Each frame on from the last as far as its speeds take it in the
+            # 0.1 s between them (the impact metrics check the speeds against
+            # the motion, impact.moving_velocity).
+            [(-2.35, 15.0), (-1.0, 12.0), (0.0, 8.0), (0.7, 6.0), (1.1, 2.0)],
+            target,
         )
     )
     # Not yet: no impact, no reduction, no location.
@@ -365,8 +414,8 @@ def test_a_braking_ego_hitting_a_stationary_car() -> None:
     assert values[SPEED_REDUCTION_KMH][:3] == [None, None, None]
     assert values[IMPACT_LOCATION_PCT][:3] == [None, None, None]
     assert values[IMPACT_FACE][:3] == [None, None, None]
-    # The ego's front at 2.8 meets the car's rear at 2.7: the impact, measured
-    # from the frame before (8 m/s, the ego's front at 0.3), held to the end
+    # The ego's front at 3.0 meets the car's rear at 2.7: the impact, measured
+    # from the frame before (8 m/s, the ego's front at 2.3), held to the end
     # though the ego slows on.
     assert values[IMPACT_SPEED_KMH][3:] == pytest.approx([28.8, 28.8])
     assert values[RELATIVE_IMPACT_SPEED_KMH][3:] == pytest.approx([28.8, 28.8])
@@ -551,3 +600,49 @@ def test_an_impact_with_no_frame_before_is_measured_as_seen() -> None:
     values = _replay([world])
     assert values[IMPACT_SPEED_KMH] == pytest.approx([21.6])
     assert values[IMPACT_LOCATION_PCT] == pytest.approx([25.0])
+
+
+def _closing(
+    other: _Actor, ego_kmh: float, other_kmh: float, reported_kmh: float
+) -> dict[str, list[Optional[float]]]:
+    """The ego at *ego_kmh* along +x closing on *other* ahead, going its way
+    at *other_kmh* and reporting *reported_kmh* along +x on every tick before
+    the impact, ticked at 20 Hz: the ego's bumper 5 cm short of it on tick 3,
+    the boxes meeting on tick 4 (the ego slowed, *other* thrown on)."""
+    v, u, reported, dt = ego_kmh / 3.6, other_kmh / 3.6, reported_kmh / 3.6, 0.05
+    half = float(other.bounding_box.extent.x)
+    y = float(other._at.y)
+    x0 = 2.3 + half + 3 * (v - u) * dt + 0.05
+    ego = [(k * v * dt, v) for k in range(4)] + [(4 * v * dt, 0.8 * v)]
+    at = [((x0 + k * u * dt, y), (reported, 0.0)) for k in range(4)]
+    thrown = ((x0 + 3 * u * dt + 0.3, y), (8.0, 0.0))
+    return _replay(_ticks(ego, other, at + [thrown]), dt=dt)
+
+
+def test_a_teleported_vehicle_reporting_0_is_hit_at_its_motion_s_speed() -> None:
+    # A target car put on its trajectory each tick (``position`` mode), which
+    # CARLA reports standing: 50 km/h into it at 20 km/h is 30 km/h.
+    car = _Actor(2, "vehicle.npc", (0.0, 0.0), extent=_GVT)
+    values = _closing(car, 50.0, 20.0, 0.0)
+    assert values[IMPACT_SPEED_KMH][4] == pytest.approx(50.0)
+    assert values[RELATIVE_IMPACT_SPEED_KMH][4] == pytest.approx(30.0)
+    assert values[IMPACT_LOCATION_PCT][4] == pytest.approx(50.0)
+
+
+def test_a_walker_reporting_0_is_hit_at_its_walk_s_speed() -> None:
+    # Euro NCAP CPLA: 70 km/h into a pedestrian walking away at 5 km/h at
+    # 25 %, on CARLA's walker controller, which reports 0.
+    walker = _Actor(2, "walker.pedestrian.0001", (0.0, 0.5), extent=(0.25, 0.25))
+    values = _closing(walker, 70.0, 5.0, 0.0)
+    assert values[IMPACT_SPEED_KMH][4] == pytest.approx(70.0)
+    assert values[RELATIVE_IMPACT_SPEED_KMH][4] == pytest.approx(65.0)
+    assert values[IMPACT_LOCATION_PCT][4] == pytest.approx(25.0)
+
+
+@pytest.mark.parametrize("reported_kmh", [20.0, 19.0])
+def test_a_physics_vehicle_is_hit_at_what_carla_reports(reported_kmh: float) -> None:
+    # Its velocity at the tick, a little under what the poses average over
+    # the tick before when it brakes: kept.
+    car = _Actor(2, "vehicle.npc", (0.0, 0.0), extent=_GVT)
+    values = _closing(car, 50.0, 20.0, reported_kmh)
+    assert values[RELATIVE_IMPACT_SPEED_KMH][4] == pytest.approx(50.0 - reported_kmh)

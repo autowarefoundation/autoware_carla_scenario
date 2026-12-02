@@ -45,6 +45,13 @@ form, by the separating axes of the two boxes,
 a bumper's crush (:data:`CONTACT_DEPTH_M`) past first touch, so that two
 faces meeting square still read the middle of their overlap and not the one
 corner that touches first.
+
+The velocities are what CARLA reports, checked against how far the actor
+moved since the tick before (:func:`moving_velocity`): CARLA reports 0 for
+an actor it moves by placing it rather than by its physics -- a walker on
+its controller, an actor put where its trajectory says each tick
+(``set_transform``) -- though it walks or drives on.  Where the reported
+velocity disagrees with the motion that much, the motion's is taken.
 """
 
 from __future__ import annotations
@@ -60,8 +67,12 @@ __all__ = [
     "IMPACT_FACES",
     "ImpactMeasurement",
     "MPS_TO_KMH",
+    "MAX_POSE_SPAN_S",
+    "POSE_TELEPORT_MPS",
     "first_contact",
     "measure_impact",
+    "moving_velocity",
+    "pose_velocity",
     "sweep_to_contact",
 ]
 
@@ -78,6 +89,21 @@ IMPACT_FACES: tuple[str, ...] = ("front", "rear", "left", "right")
 #: whole of two faces meeting square though one is turned a degree or so to
 #: the other (at 1 degree, the far end of a 2 m face is 3.5 cm behind).
 CONTACT_DEPTH_M = 0.05
+
+#: Faster than this (m/s) between two ticks no road user moves: a move that
+#: fast is a teleport (put where its run starts, brought in from under the
+#: map), which says nothing of its velocity (:func:`pose_velocity`).
+POSE_TELEPORT_MPS = 100.0
+
+#: Further apart than this (s) two poses are not consecutive ticks, and say
+#: nothing of the velocity now (:func:`pose_velocity`).
+MAX_POSE_SPAN_S = 1.0
+
+#: How far (m/s) the reported velocity must be from the poses' to be taken
+#: for a misreading (:func:`moving_velocity`): at least this, ...
+_DISAGREE_MPS = 0.5
+#: ... and at least this fraction of the poses' speed.
+_DISAGREE_FRACTION = 0.5
 
 #: The ego's frame: its box's centre, and its forward and right unit vectors.
 _Axes = tuple[Point, Point, Point]
@@ -142,6 +168,58 @@ class ImpactMeasurement:
     def relative_speed_kmh(self) -> float:
         """:attr:`relative_speed_mps` in km/h."""
         return self.relative_speed_mps * MPS_TO_KMH
+
+
+def pose_velocity(
+    previous: Point, current: Point, span_s: float
+) -> Optional[tuple[float, float]]:
+    """The velocity (``(vx, vy)``, m/s) of a road user at *current* that was
+    at *previous* *span_s* seconds before: the finite difference of the two
+    poses.  ``None`` when they say nothing of it: no time between them, more
+    than :data:`MAX_POSE_SPAN_S`, or a move faster than
+    :data:`POSE_TELEPORT_MPS` (a teleport)."""
+    if not (0.0 < span_s <= MAX_POSE_SPAN_S):
+        return None
+    vx = (current[0] - previous[0]) / span_s
+    vy = (current[1] - previous[1]) / span_s
+    if math.hypot(vx, vy) > POSE_TELEPORT_MPS:
+        return None
+    return (vx, vy)
+
+
+def moving_velocity(
+    reported: tuple[float, float],
+    previous: Optional[Point],
+    current: Point,
+    span_s: float,
+) -> tuple[float, float]:
+    """A road user's velocity (``(vx, vy)``, m/s): what CARLA *reported*,
+    unless it disagrees strongly with its motion from *previous* (``None``:
+    not known) to *current* over *span_s* seconds
+    (:func:`pose_velocity`), whose velocity is then taken.
+
+    CARLA reports 0 for an actor it does not move by its physics: a walker on
+    its controller, a walker or a vehicle placed by ``set_transform`` each
+    tick (a trajectory in ``position`` mode).  Such a reading differs from
+    the motion by the actor's whole speed.  An actor its physics drives
+    reports its velocity at the tick, which the poses only average over the
+    tick before (behind by half a tick's change of speed: 0.25 m/s braking
+    at 1 g, ticked at 20 Hz): it is kept unless the two differ by more than
+    :data:`_DISAGREE_MPS` *and* half the poses' speed, which no physics
+    reading does and every misreading of a moving actor does.
+    """
+    if previous is None:
+        return reported
+    at: Point = previous
+    moved = pose_velocity(at, current, span_s)
+    if moved is None:
+        return reported
+    found: tuple[float, float] = moved
+    off = math.hypot(reported[0] - found[0], reported[1] - found[1])
+    speed = math.hypot(found[0], found[1])
+    if off > _DISAGREE_MPS and off > _DISAGREE_FRACTION * speed:
+        return found
+    return reported
 
 
 def _mid(a: Point, b: Point) -> Point:
