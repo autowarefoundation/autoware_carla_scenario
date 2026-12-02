@@ -294,3 +294,107 @@ class TestMeasuredBeforeTheImpact:
         assert condition._history
         condition.reset()
         assert condition._history == [] and condition._ego is None
+
+
+# ---------------------------------------------------------------------------
+# A road user CARLA moves by placing it reports 0: its motion says otherwise
+# ---------------------------------------------------------------------------
+
+
+class _Closing:
+    """The ego at *ego_kmh* along +x closing on a road user ahead going its
+    way at *other_kmh*, centred *y* to the ego's right, ticked at 20 Hz: the
+    ego's bumper 5 cm short of it on tick 3, the boxes meeting on tick 4,
+    where CARLA has applied the impact (the ego slowed, the road user thrown
+    on).  The road user reports *reported_kmh* along +x on every tick before
+    the impact: 0 for one CARLA moves by placing it (a walker on its
+    controller, an actor ``set_transform`` puts on its trajectory)."""
+
+    DT = 0.05
+
+    def __init__(
+        self,
+        condition: CollisionCondition,
+        other: _Actor,
+        ego_kmh: float,
+        other_kmh: float,
+        reported_kmh: float,
+    ) -> None:
+        self.condition = condition
+        self.v = ego_kmh / 3.6
+        self.u = other_kmh / 3.6
+        self.reported = reported_kmh / 3.6
+        self.ego = _ego(self.v)
+        self.other = other
+        half = float(other.bounding_box.extent.x)
+        self.x0 = 2.3 + half + 3 * (self.v - self.u) * self.DT + 0.05
+        self.y = float(other._at.y)
+        other._at = _v(self.x0, self.y)
+        other.velocity = _v(self.reported, 0.0)
+        self.world = _TickWorld(self.ego, other)
+        condition._ego = self.ego
+
+    def run(self) -> Any:
+        """Tick to the contact, report it on its tick, and the verdict."""
+        world = self.world
+        assert self.condition.check(world, world.time_s) is None  # type: ignore[arg-type]
+        for k in range(1, 5):
+            world.frame += 1
+            world.time_s += self.DT
+            self.ego._at = _v(k * self.v * self.DT, 0.0)
+            if k < 4:
+                self.other._at = _v(self.x0 + k * self.u * self.DT, self.y)
+                assert self.condition.check(world, world.time_s) is None  # type: ignore[arg-type]
+                continue
+            self.ego.velocity = _v(0.8 * self.v, 0.0)
+            self.other._at = _v(self.x0 + 3 * self.u * self.DT + 0.3, self.y)
+            self.other.velocity = _v(8.0, 0.0)
+        self.condition._on_collision(_hit_event(self.ego, self.other, world))
+        return self.condition.check(world, world.time_s)  # type: ignore[arg-type]
+
+
+class TestSpeedsFromTheMotion:
+    def test_a_walker_reporting_0_walks_at_its_motion_s_speed(self) -> None:
+        # Euro NCAP CPLA: 70 km/h into a pedestrian walking away at 5 km/h
+        # at 25 %, on CARLA's walker controller, which reports 0.
+        condition = CollisionCondition(target="target", label="hit")
+        walker = _Actor(
+            2, "walker.pedestrian.0001", (0.0, 0.5), extent=(0.25, 0.25), role="target"
+        )
+        assert _Closing(condition, walker, 70.0, 5.0, 0.0).run() is not None
+        details = condition.get_details()
+        assert details["ego_speed_kmh"] == pytest.approx(70.0)
+        assert details["other_speed_kmh"] == pytest.approx(5.0)
+        assert details["relative_speed_kmh"] == pytest.approx(65.0)
+        assert details["impact_face"] == "front"
+        assert details["impact_location_pct"] == pytest.approx(25.0)
+
+    def test_a_teleported_vehicle_drives_at_its_motion_s_speed(self) -> None:
+        # A target car put on its trajectory each tick (``position`` mode).
+        condition = CollisionCondition(target="target", label="hit")
+        car = _Actor(2, "vehicle.npc", (0.0, 0.0), extent=_GVT, role="target")
+        assert _Closing(condition, car, 50.0, 20.0, 0.0).run() is not None
+        details = condition.get_details()
+        assert details["other_speed_kmh"] == pytest.approx(20.0)
+        assert details["relative_speed_kmh"] == pytest.approx(30.0)
+        assert details["impact_location_pct"] == pytest.approx(50.0)
+
+    @pytest.mark.parametrize("reported_kmh", [20.0, 19.0])
+    def test_a_physics_actor_keeps_what_carla_reports(
+        self, reported_kmh: float
+    ) -> None:
+        # Its velocity at the tick, which the poses average over the tick
+        # before: braking, it reads a little under them, and is kept.
+        condition = CollisionCondition(target="target", label="hit")
+        car = _Actor(2, "vehicle.npc", (0.0, 0.0), extent=_GVT, role="target")
+        assert _Closing(condition, car, 50.0, 20.0, reported_kmh).run() is not None
+        details = condition.get_details()
+        assert details["other_speed_kmh"] == pytest.approx(reported_kmh)
+        assert details["relative_speed_kmh"] == pytest.approx(50.0 - reported_kmh)
+
+    def test_the_first_tick_kept_has_only_what_carla_reports(self) -> None:
+        condition = CollisionCondition(target="target", label="hit")
+        car = _Actor(2, "vehicle.npc", (0.0, 0.0), extent=_GVT, role="target")
+        run = _Closing(condition, car, 50.0, 20.0, 0.0)
+        run.condition.check(run.world, 0.0)  # type: ignore[arg-type]
+        assert condition._history[-1].others[2].velocity == (0.0, 0.0)

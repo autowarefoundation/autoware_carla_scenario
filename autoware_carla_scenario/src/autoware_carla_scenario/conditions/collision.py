@@ -18,6 +18,7 @@ from ..impact import (
     ImpactMeasurement,
     first_contact,
     measure_impact,
+    moving_velocity,
 )
 from ..utils.polygon import Box, ground_box
 
@@ -112,6 +113,21 @@ def _measured(
     returns them: through a function, so Codon types each as the Optional
     it is."""
     return (speeds, impact)
+
+
+def _box_centre(box: Box) -> tuple[float, float]:
+    return (sum(p[0] for p in box) / len(box), sum(p[1] for p in box) / len(box))
+
+
+def _moved_body(body: _Body, before: _Body, span_s: float) -> _Body:
+    """*body* with its velocity checked against its motion since *before*,
+    its state *span_s* seconds earlier
+    (:func:`~autoware_carla_scenario.impact.moving_velocity`): CARLA reports
+    0 for a walker on its controller and for an actor placed each tick."""
+    velocity = moving_velocity(
+        body.velocity, _box_centre(before.box), _box_centre(body.box), span_s
+    )
+    return _Body(body.box, body.yaw_deg, velocity)
 
 
 def _body(actor: "carla.Actor") -> _Body:
@@ -514,6 +530,12 @@ class CollisionCondition(BaseCondition):
         """Keep this tick's state of the ego and of the actors near it it may
         collide with (:class:`_Tick`), the last :data:`_HISTORY_TICKS`.
 
+        The velocities are CARLA's, checked against each actor's motion
+        since the tick kept before
+        (:func:`~autoware_carla_scenario.impact.moving_velocity`): a walker
+        on its controller, or an actor placed each tick, reports 0 while it
+        moves.
+
         On the main thread, so the states are those of one tick, read from
         the client's snapshot; the actors to read are re-listed every
         :attr:`_ATTACH_RETRY_INTERVAL` (``world.get_actors()`` is expensive),
@@ -543,11 +565,7 @@ class CollisionCondition(BaseCondition):
                 ]
             except Exception:
                 self._neighbours = []
-        corners = ego_body.box
-        centre = (
-            sum(p[0] for p in corners) / len(corners),
-            sum(p[1] for p in corners) / len(corners),
-        )
+        centre = _box_centre(ego_body.box)
         others: dict[int, _Body] = {}
         for actor in self._neighbours:
             try:
@@ -560,6 +578,15 @@ class CollisionCondition(BaseCondition):
                 others[int(actor.id)] = _body(actor)
             except Exception:
                 continue
+        if self._history:
+            # The velocities CARLA reports, checked against the motion since
+            # the tick before (impact.moving_velocity).
+            last = self._history[-1]
+            span = time_s - last.time_s
+            ego_body = _moved_body(ego_body, last.ego, span)
+            for key in list(others.keys()):
+                if key in last.others:
+                    others[key] = _moved_body(others[key], last.others[key], span)
         self._history.append(_Tick(frame, time_s, ego_body, others))
         if len(self._history) > _HISTORY_TICKS:
             self._history = self._history[-_HISTORY_TICKS:]
