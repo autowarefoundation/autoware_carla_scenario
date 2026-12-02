@@ -27,6 +27,7 @@ import pytest
 
 from autoware_carla_scenario.batch_report import print_summary
 from autoware_carla_scenario.failure import Failure, FailureCategory
+from autoware_carla_scenario.json_finite import finite_json
 from autoware_carla_scenario.slurm import cli, submit
 from autoware_carla_scenario.slurm import follow as slurm_follow
 from autoware_carla_scenario.slurm.collect import (
@@ -659,8 +660,9 @@ def test_collect_writes_the_values_as_json_holds_them(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The summary's entry of a result is the merge ``{"scenario": ...,
-    "stem": ..., **result}``, laid out by json.dumps: NaN, infinities, an
-    integer no float holds, non-ASCII text, a condition's details."""
+    "stem": ..., **result}``, laid out by json.dumps: an integer no float
+    holds, non-ASCII text, a condition's details; NaN and the infinities as
+    null, as strict JSON writes them (#2762)."""
     content = _record(
         result=_result(
             True,
@@ -680,15 +682,18 @@ def test_collect_writes_the_values_as_json_holds_them(
         {
             "scenario": f"s#{i + 1}",
             "stem": f"stem{i}",
-            **json.loads(record)["result"],
+            **finite_json(json.loads(record)["result"]),
         }
         for i, record in enumerate(records)
     ]
-    assert entries == json.dumps(expected, indent=2, ensure_ascii=False)
-    assert '"elapsed_seconds": NaN' in entries
+    assert entries == json.dumps(
+        expected, indent=2, ensure_ascii=False, allow_nan=False
+    )
+    assert '"elapsed_seconds": null' in entries
     assert '"lü"' in entries
     assert "123456789012345678901234567890" in entries
-    assert "Infinity,\n" in entries and "-0.0,\n" in entries
+    assert "-0.0,\n" in entries
+    assert "NaN" not in entries and "Infinity" not in entries
 
 
 # -- What the batch's other readers make of it ------------------------------------

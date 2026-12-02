@@ -505,6 +505,61 @@ class TestScenarioQueueUnit:
         assert len(queue) == 0
         assert queue._timeouts == {} and queue._cases == {}
 
+    def test_a_releasing_run_cut_short_by_ctrl_c_leaves_nothing_keyed(
+        self,
+    ) -> None:
+        """Ctrl-C in the first case ends the run: the cases not run yet are
+        out of the queue, and leave no timeout, case or stem keyed by their
+        ids, which a later scenario could take (#2747)."""
+
+        class _Interrupted(_RecordingRunner):
+            def run_scenario(self, scenario, **_):  # noqa: ANN001, ANN003, ANN202
+                raise KeyboardInterrupt
+
+        queue = ScenarioQueue(server=MagicMock())
+        queue._runner = _Interrupted()  # type: ignore[assignment]
+        for k in range(3):
+            queue.add(
+                _HeavyScenario(_make_ego_config()),
+                timeout_seconds=float(k + 1),
+                case=MagicMock(),
+                file_stem=f"case{k}",
+            )
+
+        with pytest.raises(KeyboardInterrupt):
+            queue.run_all(release=True)
+
+        assert len(queue) == 0
+        assert queue._timeouts == {} and queue._cases == {} and queue._stems == {}
+
+    def test_a_releasing_run_whose_on_result_raises_leaves_nothing_keyed(
+        self,
+    ) -> None:
+        """What on_result raises ends the run as Ctrl-C does (#2747)."""
+
+        def on_result(index: int, result: ScenarioResult) -> None:
+            raise OSError("cannot write the summary")
+
+        class _Passes(_RecordingRunner):
+            def run_scenario(self, scenario, **_):  # noqa: ANN001, ANN003, ANN202
+                return ScenarioResult(passed=True, message="ok", elapsed_seconds=0.0)
+
+        queue = ScenarioQueue(server=MagicMock())
+        queue._runner = _Passes()  # type: ignore[assignment]
+        for k in range(3):
+            queue.add(
+                _HeavyScenario(_make_ego_config()),
+                timeout_seconds=float(k + 1),
+                case=MagicMock(),
+                file_stem=f"case{k}",
+            )
+
+        with pytest.raises(OSError, match="summary"):
+            queue.run_all(release=True, on_result=on_result)
+
+        assert len(queue) == 0
+        assert queue._timeouts == {} and queue._cases == {} and queue._stems == {}
+
     @staticmethod
     def _queue_whose_second_case_cannot_run(
         error: BaseException, *, retries: int = 1, cases: int = 3

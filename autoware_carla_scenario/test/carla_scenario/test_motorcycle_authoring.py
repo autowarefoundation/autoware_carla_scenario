@@ -9,6 +9,7 @@ is in ``test_editor_routes.py``.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -147,7 +148,12 @@ class TestTheRun:
             mock.patch.object(
                 declarative.DeclarativeScenario,
                 "_parking_transform",
-                return_value=object(),
+                # A transform as CARLA gives one: a spawn location's is
+                # checked to be finite when it is built (#2761).
+                return_value=SimpleNamespace(
+                    location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+                    rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=0.0),
+                ),
             ),
         ):
             built = _built(_document(spawn={"hidden": True, "lanelet_id": 244}))

@@ -328,3 +328,116 @@ def test_a_drawn_bicycle_case_writes_the_bicycle_parameters() -> None:
         {"backend": "sumo", "bicycles": {"max_speed_mps": {"mean": speed, "std": None}}}
     )
     assert config.bicycles.max_speed_mps == Spread(speed)
+
+
+# ---------------------------------------------------------------------------
+# A std without its mean, and overrides of a drawn spread (#2750)
+# ---------------------------------------------------------------------------
+
+
+def _spread_odd() -> OddDefinition:
+    probe, unit = BUILT_IN_PROBES["vehicle_speed_factor_std"]
+    return OddDefinition(
+        "spread",
+        [OddAttribute("behaviour.speed_spread", probe, unit=unit, buckets=[0, 0.1])],
+    )
+
+
+def test_an_odd_drawing_a_std_without_its_mean_is_refused_at_sweep_time() -> None:
+    from omegaconf import OmegaConf
+
+    # Every bundled traffic group declares {mean: null, std: null}: each case
+    # writing the std alone failed at run time ("a std needs a mean").
+    cfg = OmegaConf.create(
+        {
+            "traffic": {"vehicles": {"speed_factor": {"mean": None, "std": None}}},
+            "sweep": {"odd_sample": {"count": 2, "seed": 0}},
+        }
+    )
+    with pytest.raises(ValueError) as refused:
+        _expand(cfg)
+    message = str(refused.value)
+    assert (
+        "traffic.vehicles.speed_factor.std is drawn by the ODD's "
+        "behaviour.speed_spread, but nothing gives traffic.vehicles.speed_factor"
+        ".mean" in message
+    )
+    assert "vehicle_speed_factor_mean" in message
+    # A config that gives the mean draws the std around it.
+    cfg.traffic.vehicles.speed_factor.mean = 1.1
+    cases = _expand(cfg)
+    assert len(cases) == 2
+    assert all(
+        0.0 <= _value(c, "traffic.vehicles.speed_factor.std") <= 0.1 for c in cases
+    )
+
+
+def _expand(cfg: Any) -> List[List[str]]:
+    from autoware_carla_scenario.sweeper.expand import config_lookup, expand_sweep
+
+    return expand_sweep(
+        {"odd_sample": dict(cfg.sweep.odd_sample)},
+        None,
+        odd=_spread_odd(),
+        config_value=config_lookup(cfg),
+    )
+
+
+def test_a_mean_the_runs_override_gives_lets_the_std_be_drawn() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_sweep
+
+    override = "traffic.vehicles.speed_factor.mean=1.1"
+    cases = expand_sweep(
+        {"odd_sample": {"count": 2, "seed": 0}}, None, [override], odd=_spread_odd()
+    )
+    assert [c[-1] for c in cases] == [override] * 2
+
+
+def test_an_odd_drawing_the_mean_and_the_std_is_not_refused() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_sweep
+
+    cases = expand_sweep(
+        {"odd_sample": {"count": 2, "seed": 0}}, None, odd=_behaviour_odd()
+    )
+    assert len(cases) == 2
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "traffic.vehicles.speed_factor.mean=1.2",
+        "traffic.vehicles.speed_factor={mean: 1.2, std: 0}",
+        "traffic.vehicles={speed_factor: {mean: 1.2}}",
+        "+traffic={vehicles: {speed_factor: {mean: 1.2}}}",
+    ],
+)
+def test_an_override_over_a_drawn_spread_is_refused(override: str) -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_sweep
+
+    with pytest.raises(
+        ValueError,
+        match=r"traffic\.vehicles\.speed_factor\.mean (is drawn|\(drawn) by the ODD's "
+        r"behaviour\.speed_factor",
+    ):
+        expand_sweep(
+            {"odd_sample": {"count": 1, "seed": 0}},
+            None,
+            [override],
+            odd=_behaviour_odd(),
+        )
+
+
+def test_an_override_of_a_key_sharing_only_a_text_prefix_is_not_refused() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_sweep
+
+    # traffic.vehicles.speed is no key over or under .speed_factor.mean.
+    cases = expand_sweep(
+        {"odd_sample": {"count": 1, "seed": 0}},
+        None,
+        ["traffic.vehicles.speed=1", "traffic.vehicles.speed_factor_x.mean=1"],
+        odd=_behaviour_odd(),
+    )
+    assert cases[0][-2:] == [
+        "traffic.vehicles.speed=1",
+        "traffic.vehicles.speed_factor_x.mean=1",
+    ]

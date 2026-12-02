@@ -671,6 +671,35 @@ class TestPlayMotionAction:
         assert not action.playing
         assert action.state is ActionState.STANDBY
 
+    @pytest.mark.parametrize("upper_body_only", [True, False])
+    def test_a_motion_that_cannot_start_holds_its_trigger_tick_alone(
+        self, scene: _Scene, wave: Path, upper_body_only: bool
+    ) -> None:
+        """A walker without the driven bones plays nothing: the motion holds
+        the pedestrian for the tick it fired on alone, not into the next one,
+        where another action commanding it conflicted (#2752)."""
+        scene.walker.get_bones = lambda: SimpleNamespace(  # type: ignore[method-assign]
+            bone_transforms=[]
+        )
+        action = _start(
+            PlayMotionAction("walker1", wave, upper_body_only=upper_body_only), scene
+        )
+        assert action.state is not ActionState.STANDBY  # it fired, on the 2nd tick
+        assert not action.playing
+        domains = [ControlDomain.ANIMATION]
+        if not upper_body_only:
+            domains += [ControlDomain.LONGITUDINAL, ControlDomain.LATERAL]
+        for domain in domains:
+            assert control_holder("walker1", domain, DT) is not None
+            assert control_holder("walker1", domain, 2 * DT) is None
+        # The next tick, another motion and a walk command the pedestrian.
+        scene.walker.apply_control = lambda control: None  # type: ignore[attr-defined]
+        WalkStraightAction("walker1", speed_ms=1.0).tick(scene.world, 2 * DT)
+        PlayMotionAction("walker1", wave).tick(scene.world, 2 * DT)
+        # Its run ends as it did.
+        action.tick(scene.world, 2 * DT)
+        assert action.state is ActionState.END_TRANSITION
+
     def test_a_walking_pedestrian_waits_until_it_stands(
         self, scene: _Scene, wave: Path
     ) -> None:

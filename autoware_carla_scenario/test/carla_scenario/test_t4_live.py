@@ -507,6 +507,33 @@ def test_a_stopped_recorder_stops_the_scenes_and_freezes_nothing_more(
     assert caplog.text.count("Live T4Scenes stopped") == 1
 
 
+class _NoLightsWorld(_World):
+    """A world whose server times out listing its traffic lights."""
+
+    def get_actors(self, ids: list[int] | None = None):
+        if ids is None:
+            raise RuntimeError("time-out of 10000ms while waiting for the simulator")
+        return super().get_actors(ids)
+
+
+def test_a_live_recorder_that_cannot_start_never_removes_dev_null(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The live recorder is built on os.devnull and writes nowhere; a failing
+    # start removed the file it was built on -- /dev/null, as root for real
+    # (#2762).  Path.unlink is spied, never called: nothing is removed here.
+    unlinked: list[str] = []
+
+    def spy(self: Path, missing_ok: bool = False) -> None:
+        unlinked.append(str(self))
+
+    monkeypatch.setattr(Path, "unlink", spy)
+    live = LiveT4Scene(1)
+    live.start(_NoLightsWorld())
+
+    assert unlinked == []
+
+
 # -- the road ahead on the lanelets ---------------------------------------------
 
 

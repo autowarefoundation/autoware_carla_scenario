@@ -12,6 +12,7 @@ registered primitive is editable with no change to this module.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import math
@@ -836,7 +837,18 @@ class EditorService:
         ):
             key = f"map_{attribute}"
             if key in form:
-                setattr(document.map, attribute, str(form[key]).strip() or None)
+                typed = str(form[key]).strip() or None
+                if (
+                    typed is not None
+                    and attribute != "source"
+                    and typed != getattr(before, attribute)
+                ):
+                    # The whole submission is refused, so the draft keeps
+                    # the path it had (#2759).  Only a path newly typed: the
+                    # browser posts every map field, so a bad one a draft
+                    # written by hand holds must not block editing the rest.
+                    _check_map_path(typed, _MAP_PATH_LABELS[attribute])
+                setattr(document.map, attribute, typed)
         if document.map.directory and document.map.directory != before.directory:
             self._adopt_directory(document, before)
         if document.map.source:
@@ -2129,6 +2141,48 @@ def _fill_phase_states(document: ScenarioDocument, phase: Any) -> None:
         SignalStateRef(group=name, state="red")
         for name in _signal_group_names(document)
     ]
+
+
+#: What the Scenario inspector calls each map path field, for its errors.
+_MAP_PATH_LABELS = {
+    "directory": "Map directory",
+    "xodr_path": "OpenDRIVE path",
+    "lanelet2_path": "Lanelet2 path",
+}
+
+
+def _check_map_path(value: str, label: str) -> None:
+    """Refuse a typed map path no file can have, with a user-facing error.
+
+    Stored, such a path made every later render of the draft a 500 -- each
+    one stats, expands or resolves it -- so the editor page never loaded again
+    (#2759): a NUL byte (``os.stat`` raises ``ValueError``), a ``~user`` that
+    names no user (``Path.expanduser`` raises ``RuntimeError``) and a path too
+    long for the OS (``is_file()`` raises ``OSError`` on Python 3.10-3.13).
+    The readers tolerate them too, for a draft written by hand; this says what
+    is wrong where the path was typed.
+
+    Raises:
+        EditorError: If *value* is one of those.
+    """
+    if "\x00" in value:
+        raise EditorError(f"{label}: a path cannot contain a NUL byte.")
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError as exc:
+        raise EditorError(f"{label}: {value!r} cannot be expanded: {exc}.") from exc
+    try:
+        os.stat(path)
+    except OSError as exc:
+        # Only the length is judged here: a path that does not exist (yet), or
+        # is outside the map roots, is the inspector's to explain.
+        if exc.errno == errno.ENAMETOOLONG:
+            raise EditorError(
+                f"{label}: the path is too long for this system "
+                f"({len(value)} characters)."
+            ) from exc
+    except ValueError as exc:
+        raise EditorError(f"{label}: {exc}.") from exc
 
 
 def _as_float(raw: Any, label: str, fallback: float) -> float:

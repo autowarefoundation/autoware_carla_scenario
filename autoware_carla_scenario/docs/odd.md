@@ -816,10 +816,24 @@ environment.time_of_day, values: {night: night}}}` for one label, a narrower
 `range` for a number -- or narrow the ODD; then the case, its weather and
 its coverage follow it. A CARLA weather field the conditions lead to (the
 sun's altitude, the precipitation) and a scenario control's node are refused
-the same way: change the rules they follow instead. Overrides of keys no
+the same way: change the rules they follow instead. An override of a key
+under a drawn one is refused alike, and so is one of a key over it that
+sets it as Hydra applies it: a mapping that holds it
+(`traffic.vehicles.speed_factor={mean: 1.2, std: 0}` replaces the drawn
+`traffic.vehicles.speed_factor.mean`), a null or a delete (`~environment`).
+Hydra merges any other mapping into the node, so
+`traffic.vehicles.speed_factor={std: 0.1}` keeps the drawn mean and is
+not refused, and a parent given a value that is no mapping selects a
+config group (`scenario=cut_in/left`, `traffic=sumo`), which no case's
+draws concern. Keys are compared by dotted segments, so
+`traffic.vehicles.speed` is not `traffic.vehicles.speed_factor`. The
+refusal gives one reason per override, naming the drawn keys it sets.
+Overrides of keys no
 case sets (`map=`, `ego.entity=`) are not concerned, and one that names the
-grip or the visibility, or where in its range it is, turns that draw off,
-as a case that names one keeps it ([Tire friction follows the
+grip or the visibility, or where in its range it is (by the same rule:
+`environment={visibility_m: 80}` does, `environment={time_of_day: night}`
+does not), turns that draw off, as the scenario's config holding a value
+there does, and as a case that names one keeps it ([Tire friction follows the
 weather](#tire-friction-follows-the-weather), [Visibility follows the
 conditions](#visibility-follows-the-conditions)).
 
@@ -1096,7 +1110,34 @@ set without a `time_of_day` (as the `illumination` knob sets it) is the
 light it is seen in: the time of day that sun renders, a value the
 visibility reads and not a condition, so the sun alone still gives none --
 rain at a sun 45 degrees below the horizon leaves the night's sight
-(#2458). CARLA's own fields have controls too, for an ODD that names them:
+(#2458).
+
+**A config that names a condition and sets the CARLA field that renders it**
+keeps both, and the two can disagree. Before the run, each field the config
+sets itself is compared with the range the run's weather rules (the default
+ones, or `environment.rules`) give it at what the config gives of what it
+follows from -- the conditions named and the fields set, never a value the
+rules worked out. Outside that range by 0.01 or more (the rule files leave
+0.01 between neighbouring bands, so the next band's start is outside), a warning names the condition, the field
+and the range; nothing is refused (#2748). Rules that write the field at no
+range there (a rule file that writes it at fewer labels) leave it
+uncompared. A field the rules work out
+follows the condition, and an ODD-sampled case's fields are drawn from the
+rules, so neither is warned of; nor is a case drawn `clear` in rain whose
+cloudiness its rain raises (above), since the rules give the cloudiness at
+the rain too.
+
+| Named | Set | The condition wins for | The field wins for | With the default rules |
+|---|---|---|---|---|
+| `time_of_day` | `sun_altitude_angle`, `sun_azimuth_angle` | the visibility, and any rule that reads the time of day | what CARLA renders, and the `time_of_day` probe | `night` with a sun 30 degrees up, `dusk` at azimuth 90 warn |
+| `cloud_cover` | `cloudiness` | the cloud cover the run records: the `cloud_cover` probe, and any rule that reads the cloud cover | what CARLA renders, and the `cloudiness` probe | `clear` with cloudiness 90 and no rain warns; `clear` with `precipitation` 60 and cloudiness 80 does not |
+| `fog_visibility_range_m` | `fog_density` | the visibility, the `fog_visibility_range_m` probe, and any rule that reads the fog visibility | what CARLA renders, and the `fog` probe | 5000 m with density 95 warns; 50 m with density 90 does not |
+
+So `{time_of_day: night, sun_altitude_angle: 30}` sees as at night while
+CARLA renders, and the ODD measures, the day; name the condition alone, or
+set a field within what the rules give it, to keep the two together.
+
+CARLA's own fields have controls too, for an ODD that names them:
 
 | Probe | Key | Ranges |
 |---|---|---|
@@ -1284,7 +1325,8 @@ any case is drawn), and
 `environment.tire_friction` fixes the grip whatever the weather (it wins over
 the quantile, and a case that names one draws no quantile; the ODD's
 `tire_friction` probe draws it through that knob). A run whose own overrides
-name the grip or its quantile draws none either.
+or whose scenario's config name the grip or its quantile (a value that is not
+null) draws none either.
 
 The vehicles in the world when the action fires are scaled then; a scenario
 with such an action -- the config's, or its own -- also runs
@@ -1360,7 +1402,8 @@ case at the median (read as `tire_friction` is,
 [strictly](usage.md#the-switches)). An ODD that names the visibility itself
 (the `visibility` probe) sets it through its own knob,
 `environment.visibility_m`, and a case with one keeps it, as does a run
-whose own overrides name the visibility or its quantile. A run that names no
+whose own overrides or whose scenario's config name the visibility or its
+quantile (a value that is not null). A run that names no
 condition records none, and its traffic sees as it always did; each run
 starts with none, whatever the last left.
 
@@ -1581,6 +1624,16 @@ A case drawn with `behaviour.speed_factor` in `[0.8, 0.9)` and
 draws its own speed factor from that normal distribution. The probes read
 what the run set, every tick, so the run's coverage records the mean and std
 it drove with; a run that set none reads a missing value.
+
+A std needs a mean: an ODD that binds a `_std` probe (or a sweep knob that
+writes a `.std`) without the matching `_mean` attribute is refused when the
+sweep is expanded, before any case is drawn, unless the scenario's config
+(or the run's own override) gives that mean
+(`traffic.vehicles.speed_factor.mean: 1.0`). Every bundled
+traffic group declares `{mean: null, std: null}`, so each case would
+otherwise fail as it starts (`a std needs a mean`). Bind the mean probe too
+(`vehicle_speed_factor_mean` beside `vehicle_speed_factor_std`), or set the
+mean in the config, around which the std is then drawn.
 
 A parameter the run's backend does not support is still refused: an ODD that
 draws a reaction time is an ODD for the `sumo` backend, and a case of it run

@@ -1268,9 +1268,11 @@ class ScenarioRunner:
     def _pace_tick(self) -> None:
         """Sleep until the next tick is due under ``max_tick_rate_hz``.
 
-        No-op when the rate is uncapped.  The schedule is kept in absolute
-        time so that a tick which overruns its slot does not push every later
-        tick back with it.
+        No-op when the rate is uncapped.  The next tick is due one interval
+        after this one went out: a tick that overruns its slot is not caught
+        up on, so it pushes every later tick back with it (at 10 Hz, a third
+        tick taking 0.25 s gives ticks at 0, 0.1, 0.2, 0.45, 0.55 s).  The cap
+        bounds the rate; it does not keep a wall-clock schedule.
         """
         if self._min_tick_interval <= 0.0:
             return
@@ -2739,13 +2741,28 @@ class ScenarioRunner:
                 # record too, if its scenario has a gate, and a sweep's job
                 # left with a result and no record ran one without a gate
                 # (gate.evaluate's _errored_jobs, #1840).
+                # Best effort, as the gate record: a coverage file that cannot
+                # be written (a full disk) is logged, and the run's result is
+                # still written -- without it the queue would run the finished
+                # case again (#2747).
                 if coverage is not None:
-                    _record_run(coverage, case, result, scenario.outcome_weight)
                     coverage_path = self.output_dir / f"{file_stem}{COVERAGE_SUFFIX}"
-                    coverage.write(coverage_path, scenario_name)
-                    logger.info(
-                        "[%s] Coverage written to: %s", scenario_name, coverage_path
-                    )
+                    try:
+                        _record_run(coverage, case, result, scenario.outcome_weight)
+                        coverage.write(coverage_path, scenario_name)
+                    except Exception:  # noqa: BLE001 - the result matters more
+                        logger.warning(
+                            "[%s] could not write the coverage file %s",
+                            scenario_name,
+                            coverage_path,
+                            exc_info=True,
+                        )
+                    else:
+                        logger.info(
+                            "[%s] Coverage written to: %s",
+                            scenario_name,
+                            coverage_path,
+                        )
                 if TYPE_CHECKING:
                     # A logical scenario's gate record: _write_gate_record
                     # calls a scenario method found with getattr() and writes

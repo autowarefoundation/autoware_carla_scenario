@@ -22,6 +22,8 @@ from typing import Any, Mapping, Optional
 
 import yaml
 
+from ..utils.yaml12 import Yaml12Loader
+
 # The text parsers live in the checked devcontainer_text.
 from .devcontainer_text import (
     _interpolate,
@@ -69,6 +71,16 @@ class _ResolvedEnvironment(dict):  # type: ignore[type-arg]
     """
 
 
+def _value_text(value: Any) -> str:
+    """A Compose ``environment`` mapping's value as the text Compose passes:
+    a YAML boolean is ``true`` / ``false``, not Python's ``True`` (#2736).
+    The file is read with YAML 1.2's booleans (:class:`Yaml12Loader`), as
+    Compose reads it, so ``yes`` / ``off`` are text and stay as written."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def _environment(raw: Any, env: Mapping[str, str]) -> dict[str, str]:
     """A Compose ``environment`` (mapping or ``KEY=value`` list), resolved.
 
@@ -76,13 +88,18 @@ def _environment(raw: Any, env: Mapping[str, str]) -> dict[str, str]:
     this process's value, as Compose passes the host's through, and is left
     out when there is none rather than set empty.  One already resolved
     (:class:`_ResolvedEnvironment`) is taken as it is.
+
+    Raises:
+        ValueError: For a required variable that is missing (``${X:?error}``).
     """
     if isinstance(raw, _ResolvedEnvironment):
         return dict(raw)
     pairs: dict[str, str] = {}
     items: list[tuple[str, Optional[str]]] = []
     if isinstance(raw, Mapping):
-        items = [(str(k), None if v is None else str(v)) for k, v in raw.items()]
+        items = [
+            (str(k), None if v is None else _value_text(v)) for k, v in raw.items()
+        ]
     else:
         for item in raw or ():
             name, sep, text = str(item).partition("=")
@@ -208,7 +225,9 @@ def read_devcontainer(
             from a Dockerfile, say, which has to be named as ``image`` in the
             configuration instead --, or when no *image* is given, if its
             ``image`` names an unresolvable or malformed dev container
-            variable.
+            variable, or if the Compose service names a required variable
+            that is missing (``${VAR:?error}``, ``${VAR?error}``), which
+            ``docker compose`` refuses too.
     """
     env = dict(os.environ if env is None else env)
     config_dir = workspace / ".devcontainer" / variant
@@ -278,7 +297,12 @@ def read_devcontainer(
     for name in compose_files:
         compose_path = (config_dir / name).resolve()
         try:
-            document = yaml.safe_load(compose_path.read_text()) or {}
+            # YAML 1.2's booleans, as Compose reads the file: `A: yes` is the
+            # text "yes", not True (#2736).
+            document = (
+                yaml.load(compose_path.read_text(), Loader=Yaml12Loader)  # noqa: S506 - a SafeLoader
+                or {}
+            )
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise DevContainerError(f"Could not read {compose_path}: {exc}") from exc
         services = document.get("services") if isinstance(document, Mapping) else None
@@ -286,7 +310,12 @@ def read_devcontainer(
             services = {}
         found = services.get(service_name)
         if found and isinstance(found, Mapping):
-            _merge_service(service, found, env)
+            try:
+                _merge_service(service, found, env)
+            except ValueError as exc:  # A required variable is missing.
+                raise DevContainerError(
+                    f"Could not resolve {compose_path}: {exc}"
+                ) from exc
     if not service:
         raise DevContainerError(
             f"No service {service_name!r} in {compose_files} (from {config_path})."
@@ -297,11 +326,18 @@ def read_devcontainer(
             f"Service {service_name!r} is built rather than pulled; build it and "
             "set the image explicitly."
         )
-    if image is None:
-        image = _interpolate(str(service_image), env)
-    mount = _workspace_mount(service, compose_dir, workspace, env)
+    try:
+        if image is None:
+            image = _interpolate(str(service_image), env)
+        mount = _workspace_mount(service, compose_dir, workspace, env)
+        environment = _environment(service.get("environment"), env)
+    except ValueError as exc:  # A required variable is missing (#2736).
+        raise DevContainerError(
+            f"Could not resolve service {service_name!r} of {compose_files} "
+            f"(from {config_path}): {exc}"
+        ) from exc
     return DevContainer(
         image=image,
         workspace_mount=str(mount or folder or DEFAULT_WORKSPACE_MOUNT),
-        environment=_environment(service.get("environment"), env),
+        environment=environment,
     )

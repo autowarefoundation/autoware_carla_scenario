@@ -21,16 +21,14 @@ import yaml
 
 try:  # The C parser when PyYAML was built with libyaml -- ~10x on a draft.
     from yaml import CSafeDumper as _SafeDumper
-    from yaml import CSafeLoader as _SafeLoader
 except ImportError:  # pragma: no cover -- depends on the installed PyYAML
     from yaml import SafeDumper as _SafeDumper  # type: ignore[assignment]
-    from yaml import SafeLoader as _SafeLoader  # type: ignore[assignment]
 
 from ..atomic_file import write_text_atomically
+from ..utils.yaml12 import Yaml12Loader
 from .models import ScenarioDocument, new_object_id
 
-#: The tags PyYAML resolves a plain boolean, integer and float scalar to.
-_BOOL_TAG = "tag:yaml.org,2002:bool"
+#: The tags PyYAML resolves a plain integer and float scalar to.
 _INT_TAG = "tag:yaml.org,2002:int"
 _FLOAT_TAG = "tag:yaml.org,2002:float"
 #: The tag of a ``<<`` merge key: no key of the mapping it sits in, so not one
@@ -59,7 +57,7 @@ class DuplicateKeyError(yaml.constructor.ConstructorError):
     """A YAML mapping gives the same key twice (:class:`DocumentLoader`)."""
 
 
-class DocumentLoader(_SafeLoader):  # type: ignore[misc,valid-type]
+class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     """PyYAML's safe loader with YAML 1.2's booleans and integers, refusing a
     repeated key.
 
@@ -90,7 +88,9 @@ class DocumentLoader(_SafeLoader):  # type: ignore[misc,valid-type]
     Writing needs no counterpart: :func:`dump_yaml` quotes a string either
     YAML 1.1 or this loader would read as something else, so what this
     package writes reads the same here, in PyYAML's own loader and in
-    OmegaConf's.
+    OmegaConf's.  The booleans are :class:`~..utils.yaml12.Yaml12Loader`'s,
+    which a Compose file is read with too; the integers, floats and the
+    refusal of a repeated key are this loader's own.
     """
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
@@ -146,15 +146,10 @@ class DocumentLoader(_SafeLoader):  # type: ignore[misc,valid-type]
 
 DocumentLoader.yaml_implicit_resolvers = {
     first: [
-        (tag, regexp)
-        for tag, regexp in resolvers
-        if tag not in (_BOOL_TAG, _INT_TAG, _FLOAT_TAG)
+        (tag, regexp) for tag, regexp in resolvers if tag not in (_INT_TAG, _FLOAT_TAG)
     ]
-    for first, resolvers in _SafeLoader.yaml_implicit_resolvers.items()
+    for first, resolvers in Yaml12Loader.yaml_implicit_resolvers.items()
 }
-DocumentLoader.add_implicit_resolver(
-    _BOOL_TAG, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
-)
 DocumentLoader.add_implicit_resolver(_INT_TAG, _INT_PATTERN, list("-+0123456789"))
 DocumentLoader.add_implicit_resolver(_FLOAT_TAG, _FLOAT_PATTERN, list("-+0123456789."))
 DocumentLoader.add_constructor(_INT_TAG, DocumentLoader.construct_yaml_int)
@@ -181,12 +176,12 @@ def load_yaml(text: str) -> Any:
 
     Raises:
         yaml.YAMLError: If *text* is not YAML, repeats a key in a mapping
-            (#2771), or holds a value Python cannot build: an integer longer than ``sys.get_int_max_str_digits()``
-            allows, a date that is no date, nesting deeper than the recursion
-            limit.  The constructors raise ``ValueError`` (or
-            ``RecursionError``) for those, which every caller here -- the
-            editor's forms, the draft store -- would otherwise let escape as a
-            500 (#1963).
+            (#2771), or holds a value Python cannot build: an integer longer
+            than ``sys.get_int_max_str_digits()`` allows, a date that is no
+            date, nesting deeper than the recursion limit.  The constructors
+            raise ``ValueError`` (or ``RecursionError``) for those, which
+            every caller here -- the editor's forms, the draft store -- would
+            otherwise let escape as a 500 (#1963).
     """
     try:
         return yaml.load(text, Loader=DocumentLoader)  # noqa: S506 - a SafeLoader

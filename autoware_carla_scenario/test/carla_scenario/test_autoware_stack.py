@@ -233,6 +233,71 @@ def test_devcontainer_local_env_resolves_in_the_image_and_container_env(
     assert "WS=${localWorkspaceFolder}" in caplog.text
 
 
+def _compose_workspace(tmp_path: Path, environment: str) -> Path:
+    """A workspace whose ``custom`` dev container is the Compose service
+    ``s``, with the ``environment:`` block *environment* (YAML lines)."""
+    ws = tmp_path / "ws"
+    config = ws / ".devcontainer" / "custom"
+    config.mkdir(parents=True)
+    (config / "devcontainer.json").write_text(
+        '{"dockerComposeFile": "compose.yaml", "service": "s"}'
+    )
+    (config / "compose.yaml").write_text(
+        "services:\n  s:\n    image: img\n    environment:\n"
+        + textwrap.indent(textwrap.dedent(environment), "      ")
+    )
+    return ws
+
+
+def test_compose_environment_values_are_the_text_compose_passes(
+    tmp_path: Path,
+) -> None:
+    """#2736: read as YAML 1.1, ``yes`` / ``off`` / ``true`` reached the
+    container as ``True`` / ``False``.  Compose reads YAML 1.2's booleans."""
+    ws = _compose_workspace(
+        tmp_path,
+        """\
+        A: yes
+        B: off
+        C: true
+        D: False
+        E: "yes"
+        F: 1.5
+        G: "${HOME:+set}"
+        H: "${NOPE+set}"
+        I: "${HOME:?HOME must be set}"
+        """,
+    )
+
+    container = read_devcontainer(ws, "custom", env={"HOME": "/h"})
+
+    assert dict(container.environment) == {
+        "A": "yes",
+        "B": "off",
+        "C": "true",
+        "D": "false",
+        "E": "yes",
+        "F": "1.5",
+        "G": "set",
+        "H": "",
+        "I": "/h",
+    }
+
+
+def test_a_compose_file_missing_a_required_variable_is_an_error(
+    tmp_path: Path,
+) -> None:
+    """#2736: ``${X:?msg}`` reached the container as that text; ``docker
+    compose`` refuses the file."""
+    ws = _compose_workspace(tmp_path, 'E: "${X:?X must be set}"\n')
+
+    with pytest.raises(
+        DevContainerError,
+        match=r"compose\.yaml: required variable X is missing a value: X must be set$",
+    ):
+        read_devcontainer(ws, "custom", env={})
+
+
 def test_a_devcontainer_image_naming_an_unresolvable_variable_is_an_error(
     tmp_path: Path,
 ) -> None:
@@ -435,6 +500,117 @@ def test_process_group_stop_takes_the_children_too(tmp_path: Path) -> None:
 
     assert group.poll() is not None
     _wait_for(lambda: not _alive(child))
+
+
+def _interrupt_first_wait(
+    monkeypatch: pytest.MonkeyPatch, process: subprocess.Popen[bytes]
+) -> None:
+    """*process*'s first ``wait()`` raises ``KeyboardInterrupt`` (a second
+    Ctrl-C in the stop signal's grace); later ones wait."""
+    wait = process.wait
+    calls: list[object] = []
+
+    def interrupted(timeout: object = None) -> int:
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return wait(timeout)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(process, "wait", interrupted)
+
+
+def test_an_interrupted_process_group_stop_still_kills_the_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2736: an interrupt in the grace skipped the group's SIGKILL, and the
+    stack's nodes outlived the run.  It propagates once the group is killed,
+    the child reaped and the log closed."""
+    import autoware_carla_scenario.autoware_stack.launcher as launcher_module
+
+    pid_file = tmp_path / "child.pid"
+    group = ProcessGroup(
+        ["bash", "-c", f"trap '' INT; sleep 60 & echo $! > {pid_file}; wait"],
+        log_path=tmp_path / "out.log",
+        stop_timeout_s=30,
+    )
+    _wait_for(lambda: pid_file.exists() and pid_file.read_text().strip() != "")
+    child = int(pid_file.read_text())
+    log = group._log
+    assert log is not None
+    sent: list[int] = []
+    send = launcher_module.signal_group
+
+    def recording(pgid: int, sig: int) -> bool:
+        sent.append(sig)
+        return send(pgid, sig)
+
+    monkeypatch.setattr(launcher_module, "signal_group", recording)
+    _interrupt_first_wait(monkeypatch, group._process)
+    started = time.monotonic()
+
+    with pytest.raises(KeyboardInterrupt):
+        group.stop()
+
+    assert time.monotonic() - started < 10  # Not the 30 s grace.
+    assert sent == [int(signal.SIGINT), int(signal.SIGKILL)]
+    assert group.poll() is not None  # Reaped.
+    assert log.closed
+    _wait_for(lambda: not _alive(child))
+
+
+def test_an_interrupted_command_launcher_stop_leaves_nothing_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2736, end to end: the reproduction's stack, interrupted in the
+    grace -- nothing of it is left, and the launcher can start again."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    pid_file = tmp_path / "child.pid"
+    launcher = CommandAutowareLauncher(
+        ["bash", "-c", f"trap '' INT; sleep 60 & echo $! > {pid_file}; wait"],
+        stop_timeout_s=30,
+    )
+    launcher.prepare()
+    launcher.start(name="a", bridge_address="localhost:1")
+    _wait_for(lambda: pid_file.exists() and pid_file.read_text().strip() != "")
+    child = int(pid_file.read_text())
+    process = launcher._process
+    assert process is not None
+    _interrupt_first_wait(monkeypatch, process._process)
+
+    with pytest.raises(KeyboardInterrupt):
+        launcher.stop()
+
+    _wait_for(lambda: not _alive(child))
+    assert launcher._process is None  # Killed and reaped: nothing to forget.
+
+
+def test_a_command_launcher_keeps_a_stack_its_stop_left_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2736: ``_process`` was cleared whatever happened, so close() found
+    nothing to kill.  One still running is kept, and close() stops it."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    launcher = CommandAutowareLauncher(["sleep", "60"], stop_timeout_s=1)
+    launcher.prepare()
+    launcher.start(name="a", bridge_address="localhost:1")
+    process = launcher._process
+    assert process is not None
+
+    def interrupted(*, escalate: bool = True) -> int:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(process, "stop", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            launcher.stop()
+    assert launcher._process is process
+    with pytest.raises(AutowareStackError, match="already running"):
+        launcher.start(name="b", bridge_address="localhost:1")
+
+    launcher.close()
+
+    assert launcher._process is None
+    assert process.poll() is not None
 
 
 #: How long the test waits for the background run before it calls that a
@@ -2169,8 +2345,16 @@ def test_command_launcher_refuses_a_string_command(argv: str | bytes) -> None:
 
 
 #: #1450: a NaN never times out (the stack is never escalated), and 0 or less
-#: skips the grace a stack is given to stop.
-_BAD_STOP_TIMEOUTS = [float("nan"), float("inf"), -5.0, 0.0]
+#: skips the grace a stack is given to stop.  #2736: an int past the largest
+#: float raised OverflowError.
+_BAD_STOP_TIMEOUTS = [
+    float("nan"),
+    float("inf"),
+    -5.0,
+    0.0,
+    pytest.param(10**400, id="10**400"),
+    pytest.param(-(10**400), id="-10**400"),
+]
 
 
 @pytest.mark.parametrize("stop_timeout_s", _BAD_STOP_TIMEOUTS)
@@ -3121,6 +3305,153 @@ def test_docker_launcher_accepts_a_launch_file_that_takes_scenario_mode(
     )
     assert launcher.has_scenario_support()
     assert not _docker_launcher(ws, docker).has_scenario_support()
+
+
+@pytest.mark.parametrize(
+    ("file_name", "text"),
+    [
+        ("a.launch.xml", '<launch><arg name="scenario_mode" default="true"/></launch>'),
+        # A `>` in a quoted value does not end the element.
+        (
+            "a.launch.xml",
+            '<launch><arg default="$(eval \'1 > 0\')" name="scenario_mode"/></launch>',
+        ),
+        (
+            "a.launch.xml",
+            "<launch><arg name='scenario_mode' default='false'/></launch>",
+        ),
+        (
+            "a.launch.xml",
+            '<launch><arg\n  default="x"  name = "scenario_mode" /></launch>',
+        ),
+        (
+            "a.launch.py",
+            "from launch.actions import DeclareLaunchArgument\n"
+            "def generate_launch_description():\n"
+            "    return [DeclareLaunchArgument('scenario_mode', default_value='false')]\n",
+        ),
+        (
+            "a.launch.py",
+            'DeclareLaunchArgument(\n    "scenario_mode", default_value="true")',
+        ),
+        ("a.launch.py", 'DeclareLaunchArgument(name="scenario_mode")'),
+        (
+            "a.launch.py",
+            "DeclareLaunchArgument(default_value='f', name='scenario_mode')",
+        ),
+        ("a.launch.yaml", "launch:\n- arg:\n    name: scenario_mode\n"),
+        (
+            "a.launch.yaml",
+            'launch:\n- arg:\n    default: "false"\n    name: "scenario_mode"\n',
+        ),
+        ("a.launch.yaml", "launch:\n  - arg: {name: scenario_mode, default: 'true'}\n"),
+    ],
+)
+def test_a_launch_file_declares_scenario_mode_in_any_format(
+    file_name: str, text: str
+) -> None:
+    """#2736: only ``name="scenario_mode"`` was found, so a Python or YAML
+    launch, or XML with single quotes or spaces around ``=``, was refused as
+    built without scenario support."""
+    assert docker_module._declares_scenario_mode(text, file_name)
+
+
+@pytest.mark.parametrize(
+    ("file_name", "text"),
+    [
+        # A use, not a declaration.
+        (
+            "a.launch.xml",
+            '<launch><arg name="x" default="$(var scenario_mode)"/></launch>',
+        ),
+        ("a.launch.py", "LaunchConfiguration('scenario_mode')"),
+        (
+            "a.launch.py",
+            "DeclareLaunchArgument('x', default_value=LaunchConfiguration('scenario_mode'))",
+        ),
+        (
+            "a.launch.yaml",
+            "launch:\n- arg:\n    name: x\n    default: $(var scenario_mode)\n",
+        ),
+        # Passed on to an included launch, not declared.
+        (
+            "a.launch.xml",
+            '<launch><include file="b.xml"><arg name="scenario_mode" value="true"/>'
+            "</include></launch>",
+        ),
+        (
+            "a.launch.yaml",
+            "launch:\n- include:\n    file: b.xml\n    arg:\n"
+            "    - name: scenario_mode\n      value: 'true'\n",
+        ),
+        # Commented out.
+        ("a.launch.xml", '<launch><!-- <arg name="scenario_mode"/> --></launch>'),
+        # Another argument.
+        ("a.launch.xml", '<launch><arg name="scenario_mode_x"/></launch>'),
+        ("a.launch.py", "DeclareLaunchArgument('scenario_mode_x')"),
+    ],
+)
+def test_a_launch_file_that_only_uses_scenario_mode_does_not_declare_it(
+    file_name: str, text: str
+) -> None:
+    assert not docker_module._declares_scenario_mode(text, file_name)
+
+
+@pytest.mark.parametrize(
+    ("file_name", "text"),
+    [
+        (
+            "autoware_carla_scenario.launch.py",
+            "DeclareLaunchArgument('scenario_mode', default_value='true')",
+        ),
+        (
+            "autoware_carla_scenario.launch.yaml",
+            "launch:\n- arg:\n    name: scenario_mode\n    default: 'true'\n",
+        ),
+        (
+            "autoware_carla_scenario.launch.xml",
+            "<launch><arg name='scenario_mode' default='true'/></launch>",
+        ),
+    ],
+)
+def test_docker_launcher_accepts_a_python_or_yaml_launch_that_takes_scenario_mode(
+    tmp_path: Path, fake_docker, file_name: str, text: str
+) -> None:
+    """#2736: prepare() refused these as "built without scenario support"."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=False)
+    launch = (
+        ws
+        / "install"
+        / "autoware_carla_interface_v2"
+        / "share"
+        / "autoware_carla_interface_v2"
+        / "launch"
+    )
+    launch.mkdir(parents=True)
+    (launch / file_name).write_text(text)
+    launcher = _docker_launcher(
+        ws, docker, launch=("autoware_carla_interface_v2", file_name)
+    )
+    assert launcher.has_scenario_support()
+
+
+def test_a_launch_file_that_is_not_utf8_is_no_scenario_support_and_no_crash(
+    tmp_path: Path, fake_docker
+) -> None:
+    """#2736: a byte the locale cannot decode raised UnicodeDecodeError out of
+    has_scenario_support(), and prepare() crashed instead of refusing."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=False)
+    launch = ws / "install" / "pkg" / "share" / "pkg" / "launch"
+    launch.mkdir(parents=True)
+    (launch / "a.launch.xml").write_bytes(
+        b'<launch><arg name="scenario_mode"/><!-- \xff --></launch>'
+    )
+    launcher = _docker_launcher(ws, docker, launch=("pkg", "a.launch.xml"))
+    assert not launcher.has_scenario_support()
+    with pytest.raises(AutowareStackError, match="takes no scenario_mode"):
+        launcher.prepare()
 
 
 # ---------------------------------------------------------------------------

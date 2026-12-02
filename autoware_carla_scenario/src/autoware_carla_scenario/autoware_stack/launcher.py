@@ -233,6 +233,8 @@ def _check_stop_timeout_s(stop_timeout_s: float) -> None:
 
     A bool or a quoted number is refused as well, not taken as a 1 s wait or
     left to ``math.isfinite()``'s ``TypeError``, which names no field (#2275).
+    So is an integer past the largest float (``10**400``), which
+    ``math.isfinite()`` refused with an ``OverflowError`` (#2736).
 
     Raises:
         ValueError: ``stop_timeout_s must be a number, got ...``, or
@@ -240,7 +242,11 @@ def _check_stop_timeout_s(stop_timeout_s: float) -> None:
     """
     if isinstance(stop_timeout_s, bool) or not isinstance(stop_timeout_s, (int, float)):
         raise ValueError(f"stop_timeout_s must be a number, got {stop_timeout_s!r}")
-    if not math.isfinite(stop_timeout_s) or stop_timeout_s <= 0.0:
+    try:
+        finite = math.isfinite(stop_timeout_s)
+    except OverflowError:
+        finite = False  # An int no float can hold: past any finite wait.
+    if not finite or stop_timeout_s <= 0.0:
         raise ValueError(
             f"stop_timeout_s must be positive and finite, got {stop_timeout_s!r}"
         )
@@ -372,7 +378,14 @@ class ProcessGroup:
         return self._process.poll()
 
     def stop(self, *, escalate: bool = True) -> Optional[int]:
-        """Stop the group; returns the child's exit code.  Never raises.
+        """Stop the group; returns the child's exit code, ``None`` while the
+        child still runs (it could not be signalled).
+
+        Raises nothing of its own.  An interruption during a wait -- a
+        ``KeyboardInterrupt`` (a second Ctrl-C in the grace), the
+        ``SystemExit`` of a SIGTERM handler -- propagates, but only once the
+        group has been killed, the child reaped and the log closed: it skipped
+        the ``SIGKILL``, and the stack's nodes outlived the run (#2736).
 
         Args:
             escalate: Follow a stop signal that went unheeded with ``SIGTERM``
@@ -399,12 +412,30 @@ class ProcessGroup:
                         self._stop_timeout_s,
                         sig.name,
                     )
-            # The leader may be gone while a node it started is not: whatever
-            # is left of the group goes too.
-            self._signal(signal.SIGKILL)
         finally:
-            self._close_log()
+            # The leader may be gone while a node it started is not: whatever
+            # is left of the group goes too -- even if a wait above was
+            # interrupted, which then propagates from here (#2736).
+            try:
+                self._signal(signal.SIGKILL)
+                self._reap()
+            finally:
+                self._close_log()
         return self._process.poll()
+
+    def _reap(self) -> None:
+        """Wait for the child after its group's ``SIGKILL``, a bounded wait:
+        one that could not be signalled (``EPERM``) may never exit."""
+        if self._process.poll() is not None:
+            return
+        try:
+            self._process.wait(timeout=self._stop_timeout_s)
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "Process %d did not exit %.0f s after SIGKILL",
+                self._process.pid,
+                self._stop_timeout_s,
+            )
 
     def _signal(self, sig: signal.Signals) -> None:
         """Send *sig* to the group, logging a failure rather than raising it.
@@ -636,13 +667,18 @@ class CommandAutowareLauncher:
     def stop(self) -> None:
         if self._process is None:
             return
+        process = self._process
         try:
-            code = self._process.stop()
+            code = process.stop()
             logger.info("Autoware stack stopped (exit code %s)", code)
         finally:
             # Cleared whatever happened, so the next start() is not refused
-            # as "already running" (#2561).
-            self._process = None
+            # as "already running" (#2561) -- unless the child still runs (a
+            # stop interrupted before it could kill it, one that could not
+            # signal it): close() and the next stop() try again, rather than
+            # leave it running unknown to anyone (#2736).
+            if process.poll() is not None:
+                self._process = None
             rates = self._rates
             self._rates = None
             if rates is not None:

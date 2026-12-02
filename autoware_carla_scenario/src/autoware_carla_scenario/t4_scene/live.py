@@ -118,6 +118,10 @@ class _LiveRecorder(TrajectoryRecorder):
     def _open(self) -> IO[bytes]:
         return _Discard()  # type: ignore[return-value]
 
+    def _discard_unstarted(self) -> None:
+        """Nothing: no file was opened, and :attr:`path` is ``os.devnull``,
+        which a failing start must not remove (#2762)."""
+
     def _emit(self, record: dict[str, Any]) -> None:
         self._log.feed(record)
 

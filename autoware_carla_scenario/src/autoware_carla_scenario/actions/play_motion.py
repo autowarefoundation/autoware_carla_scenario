@@ -193,6 +193,12 @@ class PlayMotionAction(BaseAction):
         every tick of the run."""
         if self.state is ActionState.STANDBY:
             self._start(world)
+            if not self._playing:
+                # Nothing to play (no walker, one without the driven bones,
+                # or one destroyed before its first frame): over the moment it was commanded, so it holds the
+                # pedestrian's animation for this tick alone, not into the
+                # next one its *until* is asked on (#2752).
+                self._hold_for_the_trigger_tick()
             return
         self._step(world)
 

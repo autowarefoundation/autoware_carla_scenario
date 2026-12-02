@@ -14,6 +14,7 @@ from typing import Any, List, Mapping, Optional, Tuple
 
 from ..constants import MAX_ROS_DOMAIN_ID, US_PER_S
 from ..seed import check_whole_number
+from ..sensor.base import check_camera_settings
 from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 
 __all__ = [
@@ -108,6 +109,13 @@ def _topic_name_problem(name: str) -> str:
     return ""
 
 
+def _absolute_topic(name: str) -> str:
+    """*name* as the entity names it on DDS: a relative name is taken from the
+    root namespace, so ``vehicle/speed`` is ``/vehicle/speed``
+    (:func:`~.messages.dds_topic` maps both to one DDS topic)."""
+    return "/" + name.lstrip("/")
+
+
 def _check_topic(key: str, name: str) -> None:
     """Refuse *name* unless it is a ROS 2 topic name (:func:`_topic_name_problem`);
     the error names *key*, as the ``domain_id`` check does."""
@@ -194,13 +202,6 @@ class CommandSourceConfig:
                     f"command source {self.name!r}: steer_accel needs "
                     "steering_topic and acceleration_topic"
                 )
-            # One topic for both halves would pair each sample with itself.
-            if self.steering_topic == self.acceleration_topic:
-                raise ValueError(
-                    f"command source {self.name!r}: steering_topic and "
-                    "acceleration_topic must differ, got "
-                    f"{self.steering_topic!r} for both"
-                )
         elif not self.topic:
             raise ValueError(f"command source {self.name!r}: {self.kind} needs a topic")
         owner = f"command source {self.name!r}"
@@ -213,6 +214,21 @@ class CommandSourceConfig:
         ):
             if topic:
                 _check_topic(f"{owner}: {topic_key}", topic)
+        # One topic for both halves would pair each sample with itself;
+        # compared in absolute form, as `s` and `/s` are one DDS topic.
+        if self.kind == "steer_accel" and _absolute_topic(
+            self.steering_topic
+        ) == _absolute_topic(self.acceleration_topic):
+            given = (
+                f"{self.steering_topic!r} for both"
+                if self.steering_topic == self.acceleration_topic
+                else f"{self.steering_topic!r} and {self.acceleration_topic!r}, "
+                "the same topic"
+            )
+            raise ValueError(
+                f"command source {self.name!r}: steering_topic and "
+                f"acceleration_topic must differ, got {given}"
+            )
         # The arbiter compares priorities: a quoted "10" would only fail there,
         # on the first tick two sources are fresh, and a NaN would never win.
         object.__setattr__(
@@ -372,49 +388,28 @@ class Ros2CameraConfig:
             raise ValueError(f"camera {self.logical_id!r} needs a topic")
         owner = f"camera {self.logical_id!r}"
         _check_topic(f"{owner}: topic", self.topic)
-        # A whole number, as a driver camera's (DriverCameraConfig), kept as
-        # an int: CARLA is handed str(image_width), so "960", never "960.0";
-        # 960.5, a bool and a string are refused (#1472).
-        object.__setattr__(
-            self, "image_width", _whole_number(owner, "image_width", self.image_width)
+        # As a driver camera's (DriverCameraConfig), the sensor config's
+        # checks (check_camera_settings, #2766): the size a whole number,
+        # kept as an int, so CARLA is handed "960", never "960.0" (#1472); a
+        # bad size, fps or fov would only fail as the camera attaches, after
+        # the ego has spawned (#1399).
+        width, height = check_camera_settings(
+            owner,
+            self.image_width,
+            self.image_height,
+            self.fov,
+            self.fps,
+            self.position_x,
+            self.position_y,
+            self.position_z,
+            self.roll,
+            self.pitch,
+            self.yaw,
         )
-        object.__setattr__(
-            self,
-            "image_height",
-            _whole_number(owner, "image_height", self.image_height),
-        )
-        for key, value in (
-            ("fov", self.fov),
-            ("fps", self.fps),
-            ("position_x", self.position_x),
-            ("position_y", self.position_y),
-            ("position_z", self.position_z),
-            ("roll", self.roll),
-            ("pitch", self.pitch),
-            ("yaw", self.yaw),
-        ):
-            _check_number(owner, key, value)
-            if not math.isfinite(value):
-                raise ValueError(
-                    f"camera {self.logical_id!r}: {key} must be finite, got {value}"
-                )
-        # As a driver camera's (DriverCameraConfig): a bad size or fov would
-        # only fail as the camera attaches, after the ego has spawned (#1399).
-        if self.image_width <= 0 or self.image_height <= 0 or self.fps <= 0.0:
-            raise ValueError(
-                f"camera {self.logical_id!r}: image size and fps must be positive "
-                f"and finite, got {self.image_width}x{self.image_height} "
-                f"at {self.fps} fps"
-            )
+        object.__setattr__(self, "image_width", width)
+        object.__setattr__(self, "image_height", height)
         # A rate off the tick runs, as it always has, but not at that rate.
         warn_of_frame_rate(owner, self.fps)
-        # CARLA renders a pinhole of the horizontal fov, which only spans
-        # (0, 180) degrees.
-        if not 0.0 < self.fov < 180.0:
-            raise ValueError(
-                f"camera {self.logical_id!r}: fov must be in (0, 180) degrees, "
-                f"got {self.fov}"
-            )
 
     @property
     def header_frame_id(self) -> str:
@@ -479,7 +474,10 @@ class Ros2EgoConfig:
     built (absolute or relative, ``A-Z``, ``a-z``, ``0-9``, ``_`` and ``/``; no
     ``//``, trailing ``/``, token starting with a digit, ``~`` or ``{}``);
     ``None`` leaves that one unpublished (not ``False`` or ``""``, which are
-    refused).  Poses are published in the right-handed local frame -- CARLA's
+    refused).  Every topic the entity reads or writes is compared in absolute
+    form (``vehicle/speed`` is ``/vehicle/speed``): a topic it reads may not be
+    one it publishes, and one topic may not carry two message types (#2758).
+    Poses are published in the right-handed local frame -- CARLA's
     world with ``y`` flipped, as CARLA's own ROS 2 interface publishes it -- with
     the origin on the rear axle, Autoware's ``base_link``.
 
@@ -594,6 +592,116 @@ class Ros2EgoConfig:
                     f"{seen[absolute]!r} and {topic!r} are the same topic"
                 )
             seen[absolute] = topic
+        self._check_topic_roles()
+
+    def _check_topic_roles(self) -> None:
+        """Refuse a topic the entity reads that it also publishes, and a topic
+        used with two message types (#2758).
+
+        Every topic is compared in absolute form, as the entity names it on
+        DDS (:func:`_absolute_topic`).  Reading a published topic would take
+        the ego's own messages for commands (``steering_topic`` equal to
+        ``speed_topic``, both Float64, reads the ego's speed back as a
+        steering angle); one topic with two types never delivers.  Two
+        sources may read one topic of one type.
+        """
+        # (setting, topic as given, message type, whether the entity reads it)
+        roles: List[Tuple[str, str, str, bool]] = []
+        for key, topic, message_type in (
+            ("kinematic_state_topic", self.kinematic_state_topic, "nav_msgs/Odometry"),
+            (
+                "steering_status_topic",
+                self.steering_status_topic,
+                "autoware_vehicle_msgs/SteeringReport",
+            ),
+            ("speed_topic", self.speed_topic, "std_msgs/Float64"),
+            ("clock_topic", self.clock_topic, "rosgraph_msgs/Clock"),
+            (
+                "turn_indicators_report_topic",
+                self.turn_indicators_report_topic,
+                "autoware_vehicle_msgs/TurnIndicatorsReport",
+            ),
+        ):
+            if topic is not None:
+                published: str = topic
+                roles.append((key, published, message_type, False))
+        for camera in self.cameras:
+            roles.append(
+                (
+                    f"camera {camera.logical_id!r}: topic",
+                    camera.topic,
+                    "sensor_msgs/Image",
+                    False,
+                )
+            )
+        command = self.turn_indicators_command_topic
+        if command is not None:
+            command_topic: str = command
+            roles.append(
+                (
+                    "turn_indicators_command_topic",
+                    command_topic,
+                    "autoware_vehicle_msgs/TurnIndicatorsCommand",
+                    True,
+                )
+            )
+        for source in self.sources:
+            owner = f"command source {source.name!r}"
+            if source.kind == "steer_accel":
+                roles.append(
+                    (
+                        f"{owner}: steering_topic",
+                        source.steering_topic,
+                        "std_msgs/Float64",
+                        True,
+                    )
+                )
+                roles.append(
+                    (
+                        f"{owner}: acceleration_topic",
+                        source.acceleration_topic,
+                        "std_msgs/Float64",
+                        True,
+                    )
+                )
+            elif source.kind == "control":
+                roles.append(
+                    (
+                        f"{owner}: topic",
+                        source.topic,
+                        "autoware_control_msgs/Control",
+                        True,
+                    )
+                )
+            else:
+                roles.append(
+                    (
+                        f"{owner}: topic",
+                        source.topic,
+                        "autoware_planning_msgs/Trajectory",
+                        True,
+                    )
+                )
+        for index in range(len(roles)):
+            key, topic, message_type, reads = roles[index]
+            for earlier in range(index):
+                other_key, other, other_type, other_reads = roles[earlier]
+                if _absolute_topic(topic) != _absolute_topic(other):
+                    continue
+                if message_type != other_type:
+                    raise ValueError(
+                        f"{other_key} {other!r} and {key} {topic!r} are one topic "
+                        f"with two message types ({other_type} and "
+                        f"{message_type}): a topic carries one type, so one of "
+                        "them would never be delivered"
+                    )
+                # Every published topic is listed before every read one.
+                if reads and not other_reads:
+                    raise ValueError(
+                        f"{key} {topic!r} is {other_key} {other!r}, a topic the "
+                        "entity publishes: it would read its own messages back "
+                        "as commands"
+                    )
 
     @classmethod
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "Ros2EgoConfig":

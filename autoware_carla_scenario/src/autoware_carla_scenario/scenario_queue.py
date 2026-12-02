@@ -488,192 +488,201 @@ class ScenarioQueue:
         pending = list(reversed(self._scenarios))
         if release:
             self._scenarios = []
-        for i in range(total):
-            scenario = pending.pop()
-            key = id(scenario)
-            timeout_seconds = self._timeouts.get(key)
-            case = self._cases.get(key)
-            file_stem = self._stems.get(key)
-            if release:
-                # Keyed by id(): a released scenario's id may be the next
-                # scenario's, so nothing is left keyed by it.
-                self._forget(key)
-            # The stem every attempt writes under: the one given, or the one
-            # the runner names the first attempt to run by (the first free in
-            # the output directory), settled right before that attempt runs,
-            # after its cooldown and any server restart.  An attempt that
-            # failed before it got there (its restart raised) wrote nothing,
-            # so the next one settles it (#2481).  Before a retry its outputs
-            # are removed, so the retry writes over the attempt it replaces --
-            # a runner naming its own then takes the same stem again -- rather
-            # than taking the next stem and leaving that attempt's partial
-            # outputs under this one.  Only a queue that retries needs it.
-            run_stem = ""
-            if file_stem is not None:
-                run_stem = file_stem
-            if self._stack_logs_by_stem and self._autoware_launcher is not None:
-                _use_log_stem(self._autoware_launcher, file_stem)
-            last_error: Optional[Exception] = None
-            last_message = ""
-            for attempt in range(max_attempts):
-                # Whether this attempt reset the world a run left.
-                reset = False
-                try:
-                    # Recovery wait before a retry, ahead of its restart and
-                    # reset.  (Between consecutive scenarios the cooldown
-                    # comes after the reset instead, below.)  Inside the try:
-                    # a crash during a cooldown (e.g. a CARLA communication
-                    # error) is this attempt's failure, and is retried.
-                    if attempt > 0 and self._cooldown_seconds > 0:
-                        _wait_with_progress(
-                            self._cooldown_seconds,
-                            desc="CARLA cooldown (retry)",
-                        )
-                    # A dead server the queue owns cannot recover by waiting:
-                    # it is restarted, on a freshly loaded world.  Inside the
-                    # try: a restart that raises is this attempt's failure.
-                    if self._server_down():
-                        self._restart_server(i + 1, total)
-                        self._world_dirty = False
-                    if not run_stem and max_attempts > 1:
-                        run_stem = _run_file_stem(
-                            self._output_dir, type(scenario).__name__
-                        )
-                    if attempt > 0 and run_stem:
-                        # The failed attempt handed its trajectory log to the
-                        # Rerun converter, which converts it in the
-                        # background: done before its outputs go, so that it
-                        # neither reads this attempt's log nor writes its
-                        # recording (or takes the sensors) over this one's.
-                        if self._rerun is not None:
-                            self._rerun.wait()
-                            # Its recording goes with the outputs: the
-                            # converter no longer reports it (#2485), so a
-                            # retry that records none is not counted as
-                            # written.
-                            self._rerun.forget(
-                                self._output_dir / (run_stem + RECORDING_SUFFIX)
+        try:
+            for i in range(total):
+                scenario = pending.pop()
+                key = id(scenario)
+                timeout_seconds = self._timeouts.get(key)
+                case = self._cases.get(key)
+                file_stem = self._stems.get(key)
+                if release:
+                    # Keyed by id(): a released scenario's id may be the next
+                    # scenario's, so nothing is left keyed by it.
+                    self._forget(key)
+                # The stem every attempt writes under: the one given, or the one
+                # the runner names the first attempt to run by (the first free in
+                # the output directory), settled right before that attempt runs,
+                # after its cooldown and any server restart.  An attempt that
+                # failed before it got there (its restart raised) wrote nothing,
+                # so the next one settles it (#2481).  Before a retry its outputs
+                # are removed, so the retry writes over the attempt it replaces --
+                # a runner naming its own then takes the same stem again -- rather
+                # than taking the next stem and leaving that attempt's partial
+                # outputs under this one.  Only a queue that retries needs it.
+                run_stem = ""
+                if file_stem is not None:
+                    run_stem = file_stem
+                if self._stack_logs_by_stem and self._autoware_launcher is not None:
+                    _use_log_stem(self._autoware_launcher, file_stem)
+                last_error: Optional[Exception] = None
+                last_message = ""
+                for attempt in range(max_attempts):
+                    # Whether this attempt reset the world a run left.
+                    reset = False
+                    try:
+                        # Recovery wait before a retry, ahead of its restart and
+                        # reset.  (Between consecutive scenarios the cooldown
+                        # comes after the reset instead, below.)  Inside the try:
+                        # a crash during a cooldown (e.g. a CARLA communication
+                        # error) is this attempt's failure, and is retried.
+                        if attempt > 0 and self._cooldown_seconds > 0:
+                            _wait_with_progress(
+                                self._cooldown_seconds,
+                                desc="CARLA cooldown (retry)",
                             )
-                        # What the failed attempt wrote under the stem (its
-                        # trajectory log, a partial T4 dataset the writer
-                        # would refuse to write over ...) makes way for this
-                        # one's.
-                        remove_run_outputs(self._output_dir, run_stem)
-                    if self._world_dirty:
-                        # The queue owns every reset between runs (#1941):
-                        # the world a run left -- the case before's, a failed
-                        # attempt's, or the last run_all()'s last case's -- is
-                        # reset (reloaded, or soft-reset) right before the
-                        # next attempt runs on it.  Inside the try: a reset
-                        # that raises is this attempt's failure, retried (or
-                        # erroring this case), and the next attempt resets
-                        # again; the case that ran before keeps its verdict.
-                        # After the last case there is no next attempt: a
-                        # later run_all() resets it, a new queue loads it, or
-                        # stop() restores it on a server the queue does not
-                        # stop (#2067).
-                        self._runner.reset_world(type(scenario).__name__, strict=True)
-                        self._world_dirty = False
-                        reset = True
-                    # Cooldown between consecutive scenarios, after the reset
-                    # of the world the one before left: the server finishes
-                    # its cleanup (and settles after the reload) before the
-                    # next scenario connects.  The one before may have run in
-                    # an earlier run_all(): a SLURM task runs its cases one
-                    # run_all() each, so a first case that resets the world
-                    # the last call left cools down after it too (#2584).
-                    # None before the first case on a fresh world (a started
-                    # or restarted server's).
-                    if attempt == 0 and (i > 0 or reset) and self._cooldown_seconds > 0:
-                        _wait_with_progress(
-                            self._cooldown_seconds, desc="CARLA cooldown"
+                        # A dead server the queue owns cannot recover by waiting:
+                        # it is restarted, on a freshly loaded world.  Inside the
+                        # try: a restart that raises is this attempt's failure.
+                        if self._server_down():
+                            self._restart_server(i + 1, total)
+                            self._world_dirty = False
+                        if not run_stem and max_attempts > 1:
+                            run_stem = _run_file_stem(
+                                self._output_dir, type(scenario).__name__
+                            )
+                        if attempt > 0 and run_stem:
+                            # The failed attempt handed its trajectory log to the
+                            # Rerun converter, which converts it in the
+                            # background: done before its outputs go, so that it
+                            # neither reads this attempt's log nor writes its
+                            # recording (or takes the sensors) over this one's.
+                            if self._rerun is not None:
+                                self._rerun.wait()
+                                # Its recording goes with the outputs: the
+                                # converter no longer reports it (#2485), so a
+                                # retry that records none is not counted as
+                                # written.
+                                self._rerun.forget(
+                                    self._output_dir / (run_stem + RECORDING_SUFFIX)
+                                )
+                            # What the failed attempt wrote under the stem (its
+                            # trajectory log, a partial T4 dataset the writer
+                            # would refuse to write over ...) makes way for this
+                            # one's.
+                            remove_run_outputs(self._output_dir, run_stem)
+                        if self._world_dirty:
+                            # The queue owns every reset between runs (#1941):
+                            # the world a run left -- the case before's, a failed
+                            # attempt's, or the last run_all()'s last case's -- is
+                            # reset (reloaded, or soft-reset) right before the
+                            # next attempt runs on it.  Inside the try: a reset
+                            # that raises is this attempt's failure, retried (or
+                            # erroring this case), and the next attempt resets
+                            # again; the case that ran before keeps its verdict.
+                            # After the last case there is no next attempt: a
+                            # later run_all() resets it, a new queue loads it, or
+                            # stop() restores it on a server the queue does not
+                            # stop (#2067).
+                            self._runner.reset_world(
+                                type(scenario).__name__, strict=True
+                            )
+                            self._world_dirty = False
+                            reset = True
+                        # Cooldown between consecutive scenarios, after the reset
+                        # of the world the one before left: the server finishes
+                        # its cleanup (and settles after the reload) before the
+                        # next scenario connects.  The one before may have run in
+                        # an earlier run_all(): a SLURM task runs its cases one
+                        # run_all() each, so a first case that resets the world
+                        # the last call left cools down after it too (#2584).
+                        # None before the first case on a fresh world (a started
+                        # or restarted server's).
+                        if (
+                            attempt == 0
+                            and (i > 0 or reset)
+                            and self._cooldown_seconds > 0
+                        ):
+                            _wait_with_progress(
+                                self._cooldown_seconds, desc="CARLA cooldown"
+                            )
+                        # Set before the run, not after it: a run that raises
+                        # (here, or out of run_all() on Ctrl-C) leaves what it
+                        # spawned and set in the world too.
+                        self._world_dirty = True
+                        # The runner never resets at the end of its run: a reset
+                        # that raised there would turn a verdict into an error.
+                        if file_stem is None:
+                            result = self._runner.run_scenario(
+                                scenario,
+                                timeout_seconds=timeout_seconds,
+                                case=case,
+                                reset_world=False,
+                            )
+                        else:
+                            # Only when given: a runner predating file_stem still
+                            # runs the scenarios that do not name their files.
+                            result = self._runner.run_scenario(
+                                scenario,
+                                timeout_seconds=timeout_seconds,
+                                case=case,
+                                reset_world=False,
+                                file_stem=file_stem,
+                            )
+                        if not release:
+                            self._scenario_results[key] = result
+                        results.append(result)
+                        break
+                    except Exception as exc:
+                        last_error = exc
+                        last_message = f"{type(exc).__name__}: {exc}"
+                        # With its traceback: a batch that goes on keeps only a
+                        # line of it in the result.
+                        logger.warning(
+                            "[%d/%d] Scenario attempt %d/%d failed: %s",
+                            i + 1,
+                            total,
+                            attempt + 1,
+                            max_attempts,
+                            exc,
+                            exc_info=True,
                         )
-                    # Set before the run, not after it: a run that raises
-                    # (here, or out of run_all() on Ctrl-C) leaves what it
-                    # spawned and set in the world too.
-                    self._world_dirty = True
-                    # The runner never resets at the end of its run: a reset
-                    # that raised there would turn a verdict into an error.
-                    if file_stem is None:
-                        result = self._runner.run_scenario(
-                            scenario,
-                            timeout_seconds=timeout_seconds,
-                            case=case,
-                            reset_world=False,
-                        )
-                    else:
-                        # Only when given: a runner predating file_stem still
-                        # runs the scenarios that do not name their files.
-                        result = self._runner.run_scenario(
-                            scenario,
-                            timeout_seconds=timeout_seconds,
-                            case=case,
-                            reset_world=False,
-                            file_stem=file_stem,
-                        )
+                else:
+                    if not continue_on_error:
+                        # All attempts exhausted — re-raise the last error.
+                        raise RuntimeError(
+                            f"Scenario {type(scenario).__name__} failed after "
+                            f"{max_attempts} attempt(s)"
+                        ) from last_error
+                    # All attempts exhausted: the case is recorded as errored and
+                    # the run goes on.
+                    message = f"Errored after {max_attempts} attempt(s): {last_message}"
+                    result = ScenarioResult(
+                        passed=False,
+                        message=message,
+                        elapsed_seconds=0.0,
+                        failure=Failure(
+                            condition="",
+                            category=FailureCategory.INFRASTRUCTURE,
+                            at=0.0,
+                            message=message,
+                        ),
+                    )
+                    logger.error(
+                        "[%d/%d] Scenario %s errored after %d attempt(s), "
+                        "going on with the next: %s",
+                        i + 1,
+                        total,
+                        type(scenario).__name__,
+                        max_attempts,
+                        last_message,
+                    )
                     if not release:
                         self._scenario_results[key] = result
                     results.append(result)
-                    break
-                except Exception as exc:
-                    last_error = exc
-                    last_message = f"{type(exc).__name__}: {exc}"
-                    # With its traceback: a batch that goes on keeps only a
-                    # line of it in the result.
-                    logger.warning(
-                        "[%d/%d] Scenario attempt %d/%d failed: %s",
-                        i + 1,
-                        total,
-                        attempt + 1,
-                        max_attempts,
-                        exc,
-                        exc_info=True,
-                    )
-            else:
-                if not continue_on_error:
-                    if release:
-                        # The cases not run yet are out of the queue already:
-                        # leave nothing keyed by their ids either.
-                        for rest in pending:
-                            self._forget(id(rest))
-                    # All attempts exhausted — re-raise the last error.
-                    raise RuntimeError(
-                        f"Scenario {type(scenario).__name__} failed after "
-                        f"{max_attempts} attempt(s)"
-                    ) from last_error
-                # All attempts exhausted: the case is recorded as errored and
-                # the run goes on.
-                message = f"Errored after {max_attempts} attempt(s): {last_message}"
-                result = ScenarioResult(
-                    passed=False,
-                    message=message,
-                    elapsed_seconds=0.0,
-                    failure=Failure(
-                        condition="",
-                        category=FailureCategory.INFRASTRUCTURE,
-                        at=0.0,
-                        message=message,
-                    ),
-                )
-                logger.error(
-                    "[%d/%d] Scenario %s errored after %d attempt(s), "
-                    "going on with the next: %s",
-                    i + 1,
-                    total,
-                    type(scenario).__name__,
-                    max_attempts,
-                    last_message,
-                )
-                if not release:
-                    self._scenario_results[key] = result
-                results.append(result)
-                self._errored.append(i)
-                # What its attempts left in the world (a dirty world) is reset
-                # by the next case's first attempt, inside its try.
-            if on_result is not None:
-                # Outside the attempts' try: what it raises is not a failed
-                # attempt to retry.
-                on_result(i, results[-1])
+                    self._errored.append(i)
+                    # What its attempts left in the world (a dirty world) is reset
+                    # by the next case's first attempt, inside its try.
+                if on_result is not None:
+                    # Outside the attempts' try: what it raises is not a failed
+                    # attempt to retry.
+                    on_result(i, results[-1])
+        finally:
+            # A run cut short (Ctrl-C, on_result or a scenario raising) leaves
+            # the cases not run yet out of the queue already: leave nothing
+            # keyed by their ids either (#2747).
+            if release:
+                for rest in pending:
+                    self._forget(id(rest))
 
         self._results = results
         return results
