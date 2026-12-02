@@ -382,9 +382,10 @@ def resolve_environment(
     ``fog_density``) can say otherwise.  Both are kept -- what reads the cause
     (the visibility, the cloud cover and fog visibility the run records, any
     rule that reads it) follows the cause, CARLA renders the field, and the
-    ``time_of_day`` probe reads the sun -- and where the field is outside the
-    range the rules give it at the causes named and the fields set (never a
-    value they worked out), a warning names the two (#2748).  An ODD-sampled
+    ``time_of_day`` probe reads the sun -- and where the field is more than
+    0.01 outside the range the rules give it at the causes named and the
+    fields set (never a value they worked out), a warning names the two
+    (#2748); rules that give no range there leave it uncompared.  An ODD-sampled
     case's fields are drawn from the rules, so within it.
 
     Raises:
@@ -433,6 +434,23 @@ _FOLLOWS_CAUSE: dict[str, str] = {
 }
 
 
+#: How far outside the range the rules give a field it may be set without a
+#: warning: the rule files leave 0.01 between neighbouring bands (a clear
+#: sky's cloudiness up to 19.99, a partly cloudy one's from 20), which the
+#: labels read back from CARLA's fields do not (#2748).
+_RANGE_SLACK: float = 0.01 + 1e-6
+
+_SETTING_OF_CAUSE: dict[str, str] = {c: k for k, c in CAUSE_SETTINGS.items()}
+
+
+def _setting_text(name: str, value: Any) -> str:
+    """A rules input *name* at *value* as the config sets it: its
+    ``environment`` key (``cloud_cover``, ``precipitation``, ...)."""
+    key = _SETTING_OF_CAUSE.get(name, _FIELD_OF.get(name, name))
+    shown = f"{value:g}" if isinstance(value, float) else repr(value)
+    return f"{key} {shown}"
+
+
 def _ancestors(rules: Rules, quantity: str) -> set[str]:
     """What *quantity* follows from in *rules*: what it reads, and what
     those read in turn."""
@@ -472,14 +490,21 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
             if settings.get(field) is None:
                 continue
             quantity = CARLA_QUANTITIES[field]
-            if CAUSE_SETTINGS[key] not in rules.inputs(quantity):
+            # Best effort: rules that do not write the quantity at these
+            # values (a custom file's fewer labels) leave the field as set,
+            # as _work_out_seen does, and never fail the run.
+            try:
+                if CAUSE_SETTINGS[key] not in rules.inputs(quantity):
+                    continue
+                follows = sorted(_ancestors(rules, quantity))
+                inputs = {k: known[k] for k in follows if k in known}
+                low, high = rules.range(quantity, inputs)
+            except RulesError as exc:
+                logger.debug("%s not compared with %s: %s", field, key, exc)
                 continue
-            follows = sorted(_ancestors(rules, quantity))
-            inputs = {k: known[k] for k in follows if k in known}
-            low, high = rules.range(quantity, inputs)
             value = float(settings[field])
-            if not low - 1e-6 <= value <= high + 1e-6:
-                at = ", ".join(f"{k} {v!r}" for k, v in inputs.items())
+            if not low - _RANGE_SLACK <= value <= high + _RANGE_SLACK:
+                at = ", ".join(_setting_text(k, v) for k, v in inputs.items())
                 outside.append(
                     f"{field} {value:g} (the rules give {low:g} to {high:g} at {at})"
                 )
