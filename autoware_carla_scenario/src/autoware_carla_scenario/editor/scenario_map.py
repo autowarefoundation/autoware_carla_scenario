@@ -267,7 +267,8 @@ def build_map_view(
             view.pattern = pattern % len(result.matched_ids)
             bound_id = result.matched_ids[view.pattern]
         # A spawn whose s is derived is placed by its binding, which may walk
-        # back to a predecessor or fail -- and the sweep then drops the pick.
+        # back to a predecessor, forward to a lanelet after the pick, or fail
+        # -- and the sweep then drops the pick.
         s_binding = spawn_s_binding(document, swept)
         if s_binding is not None and bound_id > 0:
             offset = map_preview.resolve_spawn_offset(
@@ -282,8 +283,15 @@ def build_map_view(
         if moved is not None:
             lanelet_id = moved.lanelet_id
             view.dropped = moved.error
+        # A spawn walked forward off the pick is where the sweep derives the
+        # case's other lanelets from (#2730), as expand_sweep does.
+        origin = (
+            offset.lanelet_id
+            if offset is not None and offset.walked_forward
+            else bound_id
+        )
         derived = (
-            map_preview.derive_lanelet(document, slot, bound_id, paths=paths)
+            map_preview.derive_lanelet(document, slot, origin, paths=paths)
             if slot.deriving and bound_id > 0
             else None
         )
@@ -294,10 +302,10 @@ def build_map_view(
                 f"match {view.pattern + 1} of {view.pattern_count} is dropped "
                 "by the sweep: its offset binding fails"
             )
-        elif moved is not None and moved.walked_back:
+        elif moved is not None and moved.moved:
             note = (
                 f"bound: match {view.pattern + 1} of {view.pattern_count}, "
-                f"walked back from lanelet {bound_id} to fit the offset"
+                f"moved from lanelet {bound_id} to fit the offset"
             )
         elif bound:
             note = f"bound: match {view.pattern + 1} of {view.pattern_count}"

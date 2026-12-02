@@ -3653,7 +3653,7 @@ class TestScenarioMap:
                 assert "dropped by the sweep" in spawn.note
                 assert not spawn.bound
                 continue
-            walked_back += "walked back" in spawn.note
+            walked_back += "moved from lanelet" in spawn.note
             runs.append((str(spawn.lanelet_id), spawn.detail))
 
         assert dropped and walked_back, "the fixture no longer exercises #1524"

@@ -3,7 +3,9 @@
 A ``stop_line_offset`` binding walks a spawn back through predecessor lanelets
 where the line is nearer its lanelet's start than the offset. Where the road
 behind the line runs out first, the case would start short of the line, so the
-binding refuses and the sweep drops the pick. The shipped sweeps that bind
+binding refuses and the sweep drops the pick. Where the line is on a lanelet
+after the pick, more than the offset in, the spawn walks forward onto that
+lanelet rather than stopping at the pick's end (#2730). The shipped sweeps that bind
 ``ego.spawn_s`` that way are expanded on the Nishishinjuku fixture map, as
 ``scenario-expand`` expands them, and each case's distance from the spawn to
 the line it is about is measured along the lanes.
@@ -23,8 +25,15 @@ import yaml
 from omegaconf import OmegaConf
 
 import autoware_carla_scenario.examples as examples_package
-from autoware_carla_scenario.sweeper.bindings import StopLineOffsetBinding
-from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+from autoware_carla_scenario.sweeper.bindings import (
+    StopLineApproachBinding,
+    StopLineOffsetBinding,
+)
+from autoware_carla_scenario.sweeper.constraints import (
+    create_routing_graph,
+    find_matching_lanelets,
+    parse_constraint,
+)
 from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
 from autoware_carla_scenario.utils.stop_line import (
     _collect_stop_lines_from_reg_elems,
@@ -39,7 +48,7 @@ _SCENARIO_DIR = Path(examples_package.__file__).parent / "conf" / "scenario"
 #: the walk-back and this test measure the same centerlines.
 _TOLERANCE_M = 0.05
 
-#: How much short of its offset any swept case may start, in metres. The
+#: How much short of (or past) its offset any swept case may start, in metres. The
 #: walk-back measures back along the routing graph's first predecessor and
 #: this test forward along every following lane, whose centerlines can differ
 #: by a few centimetres where lanes meet; the case of #2392 was over 5 m short.
@@ -126,7 +135,7 @@ def test_the_offset_sweeps_are_found() -> None:
 
 @pytest.mark.usefixtures("at_repo_root")
 @pytest.mark.parametrize("scenario", sorted(_SWEEPS))
-def test_no_case_starts_short_of_its_offset(
+def test_every_case_starts_its_offset_before_its_line(
     scenario: str, nishishinjuku: tuple[Any, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     # The picks a binding fails on are dropped with a warning each.
@@ -136,7 +145,8 @@ def test_no_case_starts_short_of_its_offset(
     cases = _expand(scenario)
     assert cases and cases != [[]]
     # An exact offset for temporary_stop, the scenario of #2392; for the
-    # others, none short of it.
+    # others, none short of it, nor further: traffic_light_compliance had two
+    # cases clamped to their pick's end, 11.8 m before a 10 m offset (#2730).
     exact = scenario == "temporary_stop/temporary_stop"
     wrong = []
     for case in cases:
@@ -148,7 +158,7 @@ def test_no_case_starts_short_of_its_offset(
         if nearest is None or (
             abs(nearest - offset) > _TOLERANCE_M
             if exact
-            else nearest < offset - _SHORT_M
+            else abs(nearest - offset) > _SHORT_M
         ):
             wrong.append((spawn_id, spawn_s, nearest))
     assert not wrong, (
@@ -271,3 +281,171 @@ def test_the_walk_back_sibling_is_one_table_for_the_sweep_and_the_map_check() ->
         assert walk_back_sibling(key) == sibling
         assert _walk_back_lanelet_key(key, 1) == sibling
     assert walk_back_sibling("ego.speed") is None
+
+
+def test_a_line_past_the_picks_end_walks_the_spawn_forward(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """usage.md's sweep: the picks before a traffic light's lanelet, 2 m before
+    its line.  Where the line is more than 2 m into the next lanelet, the spawn
+    used to stop at the pick's end -- pick 21 started 9.3 m before the line on
+    lanelet 316; 7 of the 150 picks did (#2730).  Each now starts 2 m before
+    the line, on the lanelet after the pick that holds it."""
+    lanelet_map, graph = nishishinjuku
+    constraint = parse_constraint(
+        {
+            "type": "previous_of",
+            "constraints": [{"type": "has_traffic_light_stop_line"}],
+        }
+    )
+    picks = find_matching_lanelets([constraint], lanelet_map, graph)
+    binding = StopLineOffsetBinding("ego.spawn_s", offset=2.0)
+    forward = {}
+    for pick in picks:
+        try:
+            result = binding.resolve(pick, lanelet_map, graph)
+        except ValueError:
+            continue
+        after = {each.id for each in graph.following(lanelet_map.laneletLayer[pick])}
+        if result.lanelet_id_override in after:
+            forward[pick] = result
+    assert sorted(forward) == [21, 22, 122, 123, 3001041, 3001042, 3001276]
+    for pick, result in forward.items():
+        landed = result.lanelet_id_override
+        assert landed is not None
+        assert isinstance(result.value, float)
+        distances = _distances_to_stop_lines(lanelet_map, graph, landed, result.value)
+        assert min(distances) == pytest.approx(2.0, abs=_TOLERANCE_M), pick
+    assert forward[21].lanelet_id_override == 316
+    # stop_line_approach names the lanelet the spawn walked forward to.
+    approach = StopLineApproachBinding("scenario.p.lanelet_id", offset=2.0)
+    assert approach.resolve(21, lanelet_map, graph).value == 316
+
+
+def _fork_with_a_line_on_the_branch() -> tuple[Any, dict[str, int]]:
+    """A 20 m pick forking straight on (A, the lower ID, 100 m with no near
+    line) and right (B, about 10 m, a traffic light's line about 6 m in),
+    each with one lanelet after it (A2, B2)."""
+    from lanelet2.core import (
+        AttributeMap,
+        Lanelet,
+        LaneletMap,
+        LineString3d,
+        Point3d,
+        TrafficLight,
+        getId,
+    )
+
+    points: dict[tuple[float, float], Any] = {}
+
+    def point(x: float, y: float) -> Any:
+        if (x, y) not in points:
+            points[x, y] = Point3d(getId(), x, y, 0.0)
+        return points[x, y]
+
+    def line(*xys: tuple[float, float], kind: str = "line_thin") -> Any:
+        return LineString3d(
+            getId(), [point(x, y) for x, y in xys], AttributeMap({"type": kind})
+        )
+
+    def lanelet(left: Any, right: Any) -> Any:
+        return Lanelet(
+            getId(),
+            left,
+            right,
+            AttributeMap(
+                {
+                    "type": "lanelet",
+                    "subtype": "road",
+                    "location": "urban",
+                    "one_way": "yes",
+                }
+            ),
+        )
+
+    pick = lanelet(line((0, 1.5), (20, 1.5)), line((0, -1.5), (20, -1.5)))
+    a = lanelet(line((20, 1.5), (120, 1.5)), line((20, -1.5), (120, -1.5)))
+    b = lanelet(line((20, 1.5), (28, -4.5)), line((20, -1.5), (26, -6.5)))
+    light = LineString3d(
+        getId(),
+        [Point3d(getId(), 30, -10, 5.0), Point3d(getId(), 31, -10, 5.0)],
+        AttributeMap({"type": "traffic_light"}),
+    )
+    stop_line = line((24.8, 0.1), (23.2, -4.1), kind="stop_line")
+    b.addRegulatoryElement(TrafficLight(getId(), AttributeMap(), [light], stop_line))
+    a2 = lanelet(line((120, 1.5), (160, 1.5)), line((120, -1.5), (160, -1.5)))
+    b2 = lanelet(line((28, -4.5), (36, -10.5)), line((26, -6.5), (34, -12.5)))
+    lanelet_map = LaneletMap()
+    for each in (pick, a, b, a2, b2):
+        lanelet_map.add(each)
+    return lanelet_map, {
+        "pick": pick.id,
+        "a": a.id,
+        "b": b.id,
+        "a2": a2.id,
+        "b2": b2.id,
+    }
+
+
+@pytest.mark.parametrize("goal_first", [False, True])
+def test_bindings_read_the_lanelet_a_spawn_walks_forward_to(goal_first: bool) -> None:
+    """The spawn walks forward onto branch B, where the nearest line is;
+    route_through, which takes the lowest ID at a fork, used to start from the
+    pick and send the ego down branch A, which it cannot reach from B.  Every
+    binding now reads B, whichever order the bindings are in (#2730)."""
+    from autoware_carla_scenario.sweeper.expand import _lanelet_cases
+
+    lanelet_map, ids = _fork_with_a_line_on_the_branch()
+    assert ids["a"] < ids["b"]
+    graph = create_routing_graph(lanelet_map)
+    assert {
+        each.id for each in graph.following(lanelet_map.laneletLayer[ids["pick"]])
+    } == {
+        ids["a"],
+        ids["b"],
+    }
+    spawn = {"type": "stop_line_offset", "offset": 2.0}
+    goal = {"type": "route_through", "depth": 1, "last_only": True}
+    route = {"type": "route_through", "depth": 1}
+    bindings = (
+        {"ego.goal_lanelet_id": goal, "scenario.route": route, "ego.spawn_s": spawn}
+        if goal_first
+        else {
+            "ego.spawn_s": spawn,
+            "ego.goal_lanelet_id": goal,
+            "scenario.route": route,
+        }
+    )
+    sweep = {
+        "constraints": {
+            "ego.spawn_lanelet_id": [{"type": "equals", "value": ids["pick"]}]
+        },
+        "bindings": bindings,
+    }
+    cases, picks = _lanelet_cases(sweep, lanelet_map)
+    assert picks == [ids["pick"]]
+    (case,) = cases
+    values = dict(override.split("=", 1) for override in case)
+    assert values["ego.spawn_lanelet_id"] == str(ids["b"])
+    assert values["ego.goal_lanelet_id"] == str(ids["b2"])
+    assert values["scenario.route"] == f"[{ids['b']},{ids['b2']}]"
+    distances = _distances_to_stop_lines(
+        lanelet_map, graph, ids["b"], float(values["ego.spawn_s"])
+    )
+    assert min(distances) == pytest.approx(2.0, abs=_TOLERANCE_M)
+
+
+def test_a_spawn_a_rounding_error_before_its_lanelets_start_stays_on_it(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """A spawn a forward walk put at a lanelet's start can come out a
+    rounding error before it when the case is resolved again from there; it
+    used to walk back onto the predecessor (#2730)."""
+    lanelet_map, graph = nishishinjuku
+    stop_s = _stop_line_s(lanelet_map.laneletLayer[580])
+    assert stop_s is not None
+    result = StopLineOffsetBinding("ego.spawn_s", stop_s + 1e-12).resolve(
+        580, lanelet_map, graph
+    )
+    assert result.lanelet_id_override is None
+    assert result.value == 0.0

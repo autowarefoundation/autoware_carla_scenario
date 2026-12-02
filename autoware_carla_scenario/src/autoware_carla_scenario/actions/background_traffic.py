@@ -147,9 +147,11 @@ class LaneletRegion:
 
     Only lanelets a vehicle drives on count: a crosswalk, walkway, stairs,
     road shoulder, bicycle lane or parking lot is never part of a region,
-    whatever the constraints say
-    (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.is_road`,
-    the test vehicle routes use).  Those have no vehicle successor, so "no
+    whatever the constraints say, as for every lanelet constraint
+    (:func:`~autoware_carla_scenario.sweeper.constraints.find_matching_lanelets`
+    keeps only those
+    :meth:`~autoware_carla_scenario.route.geometry.MapFeatures.is_road`
+    accepts, as the test vehicle routes do).  Those have no vehicle successor, so "no
     successor" alone would put every crosswalk in a sink and remove a vehicle
     driving over it; and a source would place vehicles across the road.
 
@@ -178,7 +180,6 @@ class LaneletRegion:
         """The matching vehicle lanelet IDs, sorted."""
         if self._ids is None:
             from ..coordinate.map_manager import MapManager  # noqa: PLC0415
-            from ..route.geometry import MapFeatures  # noqa: PLC0415
             from ..sweeper.constraints import (  # noqa: PLC0415
                 Constraint,
                 find_matching_lanelets,
@@ -193,12 +194,10 @@ class LaneletRegion:
                 parsed = list(self._constraints)
             manager = MapManager.get_instance()
             lanelet_map = manager.lanelet_map
-            matched = find_matching_lanelets(parsed, lanelet_map, manager.routing_graph)
-            self._ids = [
-                lanelet_id
-                for lanelet_id in matched
-                if MapFeatures.is_road(lanelet_map.laneletLayer[lanelet_id])
-            ]
+            # Vehicle lanelets only: find_matching_lanelets keeps no other.
+            self._ids = find_matching_lanelets(
+                parsed, lanelet_map, manager.routing_graph
+            )
             logger.info("Background traffic region: %d lanelet(s)", len(self._ids))
         return self._ids
 
