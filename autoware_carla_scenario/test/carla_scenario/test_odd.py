@@ -987,6 +987,64 @@ MODULES:
         with pytest.raises(OpenOddError, match=message):
             load_openodd(text)
 
+    @pytest.mark.parametrize(
+        ("concept", "probe", "unit", "message"),
+        [
+            (
+                "wind_speed",
+                "wind_speed_kmh",
+                "mph",
+                "returns km/h, not the binding's unit mph",
+            ),
+            (
+                "wind_speed",
+                "wind_speed_kmh",
+                "m/s",
+                "returns km/h, not the binding's unit m/s",
+            ),
+            (
+                "wind_speed",
+                "pedestrian_walking_speed_mps_mean",
+                "km/h",
+                "returns m/s, not the binding's unit km/h",
+            ),
+            (
+                "lane_count",
+                "lane_count",
+                "m",
+                "returns no unit, not the binding's unit m",
+            ),
+        ],
+    )
+    def test_a_unit_a_built_in_probe_does_not_return_is_refused(
+        self, tmp_path: Path, concept: str, probe: str, unit: str, message: str
+    ) -> None:
+        """A binding unit other than the built-in probe's would read the
+        probe's values in it -- 30 km/h judged as 30 mph -- and have the knob
+        write its numbers into a km/h setting (#2826)."""
+        binding = _write(tmp_path)
+        lines = binding.read_text().splitlines(keepends=True)
+        (index,) = [
+            i for i, line in enumerate(lines) if line.startswith(f"  {concept}:")
+        ]
+        lines[index] = f"  {concept}: {{probe: {probe}, unit: {unit}}}\n"
+        binding.write_text("".join(lines))
+        with pytest.raises(ValueError, match=re.escape(message)):
+            load_odd_binding(binding)
+
+    @pytest.mark.parametrize("unit", ["km/h", "kph", None])
+    def test_a_built_in_probes_own_unit_is_accepted(
+        self, tmp_path: Path, unit: str | None
+    ) -> None:
+        binding = _write(tmp_path)
+        text = binding.read_text()
+        old = f"  wind_speed: {{probe: '{__name__}:wind_mps', unit: m/s}}\n"
+        spec = "probe: wind_speed_kmh" + (f", unit: {unit}" if unit else "")
+        binding.write_text(text.replace(old, f"  wind_speed: {{{spec}}}\n"))
+        odd = load_odd_binding(binding)
+        (wind,) = [a for a in odd.attributes if a.name.endswith("wind_speed")]
+        assert wind.unit == "km/h"
+
     def test_a_bad_binding_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(OpenOddError, match="unknown probe"):
             load_odd_binding(_write(tmp_path, "  is_mixed_zone: {probe: nope}\n"))

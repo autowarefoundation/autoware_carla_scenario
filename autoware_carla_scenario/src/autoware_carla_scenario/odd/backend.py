@@ -41,6 +41,7 @@ from .. import weather_rules
 from . import probes
 from .scenario_measure import ScenarioMeasure, scenario_measure
 from .traffic_probes import TRAFFIC_KNOBS, TRAFFIC_PROBES
+from .unit_names import normalize_unit
 
 __all__ = [
     "BUILT_IN_PROBES",
@@ -331,12 +332,13 @@ def _attribute_knobs(
     return out
 
 
-def _refuse_unreadable(
-    odd: Any, chosen: Sequence[tuple[Any, OddKnob]], clashing: set[str]
-) -> None:
-    """Refuse *odd* when a field one of its knobs writes over an effect
-    (*clashing*, by key) is the one another of its attributes is read back
-    from: that attribute's bucket would not read back from the run."""
+def _refuse_unreadable(odd: Any, chosen: Sequence[tuple[Any, OddKnob]]) -> None:
+    """Refuse *odd* when a field one of its knobs writes is the one another
+    of its drawn attributes is read back from (:data:`_READ_BACK_FIELDS`),
+    whose own knob writes something else: that attribute's bucket would not
+    read back from the run.  Whatever the attributes are called -- the
+    taxonomy's concepts or a binding file's own names -- and whether or not
+    the rules draw any effect for the ODD (#2826)."""
     writers = {knob.key: attribute.name for attribute, knob in chosen}
     for attribute, knob in chosen:
         try:
@@ -345,7 +347,7 @@ def _refuse_unreadable(
             fields = ()
         for setting in fields:
             key = f"environment.{setting}"
-            if key in clashing and knob.key != key:
+            if key in writers and knob.key != key:
                 raise ValueError(
                     f"ODD {odd.name}: {writers[key]} sets {key} with its knob, "
                     f"which {attribute.name} is read back from (CARLA's "
@@ -364,10 +366,13 @@ def weather_effects(
 ) -> list[OddKnob]:
     """The CARLA weather fields a case drawn from *odd* sets through the
     weather *rules* (the backend's): an effect (``OddKnob(quantity=...)``) for
-    each field that follows from a condition *odd* names -- an attribute that
-    is a cause's concept -- so the sampler draws it with the case, at a
-    quantile of its own the flaky search can move.  A field nothing *odd*
-    names leads to is left to the world.
+    each field that follows from a condition *odd* draws -- an attribute that
+    is a cause's concept, whose knob writes that cause's setting (the
+    backend's ``rule_input_knobs``: ``environment.rainfall_rate_mm_h``, ...)
+    -- so the sampler draws it with the case, at a quantile of its own the
+    flaky search can move.  A field nothing *odd* draws leads to is left to
+    the world: a condition *odd* only measures (a probe or a measure with no
+    knob) sets nothing, so the scenario config's weather stands (#2826).
 
     A field one of *odd*'s own attributes sets with its knob (*knobs*, a
     sweep's, else *backend*'s for it, which *controls*, the scenario's, may
@@ -380,18 +385,26 @@ def weather_effects(
 
     Raises:
         ValueError: When a field a knob of *odd* writes is one another of
-            its attributes is read back from (``illumination`` sets the sun's
-            altitude, which ``time_of_day`` is read from): the run cannot keep
-            the buckets drawn for both.
+            its drawn attributes is read back from (``illumination`` sets the
+            sun's altitude, which ``time_of_day`` is read from): the run
+            cannot keep the buckets drawn for both.  Checked whatever the
+            rules draw.
     """
+    backend = backend if backend is not None else CARLA_BACKEND
+    chosen = _attribute_knobs(odd, knobs, controls, backend)
+    _refuse_unreadable(odd, chosen)
     rules = rules if rules is not None else CARLA_BACKEND.active_rules
     if rules is None:
         return []
-    names = {a.name for a in odd.attributes}
+    taken = {knob.key for _attribute, knob in chosen}
+    # A cause the sampler reads from the attribute of its concept (openodd's
+    # sampler does), which the run writes with that attribute's knob.
+    drawn = {(attribute.name, knob.key) for attribute, knob in chosen}
+    input_knobs = getattr(backend, "rule_input_knobs", None) or _RULE_INPUT_KNOBS
     causes = {
         name
         for name, (concept, _unit) in rules.input_concepts.items()
-        if concept in names
+        if (concept, input_knobs.get(name)) in drawn
     }
     if not causes:
         return []
@@ -407,18 +420,48 @@ def weather_effects(
             effects.append(
                 OddKnob(f"environment.{setting}", quantity=quantity, limits=limits)
             )
-    chosen = _attribute_knobs(odd, knobs, controls, backend)
-    taken = {knob.key for _attribute, knob in chosen}
     clashing = {effect.key for effect in effects if effect.key in taken}
     if not clashing:
         return effects
-    _refuse_unreadable(odd, chosen, clashing)
     # The quantities a knob writes, and every one that follows from them.
     dropped = {str(e.quantity) for e in effects if e.key in clashing}
     for quantity in rules.order:
         if set(rules.inputs(quantity)) & dropped:
             dropped.add(quantity)
     return [e for e in effects if str(e.quantity) not in dropped]
+
+
+def _binding_unit_problems(
+    odd: Any, built_in: Mapping[str, tuple[Callable[[Any], Any], str]]
+) -> list[str]:
+    """What is wrong with the units *odd*'s binding gives the built-in probes
+    (*built_in*: name -> (probe, unit)): one line for each attribute bound to
+    one (``probe: wind_speed_kmh``) with a ``unit`` the probe does not return
+    (``unit: mph``).  The attribute would be read in that unit -- its
+    conditions converted to it -- while the probe returns its own, and its
+    knob writes a setting in its own (#2826)."""
+    problems: list[str] = []
+    for attribute in odd.attributes:
+        source = getattr(attribute, "source", None)
+        if not (isinstance(source, tuple) and len(source) == 2):
+            continue
+        kind, name = source
+        if kind != "probe" or name not in built_in:
+            continue
+        unit = normalize_unit(str(built_in[name][1] or ""))
+        given = normalize_unit(str(getattr(attribute, "unit", "") or ""))
+        if given != unit:
+            problems.append(
+                f"{attribute.name}: the built-in probe {name} returns "
+                f"{unit or 'no unit'}, not the binding's unit {given}; "
+                + (
+                    f"give unit {unit} or leave it out (conditions may still "
+                    "be written in any unit of the same kind)"
+                    if unit
+                    else "leave unit out"
+                )
+            )
+    return problems
 
 
 def _measure(key: str) -> tuple[ScenarioMeasure, str]:
@@ -502,6 +545,15 @@ class CarlaBackend(Backend):
         if _effect_control(attribute, controls) is not None:
             return None
         return super().knob(attribute, controls)
+
+    def check_supported(self, odd: Any) -> None:
+        """Refuse *odd* as openodd's ``Backend.check_supported`` does, and
+        when its binding gives a built-in probe a ``unit`` other than the one
+        the probe returns (:func:`_binding_unit_problems`)."""
+        super().check_supported(odd)
+        problems = _binding_unit_problems(odd, self.probes)
+        if problems:
+            raise ValueError(f"ODD {odd.name}: " + "; ".join(problems))
 
     def position(self, context: Any) -> Optional[tuple[float, float, float]]:
         """The ego's location in the CARLA world, in metres."""
