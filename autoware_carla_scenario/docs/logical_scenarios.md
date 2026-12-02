@@ -216,7 +216,7 @@ their defaults. At least two vertices.
 |--------|----------------|--------------|
 | `lane` | `ds` (0), `offset` (0), `d_lane` (0), `yaw` (null), `anchor` (null) | `RouteLanePose` |
 | `opposite` | `ds` (0), `lane` (1), `offset` (0), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
-| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `path` (null) | `RouteCrossingPose` |
+| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `path` (null), `origin` (`entry`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
 | `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null) | `RouteRoadsidePose` |
 
@@ -250,7 +250,14 @@ from 0.
   lanes turning the same way, say. `distance` is metres along that path
   from where it enters the junction (its first junction lanelet's start):
   negative is back on its approach road (straightest predecessors), positive
-  through the junction and beyond.
+  through the junction and beyond. `origin` moves where it counts from,
+  along the same path: `entry` (default) that junction entry; **`cross`**
+  where the path's centreline crosses the route's reference line (the ego's
+  way through the junction -- the conflict point of the two centrelines);
+  **`centre`** the path's point nearest the junction's centre (see
+  [Anchors](#anchors)). A target stood "x m from where its path crosses the
+  VUT's" or "x m from the junction centre" needs no distance fitted to one
+  map's junction.
 * **`crosswalk`** -- the crosswalk across the `leg` (`entry`/`exit`) of
   junction `junction` (of several, the one nearest the junction). `side` picks
   its end on the ego's left or right; `along` is metres from that end towards
@@ -299,6 +306,28 @@ thing on every map:
 | `end` | the route's length |
 | `segment:K:start`, `segment:K:end` | where segment `K` (from 0, all segments) starts / ends |
 | `junction:K:entry`, `junction:K:exit` | where junction segment `K` (from 0, junction segments only) starts / ends |
+| `junction:K:centre` | the route s nearest junction `K`'s **centre**: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing |
+| `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach`, `turn` (`left`, `right`, `straight`, or `any`/left out) and `path` would pick -- the first such point along the route |
+
+The last two are placed on the map's geometry, once a run: the validator
+checks their junction index; a path that does not cross the route (or a
+junction with no such path) is refused when the anchor is first used.
+Which to use:
+
+* **Something measured along the ego's route from where another road's path
+  crosses it** -- parked obstruction cars whose leading car's front is 24 m
+  before the target's path (CCCscp nearside), a stop line abreast of a
+  crossing pedestrian's line: `cross:K:<approach>:<turn>`, with the
+  approach and turn of the target's path (`lane anchor=cross:0:right:straight
+  ds=-24`).
+* **The junction itself** -- a test origin "at the centre of the
+  intersection" (Euro NCAP turn-across-path and straight-crossing tests),
+  a trigger as the ego reaches it: `junction:K:centre`.
+* **A target's own place on its path**, measured from either: a `crossing`
+  vertex with `origin=cross` (from where its path crosses the ego's) or
+  `origin=centre` (from its point nearest the junction centre).
+* Where the lanes meet the box -- the stop line, the box's mouth --
+  `junction:K:entry` / `exit` as before.
 
 ### `route_progress` condition
 
