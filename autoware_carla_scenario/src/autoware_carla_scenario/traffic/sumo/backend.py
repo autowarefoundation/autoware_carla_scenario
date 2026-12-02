@@ -1029,15 +1029,20 @@ class SumoTrafficBackend(TrafficBackend):
             self._follow_visibility(world)
 
     def _forget_arrived(self) -> None:
-        """Drop the vehicle class kept for those that left SUMO this step.
+        """Drop the vehicle class kept for those that left SUMO this step,
+        and the blueprint drawn for a bicycle's mirror.
 
-        Not their blueprints: one taken out for the mesoscopic model leaves
-        SUMO too, and comes back as the vehicle it was.
+        Not the blueprint of one the mesoscopic model holds: taken out for
+        it, a bicycle leaves SUMO too, and comes back as the bicycle it was.
         """
         if not self._vclasses:
             return
         for sumo_id in self._traci.simulation.getArrivedIDList():
-            self._vclasses.pop(sumo_id, None)
+            if self._vclasses.pop(sumo_id, None) == "bicycle" and not (
+                self._meso is not None and sumo_id in self._meso
+            ):
+                # Gone for good: the blueprint its mirror was drawn (#2734).
+                self._blueprints.pop(sumo_id, None)
 
     def _departed_ids(self) -> list[str]:
         """The vehicles that departed in the step SUMO just made."""
@@ -3952,6 +3957,14 @@ class SumoTrafficBackend(TrafficBackend):
             since = self._standing_since.setdefault(sumo_id, elapsed)
             if elapsed - since < _JUNCTION_WAIT_S:
                 continue
+            try:
+                # In the junction: on one of its internal lanes (":..."),
+                # not waiting at its stop line on the road (#2734).
+                in_junction = str(tc.vehicle.getLaneID(sumo_id)).startswith(":")
+            except Exception:  # noqa: BLE001 - not on the road
+                continue
+            if not in_junction:
+                continue
             if (
                 elapsed - self._foes_asked.get(sumo_id, -math.inf)
                 < _JUNCTION_FOES_EVERY_S
@@ -3962,8 +3975,11 @@ class SumoTrafficBackend(TrafficBackend):
                 foes = tc.vehicle.getJunctionFoes(sumo_id, 30.0)
             except Exception:  # noqa: BLE001 - an older SUMO
                 continue
-            # (foe, ..., egoHasPrio, foeHasPrio) -- the foes it gives way to.
-            giving_way = [str(f[0]) for f in foes if not f[-2] and f[-1]]
+            # (foeId, egoDist, foeDist, egoExitDist, foeExitDist, egoLane,
+            # foeLane, egoResponse, foeResponse): egoResponse is whether it
+            # must respond to (give way to) the foe -- the foes it gives way
+            # to, not those that give way to it (#2734).
+            giving_way = [str(f[0]) for f in foes if f[-2]]
             if not giving_way:
                 continue
             if not all(
