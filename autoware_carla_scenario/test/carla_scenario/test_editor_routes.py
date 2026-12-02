@@ -1878,13 +1878,20 @@ class TestScenarioMetadata:
         # unreadable directory or a stale NFS mount raises the same way).
         # Naming the map in the same form skipped the directory check, so the
         # draft was saved and its every page answered 500 from then on (#1963).
+        # A name too long for the OS is now refused by the form (#2759), so
+        # the draft keeps its map; one written by hand still renders.
         directory = "9" * 300
-        response = client.post(
-            f"/draft/{draft_id}/scenario",
-            data={"map_directory": directory, "map_name": "Foo"},
-        )
-        assert response.status_code == 200
-        assert _document(store, draft_id).map.directory == directory
+        for form in (
+            {"map_directory": directory, "map_name": "Foo"},
+            {"map_directory": "8" * 300},
+        ):
+            response = client.post(f"/draft/{draft_id}/scenario", data=form)
+            assert response.status_code == 200
+            assert "Map directory: the path is too long" in response.text
+            assert _document(store, draft_id).map.directory is None
+        draft = _draft(store, draft_id)
+        draft.document.map.directory = directory
+        store.save(draft)
         for page in (f"/draft/{draft_id}", f"/draft/{draft_id}/canvas"):
             response = client.get(page)
             assert response.status_code == 200, page
@@ -1894,12 +1901,6 @@ class TestScenarioMetadata:
         assert 'name="map_directory"' in inspector and directory in inspector
         client.post(f"/draft/{draft_id}/scenario", data={"map_directory": ""})
         assert _document(store, draft_id).map.directory is None
-        # Without a name in the form the directory is adopted the same way.
-        response = client.post(
-            f"/draft/{draft_id}/scenario",
-            data={"map_directory": "8" * 300},
-        )
-        assert response.status_code == 200
         assert client.get(f"/draft/{draft_id}").status_code == 200
 
     @pytest.mark.parametrize(
@@ -3653,7 +3654,7 @@ class TestScenarioMap:
                 assert "dropped by the sweep" in spawn.note
                 assert not spawn.bound
                 continue
-            walked_back += "walked back" in spawn.note
+            walked_back += "moved from lanelet" in spawn.note
             runs.append((str(spawn.lanelet_id), spawn.detail))
 
         assert dropped and walked_back, "the fixture no longer exercises #1524"
@@ -6514,3 +6515,192 @@ class TestOnceAndOverridesAreReadAsCheckboxes:
         stored = _action(store, draft_id, turn.id)
         assert stored.once is False
         assert stored.overrides is False
+
+
+#: Map paths no file can have (#2759): a NUL byte, a ``~user`` naming no
+#: user, and one too long for the OS (a component and a whole path).
+_UNUSABLE_MAP_PATHS = [
+    pytest.param("data/x\x00.osm", id="nul"),
+    pytest.param("~nouser2759/x.osm", id="unknown-user"),
+    pytest.param("a" * 5000 + ".osm", id="long-component"),
+    pytest.param("a/" * 3000 + "x.osm", id="long-path"),
+]
+_MAP_PATH_LABELS = {
+    "lanelet2_path": "Lanelet2 path",
+    "xodr_path": "OpenDRIVE path",
+    "directory": "Map directory",
+}
+_MAP_PATH_FIELDS = list(_MAP_PATH_LABELS)
+
+
+class TestAMapPathNoFileCanHave:
+    """A map path no file can have is refused, and a stored one renders (#2759).
+
+    ``update_scenario`` stored the map paths as posted, and every later render
+    stats, expands or resolves them: a NUL byte, ``~nouser`` or a path too long
+    for the OS made the draft's page, and every later scenario edit, a 500.
+    """
+
+    @pytest.mark.parametrize("field", _MAP_PATH_FIELDS)
+    @pytest.mark.parametrize("value", _UNUSABLE_MAP_PATHS)
+    def test_the_form_refuses_it(
+        self,
+        client: TestClient,
+        store: DraftStore,
+        draft_id: str,
+        field: str,
+        value: str,
+    ) -> None:
+        before = _draft(store, draft_id)
+        response = client.post(
+            f"/draft/{draft_id}/scenario",
+            data={f"map_{field}": value, "title": "Renamed"},
+        )
+        assert response.status_code == 200
+        assert f"{_MAP_PATH_LABELS[field]}: " in html.unescape(response.text)
+        after = _draft(store, draft_id)
+        assert getattr(after.document.map, field) == getattr(before.document.map, field)
+        assert after.document.title == before.document.title
+        assert after.revision == before.revision
+        assert client.get(f"/draft/{draft_id}").status_code == 200
+
+    def test_the_refusal_says_why(self, client: TestClient, draft_id: str) -> None:
+        for value, reason in (
+            ("data/x\x00.osm", "NUL byte"),
+            ("~nouser2759/x.osm", "cannot be expanded"),
+            ("a" * 5000 + ".osm", "too long"),
+        ):
+            response = client.post(
+                f"/draft/{draft_id}/scenario", data={"map_lanelet2_path": value}
+            )
+            assert "Lanelet2 path: " in html.unescape(response.text)
+            assert reason in html.unescape(response.text)
+
+    def test_a_usable_path_is_still_stored(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        client.post(
+            f"/draft/{draft_id}/scenario",
+            data={"map_lanelet2_path": "elsewhere/missing.osm"},
+        )
+        assert _document(store, draft_id).map.lanelet2_path == "elsewhere/missing.osm"
+
+    @pytest.mark.parametrize("field", _MAP_PATH_FIELDS)
+    @pytest.mark.parametrize("value", _UNUSABLE_MAP_PATHS)
+    def test_a_hand_written_draft_holding_it_renders(
+        self,
+        client: TestClient,
+        store: DraftStore,
+        draft_id: str,
+        field: str,
+        value: str,
+    ) -> None:
+        draft = _draft(store, draft_id)
+        setattr(draft.document.map, field, value)
+        store.save(draft)
+        assert getattr(_document(store, draft_id).map, field) == value
+
+        assert client.get(f"/draft/{draft_id}").status_code == 200
+        assert client.get("/").status_code == 200
+        assert (
+            client.get(f"/draft/{draft_id}/map-view?load_map=true").status_code == 200
+        )
+        assert client.get(f"/draft/{draft_id}/map.osm").status_code < 500
+        preview = client.post(
+            f"/draft/{draft_id}/lanelet-preview",
+            data={"slot": "ego.spawn", "load_map": "on"},
+        )
+        assert preview.status_code == 200
+        # What a browser posts: every field of the Scenario form, the bad
+        # path among them unchanged.  The title edit goes through.
+        target = f"/draft/{draft_id}/scenario"
+        form = _FormPost(target)
+        form.feed(client.get(f"/draft/{draft_id}/inspector/scenario").text)
+        assert form.found, f"no Scenario form posting to {target}"
+        posted = dict(form.data)
+        assert f"map_{field}" in posted
+        posted[f"map_{field}"] = value
+        posted["title"] = "Renamed"
+        response = client.post(target, data=posted)
+        assert response.status_code == 200
+        stored = _document(store, draft_id)
+        assert stored.title == "Renamed"
+        assert getattr(stored.map, field) == value
+        # The same value typed into another field is still refused.
+        other = next(f for f in _MAP_PATH_FIELDS if f != field)
+        before = getattr(stored.map, other)
+        response = client.post(target, data={f"map_{other}": value})
+        assert f"{_MAP_PATH_LABELS[other]}: " in html.unescape(response.text)
+        assert getattr(_document(store, draft_id).map, other) == before
+        # And clearing the field repairs the draft from the form.
+        client.post(f"/draft/{draft_id}/scenario", data={f"map_{field}": ""})
+        assert getattr(_document(store, draft_id).map, field) is None
+
+
+class TestAnEditThatChangesNothingKeepsTheRevision:
+    """An edit that leaves the draft as it was saves nothing (#2759).
+
+    ``_apply`` saved unconditionally, so moving a card already in the first
+    column left, reordering actors into the order they are in or posting an
+    inspector form unchanged bumped the revision, and another tab's next edit
+    of the draft was refused with 409 (the #2348 guard ``save_draft`` and
+    ``run_map_operation`` already had).
+    """
+
+    def test_no_op_edits_keep_the_revision(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        document = _document(store, draft_id)
+        action_id = document.actions[0].id
+        assert document.ui.column_of(action_id) == 0
+        before = _draft(store, draft_id)
+        content = EditorService.content(before)
+        # What another tab shows: an inspector form at the revision as it is.
+        entity = document.entities[0]
+        tab_b = _inspector_post(client, draft_id, "entity", entity.id)
+        revisions = tab_b["draft_revision"]
+        assert set(revisions if isinstance(revisions, list) else [revisions]) == {
+            str(before.revision)
+        }
+
+        for _ in range(3):
+            response = client.post(
+                f"/draft/{draft_id}/action/{action_id}/move", data={"delta": "-1"}
+            )
+            assert response.status_code == 200
+            assert f'name="draft_revision" value="{before.revision}"' in response.text
+        response = client.post(
+            f"/draft/{draft_id}/actors",
+            data={"order": [e.id for e in document.entities]},
+        )
+        assert response.status_code == 200
+        unchanged = _inspector_post(client, draft_id, "entity", entity.id)
+        assert (
+            client.post(f"/draft/{draft_id}/entity/{entity.id}", data=unchanged)
+        ).status_code == 200
+
+        after = _draft(store, draft_id)
+        assert after.revision == before.revision
+        assert EditorService.content(after) == content
+
+        tab_b["title"] = "Renamed in tab B"
+        response = client.post(
+            f"/draft/{draft_id}/entity/{entity.id}",
+            data=tab_b,
+            headers={"X-Editor-Client": "tab-b"},
+        )
+        assert response.status_code == 200
+        assert _entity(store, draft_id, entity.id).title == "Renamed in tab B"
+        assert _draft(store, draft_id).revision == before.revision + 1
+
+    def test_an_edit_that_changes_something_still_saves(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        action_id = _document(store, draft_id).actions[0].id
+        before = _draft(store, draft_id).revision
+        response = client.post(
+            f"/draft/{draft_id}/action/{action_id}/move", data={"delta": "1"}
+        )
+        assert response.status_code == 200
+        assert _draft(store, draft_id).revision == before + 1
+        assert f'name="draft_revision" value="{before + 1}"' in response.text

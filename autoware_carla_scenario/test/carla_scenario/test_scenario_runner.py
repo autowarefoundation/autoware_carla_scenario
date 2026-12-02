@@ -171,6 +171,19 @@ class TestTickPacing:
         self._pace(runner, clock, times=1)
         assert clock.slept == pytest.approx([0.2])
 
+    def test_an_overrunning_tick_pushes_the_later_ones_back(self):
+        # The schedule re-anchors on the late tick, as _pace_tick's docstring
+        # says (#2747): at 10 Hz, a third tick taking 0.25 s gives ticks at
+        # 0, 0.1, 0.2, 0.45, 0.55 -- not back on the 0.1 s grid.
+        runner = _make_runner(10.0)
+        clock = _FakeClock(now=0.0)
+        sent: list[float] = []
+        for took in (0.0, 0.0, 0.25, 0.0, 0.0):
+            self._pace(runner, clock, times=1)
+            sent.append(clock.now)
+            clock.now += took
+        assert sent == pytest.approx([0.0, 0.1, 0.2, 0.45, 0.55])
+
 
 class _FakeActor:
     """The parts of a CARLA actor the cleanup looks at."""

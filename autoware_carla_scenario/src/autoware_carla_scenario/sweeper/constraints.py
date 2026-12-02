@@ -318,7 +318,7 @@ class OnRouteConstraint(Constraint):
     and leave the route to whoever runs it::
 
         - type: on_route
-          lanelet_ids: ${sweep.route_lanelet_ids}   # [] by default
+          lanelet_ids: []   # the route's lanelet IDs, e.g. [12, 13, 14]
 
     Unlike ``in_set``, whose empty set matches nothing.
     """
@@ -813,8 +813,8 @@ class PreviousOfConstraint(Constraint):
             routing_graph = create_routing_graph(lanelet_map)
         # One graph for the whole tree: the set-level children (has_adjacent,
         # a nested previous_of / following_of) would each build their own
-        # otherwise.  find_matching_lanelets binds the children too (#2372).
-        inner_matched = find_matching_lanelets(
+        # otherwise.  _matching_lanelets binds the children too (#2372).
+        inner_matched = _matching_lanelets(
             list(self.constraints), lanelet_map, routing_graph
         )
         result: set[int] = set()
@@ -827,7 +827,7 @@ class PreviousOfConstraint(Constraint):
     def _bind_set_level(
         self, lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph]
     ) -> None:
-        # find_matching_ids binds the children already (find_matching_lanelets).
+        # find_matching_ids binds the children already (_matching_lanelets).
         _cache_ids(self, self.find_matching_ids(lanelet_map, routing_graph))
 
     def evaluate(self, lanelet: ConstLanelet) -> bool:
@@ -858,8 +858,8 @@ class FollowingOfConstraint(Constraint):
             routing_graph = create_routing_graph(lanelet_map)
         # One graph for the whole tree: the set-level children (has_adjacent,
         # a nested previous_of / following_of) would each build their own
-        # otherwise.  find_matching_lanelets binds the children too (#2372).
-        inner_matched = find_matching_lanelets(
+        # otherwise.  _matching_lanelets binds the children too (#2372).
+        inner_matched = _matching_lanelets(
             list(self.constraints), lanelet_map, routing_graph
         )
         result: set[int] = set()
@@ -872,7 +872,7 @@ class FollowingOfConstraint(Constraint):
     def _bind_set_level(
         self, lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph]
     ) -> None:
-        # find_matching_ids binds the children already (find_matching_lanelets).
+        # find_matching_ids binds the children already (_matching_lanelets).
         _cache_ids(self, self.find_matching_ids(lanelet_map, routing_graph))
 
     def evaluate(self, lanelet: ConstLanelet) -> bool:
@@ -1105,9 +1105,39 @@ def find_matching_lanelets(
         routing_graph: Optional pre-built routing graph.  When *None* a new
             graph is created internally only if set-level constraints exist.
 
+    Only lanelets a vehicle drives on are matched: a crosswalk, walkway,
+    stairs, road shoulder, bicycle lane or parking lot never is, whatever the
+    constraints say
+    (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.is_road`, as
+    the background traffic's regions and the test vehicle routes read it).
+    A constraint that holds on an empty attribute (``not has_adjacent``,
+    ``lanelet_length``, ``not is_junction``) would otherwise put a case's
+    vehicle on one (#2730).  The inner constraints of ``previous_of`` and
+    ``following_of`` still see every lanelet: they say where a pick is, not
+    what it is.
+
     Returns:
         Sorted list of lanelet IDs that pass every constraint.
     """
+    from ..route.geometry import MapFeatures  # noqa: PLC0415 -- imports this
+
+    matched = [
+        lanelet_id
+        for lanelet_id in _matching_lanelets(constraints, lanelet_map, routing_graph)
+        if MapFeatures.is_road(lanelet_map.laneletLayer[lanelet_id])
+    ]
+    logger.info("Constraint matching found %d lanelet(s): %s", len(matched), matched)
+    return matched
+
+
+def _matching_lanelets(
+    constraints: list[Constraint],
+    lanelet_map: LaneletMap,
+    routing_graph: Optional[RoutingGraph] = None,
+) -> list[int]:
+    """The sorted IDs of every lanelet satisfying *all* constraints, of any
+    subtype: :func:`find_matching_lanelets` before it keeps the vehicle
+    lanelets, and the inner set of ``previous_of`` / ``following_of``."""
     # Pre-compute cached IDs for set-level constraints (previous_of, following_of)
     # so that their evaluate() calls become simple set-membership checks.
     for c in constraints:
@@ -1121,5 +1151,4 @@ def find_matching_lanelets(
         if all(c.evaluate(lanelet) for c in constraints):
             matched.append(lanelet.id)
     matched.sort()
-    logger.info("Constraint matching found %d lanelet(s): %s", len(matched), matched)
     return matched

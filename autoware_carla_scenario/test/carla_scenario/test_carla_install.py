@@ -1299,7 +1299,7 @@ def nightlies(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             query = dict(part.split("=", 1) for part in url.split("?", 1)[1].split("&"))
             since, until = query["since"][:10], query["until"][:10]
             return [
-                {"sha": sha}
+                {"sha": sha, "commit": {"committer": {"date": date}}}
                 for sha, date in commits.items()
                 if since <= date[:10] < until
             ]
@@ -1380,3 +1380,92 @@ def test_a_dated_nightly_is_refused_where_it_cannot_run(
     assert carla_install.main(["--nightly", "20261120"]) == 1
     assert "nightly build is for Linux x86_64" in capsys.readouterr().err
     assert nightlies == []
+
+
+# -- scenario-setup --auto ---------------------------------------------------------
+
+
+def _client(monkeypatch: pytest.MonkeyPatch, builds: dict[str, str]) -> None:
+    """Fake typesafe-carla clients: {ref: the CARLA commit it was built from},
+    selected by TYPESAFE_CARLA_CARLA_REF as typesafe-carla selects them."""
+    import typesafe_carla.paths as paths
+
+    def build_info() -> dict[str, str]:
+        ref = os.environ["TYPESAFE_CARLA_CARLA_REF"]
+        if ref not in builds:
+            raise paths.PathError(f"no client for CARLA {ref}")
+        return {"carla_git_ref": ref, "carla_git_commit": builds[ref]}
+
+    monkeypatch.setattr(paths, "build_info", build_info)
+
+
+def test_auto_reads_the_selected_clients_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _client(monkeypatch, {"1.0": "e" * 40, "ue58-dev": _OLD, "mock": ""})
+    monkeypatch.delenv("TYPESAFE_CARLA_CARLA_REF", raising=False)
+    assert carla_install.client_build() == ("1.0", "e" * 40)
+    monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "ue58-dev")
+    assert carla_install.client_build() == ("ue58-dev", _OLD)
+    monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "ue5-dev")
+    with pytest.raises(ValueError, match="no client for CARLA ue5-dev"):
+        carla_install.client_build()
+    monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "mock")
+    with pytest.raises(ValueError, match="does not record the CARLA ref and commit"):
+        carla_install.client_build()
+
+
+def test_auto_installs_the_release_for_the_release_client(nightlies: list[str]) -> None:
+    url, why = carla_install.auto_url("1.0", "e" * 40)
+    assert url == carla_install.RELEASE_URL
+    assert "1.0 release" in why
+    assert nightlies == []
+
+
+def test_auto_installs_the_nightly_built_from_the_clients_commit(
+    nightlies: list[str],
+) -> None:
+    url, why = carla_install.auto_url("ue58-dev", _OLD)
+    assert url == f"{_DEV}20261120_{_OLD[:8]}.tar.gz"
+    assert "built from the client's commit" in why
+
+
+def test_auto_falls_back_to_the_closest_nightly(nightlies: list[str]) -> None:
+    # _MID was not built; _NEW, of the same day, was.
+    url, why = carla_install.auto_url("ue58-dev", _MID)
+    assert url == f"{_DEV}20261124_{_NEW[:8]}.tar.gz"
+    assert "closest" in why and _NEW[:12] in why
+
+
+def test_auto_refuses_a_branch_without_packages(nightlies: list[str]) -> None:
+    with pytest.raises(ValueError, match="publishes no Linux package"):
+        carla_install.auto_url("ue5-dev", "1" * 40)
+    assert nightlies == []
+
+
+def test_setup_auto_installs_what_the_client_matches(
+    nightlies: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    asked: list[str] = []
+
+    def recorded(url: str, target: Optional[Path] = None, force: bool = False) -> Path:
+        asked.append(url)
+        return Path("/carla/CarlaUnreal.sh")
+
+    _client(monkeypatch, {"1.0": "e" * 40, "ue58-dev": _MID})
+    monkeypatch.setattr(carla_install.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(carla_install.sys, "platform", "linux")
+    monkeypatch.setattr(carla_install, "install", recorded)
+    monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "1.0")
+    assert carla_install.main(["--auto"]) == 0
+    monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "ue58-dev")
+    assert carla_install.main(["--auto"]) == 0
+    assert asked == [carla_install.RELEASE_URL, f"{_DEV}20261124_{_NEW[:8]}.tar.gz"]
+    assert "typesafe-carla's ue58-dev client" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        carla_install.main(["--auto", "--nightly"])
+    monkeypatch.setattr(carla_install.platform, "machine", lambda: "aarch64")
+    assert carla_install.main(["--auto"]) == 1
+    assert "is for Linux x86_64" in capsys.readouterr().err

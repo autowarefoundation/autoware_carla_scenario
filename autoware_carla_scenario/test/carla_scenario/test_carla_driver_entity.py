@@ -1205,6 +1205,82 @@ def test_an_ego_at_rest_is_held_until_the_mpc_s_first_plan() -> None:
     assert pedals[:2] == [(0.0, pytest.approx(0.6)), (0.0, pytest.approx(0.6))]
 
 
+def test_a_reused_entity_draws_its_route_line_again_each_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second run without a new route_to still runs along the route: its line
+    is drawn again, from the route's lanelets, on that run's map."""
+    from autoware_carla_scenario.coordinate import Lanelet2Pose  # noqa: PLC0415
+    from autoware_carla_scenario.entity import (  # noqa: PLC0415
+        carla_driver_entity as module,
+    )
+
+    drawn: List[Any] = []
+
+    def draw(carla_map: Any, ids: List[int]) -> Any:
+        line = SimpleNamespace(ids=list(ids))
+        drawn.append(line)
+        return line
+
+    sent: List[Any] = []
+
+    def road_ahead(*args: Any, **kwargs: Any) -> np.ndarray:
+        sent.append(kwargs["route_line"])
+        return np.zeros((0, 3))
+
+    monkeypatch.setattr(module, "_route_lanelets", lambda start, stops: [10, 11, 12])
+    monkeypatch.setattr(module, "_roads_of", lambda ids: {"r"})
+    monkeypatch.setattr(module, "_route_line", draw)
+    monkeypatch.setattr(module, "route_waypoints_in_rig", road_ahead)
+    entity, _ = _entity()
+    world = _world_with_route()
+    entity.route_to(world, Lanelet2Pose(lanelet_id=12, s=0.0))
+    runs: List[List[Any]] = []
+    for _run in range(2):
+        sent.clear()
+        entity.on_scenario_start(world)  # sends the first road ahead itself
+        entity._submit_route(entity.actor, MagicMock())  # noqa: SLF001
+        entity._submit_route(entity.actor, MagicMock())  # noqa: SLF001
+        runs.append(list(sent))
+    # Drawn once a run, not once a step, and fresh for the second run.
+    assert len(drawn) == 2 and drawn[0] is not drawn[1]
+    assert all(line is drawn[0] for line in runs[0]) and len(runs[0]) >= 2
+    assert all(line is drawn[1] for line in runs[1]) and len(runs[1]) >= 2
+    assert drawn[1].ids == [10, 11, 12]
+
+
+def test_a_non_finite_mpc_angle_is_logged_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#2744: the entity steers by pure pursuit when the MPC's angle is not
+    finite, and says so, once a run."""
+    from autoware_carla_scenario.driver.autoware_lateral import (  # noqa: PLC0415
+        LateralChainConfig,
+    )
+
+    config = DriverClientConfig(send_renderer_data=False, rear_axle_offset_m=-1.4)
+    entity = CarlaDriverEntity(
+        config,
+        client=_FakeDriverClient(config),
+        lateral_config=LateralChainConfig(controller="mpc"),
+    )
+    actor = _actor()
+    actor.get_velocity.return_value = SimpleNamespace(x=8.0, y=0.0, z=0.0)
+    entity._vehicle = actor  # noqa: SLF001 - stands in for spawn()
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    chain = entity._lateral  # noqa: SLF001 - the chain the entity steers by
+    assert chain is not None
+    chain.step = lambda *args, **kwargs: math.nan  # type: ignore[method-assign]
+    with caplog.at_level("WARNING"):
+        for tick in range(4):
+            entity.on_tick(world, tick * _TICK_S)
+    assert caplog.text.count("steering angle") == 1
+    assert all(
+        math.isfinite(call.args[0].steer) for call in actor.apply_control.call_args_list
+    )
+
+
 # ---------------------------------------------------------------------------
 # A policy served by the scenario itself
 # ---------------------------------------------------------------------------

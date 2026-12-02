@@ -17,6 +17,7 @@ their ``special_type``, or their id on CARLA 0.10, which gives them none).
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Optional
 
 from ..utils.vehicles import is_emergency_vehicle_type
@@ -30,9 +31,11 @@ logger = logging.getLogger(__name__)
 
 #: The blueprints' ``base_type`` a fitted vehicle may have.
 FIT_BASE_TYPES = ("car", "van", "truck", "bus")
-#: The emergency vehicles' blueprint ids, as glob patterns: those of
-#: :data:`~autoware_carla_scenario.utils.vehicles.EMERGENCY_BLUEPRINT_WORDS`,
-#: which, with the ``special_type``, decide which are never chosen.
+#: The emergency vehicles' blueprint ids, as glob patterns: the words of
+#: :data:`~autoware_carla_scenario.utils.vehicles.EMERGENCY_BLUEPRINT_WORDS`
+#: (a test keeps the two in step).  Which vehicles are never chosen is
+#: decided by ``is_emergency_vehicle_type`` over those words and the
+#: ``special_type``; this is their glob spelling, for callers that match ids.
 FIT_EXCLUDED = ("*firetruck*", "*ambulance*", "*cop*", "*police*")
 #: Where a candidate is spawned to read its box: far below any map.
 _OUT_OF_SIGHT = (0.0, 0.0, -2000.0)
@@ -120,8 +123,12 @@ def vehicle_sizes(world: carla.World) -> dict[str, tuple[float, float]]:
 def fitted_vehicle(world: carla.World, length: float, width: float) -> Optional[str]:
     """The candidate vehicle of *world* whose box is nearest *length* x
     *width* (m): the least sum of the squared relative differences of the
-    two.  ``None`` when *world* has none, or the size is not one."""
-    if length <= 0.0 or width <= 0.0:
+    two.  ``None`` when *world* has none, or the size is not one: a length
+    and a width each finite and above 0 (a NaN would make every gap NaN, and
+    ``min`` pick the first vehicle, #2761)."""
+    if not (math.isfinite(length) and length > 0.0):
+        return None
+    if not (math.isfinite(width) and width > 0.0):
         return None
     sizes = vehicle_sizes(world)
     if len(sizes) == 0:

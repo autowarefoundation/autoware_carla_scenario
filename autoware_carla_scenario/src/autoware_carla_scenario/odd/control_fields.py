@@ -2,7 +2,9 @@
 
 :mod:`.controls` checks a config's ``controls`` and :mod:`.sampler` reads them
 and ``sweep.odd_sample``; both name the same fields, targets and keys, which
-are here once, with :func:`sets_any`, whether a case's overrides set a key.
+are here once, with :func:`sets_any`, whether a case's overrides set a key
+(:func:`sets_key`, whether one override does, and :func:`keys_overlap`,
+whether two keys name the same setting).
 Split out of them so the library check compiles them (#1733): :mod:`.sampler`
 imports openodd (a Rust extension), which :mod:`.controls` may import only
 inside a function, and neither compiles.
@@ -11,6 +13,7 @@ inside a function, and neither compiles.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import List, Optional, Tuple
 
 __all__ = [
     "CONTROL_FIELDS",
@@ -21,7 +24,9 @@ __all__ = [
     "SAMPLE_FIELDS",
     "TIRE_FRICTION_KEY",
     "VISIBILITY_KEY",
+    "keys_overlap",
     "sets_any",
+    "sets_key",
 ]
 
 #: The config key (an override a sweep adds) that carries a drawn case to its
@@ -91,12 +96,49 @@ FLAKY_FIELDS = {
 }
 
 
-def sets_any(overrides: Sequence[str], keys: Sequence[str]) -> bool:
-    """Whether one of the Hydra *overrides* (``key=value``, ``+key=value`` or
-    ``++key=value``) sets one of *keys*."""
-    for override in overrides:
-        name = override.lstrip("+")
+def keys_overlap(a: str, b: str) -> bool:
+    """Whether the dotted config keys *a* and *b* name the same setting: one
+    is the other, or lies under it (``traffic.vehicles.speed_factor`` and
+    ``traffic.vehicles.speed_factor.mean``, either way round).  Compared by
+    dotted segments: ``traffic.vehicles.speed`` and
+    ``traffic.vehicles.speed_factor`` do not overlap."""
+    return a == b or a.startswith(b + ".") or b.startswith(a + ".")
+
+
+def sets_key(set_key: str, written: Optional[List[str]], key: str) -> bool:
+    """Whether an override of *set_key* sets *key* (#2750), as Hydra applies
+    it: *written* are the dotted paths under *set_key* its value writes (a
+    mapping's, each down to a value that is no mapping, or an empty one;
+    none for any other value), or ``None`` when it wipes what is under
+    *set_key* (a delete, ``~key``, or a null).
+
+    An override of *key* or of a key under it sets it.  One of a key *key*
+    lies under sets it only when it wipes that key, or its mapping writes
+    *key*, a key under it or one it lies under: Hydra merges a mapping
+    into the node (``traffic.vehicles.speed_factor={std: 0.1}`` leaves the
+    ``.mean``), and a parent given a value that is no mapping
+    (``scenario=cut_in/left``, ``traffic=sumo``) selects a config group."""
+    if set_key == key or set_key.startswith(key + "."):
+        return True
+    if not key.startswith(set_key + "."):
+        return False
+    if written is None:
+        return True
+    rest = key[len(set_key) + 1 :]
+    for path in written:
+        if keys_overlap(rest, path):
+            return True
+    return False
+
+
+def sets_any(
+    overrides: Sequence[Tuple[str, Optional[List[str]]]], keys: Sequence[str]
+) -> bool:
+    """Whether one of *overrides* sets one of *keys* (:func:`sets_key`); each
+    override is its key and the paths its value writes, ``(set_key,
+    written)``, as :func:`sets_key` takes them."""
+    for set_key, written in overrides:
         for key in keys:
-            if name.startswith(key + "="):
+            if sets_key(set_key, written, key):
                 return True
     return False

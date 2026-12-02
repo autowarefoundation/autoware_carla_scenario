@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import dataclasses
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -44,7 +45,7 @@ from scipy.interpolate import CubicSpline
 from scipy.optimize import least_squares
 from scipy.special import expit
 
-from .control import ControlConfig, plan_velocities
+from .control import ControlConfig, _plan_is_finite, plan_velocities
 from .geometry import Pose, Trajectory
 
 __all__ = [
@@ -1098,9 +1099,18 @@ class TimeSequenceRawOptimizer:
         prev = None if self._prev is None else (self._prev[0], now - self._prev[1])
         pts = raw
         try:
-            pts, self._u_prev, X, status = tso_optimized_points(
+            solved, u, X, status = tso_optimized_points(
                 self.params, raw, speed, steer, accel, self.wheelbase, warm, prev
             )
+            if not (
+                np.isfinite(solved).all()
+                and np.isfinite(u).all()
+                and np.isfinite(X).all()
+            ):
+                # Kept, a NaN would warm-start every later solve and stand in
+                # for every later failed one.
+                raise ValueError("the solution is not finite")
+            pts, self._u_prev = solved, u
             self._prev = (X, now)
             self._ok = pts
         except (np.linalg.LinAlgError, ValueError) as error:
@@ -1222,6 +1232,9 @@ class AutowareLateralChain:
         self._hold_since: Optional[float] = None
         self._conf_since: Optional[float] = None
         self._poses: List[_PoseSample] = []
+        #: Whether this run already warned of a non-finite plan, or command.
+        self._warned_plan = False
+        self._warned_command = False
         #: How many MPC ticks ran.
         self.tick_count = 0
         if self.tso is not None:
@@ -1247,7 +1260,14 @@ class AutowareLateralChain:
             speed_mps: The ego's measured speed then.
             steer_rad: Its measured tire angle then, positive left.
             accel_mps2: Its measured longitudinal acceleration then.
+
+        A plan with a non-finite position or orientation (or one the TSO turned
+        non-finite) is refused, the previous one kept, as the trajectory follower
+        refuses it: a NaN would reach the MPC and its memory.
         """
+        if not _plan_is_finite(plan, None, None):
+            self._refuse_plan(stamp_us)
+            return
         stamp_s = stamp_us / _US_PER_S
         times = (np.asarray(plan.timestamps_us, dtype=np.int64) - stamp_us) / _US_PER_S
         keep = times > 1e-3
@@ -1283,6 +1303,11 @@ class AutowareLateralChain:
             pts = self.tso.optimize(pts, stamp_s, speed_mps, steer_rad, accel_mps2)
             velocities = [float(v) for v in pts[:, 3]]
             accelerations = [float(a) for a in pts[:, 4]]
+        if not bool(np.isfinite(pts).all()):
+            if self.tso is not None:
+                self.tso.reset()  # nothing non-finite to start the next solve from
+            self._refuse_plan(stamp_us)
+            return
         trajectory = Trajectory.empty()
         z = float(base[2])
         for row in pts:
@@ -1300,6 +1325,17 @@ class AutowareLateralChain:
                 velocities=velocities,
                 accelerations=accelerations,
             )
+        )
+
+    def _refuse_plan(self, stamp_us: int) -> None:
+        """Warn, once a run, that the plan asked for at *stamp_us* is refused."""
+        if self._warned_plan:
+            return
+        self._warned_plan = True
+        logger.warning(
+            "Autoware's lateral chain refused a plan with non-finite poses "
+            "(asked for at %d us); it keeps the previous one (warned once a run)",
+            stamp_us,
         )
 
     def published(self, now_us: int) -> Optional[PublishedPlan]:
@@ -1365,16 +1401,41 @@ class AutowareLateralChain:
         if active is None:
             return None
         if not self._mpc_started:
-            self.mpc.reset(steer_rad)
-            self._cmd_prev = steer_rad
+            start = steer_rad if math.isfinite(steer_rad) else 0.0
+            self.mpc.reset(start)
+            self._cmd_prev = start
             self._mpc_started = True
         period = self.mpc_params.ctrl_period
         while now >= self._next_tick - 1e-9:
+            previous = self._cmd_prev if math.isfinite(self._cmd_prev) else 0.0
             raw = self.mpc.step(active.reference, now, seen, steer_rad)
-            self._cmd = self._lateral_stop(raw, seen, now, speed_mps, active)
+            cmd = (
+                self._lateral_stop(raw, seen, now, speed_mps, active)
+                if math.isfinite(raw)
+                else raw
+            )
+            if not math.isfinite(cmd):
+                # Keep the previous command, and every memory of the MPC at it:
+                # a NaN stored there would make every later command NaN.
+                self._refuse_command(now)
+                self._cmd_prev = previous
+                self.mpc.reset(previous)
+                cmd = previous
+            self._cmd = cmd
             self.tick_count += 1
             self._next_tick += period
         return self._cmd
+
+    def _refuse_command(self, now: float) -> None:
+        """Warn, once a run, that the MPC's command at *now* was not finite."""
+        if self._warned_command:
+            return
+        self._warned_command = True
+        logger.warning(
+            "Autoware's MPC returned a non-finite steering command at %.3f s; "
+            "it keeps the previous one and resets its state to it (warned once a run)",
+            now,
+        )
 
     def _lateral_stop(
         self,

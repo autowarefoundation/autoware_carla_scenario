@@ -28,9 +28,53 @@ ROS2_AUTOWARE_CONTROL_ATTRIBUTE: str = "ros2_autoware_control"
 
 @dataclass(frozen=True)
 class SpawnTransform:
-    """Spawn at an explicit :class:`carla.Transform`."""
+    """Spawn at an explicit :class:`carla.Transform`.
+
+    Its location and rotation are refused unless finite numbers when the
+    spawn location is built: a NaN or infinite location would be sent to
+    CARLA as it is, and a NaN yaw makes every spawn retry's offset NaN
+    (#2761).
+
+    Raises:
+        ValueError: naming the coordinate.
+    """
 
     value: "carla.Transform"
+
+    def __post_init__(self) -> None:
+        location = self.value.location
+        rotation = self.value.rotation
+        _check_coordinate("location.x", location.x)
+        _check_coordinate("location.y", location.y)
+        _check_coordinate("location.z", location.z)
+        _check_coordinate("rotation.pitch", rotation.pitch)
+        _check_coordinate("rotation.yaw", rotation.yaw)
+        _check_coordinate("rotation.roll", rotation.roll)
+
+
+def _check_coordinate(name: str, value: float) -> None:
+    """Refuse *value*, the :class:`SpawnTransform` coordinate *name*, unless a
+    finite number: not ``None`` or a string, which ``float()`` refuses with a
+    ``TypeError`` or a ``ValueError`` naming no coordinate, nor a NaN or an
+    infinity.
+
+    Raises:
+        ValueError: naming the coordinate.
+    """
+    # One clause per exception type, for the static check (docs/typecheck.md):
+    # Codon 0.19 does not take a tuple.
+    try:
+        number = float(value)
+    except TypeError:
+        raise ValueError(
+            f"SpawnTransform {name} must be a number, got {value!r}"
+        ) from None
+    except ValueError:
+        raise ValueError(
+            f"SpawnTransform {name} must be a number, got {value!r}"
+        ) from None
+    if not math.isfinite(number):
+        raise ValueError(f"SpawnTransform {name} must be finite, got {number}")
 
 
 @dataclass(frozen=True)
@@ -84,7 +128,10 @@ def spawn_vehicle_actor(
     When the initial spawn at a :class:`SpawnTransform` fails and
     *spawn_retry_max_count* > 0, the function retries by shifting the spawn
     transform across its own heading in increments of *spawn_retry_t_step*
-    metres (and up and down by *spawn_retry_z_step*).  A map spawn point
+    metres (and up and down by *spawn_retry_z_step*): each attempt tries the
+    level shifts first, then the upward ones, then the downward ones (within
+    the attempt only: its downward shifts still come before the next
+    attempt's upward ones).  A map spawn point
     (:class:`SpawnPointIndex`) is tried once: it is the map's own placement.
 
     Args:
@@ -225,8 +272,13 @@ def spawn_vehicle_actor(
             base_z,
         )
 
-        # Signs to try per axis: 0 keeps the base value, ±1 shifts.
-        _SIGNS = ((-1, "-"), (0, "0"), (+1, "+"))
+        # Signs to try per axis: 0 keeps the base value, ±1 shifts.  Within
+        # an attempt, level first, then up, then down, so when several shifts
+        # of one attempt would clear, the level or upward one wins (#2761).
+        # The order is within an attempt only: attempt n's downward shifts
+        # are still tried before attempt n+1's upward ones.
+        _T_SIGNS = ((-1, "-"), (0, "0"), (+1, "+"))
+        _Z_SIGNS = ((0, "0"), (+1, "+"), (-1, "-"))
 
         for attempt in range(1, spawn_retry_max_count + 1):
             t_delta = spawn_retry_t_step * attempt
@@ -236,8 +288,8 @@ def spawn_vehicle_actor(
             # and each transform is tried once per attempt, in order (#2534).
             tried: list[tuple[float, float]] = [(0.0, 0.0)]
 
-            for (t_sign, t_label), (z_sign, z_label) in itertools.product(
-                _SIGNS, _SIGNS
+            for (z_sign, z_label), (t_sign, t_label) in itertools.product(
+                _Z_SIGNS, _T_SIGNS
             ):
                 t_offset = t_sign * t_delta
                 z_offset = z_sign * z_delta

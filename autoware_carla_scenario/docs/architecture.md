@@ -822,7 +822,10 @@ lateral together are its movement (`MOVEMENT`).
 The domains are taken as the action fires, before `execute` runs. An action
 that runs on (it has an `until`, or reissues its command) holds them until its
 run ends (`endTransition`, or `close()`); one that is over the moment it is
-commanded holds them for that tick alone. An action that fires to command a
+commanded holds them for that tick alone -- so does one that runs on but
+turns out to command nothing past its trigger's tick (a `PlayMotionAction` or
+`SmartPedestrianControllerAction` whose pedestrian is not there, a
+`RoutingAction` whose route is already over). An action that fires to command a
 domain another action holds raises `ControlConflictError`, naming both, and
 commands nothing: the run ends in error. So two speed commands to one vehicle
 in the same tick, or a `SetSpeedAction` while a `WalkStraightAction` that turns
@@ -1467,9 +1470,15 @@ once `setup()` returns, refuses one that has none. An ego driven by the TrafficM
 a driver policy reads no goal, so a scenario may name none and the routing action is
 simply not registered. The goal reaches the ego config from `ego.goal_lanelet_id` or from
 the scenario itself — `IntersectionPassingScenario` derives it from the route it asserts,
-through `BaseScenario.derive_goal_from_route()`.
+through `BaseScenario.derive_goal_from_route()`. A scenario keeps a copy of the
+`EgoConfig` it is built with (`scenario.ego_config`), so the goal, the waypoints and the
+snapped spawn it writes stay its own: two scenarios built from one config (the
+`CarlaScenarioFixture` example) do not drive each other's route. The copy is an
+`EgoConfig`: a subclass's own state is not kept.
 
-**Spawn retry logic**: When a vehicle fails to spawn at a `SpawnTransform` (e.g., collision with existing geometry), the spawn system retries with lateral (`t_step`, across the transform's heading, both sides) and vertical (`z_step`, up and down) offsets from that transform, up to `spawn_retry_max_count` attempts; `0` turns the retries off. A `SpawnPointIndex` is the map's own placement and is tried once. A declarative NPC that waits hidden under the map (`spawn.hidden`, parked or not) is never retried: nothing is in the way there. `od_pose` is accepted for compatibility and plays no part. An ego the framework spawned is localized where it actually stands, so the stack starts at the shifted position, not the planned one; a shift of more than 0.01 m is logged (a warning above 1 m).
+**Spawn retry logic**: When a vehicle fails to spawn at a `SpawnTransform` (e.g., collision with existing geometry), the spawn system retries with lateral (`t_step`, across the transform's heading, both sides) and vertical (`z_step`, up and down) offsets from that transform, up to `spawn_retry_max_count` attempts; `0` turns the retries off. Within each attempt the level shifts are tried first, then the upward ones, then the downward ones, so when several shifts of one attempt would clear, a level or upward one wins. The order is within an attempt only: attempt *n*'s downward shifts are still tried before attempt *n + 1*'s upward ones. A `SpawnPointIndex` is the map's own placement and is tried once. A declarative NPC that waits hidden under the map (`spawn.hidden`, parked or not) is never retried: nothing is in the way there. `od_pose` is accepted for compatibility and plays no part. An ego the framework spawned is localized where it actually stands, so the stack starts at the shifted position, not the planned one; a shift of more than 0.01 m is logged (a warning above 1 m).
+
+**Spawn validation**: a `SpawnTransform` with a NaN or infinite location or rotation is refused when it is built, as are a `VehicleEntityConfig` speed or retry step that is a boolean, a string, not finite or negative, and an `EmergencyVehicleEntityConfig` whose `emergency` is not a `bool` (each a `ValueError`). A `VehicleEntity.spawn()` or `EgoVehicle.spawn()` called while the entity holds an actor destroys that actor first (`destroy()`; an ego that attaches to an existing actor only lets go of it), so it is never left in the world for the next run's leftover sweep.
 
 ---
 

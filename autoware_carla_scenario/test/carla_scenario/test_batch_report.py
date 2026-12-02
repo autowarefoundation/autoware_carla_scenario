@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 
 from autoware_carla_scenario.batch_report import write_batch_result_json
+from autoware_carla_scenario.conditions.base import ConditionStatus, ScenarioResult
+from autoware_carla_scenario.json_finite import finite_json
 
 
 class _Result:
@@ -110,13 +112,14 @@ def _merged(
     errored: list[int],
     rerun_errors: dict[int, str],
 ) -> str:
-    """The file as the dict merge before #560 wrote it."""
+    """The file as the dict merge before #560 wrote it, but strict JSON: a
+    float that is not finite as null, as the result's own JSON (#2762)."""
     return json.dumps(
         [
             {
                 "scenario": name,
                 **({"overrides": overrides[i]} if overrides is not None else {}),
-                **result.to_dict(),
+                **finite_json(result.to_dict()),
                 **({"error": True} if i in errored else {}),
                 **({"rerun_error": rerun_errors[i]} if i in rerun_errors else {}),
             }
@@ -124,6 +127,7 @@ def _merged(
         ],
         indent=2,
         ensure_ascii=False,
+        allow_nan=False,
     )
 
 
@@ -335,3 +339,53 @@ def test_the_marker_lays_out_its_members_with_the_shared_layout() -> None:
     from autoware_carla_scenario.gate import errored
 
     assert errored._member is batch_report.json_member
+
+
+def _strict(text: str) -> Any:
+    """*text* as a strict parser (``JSON.parse``, jq) reads it: ``NaN`` and
+    ``Infinity`` are not JSON."""
+
+    def refuse(constant: str) -> Any:
+        raise ValueError(f"not JSON: {constant}")
+
+    return json.loads(text, parse_constant=refuse)
+
+
+def test_a_value_that_is_not_finite_is_written_as_the_result_writes_it(
+    tmp_path: Path,
+) -> None:
+    # The summary held NaN and Infinity where the result's own JSON holds
+    # null (#2762).
+    result = ScenarioResult(
+        True,
+        "ok",
+        3.0,
+        [
+            ConditionStatus(
+                "fail[0](ttc)",
+                False,
+                "min TTC",
+                "TTCCondition",
+                "fail",
+                {
+                    "min_ttc_s": float("inf"),
+                    "x": float("nan"),
+                    "gaps": (1.0, float("-inf")),
+                },
+            )
+        ],
+    )
+    other = _Result({"passed": True, "elapsed_seconds": float("nan")})
+    path = write_batch_result_json(["S", "T"], [result, other], tmp_path)
+
+    text = path.read_text(encoding="utf-8")
+    entries = _strict(text)
+    own = _strict(result.to_json())
+    assert entries[0] == {"scenario": "S", **own}
+    assert entries[0]["condition_statuses"][0]["details"] == {
+        "min_ttc_s": None,
+        "x": None,
+        "gaps": [1.0, None],
+    }
+    assert entries[1] == {"scenario": "T", "passed": True, "elapsed_seconds": None}
+    assert text == json.dumps(entries, indent=2, ensure_ascii=False)

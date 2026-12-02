@@ -18,6 +18,11 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   ``source``, where the map came from (``map.directory``,
   ``carla-pack:OWNER/REPO/PACK@VERSION`` for a content pack, or
   ``map.source``).
+* ``{"type": "sensors", "renderer", "config", "client", "plugin"}`` -- once,
+  next: what drew the run's frames.  ``"carla"`` is the server; with
+  ``canvas.config`` it is ``"carla_canvas"``, and the configuration it drew
+  them by is named and hashed, beside the client that read it
+  (:mod:`~autoware_carla_scenario.canvas`).
 * ``{"type": "actor", "id", "type_id", "role", "extent": [x,y,z],
   "center": [x,y,z]}`` -- the first time a vehicle/walker is seen; ``extent`` is
   the bounding box's half size, ``center`` its offset from the actor origin.
@@ -114,6 +119,7 @@ import dataclasses
 import hashlib
 import logging
 import math
+import os
 from pathlib import Path
 from typing import IO, Any, Optional, Union
 
@@ -122,6 +128,8 @@ import typesafe_carla.carla as carla
 
 from .constants import EGO_ROLES
 from .adversity_event import AdversityEvent
+from .canvas import CONFIG_ENV as CANVAS_CONFIG_ENV
+from .canvas import PLUGIN_ENV as CANVAS_PLUGIN_ENV
 from .coordinate.map_manager import MapManager, run_carla_map
 from .ego_plan import PlanMarkers
 from .maps.source import redacted_url
@@ -284,6 +292,22 @@ def _map_offsets() -> tuple[Optional[list[float]], Optional[float]]:
     return [_r(offset[0]), _r(offset[1])], _r(offset[2])
 
 
+def _canvas_client() -> Optional[dict[str, Any]]:
+    """The installed carla_canvas distribution and its version, or None.
+
+    The plugin is loaded from the installed client, so its version is what
+    drew the frames; the distribution is named too, because the import name
+    and the distribution name differ (``carla_canvas`` / ``carla-canvas``).
+    """
+    from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
+
+    name = "carla-canvas"
+    try:
+        return {"name": name, "version": version(name)}
+    except PackageNotFoundError:
+        return None
+
+
 def _metadata(what: str, read: Any, default: Any = None) -> Any:
     """``read()``, or *default* with a warning when it fails: the map record's
     description of the map must not cost the run its trajectory log."""
@@ -392,29 +416,42 @@ class TrajectoryRecorder:
                 }
             )
             self._emit_map(map_name)
+            self._emit_sensors()
             for tl in world.get_actors().filter("traffic.traffic_light"):
                 self._lights.append(tl)
                 self._emit(_light_record(tl))
         except Exception:
             opened = self._out is not None
             self._fail("could not start")
-            # A log that never started is no run's log (the runner neither
-            # keeps nor converts it): the file it was opened as goes too.
-            # Opened for writing, it held nothing of an earlier run's.
             if opened:
-                try:
-                    self.path.unlink(missing_ok=True)
-                except OSError:
-                    logger.warning(
-                        "Trajectory recording: removing %s failed",
-                        self.path,
-                        exc_info=True,
-                    )
+                self._discard_unstarted()
 
     def _open(self) -> IO[bytes]:
-        """The stream the records go to: the file at :attr:`path`."""
+        """The stream the records go to: the file at :attr:`path`.
+
+        A subclass whose stream is not that file overrides
+        :meth:`_discard_unstarted` too."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         return self.path.open("wb", buffering=0)
+
+    def _discard_unstarted(self) -> None:
+        """Remove what :meth:`_open` created for a log that never started.
+
+        A log that never started is no run's log (the runner neither keeps
+        nor converts it): the file :meth:`_open` opened goes too.  Opened for
+        writing, it held nothing of an earlier run's.  Only a file the
+        recorder created itself is removed: a subclass whose :meth:`_open`
+        writes elsewhere (the live T4Scene's recorder, built on
+        ``os.devnull``) overrides this, or a failing start would remove
+        ``/dev/null`` (#2762)."""
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning(
+                "Trajectory recording: removing %s failed",
+                self.path,
+                exc_info=True,
+            )
 
     def record(self, world: carla.World, elapsed: float) -> None:
         """Write the tick the world was just stepped to, at scenario time *elapsed*."""
@@ -822,6 +859,47 @@ class TrajectoryRecorder:
             )
             record["projector_info"] = None
             self._emit(record)
+
+    def _emit_sensors(self) -> None:
+        """Write the sensors record: what drew this run's frames.
+
+        What the run's cameras and LiDARs are is not what its config asked for
+        but what :func:`~autoware_carla_scenario.canvas.use_canvas` applied,
+        which is the environment typesafe_carla reads when it loads its sensor
+        plugin.  Both variables have to be set for carla_canvas to be drawing
+        anything: the configuration alone is a file nothing reads.
+
+        The configuration is hashed as the map's files are, because a
+        ``canvas.yaml`` names the renderer and the sensors it draws, and two
+        runs that named the same path need not have named the same file.  As
+        in the map record, a field that cannot be read is null, with a
+        warning, and the log goes on.
+        """
+        config = os.environ.get(CANVAS_CONFIG_ENV) or None
+        plugin = os.environ.get(CANVAS_PLUGIN_ENV) or None
+        if config is None or plugin is None:
+            self._emit(
+                {
+                    "type": "sensors",
+                    "renderer": "carla",
+                    "config": None,
+                    "client": None,
+                    "plugin": None,
+                }
+            )
+            return
+        self._emit(
+            {
+                "type": "sensors",
+                "renderer": "carla_canvas",
+                "config": _metadata(
+                    "the canvas configuration's digest",
+                    lambda: _file_ref(Path(config)),
+                ),
+                "client": _metadata("carla_canvas's version", _canvas_client),
+                "plugin": plugin,
+            }
+        )
 
     def _emit(self, record: dict[str, Any]) -> None:
         assert self._out is not None

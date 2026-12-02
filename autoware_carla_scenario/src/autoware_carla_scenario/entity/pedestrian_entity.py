@@ -11,6 +11,7 @@ import typesafe_carla.carla as carla
 
 from ..carla_release import walker_max_speed_mps, walker_speed_scale
 from ..entity_role import _refuse_ego_role_name
+from ..perception_fault import move_perception_fault
 from ..traffic.base import TrafficBackend, WalkedEntity
 
 if TYPE_CHECKING:
@@ -656,6 +657,8 @@ class PedestrianEntity(WalkedEntity):
             self._walk = None
             return None
         self._walker = revived
+        # A fault is kept by actor id: the new walker takes it over (#2737).
+        move_perception_fault(old_id, int(revived.id))
         logger.warning(
             "pedestrian '%s': CARLA's crowd took walker %d for run over by a "
             "vehicle that did not touch it (it would remove it); walker %d "

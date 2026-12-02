@@ -27,6 +27,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: How far (m) before a lanelet's start a stop_line_offset spawn may come out
+#: and still be read as at its start: floating-point rounding (#2730).
+_AT_START_M = 1e-9
+
 
 # ---------------------------------------------------------------------------
 # Binding protocol & implementations
@@ -42,8 +46,10 @@ class BindingResult:
             a scalar parameter, or a list for one that takes a sequence
             (``scenario.expected_route_lanelet_ids``, say).
         lanelet_id_override: If set, the spawn whose ``s`` this binding
-            writes is on this lanelet, not the pick, because the pick did not
-            have enough distance to satisfy the offset.  The sweep moves that
+            writes is on this lanelet, not the pick: a predecessor, because
+            the pick did not have enough distance to satisfy the offset, or
+            a lanelet after it, because the stop line is more than the offset
+            past the pick's end (#2730).  The sweep moves that
             spawn's own lanelet key (``ego.spawn_s`` ->
             ``ego.spawn_lanelet_id``, ``<entity>.s`` -> ``<entity>.lanelet_id``),
             not the sweep target's.
@@ -51,6 +57,10 @@ class BindingResult:
 
     value: float | int | list[int]
     lanelet_id_override: int | None = None
+    #: Whether ``lanelet_id_override`` is a lanelet after the pick rather than
+    #: a predecessor.  Where the spawn so moved is the sweep target's own, the
+    #: sweep resolves the case's bindings again from that lanelet (#2730).
+    walked_forward: bool = False
 
 
 class Binding(Protocol):
@@ -80,10 +90,13 @@ class StopLineOffsetBinding:
     :func:`~autoware_carla_scenario.coordinate.stop_line._linestring_to_pose`.
 
     An offset longer than the road before the stop line walks back onto its
-    predecessors, through a junction too.  ``through_junction: false`` keeps
+    predecessors, through a junction too; a stop line more than *offset*
+    metres past the pick's end walks forward onto the lanelet the spawn is
+    on, along the lanelets the stop-line search followed (#2730).  ``through_junction: false`` keeps
     the walk off junction lanelets: a pick whose road before the stop line is
-    clear of junctions for less than *offset* metres is dropped, so the case
-    starts on the approach to its own junction and no other::
+    clear of junctions for less than *offset* metres is dropped, as is one
+    whose walk forward lands on a junction lanelet, so the case starts on the
+    approach to its own junction and no other::
 
         ego.spawn_s:
           type: stop_line_offset
@@ -204,6 +217,60 @@ class StopLineOffsetBinding:
             remaining -= prev_length
             current = prev
 
+    def _walk_forward(
+        self,
+        spawn_s: float,
+        index: int,
+        reached: list[tuple[ConstLanelet, float, int]],
+        original_lanelet_id: int,
+    ) -> BindingResult:
+        """Walk forward to the lanelet holding a spawn past the pick's end.
+
+        Args:
+            spawn_s: The spawn's distance from the pick's start along the
+                lanelets the search followed: more than the pick's length.
+            index: The entry of *reached* whose stop line it is measured to.
+            reached: The search's entries: (lanelet, distance from the
+                pick's start to the lanelet's start, the entry it was
+                reached from, -1 for the pick).
+            original_lanelet_id: The ID of the pick.
+
+        Returns:
+            A :class:`BindingResult` with the spawn's ``s`` on the lanelet
+            that holds it, and that lanelet's ID as override (#2730).
+
+        Raises:
+            ValueError: Without ``through_junction``, if that lanelet is a
+                junction lanelet: the case would start inside another
+                junction than its stop line's.
+        """
+        # Back from the stop line's lanelet along the chain the search
+        # followed, to the last lanelet that starts at or before the spawn.
+        # The pick's own entry starts at 0, so the walk always ends.
+        holder, start, parent = reached[index]
+        while start > spawn_s and parent >= 0:
+            holder, start, parent = reached[parent]
+        if not self.through_junction and is_junction_lanelet(holder):
+            raise ValueError(
+                f"[{self.target_key}] the spawn {self.offset:g} m before the "
+                f"stop line ahead of lanelet {original_lanelet_id} is on "
+                f"junction lanelet {holder.id} (through_junction: false); "
+                "cannot resolve stop_line_offset binding."
+            )
+        result_s = spawn_s - start
+        logger.info(
+            "[%s] %.2f m before the stop line is past the end of spawn lanelet "
+            "%d. Walked forward to lanelet %d -> spawn_s=%.2f m.",
+            self.target_key,
+            self.offset,
+            original_lanelet_id,
+            holder.id,
+            result_s,
+        )
+        return BindingResult(
+            value=result_s, lanelet_id_override=holder.id, walked_forward=True
+        )
+
     def resolve(
         self,
         lanelet_id: int,
@@ -226,9 +293,18 @@ class StopLineOffsetBinding:
         :class:`ValueError` where the predecessors run out first, so the
         sweep drops the pick rather than start a case short of the offset.
 
+        If the result lies past the spawn lanelet's end (the stop line is on
+        a following lanelet, more than *offset* metres in), the method walks
+        forward along the lanelets the search followed to that stop line, to
+        the one the spawn is on, and returns the ``s`` on it with that
+        lanelet's ID as ``lanelet_id_override`` (#2730): the case starts
+        *offset* metres before the line, not at the pick's end.  Without
+        ``through_junction`` it raises :class:`ValueError` where that lanelet
+        is a junction lanelet.
+
         The search terminates when the accumulated distance from the spawn
-        lanelet end exceeds the offset (further stop lines would only clamp
-        the result to ``spawn_lanelet_length``).
+        lanelet end exceeds the offset (a stop line further on would put the
+        spawn on a lanelet past the pick and the one after it).
         """
         # A Lanelet, then the routing graph's ConstLanelets.
         lanelet: ConstLanelet = lanelet_map.laneletLayer[lanelet_id]
@@ -245,8 +321,10 @@ class StopLineOffsetBinding:
         # (distance from the spawn lanelet's start, index into `reached`):
         # a lanelet's start, or, once the lanelet has been read, its stop
         # line.  A lanelet is read once, the first time it comes off the
-        # frontier, which is at its shortest distance.
-        reached: list[tuple[ConstLanelet, float]] = [(lanelet, 0.0)]
+        # frontier, which is at its shortest distance.  Each entry keeps the
+        # index of the entry it was reached from (-1 for the pick), so a spawn
+        # past the pick's end can be walked forward to (#2730).
+        reached: list[tuple[ConstLanelet, float, int]] = [(lanelet, 0.0, -1)]
         frontier: list[tuple[float, int]] = [(0.0, 0)]
         stop_line_at: dict[int, float] = {}
         visited: set[int] = set()
@@ -254,11 +332,16 @@ class StopLineOffsetBinding:
 
         while frontier:
             _, index = heapq.heappop(frontier)
-            current, accumulated = reached[index]
+            current, accumulated, _parent = reached[index]
             if index in stop_line_at:
                 # Nothing left on the frontier is nearer than this stop line.
                 stop_s = stop_line_at[index]
                 raw_result = accumulated + stop_s - self.offset
+                if -_AT_START_M <= raw_result < 0.0:
+                    # Rounding, not road: a spawn at the lanelet's very start
+                    # -- one a forward walk put there, re-resolved from it --
+                    # must not walk back onto a predecessor (#2730).
+                    raw_result = 0.0
 
                 if raw_result < 0:
                     logger.info(
@@ -283,7 +366,10 @@ class StopLineOffsetBinding:
                         original_lanelet_id=lanelet_id,
                     )
 
-                result = min(raw_result, spawn_lanelet_length)
+                if raw_result > spawn_lanelet_length:
+                    return self._walk_forward(raw_result, index, reached, lanelet_id)
+
+                result = raw_result
                 logger.info(
                     "[%s] Stop line at %.2f m on lanelet %d "
                     "(accumulated=%.2f m from spawn lanelet %d). "
@@ -321,7 +407,7 @@ class StopLineOffsetBinding:
 
             for fll in routing_graph.following(current):
                 if fll.id not in visited:
-                    reached.append((fll, new_accumulated))
+                    reached.append((fll, new_accumulated, index))
                     heapq.heappush(frontier, (new_accumulated, len(reached) - 1))
 
         raise ValueError(
@@ -539,8 +625,10 @@ class StopLineApproachBinding:
             offset: 15.0
 
     The pick when the offset fits on it, else the predecessor it walks back
-    to: the lanelet a spawn *offset* metres before the stop line is on, which
-    is where a search for that stop line has to start from.
+    to, or the lanelet after the pick it walks forward to where the stop line
+    is more than *offset* metres past the pick's end (#2730): the lanelet a
+    spawn *offset* metres before the stop line is on, which is where a search
+    for that stop line has to start from.
     """
 
     target_key: str
@@ -662,7 +750,8 @@ def _walk_back_lanelet_key(s_key: str, lanelet_id: int) -> str:
     """The lanelet key of the spawn whose ``s`` a walk-back moved, by *s_key*.
 
     A ``stop_line_offset`` binding that walks back off the pick puts its spawn
-    on a predecessor: that spawn's lanelet key has to say so, and no other.
+    on a predecessor, and one that walks forward on a lanelet after the pick
+    (#2730): that spawn's lanelet key has to say so, and no other.
     The spawn keys come in pairs, so the lanelet key is the ``s`` key's
     sibling: ``<prefix>.s`` -> ``<prefix>.lanelet_id`` (an entity's
     ``scenario.spawn_overrides.<entity>``), ``<prefix>.spawn_s`` ->
@@ -676,10 +765,10 @@ def _walk_back_lanelet_key(s_key: str, lanelet_id: int) -> str:
     sibling = walk_back_sibling(s_key)
     if sibling is None:
         raise ValueError(
-            f"sweep.bindings: {s_key} walks back to lanelet {lanelet_id}, but "
+            f"sweep.bindings: {s_key} moves to lanelet {lanelet_id}, but "
             "is not a spawn's s (<prefix>.s, <prefix>.spawn_s or "
             "<prefix>.goal_s), so there is no lanelet key to move with it. "
-            "Bind stop_line_offset to a spawn's s, or use an offset that fits "
-            "on the pick."
+            "Bind stop_line_offset to a spawn's s, or use an offset that puts "
+            "the spawn on the pick."
         )
     return sibling
