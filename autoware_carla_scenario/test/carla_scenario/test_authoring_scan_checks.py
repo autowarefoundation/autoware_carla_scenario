@@ -1,8 +1,8 @@
 """What the authoring checks let through and the run then ignored (#2771).
 
 A trigger cycle between actions, a ``searches`` entry on a field the sweep
-cannot search, a column hint the canvas cannot draw and ``once: false`` on an
-init action all validated without a word.
+cannot search and a column hint the canvas cannot draw all validated without
+a word.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ from autoware_carla_scenario.authoring.persistence import (
 )
 from autoware_carla_scenario.authoring.starter import new_document
 from autoware_carla_scenario.authoring.validator import Issue, validate_document
-from autoware_carla_scenario.editor.service import EditorService
 
 
 def _waits(action: str, state: str = "completeState") -> dict[str, Any]:
@@ -347,55 +346,3 @@ class TestColumnHint:
         reread = ScenarioDocument.model_validate(load_yaml(text))
         again = ScenarioDocument.model_validate(load_yaml(dump_document_yaml(reread)))
         assert again.ui.column_of(action_id) == 0
-
-
-class TestInitOnce:
-    @pytest.mark.parametrize("key", ["phase", "timing"])
-    def test_a_stored_once_false_on_an_init_action_reads_as_true(
-        self, key: str
-    ) -> None:
-        """The editor offers no box to clear it, so reading it fixes it."""
-        document = _document({"a_one": None})
-        raw = document.to_yaml_dict()
-        raw["actions"][0].pop("phase")
-        raw["actions"][0].update({key: "init", "once": False})
-        reread = ScenarioDocument.model_validate(load_yaml(dump_yaml(raw)))
-        assert reread.actions[0].phase == "init"
-        assert reread.actions[0].once
-        assert validate_document(reread).ok
-
-    def _init_action(self, once: bool) -> ScenarioDocument:
-        document = _document({"a_one": None})
-        document.actions[0].phase = "init"
-        document.actions[0].once = once
-        return document
-
-    def test_once_false_on_an_init_action_is_an_error(self) -> None:
-        document = self._init_action(once=False)
-        issues = [
-            i for i in validate_document(document).errors if i.path.endswith(".once")
-        ]
-        assert [(i.path, i.object_id) for i in issues] == [("actions[0].once", "a_one")]
-        assert "initialization" in issues[0].message
-
-    def test_once_true_on_an_init_action_is_fine(self) -> None:
-        report = validate_document(self._init_action(once=True))
-        assert not [i for i in report.issues if i.path.endswith(".once")]
-
-    def test_the_editor_keeps_an_init_action_firing_once(self, tmp_path: Path) -> None:
-        """Its inspector offers no checkbox there, so none is posted."""
-        document = _document({"a_one": None})
-        service = EditorService(DraftStore(tmp_path))
-        service.update_action(document, "a_one", {"phase": "init"})
-        assert document.actions[0].phase == "init"
-        assert document.actions[0].once
-        service.update_action(document, "a_one", {"phase": "pre_tick"})
-        assert not document.actions[0].once
-        service.update_action(document, "a_one", {"phase": "pre_tick", "once": "on"})
-        assert document.actions[0].once
-
-    def test_once_false_on_the_tick_loop_is_still_fine(self) -> None:
-        document = _document({"a_one": None})
-        document.actions[0].once = False
-        report = validate_document(document)
-        assert not [i for i in report.issues if i.path.endswith(".once")]

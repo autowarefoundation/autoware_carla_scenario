@@ -758,23 +758,6 @@ class ActionNode(_Node):
     #: Only for an action whose spec takes them; the validator says so.
     advance_conditions: list[VertexCondition] = Field(default_factory=list)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _init_fires_once(cls, data: Any) -> Any:
-        """Read ``once: false`` on an init action as ``once: true`` (#2771).
-
-        The init phase performs each of its actions once, so the request
-        meant nothing at run time, and the editor offers no box to clear it:
-        refused on read, a draft holding it could be fixed only by hand.  An
-        action assigned it later is the validator's to refuse.
-        """
-        if not isinstance(data, dict):
-            return data
-        phase = data.get("phase", data.get("timing"))
-        if as_action_phase(phase) == "init" and read_bool(data.get("once")) is False:
-            return {**data, "once": True}
-        return data
-
     def search(self, field: str) -> Optional[LaneletChoice]:
         """Return the stored choice for the lanelet parameter *field*."""
         return self.searches.get(field)

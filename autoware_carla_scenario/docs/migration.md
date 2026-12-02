@@ -7,7 +7,15 @@ A scenario document reads integers as YAML 1.2 does (#2771,
 an unquoted all-digit value with a leading zero, such as `09` or `0123`, is
 now a decimal integer, where YAML 1.1 read it as text (`09`) or octal
 (`0123` is 83), so a text parameter loses the leading zero; quote such values
-(`'09'`). A repeated mapping key is now refused.
+(`'09'`).
+
+A mapping that gives a key twice -- a second `trigger:` or `fail:`, which
+YAML 1.1 readers let replace the first without a word -- is now refused with
+a `DuplicateKeyError` (a `yaml.YAMLError`) naming both places' lines and
+columns. That holds inside a `<<` merge source as well, while a key that
+overrides a merged one is still allowed. The editor's draft list skips a
+draft with a repeated key and logs a warning naming it; fix the file by hand
+to see it again.
 
 ## T4Scenes follow tier4/T4Scene's contract
 

@@ -82,12 +82,7 @@
         </select></label>
         <p class="ed-help">{{ phase_help.get(target.phase, '') }}</p>
       </div>
-      {% if target.type in once_actions and target.phase == 'init' %}
-      {# The init phase performs each action once (#2771): nothing to offer.
-         Posted as checked, so moving the card onto the tick loop keeps it
-         firing once until the box says otherwise. #}
-      <input type="hidden" name="once" value="on">
-      {% elif target.type in once_actions %}
+      {% if target.type in once_actions %}
       <div class="ed-field">
         <label class="ed-check">
           <input type="checkbox" name="once" value="on" {% if target.once %}checked{% endif %}>

@@ -337,10 +337,7 @@ Three rules make it readable:
   it fire again each time its trigger holds (`once: false` in the document).
   Cards whose action cannot fire again (*Stalled Object*, *Construction Zone*,
   *Urban Construction Zone*, *Adversarial Traffic (NADE)*) do not offer it, and the
-  validator refuses `once: false` on them. Nor does a card in the
-  initialization phase, which performs each of its actions once: a document
-  that says `once: false` there is read as `once: true`, and the validator
-  refuses one set in code.
+  validator refuses `once: false` on them.
 * **One actor reacting to another is a reference, not a coincidence.**
   "Swerve once NPC1 has cut in" is a `Lane Change` clip on the ego track whose
   trigger is an **Action state** condition naming NPC1's cut-in and the state

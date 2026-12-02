@@ -1057,17 +1057,6 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
             "fire again (once: false).",
             node.id,
         )
-    elif not node.once and node.phase == "init":
-        # The init phase performs each of its actions once (``run_init``):
-        # there is no later tick for one to fire again on (#2771).
-        out.error(
-            f"{path}.once",
-            f"{spec.title} is in the initialization phase, which performs each "
-            "action once, so it cannot fire again (once: false). Set once to "
-            "true -- the editor does when it reads the document -- or move the "
-            "action onto the tick loop.",
-            node.id,
-        )
 
     for field_spec in spec.fields:
         _check_field(out, path, field_spec, node.params, refs, node.id)

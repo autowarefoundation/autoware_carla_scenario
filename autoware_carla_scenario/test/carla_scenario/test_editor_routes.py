@@ -2019,37 +2019,6 @@ class TestValidateSaveExport:
         assert "cannot be exported" in text
         assert f"{first.id} -> {second.id} -> {first.id}" in text
 
-    def test_an_init_action_offers_no_fire_only_once_box(
-        self, client: TestClient, store: DraftStore, draft_id: str
-    ) -> None:
-        """The init phase performs each action once (#2771).
-
-        The box is posted as checked instead, so moving the card back onto
-        the tick loop keeps it firing once.
-        """
-        draft = _draft(store, draft_id)
-        action = ActionNode(
-            type="set_speed",
-            actor=draft.document.actions[0].actor,
-            params={"target_speed_kmh": 20},
-            phase="init",
-        )
-        draft.document.actions.append(action)
-        store.save(draft)
-        text = client.get(f"/draft/{draft_id}/inspector/{action.id}").text
-        assert "Fire only once" not in text
-        assert '<input type="hidden" name="once" value="on">' in text
-        client.post(
-            f"/draft/{draft_id}/action/{action.id}",
-            data={"phase": "pre_tick", "once": "on"},
-        )
-        moved = _action(store, draft_id, action.id)
-        assert moved.phase == "pre_tick" and moved.once
-        assert (
-            "Fire only once"
-            in client.get(f"/draft/{draft_id}/inspector/{action.id}").text
-        )
-
     def test_a_column_hint_out_of_range_still_opens(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:

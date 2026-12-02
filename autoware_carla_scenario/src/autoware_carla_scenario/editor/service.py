@@ -1830,14 +1830,8 @@ class EditorService:
                     )
                 action.phase = requested
         # Only an action whose constructor takes ``once`` can fire again; any
-        # other offers no checkbox and always fires once.  Nor can an init
-        # action, whatever its type: the phase performs each action once, and
-        # the validator refuses ``once: false`` there (#2771).
-        action.once = (
-            action.type not in ONCE_ACTIONS
-            or action.phase == "init"
-            or is_checked(form, "once")
-        )
+        # other offers no checkbox and always fires once.
+        action.once = action.type not in ONCE_ACTIONS or is_checked(form, "once")
         # Only an action that commands an entity's control domains can take
         # one over; for any other, there is nothing to override.
         action.overrides = action.type in OVERRIDING_ACTIONS and is_checked(
