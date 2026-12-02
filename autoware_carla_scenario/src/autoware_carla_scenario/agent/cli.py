@@ -223,6 +223,17 @@ def _error(message: str) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run ``scenario-agent`` with *argv* (``sys.argv[1:]`` by default).
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778)."""
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("scenario-agent: interrupted", file=sys.stderr)
+        return 130
+
+
+def _main(argv: Sequence[str] | None) -> int:
     # Intermixed, so options may come between the agent and the request
     # (`codex --skill review-scenario lane_change`).
     args = build_parser().parse_intermixed_args(argv)

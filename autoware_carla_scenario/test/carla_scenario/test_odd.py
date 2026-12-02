@@ -1145,6 +1145,21 @@ class TestCli:
         assert odd_main(["list"]) == 0
         assert "default" in capsys.readouterr().out.split()
 
+    def test_ctrl_c_prints_one_line_and_exits_130(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        # Not a KeyboardInterrupt traceback (#2778).
+        import autoware_carla_scenario.odd.cli as cli  # noqa: PLC0415
+
+        def interrupted() -> list[str]:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(cli, "odd_names", interrupted)
+        assert odd_main(["list"]) == 130
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "scenario-odd: interrupted\n"
+
 
 # ---------------------------------------------------------------------------
 # The Codon model of autoware_carla_scenario.odd

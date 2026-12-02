@@ -47,6 +47,11 @@ value with the aggregation in the last column (`Metric.aggregation`).
 | `lateral_wobble_m` | m | Not AlpaSim's: how far the ego strayed across its lane about its course over the last 4 s, RMS ([Weaving](#weaving)) | max |
 | `steering_reversals` | count | Not AlpaSim's: how many times so far the steering applied to the ego turned back by 0.05 of full lock or more ([Weaving](#weaving)) | last |
 | `turn_indicator_changes` | count | Not AlpaSim's: how many times so far the ego's turn indicators changed, between off, left, right and hazard ([Weaving](#weaving)) | last |
+| `impact_speed_kmh` | km/h | Not AlpaSim's: the ego's speed at its first impact with another road user, Euro NCAP's Vimpact; `0` until it hits one ([Impact](#impact)) | last |
+| `relative_impact_speed_kmh` | km/h | Not AlpaSim's: the ego's velocity along its own axis less the road user's along it at that impact, Euro NCAP's Vrel_impact; `0` until it hits one ([Impact](#impact)) | last |
+| `speed_reduction_kmh` | km/h | Not AlpaSim's: the ego's highest speed up to its first impact less its speed at it, Euro NCAP's Vreduction; nothing until it hits one ([Impact](#impact)) | last |
+| `impact_location_pct` | % | Not AlpaSim's: where the road user hit the ego, Euro NCAP's impact location; nothing until it hits one ([Impact](#impact)) | last |
+| `impact_face` | | Not AlpaSim's: the face of the ego hit, `1` front, `2` rear, `3` left, `4` right; nothing until it hits one ([Impact](#impact)) | last |
 
 Where AlpaSim's geometry is not CARLA's, the reading follows CARLA: AlpaSim
 asks whether the union of the lane polygons around the ego covers its box,
@@ -171,6 +176,167 @@ self.register_fail_condition(
     MetricCondition(LATERAL_WOBBLE_M, ComparisonRule.GREATER_THAN, 0.5, label="weaving")
 )
 ```
+
+### Impact
+
+Five metrics score the ego's first impact with another road user the way
+Euro NCAP's AEB protocols score a test, and tell a scenario author whether a
+run hit where it was meant to. The impact is the first frame the ego's box
+meets another vehicle's or pedestrian's on its level of road, as
+`collision_any` reads it; when several meet it then, the one on its front
+before one on its rear before one on a side, the nearest of those. That
+frame comes after the impact: CARLA's physics has already exchanged its
+momentum, and a car run into at 20 km/h reads 7.5 km/h there, the target
+pushed on at 9 km/h. Euro NCAP's measurements are those of the instant the
+two first touch, so the impact is measured from the frame *before* it: that
+frame's speeds, and its boxes moved on along their velocities to the
+instant they first touch (`autoware_carla_scenario.impact`,
+`first_contact`). What it measures holds from the impact to the end of the
+run. Like the weaving, they
+read the run so far, which only the replay of the recorded frames gathers:
+`read_metric` reads nothing of them off a live world.
+
+- `impact_speed_kmh` -- *Vimpact*: the ego's speed on the ground at the
+  impact. `0` until it hits someone, and to the end of a run in which it
+  never does.
+- `relative_impact_speed_kmh` -- *Vrel_impact*: the ego's velocity along its
+  own axis (ISO 8855 `x`) less the road user's velocity along that axis.
+  Positive as the ego closes on a road user ahead: into a car going its way
+  at 20 km/h at 50 km/h is 30 km/h, into one coming the other way at 20 km/h
+  70 km/h, and a pedestrian crossing adds nothing. Negative when a road user
+  runs into the ego's rear faster than the ego goes. `0` until an impact.
+- `speed_reduction_kmh` -- *Vreduction*: the ego's highest speed from the
+  start of the run up to the frame before the impact, less its speed at the
+  impact. Euro NCAP
+  subtracts the impact speed from the test speed, which the ego reaches
+  before the AEB brakes; the highest speed before the impact is that, for an
+  ego spawned at its test speed and for one that accelerated up to it from
+  a standstill alike (its first second, or its configured initial speed,
+  would read `0` for the latter). Nothing until the impact: an ego that
+  avoided the target reduced its speed in full, and a run judged on
+  `speed_reduction_kmh < 20` is not NG on it.
+- `impact_location_pct` -- the impact location. On the front or the rear,
+  across the ego's width: `0` at its right edge (the nearside, driving on the
+  right: Euro NCAP's 0 % for the passenger side), `50` its centre line,
+  `100` its left edge. On a side, along its length: `0` at its rear, `100`
+  at its front. Nothing until an impact.
+- `impact_face` -- the face of the ego hit, as a code
+  (`IMPACT_FACE_FRONT` and so on in `autoware_carla_scenario.metrics`): `1`
+  front, `2` rear, `3` left, `4` right; the front is the lowest, so
+  `greater_than 1` reads "anywhere but the front". A road user that meets the front edge
+  hits the front, though it meets a side too (a corner), as `collision_front`
+  reads it; one over neither the front nor the rear edge hits the side it is
+  on. Nothing until an impact.
+
+The point of contact is where the boxes meet when they first touch: the
+middle of the stretch of the face hit that lies inside the other road user's
+box, the boxes pushed 5 cm into each other along their relative motion past
+first touch (a bumper's crush, `CONTACT_DEPTH_M`), so that a car square
+ahead but turned a fraction of a degree reads the whole overlap, not the one
+corner that touches first. For a pedestrian it is where it stands across the
+bumper when hit, not where the impact has thrown it by the next frame; for a
+car hit with half its width, the middle of the overlap (25 % or 75 %). It is
+the middle of the overlap, not Euro NCAP's reference point of a car target
+(its rear centre in a rear-end test): the two agree for full overlap and for
+a pedestrian, and a car square ahead at Euro NCAP's 0 % (its rear centre on
+the ego's right edge) reads 22.5 % here, 1.8 m wide on a 2 m ego.
+
+When the motion of the frame before does not bring the boxes together (a
+road user that turned or sped up into the ego), the speeds are still that
+frame's and the location the impact frame's; an impact in the first frame
+recorded, or with a road user not in the frame before (just spawned), is
+measured in the impact frame as it is.
+
+The velocities are what CARLA reports, checked against how far each road
+user moved from the frame before that one (`moving_velocity` in
+`autoware_carla_scenario.impact`). CARLA reports `0` for an actor it does
+not move by its physics: a walker on its controller (the trajectory log and
+the recorded frames measure a walker's velocity from its poses already), and
+a walker or a vehicle put where its trajectory says each tick
+(`set_transform`, the routing card's `position` mode) -- a Euro NCAP target
+walking away at 5 km/h would otherwise read standing, and an impact at
+69 km/h read 69 km/h relative instead of 64 km/h. Where the reported velocity is off the
+poses' (their difference over the time between the frames) by more than
+0.5 m/s *and* by more than half the poses' speed, the poses' is taken;
+otherwise the reported one is kept. Not always the poses': an actor its
+physics drives reports its velocity at the frame, which the poses only
+average over the frame before -- behind by half a frame's change of speed,
+0.25 m/s braking at 1 g at 20 Hz -- and no such lag comes near the margin,
+while a misreading of a moving actor is off by its whole speed. Poses more
+than a second apart, or a move faster than 100 m/s (a teleport, not a
+drive), say nothing, and the reported velocity stands.
+
+A run judged on its impact, as a [logical scenario](logical_scenarios.md)
+document says it:
+
+```yaml
+assertions:
+  fail:
+    # The relative impact speed must not exceed 10 km/h.
+    - type: metric
+      params:
+        metric: relative_impact_speed_kmh
+        rule: greater_than
+        value: 10.0
+    # If it hits, it must hit the front (code 1, the lowest) ...
+    - type: metric
+      params: {metric: impact_face, rule: greater_than, value: 1}
+    # ... within the middle half of the bumper (the target's 50 % line).
+    - type: metric
+      params: {metric: impact_location_pct, rule: less_than, value: 25.0}
+    - type: metric
+      params: {metric: impact_location_pct, rule: greater_than, value: 75.0}
+```
+
+or in Python:
+
+```python
+from autoware_carla_scenario import ComparisonRule, MetricCondition
+from autoware_carla_scenario.metrics import RELATIVE_IMPACT_SPEED_KMH
+
+self.register_fail_condition(
+    MetricCondition(
+        RELATIVE_IMPACT_SPEED_KMH, ComparisonRule.GREATER_THAN, 10.0, label="impact"
+    )
+)
+```
+
+A run failed on `impact_speed_kmh`, `relative_impact_speed_kmh` or
+`speed_reduction_kmh` is a `collision` failure; one on where the ego was hit
+says no category (register the condition with its `category`).
+
+The metrics read the first impact with *any* road user. The
+`CollisionCondition` (the `collision` card) measures the collision it latches
+-- with the entity or the class of object it names, or with anything --
+the same way, from CARLA's collision sensor: each tick it keeps the ego's
+box, heading and velocity and those of the actors near it it may collide
+with, and measures the collision the sensor reports from the last tick
+before the event's frame (the sensor's listener, on CARLA's own thread, only
+queues the event), the velocities checked against each actor's motion since
+the tick kept before it, as the metrics check them. Its details in the run's result carry it: `ego_speed_mps`, `ego_speed_kmh`, `other_speed_mps`,
+`other_speed_kmh`, `relative_speed_mps`, `relative_speed_kmh`,
+`impact_face` (`front`, `rear`, `left`, `right`), `impact_location_pct`,
+`impact_lateral_pct` and `impact_longitudinal_pct` (the contact point
+across the width and along the length, both ways). The sensor reports the
+vehicles' meshes, not their boxes, so the boxes may already meet in the tick
+before (they are then swept back to first touch, as far as a tick) or not
+meet along their motion at all: the contact is then that tick's, the point
+of the ego's outline nearest the other box when they are apart. An event
+with no tick kept before it is measured from the actors as they are. A
+collision with map geometry has the speeds (the other's `0`) and no face or
+location. Its `min_relative_speed_kmh` ignores an impact slower than that,
+either way (the magnitude of `relative_speed_kmh`), without consuming the
+latch, so a document can fail only on an impact faster than a threshold:
+
+```yaml
+assertions:
+  fail:
+    - type: collision
+      params: {target: target, min_relative_speed_kmh: 10.0}
+```
+
+A collision that cannot be measured (no ego on the event, an actor no
+longer readable) counts whatever the threshold.
 
 ### CommonRoad metrics
 

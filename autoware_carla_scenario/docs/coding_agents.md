@@ -86,6 +86,8 @@ the agent.
 | `scenario-agent codex --install-only` | Install only; start the agent yourself later |
 
 The options may come before or after the request. `--help` lists them.
+Ctrl-C before the agent starts prints `scenario-agent: interrupted` and exits
+130.
 
 Once installed, the skills stay: starting `claude` or `codex` in the repository
 root by hand finds them too.

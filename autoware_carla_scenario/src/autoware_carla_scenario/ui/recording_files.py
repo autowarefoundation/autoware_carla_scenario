@@ -28,8 +28,11 @@ __all__ = ["cached_recording_name"]
 def cached_recording_name(trajectory: Path) -> str:
     """The name of the recording of *trajectory* kept in the viewer's cache
     directory (under ``recordings/``) when the log's directory cannot be
-    written: a hash of the log's resolved path."""
-    digest = hashlib.sha256(str(trajectory.resolve()).encode()).hexdigest()[:24]
+    written: a hash of the log's resolved path, as its bytes (a name that is
+    not UTF-8 holds surrogate escapes, which UTF-8 alone cannot encode,
+    #2767)."""
+    path = str(trajectory.resolve()).encode("utf-8", "surrogateescape")
+    digest = hashlib.sha256(path).hexdigest()[:24]
     return f"{digest}.rrd"
 
 

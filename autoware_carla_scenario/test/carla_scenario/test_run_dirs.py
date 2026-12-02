@@ -134,6 +134,31 @@ def test_any_other_failure_is_raised(
         run_dirs.reserve_timestamped_dir(tmp_path, "outputs", _NOW)
 
 
+@pytest.mark.parametrize("root", ["outputs", "multirun"])
+def test_a_date_dir_another_run_removed_is_made_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: str
+) -> None:
+    # Another run's clean-up removes the empty {root}/{date} and {root}
+    # between this run's two mkdir calls (#2778): the leaf is still made.
+    real_mkdir = Path.mkdir
+    cleaned: list[Path] = []
+
+    def mkdir(self: Path, *args: object, **kwargs: object) -> None:
+        if self.name.startswith("12-00-00") and not cleaned:
+            other = tmp_path / root / "2026-03-13" / "other"
+            real_mkdir(other)
+            run_dirs._remove_if_empty(other, parents=2)
+            cleaned.append(other)
+            assert not (tmp_path / root).exists()
+        real_mkdir(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    made = run_dirs.reserve_timestamped_dir(tmp_path, root, _NOW)
+    assert cleaned
+    assert made == f"{root}/2026-03-13/12-00-00"
+    assert (tmp_path / made).is_dir()
+
+
 def test_the_old_names_are_the_shared_ones() -> None:
     assert run._is_multirun_mode_override is run_dirs.is_multirun_mode_override
     assert run._multirun_requested_in_argv is run_dirs.multirun_requested_in_argv

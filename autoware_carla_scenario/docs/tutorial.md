@@ -520,7 +520,8 @@ added by hand. The package is written into a temporary directory beside the
 target and moved into place once complete, so a run that fails (a read-only
 directory, an `--output-dir` that is a file) leaves nothing half-written, and
 under `--force` the earlier package as it was; `scenario-new` prints
-`Error: ...` and exits with 1.
+`Error: ...` and exits with 1. Ctrl-C prints `scenario-new: interrupted` and
+exits 130.
 
 The scenario module sits beside `__init__.py`, `configs.py` and `conf/`, and
 importing it binds its name in `__init__.py`, so `configs`, `conf` and the

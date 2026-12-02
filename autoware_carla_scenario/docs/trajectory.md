@@ -389,6 +389,75 @@ Vertices may also be placed against a logical scenario's *route*
 `RouteCrosswalkPose`, `RouteRoadsidePose`; `path_source: route` in a
 document) -- see [Logical Scenarios from Routes](logical_scenarios.md).
 
+### Speed profiles: accelerating and braking along the path
+
+A route that no waypoint time or condition paces -- `time_reference=None`
+(`time_domain: none`), no `advance_conditions` but times -- goes at one
+speed in `follow` and `position` mode: `speed` (`speed_ms`), or the speed
+the entity has when the run starts. Two things change that speed
+deterministically, at a rate you set, which is what a test protocol such as
+Euro NCAP's asks of its targets (a lead car braking at -4 m/s² to a
+standstill, a crossing car pulling away at 2 m/s²):
+
+- **`acceleration`** (m/s², > 0; `acceleration_mps2` on the card) on the
+  `RoutingAction` ramps the pace from **`initial_speed`** (m/s;
+  `initial_speed_ms`; default: the speed the entity has when the run starts,
+  so a car spawned at a speed keeps it as its start) to `speed`, up or down,
+  instead of stepping to it. `initial_speed` needs `acceleration`; both are
+  refused in `driver` mode (the driver keeps its own acceleration), with a
+  time reference or with waypoint conditions (their pace is not a speed).
+  Unset, the run goes exactly as before.
+- **`FollowSpeedAction(entity, target_speed_ms, rate_mps2)`** -- the
+  **Change Path Speed** card, `type: follow_speed` -- retimes the run under
+  way from the moment it fires: from the speed the run's profile has then
+  (not the speed measured on the vehicle, so the profile is the same on
+  every run) to `target_speed_ms` at `rate_mps2`, then held. `0` stops the
+  entity **on its path** and holds it there; the routing run goes on, still
+  the entity's driver, until its own `until` (or the scenario's end) --
+  nothing is handed back to the TrafficManager. Trigger it on anything:
+  `elapsed_time`, `time_headway`, `route_progress`, an `action_state` held
+  for a while. It takes no control domain itself (the routing run keeps the
+  entity's), so it never conflicts with the run it retimes. On an entity no
+  such run drives -- none, one in `driver` mode, one paced by times or
+  conditions, one not begun yet -- it warns, saying which, and changes
+  nothing; the validator warns about such a card too.
+
+The profile (`actions._speed_profile.SpeedRamp`) is exact on the scenario
+clock: from its start `t0` at `v0` the speed changes by `rate` every second
+to `v1`, reached after `T = |v1 - v0| / rate`, so the distance `τ` seconds
+in is `v0 τ ± ½ rate τ²` during the ramp and `(v0 + v1) / 2 · T + v1 (τ - T)`
+after it. How each mode follows it:
+
+| Mode | How | Accuracy |
+|---|---|---|
+| `position` | Placed every tick at the profile's distance (integrated exactly over each tick), with the profile's velocity. | Exact, to the float32 of CARLA's velocity. A retime on a tick the routing action already stepped re-takes that step, so the result does not depend on which ticks first. |
+| `follow`, a vehicle | The controller (`TrajectoryFollower`, `time_indexed`) is handed a plan stamped with the profile -- every metre and every 0.1 s of the ramp -- measured from where the vehicle was as the profile began, so the plan's speed, its acceleration (fed forward) and how far the vehicle lags the profile (the position term) all reach the pedals. Once a stopping profile is at rest and the vehicle has slowed below 0.3 m/s (or come within 0.3 m of where the profile stands), it is held on the brake. | The vehicle's own powertrain and brakes, physics on (no teleport, no `set_target_velocity`). On the simulated MKZ of the unit tests (its powertrain model, 20 Hz): braking at -4 m/s² from 20/50/80 km/h reaches the rate within 0.1 s, holds a mean 3.9-4.0 m/s², and stops 0.1-0.2 s after the profile, within 0.2 m of where it stands (the last few tenths of a m/s taken off on the brake hold); pulling away at 2 m/s² keeps within 0.1 m/s of the profile while the powertrain can give it (up to about 6.5 m/s on the MKZ), within 0.7 m/s overall, and makes up what it lagged with a small overshoot (0.2 m/s) that settles in a few seconds. In CARLA expect the same shape, give or take a vehicle's brake and engine model: check a protocol's tolerances on a run's trajectory log. |
+| `follow`, a walker | Walked at the profile's speed every tick (`WalkerControl.speed`). | CARLA's walker controller takes the speed as given, up to what it can walk. |
+
+```python
+from autoware_carla_scenario import (
+    ElapsedTimeCondition, FollowSpeedAction, RoutingAction, RoutingMode,
+)
+
+# A crossing car pulls away from a standstill at 2 m/s² to 20 km/h, then
+# keeps it (CCCscp); a lead car is braked at 4 m/s² to a standstill 5 s in
+# (CCRb), and stays stopped on its path.
+self.register_pre_tick(RoutingAction(
+    "crossing", trajectory=crossing_path, mode=RoutingMode.FOLLOW,
+    speed=20.0 / 3.6, initial_speed=0.0, acceleration=2.0, label="cross"))
+self.register_pre_tick(RoutingAction(
+    "lead", trajectory=lane_path, mode=RoutingMode.FOLLOW, speed=50.0 / 3.6,
+    label="lead_drive"))
+self.register_pre_tick(FollowSpeedAction(
+    "lead", target_speed_ms=0.0, rate_mps2=4.0,
+    condition=ElapsedTimeCondition(5.0, label="t5"), label="lead_brakes"))
+```
+
+In a document the numbers are plain fields, so a sweep (or a parameter) can
+vary them: a robustness layer's ±2 m/s² on the rate is a different
+`rate_mps2`. A CCRb-style logical scenario is written out in
+[Logical Scenarios from Routes](logical_scenarios.md#braking-and-accelerating-targets).
+
 ### When a road user leaves: `DespawnAction`
 
 A route's end is where the road user's recording ends, but its driver does not
@@ -686,7 +755,10 @@ added to the same vertex is combined with the first in an *All* (a Trajectory
 time cannot be combined: it is only ever a vertex's whole condition). The
 vertex number of each can be changed in place, and the bin removes it; a
 recording's long list of times folds away. The card on the canvas says how
-many it has, and **Speed where no time paces** sets the action's `speed`. In
+many it has, and **Speed where no time paces** sets the action's `speed`;
+**Acceleration** and **Start speed** its [speed profile](#speed-profiles-accelerating-and-braking-along-the-path)
+(`acceleration`, `initial_speed`), which a **Change Path Speed** card
+(`follow_speed`) on the same entity can retime later. In
 the document they are a list on the action, each a vertex and a condition
 node:
 

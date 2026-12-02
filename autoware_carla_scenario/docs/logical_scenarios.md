@@ -392,6 +392,124 @@ from the ego to the same `route_pose`, e.g. `distance < 60`; a `despawn`
 card on `entity_distance` from the ego takes it out again once the ego is
 far enough away.
 
+### Braking and accelerating targets
+
+A road user a *Set Goal* card drives in `follow` (or `position`) mode along
+route vertices, with no time reference and no waypoint conditions, goes at
+`speed_ms`. Its pace changes at a rate you set in two ways (see
+[Speed profiles](trajectory.md#speed-profiles-accelerating-and-braking-along-the-path)):
+`acceleration_mps2` on the card ramps it from `initial_speed_ms` (empty: the
+speed it has as the card starts -- the Spawn card's `speed_ms`) to
+`speed_ms`; a **Change Path Speed** card (`type: follow_speed`) retimes it
+later, on any trigger, to `target_speed_ms` at `rate_mps2` -- `0` stops it
+on its path, where it stays, still the routing card's (nothing is handed
+back to traffic). This is a Euro NCAP CCRb-style test: the lead enters at
+the test speed one second ahead of the ego, in its lane, and brakes at
+-4 m/s² to a standstill:
+
+```yaml
+version: 1
+id: ccrb_like
+title: Lead car brakes ahead of the ego
+timeout_seconds: 40
+
+route:
+  segments:
+    - kind: lane
+      length: {min: 250}
+      shape: straight
+  ego_spawn_s: 5.0
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: lead
+    kind: vehicle
+    vehicle_type: vehicle.tesla.model3
+    spawn: {hidden: true}
+
+actions:
+  # The lead enters at 50 km/h (13.9 m/s), 1.0 s x 13.9 m/s ahead of the ego
+  # in its lane, once the ego has come 60 m along the route.
+  - id: lead_enters
+    type: spawn
+    actor: lead
+    trigger:
+      type: route_progress
+      params: {value: 60.0}
+    params:
+      speed_ms: 13.9
+      route_pose: "lane ds=13.9"     # no anchor: from the ego, centre to centre
+  # Driven along the ego's lane at 13.9 m/s by the controller.
+  - id: lead_drive
+    type: routing
+    actor: lead
+    trigger:
+      type: action_state
+      params: {action: lead_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 13.9
+      route_vertices:
+        - {kind: lane, ds: 0.0}          # the ego's place as the card starts
+        - {kind: lane, ds: 200.0}
+  # 2 s on, it brakes at exactly 4 m/s² to a standstill on its path, and stays.
+  - id: lead_brakes
+    type: follow_speed
+    actor: lead
+    trigger:
+      type: persistent
+      params: {duration: 2.0}
+      children:
+        - type: action_state
+          params: {action: lead_drive, state: runningState}
+    params:
+      target_speed_ms: 0.0
+      rate_mps2: 4.0
+
+assertions:
+  pass:
+    - type: elapsed_time
+      params: {duration_seconds: 20.0}
+  fail:
+    - type: collision
+      params: {}
+    - type: timeout
+      params: {timeout_seconds: 40}
+```
+
+The lead's route vertices are unanchored, so they count from where the ego
+is when the routing card starts; the lead, spawned 13.9 m ahead, starts on
+the path where it stands. The spawn pose is the lead's origin: add half of
+each vehicle's length for a bumper-to-bumper headway. A crossing target
+that pulls away from a standstill (CCCscp) is the same card with a ramp
+from 0, and a cyclist one that reaches its speed over a set distance has
+`acceleration_mps2 = v² / (2 d)`:
+
+```yaml
+  - id: crossing_drive
+    type: routing
+    actor: crossing                   # a vehicle or motorcycle spawned standing
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 5.56                  # 20 km/h, its test speed
+      initial_speed_ms: 0.0           # from a standstill...
+      acceleration_mps2: 2.0          # ...at exactly 2 m/s²
+      route_vertices:
+        - {kind: crossing, junction: 0, approach: right, turn: straight, distance: -25.0}
+        - {kind: crossing, junction: 0, approach: right, turn: straight, distance: 40.0}
+```
+
+The numbers are plain fields, so a sweep varies them as any other: a
+target speed's ±, a rate's ±2 m/s². The validator refuses a profile in
+Driver mode, beside a time reference or with waypoint conditions, a start
+speed without an acceleration, a rate that is not positive and a speed that
+is negative, and warns about a Change Path Speed card on an entity no such
+card drives.
+
 ### Entities in a logical scenario
 
 * The **ego** needs no spawn lanelet and, with `ego_goal: true`, no goal: the
@@ -613,7 +731,10 @@ pattern's matches, while an unexpanded run (below) searches with the new one.
 
 **A run.** `DeclarativeScenario` takes the match it was given; with none (an
 unexpanded run) it searches the loaded map and takes `match_index`, spawning
-the ego `ego_spawn_s` along it and sending it to the end. Either way the match
+the ego `ego_spawn_s` along it and sending it to the end (the config's
+`ego.spawn_lanelet_id`, the document's `0` for an ego the route places, is
+then not checked against the map's lanelets before the run, as an expanded
+case's spawn on its match is). Either way the match
 becomes the scenario's route (`autoware_carla_scenario.route.set_scenario_route`),
 and the ego is sent along it:
 
@@ -675,7 +796,8 @@ so a hand-written scenario using them passes the [static check](typecheck.md).
 * A crosswalk is recognised only as a lanelet of subtype `crosswalk` crossing
   the ego's local path.
 * Without a time reference a `FOLLOW` entity drives every segment at
-  `speed_ms`; recorded speed changes between vertices are expressed by waypoint
-  conditions only.
+  `speed_ms`, ramped to it at `acceleration_mps2` and retimed by Change Path
+  Speed cards ([above](#braking-and-accelerating-targets)); recorded speed
+  changes between vertices are expressed by waypoint conditions only.
 * A Spawn card does not take the entity out again: a `despawn` card does
   (triggered on its Set Goal card completing, say).

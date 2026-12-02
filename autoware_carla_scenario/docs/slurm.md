@@ -127,7 +127,10 @@ scenario-slurm cancel   outputs/2026-10-18/12-00-00   # scancel the batch's jobs
 ```
 
 `cancel` gives `scancel` 60 s; one that has not returned by then is
-stopped, `cancel` says so on one line and exits 1. The same 120 s limit on
+stopped, `cancel` says so on one line and exits 1. Ctrl-C prints
+`scenario-slurm: interrupted` and exits 130, except while a command follows
+a submission (`wait`, `resubmit --wait`), which stops as above
+(`launcher.cancel_on_interrupt`). The same 120 s limit on
 `sbatch`, and the kept record, as above hold for `resubmit`; should the
 collect job's `sbatch` time out, the array runs all the same and `scenario`
 says how to collect it by hand.

@@ -569,18 +569,20 @@ class RoutingAction(BaseAction):
                  mode: RoutingMode = RoutingMode("driver"), time_reference = None,
                  initial_distance_offset: float = 0.0, until = None,
                  control_config = None, speed = None, stop_at_end: bool = True,
-                 stop_at_goal: bool = False):
+                 stop_at_goal: bool = False, initial_speed = None, acceleration = None):
         _keyword_only(_kw, "RoutingAction(): label, once, overrides, initial_pose, ground_projection, "
                            "waypoints, walking_speed, cross_factor, turn_back_ttc_s, "
                            "turn_back_distance_m, turn_back_within_m, trajectory, mode, time_reference, "
                            "initial_distance_offset, until, control_config, "
-                           "speed, stop_at_end and stop_at_goal")
+                           "speed, stop_at_end, stop_at_goal, initial_speed and acceleration")
         _expect_role(entity_name)
         _expect_optional_ground_projection(ground_projection)
         _expect_lanelet2_poses(waypoints)
         _expect_optional_timing(time_reference)
         _expect_optional_float(speed)
         _expect_optional_float(cross_factor)
+        _expect_optional_float(initial_speed)
+        _expect_optional_float(acceleration)
         super().__init__(label, condition, timing, once=once, until=until)
 
     @property
@@ -739,6 +741,27 @@ class SetSpeedAction(BaseAction):
         _expect_optional_float(factor)
         _expect_optional_bool(continuous)
         super().__init__(label, condition, timing, once=once, until=until, reissue=reissue)
+
+
+class FollowSpeedAction(BaseAction):
+    def __init__(self, label):
+        compile_error("FollowSpeedAction(): no constructor takes these arguments "
+                      "(required: entity_name, target_speed_ms, rate_mps2)")
+
+    def __init__(self, entity_name, target_speed_ms: float, rate_mps2: float, condition = None,
+                 timing: TickTiming = TickTiming("pre_tick"), *_kw, label: str = "follow_speed",
+                 once: bool = True):
+        _keyword_only(_kw, "FollowSpeedAction(): label and once")
+        _expect_role(entity_name)
+        super().__init__(label, condition, timing, once=once)
+
+    @property
+    def target_speed_ms(self) -> float:
+        raise NotImplementedError()
+
+    @property
+    def rate_mps2(self) -> float:
+        raise NotImplementedError()
 
 
 class TrafficSignalAction(BaseAction):

@@ -106,7 +106,7 @@ is read too late, after the client is loaded), and SLURM jobs inherit it:
 
 | Server | `TYPESAFE_CARLA_CARLA_REF` |
 | --- | --- |
-| CARLA 1.0 (`scenario-setup`) | unset, or `1.0` |
+| CARLA 1.0 (`scenario-setup`) | unset (or empty), or `1.0` |
 | CARLA's nightly (`scenario-setup --nightly`), a `ue58-dev` build | `ue58-dev` |
 | CARLA 0.10.0, a `ue5-dev` build | `ue5-dev` |
 

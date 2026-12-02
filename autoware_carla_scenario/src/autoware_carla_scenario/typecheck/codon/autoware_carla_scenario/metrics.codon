@@ -30,6 +30,15 @@ LATERAL_REVERSALS: str = "lateral_reversals"
 LATERAL_WOBBLE_M: str = "lateral_wobble_m"
 STEERING_REVERSALS: str = "steering_reversals"
 TURN_INDICATOR_CHANGES: str = "turn_indicator_changes"
+IMPACT_SPEED_KMH: str = "impact_speed_kmh"
+RELATIVE_IMPACT_SPEED_KMH: str = "relative_impact_speed_kmh"
+SPEED_REDUCTION_KMH: str = "speed_reduction_kmh"
+IMPACT_LOCATION_PCT: str = "impact_location_pct"
+IMPACT_FACE: str = "impact_face"
+IMPACT_FACE_FRONT: float = 1.0
+IMPACT_FACE_REAR: float = 2.0
+IMPACT_FACE_LEFT: float = 3.0
+IMPACT_FACE_RIGHT: float = 4.0
 CRIME_TTC_S: str = "crime_ttc_s"
 CRIME_THW_S: str = "crime_thw_s"
 CRIME_HW_M: str = "crime_hw_m"
@@ -232,6 +241,55 @@ BUILT_IN_METRICS: Dict[str, Metric] = {
         unit="count",
         text="How many times so far the ego's turn indicators changed: "
         "off, left, right or hazard",
+        aggregation="last",
+    ),
+    IMPACT_SPEED_KMH: Metric(
+        IMPACT_SPEED_KMH,
+        _acs_unread,
+        title="Impact speed",
+        unit="km/h",
+        text="The ego's speed at its first impact with another road user "
+        "(Euro NCAP Vimpact); 0 until it hits one",
+        aggregation="last",
+    ),
+    RELATIVE_IMPACT_SPEED_KMH: Metric(
+        RELATIVE_IMPACT_SPEED_KMH,
+        _acs_unread,
+        title="Relative impact speed",
+        unit="km/h",
+        text="The ego's velocity along its own axis less the road user's "
+        "along it at its first impact (Euro NCAP Vrel_impact); 0 until "
+        "it hits one",
+        aggregation="last",
+    ),
+    SPEED_REDUCTION_KMH: Metric(
+        SPEED_REDUCTION_KMH,
+        _acs_unread,
+        title="Speed reduction",
+        unit="km/h",
+        text="The ego's highest speed up to its first impact less its "
+        "speed at the impact (Euro NCAP Vreduction); unread until it "
+        "hits a road user",
+        aggregation="last",
+    ),
+    IMPACT_LOCATION_PCT: Metric(
+        IMPACT_LOCATION_PCT,
+        _acs_unread,
+        title="Impact location",
+        unit="%",
+        text="Where the road user hit the ego at its first impact: across "
+        "its width from its right edge (0) to its left (100) on the "
+        "front or the rear, along its length from its rear (0) to its "
+        "front (100) on a side (Euro NCAP impact location); unread "
+        "until it hits one",
+        aggregation="last",
+    ),
+    IMPACT_FACE: Metric(
+        IMPACT_FACE,
+        _acs_unread,
+        title="Impact face",
+        text="The face of the ego hit at its first impact: 1 front, 2 "
+        "rear, 3 left, 4 right; unread until it hits a road user",
         aggregation="last",
     ),
     CRIME_TTC_S: Metric(

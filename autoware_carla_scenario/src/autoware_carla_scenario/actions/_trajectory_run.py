@@ -38,6 +38,7 @@ from ..trajectory.model import (
     TrajectoryTiming,
 )
 from ._departures import DepartureTimeline, TimelineVertex
+from ._speed_profile import SpeedRamp
 from ..utils.vehicles import as_vehicle
 from ..control_domain import ControlDomain, movement_of
 from .base import BaseAction, TickTiming
@@ -91,6 +92,15 @@ _GATE_DECELERATION_MPS2 = 2.0
 #: _AT_REST_WINDOW_S ends at rest: a vehicle there waits for its end time.
 _AT_REST_DISTANCE_M = 0.05
 _AT_REST_WINDOW_S = 0.5
+#: How far apart in time (s) a ``FOLLOW`` vehicle's plan samples its speed
+#: profile's ramp, besides every metre.
+_RAMP_PLAN_STEP_S = 0.1
+#: Below this speed (m/s) a ``FOLLOW`` vehicle whose speed profile has
+#: stopped is held on the brake where it is.
+_RAMP_HOLD_MPS = 0.3
+#: Within this (m) of where its stopped speed profile stands, a ``FOLLOW``
+#: vehicle is held on the brake.
+_RAMP_STOP_BAND_M = 0.3
 #: How far past now (s) a plan stamp may lie: a segment that is never
 #: finished (no speed to go at) is stamped this far off rather than at
 #: infinity.
@@ -218,11 +228,40 @@ class TrajectoryRun(BaseAction):
             action that hands it back to traffic at once (an adversarial
             manoeuvre, :meth:`~autoware_carla_scenario.traffic.driven.BackendDriven.resume_traffic`);
             a walker is stood still either way.
+        initial_speed: With *acceleration*, the speed (m/s) the run starts
+            the ramp from; ``None`` (default) takes the speed the entity has
+            when the run starts.
+        acceleration: Ramp the pace from *initial_speed* to *speed* at this
+            rate (m/s², > 0), up or down, rather than step to *speed* at
+            once (``None``, the default: as before).  Only for a run the
+            speed paces all the way: no time reference and no waypoint
+            conditions.  See **Speed profile** below.
+
+    **Speed profile.**  An untimed run (no time reference, no waypoint
+    conditions) goes at one speed, *speed* or the entity's own; given an
+    *acceleration* it ramps to it instead, from *initial_speed* (or the
+    entity's own speed), at exactly that rate on the scenario clock
+    (:class:`~._speed_profile.SpeedRamp`: ``s = v0 t ± ½ a t²``).  A
+    :class:`~.follow_speed.FollowSpeedAction` retimes a run under way the same
+    way, from the speed the profile has at that moment
+    (:meth:`_retime_path`): a target of 0 stops the entity on its path and
+    holds it there, still the run's (the run goes on until its *until*).
+    ``POSITION`` places the entity on that profile exactly; ``FOLLOW`` hands
+    the controller a plan stamped with it, measured from where the vehicle
+    was as the profile began (its ``time_indexed`` controller tracks the
+    plan's speed, with the profile's acceleration fed forward and a lag
+    behind it closed by its position term), so the vehicle's own powertrain
+    and brakes follow it a tick or two behind, and a vehicle that has come
+    to rest on a stopping profile is held on the brake; a walker is walked
+    at the profile's speed.
 
     Raises:
         ValueError: If a timing is given for an untimed trajectory, the
             initial distance offset is negative, not finite or a boolean, the
-            speed is negative, not finite or a boolean,
+            speed or the initial speed is negative, not finite or a boolean,
+            the acceleration is not positive, not finite or a boolean, an
+            acceleration is given with a time reference or waypoint
+            conditions, an initial speed without an acceleration,
             or *hidden_outside_trajectory* is asked for without ``POSITION``
             mode and a time reference.
     """
@@ -241,6 +280,11 @@ class TrajectoryRun(BaseAction):
     _hidden_outside: bool
     _stop_at_end: bool
     _given_speed: Optional[float]
+    _given_initial: Optional[float]
+    _acceleration: Optional[float]
+    _ramp: Optional[SpeedRamp]
+    _stepped: tuple[float, float, float]
+    _ramp_origin: Optional[float]
     _gated: bool
     _timeline: Optional[DepartureTimeline]
     _waiting: bool
@@ -282,6 +326,8 @@ class TrajectoryRun(BaseAction):
         hidden_outside_trajectory: bool = False,
         speed: Optional[float] = None,
         stop_at_end: bool = True,
+        initial_speed: Optional[float] = None,
+        acceleration: Optional[float] = None,
     ) -> None:
         if hidden_outside_trajectory and (
             time_reference is None
@@ -319,6 +365,13 @@ class TrajectoryRun(BaseAction):
                 raise ValueError(
                     f"speed must be finite and not negative, not {given_speed!r}"
                 )
+        _check_profile(
+            initial_speed,
+            acceleration,
+            time_reference is not None,
+            trajectory.is_gated,
+            trajectory.name,
+        )
         # An if statement, not a conditional expression: Codon does not take
         # a subclass for an Optional of its base there (docs/typecheck.md).
         ending: Optional[BaseCondition] = until
@@ -347,6 +400,13 @@ class TrajectoryRun(BaseAction):
         self._hidden_outside = hidden_outside_trajectory
         self._stop_at_end = stop_at_end
         self._given_speed = None if speed is None else float(speed)
+        self._given_initial = None if initial_speed is None else float(initial_speed)
+        self._acceleration = None if acceleration is None else float(acceleration)
+        self._ramp = None
+        # The last untimed POSITION step: (from, seconds, metres).
+        self._stepped = (-1.0, 0.0, 0.0)
+        # Where along the path a FOLLOW vehicle's profile started.
+        self._ramp_origin = None
         # Departure conditions other than times: the timeline engine.
         self._gated = trajectory.is_gated
         self._timeline = None
@@ -394,6 +454,9 @@ class TrajectoryRun(BaseAction):
         self._clock_start = 0.0
         self._distance = 0.0
         self._speed = 0.0
+        self._ramp = None
+        self._stepped = (-1.0, 0.0, 0.0)
+        self._ramp_origin = None
         self._follower = None
         self._released = False
         self._hidden = False
@@ -755,11 +818,16 @@ class TrajectoryRun(BaseAction):
             )
             self._clock_shift = self._clock_start - self._resolved.start_time
         velocity = actor.get_velocity()
-        self._speed = (
-            math.hypot(velocity.x, velocity.y)
-            if self._given_speed is None
-            else self._given_speed
-        )
+        own = math.hypot(velocity.x, velocity.y)
+        self._speed = own if self._given_speed is None else self._given_speed
+        self._ramp = None
+        self._ramp_origin = None
+        if self._acceleration is not None:
+            # The pace ramps from the initial speed (the entity's own unless
+            # given) to the cruise speed, on the scenario clock from now.
+            rate: float = self._acceleration
+            initial = own if self._given_initial is None else self._given_initial
+            self._ramp = SpeedRamp(self._elapsed, initial, self._speed, rate)
         if self._time_reference is None and self._speed < _STANDSTILL_MPS:
             logger.warning(
                 "%s: '%s' is standing still and %r has no "
@@ -779,6 +847,9 @@ class TrajectoryRun(BaseAction):
             )
         self._held_at = None
         self._waiting = False
+        # Where a speed profile's laps are counted from (_track).
+        self._progress = self._distance
+        self._last_here = self._distance
         if self._gated:
             self._begin_timeline()
         if self._following_mode is TrajectoryFollowingMode.FOLLOW and not _is_walker(
@@ -901,13 +972,22 @@ class TrajectoryRun(BaseAction):
                 vy=sample.vy / scale,
                 yaw_rate=sample.yaw_rate / scale,
             )
-        sample = resolved.at_distance(self._distance, self._speed)
+        sample = resolved.at_distance(self._distance, self._pace())
         # _distance is a running sum of speed * dt, so a path a whole number
         # of steps long can fall a hair short of its length on the step that
         # reaches it: the same tolerance as the timed branch above.
         if not resolved.closed and self._distance >= resolved.length - 1e-9:
             self._finished = True
-        self._distance += self._speed * tick_seconds(world)
+        ramp = self._ramp
+        dt = tick_seconds(world)
+        step = self._speed * dt
+        if ramp is not None:
+            # The profile's own distance over the tick, exactly: a ramp's
+            # speed changes within it.
+            profile: SpeedRamp = ramp
+            step = profile.distance_between(self._elapsed, self._elapsed + dt)
+        self._distance += step
+        self._stepped = (self._elapsed, dt, step)
         return sample
 
     def _drive(self, world: "carla.World", actor: "carla.Actor") -> None:
@@ -950,8 +1030,29 @@ class TrajectoryRun(BaseAction):
                 return
             self._finished = True
             return
+        ramp = self._ramp
+        along = here
+        if ramp is not None:
+            # Unwrapped across the laps of a closed path, as the profile's
+            # distance is.
+            along = self._track(here)
+            if self._ramp_origin is None:
+                # The profile starts where the vehicle is when it is first
+                # driven on it (the run's start, or a retime's).
+                started: SpeedRamp = ramp
+                self._ramp_origin = along - started.distance_at(self._elapsed)
+        if self._held_by_ramp(along, actor):
+            # Stopped on its path by its speed profile: held there on the
+            # brake, the controller's memory cleared for a later pull-away.
+            import typesafe_carla.carla as carla  # noqa: PLC0415
+
+            self._follower.reset()
+            as_vehicle(actor).apply_control(
+                carla.VehicleControl(throttle=0.0, brake=1.0)
+            )
+            return
         plan = (
-            self._plan(here)
+            self._plan(along)
             if self._timeline is None
             else self._timeline_plan(here, stop)
         )
@@ -999,6 +1100,10 @@ class TrajectoryRun(BaseAction):
         last = here + _PLAN_HORIZON_M
         if not resolved.closed:
             last = min(last, resolved.length)
+        ramp = self._ramp
+        if ramp is not None and self._time_reference is None:
+            profile: SpeedRamp = ramp
+            return self._profile_plan(here, profile)
         previous_us: Optional[int] = None
         while distance <= last + 1e-9:
             sample = resolved.at_distance(distance)
@@ -1021,6 +1126,155 @@ class TrajectoryRun(BaseAction):
             previous_us = stamp_us
             distance += step
         return plan
+
+    def _profile_plan(self, here: float, ramp: SpeedRamp) -> "_Plan":
+        """The path about *here*, stamped with the speed profile *ramp*, for
+        the controller: every point when the profile reaches it, measured
+        from where the vehicle was as the profile started
+        (:attr:`_ramp_origin`), so a vehicle that falls behind the profile
+        is shown how far (the controller's position term closes the gap);
+        a stopping profile's plan ends where it stands."""
+        from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+        from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
+
+        resolved = self._resolved
+        assert resolved is not None
+        origin = here if self._ramp_origin is None else self._ramp_origin
+        now = self._elapsed
+        # Before the profile's start, the plan goes back at its first speed.
+        before = max(ramp.initial, _STANDSTILL_MPS)
+        distances: list[float] = []
+        stamps: list[float] = []
+        distance = max(0.0, here - _PLAN_BEHIND_M)
+        last = here + _PLAN_HORIZON_M
+        if not resolved.closed:
+            last = min(last, resolved.length)
+        stops = ramp.stops
+        if stops:
+            last = min(last, origin + ramp.ramp_distance)
+        while distance <= last + 1e-9:
+            distances.append(distance)
+            distance += 1.0
+        first = distances[0] if distances else last
+        # And a point every _RAMP_PLAN_STEP_S of the ramp itself: metres
+        # apart, a slow ramp's speeds (the end of a stop) would be averaged
+        # over a metre, which at 1 m/s is a second of it.
+        tick = max(ramp.start, now - 1.0)
+        while tick < ramp.end:
+            along = origin + ramp.distance_at(tick)
+            if along > last:
+                break
+            if along >= first:
+                distances.append(along)
+            tick += _RAMP_PLAN_STEP_S
+        if stops and distances:
+            # The point it stands at, exactly.
+            distances.append(last)
+        distances = _spread(sorted(distances))
+        for along in distances:
+            into = along - origin
+            if into < 0.0:
+                stamps.append(ramp.start + into / before)
+                continue
+            took = ramp.time_into(into)
+            if took is None:
+                # Not reached: the profile stops a rounding error short.
+                stamps.append(now + _PLAN_FAR_S)
+            else:
+                seconds: float = took
+                stamps.append(min(ramp.start + seconds, now + _PLAN_FAR_S))
+        plan = Plan.empty()
+        previous_us: Optional[int] = None
+        for along, stamp in zip(distances, stamps):
+            sample = resolved.at_distance(along)
+            stamp_us = int(round(stamp * 1e6))
+            if previous_us is not None and stamp_us <= previous_us:
+                stamp_us = previous_us + 1
+            plan.append(
+                stamp_us,
+                Pose.from_xyz_yaw(
+                    sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
+                ),
+            )
+            previous_us = stamp_us
+        return plan
+
+    def _pace(self) -> float:
+        """The speed (m/s) an untimed run goes at now: its speed profile's,
+        or its one speed."""
+        ramp = self._ramp
+        if ramp is None:
+            return self._speed
+        profile: SpeedRamp = ramp
+        return profile.speed_at(self._elapsed)
+
+    def _held_by_ramp(self, here: float, actor: "carla.Actor") -> bool:
+        """Whether a ``FOLLOW`` vehicle at *here* is to stand on the brake
+        where its speed profile stopped it: the profile is at rest, and the
+        vehicle has (nearly) stopped or come within :data:`_RAMP_STOP_BAND_M`
+        of where the profile stands; until then the controller brings it
+        there."""
+        ramp = self._ramp
+        if ramp is None:
+            return False
+        profile: SpeedRamp = ramp
+        if not profile.at_rest(self._elapsed):
+            return False
+        velocity = actor.get_velocity()
+        if math.hypot(velocity.x, velocity.y) < _RAMP_HOLD_MPS:
+            return True
+        origin = here if self._ramp_origin is None else self._ramp_origin
+        return here >= origin + profile.ramp_distance - _RAMP_STOP_BAND_M
+
+    def _retime_path(self, target_speed: float, rate: float, at: float) -> str:
+        """Change the pace of the run under way from scenario time *at*: ramp
+        from the speed it has then to *target_speed* (m/s; 0 stops the entity
+        on its path) at *rate* (m/s²).  What a
+        :class:`~.follow_speed.FollowSpeedAction` asks of the action holding
+        the entity's longitudinal control (:meth:`BaseAction._retime_path`).
+
+        Returns:
+            ``""`` once retimed, else why the run cannot be: none under way,
+            or one its waypoints' times or conditions pace.
+        """
+        under_way = (
+            self.state is ActionState.START_TRANSITION
+            or self.state is ActionState.RUNNING
+        )
+        if not under_way or not self._begun or self._finished:
+            return f"{self.label} has no run under way"
+        if self._time_reference is not None:
+            return (
+                f"{self.label} is paced by its waypoints' times (a time "
+                "reference), not by a speed"
+            )
+        if self._gated:
+            return (
+                f"{self.label} has waypoint conditions, whose departures its "
+                "speed does not pace"
+            )
+        ramp = self._ramp
+        current = self._speed
+        if ramp is not None:
+            profile: SpeedRamp = ramp
+            current = profile.speed_at(at)
+        retimed = SpeedRamp(at, current, target_speed, rate)
+        # Measured from where the vehicle is when next driven (_drive).
+        self._ramp_origin = None
+        stepped_from, dt, step = self._stepped
+        if (
+            self._following_mode is TrajectoryFollowingMode.POSITION
+            and abs(stepped_from - at) <= 1e-9
+        ):
+            # Retimed after this tick's step was taken on the old pace (the
+            # card ticked after the routing action): the step is taken again
+            # on the new one, so the profile does not depend on which of the
+            # two ticks first.
+            self._distance += retimed.distance_between(at, at + dt) - step
+            self._stepped = (at, dt, retimed.distance_between(at, at + dt))
+        self._ramp = retimed
+        self._speed = float(target_speed)
+        return ""
 
     def _scenario_time_at(self, distance: float) -> float:
         """The scenario time at which a timed trajectory is *distance* along."""
@@ -1076,7 +1330,7 @@ class TrajectoryRun(BaseAction):
                 0.0, wanted - here
             )
         else:
-            speed = self._speed
+            speed = self._pace()
         steer_walker(actor, location, resolved, here, speed)
 
     # ------------------------------------------------------------------
@@ -1564,6 +1818,60 @@ def _vehicle_before_walker(walker: "carla.Actor") -> bool:
     except (AttributeError, RuntimeError):
         return False
     return found is not None
+
+
+def _spread(distances: list[float]) -> list[float]:
+    """Sorted *distances* less those within a centimetre of the one before:
+    a plan's points apart, so no segment of it has no length."""
+    out: list[float] = []
+    for distance in distances:
+        if out and distance - out[-1] < 0.01:
+            continue
+        out.append(distance)
+    return out
+
+
+def _check_profile(
+    initial_speed: Optional[float],
+    acceleration: Optional[float],
+    timed: bool,
+    gated: bool,
+    name: str,
+) -> None:
+    """Refuse a speed profile :class:`TrajectoryRun` could not follow: a
+    number out of range, an acceleration on a run that times or gates its
+    vertices (whose pace is not a speed), an initial speed with no
+    acceleration to ramp from it.
+
+    Raises:
+        ValueError: As :class:`TrajectoryRun` says.
+    """
+    if initial_speed is not None:
+        start: float = initial_speed
+        if isinstance(start, bool) or not math.isfinite(start) or start < 0.0:
+            raise ValueError(
+                f"initial_speed must be finite and not negative, not {start!r}"
+            )
+    if acceleration is None:
+        if initial_speed is not None:
+            raise ValueError(
+                "initial_speed is where an acceleration ramps from; give "
+                "acceleration too, or leave initial_speed out"
+            )
+        return
+    rate: float = acceleration
+    if isinstance(rate, bool) or not math.isfinite(rate) or rate <= 0.0:
+        raise ValueError(f"acceleration must be finite and positive, not {rate!r}")
+    if timed:
+        raise ValueError(
+            f"{name!r} is paced by its vertex times (a time reference); an "
+            "acceleration ramps a speed, so pass time_reference=None"
+        )
+    if gated:
+        raise ValueError(
+            f"{name!r} has waypoint conditions, which a speed profile does "
+            "not pace; an acceleration needs a path with none"
+        )
 
 
 def _gate_at(timeline: DepartureTimeline, k: int) -> BaseCondition:

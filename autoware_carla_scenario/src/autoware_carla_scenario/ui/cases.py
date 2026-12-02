@@ -29,8 +29,11 @@ Free of heavy imports: the viewer reads these on every page.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, TypeGuard
+
+from ..run_outputs import RUN_SUFFIXES
 
 # Whether a SLURM case's outcome is stale, compiled by the library check.
 from ..slurm.collect import _stale as _stale
@@ -59,6 +62,9 @@ from .case_paths import own_file
 from .case_paths import session_dir as session_dir
 from .case_paths import stem_order as stem_order
 
+# The largest case index and what a page shows of a string (#2767).
+from .case_paths import MAX_INDEX, display_text
+
 __all__ = [
     "SESSION_TYPES",
     "CaseFiles",
@@ -78,13 +84,44 @@ __all__ = [
 ]
 
 
+#: A JSON escape of a UTF-16 surrogate, which ``json.loads`` reads as a lone
+#: surrogate when it is not half of a pair.
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+
+#: The longest stem a SLURM manifest may give a case: every file the case
+#: writes (``{stem}{suffix}``, the longest of run_outputs's suffixes) keeps
+#: within NAME_MAX, so that looking for one fails as "not found" (#2767).
+_MAX_STEM = 255 - max(len(suffix) for suffix in RUN_SUFFIXES)
+
+
+def _displayable(value: Any) -> Any:
+    """*value*, a JSON document, with every lone surrogate in its strings
+    (keys and values) replaced by U+FFFD (:func:`~.case_paths.display_text`),
+    which a page cannot encode (#2767)."""
+    if isinstance(value, str):
+        return display_text(value)
+    if isinstance(value, list):
+        return [_displayable(item) for item in value]
+    if isinstance(value, dict):
+        return {display_text(k): _displayable(v) for k, v in value.items()}
+    return value
+
+
 def _read_json(path: Path | None) -> Any:
     """The JSON document at *path*, ``None`` when there is none (or no path)
-    or it cannot be read: ``ui.results`` and ``ui.scanner`` read with it too."""
+    or it cannot be read: ``ui.results`` and ``ui.scanner`` read with it too.
+    A lone surrogate it holds (``"\\udce9"``, as ``json.dumps`` writes a
+    string of a name that is not UTF-8) reads as U+FFFD (#2767)."""
     if path is None:
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        document = json.loads(text)
+        # Only a document with a surrogate's escape can hold a lone one: a
+        # file read as UTF-8 holds none of its own.
+        if _SURROGATE_ESCAPE.search(text):
+            return _displayable(document)
+        return document
     except (OSError, ValueError, RecursionError):
         # RecursionError: a document nested deeper than the parser recurses
         # (``"[" * 100000``), which must not break every page (#2543).
@@ -159,7 +196,8 @@ def _hydra_overrides(directory: Path) -> list[str]:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001 -- yaml.YAMLError, OSError, ValueError, ...
         return []
-    return [str(o) for o in data] if isinstance(data, list) else []
+    # A lone surrogate (YAML's ``"\\udce9"``) reads as U+FFFD (#2767).
+    return [display_text(str(o)) for o in data] if isinstance(data, list) else []
 
 
 def _multirun_task(directory: Path) -> list[str] | None:
@@ -295,8 +333,9 @@ def _manifest_cases(directory: Path) -> list[dict[str, Any]] | None:
     """A SLURM batch's manifest cases, by index; ``None`` when it has no
     manifest or one that is not what the launcher writes: ``cases`` not a
     list, or a case that is not an object with a whole-number ``index`` of
-    its own (0 or more).  One bad file must not break the session list
-    (#1726, #1964)."""
+    its own (0 to :data:`~.case_paths.MAX_INDEX`: a larger one makes its
+    outcome's file name longer than NAME_MAX, #2767).  One bad file must not
+    break the session list (#1726, #1964)."""
     manifest = _member_json(directory, "slurm", "manifest.json")
     if not isinstance(manifest, dict):
         return None
@@ -311,7 +350,7 @@ def _manifest_cases(directory: Path) -> list[dict[str, Any]] | None:
         if (
             not isinstance(index, int)
             or isinstance(index, bool)
-            or index < 0
+            or not 0 <= index <= MAX_INDEX
             or index in indices
         ):
             return None
@@ -323,7 +362,8 @@ def _manifest_stems(directory: Path, count: int) -> list[str | None] | None:
     """The stems a SLURM batch's manifest gives its cases, if it has one of
     *count* cases; ``None`` too when a stem is not a single safe path
     component (``..``, a separator: :func:`_safe`), which would name files
-    outside the batch's directory, and the stems are matched instead."""
+    outside the batch's directory, or one too long for its files' names
+    (``_MAX_STEM``, #2767), and the stems are matched instead."""
     cases = _manifest_cases(directory)
     if cases is None or len(cases) != count:
         return None
@@ -332,7 +372,7 @@ def _manifest_stems(directory: Path, count: int) -> list[str | None] | None:
         stem = case.get("stem")
         if not stem:
             stems.append(None)
-        elif isinstance(stem, str) and _safe(stem):
+        elif isinstance(stem, str) and _safe(stem) and len(stem) <= _MAX_STEM:
             stems.append(stem)
         else:
             return None
