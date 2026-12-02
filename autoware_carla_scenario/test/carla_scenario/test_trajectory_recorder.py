@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -476,6 +477,157 @@ def test_a_tick_with_or_without_an_angular_velocity_follows_the_schema() -> None
         _draft7_validator().validate(tick)
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_tick_with_a_value_that_is_not_finite_follows_the_schema(
+    tmp_path: Path, bad: float
+) -> None:
+    # orjson writes NaN and infinity as null; the schema, which readers in
+    # any language validate against, allows null there (#2762).
+    world = _World()
+    recorder = TrajectoryRecorder(tmp_path / "s.trajectory.jsonl")
+    recorder.start(world)
+    world.snapshot = [_ActorSnapshot(1, bad, bad, wz=bad)]
+    recorder.record(world, 0.0)
+    recorder.close()
+
+    (tick,) = [r for r in _lines(recorder.path) if r["type"] == "tick"]
+    assert tick["actors"][0][1] is None
+    assert tick["actors"][0][7] is None
+    assert tick["angular_velocity"]["1"][2] is None
+
+
+def test_the_schema_allows_null_in_every_number_of_a_state_a_vector_or_a_control() -> (
+    None
+):
+    tick = {
+        **_TICK,
+        "actors": [[1, None, None, None, None, None, None, None, None, None]],
+        "control": {"1": [None, None, None, 1]},
+        "angular_velocity": {"1": [None, None, None]},
+    }
+    _validator().validate(tick)
+    _draft7_validator().validate(tick)
+    # Never an id or a gear: those are integers, never NaN.
+    for bad in (
+        {**_TICK, "actors": [[None, 0.0, 1.0, 0.0, 0.0, 0.0, 90.0, 0.0, 0.0, 0.0]]},
+        {**_TICK, "control": {"1": [0.5, 0.0, 0.0, None]}},
+    ):
+        assert not _validator().is_valid(bad)
+        assert not _draft7_validator().is_valid(bad)
+
+
+class _NaNLight(_Light):
+    """A light whose head box and stop line CARLA reports as NaN."""
+
+    def get_light_boxes(self) -> list:
+        nan = float("nan")
+        return [
+            SimpleNamespace(
+                location=_vec(nan, 20.0, 5.0),
+                extent=_vec(0.2, float("inf"), 0.6),
+                rotation=_rot(nan),
+            )
+        ]
+
+    def get_stop_waypoints(self) -> list:
+        return [
+            SimpleNamespace(
+                transform=SimpleNamespace(
+                    location=_vec(5.0, float("-inf"), 0.0), rotation=_rot(float("nan"))
+                )
+            )
+        ]
+
+
+def test_records_with_values_that_are_not_finite_follow_the_schema(
+    tmp_path: Path,
+) -> None:
+    # A light's boxes and stops, a collision's impulse and a fallen walker's
+    # drop and tilt are written from floats CARLA may report as NaN or
+    # infinity: null in the file, which the schema allows (#2762).
+    nan = float("nan")
+    world = _World()
+    world.light = _NaNLight(9)
+    recorder = TrajectoryRecorder(tmp_path / "s.trajectory.jsonl")
+    recorder.start(world)
+    world.snapshot = [_ActorSnapshot(1, 0.0, 0.0)]
+    recorder.record(world, 0.0)
+    recorder.record_collision(
+        SimpleNamespace(
+            frame=100,
+            t=0.0,
+            actors=["a", "b"],
+            ids=[3, 4],
+            impulse=nan,
+            ego=False,
+            phase="start",
+            duration=None,
+        )
+    )
+    recorder.record_walker_fallen(
+        SimpleNamespace(frame=100, t=0.0, id=5, role="w", drop=nan, tilt=nan)
+    )
+    recorder.close()
+
+    records = {r["type"]: r for r in _lines(recorder.path)}
+    light = records["traffic_light"]
+    assert light["boxes"] == [[None, 20.0, 5.0, 0.2, None, 0.6, None]]
+    assert light["stops"] == [[5.0, None, 0.0, None]]
+    assert records["collision"]["impulse"] is None
+    assert records["walker_fallen"]["drop"] is None
+    assert records["walker_fallen"]["tilt"] is None
+
+
+def test_the_schema_keeps_ids_integers_and_plan_points_numbers() -> None:
+    # Integers are never NaN, and a plan point that is not finite is left out
+    # of the plan (ego_plan): none of these is null.
+    collision = {
+        "type": "collision",
+        "frame": 1,
+        "t": 0.0,
+        "actors": ["a", "b"],
+        "ids": [3, 4],
+        "impulse": None,
+        "ego": False,
+        "phase": "start",
+        "duration": None,
+    }
+    fallen = {
+        "type": "walker_fallen",
+        "frame": 1,
+        "t": 0.0,
+        "id": 5,
+        "role": "w",
+        "drop": None,
+        "tilt": None,
+    }
+    for good in (collision, fallen):
+        _validator().validate(good)
+        _draft7_validator().validate(good)
+    plan = {
+        "type": "plan",
+        "frame": 1,
+        "t": 0.0,
+        "actor": 1,
+        "step": 1,
+        "planned_at_us": 0,
+        "policy": "",
+        "inference_seconds": None,
+        "turn_indicator": 0,
+        "debug_scalars": {"x": None},
+        "points": [[0.0, 1.0, 2.0, 0.0, 90.0]],
+    }
+    _validator().validate(plan)
+    for bad in (
+        {**collision, "ids": [3, None]},
+        {**collision, "impulse": -1.0},
+        {**fallen, "id": None},
+        {**plan, "points": [[0.0, None, 2.0, 0.0, 90.0]]},
+    ):
+        assert not _validator().is_valid(bad)
+        assert not _draft7_validator().is_valid(bad)
+
+
 def test_ticks_without_vehicles_are_not_written(tmp_path: Path) -> None:
     world = _World()
     recorder = TrajectoryRecorder(tmp_path / "s.trajectory.jsonl")
@@ -523,6 +675,40 @@ def test_a_log_that_could_not_start_leaves_no_file(tmp_path: Path) -> None:
 
     assert not recorder.active
     assert not recorder.path.exists()
+
+
+def test_a_failing_start_removes_only_the_file_the_recorder_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A subclass writing elsewhere than its path (the live T4Scene's, built on
+    # os.devnull) turns the removal off; the base recorder removes its own
+    # file, and nothing else (#2762).  Path.unlink is spied: a removal that
+    # is not of the recorder's file fails the test without removing anything.
+    real_unlink = Path.unlink
+    own = tmp_path / "s.trajectory.jsonl"
+    unlinked: list[str] = []
+
+    def spy(self: Path, missing_ok: bool = False) -> None:
+        unlinked.append(str(self))
+        if self == own:
+            real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", spy)
+    recorder = TrajectoryRecorder(own)
+    recorder.start(_NoLightsWorld())
+    assert unlinked == [str(own)]
+    assert not own.exists()
+
+    class _Elsewhere(TrajectoryRecorder):
+        def _open(self):
+            return open(tmp_path / "elsewhere.jsonl", "wb", buffering=0)
+
+        def _discard_unstarted(self) -> None:
+            pass
+
+    unlinked.clear()
+    _Elsewhere(Path(os.devnull)).start(_NoLightsWorld())
+    assert unlinked == []
 
 
 class _FailingFile:

@@ -398,23 +398,35 @@ class TrajectoryRecorder:
         except Exception:
             opened = self._out is not None
             self._fail("could not start")
-            # A log that never started is no run's log (the runner neither
-            # keeps nor converts it): the file it was opened as goes too.
-            # Opened for writing, it held nothing of an earlier run's.
             if opened:
-                try:
-                    self.path.unlink(missing_ok=True)
-                except OSError:
-                    logger.warning(
-                        "Trajectory recording: removing %s failed",
-                        self.path,
-                        exc_info=True,
-                    )
+                self._discard_unstarted()
 
     def _open(self) -> IO[bytes]:
-        """The stream the records go to: the file at :attr:`path`."""
+        """The stream the records go to: the file at :attr:`path`.
+
+        A subclass whose stream is not that file overrides
+        :meth:`_discard_unstarted` too."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         return self.path.open("wb", buffering=0)
+
+    def _discard_unstarted(self) -> None:
+        """Remove what :meth:`_open` created for a log that never started.
+
+        A log that never started is no run's log (the runner neither keeps
+        nor converts it): the file :meth:`_open` opened goes too.  Opened for
+        writing, it held nothing of an earlier run's.  Only a file the
+        recorder created itself is removed: a subclass whose :meth:`_open`
+        writes elsewhere (the live T4Scene's recorder, built on
+        ``os.devnull``) overrides this, or a failing start would remove
+        ``/dev/null`` (#2762)."""
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning(
+                "Trajectory recording: removing %s failed",
+                self.path,
+                exc_info=True,
+            )
 
     def record(self, world: carla.World, elapsed: float) -> None:
         """Write the tick the world was just stepped to, at scenario time *elapsed*."""
