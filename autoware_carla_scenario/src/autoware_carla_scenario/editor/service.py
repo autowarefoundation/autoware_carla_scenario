@@ -89,7 +89,13 @@ from ..authoring.validator import (
     validate_document,
 )
 from ..serve_bind import check_port
-from .forms import field_present, parse_int_list, parse_params, parse_records
+from .forms import (
+    field_present,
+    merge_params,
+    parse_int_list,
+    parse_params,
+    parse_records,
+)
 from .parameter_fields import PARAMETERS_FIELD, sweep_fields, sweep_from_rows
 from .form_values import float_field, int_field
 from .gate_fields import (
@@ -1751,7 +1757,7 @@ class EditorService:
         spec = get_constraint_spec(node.type)
         if spec is None:
             raise EditorError(f"Unknown constraint type {node.type!r}.")
-        node.params.update(_parse(spec.fields, form))
+        merge_params(spec.fields, node.params, _parse(spec.fields, form))
 
     def delete_constraint(self, document: ScenarioDocument, node_id: str) -> None:
         """Remove a constraint subtree from whichever search holds it."""
@@ -1843,7 +1849,7 @@ class EditorService:
         action.overrides = action.type in OVERRIDING_ACTIONS and is_checked(
             form, "overrides"
         )
-        action.params.update(_parse(spec.fields, form))
+        merge_params(spec.fields, action.params, _parse(spec.fields, form))
 
     def delete_action(self, document: ScenarioDocument, action_id: str) -> None:
         """Remove an action, its trigger, and every condition that waited on it.
@@ -1993,7 +1999,7 @@ class EditorService:
         spec = get_condition_spec(node.type)
         if spec is None:
             raise EditorError(f"Unknown condition type {node.type!r}.")
-        node.params.update(_parse(spec.fields, form))
+        merge_params(spec.fields, node.params, _parse(spec.fields, form))
 
     def delete_condition(self, document: ScenarioDocument, node_id: str) -> None:
         """Remove a condition subtree from wherever it sits.
