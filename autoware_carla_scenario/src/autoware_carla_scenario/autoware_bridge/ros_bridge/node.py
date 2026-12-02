@@ -260,12 +260,15 @@ class ScenarioBridgeNode(Node):
         self._engage_requested = False
         # Whether the operation mode has read AUTONOMOUS since the engage was
         # requested: a mode that then drops out of it before readiness is
-        # reported is a transition that fell back, and frees the engage latch.
+        # reported, or while re-engaging after arrival (_reengaging), is a
+        # transition that fell back, and frees the engage latch.
         self._engage_saw_autonomous = False
         # Set when a re-route after arrival is engaged again (the route
         # cleared); cleared once AUTONOMOUS is engaged.  While set, an engage
         # whose transition falls back is retried as at startup, though
-        # readiness has been reported.
+        # readiness has been reported.  It may stay set (a set given up on,
+        # auto_engage off) harmlessly: _follow_engage acts only on an engage
+        # requested.
         self._reengaging = False
         self._readiness_inflight = False
         self._readiness_reported = False
@@ -411,8 +414,10 @@ class ScenarioBridgeNode(Node):
             .get_parameter_value()
             .double_value
         )
-        # Rejected change_route_points calls for one re-route before it is given
-        # up on (the route Autoware drives then stays the one it had).
+        # Rejected requests for one re-route before it is given up on:
+        # change_route_points calls (the route Autoware drives then stays the
+        # one it had), or, after arrival, clear_route and set_route_points
+        # calls together (a set given up on leaves Autoware without a route).
         self._reroute_max_attempts = (
             self.declare_parameter("reroute_max_attempts", 10)
             .get_parameter_value()
@@ -901,15 +906,21 @@ class ScenarioBridgeNode(Node):
                 self._reroute_rejections += 1
                 if self._reroute_rejections >= self._reroute_max_attempts:
                     self._abandoned_version = self._route_request_version
-                    outcome = (
-                        "Autoware is left without a route"
-                        if latch == "_route_requested"
-                        else "Autoware keeps the route it has"
-                    )
+                    if latch == "_reroute_requested":
+                        what = label
+                        outcome = "Autoware keeps the route it has"
+                    else:
+                        # The clear's and the set's rejections count together.
+                        what = "a re-route's route clear/set"
+                        outcome = (
+                            "Autoware is left without a route"
+                            if latch == "_route_requested"
+                            else "Autoware keeps the route it has"
+                        )
                     self.get_logger().error(
-                        f"{label} to mission {self._route_request_version} rejected "
-                        f"{self._reroute_rejections} times ({detail}); giving up on "
-                        f"it -- {outcome}"
+                        f"{what} to mission {self._route_request_version} rejected "
+                        f"{self._reroute_rejections} times (last: {label}, {detail}); "
+                        f"giving up on it -- {outcome}"
                     )
                     return
         self.get_logger().warning(f"{label} rejected ({detail}); will retry")

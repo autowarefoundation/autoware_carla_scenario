@@ -661,6 +661,7 @@ def test_a_rejected_set_after_arrival_is_retried_then_given_up_on(
     assert len(_route_calls(node)) == 3
     errors = [m for level, m in node.logger.records if level == "error"]
     assert len(errors) == 1 and "giving up" in errors[0]
+    assert "a re-route's route clear/set to mission 2 rejected 2 times" in errors[0]
     assert "without a route" in errors[0]
 
     # A later re-route is set afresh.
