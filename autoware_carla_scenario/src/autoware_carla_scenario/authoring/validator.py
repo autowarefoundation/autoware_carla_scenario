@@ -31,7 +31,7 @@ from .models import (
     actor_kind,
     condition_refs,
 )
-from ..route.model import anchor_problem, parse_route_search
+from ..route.model import anchor_problem, parse_anchor, parse_cross, parse_route_search
 from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
@@ -3283,6 +3283,53 @@ def _route_sets_goal(document: ScenarioDocument) -> bool:
     return document.route is not None and document.route.ego_goal
 
 
+def _crossing_unasked(
+    route: RouteSearch,
+    junction: int,
+    approach: str,
+    turn: Optional[str],
+    path: Optional[int],
+) -> Optional[str]:
+    """Why a place where the path from *approach* (turning *turn*, the
+    *path*-th) through junction *junction* crosses the ego's route may not
+    exist on every match -- the route search does not ask for it with
+    ``crosses: yes`` -- or ``None`` when it does (or there is no such
+    junction, reported elsewhere)."""
+    segments = [s for s in route.segments if s.kind == "junction"]
+    if junction < 0 or junction >= len(segments):
+        return None
+    for entry in segments[junction].paths:
+        if entry.approach != approach or (turn is not None and entry.turn != turn):
+            continue
+        if entry.path != path:
+            continue
+        if entry.crosses == "yes":
+            return None
+    turning = "" if turn is None else f", turn: {turn}"
+    which = "" if path is None else f", path: {path}"
+    return (
+        f"where the path from the {approach} through junction {junction} "
+        "crosses the route is found on the map, and the route search does not "
+        f"ask for one: a match whose path does not cross is refused when the "
+        f"case runs. Add {{approach: {approach}{turning}{which}, crosses: "
+        f'"yes"}} to junction {junction}\'s paths'
+    )
+
+
+def _anchor_crossing_unasked(route: RouteSearch, anchor: Any) -> Optional[str]:
+    """:func:`_crossing_unasked` for a ``cross:`` route anchor."""
+    if anchor is None or not str(anchor).strip():
+        return None
+    try:
+        kind, index, end = parse_anchor(str(anchor))
+        if kind != "cross":
+            return None
+        approach, turn, path = parse_cross(end)
+    except ValueError:
+        return None
+    return _crossing_unasked(route, index, approach, turn, path)
+
+
 def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     """Check a logical scenario's route search, and everything measured on it.
 
@@ -3352,6 +3399,22 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 )
             if problem is not None:
                 out.error(where, f"Route vertex {number}: {problem}.", owner)
+                continue
+            unasked = _anchor_crossing_unasked(route, row.get("anchor"))
+            if (
+                unasked is None
+                and row.get("kind") == "crossing"
+                and row.get("origin") == "cross"
+            ):
+                unasked = _crossing_unasked(
+                    route,
+                    int(row["junction"]),
+                    str(row["approach"]),
+                    row.get("turn"),
+                    row.get("path"),
+                )
+            if unasked is not None:
+                out.warn(where, f"Route vertex {number}: {unasked}.", owner)
 
     for index, action in enumerate(document.actions):
         params = action.params
@@ -3429,6 +3492,9 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             if problem is not None:
                 out.error(node.id, f"Route progress: {problem}.", node.id)
                 continue
+            unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
+            if unasked is not None:
+                out.warn(node.id, f"Route progress: {unasked}.", node.id)
             _check_route_progress_bounds(out, node, route)
 
 

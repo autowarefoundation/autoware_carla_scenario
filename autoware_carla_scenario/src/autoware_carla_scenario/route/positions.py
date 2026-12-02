@@ -58,9 +58,6 @@ __all__ = [
     "route_base_s",
 ]
 
-#: The most junction lanelets one path through a junction is followed over.
-_MAX_PATH_LANELETS = 8
-
 RoutePose = Union[
     RouteLanePose,
     RouteOppositePose,
@@ -175,29 +172,9 @@ def _chosen_member(
 def _path_lanelets(
     frame: RouteFrame, first: ConstLanelet
 ) -> tuple[list[ConstLanelet], int]:
-    """The lanelets of the path through a junction entered by *first*: the
-    lanelet before it (when there is one), its junction lanelets, the one
-    after them; and how many come before *first*."""
-    features = frame.features
-    lanelets: list[ConstLanelet] = []
-    before = 0
-    previous = features.straightest_previous(first)
-    if previous is not None:
-        entering: ConstLanelet = previous
-        lanelets.append(entering)
-        before = 1
-    lanelets.append(first)
-    current = first
-    for _ in range(_MAX_PATH_LANELETS):
-        following = features.straightest_following(current)
-        if following is None:
-            break
-        nxt: ConstLanelet = following
-        lanelets.append(nxt)
-        if not features.is_junction(nxt):
-            break
-        current = nxt
-    return lanelets, before
+    """The lanelets of the path through a junction entered by *first*
+    (:meth:`~.geometry.MapFeatures.path_lanelets`)."""
+    return frame.features.path_lanelets(first)
 
 
 def crossing_path(

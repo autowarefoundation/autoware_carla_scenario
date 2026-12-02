@@ -191,7 +191,7 @@ one to four consecutive lanelets carrying `turn_direction`:
 | `crossing_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a lanelet of the same junction, entering it **from that approach, conflicts** with the ego's way (see *Junctions* below). |
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
-| `paths` | list of `{approach, turn, before, after, path}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. |
+| `paths` | list of `{approach, turn, before, after, path, crosses}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). |
 
 Unknown keys are refused (`extra="forbid"`), so a typo is an error, not a
 silently ignored constraint. A junction segment does not take lane keys and
@@ -311,7 +311,11 @@ thing on every map:
 
 The last two are placed on the map's geometry, once a run: the validator
 checks their junction index; a path that does not cross the route (or a
-junction with no such path) is refused when the anchor is first used.
+junction with no such path) is refused when the anchor is first used. Ask
+for the path with `crosses: "yes"` in the junction segment's `paths`
+(`{approach: right, turn: straight, crosses: "yes"}`) and the search leaves
+such matches out; the validator warns where a `cross:` anchor or an
+`origin=cross` vertex names a path the search does not ask that of.
 Which to use:
 
 * **Something measured along the ego's route from where another road's path
@@ -1239,7 +1243,17 @@ dead end); `after` the road after its junction lanelets, walked on through
 the straightest successor to the next junction (or a dead end); each walked
 no further than **500 m**. A crossing pose at `distance` -D (before the
 junction) or T + D (past its junction lanelets, T long) lies D m into that
-road. A `crossing` *pose* takes any member
+road. Its `crosses: yes` (`no`) needs that same path's centreline -- the
+lanelet before the junction, its junction lanelets, the one after, each the
+straightest, as a crossing pose walks it -- to cross (not to cross) the
+ego's way: the centrelines of the ego's junction lanelets and of the lanelets
+it enters from and leaves onto. "From the opposite, straight" is not always
+a path that crosses a left turn: on a junction whose oncoming lanes split,
+the conflicting oncoming path may be another one, and the straight one stays
+clear of the ego's turn. `origin=cross` and a `cross:K:...` anchor on a path
+that does not cross the route are refused when the case runs; `crosses: yes`
+keeps such matches out of the search (the validator warns where a document
+uses them without it). A `crossing` *pose* takes any member
 from that approach, of that turn if it names one (conflicting ones first,
 then the lowest id), or the `path`-th of them from the left; a match with
 fewer such members leaves a pose naming a later one unresolved.

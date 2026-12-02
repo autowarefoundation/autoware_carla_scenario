@@ -279,6 +279,12 @@ class JunctionPathSpec:
             many, and *before* and *after* bound that one's reach -- what a
             crossing pose naming it (its ``path``) is placed on.  ``None``:
             the one a crossing pose naming none takes.
+        crosses: One of :data:`TRISTATE`: whether the centreline of that one
+            path (the one *before* and *after* bound) crosses the ego's way
+            through the junction -- the centrelines of its junction lanelets
+            and of the lanelets it enters from and leaves onto -- so a
+            crossing pose with ``origin=cross`` or a ``cross:`` anchor on it
+            resolves (``yes``), or does not (``no``).
     """
 
     approach: str = "left"
@@ -286,6 +292,7 @@ class JunctionPathSpec:
     before: Range = field(default_factory=Range)
     after: Range = field(default_factory=Range)
     path: Optional[int] = None
+    crosses: str = "any"
 
 
 @dataclass(frozen=True)
@@ -364,7 +371,7 @@ _JUNCTION_KEYS = {
 
 def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
     """A junction segment's ``paths``: a list of ``{approach, turn[, before,
-    after]}``."""
+    after, path, crosses]}``."""
     if raw is None:
         return ()
     if not isinstance(raw, Sequence) or isinstance(raw, str):
@@ -374,7 +381,9 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
         at = f"{where}[{i}]"
         if not isinstance(item, Mapping):
             raise ValueError(f"{at} must be a mapping, got {item!r}")
-        unknown = sorted(set(item) - {"approach", "turn", "before", "after", "path"})
+        unknown = sorted(
+            set(item) - {"approach", "turn", "before", "after", "path", "crosses"}
+        )
         if unknown:
             raise ValueError(f"{at}: a path does not take {unknown}")
         approach = _choice(
@@ -395,7 +404,12 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
             which = int(raw_path)
         out.append(
             JunctionPathSpec(
-                approach=approach, turn=turn, before=before, after=after, path=which
+                approach=approach,
+                turn=turn,
+                before=before,
+                after=after,
+                path=which,
+                crosses=_tristate(f"{at}.crosses", item.get("crosses")),
             )
         )
     return tuple(out)

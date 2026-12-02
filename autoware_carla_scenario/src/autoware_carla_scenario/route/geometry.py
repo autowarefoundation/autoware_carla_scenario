@@ -89,7 +89,12 @@ __all__ = [
     "approach_of",
     "junction_turn",
     "paths_from_left",
+    "polylines_cross",
 ]
+
+#: The most lanelets a path through a junction is walked over: the lanelet
+#: before it, its junction lanelets, the one after (:meth:`MapFeatures.path_lanelets`).
+MAX_PATH_LANELETS = 8
 
 #: A stop line further than this (m) beyond a lanelet's end is not on it.
 _ON_STOP_LINE_M = 0.1
@@ -221,6 +226,42 @@ def _segment_intersection(
     if -1e-9 <= a <= 1.0 + 1e-9 and -1e-9 <= b <= 1.0 + 1e-9:
         return a, b
     return None
+
+
+def polylines_cross(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> bool:
+    """Whether the polylines *a* and *b* (map frame) cross or touch."""
+    for i in range(len(a) - 1):
+        ax0 = min(a[i][0], a[i + 1][0])
+        ax1 = max(a[i][0], a[i + 1][0])
+        ay0 = min(a[i][1], a[i + 1][1])
+        ay1 = max(a[i][1], a[i + 1][1])
+        for j in range(len(b) - 1):
+            if (
+                max(b[j][0], b[j + 1][0]) < ax0 - 1e-9
+                or min(b[j][0], b[j + 1][0]) > ax1 + 1e-9
+                or max(b[j][1], b[j + 1][1]) < ay0 - 1e-9
+                or min(b[j][1], b[j + 1][1]) > ay1 + 1e-9
+            ):
+                continue
+            if _segment_intersection(a[i], a[i + 1], b[j], b[j + 1]) is not None:
+                return True
+    return False
+
+
+def _joined_centreline(lanelets: Sequence[ConstLanelet]) -> list[tuple[float, float]]:
+    """The centrelines of consecutive *lanelets* joined into one polyline
+    (map frame), a point shared by two lanelets kept once."""
+    points: list[tuple[float, float]] = []
+    for lanelet in lanelets:
+        for point in _centreline(lanelet):
+            if (
+                points
+                and math.hypot(point[0] - points[-1][0], point[1] - points[-1][1])
+                < 1e-9
+            ):
+                continue
+            points.append(point)
+    return points
 
 
 def _project_on_segment(
@@ -436,6 +477,37 @@ class MapFeatures:
         return _straightest(
             self.graph.following(lanelet), _end_heading(lanelet), ahead=True
         )
+
+    def path_lanelets(self, first: ConstLanelet) -> tuple[list[ConstLanelet], int]:
+        """The lanelets of the path through a junction entered by *first*
+        (its first junction lanelet): the lanelet before it (when there is
+        one), its junction lanelets, the one after them -- each the
+        straightest; and how many come before *first* (0 or 1)."""
+        lanelets: list[ConstLanelet] = []
+        before = 0
+        previous = self.straightest_previous(first)
+        if previous is not None:
+            entering: ConstLanelet = previous
+            lanelets.append(entering)
+            before = 1
+        lanelets.append(first)
+        current = first
+        for _hop in range(MAX_PATH_LANELETS):
+            following = self.straightest_following(current)
+            if following is None:
+                break
+            nxt: ConstLanelet = following
+            lanelets.append(nxt)
+            if not self.is_junction(nxt):
+                break
+            current = nxt
+        return lanelets, before
+
+    def path_centreline(self, first: ConstLanelet) -> list[tuple[float, float]]:
+        """The centreline (map frame) of the path through a junction entered
+        by *first* (:meth:`path_lanelets`), joined into one polyline."""
+        lanelets, _before = self.path_lanelets(first)
+        return _joined_centreline(lanelets)
 
     def _walk(
         self, own: LaneSpan, limit: float, forward: bool, skip: dict[int, LaneSpan]
