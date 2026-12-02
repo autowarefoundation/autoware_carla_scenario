@@ -84,34 +84,33 @@ class VehicleLightsAction(BaseAction):
             once=once,
             overrides=overrides,
         )
-        for name, setting in (
-            ("low_beam", low_beam),
-            ("high_beam", high_beam),
-            ("position", position),
-            ("fog", fog),
-        ):
-            if setting not in LIGHT_SETTINGS:
-                raise ValueError(
-                    f"VehicleLightsAction: {name} must be one of "
-                    f"{list(LIGHT_SETTINGS)}, got {setting!r}"
-                )
         self._entity_name = str(entity_name)
         self._low_beam = low_beam
         self._high_beam = high_beam
         self._position = position
         self._fog = fog
+        for name, setting in self._lights():
+            if setting not in LIGHT_SETTINGS:
+                raise ValueError(
+                    f"VehicleLightsAction: {name} must be one of "
+                    f"{list(LIGHT_SETTINGS)}, got {setting!r}"
+                )
+
+    def _lights(self) -> list[tuple[str, str]]:
+        """Each light, by name, with how the action sets it."""
+        return [
+            ("low_beam", self._low_beam),
+            ("high_beam", self._high_beam),
+            ("position", self._position),
+            ("fog", self._fog),
+        ]
 
     @property
     def settings(self) -> dict[str, str]:
         """Each light the action switches, by name, and how; one it leaves
         ``unchanged`` is not named."""
         named: dict[str, str] = {}
-        for name, setting in (
-            ("low_beam", self._low_beam),
-            ("high_beam", self._high_beam),
-            ("position", self._position),
-            ("fog", self._fog),
-        ):
+        for name, setting in self._lights():
             if setting != "unchanged":
                 named[name] = setting
         return named

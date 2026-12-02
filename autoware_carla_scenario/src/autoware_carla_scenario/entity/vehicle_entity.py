@@ -326,21 +326,32 @@ MOTORCYCLE_BASE_TYPE: str = "motorcycle"
 ANY_MOTORCYCLE: str = ""
 
 
-def is_motorcycle_blueprint(blueprint: "carla.ActorBlueprint") -> bool:
-    """Whether *blueprint* is a motorcycle's: its ``base_type`` says so."""
+def _has_base_type(blueprint: "carla.ActorBlueprint", base_type: str) -> bool:
+    """Whether *blueprint*'s ``base_type`` attribute is *base_type* (lower
+    case), whatever its case."""
     if not blueprint.has_attribute("base_type"):
         return False
-    base_type = blueprint.get_attribute("base_type").as_str()
-    return base_type.lower() == MOTORCYCLE_BASE_TYPE
+    return blueprint.get_attribute("base_type").as_str().lower() == base_type
+
+
+def _blueprints_of_base_type(world: "carla.World", base_type: str) -> list[str]:
+    """The ids of *world*'s vehicle blueprints of *base_type*
+    (:func:`_has_base_type`), sorted."""
+    found: list[str] = []
+    for blueprint in world.get_blueprint_library().filter("vehicle.*"):
+        if _has_base_type(blueprint, base_type):
+            found.append(str(blueprint.id))
+    return sorted(found)
+
+
+def is_motorcycle_blueprint(blueprint: "carla.ActorBlueprint") -> bool:
+    """Whether *blueprint* is a motorcycle's: its ``base_type`` says so."""
+    return _has_base_type(blueprint, MOTORCYCLE_BASE_TYPE)
 
 
 def motorcycle_blueprints(world: "carla.World") -> list[str]:
     """The ids of *world*'s motorcycle blueprints, sorted."""
-    found: list[str] = []
-    for blueprint in world.get_blueprint_library().filter("vehicle.*"):
-        if is_motorcycle_blueprint(blueprint):
-            found.append(str(blueprint.id))
-    return sorted(found)
+    return _blueprints_of_base_type(world, MOTORCYCLE_BASE_TYPE)
 
 
 def resolve_motorcycle_type(world: "carla.World", vehicle_type: str) -> str:
@@ -460,19 +471,12 @@ ANY_BICYCLE: str = ""
 
 def is_bicycle_blueprint(blueprint: "carla.ActorBlueprint") -> bool:
     """Whether *blueprint* is a bicycle's: its ``base_type`` says so."""
-    if not blueprint.has_attribute("base_type"):
-        return False
-    base_type = blueprint.get_attribute("base_type").as_str()
-    return base_type.lower() == BICYCLE_BASE_TYPE
+    return _has_base_type(blueprint, BICYCLE_BASE_TYPE)
 
 
 def bicycle_blueprints(world: "carla.World") -> list[str]:
     """The ids of *world*'s bicycle blueprints, sorted."""
-    found: list[str] = []
-    for blueprint in world.get_blueprint_library().filter("vehicle.*"):
-        if is_bicycle_blueprint(blueprint):
-            found.append(str(blueprint.id))
-    return sorted(found)
+    return _blueprints_of_base_type(world, BICYCLE_BASE_TYPE)
 
 
 def resolve_bicycle_type(world: "carla.World", vehicle_type: str) -> str:
