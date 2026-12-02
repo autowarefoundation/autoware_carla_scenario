@@ -333,6 +333,15 @@ def _split_trailing_ref(url: str) -> tuple[str, str]:
     return url[:at], url[at + 1 :]
 
 
+def _on_host(host: str, domain: str) -> bool:
+    """Whether *host* (lower-case, as ``SplitResult.hostname`` gives it) is
+    *domain* or one of its subdomains (``www.github.com``); a fully qualified
+    host's one trailing dot (``github.com.``) is not part of the name."""
+    if host.endswith("."):
+        host = host[:-1]
+    return host == domain or host.endswith("." + domain)
+
+
 def _normalise_web_url(url: str) -> tuple[str, str, str]:
     """Return ``(repo_url, ref, path)`` for a browser URL, or the URL unchanged.
 
@@ -345,12 +354,14 @@ def _normalise_web_url(url: str) -> tuple[str, str, str]:
         return url, "", ""
 
     segments = [segment for segment in parts.path.split("/") if segment]
+    # The host alone, lower-cased: no userinfo, no port, any case (#2729).
+    host = parts.hostname or ""
 
     # How many leading segments name the repository itself.  Two everywhere --
     # owner and name -- plus HuggingFace's optional repo-type prefix.
     repo_len = 2
     if (
-        parts.netloc.endswith("huggingface.co")
+        _on_host(host, "huggingface.co")
         and segments[:1]
         and (segments[0] in _HF_REPO_PREFIXES)
     ):
@@ -362,8 +373,8 @@ def _normalise_web_url(url: str) -> tuple[str, str, str]:
     # on those two hosts: there a ``-`` is a directory inside the viewed path.
     marker = -1
     gitlab_like = not (
-        parts.netloc.endswith("github.com")
-        or parts.netloc.endswith("huggingface.co")
+        _on_host(host, "github.com")
+        or _on_host(host, "huggingface.co")
         or (len(segments) > repo_len and segments[repo_len] in _WEB_VIEW_SEGMENTS)
     )
     if gitlab_like:
@@ -395,7 +406,7 @@ def _normalise_web_url(url: str) -> tuple[str, str, str]:
         segments[repo_len] == "src"
         and len(rest) >= 2
         and rest[0] in _GITEA_REF_KINDS
-        and not parts.netloc.lower().endswith(_BITBUCKET_HOST)
+        and not _on_host(host, _BITBUCKET_HOST)
     ):
         # Gitea/Forgejo: `src/<kind>/<ref>/<path...>`.
         rest = rest[1:]

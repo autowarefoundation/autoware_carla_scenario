@@ -15,8 +15,11 @@ from autoware_carla_scenario import environment
 from autoware_carla_scenario.environment import (
     PinSource,
     RunEnvironment,
+    _package_pin,
     _pin,
     _source,
+    _source_members,
+    _source_record,
     capture,
     write,
 )
@@ -196,6 +199,52 @@ def test_a_local_directory_names_its_subdirectory(tmp_path: Path) -> None:
     )
     assert source.kind == "editable"
     assert source.path == str(tmp_path / "pkg")
+
+
+def test_a_hook_s_git_variables_do_not_name_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # git exports GIT_DIR / GIT_INDEX_FILE to a hook; a run started from one
+    # records the editable checkout's own commit, not the hook's (#2729).
+    import subprocess
+
+    own = _git_checkout(tmp_path / "own", dirty=False)
+    _git_checkout(tmp_path / "hook", dirty=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path / "hook"), "-c", "user.name=t"]
+        + ["-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        + ["commit", "-q", "-am", "two"],
+        check=True,
+        capture_output=True,
+    )
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "hook" / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "hook" / ".git" / "index"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path / "hook"))
+    source = _source(
+        _Dist({"url": (tmp_path / "own").as_uri(), "dir_info": {"editable": True}})  # type: ignore[arg-type]
+    )
+    assert (source.commit, source.dirty) == (own, False)
+
+
+def test_a_status_that_fails_records_the_dirty_state_as_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A `git status` that timed out is not a clean checkout (#2729).
+    def git(path: Path, *args: str) -> str | None:
+        return "abc" if args[0] == "rev-parse" else None
+
+    monkeypatch.setattr(environment, "_git", git)
+    dist = _Dist({"url": tmp_path.as_uri(), "dir_info": {"editable": True}})
+    assert ("dirty", "null") in _source_members(dist.read_text("direct_url.json"))
+    source = _source(dist)  # type: ignore[arg-type]
+    assert (source.commit, source.dirty) == ("abc", None)
+    record = _source_record(source)
+    assert record["dirty"] is None and json.loads(json.dumps(record)) == record
+    line = f"a==1.0  # editable from {tmp_path}, git abc, uncommitted changes unknown"
+    assert _pin("a", "1.0", source) == line
+    assert _package_pin({"name": "a", "version": "1.0", "source": record}) == line
+    # So the environment id is not a clean checkout's either.
+    assert line != _pin("a", "1.0", PinSource(**{**vars(source), "dirty": False}))
 
 
 # -- What capture() reads and write() writes, pinned (#2112) ------------------

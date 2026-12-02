@@ -77,7 +77,8 @@ A run that raised writes no `{ScenarioName}_requirements.lock` nor
 [Usage](usage.md)), so `context.json` names the
 environment in brief under `environment_pin`: the lock's id, and the
 framework's and the scenario's package with their version, how they were
-installed, and the commit and uncommitted changes (`dirty`) of a checkout.
+installed, and the commit and uncommitted changes (`dirty`; `null` when git
+could not tell) of a checkout.
 It is `null` when the environment cannot be read; the report is written all
 the same.
 

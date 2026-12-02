@@ -45,8 +45,9 @@ class PinSource:
     the ``vcs``, the ``commit`` and the revision that was ``requested``;
     ``archive`` with the ``url`` and its ``hashes``; ``editable`` / ``local``
     with the directory (``path``), and its git ``commit`` and uncommitted
-    changes (``dirty``) when it is a checkout.  A ``subdirectory`` -- the
-    project inside a monorepo -- is kept where the URL does not name it.
+    changes (``dirty``; ``None`` when git could not tell) when it is a
+    checkout.  A ``subdirectory`` -- the project inside a monorepo -- is kept
+    where the URL does not name it.
     An empty field is one the source does not have.
     """
 
@@ -56,7 +57,7 @@ class PinSource:
     commit: str = ""
     requested: Optional[str] = None
     path: Optional[str] = None
-    dirty: bool = False
+    dirty: Optional[bool] = False
     subdirectory: str = ""
     hashes: Dict[str, str] = field(default_factory=dict)
 
@@ -93,8 +94,12 @@ def pin(name: str, version: str, source: PinSource) -> str:
     if kind == "editable" or kind == "local":
         state = ""
         if source.commit:
-            state = f", git {source.commit}" + (
-                " with uncommitted changes" if source.dirty else ""
-            )
+            state = f", git {source.commit}"
+            dirty = source.dirty
+            if dirty is None:
+                # git did not answer (#2729): not known to be clean.
+                state += ", uncommitted changes unknown"
+            elif dirty:
+                state += " with uncommitted changes"
         return f"{name}=={version}  # {kind} from {source.path}{state}"
     return f"{name}=={version}"

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional
 
+from ..git_env import git_environment
 from .requirements_pin import canonical_name
 
 __all__ = [
@@ -151,6 +152,8 @@ def _git(repo: Path, *args: str) -> Optional[str]:
     try:
         result = subprocess.run(  # noqa: S603
             ["git", "-C", str(repo), *args],
+            # Not a hook's repository (git_env, #2729).
+            env=git_environment(),
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -376,7 +379,14 @@ def _resolve_git_pin(source_root: Path) -> Optional[Pin]:
 
     warnings: list[str] = []
     dirty = _git(source_root, "status", "--porcelain", "--", str(source_root))
-    if dirty:
+    if dirty is None:
+        # A status that failed or timed out is not a clean checkout (#2729).
+        warnings.append(
+            "Could not tell whether the framework checkout has uncommitted "
+            f"changes (git status failed); the exported package pins commit "
+            f"{commit[:12]}, which may not contain them."
+        )
+    elif dirty:
         warnings.append(
             "The framework checkout has uncommitted changes; the exported "
             f"package pins commit {commit[:12]}, which does not contain them."
