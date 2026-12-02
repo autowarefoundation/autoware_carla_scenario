@@ -66,9 +66,12 @@ def select_default_client() -> None:
 
     Takes effect only before ``typesafe_carla.carla`` is first imported in the
     process; it is set in the environment, so every child process (a SLURM
-    worker, a Codon build) inherits it.
+    worker, a Codon build) inherits it.  An empty or blank value counts as
+    unset (#2778): typesafe_carla would read it as its own default,
+    ``ue5-dev``.
     """
-    os.environ.setdefault(CARLA_REF_ENV, DEFAULT_CARLA_REF)
+    if not os.environ.get(CARLA_REF_ENV, "").strip():
+        os.environ[CARLA_REF_ENV] = DEFAULT_CARLA_REF
 
 
 def version_family(version: str) -> str:

@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from .case_paths import is_index
+
 __all__ = [
     "HYDRA_PREFIXES",
     "METRICS",
@@ -334,8 +336,10 @@ def _bucket_order(labels: set[str]) -> list[str]:
 
 
 def _case_number(label: str) -> tuple[int, str]:
+    # A case index (is_index), as /compare/runs reads one: more digits than
+    # int() converts (4300) are none, rather than an error (#2767).
     number = label.rpartition("#")[2]
-    return (int(number), label) if number.isascii() and number.isdigit() else (0, label)
+    return (int(number), label) if is_index(number) else (0, label)
 
 
 def _bucket_of(buckets: dict[str, str], attribute: str | None) -> str:

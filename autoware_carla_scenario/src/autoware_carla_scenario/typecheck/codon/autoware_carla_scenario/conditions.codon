@@ -839,8 +839,8 @@ class CollisionCondition(BaseCondition):
 
     def __init__(self, min_impulse: float = 0.0, target = None,
                  target_type: CollisionTargetType = CollisionTargetType(""),  # ANY
-                 *_kw, label = _Required()):
-        _keyword_only(_kw, "CollisionCondition(): label")
+                 *_kw, label = _Required(), min_relative_speed_kmh: float = 0.0):
+        _keyword_only(_kw, "CollisionCondition(): label and min_relative_speed_kmh")
         _expect_optional_role(target)
         super().__init__(_required_str(label, "CollisionCondition(): label"))
 

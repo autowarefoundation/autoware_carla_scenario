@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shlex
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,12 +19,14 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
-    JSONResponse,
     Response,
     StreamingResponse,
 )
+from fastapi.responses import JSONResponse as _JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from fastapi.utils import is_body_allowed_for_status_code
+from markupsafe import Markup
 from starlette.convertors import Convertor, register_url_convertor
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -34,6 +37,7 @@ from . import cases, recordings, results, runner, scanner, slurm_launch
 from .case_paths import (
     INDEX_DIGITS,
     batch_session_url,
+    display_text,
     is_index,
     own_file,
     session_order,
@@ -104,13 +108,52 @@ register_url_convertor("index", _IndexConvertor())
 #: is bound to, which ``ui.main`` sets from ``--host`` (:mod:`..web_guard`).
 HOSTS = HostAllowlist()
 
-app = FastAPI(title="Scenario Result Viewer", lifespan=_lifespan)
+#: A lone surrogate, which UTF-8 cannot encode.
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+class JSONResponse(_JSONResponse):
+    """A JSON response whose lone surrogates are shown as U+FFFD: a name that
+    is not UTF-8, or a record holding ``"\\udce9"``, read by any of the
+    readers the API answers with (a SLURM batch's records, a recording's
+    path), would otherwise make encoding the body fail (#2767)."""
+
+    def render(self, content: Any) -> bytes:
+        text = json.dumps(
+            content,
+            ensure_ascii=False,
+            allow_nan=False,
+            indent=None,
+            separators=(",", ":"),
+        )
+        return _SURROGATE.sub("\ufffd", text).encode("utf-8")
+
+
+app = FastAPI(
+    title="Scenario Result Viewer",
+    lifespan=_lifespan,
+    default_response_class=JSONResponse,
+)
 # Refuses cross-site state changes and foreign Host names (DNS rebinding):
 # binding loopback keeps other machines out, not other sites' pages (#1844).
 # It also forbids framing either app on every response (clickjacking, #2053).
 app.add_middleware(RequestGuard, hosts=HOSTS)
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
+
+
+def _shown(value: Any) -> Any:
+    """What a template shows of *value*: a string with its lone surrogates as
+    U+FFFD (:func:`~.case_paths.display_text`), which a page could not
+    encode, whatever file it came from (a stem, a path, a record, #2767)."""
+    if isinstance(value, Markup):
+        return Markup(display_text(value))
+    if isinstance(value, str):
+        return display_text(value)
+    return value
+
+
+templates.env.finalize = _shown
 
 
 def _wants_page(request: Request) -> bool:
@@ -127,8 +170,18 @@ async def _http_error(request: Request, exc: Exception) -> Response:
     """A missing session or case (or any other HTTP error) as a page with a
     way back to the sessions list, for a browser (#2344); JSON, as FastAPI
     answers it, for ``/api/*`` and for a client that does not accept HTML."""
-    if not isinstance(exc, StarletteHTTPException) or not _wants_page(request):
+    if not isinstance(exc, StarletteHTTPException):
         return await http_exception_handler(request, exc)  # type: ignore[arg-type]
+    if not _wants_page(request):
+        headers = getattr(exc, "headers", None)
+        if not is_body_allowed_for_status_code(exc.status_code):
+            return Response(status_code=exc.status_code, headers=headers)
+        # FastAPI's handler, with the app's JSONResponse: a detail holding a
+        # lone surrogate (a file name that is not UTF-8) is sent with U+FFFD,
+        # not lost to an encoding error (#2767).
+        return JSONResponse(
+            {"detail": exc.detail}, status_code=exc.status_code, headers=headers
+        )
     try:
         phrase = HTTPStatus(exc.status_code).phrase
     except ValueError:
@@ -838,8 +891,9 @@ async def recording_file(
     return FileResponse(
         path,
         media_type="application/octet-stream",
-        # Its name beside the log, also when it is kept in the cache instead.
-        filename=recordings.recording_path(trajectory).name,
+        # Its name beside the log, also when it is kept in the cache instead;
+        # one that is not UTF-8 with U+FFFD, which a header can encode (#2767).
+        filename=display_text(recordings.recording_path(trajectory).name),
         content_disposition_type="inline",
     )
 

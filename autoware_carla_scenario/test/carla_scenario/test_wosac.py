@@ -1380,6 +1380,25 @@ def test_export_refuses_a_path_that_does_not_exist(
     assert not (tmp_path / "Run.wosac.pb").exists()
 
 
+def test_pack_refuses_a_path_that_does_not_exist(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A usage error, as in export, not a read failure with a warning (#2778).
+    log = _write_log(tmp_path / "Run.trajectory.jsonl")
+    assert main(["export", str(log)]) == 0
+    capsys.readouterr()
+    missing = tmp_path / "nope"
+    out = tmp_path / "s"
+    with pytest.raises(SystemExit) as exited:
+        main(["pack", str(tmp_path), str(missing), "-o", str(out)])
+    assert exited.value.code == 2
+    err = capsys.readouterr().err
+    assert err.endswith(
+        f"scenario-wosac pack: error: {missing}: no such file or directory\n"
+    )
+    assert not out.exists()
+
+
 def test_export_ctrl_c_prints_one_line_and_exits_130(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

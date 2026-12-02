@@ -221,7 +221,8 @@ scenario-flyte resubmit /mnt/acs/run-1         # a new submission: the cases wit
 or a stale one, and those that raised on every attempt (`--failed` adds those
 that ran and failed), and prints its tasks as `tasks` does; run the workflow's
 `map_task` over them (`run-task --submission K`), then `collect`. With nothing
-to run again it says so and exits 0.
+to run again it says so and exits 0. Ctrl-C, in any command, prints
+`scenario-flyte: interrupted` and exits 130.
 
 `resubmit` refuses (`Error: ...`, exit 1), as `scenario-slurm resubmit`
 refuses a batch with a job queued or running, while a task of the latest

@@ -98,6 +98,7 @@ __all__ = [
     "build_communication_loss_action",
     "build_emergency_action",
     "build_turn_indicator_action",
+    "build_follow_speed_action",
     "build_despawn_action",
     "build_lane_change_action",
     "build_routing_action",
@@ -163,6 +164,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "communication_loss",
         "emergency",
         "turn_indicator",
+        "follow_speed",
         "despawn",
         "lane_change",
         "routing",
@@ -907,6 +909,7 @@ def build_collision_condition(
         target=(str(params["target"]) if params["target"] is not None else None),
         target_type=CollisionTargetType[str(params["target_type"])],
         label=compiled.label,
+        min_relative_speed_kmh=params["min_relative_speed_kmh"],
     )
 
 
@@ -1843,6 +1846,28 @@ def build_turn_indicator_action(
     )
 
 
+def build_follow_speed_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`FollowSpeedAction`."""
+    from ..actions import FollowSpeedAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return FollowSpeedAction(
+        entity_name=compiled.actor_role,
+        target_speed_ms=params["target_speed_ms"],
+        rate_mps2=params["rate_mps2"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+    )
+
+
 def build_despawn_action(
     compiled: "CompiledAction",
     condition: "BaseCondition | None",
@@ -1950,6 +1975,8 @@ def build_routing_action(
         initial_distance_offset=params["initial_distance_offset"],
         speed=params["speed_ms"],
         stop_at_goal=params["stop_at_goal"],
+        initial_speed=params["initial_speed_ms"],
+        acceleration=params["acceleration_mps2"],
     )
 
 

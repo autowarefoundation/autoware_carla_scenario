@@ -269,7 +269,9 @@ An action fires when its own trigger says so, not when its column comes up, and
 an action with no trigger gets `AlwaysTrueCondition` -- so it fires on tick 1
 however far right it is drawn. `column_hint` is read by nothing outside this
 editor: `compiler.py`, `declarative.py` and the exporters contain no reference
-to `ui` at all.
+to `ui` at all. A hand-edited one outside `0` .. `999` is clamped into that
+range when the document is read, and one that is no whole number reads as `0`:
+the draft still opens, and the canvas draws at most a thousand steps.
 
 So a step is not a point in time. It is **a set of actions nothing orders**,
 and the canvas draws it that way:
@@ -285,6 +287,17 @@ and the canvas draws it that way:
   the rule is repaired rather than refused -- the card lands as close to where
   it was aimed as its dependencies allow. `validator.py` reports a hand-edited
   `ui` block that says otherwise.
+* **Triggers may not wait on each other in a cycle.** `a_one` waiting on
+  `a_two` completing while `a_two` waits on `a_one` can never fire either, so
+  the validator refuses it, naming the actions in order
+  (`a_one -> a_two -> a_one`). A link counts unless the action can fire
+  without it: it sits under an *Any* with a branch that waits on nothing in
+  the cycle, or under a *Not* that holds while its child is pending
+  (`holds_when_pending`; a default *Not* stays pending with its child), or it
+  waits for *Standby*. Such a cycle is a warning instead -- the actions can
+  fire, but no layout draws each card after everything it waits on, so the
+  canvas leaves those cards where they are. Waypoint conditions are not part
+  of it: they hold an entity at a vertex only once its card has fired.
 
 That makes the step axis mean exactly one thing: **left of** is "already
 finished, and something here is waiting on it". It still says nothing about
@@ -522,6 +535,12 @@ A constraint is a statement about the map, so it is written with the map it
 searches in view, and the matches are outlined on that same map as they are
 counted. That is why the choice is in the picker and not in the 384px inspector
 column, which only states which mode is in force and offers Edit.
+
+A `searches` entry is read only for a field that is one of these slots. One on
+any other key -- a misspelt `searches: {lanelet: ...}` for `lanelet_id`, a
+field that is no lanelet -- is an error when it searches or derives (the run
+would keep the pinned value and sweep nothing) and a warning when it pins,
+which changes nothing either way, as for an unknown parameter.
 
 A **set** of lanelets — `stop_lanelets`, the map's exclusion list — is picked by
 hand and gets no such panel: a search names *one* lanelet per run, because that
@@ -1134,6 +1153,13 @@ written by hand -- is read with YAML 1.2's booleans: only `true` and `false` are
 so a documented option such as a signal state `Off`, a turn indicator `OFF` or
 a phase's `off` may be written unquoted. A `bool` field still takes `yes` /
 `no` / `on` / `off`, and a route segment's `yes` / `no` reads as written.
+Integers are YAML 1.2's too: decimal, `0o17` and `0x1F`. A leading zero is
+still decimal (`road_id: 010` is 10, `lanelet_id: 0123` is 123, where YAML 1.1
+read octal 8 and 83), and colons make no base-60 number (`1:30` is text, not
+90); nor do underscores or `0b`. A mapping may not give a key twice: a second
+`trigger:` or `fail:` would otherwise replace the first without a word, so the
+document is refused with both places' lines and columns, and the editor's
+draft list skips such a file with a warning in the server log.
 
 **Export Wheelhouse** produces a `.zip` **the browser downloads**, holding every
 wheel the scenario needs:

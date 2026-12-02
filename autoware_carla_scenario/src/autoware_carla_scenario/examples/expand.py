@@ -56,7 +56,8 @@ flag it does not take, no ``scenario=``, no config matches it, or an override na
 not have (the message suggests the closest config or key; ``+key=value`` adds
 a new one). Every scenario's problems are reported, and the higher status wins.
 ``HYDRA_FULL_ERROR=1`` shows the traceback of a command line that does not
-compose or of an invalid sweep.
+compose or of an invalid sweep.  Ctrl-C prints ``scenario-expand:
+interrupted`` and exits 130.
 """
 
 from __future__ import annotations
@@ -72,6 +73,17 @@ from .argv import _extract_scenario_override
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run ``scenario-expand`` with *argv* (``sys.argv[1:]`` by default).
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778)."""
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("scenario-expand: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
+
+
+def _main(argv: list[str] | None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if any(a in ("-h", "--help") for a in args):
         print(__doc__)  # noqa: T201

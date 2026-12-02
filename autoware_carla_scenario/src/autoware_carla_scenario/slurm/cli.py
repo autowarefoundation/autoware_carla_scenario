@@ -242,7 +242,19 @@ def _flyte_batch(path: str, own_files: bool) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """The ``scenario-slurm`` command."""
+    """The ``scenario-slurm`` command.
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778).  ``wait``
+    handles Ctrl-C itself, as before: it stops following the job (and, with
+    ``cancel_on_interrupt``, cancels it) and says so."""
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("scenario-slurm: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
+
+
+def _main(argv: list[str] | None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if args.command != "collect" and _flyte_batch(args.batch_dir, args.own_files):

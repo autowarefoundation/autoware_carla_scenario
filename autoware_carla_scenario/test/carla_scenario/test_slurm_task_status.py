@@ -606,7 +606,8 @@ def _old_task_entry(old: dict[str, Any] | None) -> dict[str, Any]:
         "squeue": None,
         "state": status.get("state", "not started"),
         "host": status.get("host"),
-        "done": len(status.get("done") or []),
+        # Only a list counts (#2767).
+        "done": len(done) if isinstance(done := status.get("done"), list) else 0,
         "current": status.get("current"),
         "error": status.get("error"),
         "peak_rss_mb": status.get("peak_rss_mb"),

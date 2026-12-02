@@ -379,7 +379,17 @@ def _route(spec: str, items: Sequence[str], as_json: bool) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Run ``scenario-odd`` with *argv* (``sys.argv[1:]`` by default)."""
+    """Run ``scenario-odd`` with *argv* (``sys.argv[1:]`` by default).
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778)."""
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("scenario-odd: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
+
+
+def _main(argv: Optional[Sequence[str]]) -> int:
     parser = argparse.ArgumentParser(
         prog="scenario-odd",
         description="Check an ODD, and show what it covers and rules out.",

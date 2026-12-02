@@ -946,6 +946,23 @@ def test_the_cli_refuses_a_flag_it_does_not_take(
     assert captured.err == f"Error: scenario-expand does not take {flag}\n"
 
 
+def test_the_cli_ctrl_c_prints_one_line_and_exits_130(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Not a KeyboardInterrupt traceback (#2778).
+    from autoware_carla_scenario.examples import expand as cli
+
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "load_scenario_plugins", interrupted)
+    assert cli.main(["scenario=cut_in/left"]) == 130
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.endswith("scenario-expand: interrupted\n")
+    assert "Traceback" not in captured.err
+
+
 # `scenario-expand` takes the same arguments as `scenario`, glob included
 # (#1160): it used to compose the glob as a config name and fail.
 @pytest.mark.usefixtures("at_repo_root")

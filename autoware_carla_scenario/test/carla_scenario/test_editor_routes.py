@@ -1994,6 +1994,43 @@ class TestValidateSaveExport:
         response = client.post(f"/draft/{draft_id}/validate")
         assert "cannot be exported" in response.text
 
+    def test_a_trigger_cycle_is_reported_and_the_draft_still_opens(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Two actions waiting on each other are shown as any error is (#2771).
+
+        The canvas leaves their layout as it is
+        (``ScenarioDocument.enforce_dependency_order``), so the draft opens.
+        """
+        draft = _draft(store, draft_id)
+        first = draft.document.actions[0]
+        second = ActionNode(
+            type="set_speed", actor=first.actor, params={"target_speed_kmh": 20}
+        )
+        draft.document.actions.append(second)
+        for action, other in ((first, second), (second, first)):
+            action.trigger = ConditionNode(
+                type="action_state",
+                params={"action": other.id, "state": "completeState"},
+            )
+        store.save(draft)
+        assert client.get(f"/draft/{draft_id}").status_code == 200
+        text = html.unescape(client.post(f"/draft/{draft_id}/validate").text)
+        assert "cannot be exported" in text
+        assert f"{first.id} -> {second.id} -> {first.id}" in text
+
+    def test_a_column_hint_out_of_range_still_opens(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A hand-edited ``column_hint: -1`` is clamped, not a 500 (#2771)."""
+        path = store.path_for(draft_id)
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for node in raw["document"]["ui"]["nodes"].values():
+            node["column_hint"] = -1
+        path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+        assert client.get(f"/draft/{draft_id}").status_code == 200
+        assert client.get(f"/draft/{draft_id}/canvas").status_code == 200
+
     def test_a_built_in_scenario_id_is_an_error(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:
@@ -2415,6 +2452,7 @@ class TestEnvironmentTrack:
             offers[actor.group(1)] = set(re.findall(r'<option value="([^"]+)"', form))
         assert offers["ego"] == {
             "communication_loss",
+            "follow_speed",
             "lane_change",
             "routing",
             "set_relative_speed",
@@ -2487,7 +2525,14 @@ class TestEnvironmentTrack:
             "walk_straight",
         }
         # Misreported to the ego's driver, as a vehicle can be.
-        shared = {"despawn", "perception_fault_injection", "routing", "spawn"}
+        # And has the pace of the path it is walked along changed.
+        shared = {
+            "despawn",
+            "follow_speed",
+            "perception_fault_injection",
+            "routing",
+            "spawn",
+        }
         assert offers["walker1"] == shared | pedestrian_only
         assert not pedestrian_only & offers["ego"]
 

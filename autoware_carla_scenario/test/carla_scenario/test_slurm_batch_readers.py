@@ -302,6 +302,20 @@ def _old_main(call: Callable[[], int]) -> int:
 _ACTIVE = tuple(sorted(ACTIVE_STATES))
 
 
+def _task_chunks(sub: Any) -> list[Any]:
+    """The submission's chunks as the viewer reads them since #2767: none
+    when they are not a list, and a chunk that is not one runs no case."""
+    chunks = sub.get("chunks")
+    if not isinstance(chunks, list):
+        return []
+    return [chunk if isinstance(chunk, list) else [] for chunk in chunks]
+
+
+def _length(value: Any) -> int:
+    """The length of a list, 0 for any other value (#2767)."""
+    return len(value) if isinstance(value, list) else 0
+
+
 def _old_case_states(
     layout: BatchLayout,
     manifest: Any,
@@ -312,9 +326,12 @@ def _old_case_states(
         sub = layout.submission_record(index)
         if sub is None:
             continue
-        for task, chunk in enumerate(sub.get("chunks") or []):
+        for task, chunk in enumerate(_task_chunks(sub)):
             for case in chunk:
-                given[int(case)] = (index, task, sub)
+                try:
+                    given[int(case)] = (index, task, sub)
+                except (TypeError, ValueError, OverflowError):
+                    continue
     out = []
     for case in manifest.get("cases") or []:
         index = int(case["index"])
@@ -420,7 +437,7 @@ def _old_batch_status(batch_dir: Path) -> dict[str, Any] | None:
         timed_out = not job and sbatch_timed_out(sub)
         in_flight = not job and not timed_out and sbatch_in_flight(sub)
         tasks = []
-        for task, chunk in enumerate(sub.get("chunks") or []):
+        for task, chunk in enumerate(_task_chunks(sub)):
             status = layout.read_task(index, task) or TaskStatus(JsonMembers())
             tasks.append(
                 {
@@ -431,7 +448,7 @@ def _old_batch_status(batch_dir: Path) -> dict[str, Any] | None:
                     if status.has("state")
                     else "not started",
                     "host": status.get("host"),
-                    "done": len(status.get("done") or []),
+                    "done": _length(status.get("done")),
                     "current": status.get("current"),
                     "error": status.get("error"),
                     "peak_rss_mb": status.get("peak_rss_mb"),
@@ -443,7 +460,7 @@ def _old_batch_status(batch_dir: Path) -> dict[str, Any] | None:
                 "job_id": job,
                 "collect_job_id": sub.get("collect_job_id"),
                 "collect_error": sub.get("collect_error"),
-                "cases": len(sub.get("cases") or []),
+                "cases": _length(sub.get("cases")),
                 "active": in_flight
                 or (
                     states is not None

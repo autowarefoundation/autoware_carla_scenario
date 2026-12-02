@@ -43,8 +43,15 @@ __all__ = [
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """``scenario-coverage``: openodd's ``openodd-coverage``, under this name."""
-    return _main(argv, prog="scenario-coverage")
+    """``scenario-coverage``: openodd's ``openodd-coverage``, under this name.
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778).
+    """
+    try:
+        return _main(argv, prog="scenario-coverage")
+    except KeyboardInterrupt:
+        print("scenario-coverage: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
 
 
 if __name__ == "__main__":  # pragma: no cover
