@@ -676,6 +676,29 @@ def test_a_projector_linked_from_outside_the_map_is_not_copied(
     assert not (maps / map_id / "map_projector_info.yaml").exists()
 
 
+def test_a_projector_that_is_a_git_lfs_pointer_is_refused(
+    opendrive: str, local_osm: Path, tmp_path: Path
+) -> None:
+    """Neither hashed nor copied as the map's projection: the error names the
+    file and `git lfs pull`, and nothing is written (#2792)."""
+    from autoware_carla_scenario.maps.resolver import MapResolutionError
+
+    descriptor = local_osm.parent / "map_projector_info.yaml"
+    descriptor.write_text(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:"
+        + "0" * 64
+        + "\nsize 12\n"
+    )
+    maps = tmp_path / "maps"
+    with pytest.raises(MapResolutionError) as refused:
+        export_map(opendrive, "Town", maps, lanelet2_path=local_osm)
+    assert str(refused.value) == (
+        f"{descriptor} is a git-lfs pointer, not the file's content. Run "
+        "`git lfs pull` in the repository it was copied from."
+    )
+    assert not maps.exists()
+
+
 def test_a_given_lanelet2_map_needs_map_dir() -> None:
     with pytest.raises(ValueError, match="map_dir"):
         DriverClientConfig(lanelet2_path="/maps/lanelet2_map.osm")

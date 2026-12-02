@@ -80,6 +80,13 @@ def export_map(
     this version or its roadgen cannot write, which is dropped with a warning. A set is built in
     a scratch directory beside its destination and moved into place whole, so
     a reader never sees one half written.
+
+    Raises:
+        MapResolutionError: If the ``map_projector_info.yaml`` beside
+            ``lanelet2_path`` is a git-lfs pointer: refused, naming the file
+            and saying to run ``git lfs pull``, before anything is written --
+            never hashed and copied into the set as the map's projection
+            (``maps.resolver.projector_info_path``, #2792).
     """
     provided: Dict[str, Path] = {}
     if lanelet2_path is not None:
@@ -341,6 +348,8 @@ def _provided_digests(
     digests: Dict[str, bytes] = {}
     for name, path in provided.items():
         digests[name] = _file_digest(path)
+        # Raises MapResolutionError for a git-lfs pointer, before any set is
+        # built: left to propagate, it names the file and `git lfs pull`.
         projector = projector_info_path(path.parent)
         if projector is not None:
             digests[f"{name}:projector"] = _file_digest(projector)

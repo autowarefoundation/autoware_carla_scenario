@@ -64,8 +64,16 @@
               <span>{% if entry.has_xodr %}ships OpenDRIVE{% else %}OpenDRIVE from CARLA{% endif %}</span>
             </div>
             <div class="ed-draft-meta mono" style="font-size:10.5px">{{ entry.uri }}</div>
+            {% if entry.problem %}
+              {# The resolver refuses this map (MapEntry.problem): say why
+                 instead of offering a button that can only fail. #}
+              <div class="ed-notice ed-notice-warn" style="padding:6px 8px; font-size:12px; margin-top:6px" data-map-problem>
+                {{ ic.icon('alert', 14) }}<div>{{ entry.problem }}</div>
+              </div>
+            {% endif %}
           </div>
-          {% if draft_id %}
+          {% if entry.problem %}
+          {% elif draft_id %}
             <button class="ed-btn-primary ed-btn-sm"
                     hx-post="/draft/{{ draft_id|urlencode }}/map/use"
                     hx-vals='{"uri": {{ entry.uri|tojson }}}'
