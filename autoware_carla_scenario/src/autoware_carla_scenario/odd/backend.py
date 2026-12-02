@@ -372,7 +372,10 @@ def weather_effects(
     -- so the sampler draws it with the case, at a quantile of its own the
     flaky search can move.  A field nothing *odd* draws leads to is left to
     the world: a condition *odd* only measures (a probe or a measure with no
-    knob) sets nothing, so the scenario config's weather stands (#2826).
+    knob) sets nothing, so the scenario config's weather stands -- nor is a
+    field drawn that reads such a condition beside a drawn one (CARLA's
+    cloudiness, from the sky and the rain): the runner works it out from the
+    config's value (#2826).
 
     A field one of *odd*'s own attributes sets with its knob (*knobs*, a
     sweep's, else *backend*'s for it, which *controls*, the scenario's, may
@@ -400,7 +403,11 @@ def weather_effects(
     # A cause the sampler reads from the attribute of its concept (openodd's
     # sampler does), which the run writes with that attribute's knob.
     drawn = {(attribute.name, knob.key) for attribute, knob in chosen}
-    input_knobs = getattr(backend, "rule_input_knobs", None) or _RULE_INPUT_KNOBS
+    # The backend's knob for each input, the built-in one for any it leaves.
+    input_knobs = {
+        **_RULE_INPUT_KNOBS,
+        **dict(getattr(backend, "rule_input_knobs", None) or {}),
+    }
     causes = {
         name
         for name, (concept, _unit) in rules.input_concepts.items()
@@ -408,11 +415,24 @@ def weather_effects(
     }
     if not causes:
         return []
+    # The inputs whose concept the ODD measures and does not draw: the
+    # sampler would read them at their default, not at what the run has (the
+    # config's), so nothing that reads them is drawn (#2826).
+    names = {a.name for a in odd.attributes}
+    measured = {
+        name
+        for name, (concept, _unit) in rules.input_concepts.items()
+        if concept in names and name not in causes
+    }
     led: set[str] = set()
+    unread: set[str] = set()
     for quantity in rules.order:
         reads = set(rules.inputs(quantity))
         if reads & (causes | led):
             led.add(quantity)
+        if reads & (measured | unread):
+            unread.add(quantity)
+    led -= unread
     effects: list[OddKnob] = []
     for setting, quantity in weather_rules.CARLA_QUANTITIES.items():
         if quantity in led and quantity in rules.quantities:
@@ -450,7 +470,9 @@ def _binding_unit_problems(
             continue
         unit = normalize_unit(str(built_in[name][1] or ""))
         given = normalize_unit(str(getattr(attribute, "unit", "") or ""))
-        if given != unit:
+        if not unit and given.lower() == "count":  # a count is no unit
+            continue
+        if given.lower() != unit.lower():
             problems.append(
                 f"{attribute.name}: the built-in probe {name} returns "
                 f"{unit or 'no unit'}, not the binding's unit {given}; "

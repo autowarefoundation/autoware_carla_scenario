@@ -2871,6 +2871,65 @@ def test_a_cloud_cover_only_measured_sets_no_weather() -> None:
     assert weather_effects(odd) == []
 
 
+@pytest.mark.parametrize("drawn", ["rain", "sky"])
+def test_a_field_reading_a_measured_condition_is_not_drawn(drawn: str) -> None:
+    """CARLA's cloudiness reads the sky and the rain.  With one drawn and the
+    other only measured, the sampler would read the measured one at its
+    default -- a clear sky, no rain -- so the case writes no cloudiness: the
+    runner works it out from the config's sky or rain (#2826)."""
+    from autoware_carla_scenario.odd import probes
+    from autoware_carla_scenario.odd.backend import weather_effects
+    from autoware_carla_scenario.weather_rules import resolve_environment
+
+    (rainfall,) = [a for a in default_odd().attributes if a.name == _RAINFALL]
+    (cloud,) = [a for a in default_odd().attributes if a.name == _CLOUD]
+    if drawn == "rain":
+        cloud = OddAttribute(
+            _CLOUD, lambda world: None, values=list(probes.CLOUD_COVERS)
+        )
+        config: dict[str, Any] = {"cloud_cover": "overcast"}
+    else:
+        rainfall = OddAttribute(
+            _RAINFALL, lambda world: None, unit="mm/h", buckets=[0.0, 0.1, 2.5]
+        )
+        config = {"rainfall_rate_mm_h": 10.0}
+    odd = OddDefinition("mixed", [rainfall, cloud])
+
+    quantities = {str(e.quantity) for e in weather_effects(odd)}
+    assert "carla_cloudiness" not in quantities
+    if drawn == "rain":
+        assert "carla_precipitation" in quantities
+    else:
+        assert quantities == set()
+    for case in OddSampler(odd, seed=3).sample(10):
+        written = {o.partition("=")[0] for o in case.overrides}
+        assert "environment.cloudiness" not in written
+        # What the run then has: the config's condition, and the case's.
+        environment = {**config, **_environment_of(case.overrides)}
+        cloudiness = resolve_environment(environment)["cloudiness"]
+        if drawn == "rain":
+            assert cloudiness >= 70.0  # overcast, whatever the rain adds
+        else:
+            assert cloudiness > 80.0  # the config's 10 mm/h clouds the sky
+
+
+def test_a_backend_naming_some_input_knobs_keeps_the_built_in_others() -> None:
+    """A backend's ``rule_input_knobs`` naming one input leaves the others'
+    built-in knobs: the default ODD's other conditions still draw their
+    weather (#2826)."""
+    from autoware_carla_scenario.odd.backend import CarlaBackend, weather_effects
+
+    backend = CarlaBackend(
+        rule_input_knobs={"rainfall_rate": "environment.rainfall_rate_mm_h"}
+    )
+    quantities = {
+        str(e.quantity) for e in weather_effects(default_odd(), backend=backend)
+    }
+    assert {"carla_precipitation", "carla_fog_density", "carla_sun_altitude"} <= (
+        quantities
+    )
+
+
 def test_an_odds_own_names_cannot_hide_a_knob_another_reads_back() -> None:
     """The illumination's knob sets the sun the time of day is read back
     from, whatever a binding file calls the two: the ODD is refused, though

@@ -661,7 +661,7 @@ A number's unit must measure the concept's unit type. It is converted into
 the probe's unit, so `"> 50 km/h"` against a probe in m/s is `> 13.89`. A
 built-in probe returns its own unit, which the binding need not give: a
 binding `unit` other than it (`wind_speed: {probe: wind_speed_kmh, unit:
-mph}`, a unit on a count) is refused as the ODD is read (`ValueError: ODD
+mph}`, a length on a count) is refused as the ODD is read (`ValueError: ODD
 ...: ...wind_speed: the built-in probe wind_speed_kmh returns km/h, not the
 binding's unit mph ...`), since the probe's values would be read in it and
 its knob would write the drawn numbers into a setting in its own (#2826). The
@@ -1159,7 +1159,11 @@ case's `quantities`, which the flaky search moves). A condition the ODD only
 measures -- bound to a probe or a measure of its own, with no knob
 (`rainfall_rate: {probe: my_package.probes:rain_rate_mm_h}`) -- sets nothing:
 no case writes CARLA's rain, fog, wind or sky for it, so the scenario
-config's weather stands (#2826). A config that names a
+config's weather stands; nor does a case write a field that reads it beside
+a condition the ODD draws -- CARLA's cloudiness, which reads the sky and the
+rain, with the rainfall rate drawn and the cloud cover only measured, or the
+other way round -- which the runner works out from the config's
+(#2826). A config that names a
 condition gets the rest at its median
 (`weather_rules.resolve_environment`). A CARLA field the config sets itself
 is kept, and what follows from it in the rules reads it. The probes read the
@@ -1603,7 +1607,8 @@ no concept is refused.
 **A run's rules.** `environment.rules` names a rule file -- a path, absolute
 or relative to the directory the run starts in, or an `https://` URL --
 merged over the default rules: it names only what it changes (a part's
-`uniform` without its `at`, say), and may `extends` other files, by path,
+`uniform` without its `at`, say: one value per point of the default part's
+`at`, or one number for all of them), and may `extends` other files, by path,
 URL (pinned with `{url, sha256}`) or git source. A sweep sets it like any
 other key (`environment.rules=/data/grip_measured.yaml`); every run sets the
 rules it names, or the default ones, when it starts, so one run's do not

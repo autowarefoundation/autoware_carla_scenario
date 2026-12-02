@@ -1045,6 +1045,19 @@ MODULES:
         (wind,) = [a for a in odd.attributes if a.name.endswith("wind_speed")]
         assert wind.unit == "km/h"
 
+    @pytest.mark.parametrize("unit", ["count", "Count"])
+    def test_a_count_is_no_unit_on_a_unitless_probe(
+        self, tmp_path: Path, unit: str
+    ) -> None:
+        binding = _write(tmp_path)
+        lines = binding.read_text().splitlines(keepends=True)
+        (index,) = [
+            i for i, line in enumerate(lines) if line.startswith("  lane_count:")
+        ]
+        lines[index] = f"  lane_count: {{probe: lane_count, unit: {unit}}}\n"
+        binding.write_text("".join(lines))
+        load_odd_binding(binding)
+
     def test_a_bad_binding_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(OpenOddError, match="unknown probe"):
             load_odd_binding(_write(tmp_path, "  is_mixed_zone: {probe: nope}\n"))
