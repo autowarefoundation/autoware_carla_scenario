@@ -415,3 +415,79 @@ class TestWalkStraightHeldSpeed:
         monkeypatch.setenv("TYPESAFE_CARLA_CARLA_REF", "1.0")
         assert walker_held_speed(2.82) == pytest.approx(2.82)
         assert walker_held_speed(12.0) == pytest.approx(10.0)
+
+
+def test_a_revived_walker_keeps_its_perception_fault() -> None:
+    """The fault follows the walker CARLA's crowd made us replace (#2737)."""
+    import typesafe_carla.carla as carla_module
+
+    from autoware_carla_scenario.entity._spawn import SpawnTransform
+    from autoware_carla_scenario.entity.pedestrian_entity import (
+        PedestrianEntity,
+        PedestrianEntityConfig,
+    )
+    from autoware_carla_scenario.perception_fault import (
+        PerceptionFault,
+        perception_fault,
+        reset_perception_faults,
+        set_perception_fault,
+    )
+
+    class _Blueprint:
+        def set_attribute(self, *args: object) -> None:
+            pass
+
+        def has_attribute(self, name: str) -> bool:
+            return True
+
+    class _Library:
+        def find(self, name: str) -> _Blueprint:
+            return _Blueprint()
+
+    class _Walker:
+        def __init__(self, actor_id: int, world: "_World") -> None:
+            self.id = actor_id
+            self.world = world
+
+        def get_world(self) -> "_World":
+            return self.world
+
+        def get_transform(self) -> carla_module.Transform:
+            return carla_module.Transform(
+                carla_module.Location(x=1.0, y=2.0, z=0.0), carla_module.Rotation()
+            )
+
+        def destroy(self) -> None:
+            pass
+
+    class _World:
+        def get_blueprint_library(self) -> _Library:
+            return _Library()
+
+        def try_spawn_actor(self, blueprint: object, transform: object) -> _Walker:
+            return _Walker(2, self)
+
+    reset_perception_faults()
+    try:
+        entity = PedestrianEntity(
+            PedestrianEntityConfig("ped", SpawnTransform(carla_module.Transform()))
+        )
+        old = _Walker(1, _World())
+        entity._walker = old  # type: ignore[assignment]
+        set_perception_fault(1, PerceptionFault(visible=False))
+
+        revived = entity._revive(old)  # type: ignore[arg-type]
+
+        assert revived is not None and revived.id == 2
+        assert perception_fault(1) is None
+        assert perception_fault(2) == PerceptionFault(visible=False)
+    finally:
+        reset_perception_faults()
+
+
+def test_fit_excluded_spells_the_emergency_words_as_globs() -> None:
+    """The two lists stay in step (#2737)."""
+    from autoware_carla_scenario.entity.fit import FIT_EXCLUDED
+    from autoware_carla_scenario.utils.vehicles import EMERGENCY_BLUEPRINT_WORDS
+
+    assert set(FIT_EXCLUDED) == {f"*{word}*" for word in EMERGENCY_BLUEPRINT_WORDS}
