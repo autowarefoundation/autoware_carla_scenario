@@ -900,7 +900,14 @@ trigger, shows over phase 0 until phase 0 ends (on a delayed controller's
 lights, until the controller starts); such a card is warned about when its target is `all`, or `ids` naming a
 light a controller's phases drive (`route` finds its lights only when it fires,
 and is not judged). To change a controlled junction, jump its controller to a
-phase with a *Set Junction Phase* card instead.
+phase with a *Set Junction Phase* card instead. One in the initialization phase
+starts the run in that phase, for its full duration from the run's first tick:
+the wait for the ego is not counted against it.
+
+The Lanelet2 regulatory element ids a *Set Traffic Signal* card, a *Traffic
+signal state* condition, a signal group or a phase state names are positive: 0
+or a negative id names no signal and is a validation error. The condition's id
+starts blank, and is required.
 
 The **Set Goal** card is also how any road user moves through waypoints
 (written out, each with a time or a waypoint condition) and **Driven by** says

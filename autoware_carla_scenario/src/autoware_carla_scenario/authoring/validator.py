@@ -351,6 +351,24 @@ def _check_field(
                         object_id,
                     )
                     break
+        elif (spec.exclusive_minimum, spec.minimum, spec.maximum) != (None,) * 3:
+            # Each item held to the field's bounds: a list of Lanelet2
+            # regulatory element ids is positive, as a single id is, and one of
+            # 0 or below names no signal (#2805).
+            for item in value:
+                number = int(str(item).strip())
+                if not within_bounds(
+                    number, spec.exclusive_minimum, spec.minimum, spec.maximum
+                ):
+                    text = bounds_text(
+                        True, spec.exclusive_minimum, spec.minimum, spec.maximum
+                    )
+                    out.error(
+                        f"{path}.{spec.name}",
+                        f"{spec.label}: every item {text}, not {number}.",
+                        object_id,
+                    )
+                    break
     elif spec.kind == "text":
         # The compiler leaves text as the document wrote it and the builders
         # read it through str(): a number reads as the text it was written

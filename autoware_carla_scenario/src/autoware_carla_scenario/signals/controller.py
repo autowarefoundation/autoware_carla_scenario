@@ -39,6 +39,12 @@ from the run's start however long the wait was, and that tick does not set the
 lights again -- a ``traffic_signal`` card that changed one of them meanwhile
 stands until the controller's next phase change.
 
+A jump to a phase made before the first tick -- an init-phase *Set Junction
+Phase* card -- is a prime of that phase (#2805): it sets the lights and
+remembers the phase, and the first tick starts the cycle in it, for its full
+duration from the run's start.  Anchoring it at the jump instead would count the
+wait for the ego as time spent in it, and start the run phases or cycles later.
+
 Time is the world's
 -------------------
 Durations are simulated seconds, read from the world rather than from a wall
@@ -180,6 +186,12 @@ class SignalController:
     #: Whether :meth:`prime` showed phase 0 before the cycle started, so the
     #: tick that starts it does not set the lights a second time.
     _primed: bool = field(default=False, init=False, repr=False)
+    #: The phase a jump before the first tick chose (#2805): shown since, and
+    #: the one the first tick starts the cycle in, rather than phase 0.
+    _pending: Optional[int] = field(default=None, init=False, repr=False)
+    #: Whether :meth:`tick` has run: a jump before it is the init phase's,
+    #: one after it the run's.
+    _ticked: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self) -> None:
         # A cycle of no phases has nothing to show, and its first tick would
@@ -247,9 +259,14 @@ class SignalController:
 
         A controller that starts later than the run -- offset by a delay from
         its reference -- is left alone: its lights are not its own until then.
-        Nor does a controller already running prime again.
+        Nor does a controller already running prime again, nor one an
+        init-phase jump already put in another phase (:meth:`change_phase_to`).
         """
-        if self._current is not None or not self._starts_with_run():
+        if (
+            self._current is not None
+            or self._pending is not None
+            or not self._starts_with_run()
+        ):
             return
         _apply(self.phases[0], world, self.name)
         self._primed = True
@@ -272,16 +289,27 @@ class SignalController:
         controls, so the ones passed over leave nothing behind.  The tick
         that starts the cycle sets none when :meth:`prime` already showed the
         phase it ends in.
+
+        A phase jumped to before this first tick (:meth:`change_phase_to`)
+        is the one the cycle starts in, now, as a jump during the run starts
+        it at once -- delay or not -- and for its full duration: the wait
+        before the run is not counted against it.
         """
         now = world_seconds(world)
         self._passed = []
+        self._ticked = True
 
         entering = self._current is None
         if entering:
-            start = self._scheduled_start(now)
-            if start is None:
-                return
-            self._enter(0, start)
+            pending = self._pending
+            if pending is not None:
+                self._pending = None
+                self._enter(pending, now)
+            else:
+                start = self._scheduled_start(now)
+                if start is None:
+                    return
+                self._enter(0, start)
 
         changed = self._advance(now, entering)
         primed = self._primed
@@ -297,11 +325,24 @@ class SignalController:
         later -- holding it is a separate decision, made by whatever the
         scenario does next.
 
+        Before the first :meth:`tick` -- an init-phase card -- the jump is a
+        :meth:`prime` of the named phase (#2805): the lights are set, and the
+        first tick starts the cycle in that phase, for its full duration from
+        the run's start, without setting them again.  Starting its clock now
+        would count the wait for the ego and a policy's run-up as time spent in
+        it, and controllers offset from this one would measure their delay from
+        the init phase rather than from the run.
+
         Returns:
             ``True`` when the phase was found and applied.
         """
         for index, phase in enumerate(self.phases):
             if phase.name == phase_name:
+                if not self._ticked:
+                    self._pending = index
+                    self._primed = True
+                    _apply(phase, world, self.name)
+                    return True
                 # Anchored at now, not at the schedule: a jump is an explicit
                 # decision taken on this tick, and the cycle runs on from it.
                 self._enter(index, world_seconds(world))
