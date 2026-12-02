@@ -247,6 +247,25 @@ frame's and the location the impact frame's; an impact in the first frame
 recorded, or with a road user not in the frame before (just spawned), is
 measured in the impact frame as it is.
 
+The velocities are what CARLA reports, checked against how far each road
+user moved from the frame before that one (`moving_velocity` in
+`autoware_carla_scenario.impact`). CARLA reports `0` for an actor it does
+not move by its physics: a walker on its controller (the trajectory log and
+the recorded frames measure a walker's velocity from its poses already), and
+a walker or a vehicle put where its trajectory says each tick
+(`set_transform`, the routing card's `position` mode) -- a Euro NCAP target
+walking away at 5 km/h would otherwise read standing, and an impact at
+69 km/h read 69 km/h relative instead of 64 km/h. Where the reported velocity is off the
+poses' (their difference over the time between the frames) by more than
+0.5 m/s *and* by more than half the poses' speed, the poses' is taken;
+otherwise the reported one is kept. Not always the poses': an actor its
+physics drives reports its velocity at the frame, which the poses only
+average over the frame before -- behind by half a frame's change of speed,
+0.25 m/s braking at 1 g at 20 Hz -- and no such lag comes near the margin,
+while a misreading of a moving actor is off by its whole speed. Poses more
+than a second apart, or a move faster than 100 m/s (a teleport, not a
+drive), say nothing, and the reported velocity stands.
+
 A run judged on its impact, as a [logical scenario](logical_scenarios.md)
 document says it:
 
@@ -293,7 +312,8 @@ the same way, from CARLA's collision sensor: each tick it keeps the ego's
 box, heading and velocity and those of the actors near it it may collide
 with, and measures the collision the sensor reports from the last tick
 before the event's frame (the sensor's listener, on CARLA's own thread, only
-queues the event). Its details in the run's result carry it: `ego_speed_mps`, `ego_speed_kmh`, `other_speed_mps`,
+queues the event), the velocities checked against each actor's motion since
+the tick kept before it, as the metrics check them. Its details in the run's result carry it: `ego_speed_mps`, `ego_speed_kmh`, `other_speed_mps`,
 `other_speed_kmh`, `relative_speed_mps`, `relative_speed_kmh`,
 `impact_face` (`front`, `rear`, `left`, `right`), `impact_location_pct`,
 `impact_lateral_pct` and `impact_longitudinal_pct` (the contact point
