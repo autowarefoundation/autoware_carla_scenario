@@ -2713,6 +2713,12 @@ may have written part of its line, so nothing is sent after it. The bridge
 then shuts the connection down and counts the run as gone (ending its
 scenario, as above), and the run fails with "The HILS bridge's link failed".
 Waiting for what the peer sends never shortens or lengthens that 10 s.</p>
+<p>The bridge answers a run on the connection it asked on, and only while that
+connection lasts: a run that gives up while the bridge is still starting its
+scenario (<code>hils.ready_timeout_s</code>) and is followed by the next run at once never
+has its <code>ready</code>, <code>error</code> or the ECUs' commands sent to that next run; the
+bridge ends the abandoned scenario, and a <code>start</code> whose run has already gone
+starts nothing.</p>
 <p>Without a run connected (any other <code>ego.entity</code>), the bridge streams the ego to
 the ECUs all the same, and the ego appearing and disappearing start and end the
 scenario; the ECUs' commands then go nowhere. The ego of a run that went away
@@ -3450,7 +3456,10 @@ the time it was measured at, as the ego's state the other devices carry does.</p
 hilspy's threads, sensor data sent from a thread per device as it arrives
 (the newest data wins when a device falls behind). Use it when the
 simulation runs in real time and the ECUs check timing against their own
-clocks.</p>
+clocks. A LiDAR revolution is then dated by when its arcs arrived, kept on the
+sensor's period; a revolution without a single point (every ray dropped, or
+only sky in view) has nothing to date it by and is not sent, and the next one
+follows the period from the last revolution sent.</p>
 <h3 id="sensors-rendered-by-carla_canvas">Sensors rendered by carla_canvas<a class="headerlink" href="#sensors-rendered-by-carla_canvas" title="Permanent link">&para;</a></h3>
 <p><code>canvas: canvas.yaml</code> has
 <a href="https://github.com/hakuturu583/carla_canvas">carla_canvas</a> render the
@@ -3515,7 +3524,7 @@ one over the rendering time) and reach the ECUs that much later. So:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 02:17:17 UTC"><span class="timeago" datetime="2026-12-02T02:17:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 02:17:17 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 04:56:16 UTC"><span class="timeago" datetime="2026-12-02T04:56:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 04:56:16 UTC">2026-12-02</span>
   </span>
 
     
