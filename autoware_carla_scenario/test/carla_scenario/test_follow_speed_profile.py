@@ -115,7 +115,6 @@ class TestSpeedRamp:
         assert ramp.speed_at(1.0) == pytest.approx(16.0)
         assert ramp.distance_at(1.0) == pytest.approx(20.0 - 2.0)
         assert ramp.distance_at(2.5) == pytest.approx(37.5)
-        assert ramp.left_to_stop(1.0) is None
         assert not ramp.at_rest(100.0)
 
     def test_a_stop_holds_where_it_stops(self) -> None:
@@ -127,11 +126,9 @@ class TestSpeedRamp:
         assert ramp.ramp_distance == pytest.approx(v0 * v0 / 8.0)
         assert ramp.distance_at(60.0) == pytest.approx(ramp.ramp_distance)
         assert ramp.speed_at(60.0) == 0.0
-        assert ramp.left_to_stop(2.0) == pytest.approx(ramp.ramp_distance)
-        assert ramp.left_to_stop(60.0) == 0.0
         assert ramp.at_rest(ramp.end) and not ramp.at_rest(ramp.end - 0.01)
         # Never further than where it stands.
-        assert ramp.seconds_to_cover(2.0, ramp.ramp_distance + 0.1) is None
+        assert ramp.time_into(ramp.ramp_distance + 0.1) is None
 
     @pytest.mark.parametrize(
         ("initial", "target", "rate"),
@@ -141,15 +138,12 @@ class TestSpeedRamp:
         self, initial: float, target: float, rate: float
     ) -> None:
         ramp = SpeedRamp(start=0.5, initial=initial, target=target, rate=rate)
-        for now in (0.0, 0.5, 1.7, 4.0):
-            for ahead in (0.0, 0.3, 4.0, 17.0):
-                took = ramp.seconds_to_cover(now, ahead)
-                if took is None:
-                    assert ramp.stops
-                    continue
-                assert ramp.distance_between(now, now + took) == pytest.approx(
-                    ahead, abs=1e-9
-                )
+        for ahead in (0.0, 0.3, 4.0, 17.0):
+            took = ramp.time_into(ahead)
+            if took is None:
+                assert ramp.stops
+                continue
+            assert ramp.distance_at(ramp.start + took) == pytest.approx(ahead, abs=1e-9)
 
     @pytest.mark.parametrize(
         ("initial", "target", "rate"),
