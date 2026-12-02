@@ -376,24 +376,26 @@ def resolve_environment(
     default azimuth when *settings* sets none): a value the visibility reads,
     not a cause (#2458).
 
-    A cause named together with the CARLA field that renders it can say
-    otherwise: a ``time_of_day`` the sun *settings* sets
-    (``sun_altitude_angle``, ``sun_azimuth_angle``) renders as another, a
-    ``cloud_cover`` its ``cloudiness`` renders as another, or a
-    ``fog_visibility_range_m`` with a ``fog_density`` of its own.  Both are
-    kept -- the visibility (and the cloud cover the run records) follows the
-    cause, CARLA renders the field, and the ODD's ``time_of_day`` probe and
-    the grip read the sun -- and a warning names the two (#2748).
+    A cause named together with a CARLA field *settings* sets that renders
+    it (``time_of_day`` with ``sun_altitude_angle`` or ``sun_azimuth_angle``,
+    ``cloud_cover`` with ``cloudiness``, ``fog_visibility_range_m`` with
+    ``fog_density``) can say otherwise.  Both are kept -- what reads the cause
+    (the visibility, the cloud cover and fog visibility the run records, any
+    rule that reads it) follows the cause, CARLA renders the field, and the
+    ``time_of_day`` probe reads the sun -- and where the field is outside the
+    range the rules give it at the causes named and the fields set (never a
+    value they worked out), a warning names the two (#2748).  An ODD-sampled
+    case's fields are drawn from the rules, so within it.
 
     Raises:
         RulesError: When the rules cannot give a quantity at the values given
             (a cause they do not know, a label they are not written at).
     """
-    if _backend().active_rules is None:
-        _warn_contradictions(settings, settings)
+    rules = _backend().active_rules
+    if rules is None:
         return dict(settings)
     out, causes = _work_out(settings, quantiles)
-    _warn_contradictions(settings, out)
+    _warn_contradictions(rules, settings)
     if (
         not causes
         and any(settings.get(f) is not None for f in CARLA_QUANTITIES)
@@ -408,65 +410,115 @@ def resolve_environment(
     return out
 
 
-def _warn_contradictions(settings: Mapping[str, Any], out: Mapping[str, Any]) -> None:
-    """Warn where a cause *settings* names and the CARLA field it sets that
-    renders it disagree (:func:`resolve_environment`; *out* is what it
-    resolved *settings* to).  Only a field *settings* sets itself is
-    compared: one the rules worked out follows the cause (#2748)."""
-    time_of_day = settings.get("time_of_day")
-    altitude = out.get("sun_altitude_angle")
-    if (
-        time_of_day is not None
-        and altitude is not None
-        and (
-            settings.get("sun_altitude_angle") is not None
-            or settings.get("sun_azimuth_angle") is not None
-        )
-    ):
-        azimuth = out.get("sun_azimuth_angle")
-        rendered = time_of_day_level(
-            float(altitude),
-            _DEFAULT_SUN_AZIMUTH if azimuth is None else float(azimuth),
-        )
-        if rendered != str(time_of_day):
-            logger.warning(
-                "environment names time_of_day %r but its sun "
-                "(sun_altitude_angle %s, sun_azimuth_angle %s) renders %r: how "
-                "far drivers see follows the named %r, while CARLA renders, "
-                "and the ODD's time_of_day probe and the grip read, %r",
-                str(time_of_day),
-                altitude,
-                _DEFAULT_SUN_AZIMUTH if azimuth is None else azimuth,
-                rendered,
-                str(time_of_day),
-                rendered,
+#: The causes a config can name with a CARLA field that renders them, and
+#: those fields (#2748).
+_RENDERED_BY: dict[str, tuple[str, ...]] = {
+    "time_of_day": ("sun_altitude_angle", "sun_azimuth_angle"),
+    "cloud_cover": ("cloudiness",),
+    "fog_visibility_range_m": ("fog_density",),
+}
+
+#: What follows a named cause besides CARLA's rendering of it, for the
+#: warning: what reads the cause rather than the field.
+_FOLLOWS_CAUSE: dict[str, str] = {
+    "time_of_day": ("how far drivers see and any rule that reads the time of day"),
+    "cloud_cover": (
+        "the cloud cover the run records, which the ODD's cloud_cover probe "
+        "and any rule that reads the cloud cover read"
+    ),
+    "fog_visibility_range_m": (
+        "how far drivers see, the ODD's fog_visibility_range_m probe and any "
+        "rule that reads the fog visibility"
+    ),
+}
+
+
+def _ancestors(rules: Rules, quantity: str) -> set[str]:
+    """What *quantity* follows from in *rules*: what it reads, and what
+    those read in turn."""
+    found: set[str] = set()
+    pending = list(rules.inputs(quantity))
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        found.add(name)
+        if name in rules.order:
+            pending.extend(rules.inputs(name))
+    return found
+
+
+def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
+    """Warn where a cause *settings* names and a CARLA field it sets itself
+    that renders it disagree: the field is outside the range *rules* give it
+    at what *settings* gives of what it follows from -- the causes named and
+    the fields set, never a value the rules worked out
+    (:func:`resolve_environment`).  A field the rules work out follows the
+    cause, and one drawn from them (an ODD-sampled case's effects) is within
+    its range, so neither is warned of (#2748)."""
+    known: dict[str, Any] = {}
+    for key, cause in CAUSE_SETTINGS.items():
+        if settings.get(key) is not None:
+            known[cause] = settings[key]
+    for field, quantity in CARLA_QUANTITIES.items():
+        if settings.get(field) is not None:
+            known[quantity] = float(settings[field])
+    for key, fields in _RENDERED_BY.items():
+        named = settings.get(key)
+        if named is None:
+            continue
+        outside: list[str] = []
+        for field in fields:
+            if settings.get(field) is None:
+                continue
+            quantity = CARLA_QUANTITIES[field]
+            if CAUSE_SETTINGS[key] not in rules.inputs(quantity):
+                continue
+            follows = sorted(_ancestors(rules, quantity))
+            inputs = {k: known[k] for k in follows if k in known}
+            low, high = rules.range(quantity, inputs)
+            value = float(settings[field])
+            if not low - 1e-6 <= value <= high + 1e-6:
+                at = ", ".join(f"{k} {v!r}" for k, v in inputs.items())
+                outside.append(
+                    f"{field} {value:g} (the rules give {low:g} to {high:g} at {at})"
+                )
+        if not outside:
+            continue
+        rendered = ""
+        if key == "time_of_day":
+            set_sun = [f for f in fields if settings.get(f) is not None]
+            rendered = (
+                "the sun set ("
+                + ", ".join(f"{f} {float(settings[f]):g}" for f in set_sun)
+                + ")"
             )
-    cover = settings.get("cloud_cover")
-    cloudiness = settings.get("cloudiness")
-    if cover is not None and cloudiness is not None:
-        rendered = cloud_cover_level(float(cloudiness))
-        if rendered != str(cover):
-            logger.warning(
-                "environment names cloud_cover %r but its cloudiness %s renders "
-                "%r: the run records %r (the ODD's cloud_cover probe, the grip "
-                "and how far drivers see read it), while CARLA renders %r",
-                str(cover),
-                cloudiness,
-                rendered,
-                str(cover),
-                rendered,
-            )
-    fog_range = settings.get("fog_visibility_range_m")
-    fog_density = settings.get("fog_density")
-    if fog_range is not None and fog_density is not None:
+            if len(set_sun) == len(fields):
+                rendered += ", which the ODD's time_of_day probe reads as " + repr(
+                    time_of_day_level(
+                        float(settings["sun_altitude_angle"]),
+                        float(settings["sun_azimuth_angle"]),
+                    )
+                )
+            else:
+                rendered += (
+                    " and the rest of the sun the rules work out, which the "
+                    "ODD's time_of_day probe reads"
+                )
+        elif key == "cloud_cover":
+            cloudiness = float(settings["cloudiness"])
+            rendered = f"cloudiness {cloudiness:g} ({cloud_cover_level(cloudiness)!r})"
+        else:
+            rendered = f"fog_density {float(settings['fog_density']):g}"
         logger.warning(
-            "environment sets both fog_visibility_range_m (%s m) and fog_density "
-            "(%s): how far drivers see and the ODD's fog_visibility_range_m "
-            "probe follow fog_visibility_range_m, while CARLA renders "
-            "fog_density %s",
-            fog_range,
-            fog_density,
-            fog_density,
+            "environment names %s %r but sets %s: %s follow the named %r, while "
+            "CARLA renders %s",
+            key,
+            named,
+            "; ".join(outside),
+            _FOLLOWS_CAUSE[key],
+            named,
+            rendered,
         )
 
 

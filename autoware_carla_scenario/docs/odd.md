@@ -1099,20 +1099,26 @@ rain at a sun 45 degrees below the horizon leaves the night's sight
 (#2458).
 
 **A config that names a condition and sets the CARLA field that renders it**
-keeps both, and the two can disagree. Each such pair is compared before the
-run, only where the config sets the field itself (one the rules work out
-follows the condition), and a disagreement is logged as a warning naming
-both values, not refused (#2748):
+keeps both, and the two can disagree. Before the run, each field the config
+sets itself is compared with the range the run's weather rules (the default
+ones, or `environment.rules`) give it at what the config gives of what it
+follows from -- the conditions named and the fields set, never a value the
+rules worked out. Outside that range a warning names the condition, the
+field and the range; nothing is refused (#2748). A field the rules work out
+follows the condition, and an ODD-sampled case's fields are drawn from the
+rules, so neither is warned of; nor is a case drawn `clear` in rain whose
+cloudiness its rain raises (above), since the rules give the cloudiness at
+the rain too.
 
-| Named | Set | The condition wins for | The field wins for | Warned when |
+| Named | Set | The condition wins for | The field wins for | With the default rules |
 |---|---|---|---|---|
-| `time_of_day` | `sun_altitude_angle`, `sun_azimuth_angle` | the visibility | what CARLA renders, the `time_of_day` probe, the grip and the road's water | the sun's time of day (`weather_inputs.time_of_day_level`, at the azimuth the rules give, or CARLA's default 0) is another |
-| `cloud_cover` | `cloudiness` | the cloud cover the run records: the `cloud_cover` probe, the grip, the visibility | what CARLA renders | `cloudiness`'s level (`weather_inputs.cloud_cover_level`) is another |
-| `fog_visibility_range_m` | `fog_density` | the visibility and the `fog_visibility_range_m` probe | what CARLA renders | both are set |
+| `time_of_day` | `sun_altitude_angle`, `sun_azimuth_angle` | the visibility, and any rule that reads the time of day | what CARLA renders, and the `time_of_day` probe | `night` with a sun 30 degrees up, `dusk` at azimuth 90 warn |
+| `cloud_cover` | `cloudiness` | the cloud cover the run records: the `cloud_cover` probe, and any rule that reads the cloud cover | what CARLA renders, and the `cloudiness` probe | `clear` with cloudiness 90 and no rain warns; `clear` with `precipitation` 60 and cloudiness 80 does not |
+| `fog_visibility_range_m` | `fog_density` | the visibility, the `fog_visibility_range_m` probe, and any rule that reads the fog visibility | what CARLA renders, and the `fog` probe | 5000 m with density 95 warns; 50 m with density 90 does not |
 
 So `{time_of_day: night, sun_altitude_angle: 30}` sees as at night while
 CARLA renders, and the ODD measures, the day; name the condition alone, or
-set a field that renders it, to keep the two together.
+set a field within what the rules give it, to keep the two together.
 
 CARLA's own fields have controls too, for an ODD that names them:
 
