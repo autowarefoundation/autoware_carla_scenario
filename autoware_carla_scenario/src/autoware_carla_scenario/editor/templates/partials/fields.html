@@ -192,16 +192,18 @@
            placeholder="a number or ${expression}">
   {% elif spec.kind == 'record' %}
     {# One block of controls for the one record, posted as `<field>.<sub>`;
-       `__record` says the form holds it.  `editor/forms.py` parses them.
-       An unset record shows its fields blank, not their defaults: blank is
-       what posts it back unset, so a form posted unchanged saves nothing. #}
-    {%- set shown = current if current else {} -%}
-    {%- if not current -%}
-      {%- for sub in spec.item_fields -%}{%- set _ = shown.update({sub.name: ''}) -%}{%- endfor -%}
-    {%- endif -%}
+       `__record` says the form holds it.  `editor/forms.py` parses them. #}
     <input type="hidden" name="{{ name }}.__record" value="1">
+    {# An unset record renders its fields blank, not at their defaults, so
+       that the form posted unchanged parses back to the unset record
+       (`parse_record`): a record of defaults is a value of its own. #}
+    {%- set record = current -%}
+    {%- if record is none -%}
+      {%- set record = {} -%}
+      {%- for sub in spec.item_fields -%}{%- set _ = record.update({sub.name: ''}) -%}{%- endfor -%}
+    {%- endif %}
     <fieldset class="ed-record">
-      {{ fields(spec.item_fields, shown, document, name ~ '.', draft) }}
+      {{ fields(spec.item_fields, record, document, name ~ '.', draft) }}
     </fieldset>
   {% elif spec.kind == 'int' %}
     <input type="number" step="1" name="{{ name }}" class="ed-input"
