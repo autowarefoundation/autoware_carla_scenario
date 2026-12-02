@@ -187,7 +187,15 @@ class GateCase:
             (``scenario.params``: a case of the document's grid), as
             ``name=value`` pairs sorted by name and joined by spaces; empty
             for a document with none.  Two combinations of the grid on one
-            route are two cases.
+            route are two cases.  A parameter the expansion drew for the run
+            (a ``uniform`` or ``normal`` distribution, the ODD: named by
+            ``scenario.route.drawn_params``) is not among them but in
+            :attr:`drawn_parameters`: each sample of one grid cell is the
+            same case.  A record written before the drawn parameters were
+            told apart holds them here too.
+        drawn_parameters: The parameters the expansion drew for the run, as
+            :attr:`parameters` writes them; not part of :attr:`key`.  Empty
+            when none was drawn, and in a record written before.
     """
 
     map: str
@@ -198,6 +206,7 @@ class GateCase:
     segment_ends: tuple[float, ...] = ()
     segment_lanelets: tuple[int, ...] = ()
     parameters: str = ""
+    drawn_parameters: str = ""
 
     @property
     def key(self) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
@@ -209,8 +218,41 @@ class GateCase:
         A case of a document's grid keys by its parameters too, beside the
         map (``Town10HD_Opt [vut_speed_kmh=10]``): one route run at two
         combinations is two cases, as ``scenario.route.case_count`` counts
-        them."""
+        them.  The parameters drawn for it (:attr:`drawn_parameters`) are
+        not part of it: ``case_count`` counts a grid cell once however many
+        samples of it run (#2813)."""
         where = f"{self.map} [{self.parameters}]" if self.parameters else self.map
+        return where, self.lanelet_ids, self.segment_lanelets
+
+    def drawn_names(self) -> set[str]:
+        """The names of the parameters drawn for this case
+        (:attr:`drawn_parameters`)."""
+        return {
+            pair.split("=", 1)[0] for pair in self.drawn_parameters.split(" ") if pair
+        }
+
+    def key_among(
+        self, drawn: set[str]
+    ) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
+        """:attr:`key`, judged among records of which some told their drawn
+        parameters apart: *drawn* are the names any of them drew.
+
+        A record written before drawn parameters were told apart (no
+        :attr:`drawn_parameters`) holds them in :attr:`parameters`; keyed
+        as it is, a sample of it would never be the case a newer record of
+        the same grid cell is, so an old baseline would pair with no case of
+        a new candidate, and old and new records mixed would count a cell
+        twice (#2813).  Its parameters *drawn* names are left out of its key
+        then.  A record that tells them apart, or none of the records do
+        (*drawn* empty), keys as :attr:`key`."""
+        if self.drawn_parameters or not drawn:
+            return self.key
+        kept = " ".join(
+            pair
+            for pair in self.parameters.split(" ")
+            if pair and pair.split("=", 1)[0] not in drawn
+        )
+        where = f"{self.map} [{kept}]" if kept else self.map
         return where, self.lanelet_ids, self.segment_lanelets
 
     def to_dict(self) -> dict[str, Any]:
@@ -223,6 +265,7 @@ class GateCase:
             "segment_ends": [round(v, 4) for v in self.segment_ends],
             "segment_lanelets": list(self.segment_lanelets),
             "parameters": self.parameters,
+            "drawn_parameters": self.drawn_parameters,
         }
 
     @classmethod
@@ -247,6 +290,7 @@ class GateCase:
             segment_ends=_segment_ends(raw),
             segment_lanelets=_wholes(raw, "segment_lanelets"),
             parameters=str(raw.get("parameters") or ""),
+            drawn_parameters=str(raw.get("drawn_parameters") or ""),
         )
 
 

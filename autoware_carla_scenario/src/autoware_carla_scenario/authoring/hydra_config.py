@@ -196,6 +196,10 @@ ROUTE_CONFIG_DEFAULTS: dict[str, Any] = {
     "junction_turns": [],
     # How many cases the expansion found on the run's map (docs/gate.md).
     "case_count": 0,
+    # The parameters the expansion drew for the case, which its gate case
+    # does not key by (docs/gate.md); written with ``++`` so that a package
+    # exported before it was declared takes it too.
+    "drawn_params": [],
 }
 
 

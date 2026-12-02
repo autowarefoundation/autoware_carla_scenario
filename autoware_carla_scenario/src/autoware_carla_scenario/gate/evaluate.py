@@ -65,6 +65,7 @@ from .criteria import (
     _where,
     _written_at,
     consistency,
+    drawn_names,
     find_gate_records,
     station_values,
 )
@@ -596,8 +597,11 @@ def compare(
     criteria = criterion_changes(
         before.criteria if before else [], after.criteria if after else []
     )
+    # The parameters either side drew: a baseline recorded before drawn
+    # parameters were told apart pairs with a candidate recorded after (#2813).
+    drawn = drawn_names([*baseline, *candidate])
     newly_failing, fixed, missing = case_changes(
-        _outcomes(baseline), _outcomes(candidate)
+        _outcomes(baseline, drawn), _outcomes(candidate, drawn)
     )
     if missing and after is not None:
         warnings.append(f"{missing} case(s) the baseline ran did not run")

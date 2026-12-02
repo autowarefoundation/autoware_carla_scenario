@@ -93,6 +93,7 @@ __all__ = [
     "parse_relations",
     "parse_term",
     "rename_keys",
+    "type_of",
 ]
 
 logger = logging.getLogger(__name__)
@@ -126,7 +127,9 @@ def constant_value(value: Any) -> Any:
     return number if math.isfinite(number) else None
 
 
-def _type_of(value: Any) -> str:
+def type_of(value: Any) -> str:
+    """The relations' type of a constant (:func:`constant_value`'s):
+    :data:`BOOL`, :data:`STR` or :data:`NUM`."""
     if isinstance(value, bool):
         return BOOL
     if isinstance(value, str):
@@ -386,7 +389,7 @@ def _type(tree: Any, types: Mapping[str, str], label: str) -> str | None:
             )
 
     if isinstance(tree, _Lit):
-        return _type_of(tree.value)
+        return type_of(tree.value)
     if isinstance(tree, _Key):
         return types.get(tree.key)
     if isinstance(tree, _Arith):
@@ -412,7 +415,7 @@ def _type(tree: Any, types: Mapping[str, str], label: str) -> str | None:
                 )
         return BOOL
     if isinstance(tree, _In):
-        kinds = {_type_of(o.value) for o in tree.options}
+        kinds = {type_of(o.value) for o in tree.options}
         if len(kinds) > 1:
             raise ValueError(
                 f"{label}: the list of 'in' mixes "
@@ -841,11 +844,11 @@ class RelationSolver:
                     "the scenario's config"
                 )
             constants[key] = values[key]
-        signature = tuple((k, _type_of(v), v) for k, v in constants.items())
+        signature = tuple((k, type_of(v), v) for k, v in constants.items())
         case = self._cases.get(signature)
         if case is not None:
             return case
-        types = {key: _type_of(value) for key, value in constants.items()}
+        types = {key: type_of(value) for key, value in constants.items()}
         types.update({key: NUM for key in self.related})
         for relation in self.relations:
             relation.check_types(types)
