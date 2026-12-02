@@ -11,6 +11,14 @@ launcher when ``CARLA_EXECUTABLE`` is not set::
     scenario-setup --nightly 20261124           # the last nightly built that day
     scenario-setup --nightly 23d487e3           # the nightly built from that commit
     scenario-setup --nightly 20261124_23d487e3  # a nightly by its own name
+    scenario-setup --auto     # the CARLA the selected typesafe-carla client is built from
+
+``--auto`` reads the CARLA commit typesafe-carla's selected client was built from
+(``BUILD_INFO.json`` beside its LibCarla; the client ``TYPESAFE_CARLA_CARLA_REF``
+selects, the 1.0 release's by default) and installs the package that speaks its
+RPC: the 1.0 release for the ``1.0`` client, the nightly built from that commit
+for the ``ue58-dev`` client -- or, when CARLA's CI did not build that commit, the
+nightly of the same branch closest to it in time (:func:`auto_url`).
 
 The client speaks the 1.0 release's RPC by default (``TYPESAFE_CARLA_CARLA_REF``,
 see :mod:`autoware_carla_scenario.carla_release`); a nightly server wants
@@ -747,6 +755,143 @@ def nightly_url(build: Optional[str] = None) -> str:
     )
 
 
+_AUTO_WINDOW_DAYS = 14
+"""How far, in days either side of the client's commit, ``--auto`` looks for a
+nightly of the same branch when CARLA's CI did not build that commit."""
+
+_AUTO_PAGES = 3
+"""Pages of 100 commits ``--auto`` reads from each side of the client's commit."""
+
+
+def client_build(ref: Optional[str] = None) -> tuple[str, str]:
+    """The CARLA ref and commit typesafe-carla's client *ref* was built from.
+
+    *ref* defaults to the client ``TYPESAFE_CARLA_CARLA_REF`` selects (the
+    framework makes it ``1.0`` unless set: :mod:`~autoware_carla_scenario.carla_release`).
+    Both are read from the ``BUILD_INFO.json`` beside that client's LibCarla,
+    without loading it.
+
+    Raises:
+        ValueError: typesafe-carla has no client for *ref*, or its build does not
+            record the CARLA commit (a mock build, or a build older than the record).
+    """
+    from typesafe_carla import paths  # noqa: PLC0415 -- not needed by the other modes
+
+    from .carla_release import CARLA_REF_ENV, DEFAULT_CARLA_REF  # noqa: PLC0415
+
+    wanted = ref or os.environ.get(CARLA_REF_ENV) or DEFAULT_CARLA_REF
+    refs = paths.carla_refs()
+    if wanted not in refs:
+        have = ", ".join(r or "?" for r in refs) or "none"
+        raise ValueError(
+            f"--auto: typesafe-carla has no client for CARLA {wanted} "
+            f"({CARLA_REF_ENV}); it has {have}"
+        )
+    try:
+        info = json.loads((refs[wanted].parent / "BUILD_INFO.json").read_text())
+    except (OSError, ValueError):
+        info = {}
+    recorded = (
+        str(info.get("carla_git_ref") or wanted) if isinstance(info, dict) else wanted
+    )
+    commit = str(info.get("carla_git_commit") or "") if isinstance(info, dict) else ""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        raise ValueError(
+            f"--auto: typesafe-carla's {wanted} client does not record the CARLA "
+            f"commit it was built from ({refs[wanted].parent / 'BUILD_INFO.json'}); "
+            "pass --url or --nightly instead"
+        )
+    return recorded, commit
+
+
+def auto_url(ref: str, commit: str) -> tuple[str, str]:
+    """The CARLA package whose server speaks the RPC of a client built from
+    CARLA *ref* at *commit* (``scenario-setup --auto``), and a line saying why.
+
+    - ``1.0`` (:data:`~autoware_carla_scenario.carla_release.CARLA_RELEASE`): the
+      release, :data:`RELEASE_URL`, cut from the commit the client is built from.
+    - ``ue58-dev`` (:data:`NIGHTLY_BRANCH`): the nightly built from *commit*;
+      if CARLA's CI did not build it (or deleted it), the nightly of the branch
+      whose commit is closest in time to *commit*, within
+      :data:`_AUTO_WINDOW_DAYS` days, so the server's RPC is as close to the
+      client's as a package allows.
+    - Any other ref (``ue5-dev``, CARLA 0.10's branch, a commit): CARLA publishes
+      no package for it, so it is refused.
+
+    Raises:
+        ValueError: No package matches.
+        OSError: The GitHub API or the download server cannot be reached.
+    """
+    from .carla_release import CARLA_REF_ENV, CARLA_RELEASE  # noqa: PLC0415
+
+    short = commit[:12]
+    if ref == CARLA_RELEASE:
+        return (
+            RELEASE_URL,
+            f"the CARLA {CARLA_RELEASE} release (client: {ref} at {short})",
+        )
+    if ref != NIGHTLY_BRANCH:
+        raise ValueError(
+            f"--auto: typesafe-carla's client is built from CARLA {ref} ({short}), "
+            f"for which CARLA publishes no Linux package. Select the {CARLA_RELEASE} "
+            f"or {NIGHTLY_BRANCH} client ({CARLA_REF_ENV}), or pass --url"
+        )
+    sha, committed = _commit(commit)
+    for length in _HASH_LENGTHS:
+        for when in _around(committed):
+            url = f"{NIGHTLY_DIR_URL}{when:%Y%m%d}_{sha[:length]}.tar.gz"
+            if _exists(url):
+                return url, f"the {ref} nightly built from the client's commit {short}"
+    for other, day in _nearest_commits(sha, committed):
+        for when in _around(day):
+            url = f"{NIGHTLY_DIR_URL}{when:%Y%m%d}_{other[: _HASH_LENGTHS[0]]}.tar.gz"
+            if _exists(url):
+                return url, (
+                    f"the {ref} nightly closest to the client's commit {short}, "
+                    f"which CARLA's CI did not build: {other[:12]} of {day:%Y-%m-%d}"
+                )
+    raise ValueError(
+        f"--auto: no CARLA nightly of {ref} within {_AUTO_WINDOW_DAYS} days of the "
+        f"client's commit {short} ({committed:%Y-%m-%d}) on {NIGHTLY_DIR_URL}; "
+        "pick one with --nightly, or pass --url"
+    )
+
+
+def _around(day: datetime.date) -> list[datetime.date]:
+    """The days a nightly of a commit made on *day* (UTC) may be named by,
+    likeliest first: the name uses the committer's local date."""
+    return [
+        day + offset * _ONE_DAY
+        for offset in sorted(
+            range(-_DATE_SLACK_DAYS, _DATE_SLACK_DAYS + 1), key=lambda o: (abs(o), -o)
+        )
+    ]
+
+
+def _nearest_commits(
+    sha: str, committed: datetime.date
+) -> list[tuple[str, datetime.date]]:
+    """The :data:`NIGHTLY_BRANCH` commits within :data:`_AUTO_WINDOW_DAYS` days
+    of *committed*, but *sha*, closest in time first (a later one first on a tie)."""
+    window = datetime.timedelta(days=_AUTO_WINDOW_DAYS)
+    found: dict[str, datetime.date] = {}
+    for first, end in (
+        (committed, committed + window + _ONE_DAY),
+        (committed - window, committed),
+    ):
+        for page in range(1, _AUTO_PAGES + 1):
+            batch = _dated_commits_between(first, end, page)
+            for other, day in batch:
+                found.setdefault(other, day)
+            if len(batch) < 100:
+                break
+    found.pop(sha, None)
+    return sorted(
+        found.items(),
+        key=lambda item: (abs((item[1] - committed).days), item[1] < committed),
+    )
+
+
 def _parse_day(text: str, build: str) -> datetime.date:
     try:
         return datetime.datetime.strptime(text, "%Y%m%d").date()
@@ -794,20 +939,40 @@ def _github(url: str) -> object:
 def _commits_between(first: datetime.date, end: datetime.date) -> list[str]:
     """The ``ue58-dev`` commits committed from *first* to before *end* (UTC),
     newest first."""
+    return [sha for sha, _ in _dated_commits_between(first, end)]
+
+
+def _dated_commits_between(
+    first: datetime.date, end: datetime.date, page: int = 1
+) -> list[tuple[str, datetime.date]]:
+    """Page *page* (of 100) of the ``ue58-dev`` commits committed from *first*
+    to before *end* (UTC), newest first, with the day (UTC) each was committed
+    (*first* where the answer does not say)."""
     import urllib.parse  # noqa: PLC0415
 
-    query = urllib.parse.urlencode(
-        {
-            "sha": NIGHTLY_BRANCH,
-            "since": f"{first:%Y-%m-%d}T00:00:00Z",
-            "until": f"{end:%Y-%m-%d}T00:00:00Z",
-            "per_page": "100",
-        }
-    )
-    answer = _github(f"{NIGHTLY_COMMITS_API}?{query}")
+    fields = {
+        "sha": NIGHTLY_BRANCH,
+        "since": f"{first:%Y-%m-%d}T00:00:00Z",
+        "until": f"{end:%Y-%m-%d}T00:00:00Z",
+        "per_page": "100",
+    }
+    if page > 1:
+        fields["page"] = str(page)
+    answer = _github(f"{NIGHTLY_COMMITS_API}?{urllib.parse.urlencode(fields)}")
     if not isinstance(answer, list):
         raise OSError(f"unexpected answer from {NIGHTLY_COMMITS_API}")
-    return [str(entry["sha"]) for entry in answer if isinstance(entry, dict)]
+    found: list[tuple[str, datetime.date]] = []
+    for entry in answer:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            day = datetime.date.fromisoformat(
+                str(entry["commit"]["committer"]["date"])[:10]
+            )
+        except (KeyError, TypeError, ValueError):
+            day = first
+        found.append((str(entry["sha"]), day))
+    return found
 
 
 def _commit(ref: str) -> tuple[str, datetime.date]:
@@ -874,6 +1039,14 @@ def _main(argv: Optional[list[str]]) -> int:
         "that day), a ue58-dev commit, or a nightly's name (YYYYMMDD_<commit>); "
         "run the scenarios with TYPESAFE_CARLA_CARLA_REF=ue58-dev",
     )
+    source.add_argument(
+        "--auto",
+        action="store_true",
+        help="install the CARLA the selected typesafe-carla client "
+        "(TYPESAFE_CARLA_CARLA_REF, 1.0 by default) was built from: the 1.0 "
+        "release for the 1.0 client, the nightly built from the client's commit "
+        "(or the closest one CARLA's CI built) for the ue58-dev client",
+    )
     parser.add_argument(
         "--dir",
         type=Path,
@@ -888,6 +1061,8 @@ def _main(argv: Optional[list[str]]) -> int:
     official: Optional[str] = None
     if args.nightly is not None:
         official = "CARLA's nightly build"
+    elif args.auto:
+        official = "CARLA's package (--auto)"
     elif args.url is None:
         official = "CARLA 1.0"
     if official is not None and (
@@ -906,6 +1081,11 @@ def _main(argv: Optional[list[str]]) -> int:
             url = nightly_url(args.nightly)
             if url != NIGHTLY_URL:
                 print(f"CARLA nightly: {url}")
+        elif args.auto:
+            ref, commit = client_build()
+            url, why = auto_url(ref, commit)
+            print(f"CARLA for typesafe-carla's {ref} client: {why}")
+            print(f"CARLA package: {url}")
         else:
             url = RELEASE_URL if args.url is None else args.url
         launcher = install(url, args.dir, args.force)
