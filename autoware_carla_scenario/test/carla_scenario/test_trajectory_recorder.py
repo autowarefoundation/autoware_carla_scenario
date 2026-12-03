@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import os
 from functools import cache
 from pathlib import Path
@@ -166,6 +167,25 @@ def _lines(path: Path) -> list[dict]:
         _validator().validate(record)
         _draft7_validator().validate(record)
     return records
+
+
+#: The counts the schema's description may spell out.
+_COUNT_WORDS = {
+    f"{tens}-{unit}" if unit else tens: 10 * t + u
+    for t, tens in [(2, "twenty"), (3, "thirty")]
+    for u, unit in enumerate(
+        ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+    )
+}
+
+
+def test_the_schema_s_description_counts_its_records() -> None:
+    # Code generators copy the description into the types (#2883).
+    schema = _validator().schema
+    match = re.search(r"one of ([a-z-]+) records", schema["description"])
+    assert match, schema["description"]
+    assert _COUNT_WORDS[match.group(1)] == len(schema["oneOf"])
+    assert len(schema["discriminator"]["mapping"]) == len(schema["oneOf"])
 
 
 def test_the_schema_is_a_valid_2020_12_schema() -> None:
