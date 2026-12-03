@@ -220,6 +220,7 @@ class _Driven:
     kerb_said: str
     turn_back: Optional[tuple[Optional[float], Optional[float], float]]
     kerb_here: float
+    back_from: float
     turning_back: bool
     back_to: Optional["TrajectorySample"]
     waiting_back: bool
@@ -258,6 +259,9 @@ class _Driven:
         #: Where along its walk it stepped off the kerb (negative: past
         #: turning back, or no kerb), turning back to, or waiting behind it.
         self.kerb_here = -1.0
+        #: The furthest back along its walk (m) it steps back to: where it
+        #: set off -- the walk's start, or where it came onto a median.
+        self.back_from = 0.0
         self.turning_back = False
         self.back_to = None
         self.waiting_back = False
@@ -458,6 +462,7 @@ def drive(
         # Off the kerb it watches for a threat to turn back from; one that
         # set off on the road has no kerb behind it.
         driven.kerb_here = here if driven.running else -1.0
+        driven.back_from = 0.0
         driven.kerb_waited = 0.0
         driven.kerb_light_read = False
         driven.kerb_said = ""
@@ -590,11 +595,20 @@ def _turns_back(
     the kerb again (where it waits if it gets no nearer for
     :data:`BACK_STALL_S`), stepped all the while -- for at most
     :data:`KERB_WAIT_MAX_S` from the first turn back, after which it crosses;
-    further out it carries on, as a
+    further out it carries on.  Past the end of the stretch it stepped onto
+    (across a road narrower than ``within_m``), it carries on too -- unless
+    another stretch starts within ``within_m`` ahead (and at most
+    :data:`~..actions._road_threat.TURN_BACK_AHEAD_MAX_M`): on a median, it
+    sets off again from there, a kerb to turn back to (for
+    :data:`KERB_WAIT_MAX_S` of its own), and steps back no further than onto
+    the median.  As a
     :class:`~..actions.walk_straight.WalkStraightAction` pedestrian does."""
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
-    from ..actions._road_threat import STEP_BACK_M  # noqa: PLC0415
+    from ..actions._road_threat import (  # noqa: PLC0415
+        STEP_BACK_M,
+        TURN_BACK_AHEAD_MAX_M,
+    )
 
     turn_back = driven.turn_back
     assert turn_back is not None
@@ -640,6 +654,41 @@ def _turns_back(
         return _walk_back(walker, driven, location, speed)
     if driven.kerb_here < 0.0:
         return False
+    # The stretch's ends are sampled (to within half a sample): the stretch
+    # is looked for half a sample early, and passed once the map does not
+    # have the walker on the road (no Lanelet2 map reads as off the road,
+    # though without one there are no stretches), or once it is half a
+    # sample past the sampled end.
+    crossed = _crossed_to(driven.stretches, driven.kerb_here, here + _SAMPLE_M / 2.0)
+    if crossed is not None:
+        sampled_end, _next = crossed
+        if (
+            _kind_at_or_none(location.x, location.y) == "road"
+            and here <= sampled_end + _SAMPLE_M / 2.0
+        ):
+            crossed = None  # still on the road it stepped onto
+    if crossed is not None:
+        _end, ahead = crossed
+        if ahead < 0.0 or ahead - here > min(within_m, TURN_BACK_AHEAD_MAX_M):
+            # Past the road it stepped onto, with no more road ahead within
+            # turning back: across, on the far side.  Turning back would send
+            # it back over the road it has just crossed (#2852).
+            logger.info(
+                "walker %d: has crossed the road at %.1f m; it keeps going",
+                int(walker.id),
+                here,
+            )
+            driven.kerb_here = -1.0
+            return False
+        # More road ahead: a median, a refuge, a strip between carriageways.
+        # It sets off again from here, the first place off the road, a kerb
+        # (the next stretch's) to turn back to, stepping back no further
+        # than onto the median (#2852) -- a fresh kerb, with its own
+        # KERB_WAIT_MAX_S of turning back.
+        driven.kerb_here = ahead
+        driven.back_from = min(here, ahead)
+        driven.back_to = None
+        driven.back_s = 0.0
     out_m = here - driven.kerb_here
     if out_m > within_m:
         driven.kerb_here = -1.0  # too far out to turn back: it carries on
@@ -647,7 +696,19 @@ def _turns_back(
     threat = _threat(walker, location, turn_back, standing=False)
     if not threat:
         return False
-    back = path.at_distance(max(0.0, driven.kerb_here - STEP_BACK_M))
+    kerb = driven.kerb_here
+    if driven.back_from > 0.0:
+        # On a median, short of the next carriageway: it steps back from
+        # where it stands, as before the first one (where it stepped off
+        # just short of the road), no further back than onto the median.
+        kerb = min(kerb, here)
+        if _kind_at_or_none(location.x, location.y) == "road":
+            # On the next carriageway, whose start is sampled (to within half
+            # a sample): stepped back from where it may start at the
+            # earliest, so that stopping short of the place (by
+            # _BACK_REACHED_M) still leaves it on the median.
+            kerb = min(kerb, driven.kerb_here - _SAMPLE_M / 2.0)
+    back = path.at_distance(max(driven.back_from, 0.0, kerb - STEP_BACK_M))
     driven.back_to = back
     driven.turning_back = True
     driven.back_gap = math.inf
@@ -909,6 +970,25 @@ def road_stretches(path: "ResolvedTrajectory") -> list[tuple[float, float]]:
     if start is not None:
         stretches.append((float(start), path.length))
     return stretches
+
+
+def _crossed_to(
+    stretches: list[tuple[float, float]], kerb_here: float, here: float
+) -> Optional[tuple[float, float]]:
+    """Whether a walker *here* m along its walk is past the end of the road
+    stretch (of *stretches*) it stepped onto at *kerb_here*: ``None`` if not
+    (or if no stretch is found), else ``(end, ahead)`` -- that stretch's end
+    and where the next one starts (``-1.0``: none)."""
+    for index in range(len(stretches)):
+        start, end = stretches[index]
+        if end < kerb_here:
+            continue
+        if here <= end:
+            return None
+        if index + 1 < len(stretches):
+            return end, stretches[index + 1][0]
+        return end, -1.0
+    return None
 
 
 def _stepped(driven: _Driven, here: float, location: "carla.Location") -> bool:

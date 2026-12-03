@@ -55,6 +55,22 @@ def _carla(path: Path, version: bytes = b"nightly") -> str:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_developer_dotenv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Run from a directory of the test's own: scenario-setup loads the
+    nearest .env from the working directory up (#2851), and a developer's
+    one at the repository root must not reach the tests."""
+    monkeypatch.chdir(tmp_path)
+
+
+def _restored_env(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Delete *name* from the environment and have it restored after the
+    test -- to what it was, absent included -- whatever a .env sets it to.
+    ``delenv(raising=False)`` records nothing when it is absent."""
+    monkeypatch.setenv(name, "placeholder")
+    monkeypatch.delenv(name)
+
+
 @pytest.fixture
 def home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv(HOME_ENV, str(tmp_path / "home"))
@@ -100,6 +116,60 @@ def test_scenario_setup_installs_carla_10_by_default(
     assert carla_install.main(["--nightly"]) == 0
     assert asked == [carla_install.RELEASE_URL, carla_install.NIGHTLY_URL]
     assert "CARLA_1.0" in carla_install.RELEASE_URL
+
+
+def test_scenario_setup_reads_the_framework_home_from_the_dotenv_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A .env setting AUTOWARE_CARLA_SCENARIO_HOME, the variable not exported:
+    # scenario-setup installs where the runner, which loads the .env, looks
+    # (#2851), and --help names that directory as --dir's default.
+    acs_home = tmp_path / "acs_home"
+    run_dir = tmp_path / "run" / "nested"
+    run_dir.mkdir(parents=True)
+    (tmp_path / "run" / ".env").write_text(f"{HOME_ENV}={acs_home}\n")
+    _restored_env(monkeypatch, HOME_ENV)  # also undoes what .env sets
+    monkeypatch.chdir(run_dir)
+    monkeypatch.setenv("COLUMNS", "1000")
+    with pytest.raises(SystemExit):
+        carla_install.main(["--help"])
+    assert f"(default: {acs_home / 'bin' / 'carla'})" in capsys.readouterr().out
+
+    monkeypatch.delenv(HOME_ENV)
+    unpacked: list[Path] = []
+
+    def recorded(url: str, target: Optional[Path] = None, force: bool = False) -> Path:
+        unpacked.append(install_dir() if target is None else target)
+        return unpacked[-1] / LAUNCHER
+
+    monkeypatch.setattr(carla_install.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(carla_install.sys, "platform", "linux")
+    monkeypatch.setattr(carla_install, "install", recorded)
+    assert carla_install.main([]) == 0
+    assert unpacked == [acs_home / "bin" / "carla"]
+    monkeypatch.undo()
+    assert os.environ.get(HOME_ENV) != str(acs_home)  # nothing leaks out
+
+
+def test_an_exported_framework_home_wins_over_the_dotenv_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".env").write_text(f"{HOME_ENV}={tmp_path / 'from_dotenv'}\n")
+    monkeypatch.setenv(HOME_ENV, str(tmp_path / "exported"))
+    monkeypatch.chdir(tmp_path)
+    unpacked: list[Path] = []
+
+    def recorded(url: str, target: Optional[Path] = None, force: bool = False) -> Path:
+        unpacked.append(install_dir())
+        return install_dir() / LAUNCHER
+
+    monkeypatch.setattr(carla_install.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(carla_install.sys, "platform", "linux")
+    monkeypatch.setattr(carla_install, "install", recorded)
+    assert carla_install.main([]) == 0
+    assert unpacked == [tmp_path / "exported" / "bin" / "carla"]
 
 
 def test_it_installs_under_the_framework_home(home: Path, tmp_path: Path) -> None:

@@ -21,7 +21,12 @@ from ..entity.pedestrian_entity import (
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..metrics import _driving_lane_at
-from ._road_threat import DEFAULT_TURN_BACK_WITHIN_M, STEP_BACK_M, road_threat
+from ._road_threat import (
+    DEFAULT_TURN_BACK_WITHIN_M,
+    STEP_BACK_M,
+    TURN_BACK_AHEAD_MAX_M,
+    road_threat,
+)
 from ..control_domain import ControlDomain, movement_of
 from .base import BaseAction, TickTiming
 
@@ -47,8 +52,8 @@ _SETTLED = "settled"
 _AHEAD_STEP_M = 0.5
 #: The furthest (m) ahead that probe looks, whatever *turn_back_within_m*:
 #: a road further ahead than that is another street, not the far
-#: carriageway of this one.
-_AHEAD_MAX_M = 30.0
+#: carriageway of this one (a routed walker looks as far).
+_AHEAD_MAX_M = TURN_BACK_AHEAD_MAX_M
 
 
 class WalkStraightAction(BaseAction):

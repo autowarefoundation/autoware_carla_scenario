@@ -749,9 +749,15 @@ threat turns back after it steps off a kerb (the route's turn-back
 thresholds) is stepped back behind the kerb (or waits where it stands if its
 steps back get it no nearer for 1.5 s), waits there and steps off again, all
 off the controller, which would walk it straight back onto the road; 60 s
-after it first turned back it crosses and turns back no more. A walker taken
-off its controller (arrived, its walk stopped or overridden) has its physics
-and collisions, which the controller turned off, turned on again.
+after it first turned back it crosses and turns back no more. Off the road
+past the road stretch it stepped onto (across a road narrower than
+`turn_back_within_m`) it turns back no more either, unless another stretch
+starts within `turn_back_within_m` ahead (and at most 30 m): on a median, it
+may turn back to the median, as to a kerb of its own (60 s again), stepping
+back no further than where it came onto it -- as a `WalkStraightAction`
+pedestrian does. A walker taken off its controller (arrived, its walk stopped
+or overridden) has its physics and collisions, which the controller turned
+off, turned on again.
 Whether it may cross a road away from a crossing is its own: the
 RoutingAction's `cross_factor` (the card's *Crosses away from crossings*), the
 probability its route may use the road anywhere -- 1 for a recorded walk that

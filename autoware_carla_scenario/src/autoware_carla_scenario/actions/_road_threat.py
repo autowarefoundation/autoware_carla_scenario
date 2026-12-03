@@ -27,6 +27,7 @@ __all__ = [
     "DEFAULT_TURN_BACK_WITHIN_M",
     "PASSING_CLEARANCE_M",
     "STEP_BACK_M",
+    "TURN_BACK_AHEAD_MAX_M",
     "road_threat",
 ]
 
@@ -38,6 +39,12 @@ DEFAULT_TURN_BACK_WITHIN_M = 1.0
 #: as far as where it set off.  Not on the kerb's edge itself: a CARLA 0.10
 #: walker stopped with its feet on the edge tips over, slowly, into the road.
 STEP_BACK_M = 0.5
+
+#: The furthest ahead (m) a pedestrian that has crossed a road looks for more
+#: road -- a median between two carriageways it may still turn back to --
+#: whatever *turn_back_within_m*: a road further ahead than that is another
+#: street, not the far carriageway of this one.
+TURN_BACK_AHEAD_MAX_M = 30.0
 
 #: The room (m) a vehicle the framework drives keeps to each side of it for a
 #: walker: one passing closer is braked for (a bicycle passed 0.5 m off its

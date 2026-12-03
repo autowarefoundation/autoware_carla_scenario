@@ -199,6 +199,7 @@ CHECKED: tuple[str, ...] = (
     "autoware_carla_scenario.coverage.item_names",
     "autoware_carla_scenario.crash_report_settings",
     "autoware_carla_scenario.debug_markers",
+    "autoware_carla_scenario.dotenv_file",
     "autoware_carla_scenario.driver",
     "autoware_carla_scenario.driver.base",
     "autoware_carla_scenario.driver.control",
