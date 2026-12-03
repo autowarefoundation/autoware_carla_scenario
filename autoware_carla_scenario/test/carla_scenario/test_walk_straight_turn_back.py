@@ -325,6 +325,60 @@ def test_across_a_road_narrower_than_turn_back_within_it_settles(
     assert action.state is ActionState.COMPLETE
 
 
+class _MedianMap:
+    """Two carriageways with a median between them: driving lanes at
+    -3 < t < -1.5 and 1.5 < t < 3, the median |t| <= 1.5."""
+
+    def get_waypoint(self, location: Any, project_to_road: bool, lane_type: int) -> Any:
+        if project_to_road:
+            return None
+        t = abs(_t_of(location))
+        return object() if MEDIAN_T < t < -KERB_T else None
+
+
+#: The median's half-width (m), about the reference line.
+MEDIAN_T = 1.5
+
+
+def test_on_a_median_with_road_ahead_it_turns_back_to_the_median(
+    scene: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Off the road after the first carriageway, the second lies ahead within
+    # turn_back_within_m: the median is a kerb to turn back to, not the far
+    # side of the road (#2847).
+    monkeypatch.setattr(walk_module, "run_carla_map", lambda world: _MedianMap())
+    s = scene(_Vehicle(CROSSING_S + 130.0))
+    action = _action(turn_back_distance_m=10.0, turn_back_within_m=10.0)
+
+    def close_in(scene: _Scene) -> None:
+        if scene.t > -MEDIAN_T + 0.5:
+            scene.vehicles[0].s = CROSSING_S + 8.0
+
+    s.run(action, 3.0, close_in)
+    assert s.reversed
+    assert s.walker.speed == 0.0
+    # Stood back on the median, not on either carriageway.
+    assert -MEDIAN_T - 0.1 < s.t < -MEDIAN_T + 0.6
+    assert action.state is ActionState.COMPLETE
+
+
+def test_across_both_carriageways_and_the_median_it_settles(
+    scene: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(walk_module, "run_carla_map", lambda world: _MedianMap())
+    s = scene(_Vehicle(CROSSING_S + 130.0))
+    action = _action(turn_back_distance_m=10.0, turn_back_within_m=10.0)
+
+    def close_in(scene: _Scene) -> None:
+        if scene.t > -KERB_T + 0.5:
+            scene.vehicles[0].s = CROSSING_S + 8.0
+
+    s.run(action, 5.0, close_in)
+    assert not s.reversed
+    assert s.walker.speed == pytest.approx(SPEED)
+    assert action.settled
+
+
 def test_a_rerun_crossing_watches_again_from_the_start(scene: Any) -> None:
     # A walk that crossed once and was reset turns back again on its next
     # run: having been on the road is forgotten with the rest of the walk.
@@ -333,6 +387,7 @@ def test_a_rerun_crossing_watches_again_from_the_start(scene: Any) -> None:
     s.run(action, 5.0)
     assert action.settled
     action.reset()
+    assert action._was_on_road is False
     s.walker.location = carla.Location(
         x=_world_at(CROSSING_S, START_T).x,
         y=_world_at(CROSSING_S, START_T).y,

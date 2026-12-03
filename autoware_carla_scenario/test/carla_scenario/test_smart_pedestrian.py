@@ -418,6 +418,23 @@ class TestSmartPedestrianControllerAction:
         assert any(c.speed > 0.0 for c in scene.walker.controls)
         assert scene.walker.controls[-1].speed == 0.0
 
+    def test_a_walk_overriding_it_follows_the_stop_it_hands_back_with(
+        self, scene: _Scene, generator: _Generator
+    ) -> None:
+        action = SmartPedestrianControllerAction("walker1", "walks on")
+        scene.run(action, 0.5)
+        assert action.moving
+        walk = WalkStraightAction("walker1", speed_ms=1.5, overrides=True)
+        walk.tick(scene.world, scene.elapsed)
+        assert not action.moving
+        stop, walking = scene.walker.controls[-2:]
+        # Stopped as the motion hands it back, then walked on by the walk:
+        # the stop does not undo the walk that overrode it.
+        assert stop.speed == 0.0
+        assert walking.speed == pytest.approx(walker_control_speed(1.5), rel=1e-3)
+        action.tick(scene.world, scene.elapsed + DT)
+        assert scene.walker.controls[-1] is walking
+
     def test_a_walker_only_posed_is_sent_no_control_on_its_end(
         self, scene: _Scene
     ) -> None:
