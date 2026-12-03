@@ -1144,6 +1144,49 @@ def test_autoware_s_turn_indicators_light_the_ego() -> None:
     ]
 
 
+def test_a_repeated_command_leaves_what_a_scenario_set() -> None:
+    """The node resends DISABLE every second; the scenario's hazard lights stay (#2862)."""
+    bridge = FakeAutowareBridge()
+    ego_actor = _FakeActor(42, str(EGO_ROLE_NAME))
+    world = _FakeWorld([ego_actor])
+    entity = _make_entity(bridge=bridge)
+    _place(entity, world)
+    _drive_to_ready(entity, world)
+
+    bridge.report_turn_indicators(1)  # DISABLE: already off, nothing to set
+    entity.on_tick(world, 0.0)
+    hazard = int(carla.VehicleLightState.LeftBlinker) | int(
+        carla.VehicleLightState.RightBlinker
+    )
+    ego_actor.set_light_state(hazard)  # a TurnIndicatorAction
+    bridge.report_turn_indicators(1)  # the resend: no change, not applied
+    entity.on_tick(world, 0.0)
+
+    assert ego_actor.lights_set == [hazard]
+    assert ego_actor.light_state == hazard
+
+
+def test_a_scenario_started_over_applies_the_command_in_force() -> None:
+    """The command the last attempt applied is applied again in the next (#2862)."""
+    bridge = FakeAutowareBridge()
+    ego_actor = _FakeActor(42, str(EGO_ROLE_NAME))
+    world = _FakeWorld([ego_actor])
+    entity = _make_entity(bridge=bridge)
+    _place(entity, world)
+    _drive_to_ready(entity, world)
+    bridge.report_turn_indicators(2)  # ENABLE_LEFT
+    entity.on_tick(world, 0.0)
+    entity.on_scenario_end(world)
+
+    ego_actor.set_light_state(0)  # the next attempt starts with them off
+    _drive_to_ready(entity, world)
+    bridge.report_turn_indicators(2)  # the node's resend of the command in force
+    entity.on_tick(world, 0.0)
+
+    left = int(carla.VehicleLightState.LeftBlinker)
+    assert ego_actor.lights_set == [left, 0, left]
+
+
 def test_a_command_is_kept_until_there_is_an_ego_to_show_it() -> None:
     bridge = FakeAutowareBridge()
     entity = _make_entity(bridge=bridge)

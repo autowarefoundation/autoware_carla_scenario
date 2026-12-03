@@ -71,11 +71,15 @@ On top of what the log holds, a scene carries what the policy is told and
 a log does not: the ego's velocity and acceleration as the egodriver
 observations carry them (of `base_link`, the acceleration an estimate), the
 angular velocity (on a row the policy was not told, the log's) -- each turned
-from the rig's axes into the scene's by the row's `poses_3d` rotation, into
-`velocities_3d`, `accelerations_3d` and `angular_velocities_3d` -- front tyres'
-angle and odometry times; the first LiDAR's
-current sweep on the current row (`[N, 5]` in the rig frame, intensity on the
-0-255 scale, the fifth column zero); the route on every row -- the road ahead
+from the rig's axes into the scene's by the row's yaw alone, into
+`velocities_3d`, `accelerations_3d` and `angular_velocities_3d`: the
+observations' rig sits level on the ground, its yaw the ego's and no pitch or
+roll, so on a grade or a banked road the `poses_3d` rotation would turn in a
+tilt the vectors never had (#2864); the acceleration is planar, its vertical 0
+-- front tyres' angle and odometry times; the first LiDAR's
+current sweep on the current row (`[N, 5]` in the ego's `base_link` frame --
+the LiDAR is fixed to the vehicle, so the frame pitches and rolls with it, the
+row's `poses_3d` -- intensity on the 0-255 scale, the fifth column zero); the route on every row -- the road ahead
 the policy is sent (`driver.route_horizon_m`) walked along the map's lanelets
 as OnePlanner's egodriver policy walked it (drivable lanelets' centrelines,
 within 2.5 m and heading the same way; successors and lane changes from a

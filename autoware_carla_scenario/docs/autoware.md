@@ -17,7 +17,10 @@ its `turn_indicators_topic` parameter; empty turns it off) with the bridge's
 `ReportTurnIndicators`, and the entity lights the CARLA ego's indicators with it,
 leaving its other lights as they are. That is what a camera sees and what
 `TurnIndicatorCondition` reads, whether or not `autoware_carla_interface` lights them
-itself.
+itself. The node also reports an unchanged command again every second, so that a
+scenario started over learns the command in force; the entity applies a command
+only when it differs from the last one it applied in this attempt, so indicators
+a scenario set (`TurnIndicatorAction`) stay until Autoware asks for others.
 
 The route Autoware is given is the scenario's: the goal and, when the scenario
 names them (a `RoutingAction`'s waypoints, or the route it asserts), the

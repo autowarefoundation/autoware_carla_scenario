@@ -783,6 +783,10 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
 
     _handshake: BridgeHandshake
 
+    #: The turn-indicator command last applied this attempt; ``None`` before
+    #: the first.
+    _turn_command: Optional[int]
+
     def __init__(
         self,
         config: Optional["AutowareBridgeConfig"] = None,
@@ -803,6 +807,7 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             launcher,
             episode_name,
         )
+        self._turn_command = None
 
     # ------------------------------------------------------------------
     # Mission
@@ -880,6 +885,9 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             )
         actor: "carla.Actor" = self.actor
         self._reset_termination()
+        # A new attempt applies the stack's command afresh, even one the last
+        # attempt applied: the interface node reports it again for that.
+        self._turn_command = None
         self._handshake.start(
             actor, type(self).__name__, not self.attaches_to_existing_actor
         )
@@ -896,10 +904,15 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
         self._show_turn_indicators()
 
     def _show_turn_indicators(self) -> None:
-        """Light the ego's indicators as the stack last commanded, if it did.
+        """Light the ego's indicators when the stack's command changes.
 
         The interface node drives the ego but need not light its indicators,
-        which scenarios read off the actor (``TurnIndicatorCondition``).
+        which scenarios read off the actor (``TurnIndicatorCondition``).  It
+        reports Autoware's command on each change and again every second, so
+        that a scenario started over learns the command in force; applied only
+        when it differs from the last one applied this attempt, it leaves the
+        indicators a scenario set (``TurnIndicatorAction``) until the stack
+        asks for others.
         """
         # The actor first: a command taken with no ego to show it on is lost
         # until the stack reports it again.
@@ -907,9 +920,10 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             return
         actor: "carla.Actor" = self.actor
         command = self._handshake.bridge.take_turn_indicators()
-        if command is None:
+        if command is None or command == self._turn_command:
             return
         value: int = command
+        self._turn_command = value
         try:
             changed = show_autoware_command(actor, value)
         except ValueError:
