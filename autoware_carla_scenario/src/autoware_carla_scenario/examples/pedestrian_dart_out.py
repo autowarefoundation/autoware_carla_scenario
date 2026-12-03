@@ -49,7 +49,7 @@ from autoware_carla_scenario import (
 )
 from autoware_carla_scenario.coordinate import lanelet_length, road_traffic_rule
 
-from .configs import PedestrianDartOutConfig
+from .configs import DART_OUT_PASS_RADIUS_M, PedestrianDartOutConfig
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 PEDESTRIAN_ROLE = EntityRole("pedestrian1")
 
 #: How close to the pass point the ego has to come (m): the width of a lane.
-_PASS_RADIUS_M = 3.0
+_PASS_RADIUS_M = DART_OUT_PASS_RADIUS_M
 
 #: How far above the ground a pedestrian's spawn point is (m). CARLA places a
 #: walker by its middle; a point at the road's height puts its feet in a kerb

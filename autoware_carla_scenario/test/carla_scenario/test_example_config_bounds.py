@@ -74,7 +74,6 @@ NOT_NEGATIVE_FIELDS: list[tuple[type, str]] = [
     (TrafficLightComplianceConfig, "stop_line_tolerance_m"),
     (TrafficLightComplianceConfig, "standstill_speed_mps"),
     (TrafficLightComplianceConfig, "stop_line_distance_m"),
-    (PedestrianDartOutConfig, "pass_beyond_m"),
     (PedestrianDartOutConfig, "turn_back_within_m"),
     (PedestrianDartOutConfig, "turn_back_ttc_s"),
     (PedestrianDartOutConfig, "turn_back_distance_m"),
@@ -204,7 +203,33 @@ NUMBER_FIELDS: list[tuple[type, str]] = [
     (TrafficLightComplianceConfig, "stop_zone_max_m"),
     (AdversityConfig, "nade_probability"),
     (AdversityConfig, "nade_is_probability"),
+    (PedestrianDartOutConfig, "pass_beyond_m"),
 ]
+
+
+@pytest.mark.parametrize("value", [0.0, 1.0, 2.99])
+def test_a_pass_point_within_the_pass_radius_of_the_crossing_is_refused(
+    value: float,
+) -> None:
+    # The run passes once the ego is within 3 m of the pass point: nearer the
+    # crossing, before the ego reaches the pedestrian (#2882).
+    with pytest.raises(ValueError, match=_message("pass_beyond_m", "at least 3.0 ")):
+        PedestrianDartOutConfig(pass_beyond_m=value)
+
+
+@pytest.mark.parametrize("value", NOT_NEGATIVE_BAD)
+def test_a_pass_point_before_the_crossing_is_refused(value: float) -> None:
+    with pytest.raises(
+        ValueError, match=_message("pass_beyond_m", "finite and not negative, not ")
+    ):
+        PedestrianDartOutConfig(pass_beyond_m=value)
+
+
+@pytest.mark.parametrize("value", [3.0, 10.0])
+def test_a_pass_point_the_pass_radius_or_more_past_the_crossing_is_taken(
+    value: float,
+) -> None:
+    assert PedestrianDartOutConfig(pass_beyond_m=value).pass_beyond_m == value
 
 
 @pytest.mark.parametrize("seed", [-1, 2**31, 1.5, True, "7"], ids=repr)

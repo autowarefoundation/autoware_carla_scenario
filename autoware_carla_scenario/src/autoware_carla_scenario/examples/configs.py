@@ -531,6 +531,11 @@ class LaneChangeConfig:
         _require_positive("timeout_seconds", self.timeout_seconds)
 
 
+#: How close to the pass point the ego of ``pedestrian_dart_out`` has to come
+#: for the run to pass (m): the width of a lane.
+DART_OUT_PASS_RADIUS_M = 3.0
+
+
 @dataclass
 class PedestrianDartOutConfig:
     """Parameters for the pedestrian dart-out scenario."""
@@ -572,8 +577,10 @@ class PedestrianDartOutConfig:
     #: CARLA blueprint of the pedestrian: one CARLA 0.9 and 0.10 both ship.
     walker_type: str = "walker.pedestrian.0015"
 
-    #: The run passes once the ego is this far past the pedestrian's crossing
-    #: line, on its own lanelet (m): no further than the lanelet's end.
+    #: How far past the pedestrian's crossing line, on the ego's own lanelet,
+    #: the pass point lies (m): the run passes once the ego is within 3 m of
+    #: it.  At least 3, else the run passes before the ego reaches the
+    #: crossing; no further than the lanelet's end.
     pass_beyond_m: float = 10.0
 
     #: Fail-safe timeout in seconds.
@@ -594,8 +601,16 @@ class PedestrianDartOutConfig:
         _require_positive("trigger_distance_m", self.trigger_distance_m)
         # At 0 the pedestrian stays at the kerb.
         _require_positive("walk_speed_ms", self.walk_speed_ms)
-        # Below 0 the pass point lies before the crossing.
+        # Within the pass radius of the crossing, the run passes before the
+        # ego reaches the pedestrian (#2882).
         _require_not_negative("pass_beyond_m", self.pass_beyond_m)
+        if self.pass_beyond_m < DART_OUT_PASS_RADIUS_M:
+            raise ValueError(
+                f"scenario.pass_beyond_m must be at least {DART_OUT_PASS_RADIUS_M} "
+                "(the run passes once the ego is within that distance of the "
+                "pass point, so nearer the crossing it passes before the ego "
+                f"reaches the pedestrian), not {self.pass_beyond_m}"
+            )
         # WalkStraightAction's.
         turn_back_ttc_s = self.turn_back_ttc_s
         if turn_back_ttc_s is not None:
