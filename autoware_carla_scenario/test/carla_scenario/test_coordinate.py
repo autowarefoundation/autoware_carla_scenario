@@ -1725,7 +1725,9 @@ class TestDescriptorOriginAgainstGeoReference:
     NORTH = 0.0009
 
     @staticmethod
-    def _map(directory: Path, dlat: float) -> Path:
+    def _map(
+        directory: Path, dlat: float, projector_type: str = "LocalCartesianUTM"
+    ) -> Path:
         import shutil
 
         directory.mkdir()
@@ -1733,7 +1735,7 @@ class TestDescriptorOriginAgainstGeoReference:
         shutil.copyfile(OSM_PATH, map_path)
         lat, lon, _ = _parse_geo_reference(XODR_PATH.read_text(encoding="utf-8"))
         (directory / "map_projector_info.yaml").write_text(
-            "projector_type: LocalCartesianUTM\n"
+            f"projector_type: {projector_type}\n"
             "vertical_datum: WGS84\n"
             "map_origin:\n"
             f"  latitude: {lat + dlat}\n"
@@ -1787,10 +1789,51 @@ class TestDescriptorOriginAgainstGeoReference:
             (agreeing.x, agreeing.y, agreeing.yaw), abs=1e-6
         )
         assert road == "82"
+        # UTM at any origin is one grid, translated: the offset is exact, so
+        # nothing is left to warn about.
+        assert self._warnings(caplog) == []
+
+    @pytest.mark.parametrize("projector_type", ["LocalCartesian", "TransverseMercator"])
+    def test_a_tangent_plane_s_mismatch_is_warned_about_once(
+        self, tmp_path, caplog, projector_type
+    ):
+        # Anchored at the descriptor's origin, the plane is turned against the
+        # one at the geoReference, which the offset cannot take up.
+        with caplog.at_level("WARNING"):
+            offset, _placed, _road = self._read(
+                self._map(tmp_path / "north", self.NORTH, projector_type)
+            )
+        assert math.hypot(*offset) == pytest.approx(99.8, abs=0.1)
         warned = self._warnings(caplog)
         assert len(warned) == 1
-        assert "99.84 m apart" in warned[0]
+        assert "m apart" in warned[0]
         assert "nishishinjuku_carla.xodr" in warned[0]
+        assert "cannot take that up" in warned[0]
+
+    def test_an_mgrs_map_origin_is_not_warned_about(self, tmp_path, caplog):
+        # MGRS ignores the origin: whatever the descriptor says, the map is
+        # where the geoReference says.
+        with caplog.at_level("WARNING"):
+            offset, _placed, road = self._read(
+                self._map(tmp_path / "north", self.NORTH, "MGRS")
+            )
+        assert offset == pytest.approx((81655.0, 50137.0), abs=1e-6)
+        assert road == "82"
+        assert self._warnings(caplog) == []
+
+    def test_the_z_offset_cache_key(self):
+        """Unchanged for a map whose origins agree; different where the
+        offset now follows a geoReference the old one ignored."""
+        from autoware_carla_scenario.coordinate.map_manager import (
+            _z_offset_projection,
+        )
+
+        anchor = (35.0, 139.0, 40.0)
+        old = f"utm {35.0!r} {139.0!r} {40.0!r}"
+        assert _z_offset_projection("utm", anchor, (0.0, 0.0), (0.0, 0.0)) == old
+        mismatched = _z_offset_projection("utm", anchor, (-1.33, -99.83), (0.0, 0.0))
+        assert mismatched != old
+        assert mismatched.startswith(old)
 
 
 class TestNonFinitePosesAreRefused:

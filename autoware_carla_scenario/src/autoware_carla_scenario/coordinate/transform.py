@@ -835,8 +835,8 @@ def _opendrive_to_carla(pose: OpenDrivePose) -> CarlaWorldPose:
 
     # OpenDRIVE defines t as the offset perpendicular to the REFERENCE LINE,
     # positive to its left, and that is how it was measured on the way in (see
-    # _foot_on_polyline, which measures it from the foot's segment). The pose's own heading
-    # says which way the thing at (s, t) faces; it does not move it. Laying t off
+    # _foot_on_polyline, which measures it from the foot's segment). The pose's
+    # own heading says which way the thing at (s, t) faces; it does not move it. Laying t off
     # `total_heading` instead is the same thing only while the pose happens to
     # point along the reference line -- and this map is full of lanelets that do
     # not, because it is left-hand traffic converted from Lanelet2, where the
@@ -1566,7 +1566,13 @@ def _foot_on_segments(
 #: brute-force road search projects onto the reference lines of every road
 #: near enough on every call (#2835).  The segment from one road's last
 #: vertex to the next road's first is in them too, outside every road's slice.
-_SEGMENTS: "Optional[tuple[np.ndarray[tuple[int, int], np.dtype[np.float64]], np.ndarray[tuple[int, int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]]]" = None
+_SEGMENTS: Optional[
+    tuple[
+        np.ndarray[tuple[int, int], np.dtype[np.float64]],
+        np.ndarray[tuple[int, int], np.dtype[np.float64]],
+        np.ndarray[tuple[int], np.dtype[np.float64]],
+    ]
+] = None
 
 
 def _segments(

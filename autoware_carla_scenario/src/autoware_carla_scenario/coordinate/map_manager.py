@@ -75,10 +75,17 @@ _Z_OFFSET_SAME_LEVEL_M = 2.0
 
 #: How far apart (m), projected, the origin a map's ``map_projector_info.yaml``
 #: states and its OpenDRIVE geoReference may be before they are warned about
-#: (#2835).  The Lanelet2 <-> CARLA offset is taken from the geoReference
-#: either way; a disagreement is a map pair built against two origins, which
-#: a translation only partly reconciles.
+#: (#2835), under a projection in :data:`_TANGENT_PROJECTORS`.  The Lanelet2
+#: <-> CARLA offset is taken from the geoReference either way.
 _ORIGIN_AGREEMENT_M = 0.5
+
+#: The projections whose plane turns with their origin: anchored at the
+#: descriptor's origin rather than the geoReference, the map is read in a plane
+#: rotated (and scaled) against the one anchored there, which the offset -- a
+#: translation -- cannot take up.  ``utm`` (LocalCartesianUTM) and ``mgrs`` read
+#: every origin on one grid -- UTM's is only translated to its origin, MGRS
+#: ignores it -- so the geoReference's offset is exact under them.
+_TANGENT_PROJECTORS = ("local_cartesian", "transverse_mercator")
 
 
 def _road_z(carla_map: carla.Map, location: carla.Location) -> float:
@@ -243,7 +250,7 @@ class MapManager:
         # relative to the geoReference origin, so we need this correction.
         # A Local map read from its local tags has its frame's origin there,
         # which is where UtmProjector puts it too: (0, 0).
-        self._mgrs_offset = _xodr_offset(
+        self._mgrs_offset, anchored_offset = _xodr_offset(
             projector,
             projector_type,
             (lat, lon, alt),
@@ -280,7 +287,9 @@ class MapManager:
                 xodr_path,
                 str(held.name),
                 lambda: self._compute_z_offset(carla_world),
-                projection=f"{projector_type} {lat!r} {lon!r} {alt!r}",
+                projection=_z_offset_projection(
+                    projector_type, (lat, lon, alt), self._mgrs_offset, anchored_offset
+                ),
             )
 
     # ------------------------------------------------------------------
@@ -574,6 +583,28 @@ class MapManager:
         return ll2_z - best_z
 
 
+def _z_offset_projection(
+    projector_type: str,
+    anchor: tuple[float, float, float],
+    offset: tuple[float, float],
+    anchored_offset: tuple[float, float],
+) -> str:
+    """How the map was projected, for the z offset's cache key
+    (:func:`~..maps.z_offset_cache.z_offset_key`).
+
+    The projector and its origin; and the Lanelet2 <-> CARLA offset the spawn
+    points are matched through, where it is not the anchor's own -- a
+    descriptor origin off the geoReference (#2835), which the offset used to
+    ignore.  So a map whose origins agree keeps the key it always had, and a
+    value cached under the old offset is not read for one whose origins do not.
+    """
+    lat, lon, alt = anchor
+    key = f"{projector_type} {lat!r} {lon!r} {alt!r}"
+    if offset != anchored_offset:
+        key += f" offset {offset[0]!r} {offset[1]!r}"
+    return key
+
+
 def _xodr_offset(
     projector: lanelet2.projection.Projector,
     projector_type: str,
@@ -581,8 +612,9 @@ def _xodr_offset(
     anchored_by_descriptor: bool,
     xodr_path: Path,
     lanelet2_path: Path,
-) -> tuple[float, float]:
-    """Where the OpenDRIVE frame's origin lies in the Lanelet2 map's frame.
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Where the OpenDRIVE frame's origin lies in the Lanelet2 map's frame,
+    and where *anchor* does: ``(offset, anchored offset)``.
 
     The OpenDRIVE frame's origin is its geoReference's, so that is what is
     forwarded through *projector* -- anchored at *anchor*, the origin the
@@ -590,10 +622,13 @@ def _xodr_offset(
     Forwarding *anchor* instead put every projection anchored at it (UTM,
     LocalCartesian, TransverseMercator) at an offset of (0, 0) whatever the
     geoReference said, so a descriptor origin 100 m off the geoReference moved
-    the whole Lanelet2 map 100 m against CARLA (#2835).  The two are warned
-    about when they part by more than :data:`_ORIGIN_AGREEMENT_M`: the offset
-    is a translation, and it cannot take up the rotation between two
-    projections anchored apart.
+    the whole Lanelet2 map 100 m against CARLA (#2835).  Under ``utm`` and
+    ``mgrs`` that offset is exact: every origin is read on one grid.  Under a
+    projection whose plane turns with its origin (:data:`_TANGENT_PROJECTORS`)
+    it is not -- a translation cannot take up the rotation between the plane
+    anchored at *anchor* and the one anchored at the geoReference -- and the
+    two are warned about when they part by more than
+    :data:`_ORIGIN_AGREEMENT_M`.
 
     Where *anchor* is the geoReference's -- no descriptor origin, or one at
     the same latitude and longitude -- the offset is what it always was,
@@ -606,7 +641,7 @@ def _xodr_offset(
     at_anchor = projector.forward(lanelet2.core.GPSPoint(lat, lon, alt))
     anchored = (float(at_anchor.x), float(at_anchor.y))
     if not anchored_by_descriptor or projector_type == LOCAL_XY:
-        return anchored
+        return anchored, anchored
     try:
         geo_lat, geo_lon, _geo_alt = _parse_geo_reference(
             xodr_path.read_text(encoding="utf-8")
@@ -620,19 +655,21 @@ def _xodr_offset(
             lat,
             lon,
         )
-        return anchored
+        return anchored, anchored
     at_geo = projector.forward(lanelet2.core.GPSPoint(geo_lat, geo_lon, alt))
     offset = (float(at_geo.x), float(at_geo.y))
     apart = math.hypot(offset[0] - anchored[0], offset[1] - anchored[1])
-    if apart > _ORIGIN_AGREEMENT_M:
+    if apart > _ORIGIN_AGREEMENT_M and projector_type in _TANGENT_PROJECTORS:
         logger.warning(
             "%s beside %s anchors the map at (%s, %s), but the geoReference "
             "of %s, where the OpenDRIVE frame starts, is (%s, %s): %.2f m "
             "apart through the %s projection.  The Lanelet2 map is placed "
-            "against CARLA by the geoReference (an offset of (%.3f, %.3f) m); "
-            "a translation cannot take up the rotation between projections "
-            "anchored that far apart, so poses far from the origin may still "
-            "disagree.  Give both files the same origin.",
+            "against CARLA by the geoReference (an offset of (%.3f, %.3f) m), "
+            "but it is read in the %s plane tangent at the descriptor's "
+            "origin, which is turned against the one at the geoReference: a "
+            "translation cannot take that up, so the two maps part more the "
+            "farther a pose is from the origin.  Give both files the same "
+            "origin.",
             PROJECTOR_INFO_FILENAME,
             lanelet2_path.name,
             lat,
@@ -644,8 +681,23 @@ def _xodr_offset(
             projector_type,
             offset[0],
             offset[1],
+            projector_type,
         )
-    return offset
+    elif apart > _ORIGIN_AGREEMENT_M:
+        # One grid whatever the origin: the geoReference's offset is exact.
+        logger.debug(
+            "%s anchors %s %.2f m from the geoReference of %s; the %s grid "
+            "does not turn with its origin, so the offset (%.3f, %.3f) m is "
+            "exact",
+            PROJECTOR_INFO_FILENAME,
+            lanelet2_path.name,
+            apart,
+            xodr_path.name,
+            projector_type,
+            offset[0],
+            offset[1],
+        )
+    return offset, anchored
 
 
 def build_routing_graph(

@@ -208,10 +208,14 @@ though: the OpenDRIVE frame starts at the `.xodr`'s `geoReference`, so that
 is the point forwarded through the projector to find the offset between the
 two maps (`MapManager.mgrs_offset`). Where `map_origin` and the
 `geoReference` are the same point -- or the descriptor states no origin --
-that changes nothing. Where they part by more than 0.5 m once projected, the
-run logs a warning naming both and the distance: the offset still follows the
-`geoReference`, but a translation cannot take up the rotation between
-projections anchored apart, so the two files should be given the same origin.
+that changes nothing. Where they differ, the offset follows the
+`geoReference`. Under `LocalCartesianUTM` and `MGRS` that is exact: UTM at
+any origin is the same grid, translated, and MGRS ignores the origin. Under
+`LocalCartesian` and `TransverseMercator` the map is read in a plane tangent
+at `map_origin`, turned against the one tangent at the `geoReference`, and a
+translation cannot take that rotation up: where the two origins part by more
+than 0.5 m once projected, the run logs a warning naming both and the
+distance, and the two files should be given the same origin.
 A `Local` map is read from its local tags, which no projector placed, and its
 frame is taken as the OpenDRIVE's.
 
