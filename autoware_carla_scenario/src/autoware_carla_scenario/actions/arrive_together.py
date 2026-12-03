@@ -218,7 +218,8 @@ class ArriveTogetherAction(BaseAction):
     no routing or lateral change.  It claims no control domain, so it
     conflicts with nothing, and nothing is handed back to traffic.  An entity
     no such run drives is waited for (said once); if its run ends before it
-    arrives, the action ends, saying so.
+    arrives, the action ends, saying so.  A repeating action (``once=False``)
+    starts each run afresh: it places its points and plans again (#2870).
 
     **The two points.**  With ``meet=MeetingPoint.POSITIONS`` (default),
     *position* (the entity's) and *partner_position* (the partner's), any
