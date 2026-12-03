@@ -1730,9 +1730,11 @@ compares against -- `min_speed_kmh`, `speed_check_delay_seconds`,
 never fire, or always hold, and the run pass or fail on nothing. Speeds and
 margins that may be 0 -- `npc_initial_speed_kmh`, `npc_speed_kmh`,
 `ego_speed_kmh`, `speed_threshold`, `standstill_speed_mps`,
-`stop_line_tolerance_m`, `stop_line_distance_m`, `pass_beyond_m`,
+`stop_line_tolerance_m`, `stop_line_distance_m`,
 `turn_back_within_m`, `turn_back_ttc_s` and `turn_back_distance_m` -- must be
-finite and not negative, `npc_ahead_m` must be finite, and `stop_zone_min_m` must not be past `stop_zone_max_m`. A
+finite and not negative, `pass_beyond_m` must be at least 3 (the pass radius:
+nearer the crossing the run would pass before the ego reaches the
+pedestrian), `npc_ahead_m` must be finite, and `stop_zone_min_m` must not be past `stop_zone_max_m`. A
 `null` still turns an optional check off.
 
 Each of these numbers must be a number: an int (Hydra reads

@@ -601,15 +601,16 @@ class PedestrianDartOutConfig:
         _require_positive("trigger_distance_m", self.trigger_distance_m)
         # At 0 the pedestrian stays at the kerb.
         _require_positive("walk_speed_ms", self.walk_speed_ms)
-        # Within the pass radius of the crossing, the run passes before the
-        # ego reaches the pedestrian (#2882).
+        # Below 0 the pass point lies before the crossing; within the pass
+        # radius of it, the run passes before the ego reaches the pedestrian
+        # (#2882).
         _require_not_negative("pass_beyond_m", self.pass_beyond_m)
         if self.pass_beyond_m < DART_OUT_PASS_RADIUS_M:
             raise ValueError(
                 f"scenario.pass_beyond_m must be at least {DART_OUT_PASS_RADIUS_M} "
-                "(the run passes once the ego is within that distance of the "
-                "pass point, so nearer the crossing it passes before the ego "
-                f"reaches the pedestrian), not {self.pass_beyond_m}"
+                "with the run passing within that distance of the pass point: "
+                "nearer the crossing, it passes before the ego reaches the "
+                f"pedestrian, not {self.pass_beyond_m}"
             )
         # WalkStraightAction's.
         turn_back_ttc_s = self.turn_back_ttc_s
