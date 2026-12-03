@@ -17,10 +17,12 @@ instead, with an :class:`EntityFilter`:
 
 Every bound is optional; a filter with none takes every named vehicle and
 pedestrian in the world but the reference.  :meth:`EntityFilter.select`
-answers which match, now, with each one's distance and offsets.  Actors
-parked under the map (spawned out of sight, see
-:data:`~..utils.clearance.HIDDEN_BELOW_M`) and actors without a role name are
-never taken, and a reference parked under the map counts as absent.
+answers which match, now, with each one's distance and offsets, and
+:meth:`EntityFilter.try_select` the same but ``None`` while a relative bound
+cannot be measured (its reference absent).  Actors parked under the map
+(spawned out of sight, see :data:`~..utils.clearance.HIDDEN_BELOW_M`) and
+actors without a role name are never taken, and a reference parked under the
+map counts as absent.
 """
 
 from __future__ import annotations
@@ -103,10 +105,14 @@ class EntityFilter:
             matches (its distance and offsets are 0).
 
     A relative bound needs the reference in the world: without it -- not
-    spawned, destroyed, or parked under the map
-    (:data:`~..utils.clearance.HIDDEN_BELOW_M`) -- a filter with one takes
-    nothing.  So "a vehicle near the pedestrian" never holds around the spot
-    where a hidden pedestrian will later appear.
+    spawned, destroyed, parked under the map
+    (:data:`~..utils.clearance.HIDDEN_BELOW_M`), or never declared (a
+    misspelled name) -- the bound cannot be measured.  :meth:`select` then
+    takes nothing, so "a vehicle near the pedestrian" never holds around the
+    spot where a hidden pedestrian will later appear; :meth:`try_select`
+    answers ``None`` instead, so a caller that counts can tell "no
+    reference" from "nothing matched" and "no vehicle near the pedestrian"
+    does not hold either (#2833).
     """
 
     names: tuple[str, ...] = ()
@@ -189,7 +195,22 @@ class EntityFilter:
         :func:`~.entity_existence.find_present_actor_by_role_name` reads a
         second entity.  Without a reference, a filter with a relative bound
         takes nothing, and one without takes its road users with ``nan``
-        distance and offsets.
+        distance and offsets.  For "none matched" to mean something -- a
+        count, a negation -- use :meth:`try_select`.
+        """
+        found = self.try_select(world)
+        if found is None:
+            return []
+        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+        taken: list[SelectedEntity] = found
+        return taken
+
+    def try_select(self, world: "carla.World") -> Optional[list[SelectedEntity]]:
+        """:meth:`select`, but ``None`` while a relative bound cannot be
+        measured: the reference absent (not spawned, destroyed, parked under
+        the map, or no actor of that name at all), or, for an ahead or left
+        bound, without a heading on the ground plane.  An empty list is then
+        a real "nothing matched" (#2833).
         """
         actors = list(world.get_actors())
         wanted = self._reference_name()
@@ -206,7 +227,7 @@ class EntityFilter:
             if float(parked.get_transform().location.z) < HIDDEN_BELOW_M:
                 reference = None
         if reference is None and self.relative:
-            return []
+            return None
         origin = (0.0, 0.0, 0.0)
         forward = (1.0, 0.0)
         if reference is not None:
@@ -223,9 +244,9 @@ class EntityFilter:
             norm = math.hypot(fx, fy)
             if norm < 1e-9:
                 if self.min_ahead_m is not None or self.max_ahead_m is not None:
-                    return []
+                    return None
                 if self.min_left_m is not None or self.max_left_m is not None:
-                    return []
+                    return None
             else:
                 forward = (fx / norm, fy / norm)
         selected: list[SelectedEntity] = []
