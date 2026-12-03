@@ -29,7 +29,7 @@ from typing import IO
 
 from ..run_dirs import reserve_timestamped_dir
 from ..utils.process_group import signal_group
-from .case_paths import _override_label
+from .case_paths import _override_label, own_file
 from .models import RunProgress, Status
 
 logger = logging.getLogger(__name__)
@@ -74,14 +74,15 @@ def _read_raw_log(job_dir: Path) -> str:
     Tries ``raw_output.log`` first (subprocess stdout/stderr captured by
     the runner), then falls back to ``run.log`` (Python logging output).
     Returns an empty string when neither file exists.  Large files are
-    truncated to the last ``_RAW_LOG_MAX_BYTES`` bytes.  A symbolic link is
-    not read: it may name any file on the machine (one in an unpacked results
-    archive), which the viewer must not show.
+    truncated to the last ``_RAW_LOG_MAX_BYTES`` bytes.  Only a regular file
+    of the case's own is read (:func:`own_file`): a symbolic link may name any
+    file on the machine (one in an unpacked results archive), which the viewer
+    must not show, and reading a FIFO would block the server (#2866).
     """
     for name in (RAW_OUTPUT_LOG, "run.log"):
         log_path = job_dir / name
         try:
-            if log_path.is_symlink():
+            if not own_file(log_path):
                 continue
             return _tail(log_path, _RAW_LOG_MAX_BYTES)
         except OSError:
