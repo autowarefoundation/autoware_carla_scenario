@@ -5231,9 +5231,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-375 of the package's 516
-modules (73%; about 131,500 of
-222,400 lines) are <code>CHECKED</code>: the kinematics, the
+376 of the package's 517
+modules (73%; about 131,800 of
+222,500 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5351,7 +5351,7 @@ tooling around a run that need nothing Codon lacks. A checked package's
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 375 CHECKED modules</summary>
+<summary>The 376 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6243,6 +6243,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>maps.opendrive</code></td>
 <td>Where the OpenDRIVE for a remote Lanelet2 map comes from: CARLA.</td>
+</tr>
+<tr>
+<td><code>maps.pack_reference</code></td>
+<td>A content pack's reference, where packs are installed, and why one is refused.</td>
 </tr>
 <tr>
 <td><code>maps.resolver</code></td>
@@ -7197,7 +7201,7 @@ the first:</p>
 <li><code>hils.protocol</code>: imports selectors, which Codon has nothing for, and more of socket than its shim declares (<code>socket.timeout</code>, and LineReader reads the bridge's socket with <code>recv()</code>), and reads JSON messages of any shape, which LineReader.read() returns as <code>List[Dict[str, Any]]</code> and Codon cannot express; what needs none of these, command_value() and the quote of a refused line in an error (<code>_preview()</code>) included, is hils.wire, which it re-exports</li>
 <li><code>hydra_compat</code>: imports hydra (<code>hydra._internal.utils</code>), which is neither checked nor modelled, and more of argparse than its shim declares (<code>argparse.Action</code>); derives <code>ArgumentParser</code> and <code>types.ModuleType</code>, and replaces a module global of <code>hydra._internal.utils</code> at import</li>
 <li><code>map_fit</code>: imports omegaconf and, inside map_fit_refusal(), authoring.hydra_config (pydantic, through authoring.models), which are neither checked nor modelled, and, inside _swept_lanelet_keys(), the checked sweeper.bindings's <code>walk_back_sibling()</code> (#2703), and, inside map_lanelet_ids(), more of xml.etree.ElementTree than its shim declares (<code>ParseError</code>, and the <code>events</code> its iterparse() is called with); reads a composed config of any shape (<code>Any</code>) and takes the callables that compose and resolve it (<code>Callable[[str], Any]</code>), which Codon cannot express</li>
-<li><code>maps.pack</code>: hands CARLA content packs to carla-pack-registry (a Rust extension imported inside functions and held as <code>Any</code>) and the CARLA client, and reads its releases and map formats, <code>dict[str, Any]</code> of mixed value types, which Codon cannot express; maps/pack.codon models what scenario_queue uses of it</li>
+<li><code>maps.pack</code>: hands CARLA content packs to carla-pack-registry (a Rust extension imported inside functions and held as <code>Any</code>) and the CARLA client, and reads its releases and map formats, <code>dict[str, Any]</code> of mixed value types, which Codon cannot express; maps/pack.codon models what scenario_queue uses of it; the check of a reference and its SHA-256 (<code>check_reference()</code>), where packs are installed (<code>packs_dir()</code>, <code>PACKS_DIR_ENV</code>), the map files a pack carries (<code>PackFiles</code>), the errors (<code>MapPackError</code>, <code>PackAccessError</code>) and what a refusal of access says to do (<code>access_refusal()</code>, <code>denies_access()</code>, which _failure() hands carla-pack's error code and message, the token's source and, when access was denied, its user) are the checked maps.pack_reference's, which it re-exports</li>
 <li><code>maps.road_network_cache</code>: imports io (<code>BytesIO</code>, <code>BufferedIOBase</code>), pickle (<code>Pickler</code>, <code>Unpickler</code>) and weakref (<code>WeakKeyDictionary</code>); pickles pyxodr's objects typed <code>Any</code>, which Codon cannot express; maps/road_network_cache.codon models what MapManager uses of it</li>
 <li><code>metric_batch</code>: replays the frames metric_frames records as a world of duck-typed actors (SimpleNamespace transforms, a list subclass for ActorList) through the checked metrics module, and evaluates the CommonRoad metrics with commonroad.session (worker processes), which is not checked</li>
 <li><code>odd</code>: <code>from . import backend, probes</code> fails first: Codon reads it as an import of <code>odd</code> from the top-level package's <code>__init__</code>, which the model does not declare ("cannot import name 'odd'"); behind that, it re-exports odd.model, odd.sampler, odd.openodd, odd.sources and odd.backend (openodd, a Rust extension), and odd.route and odd.registry, which are excluded (odd.probes is checked)</li>
