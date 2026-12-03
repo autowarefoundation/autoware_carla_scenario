@@ -1972,3 +1972,232 @@ def test_a_run_all_after_a_restart_still_resets_the_world_the_last_case_left(
 
     assert third.passed
     assert events == ["is_alive", "reset", "run 2"]
+
+
+# ---------------------------------------------------------------------------
+# An errored case names the recording of its last attempt (issue #2843)
+# ---------------------------------------------------------------------------
+
+
+class _RecordsThenRaises:
+    """A runner whose runs hand their log over to the Rerun converter, as
+    ScenarioRunner does, then raise: each run names its recording
+    (``last_rerun_recording``) by the attempt, ``{stem}.attempt-N.rrd``.
+    A run is preceded by the queue's reset of the world after an attempt;
+    the first *reset_failures* resets raise."""
+
+    def __init__(self, output_dir: Path, *, reset_failures: int = 0) -> None:
+        self.output_dir = output_dir
+        self.reset_failures = reset_failures
+        self.runs = 0
+        self.last_rerun_recording: str | None = None
+
+    def run_scenario(
+        self,
+        scenario: BaseScenario,
+        *,
+        file_stem: str | None = None,
+        **_: object,
+    ) -> ScenarioResult:
+        self.last_rerun_recording = None
+        self.runs += 1
+        stem = file_stem or type(scenario).__name__
+        self.last_rerun_recording = str(
+            self.output_dir / f"{stem}.attempt-{self.runs}.rrd"
+        )
+        raise RuntimeError("log cut off mid-line")
+
+    def reset_world(self, scenario_name: str = "", *, strict: bool = False) -> None:
+        if self.reset_failures > 0:
+            self.reset_failures -= 1
+            raise RuntimeError("reset failed")
+
+
+@pytest.mark.parametrize("retries", [0, 1])
+def test_an_errored_case_names_the_recording_of_its_last_run(
+    tmp_path: Path, retries: int
+) -> None:
+    """The runner converts the log of a run that raised: the errored result
+    names that recording, so that its conversion -- written or failed -- is
+    the case's in batch_results.json and the SLURM record and summary."""
+    queue = ScenarioQueue(
+        server=MagicMock(), output_dir=tmp_path, cooldown_max_retries=retries
+    )
+    queue._runner = _RecordsThenRaises(tmp_path)  # type: ignore[assignment]
+    queue.add(_NullScenario(_make_ego_config()), file_stem="Case-3")
+
+    (result,) = queue.run_all(release=True, continue_on_error=True)
+
+    assert result.message.startswith(f"Errored after {retries + 1} attempt(s)")
+    # The last attempt's: an earlier one's outputs made way for the retry's.
+    assert result.rerun_recording == str(tmp_path / f"Case-3.attempt-{retries + 1}.rrd")
+    assert result.to_dict()["rerun_recording"] == result.rerun_recording
+
+
+def test_an_errored_case_s_failed_conversion_is_in_its_rerun_errors(
+    tmp_path: Path,
+) -> None:
+    """The issue's repro: the conversion that failed is the errored case's,
+    in the errors examples.run and the SLURM worker report by the case."""
+    from autoware_carla_scenario.batch_report import _failed_recordings
+    from autoware_carla_scenario.rerun_report import RerunConversion, rerun_errors
+
+    queue = ScenarioQueue(server=MagicMock(), output_dir=tmp_path)
+    queue._runner = _RecordsThenRaises(tmp_path)  # type: ignore[assignment]
+    queue.add(_NullScenario(_make_ego_config()), file_stem="Case")
+    (result,) = queue.run_all(release=True, continue_on_error=True)
+
+    why = "MalformedLineError: :7: tick: invalid type: null, expected f64"
+    conversions = [
+        RerunConversion(
+            "Case",
+            tmp_path / "Case.trajectory.jsonl",
+            tmp_path / "Case.attempt-1.rrd",
+            error=why,
+        )
+    ]
+    errors = rerun_errors([result.rerun_recording], conversions)
+    assert errors == {0: why}
+    assert _failed_recordings([result], errors) == {0: why}
+
+
+def test_an_errored_case_whose_retry_removed_the_recording_names_none(
+    tmp_path: Path,
+) -> None:
+    """The first attempt's outputs, its recording among them, are removed
+    before the retry, whose reset then raises before it runs: the case has
+    no recording left to name."""
+    queue = ScenarioQueue(
+        server=MagicMock(), output_dir=tmp_path, cooldown_max_retries=1
+    )
+    runner = _RecordsThenRaises(tmp_path, reset_failures=1)
+    queue._runner = runner  # type: ignore[assignment]
+    queue.add(_NullScenario(_make_ego_config()), file_stem="Case")
+
+    (result,) = queue.run_all(release=True, continue_on_error=True)
+
+    assert result.message == "Errored after 2 attempt(s): RuntimeError: reset failed"
+    assert runner.runs == 1
+    assert result.rerun_recording is None
+
+
+def test_an_errored_case_of_a_runner_that_names_no_recording_names_none(
+    tmp_path: Path,
+) -> None:
+    """A runner of one's own that does not say (no last_rerun_recording), or
+    a mock that answers anything: the errored result names no recording."""
+    for runner in (
+        _RaisesThenRuns(),
+        MagicMock(**{"run_scenario.side_effect": OSError}),
+    ):
+        queue = ScenarioQueue(server=MagicMock(), output_dir=tmp_path)
+        queue._runner = runner  # type: ignore[assignment]
+        queue.add(_NullScenario(_make_ego_config()))
+        (result,) = queue.run_all(release=True, continue_on_error=True)
+        assert not result.passed
+        assert result.rerun_recording is None
+
+
+class _ConvertsByAttempt:
+    """A converter module (``convert(jsonl, out_rrd, *, strict)``) whose
+    conversion of the log fails when the log names an attempt in *failing*
+    (the log holds its attempt's number), and writes the recording otherwise."""
+
+    def __init__(self, failing: set[int]) -> None:
+        self.failing = failing
+
+    def convert(self, jsonl: str, out: str, **_: object) -> dict[str, object]:
+        attempt = int(Path(jsonl).read_text())
+        if attempt in self.failing:
+            raise ValueError(f"{Path(jsonl).name}:1: tick: invalid type: null")
+        Path(out).write_bytes(b"RRD")
+        return {}
+
+
+class _SubmitsThenRaises:
+    """A runner that writes its trajectory log, hands it to its converter
+    (``rerun``, as the queue sets it on ScenarioRunner) and raises, as
+    ScenarioRunner does with a run that raised."""
+
+    def __init__(self, output_dir: Path, rerun: object) -> None:
+        self.output_dir = output_dir
+        self.rerun = rerun
+        self.runs = 0
+        self.last_rerun_recording: str | None = None
+
+    def run_scenario(
+        self, scenario: BaseScenario, *, file_stem: str | None = None, **_: object
+    ) -> ScenarioResult:
+        self.last_rerun_recording = None
+        self.runs += 1
+        stem = file_stem or type(scenario).__name__
+        log = self.output_dir / f"{stem}.trajectory.jsonl"
+        log.write_text(f"{self.runs}\n")
+        self.last_rerun_recording = str(self.rerun.submit(log, stem))  # type: ignore[attr-defined]
+        raise RuntimeError("log cut off mid-line")
+
+    def reset_world(self, scenario_name: str = "", *, strict: bool = False) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("failing", "written", "errors"),
+    [({2}, 0, 1), ({1}, 1, 0), ({1, 2}, 0, 1)],
+)
+def test_an_errored_case_is_in_step_with_the_converter_s_report(
+    tmp_path: Path, failing: set[int], written: int, errors: int
+) -> None:
+    """With a real RerunConverter across a retry: the errored result names
+    the recording the converter's report counts once, by its last attempt's
+    conversion, and the case's rerun errors are that conversion's."""
+    from autoware_carla_scenario.batch_report import _failed_recordings
+    from autoware_carla_scenario.rerun import RerunConverter
+    from autoware_carla_scenario.rerun_report import latest, rerun_errors
+
+    rerun = RerunConverter(converter=_ConvertsByAttempt(failing))
+    queue = ScenarioQueue(
+        server=MagicMock(), output_dir=tmp_path, cooldown_max_retries=1, rerun=rerun
+    )
+    runner = _SubmitsThenRaises(tmp_path, rerun)
+    queue._runner = runner  # type: ignore[assignment]
+    queue.add(_NullScenario(_make_ego_config()), file_stem="Case")
+
+    (result,) = queue.run_all(release=True, continue_on_error=True)
+    conversions = latest(rerun.close())
+
+    assert runner.runs == 2
+    assert result.rerun_recording == str(tmp_path / "Case.rrd")
+    assert [str(c.recording) for c in conversions] == [result.rerun_recording]
+    assert sum(c.ok for c in conversions) == written
+    found = rerun_errors([result.rerun_recording], conversions)
+    assert len(_failed_recordings([result], found)) == errors
+    assert (0 in found) == (not conversions[0].ok)
+
+
+def test_a_retry_whose_removal_raises_names_no_forgotten_recording(
+    tmp_path: Path,
+) -> None:
+    """The first attempt's recording is forgotten before its outputs are
+    removed: a removal that raises leaves the errored result naming none,
+    as the converter's report counts none."""
+    from autoware_carla_scenario.rerun import RerunConverter
+    from autoware_carla_scenario.rerun_report import latest
+
+    rerun = RerunConverter(converter=_ConvertsByAttempt({1}))
+    queue = ScenarioQueue(
+        server=MagicMock(), output_dir=tmp_path, cooldown_max_retries=1, rerun=rerun
+    )
+    runner = _SubmitsThenRaises(tmp_path, rerun)
+    queue._runner = runner  # type: ignore[assignment]
+    queue.add(_NullScenario(_make_ego_config()), file_stem="Case")
+
+    with patch(
+        "autoware_carla_scenario.scenario_queue.remove_run_outputs",
+        side_effect=OSError("Read-only file system"),
+    ):
+        (result,) = queue.run_all(release=True, continue_on_error=True)
+
+    assert runner.runs == 1
+    assert result.message.endswith("OSError: Read-only file system")
+    assert result.rerun_recording is None
+    assert latest(rerun.close()) == []

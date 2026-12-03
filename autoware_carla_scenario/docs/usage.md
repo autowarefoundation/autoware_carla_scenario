@@ -1470,13 +1470,31 @@ With `rerun.enabled=true`:
   then, without a `result` record, and a warning naming the file. A write
   cut off mid-line (a full disk) leaves a last line that is not JSON, which
   the converter refuses: that conversion fails, as any other does (below).
+- A number that was NaN or infinity is written as `null`
+  ([trajectory_log.md](trajectory_log.md#what-a-reader-has-to-handle), "A number can be
+  null"). `autoware-carla-scenario-rerun` 0.3 reads a null only in an
+  actor's state (`actors`) and a control input (`control`), drawn as NaN; a
+  null in a vector (`angular_velocity`, an actor's `extent` or `center`, a
+  traffic light's `location`), a traffic light's `boxes` or `stops`, a
+  `collision`'s `impulse`, a `walker_fallen`'s `drop` or `tilt`, or a
+  `markers` polyline's points it refuses (`MalformedLineError: ...: tick:
+  invalid type: null, expected f64`), strict or not. That run gets no `.rrd`
+  (and its `.sensors.rrd` is not merged into one); a null in a traffic
+  light's record, which every log of a map holds, costs every run on that
+  map its recording. The failure is reported as any other (below), and the
+  run's verdict stands; its log is unchanged, and converts once the
+  converter reads these as unknown.
 - At the end the run waits for the last conversions and prints how they went:
   `Rerun recordings: N/M written`, and a line per failure naming its case. A
   retried case counts once, by the conversion of its last attempt. A
   failed conversion does not change any verdict or the exit code.
 - Each case's `{ScenarioName}_result.json` names its recording
   (`rerun_recording`), and so does its entry in a batch's
-  `batch_results.json`, with `rerun_error` when the conversion failed. The
+  `batch_results.json`, with `rerun_error` when the conversion failed. So
+  does an errored case's entry (`Errored after N attempt(s)`), by the log of
+  its last attempt, which the runner converted though the run raised; a
+  SLURM task's case record and `scenario-slurm collect`'s summary count it
+  as a local batch's does. The
   viewer's scenario page shows it in the embedded Rerun viewer, without
   converting the log again ([Seeing a run in the viewer](#seeing-a-run-in-the-viewer)).
 - A Hydra sweep (`--multirun` without a glob) runs each case in a process of
@@ -1490,22 +1508,23 @@ With `rerun.enabled=true`:
 `rerun.strict=true` fails the conversion of a log holding a record type or a
 field the converter does not know. A run writes the record types the
 [trajectory log's schema](trajectory_log.md) lists as it has something for
-them, and some in every log (`world`, `map`, `run`, `warmup`, `tick`), so a
+them, and some in every log (`world`, `map`, `sensors`, `run`, `warmup`,
+`tick`), so a
 converter that does not know one of those would fail every log. A run asking for strict recordings checks the installed converter
 up front: when its `RECORD_TYPES` leave out a record type the schema has, the
 run is refused before anything starts (exit code 2, as a missing converter
 is), naming `rerun.strict` and the types:
 
 ```text
-rerun.strict is set, but autoware-carla-scenario-rerun 0.3.0 does not know run, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
+rerun.strict is set, but autoware-carla-scenario-rerun 0.3.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
 ```
 
 The check is of record types only: a converter lists the record types it
 knows, not the fields. So a converter that knows every record type but not a
 field added to one later (`collision.start_frame`) passes the check, and a strict conversion of a log holding that field still
 fails, as any other failed conversion does (above). `autoware-carla-scenario-rerun`
-0.3, the version the `rerun` extra installs, knows neither the `run` record
-nor `collision.start_frame`: with it, `rerun.strict=true` is refused, and
+0.3, the version the `rerun` extra installs, knows neither the `run` and
+`sensors` records nor `collision.start_frame`: with it, `rerun.strict=true` is refused, and
 `rerun.strict=false` (the default) converts every log, skipping what the
 converter does not know with a warning. `python -m autoware_carla_scenario.rerun
 --strict` does not check up front: each log that holds what the converter
