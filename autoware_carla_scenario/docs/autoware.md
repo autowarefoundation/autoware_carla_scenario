@@ -183,6 +183,10 @@ What happens:
       `- arg: {name: scenario_mode}`; one that only reads it
       (`$(var scenario_mode)`) or passes it to an `<include>` does not
       count (see [CARLA 1.0](#carla-10-autoware_carla_interface_v2)).
+      The launch file is looked for as `ros2 launch` finds it: anywhere
+      under the package's installed share directory, in colcon's default
+      layout (`install/<pkg>/share/<pkg>`) or a `--merge-install` build's
+      (`install/share/<pkg>`).
     - Containers left behind by a run of yours that was killed are removed.
       Each container carries the `autoware_carla_scenario.stack=uid-<your uid>`
       label, so another user's are left alone, and the
@@ -511,7 +515,10 @@ the node's generated code, so install a newer one over it there
 (`pip install 'protobuf>=4.25.0,<8'`). It imports nothing of the framework
 but `autoware_carla_scenario.autoware_bridge`: `{scenario_bridge}` puts a
 directory on `PYTHONPATH` that holds that package alone
-(`~/.cache/autoware_carla_scenario/ros_bridge/`).
+(`~/.cache/autoware_carla_scenario/ros_bridge/`, under `$XDG_CACHE_HOME` when
+that is set). Only a command that names `{scenario_bridge}` needs that cache
+to be writable; when it is not (a read-only home), the start fails naming the
+directory, and pointing `XDG_CACHE_HOME` at a writable one fixes it.
 
 Started with `({scenario_bridge} &)`, the node is no child of the stack, so
 the `SIGTERM` above does not reach it when the run dies. Instead,

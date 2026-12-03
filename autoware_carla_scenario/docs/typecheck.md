@@ -3963,7 +3963,7 @@ What Codon 0.19 needs that Python does not, beyond
   now; a name the model lacks fails its check (`Pose.to_proto()` has no
   attribute), and so does any other module of the package (`no module named
   'carla_driver_interface.protocol'`).
-- **python-dotenv is modelled** as far as `server` uses it, with the
+- **python-dotenv is modelled** as far as `dotenv_file` uses it, with the
   installed package's signatures, which `test_typecheck_model.py` compares:
   `codon/dotenv/` declares
   `find_dotenv(filename=".env", raise_error_if_not_found=False,

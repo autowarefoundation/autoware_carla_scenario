@@ -43,9 +43,16 @@ _PREFIX = {"viewer": "VIEWER", "scenario-editor": "SCENARIO_EDITOR"}
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Set, then deleted: monkeypatch restores each to what it was, absent
+    # included, so what a .env sets is undone too (delenv(raising=False)
+    # records nothing for an absent one).
     for name in _ENV:
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "placeholder")
+        monkeypatch.delenv(name)
+    # The viewer loads the nearest .env from the working directory up
+    # (#2851): a developer's at the repository root must not reach the tests.
+    monkeypatch.chdir(tmp_path)
 
 
 @pytest.fixture
@@ -260,6 +267,50 @@ class TestViewer:
         assert app_module.HOSTS.bound_host == "box.lan"
         assert app_module.HOSTS.allows("box.lan")
         assert not app_module.HOSTS.allows("evil.example")
+
+    def test_the_dotenv_file_configures_it(
+        self,
+        served: list[dict[str, Any]],
+        base_path: None,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        # docs/installation.md lists the VIEWER_* variables among those a .env
+        # may set; the viewer loads them before its parser reads them (#2851).
+        # _clean_env deleted them, so what the .env sets is undone after.
+        # Only those: the runs it starts load their own directory's .env.
+        other = "ACS_TEST_NOT_A_VIEWER_VARIABLE"
+        assert other not in os.environ
+        run_dir = tmp_path / "viewer"
+        run_dir.mkdir()
+        (tmp_path / ".env").write_text(
+            f"VIEWER_HOST=127.0.0.5\nVIEWER_PORT=8383\n"
+            f"VIEWER_BASE_PATH={tmp_path}\n{other}=x\n"
+        )
+        monkeypatch.setenv("VIEWER_PORT", "8484")  # exported: wins over the file
+        monkeypatch.chdir(run_dir)
+        from autoware_carla_scenario.ui import app as app_module
+
+        ui.main([])
+        assert (served[0]["host"], served[0]["port"]) == ("127.0.0.5", 8484)
+        assert app_module.BASE_PATH == tmp_path.resolve()
+        assert other not in os.environ
+        monkeypatch.undo()
+        assert "VIEWER_HOST" not in os.environ or (
+            os.environ["VIEWER_HOST"] != "127.0.0.5"
+        )  # nothing leaks out
+
+    def test_python_dotenv_disabled_turns_the_dotenv_file_off(
+        self,
+        served: list[dict[str, Any]],
+        base_path: None,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        (tmp_path / ".env").write_text("VIEWER_PORT=8383\n")
+        monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+        ui.main([])
+        assert served[0]["port"] == 9000
 
     def test_fetch_rerun_web_viewer_still_fetches_instead_of_serving(
         self, served: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch

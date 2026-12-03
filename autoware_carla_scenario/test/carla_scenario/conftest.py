@@ -222,3 +222,17 @@ def _vehicle_entity_run_state_cleared() -> Iterator[None]:
     # And who controls which entity: an action a test left running would hold
     # its entity's control domains in the next test.
     reset_control_slots()
+
+
+@pytest.fixture(autouse=True)
+def _switched_lights_forgotten() -> Iterator[None]:
+    """Forget the episode whose lights a test switched.
+
+    ``EnvironmentAction`` notes it process-wide (``world_reset``), and a fake
+    world's episode ids repeat across tests (a ``MagicMock`` world's is 1):
+    a later test's soft reset of the same id would be refused (#2849).
+    """
+    from autoware_carla_scenario import world_reset
+
+    yield
+    world_reset._LIGHTS_SWITCHED.clear()

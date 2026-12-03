@@ -1013,3 +1013,71 @@ class TestCloudCover:
         assert list(environment._CLOUD_COVERS) == probes.CLOUD_COVERS
         with pytest.raises(ValueError, match=r"cloud_cover must be one of"):
             EnvironmentAction(cloud_cover="stormy")
+
+
+class TestWhatResolveEnvironmentPassesThrough:
+    """``EnvironmentAction(**resolve_environment(...))`` builds whatever the
+    conditions name, ``time_of_day`` and ``visibility_quantile`` included,
+    which the action checks and does not apply (#2849)."""
+
+    @pytest.mark.parametrize(
+        "conditions",
+        [
+            {"time_of_day": "night"},
+            {"time_of_day": "dusk", "rainfall_rate_mm_h": 5.0},
+            {"rainfall_rate_mm_h": 5.0, "visibility_quantile": 0.2},
+        ],
+    )
+    def test_the_documented_idiom_builds_and_runs(
+        self, conditions: dict[str, Any]
+    ) -> None:
+        from autoware_carla_scenario.weather_rules import resolve_environment
+
+        settings = resolve_environment(conditions)
+        action = EnvironmentAction(**settings)
+        assert "time_of_day" not in action.settings
+        assert "visibility_quantile" not in action.settings
+        action.execute(_world())
+
+    def test_they_are_not_applied(self) -> None:
+        world = _world(sun_altitude_angle=70.0)
+        action = EnvironmentAction(time_of_day="night", visibility_quantile=0.2)
+        assert action.settings == {} and not action.sets_conditions
+        action.execute(world)
+        world.set_weather.assert_not_called()
+
+    def test_they_are_keyword_only(self) -> None:
+        import inspect
+
+        parameters = inspect.signature(EnvironmentAction.__init__).parameters
+        for name in ("time_of_day", "visibility_quantile"):
+            assert parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+            assert parameters[name].default is None
+
+    def test_a_time_of_day_not_in_the_taxonomy_is_refused(self) -> None:
+        from autoware_carla_scenario.actions import environment
+        from autoware_carla_scenario.odd import probes
+
+        assert list(environment._TIMES_OF_DAY) == probes.TIMES_OF_DAY
+        with pytest.raises(ValueError, match=r"time_of_day must be one of"):
+            EnvironmentAction(time_of_day="midnight")
+
+    @pytest.mark.parametrize("value", [-0.1, 1.5, math.nan, True])
+    def test_a_visibility_quantile_outside_0_1_is_refused(self, value: float) -> None:
+        with pytest.raises(ValueError, match=r"visibility_quantile"):
+            EnvironmentAction(visibility_quantile=value)
+
+    def test_the_run_config_passes_them_to_the_action(self) -> None:
+        from omegaconf import OmegaConf
+
+        from autoware_carla_scenario.examples.run import add_environment
+
+        registered: list[EnvironmentAction] = []
+        scenario = SimpleNamespace(register_init=registered.append)
+        cfg = OmegaConf.create(
+            "environment: {time_of_day: night, rainfall_rate_mm_h: 5.0, "
+            "visibility_quantile: 0.2}"
+        )
+        add_environment(cfg, scenario)  # type: ignore[arg-type]
+        (action,) = registered
+        assert action.settings["sun_altitude_angle"] < 0.0

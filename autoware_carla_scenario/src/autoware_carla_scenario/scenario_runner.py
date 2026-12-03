@@ -72,6 +72,7 @@ from .world_reset import (
     capture_baseline,
     check_world_reset,
     episode_of,
+    lights_switched,
     ready_to_destroy,
     reload_current_map,
     same_episode,
@@ -1594,7 +1595,9 @@ class ScenarioRunner:
         baseline, a reload is due (*reload_every*), the episode the server
         runs, or the one the baseline was read in, is not known, the server
         runs another episode than the baseline's (another client loaded a
-        world), or the soft reset raises or finds anything left over.
+        world), a run switched the episode's street or building lights
+        (which a soft reset cannot put back, #2849), or the soft reset raises
+        or finds anything left over.
         """
         if self._baseline is None:
             logger.info(
@@ -1627,6 +1630,13 @@ class ScenarioRunner:
                     "[%s] The CARLA world is not the one the soft reset knows "
                     "(another client loaded a world on this server): loading "
                     "the map",
+                    scenario_name,
+                )
+                return False
+            if lights_switched(episode):
+                logger.info(
+                    "[%s] A run switched the street or building lights, which "
+                    "a soft reset cannot put back: loading the map",
                     scenario_name,
                 )
                 return False

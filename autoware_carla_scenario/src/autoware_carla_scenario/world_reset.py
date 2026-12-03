@@ -10,13 +10,14 @@ docs/usage.md "Resetting the world between cases"):
   weather, the episode settings, the traffic lights' timing and frozen state
   and the spectator, as :func:`capture_baseline` read them off the world right
   after it was loaded.  Anything it cannot put back, or finds left over,
-  raises, and the runner loads the map instead.
+  raises, and the runner loads the map instead: so does an episode whose
+  street or building lights a run switched (:func:`note_lights_switched`).
 """
 
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
+from typing import List, Optional, Set
 
 import typesafe_carla.carla as carla
 
@@ -109,6 +110,35 @@ def episode_of(world: carla.World) -> Optional[int]:
         return int(world.id)
     except Exception:
         return None
+
+
+#: The episodes whose street or building lights a run switched
+#: (:func:`note_lights_switched`).  Every one is kept: two runners in one
+#: process, each on a server of its own, must not erase each other's.  One
+#: id per episode that switched lights, so it stays small.
+_LIGHTS_SWITCHED: Set[int] = set()
+
+
+def note_lights_switched(episode: int) -> None:
+    """Note that a run switched the street or the building lights of the
+    episode *episode* (``EnvironmentAction``'s *street_lights* and
+    *building_lights*, which turn CARLA's day/night cycle off).
+
+    A soft reset cannot put that back: the client cannot read whether the
+    cycle is on, nor whether turning it on again switches every light back
+    as the freshly loaded world had it.  So :func:`soft_reset_world` refuses
+    the episode, and the runner loads the map instead (#2849).
+    """
+    _LIGHTS_SWITCHED.add(int(episode))
+
+
+def lights_switched(episode: Optional[int]) -> bool:
+    """Whether a run switched the lights of the episode *episode*
+    (:func:`note_lights_switched`); ``False`` for an unknown one."""
+    if episode is None:
+        return False
+    episode_id: int = episode
+    return episode_id in _LIGHTS_SWITCHED
 
 
 def same_episode(seen: Optional[int], loaded: Optional[int]) -> bool:
@@ -277,7 +307,9 @@ def soft_reset_world(
         How many actors were destroyed.
 
     Raises:
-        RuntimeError: the world is not in the baseline's episode, a traffic
+        RuntimeError: the world is not in the baseline's episode, a run
+            switched its street or building lights (:func:`note_lights_switched`:
+            CARLA's day/night cycle and the lights cannot be put back), a traffic
             light has no state in the baseline (whatever a case did to it could
             not be put back), or an actor survived (or a map actor is gone):
             the caller loads the map instead.
@@ -285,6 +317,12 @@ def soft_reset_world(
     """
     if not same_episode(episode_of(world), baseline.episode):
         raise RuntimeError("the world is not the episode the baseline was read in")
+    if lights_switched(episode_of(world)):
+        # Before anything is changed: the map is loaded instead (#2849).
+        raise RuntimeError(
+            "a run switched the street or building lights (and turned CARLA's "
+            "day/night cycle off), which a soft reset cannot put back"
+        )
     try:
         client.stop_recorder()
     except Exception:  # noqa: BLE001 - nothing may be recording
