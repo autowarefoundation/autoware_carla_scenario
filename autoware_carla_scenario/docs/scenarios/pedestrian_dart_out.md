@@ -73,7 +73,10 @@ the vehicles as it goes (`WalkStraightAction`'s turn-back options):
   half a metre behind the kerb (no further back than where it set off) and
   stands -- or, if its steps back get it no nearer for 1.5 s (something
   behind it), stands where it is. One not on the road yet steps back the
-  same way. Further out, it keeps going.
+  same way. Further out, it keeps going; and off the road again with no
+  driving lane ahead within `turn_back_within_m` (across a road narrower than
+  that), it keeps going too. On a median or refuge with more road ahead, it
+  may turn back to the median, as to the kerb it set off from.
 
 ```bash
 uv run scenario scenario=pedestrian_dart_out/pedestrian_dart_out map=<map> \

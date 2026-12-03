@@ -42,6 +42,14 @@ _WALKING = "walking"
 _TURNING_BACK = "turning_back"
 _SETTLED = "settled"
 
+#: How far apart (m) the places ahead a walk off the road again probes for
+#: more road are (:meth:`WalkStraightAction._road_ahead`).
+_AHEAD_STEP_M = 0.5
+#: The furthest (m) ahead that probe looks, whatever *turn_back_within_m*:
+#: a road further ahead than that is another street, not the far
+#: carriageway of this one.
+_AHEAD_MAX_M = 30.0
+
 
 class WalkStraightAction(BaseAction):
     """Make a pedestrian walk forward, holding its current heading.
@@ -83,12 +91,20 @@ class WalkStraightAction(BaseAction):
       walker or an obstacle behind it), as a routed pedestrian turned back
       does.  Further out, it keeps going.
     * Not on the road yet, it steps back the same way rather than step out.
+    * Off the road again after it was on it, with no driving lane ahead
+      within *turn_back_within_m* (and at most 30 m: a road further ahead
+      than that is another street) -- across a road narrower than that -- it
+      is past turning back and keeps going.  With a driving lane ahead (a
+      median, a refuge or a parking strip between two carriageways), it sets
+      off again from there: the place is a kerb it may turn back to, and it
+      steps back no further than where it came onto it.
 
     Either way the walk ends there: the pedestrian stands until another
     action moves it.  The action runs, watching, until the pedestrian has
-    turned back and stopped, or is too far out to (or started on the road,
-    with no kerb behind it to go back to); a walk that does not turn back is
-    over the tick after it was commanded, as before.
+    turned back and stopped, or is too far out to, or has crossed the road
+    (or started on the road, with no kerb behind it to go back to); a walk
+    that does not turn back is over the tick after it was commanded, as
+    before.
 
     Args:
         entity_name: ``role_name`` of the pedestrian to command.
@@ -127,6 +143,7 @@ class WalkStraightAction(BaseAction):
     _phase: str
     _yaw_deg: float
     _has_kerb: bool
+    _was_on_road: bool
     _kerb_x: float
     _kerb_y: float
     _start_x: float
@@ -212,6 +229,7 @@ class WalkStraightAction(BaseAction):
         self._phase = _SETTLED
         self._yaw_deg = 0.0
         self._has_kerb = False
+        self._was_on_road = False
         self._kerb_x = 0.0
         self._kerb_y = 0.0
         self._start_x = 0.0
@@ -256,6 +274,7 @@ class WalkStraightAction(BaseAction):
         self._phase = _SETTLED
         self._yaw_deg = 0.0
         self._has_kerb = False
+        self._was_on_road = False
         self._kerb_x = 0.0
         self._kerb_y = 0.0
         self._start_x = 0.0
@@ -312,6 +331,7 @@ class WalkStraightAction(BaseAction):
         self._start_x = transform.location.x
         self._start_y = transform.location.y
         self._has_kerb = False
+        self._was_on_road = False
         self._mark_kerb(world, transform.location)
         self._phase = _WALKING
 
@@ -369,6 +389,28 @@ class WalkStraightAction(BaseAction):
             )
             self._phase = _SETTLED
             return
+        if not on_road and self._was_on_road:
+            if not self._road_ahead(world, location):
+                # Off the road after it was on it, with no more road ahead
+                # within turning back: across, on the far side.  Its kerb is
+                # now the far one, and turning back would send it back over
+                # the road it has just crossed (#2847).
+                logger.info(
+                    "WalkStraightAction: '%s' has crossed the road; it keeps going",
+                    self._entity_name,
+                )
+                self._phase = _SETTLED
+                return
+            # Road ahead: a median, a refuge, a parking strip between
+            # carriageways.  It sets off again from here, a kerb to turn back
+            # to, and steps back no further than onto it -- not into the
+            # carriageway behind (#2847).  On the next carriageway it has
+            # been on the road again.
+            self._start_x = location.x
+            self._start_y = location.y
+            self._was_on_road = False
+        if on_road:
+            self._was_on_road = True
         out_m = 0.0
         if on_road:
             out_m = math.hypot(location.x - self._kerb_x, location.y - self._kerb_y)
@@ -456,6 +498,25 @@ class WalkStraightAction(BaseAction):
         self._has_kerb = True
         self._kerb_x = location.x
         self._kerb_y = location.y
+        return False
+
+    def _road_ahead(self, world: "carla.World", location: carla.Location) -> bool:
+        """Whether a driving lane lies ahead of *location*, the way the walk
+        goes, within *turn_back_within_m* but no further than
+        :data:`_AHEAD_MAX_M` (a road further ahead than that is another
+        street) -- probed every :data:`_AHEAD_STEP_M` and at that distance."""
+        yaw = math.radians(self._yaw_deg)
+        reach = min(self._turn_back_within_m, _AHEAD_MAX_M)
+        along = 0.0
+        while along < reach:
+            along = min(along + _AHEAD_STEP_M, reach)
+            probe = carla.Location(
+                x=location.x + along * math.cos(yaw),
+                y=location.y + along * math.sin(yaw),
+                z=location.z,
+            )
+            if self._on_road(world, probe):
+                return True
         return False
 
     def _on_road(self, world: "carla.World", location: carla.Location) -> bool:

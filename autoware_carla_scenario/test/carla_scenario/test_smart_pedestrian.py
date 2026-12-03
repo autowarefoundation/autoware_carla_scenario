@@ -403,6 +403,72 @@ class TestSmartPedestrianControllerAction:
         assert scene.walker.blend == 0.0
         assert len(generator.closed) == 1
 
+    def test_a_walker_it_handed_back_is_stopped_not_left_walking(
+        self, scene: _Scene, generator: _Generator
+    ) -> None:
+        # CARLA keeps applying a walker's last control: handed back still told
+        # to walk at 1 m/s, the walker would carry on past its last waypoint
+        # (#2847).
+        action = SmartPedestrianControllerAction(
+            "walker1", waypoints=[WalkWaypoint(10.0, 8.0)], speed_ms=1.0
+        )
+        scene.run(action, 4.0)
+        assert not action.moving
+        assert scene.walker.blend == 0.0
+        assert any(c.speed > 0.0 for c in scene.walker.controls)
+        assert scene.walker.controls[-1].speed == 0.0
+
+    def test_a_walk_overriding_it_follows_the_stop_it_hands_back_with(
+        self, scene: _Scene, generator: _Generator
+    ) -> None:
+        action = SmartPedestrianControllerAction("walker1", "walks on")
+        scene.run(action, 0.5)
+        assert action.moving
+        walk = WalkStraightAction("walker1", speed_ms=1.5, overrides=True)
+        walk.tick(scene.world, scene.elapsed)
+        assert not action.moving
+        stop, walking = scene.walker.controls[-2:]
+        # Stopped as the motion hands it back, then walked on by the walk:
+        # the stop does not undo the walk that overrode it.
+        assert stop.speed == 0.0
+        assert walking.speed == pytest.approx(walker_control_speed(1.5), rel=1e-3)
+        action.tick(scene.world, scene.elapsed + DT)
+        assert scene.walker.controls[-1] is walking
+
+    def test_a_walker_only_posed_is_sent_no_control_on_its_end(
+        self, scene: _Scene
+    ) -> None:
+        # PlayMotionAction shows frames and never drives the walker: its end
+        # leaves the walker's own control alone.
+        poser = WalkerPoser("walker1", "test")
+        assert poser.begin(upper_body_only=False)
+        assert poser.show(directions_from_joints(_BODY, 0.0))
+        assert poser.end()
+        assert scene.walker.controls == []
+        assert scene.walker.blend == 0.0
+
+    def test_a_walker_destroyed_under_a_placed_motion_ends_quietly(
+        self, scene: _Scene, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        poser = WalkerPoser("walker1", "test")
+        assert poser.begin(upper_body_only=False)
+        assert poser.place(
+            directions_from_joints(_BODY, 0.0),
+            carla.Location(x=10.0, y=5.0, z=1.0),
+            90.0,
+            carla.Vector3D(0.0, 1.0, 0.0),
+        )
+
+        def destroyed(*_: Any) -> None:
+            raise RuntimeError("trying to operate on a destroyed actor")
+
+        monkeypatch.setattr(scene.walker, "apply_control", destroyed)
+        monkeypatch.setattr(scene.walker, "blend_pose", destroyed)
+        assert not poser.end()
+        assert poser.actor is None
+        # Already handed back: a second end has nothing to do.
+        assert not poser.end()
+
     def test_it_runs_on_to_a_keyframe_after_its_last_waypoint(
         self, scene: _Scene, generator: _Generator, tmp_path: Path
     ) -> None:
