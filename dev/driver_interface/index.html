@@ -3245,7 +3245,16 @@ behind an end-to-end planner:</p>
   rate is not fed back, and a non-finite speed or ego pose, or a command that comes out
   non-finite gives no throttle and the stop brake, the steering held. No
   controller state is updated with a non-finite value, so one bad inference
-  cannot latch in it.</li>
+  cannot latch in it. A policy's NaN or infinite orientation, which the plan's
+  poses cannot carry, arrives as a NaN position at that pose, refused the same
+  way, and the gRPC client warns of it, the first time and then once in a hundred.</li>
+<li>So is a plan whose timestamps do not strictly increase (a point stamped at or
+  before the one before it, the anchor included), with a warning the first time
+  and then once in a hundred, where its times make its speeds: always for
+  <code>time_indexed</code>, and for <code>pid</code> unless the plan carries its own speeds and
+  accelerations (a ROS 2 trajectory, Autoware's lateral chain's). Its speeds are
+  distances over the times between points, which such a stamp would read as
+  about 1e6 m/s.</li>
 <li>A follower taken over on a moving ego (the warm-up's hand-off, a spawn at
   speed, a new ROS 2 command source) starts in DRIVE rather than STOPPED, which
   would brake for a tick.</li>
@@ -3374,12 +3383,15 @@ Autoware's does. Where the chain differs from the replay:</p>
   (a spawn at speed) tracks the policy's own plan, with <code>control</code>'s steering,
   rather than braking for want of a trajectory; an ego at rest is held.</li>
 <li>A plan with a non-finite position or orientation is refused: the chain keeps the
-  previous plan and warns once a run. A TSO solution that is not finite is taken as
-  a failed solve: as on any failed solve, the TSO's previous good trajectory is
-  published if there is one, else the plan unoptimized. A non-finite MPC command is not used either:
-  the chain holds the previous command and resets the MPC's state to it, warning
-  once a run, and the entity logs, once a run, when it steers by pure pursuit
-  because the chain's angle was not finite.</li>
+  previous plan and warns once a run. So is a plan whose timestamps do not
+  strictly increase (the anchor included), with a warning of its own once a run.
+  A TSO solution that is not finite is taken as a failed solve: as on any failed
+  solve, the TSO's previous good trajectory is published if there is one, else
+  the plan unoptimized (led by its own ego point, not a second one at the same
+  stamp). A non-finite MPC command is not used either: the chain holds the
+  previous command and resets the MPC's state to it, warning once a run, and the
+  entity logs, once a run, when it steers by pure pursuit because the chain's
+  angle was not finite.</li>
 </ul>
 <h3 id="warming-up-a-policy">Warming up a policy<a class="headerlink" href="#warming-up-a-policy" title="Permanent link">&para;</a></h3>
 <p>A policy that reads a history -- past LiDAR maps, the ego's past poses -- has
@@ -3977,7 +3989,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 11:15:24 UTC"><span class="timeago" datetime="2026-12-02T11:15:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 11:15:24 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 04:32:38 UTC"><span class="timeago" datetime="2026-12-03T04:32:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 04:32:38 UTC">2026-12-03</span>
   </span>
 
     
