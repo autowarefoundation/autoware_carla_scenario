@@ -34,6 +34,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: How near (m, on the ground plane) a junction's connecting road must start
+#: or end to a road's end to be taken as touching it, where its links do not
+#: say (:meth:`TemporaryStopCondition._junction_roads`).
+_CONTACT_TOLERANCE_M = 1.0
+
 
 def _s_between(s_lo: float, s_hi: float) -> list[ScalarComparisonRule]:
     """The rules of a stretch ``s_lo <= s <= s_hi``, in the frame of the
@@ -56,7 +61,11 @@ class TemporaryStopCondition(CompositionCondition):
 
     When the margin around a stop position spans across OpenDRIVE road
     boundaries, multiple :class:`EntityLanePositionCondition` instances
-    (one per road segment) are wrapped in an :class:`OrCondition`.
+    (one per road segment) are wrapped in an :class:`OrCondition`.  The margin
+    spills onto the roads before and after the stop's road, a junction's
+    connecting roads included (those touching that end of the road), as a
+    :class:`Lanelet2Pose`'s spills onto the lanelets before and after its
+    lanelet, a junction's included.
 
     When multiple stop positions are given, they are combined with
     :class:`OrCondition` — stopping at any one position is sufficient.
@@ -538,35 +547,48 @@ class TemporaryStopCondition(CompositionCondition):
     def _find_linked_roads(road_id: str, direction: str) -> list[tuple[str, str]]:
         """Find predecessor or successor roads with their contact points.
 
-        Parses the ``<link>`` XML element of the given road to extract
-        ``<predecessor>`` or ``<successor>`` entries whose ``elementType``
-        is ``"road"`` (junctions are excluded).
+        Parses the ``<link>`` XML element of the given road.  A
+        ``<predecessor>`` or ``<successor>`` of ``elementType="road"`` is the
+        road it names; one of ``elementType="junction"`` stands for the
+        junction's connecting roads that touch this end of the road
+        (:meth:`_junction_roads`), so a margin past a stop line spills into
+        the junction, as a Lanelet2 stop's does into the junction's lanelets
+        (#2833).
 
         Args:
             road_id: The OpenDRIVE road ID to query.
             direction: ``"predecessor"`` or ``"successor"``.
 
         Returns:
-            List of ``(linked_road_id, contact_point)`` tuples.
+            List of ``(linked_road_id, contact_point)`` tuples, each once.
             ``contact_point`` is ``"start"`` or ``"end"``.
         """
         mm = MapManager.get_instance()
-        road = mm.road_network.road_ids_to_object[road_id]
+        network = mm.road_network
+        road = network.road_ids_to_object[road_id]
         results: list[tuple[str, str]] = []
         try:
             link_xml = road.road_xml.find("link")
             if link_xml is None:
                 return results
             default_contact = "end" if direction == "predecessor" else "start"
+            # The end of road_id the margin leaves it through.
+            leaves_at = "start" if direction == "predecessor" else "end"
             for elem_xml in link_xml.findall(direction):
                 elem_type = elem_xml.attrib.get("elementType", "")
-                if elem_type != "road":
-                    continue
                 elem_id = elem_xml.attrib.get("elementId", "")
-                if elem_id not in mm.road_network.road_ids_to_object:
-                    continue
-                contact = elem_xml.attrib.get("contactPoint", default_contact)
-                results.append((elem_id, contact))
+                found: list[tuple[str, str]] = []
+                if elem_type == "road":
+                    if elem_id in network.road_ids_to_object:
+                        contact = elem_xml.attrib.get("contactPoint", default_contact)
+                        found.append((elem_id, contact))
+                elif elem_type == "junction":
+                    found = TemporaryStopCondition._junction_roads(
+                        road_id, elem_id, leaves_at
+                    )
+                for linked in found:
+                    if linked not in results:
+                        results.append(linked)
         except Exception:
             logger.debug(
                 "Failed to find %s roads for road %s",
@@ -575,6 +597,106 @@ class TemporaryStopCondition(CompositionCondition):
                 exc_info=True,
             )
         return results
+
+    @staticmethod
+    def _junction_roads(
+        road_id: str, junction_id: str, leaves_at: str
+    ) -> list[tuple[str, str]]:
+        """The connecting roads of junction *junction_id* that touch the
+        *leaves_at* end (``"start"`` or ``"end"``) of *road_id*, each with
+        the end of it that touches.
+
+        A connecting road whose own ``<link>`` names *road_id* says which of
+        its ends touches it, and at which end of *road_id*
+        (``contactPoint``): it is taken when that is *leaves_at* -- so a road
+        with both ends in one junction spills from each end into the right
+        roads only, and a margin walked back from a road leaving the junction
+        reaches the connecting roads that lead into it.  One that does not
+        name *road_id* is taken when *road_id* is its connection's
+        ``incomingRoad`` and the connection's ``contactPoint`` end of it lies
+        at the *leaves_at* end of *road_id*
+        (:data:`_CONTACT_TOLERANCE_M`): a map converted from Lanelet2 lists
+        every piece of a chain of connecting roads under the approach road,
+        though only the first touches it, and a piece deep in the junction
+        must not take a stop's margin there.
+        """
+        mm = MapManager.get_instance()
+        network = mm.road_network
+        roads = network.road_ids_to_object
+        results: list[tuple[str, str]] = []
+        for junction_xml in network.root.findall("junction"):
+            if junction_xml.attrib.get("id", "") != junction_id:
+                continue
+            for connection in junction_xml.findall("connection"):
+                connecting = connection.attrib.get("connectingRoad", "")
+                if connecting not in roads:
+                    continue
+                touches = TemporaryStopCondition._end_touching(
+                    connecting, road_id, leaves_at
+                )
+                if touches == "":
+                    if connection.attrib.get("incomingRoad", "") != road_id:
+                        continue
+                    touches = connection.attrib.get("contactPoint", "start")
+                    if not TemporaryStopCondition._ends_meet(
+                        connecting, touches, road_id, leaves_at
+                    ):
+                        continue
+                elif touches == "elsewhere":
+                    continue
+                linked = (connecting, touches)
+                if linked not in results:
+                    results.append(linked)
+        return results
+
+    @staticmethod
+    def _end_touching(road_id: str, other_id: str, other_end: str) -> str:
+        """Which end of *road_id* its ``<link>`` joins to the *other_end* of
+        road *other_id*: ``"start"`` (its predecessor) or ``"end"`` (its
+        successor); ``"elsewhere"`` when it names *other_id* only at that
+        road's other end; ``""`` when it does not name *other_id*.  A link
+        without a ``contactPoint`` joins the ends that lie together
+        (:meth:`_ends_meet`).
+        """
+        mm = MapManager.get_instance()
+        road = mm.road_network.road_ids_to_object[road_id]
+        link_xml = road.road_xml.find("link")
+        if link_xml is None:
+            return ""
+        answer = ""
+        for direction, own_end in (("predecessor", "start"), ("successor", "end")):
+            for elem_xml in link_xml.findall(direction):
+                if elem_xml.attrib.get("elementType", "") != "road":
+                    continue
+                if elem_xml.attrib.get("elementId", "") != other_id:
+                    continue
+                contact = elem_xml.attrib.get("contactPoint", "")
+                if contact == "":
+                    if TemporaryStopCondition._ends_meet(
+                        road_id, own_end, other_id, other_end
+                    ):
+                        return own_end
+                elif contact == other_end:
+                    return own_end
+                answer = "elsewhere"
+        return answer
+
+    @staticmethod
+    def _ends_meet(road_id: str, end: str, other_id: str, other_end: str) -> bool:
+        """Whether the *end* (``"start"`` or ``"end"``) of road *road_id*'s
+        reference line lies within :data:`_CONTACT_TOLERANCE_M` of the
+        *other_end* of road *other_id*'s."""
+        mm = MapManager.get_instance()
+        roads = mm.road_network.road_ids_to_object
+        line: np.ndarray = roads[road_id].reference_line
+        other_line: np.ndarray = roads[other_id].reference_line
+        if len(line) < 1 or len(other_line) < 1:
+            return False
+        index = 0 if end == "start" else len(line) - 1
+        other_index = 0 if other_end == "start" else len(other_line) - 1
+        dx = float(line[index, 0]) - float(other_line[other_index, 0])
+        dy = float(line[index, 1]) - float(other_line[other_index, 1])
+        return math.hypot(dx, dy) <= _CONTACT_TOLERANCE_M
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a pass result once the child condition fires.

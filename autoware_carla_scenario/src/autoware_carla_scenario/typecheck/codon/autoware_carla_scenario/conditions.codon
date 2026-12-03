@@ -510,6 +510,9 @@ class EntityFilter:
     def select(self, world: carla.World) -> List[SelectedEntity]:
         raise NotImplementedError()
 
+    def try_select(self, world: carla.World) -> Optional[List[SelectedEntity]]:
+        raise NotImplementedError()
+
 
 class ConditionStatus:
     label: str

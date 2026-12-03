@@ -174,6 +174,19 @@ class TestEntityFilter:
         (alone,) = EntityFilter().select(_world(AHEAD))
         assert math.isnan(alone.distance)
 
+    def test_try_select_tells_no_reference_from_nothing_matched(self) -> None:
+        far = EntityFilter(min_distance_m=1000.0)
+        assert far.try_select(WORLD) == []
+        assert far.try_select(_world(AHEAD)) is None
+        assert far.select(_world(AHEAD)) == []
+        typo = EntityFilter(reference="Egoo", max_distance_m=100.0)
+        assert typo.try_select(WORLD) is None
+        assert typo.select(WORLD) == []
+        # Without a relative bound, the reference is not needed.
+        assert [e.name for e in (EntityFilter().try_select(_world(AHEAD)) or [])] == [
+            "npc1"
+        ]
+
     def test_a_reference_parked_under_the_map_counts_as_absent(self) -> None:
         # A pedestrian spawned hidden, 500 m under where it will appear; a
         # vehicle already stands next to that spot.
@@ -272,20 +285,52 @@ class TestEntityCountCondition:
         # Not passing early, around the spot where it will appear.
         assert vehicle_near_ped.check(_world(hidden_ped, car, EGO), 1.0) is None
         assert vehicle_near_ped.matched == []
-        # "None near it" holds while it is hidden, as while it is missing.
+        # Nor does "none near it": pending while it is hidden, as while it is
+        # missing -- not "0 of ..., equal to 0" (#2833).
         none_near = EntityCountCondition(
             near_ped, ComparisonRule.EQUAL_TO, 0, label="no_vehicle_near_ped"
         )
-        missing = none_near.check(_world(car, EGO), 1.0)
-        hidden = none_near.check(_world(hidden_ped, car, EGO), 1.0)
-        assert missing is not None and hidden is not None
-        assert hidden.passed == missing.passed
-        assert hidden.message == missing.message
+        assert none_near.check(_world(car, EGO), 1.0) is None
+        assert none_near.check(_world(hidden_ped, car, EGO), 1.0) is None
         # Shown, it counts the vehicle beside it.
         shown = vehicle_near_ped.check(_world(shown_ped, car, EGO), 2.0)
         assert shown is not None and shown.passed
         assert vehicle_near_ped.matched == ["npc9"]
         assert none_near.check(_world(shown_ped, car, EGO), 2.0) is None
+
+    @pytest.mark.parametrize(
+        ("rule", "count"),
+        [
+            (ComparisonRule.EQUAL_TO, 0),
+            (ComparisonRule.LESS_THAN, 1),
+            (ComparisonRule.LESS_THAN_OR_EQUAL, 0),
+            (ComparisonRule.GREATER_THAN_OR_EQUAL, 0),
+        ],
+    )
+    @pytest.mark.parametrize("reference", ["ped", "nobody"])
+    def test_without_its_reference_a_relative_count_is_pending(
+        self, rule: ComparisonRule, count: int, reference: str
+    ) -> None:
+        # #2833: a hidden walker with a vehicle 3 m away, and a reference no
+        # actor is called (a typo): "no vehicle within 10 m" must not hold.
+        hidden_ped = _Actor(10, "walker.pedestrian.0001", "ped", 0.0, 0.0, z=-500.0)
+        car = _Actor(11, "vehicle.lincoln.mkz", "npc9", 3.0, 0.0)
+        clear = EntityCountCondition(
+            EntityFilter(reference=reference, max_distance_m=10.0),
+            rule,
+            count,
+            label="crossing_clear",
+        )
+        assert clear.check(_world(hidden_ped, car, EGO), 1.0) is None
+        assert clear.matched == []
+        # A filter with no relative bound does not need the reference.
+        anyone = EntityCountCondition(
+            EntityFilter(reference=reference, kind=RoadUserKind.VEHICLE),
+            ComparisonRule.EQUAL_TO,
+            2,
+            label="vehicles",
+        )
+        assert anyone.check(_world(hidden_ped, car, EGO), 1.0) is not None
 
     def test_a_negative_count_is_refused(self) -> None:
         with pytest.raises(ValueError, match="count"):
@@ -374,3 +419,25 @@ class TestRoleNamesReadOnce:
         world.id = 2
         actors[1] = _Actor(2, "vehicle.lincoln.mkz", "npc5", 20.0, 0.0)
         assert _names(EntityFilter(), world) == ["npc5"]
+
+
+class TestAMisspelledReferenceIsRefused:
+    @pytest.mark.parametrize("type_id", ["entity_count", "adversity_active"])
+    def test_a_document_names_a_declared_reference(self, type_id: str) -> None:
+        # The run-time count is only pending under a typo (#2833); a scenario
+        # document refuses the typo outright, as every entity field.
+        from autoware_carla_scenario.authoring import validator
+        from autoware_carla_scenario.authoring.registry import get_condition_spec
+
+        spec = get_condition_spec(type_id)
+        assert spec is not None
+        (reference,) = [f for f in spec.fields if f.name == "reference"]
+        refs = validator._Refs(entities={"ped"}, actions=set(), entity_kinds={})
+        out = validator._Collector()
+        validator._check_field(out, "c", reference, {"reference": "pedd"}, refs, None)
+        assert [issue.message for issue in out.issues] == [
+            "Relative to references unknown entity 'pedd'."
+        ]
+        out = validator._Collector()
+        validator._check_field(out, "c", reference, {"reference": "ped"}, refs, None)
+        assert out.issues == []
