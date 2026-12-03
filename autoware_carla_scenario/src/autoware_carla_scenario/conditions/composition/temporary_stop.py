@@ -34,6 +34,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: How near (m, on the ground plane) a junction's connecting road must start
+#: or end to a road's end to be taken as touching it, where its links do not
+#: say (:meth:`TemporaryStopCondition._junction_roads`).
+_CONTACT_TOLERANCE_M = 1.0
+
 
 def _s_between(s_lo: float, s_hi: float) -> list[ScalarComparisonRule]:
     """The rules of a stretch ``s_lo <= s <= s_hi``, in the frame of the
@@ -608,7 +613,12 @@ class TemporaryStopCondition(CompositionCondition):
         roads only, and a margin walked back from a road leaving the junction
         reaches the connecting roads that lead into it.  One that does not
         name *road_id* is taken when *road_id* is its connection's
-        ``incomingRoad``, at the connection's ``contactPoint``.
+        ``incomingRoad`` and the connection's ``contactPoint`` end of it lies
+        at the *leaves_at* end of *road_id*
+        (:data:`_CONTACT_TOLERANCE_M`): a map converted from Lanelet2 lists
+        every piece of a chain of connecting roads under the approach road,
+        though only the first touches it, and a piece deep in the junction
+        must not take a stop's margin there.
         """
         mm = MapManager.get_instance()
         network = mm.road_network
@@ -628,6 +638,10 @@ class TemporaryStopCondition(CompositionCondition):
                     if connection.attrib.get("incomingRoad", "") != road_id:
                         continue
                     touches = connection.attrib.get("contactPoint", "start")
+                    if not TemporaryStopCondition._ends_meet(
+                        connecting, touches, road_id, leaves_at
+                    ):
+                        continue
                 elif touches == "elsewhere":
                     continue
                 linked = (connecting, touches)
@@ -640,7 +654,9 @@ class TemporaryStopCondition(CompositionCondition):
         """Which end of *road_id* its ``<link>`` joins to the *other_end* of
         road *other_id*: ``"start"`` (its predecessor) or ``"end"`` (its
         successor); ``"elsewhere"`` when it names *other_id* only at that
-        road's other end; ``""`` when it does not name *other_id*.
+        road's other end; ``""`` when it does not name *other_id*.  A link
+        without a ``contactPoint`` joins the ends that lie together
+        (:meth:`_ends_meet`).
         """
         mm = MapManager.get_instance()
         road = mm.road_network.road_ids_to_object[road_id]
@@ -655,10 +671,32 @@ class TemporaryStopCondition(CompositionCondition):
                 if elem_xml.attrib.get("elementId", "") != other_id:
                     continue
                 contact = elem_xml.attrib.get("contactPoint", "")
-                if contact == "" or contact == other_end:
+                if contact == "":
+                    if TemporaryStopCondition._ends_meet(
+                        road_id, own_end, other_id, other_end
+                    ):
+                        return own_end
+                elif contact == other_end:
                     return own_end
                 answer = "elsewhere"
         return answer
+
+    @staticmethod
+    def _ends_meet(road_id: str, end: str, other_id: str, other_end: str) -> bool:
+        """Whether the *end* (``"start"`` or ``"end"``) of road *road_id*'s
+        reference line lies within :data:`_CONTACT_TOLERANCE_M` of the
+        *other_end* of road *other_id*'s."""
+        mm = MapManager.get_instance()
+        roads = mm.road_network.road_ids_to_object
+        line: np.ndarray = roads[road_id].reference_line
+        other_line: np.ndarray = roads[other_id].reference_line
+        if len(line) < 1 or len(other_line) < 1:
+            return False
+        index = 0 if end == "start" else len(line) - 1
+        other_index = 0 if other_end == "start" else len(other_line) - 1
+        dx = float(line[index, 0]) - float(other_line[other_index, 0])
+        dy = float(line[index, 1]) - float(other_line[other_index, 1])
+        return math.hypot(dx, dy) <= _CONTACT_TOLERANCE_M
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a pass result once the child condition fires.

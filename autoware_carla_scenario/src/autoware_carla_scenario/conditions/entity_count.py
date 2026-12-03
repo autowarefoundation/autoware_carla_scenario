@@ -29,10 +29,13 @@ class EntityCountCondition(BaseCondition):
 
     A filter with a relative bound (distance, ahead, left) needs its
     reference in the world: while the reference is not spawned, destroyed,
-    parked under the map, or misspelled, the condition is pending -- neither
-    "a vehicle near the pedestrian" nor "no vehicle near the pedestrian"
-    holds (:meth:`~.entity_filter.EntityFilter.try_select`).  A scenario
-    document refuses a reference that names no entity.
+    parked under the map, or misspelled, the condition is pending
+    (:meth:`~.entity_filter.EntityFilter.try_select`), whatever the rule:
+    "no vehicle near the pedestrian" (``EQUAL_TO`` 0) does not hold, any more
+    than "a vehicle near the pedestrian" does.  A composite that reads
+    pending as holding still does: a :class:`~.not_condition.NotCondition`
+    with ``holds_when_pending=True`` around it holds while it is pending.  A
+    scenario document refuses a reference that names no entity.
 
     Raises:
         ValueError: *count* a boolean, a fraction, NaN, infinite or below

@@ -999,13 +999,21 @@ class TestAStopOnALaneletSpillsOntoTheLaneletsAroundIt:
         assert sorted(watched) == [("lanelet2", 183), ("lanelet2", 187)]
 
 
-def _junction_network(xml: str) -> MagicMock:
-    """A MapManager whose road network is the roads and junctions of *xml*."""
+def _junction_network(
+    xml: str, lines: dict[str, list[tuple[float, float]]]
+) -> MagicMock:
+    """A MapManager whose road network is the roads and junctions of *xml*,
+    each road's reference line running through its *lines* points."""
     import xml.etree.ElementTree as ET  # noqa: PLC0415
+
+    import numpy as np  # noqa: PLC0415
 
     root = ET.fromstring(xml)
     roads = {
-        road.attrib["id"]: MagicMock(road_xml=road) for road in root.findall("road")
+        road.attrib["id"]: MagicMock(
+            road_xml=road, reference_line=np.array(lines[road.attrib["id"]])
+        )
+        for road in root.findall("road")
     }
     manager = MagicMock()
     manager.road_network.road_ids_to_object = roads
@@ -1013,10 +1021,13 @@ def _junction_network(xml: str) -> MagicMock:
     return manager
 
 
-#: #2833's repro: road 1 (10 m) runs into junction 9, whose connecting road 2
-#: (10 m) leads on to road 3; road 4's connecting road 5 leads into road 1's
-#: start, through the same junction, and road 6 comes in by a connection whose
-#: road names no link back.
+#: #2833's repro: road 1 runs from (0, 0) to (10, 0), both ends in junction
+#: 9.  Connecting road 2 names road 1's end and leads on to road 3; road 5
+#: leads from road 4 into road 1's start; road 10 names road 1 with no
+#: contact point, and ends at its start.  Roads 7 and 6 name nothing and are
+#: listed under road 1 as their connections' incoming road, as a converted
+#: map lists a chain of connecting roads: 7 starts at road 1's end, 6 (the
+#: next piece of the chain) 20 m on.
 _JUNCTION_XML = """
 <OpenDRIVE>
   <road id="1" junction="-1">
@@ -1038,15 +1049,32 @@ _JUNCTION_XML = """
       <successor elementType="road" elementId="1" contactPoint="start"/>
     </link>
   </road>
+  <road id="6" junction="9"/>
   <road id="7" junction="9"/>
+  <road id="10" junction="9">
+    <link>
+      <successor elementType="road" elementId="1"/>
+    </link>
+  </road>
   <junction id="9">
     <connection id="0" incomingRoad="1" connectingRoad="2" contactPoint="start"/>
     <connection id="1" incomingRoad="4" connectingRoad="5" contactPoint="start"/>
-    <connection id="2" incomingRoad="1" connectingRoad="7" contactPoint="end"/>
-    <connection id="3" incomingRoad="8" connectingRoad="7" contactPoint="start"/>
+    <connection id="2" incomingRoad="1" connectingRoad="7" contactPoint="start"/>
+    <connection id="3" incomingRoad="1" connectingRoad="6" contactPoint="start"/>
+    <connection id="4" incomingRoad="11" connectingRoad="10" contactPoint="start"/>
   </junction>
 </OpenDRIVE>
 """
+
+_JUNCTION_LINES: dict[str, list[tuple[float, float]]] = {
+    "1": [(0.0, 0.0), (10.0, 0.0)],
+    "2": [(10.0, 0.0), (20.0, 0.0)],
+    "3": [(20.0, 0.0), (70.0, 0.0)],
+    "5": [(-10.0, 0.0), (0.0, 0.0)],
+    "6": [(30.0, 0.0), (40.0, 0.0)],
+    "7": [(10.0, 0.0), (10.0, 10.0)],
+    "10": [(0.0, -10.0), (0.0, 0.0)],
+}
 
 
 class TestAStopMarginSpillsIntoAJunction:
@@ -1057,24 +1085,26 @@ class TestAStopMarginSpillsIntoAJunction:
     @pytest.fixture
     def network(self) -> Generator[None, None, None]:
         with patch.object(
-            MapManager, "get_instance", return_value=_junction_network(_JUNCTION_XML)
+            MapManager,
+            "get_instance",
+            return_value=_junction_network(_JUNCTION_XML, _JUNCTION_LINES),
         ):
             yield
 
     def test_the_connecting_roads_at_that_end(self, network: None) -> None:
         # Past road 1's end: road 2 (it names road 1's end) and road 7 (no
-        # link of its own: its connection's contact point) -- not road 5,
-        # which joins road 1's start.
+        # link of its own, but it starts there) -- not road 5 or 10, which
+        # join road 1's start, nor road 6, a piece deep in the junction.
         assert TemporaryStopCondition._find_linked_roads("1", "successor") == [
             ("2", "start"),
-            ("7", "end"),
+            ("7", "start"),
         ]
         # Before road 1's start: road 5, which leads into it, entered at its
-        # end; and road 7 again, as road 1 is its connection's incoming road
-        # and it says nothing of which end.
+        # end, and road 10, whose link has no contact point but which ends
+        # there -- not road 7, which touches road 1's end only.
         assert TemporaryStopCondition._find_linked_roads("1", "predecessor") == [
             ("5", "end"),
-            ("7", "end"),
+            ("10", "end"),
         ]
 
     def test_the_overflow_is_matched_in_the_junction(self, network: None) -> None:
@@ -1086,7 +1116,7 @@ class TestAStopMarginSpillsIntoAJunction:
                 entity, OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0), label=label
             )
 
-        lengths = {"1": 10.0, "2": 10.0, "3": 50.0, "5": 10.0, "7": 10.0}
+        lengths = {"1": 10.0, "2": 10.0, "3": 50.0, "5": 10.0, "7": 10.0, "10": 10.0}
         with (
             patch.object(
                 TemporaryStopCondition,
@@ -1103,7 +1133,7 @@ class TestAStopMarginSpillsIntoAJunction:
                 "ego", OpenDrivePose("1", -1, s=9.0), 5.0, label="stop"
             )
         # [4, 14] around s=9: the 4 m past road 1's end are in the junction.
-        assert stretches == [("1", 4.0, 10.0), ("2", 0.0, 4.0), ("7", 6.0, 10.0)]
+        assert stretches == [("1", 4.0, 10.0), ("2", 0.0, 4.0), ("7", 0.0, 4.0)]
 
 
 class TestAStopBeforeAJunctionOnTheFixtureMap:
@@ -1131,6 +1161,38 @@ class TestAStopBeforeAJunctionOnTheFixtureMap:
             "351",
             "352",
         ]
+
+    def test_a_chain_s_later_pieces_are_not_at_the_road_s_end(
+        self, loaded_map: None
+    ) -> None:
+        # The junction after road 259 lists 644-647 under it too, though they
+        # start 36-66 m on (644 after 653, 645-647 after 644): a stop at its
+        # end must not pass with the ego halted that deep in the junction.
+        length = TemporaryStopCondition._get_road_length("259")
+        past_end = {
+            road_id
+            for road_id, _, _ in _road_stretches(
+                OpenDrivePose("259", -1, s=length - 1.0), 5.0
+            )
+        }
+        assert {"651", "652", "653"} <= past_end
+        assert not past_end & {"644", "645", "646", "647"}
+        # Road 229: 608 starts at its end; 594, 598 and 599 28.5 m after it.
+        assert TemporaryStopCondition._find_linked_roads("229", "successor") == [
+            ("608", "start")
+        ]
+
+    def test_a_road_with_both_ends_in_one_junction(self, loaded_map: None) -> None:
+        # Road 228's connection to 592 starts 23 m from its start and 26 m
+        # from its end (592 follows 588): at neither end.
+        for direction in ("successor", "predecessor"):
+            linked = TemporaryStopCondition._find_linked_roads("228", direction)
+            assert "592" not in {road_id for road_id, _ in linked}
+
+    def test_a_connecting_road_at_the_end_is_kept(self, loaded_map: None) -> None:
+        # 368 links only to 178 at its start, but starts where road 135 ends.
+        linked = TemporaryStopCondition._find_linked_roads("135", "successor")
+        assert {"368", "370", "373"} <= {road_id for road_id, _ in linked}
 
 
 def _road_stretches(
