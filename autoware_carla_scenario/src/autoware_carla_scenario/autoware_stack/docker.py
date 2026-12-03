@@ -933,19 +933,34 @@ class DockerAutowareLauncher:
         it -- a launch that brings up Autoware and another CARLA interface
         (``autoware_carla_interface_v2``'s ``autoware_carla_scenario.launch.xml``,
         say) in scenario mode.
+
+        Raises:
+            AutowareStackError: When a share directory of the configured
+                launch's package holds more than one file of its name, which
+                ``ros2 launch`` refuses (``MultipleLaunchFilesError``).
         """
-        candidates = [
-            self._installed_launch(
-                _INTERFACE_PACKAGE, f"{_INTERFACE_PACKAGE}.launch.xml"
-            )
-        ]
+        candidates: list[Path] = []
+        for share in self._share_dirs(_INTERFACE_PACKAGE):
+            candidates += self._files_named(share, f"{_INTERFACE_PACKAGE}.launch.xml")
         launch_args = list(self._config.launch)
         if (
             len(launch_args) >= 2
             and ":=" not in launch_args[0]
             and ":=" not in launch_args[1]
         ):
-            candidates.append(self._installed_launch(launch_args[0], launch_args[1]))
+            package = launch_args[0]
+            launch_file = launch_args[1]
+            for share in self._share_dirs(package):
+                found = self._files_named(share, launch_file)
+                if len(found) > 1:
+                    listed = ", ".join(str(path) for path in found)
+                    raise AutowareStackError(
+                        f"{share} holds {len(found)} files named {launch_file} "
+                        f"({listed}), and ros2 launch {package} {launch_file} "
+                        "refuses to choose between them. Remove the extra ones "
+                        "(or clean the workspace's install/ and build again)."
+                    )
+                candidates += found
         for launch in candidates:
             try:
                 text = self._on_host(launch).read_text()
@@ -958,16 +973,68 @@ class DockerAutowareLauncher:
                 return True
         return False
 
-    def _installed_launch(self, package: str, launch_file: str) -> Path:
-        return (
-            self._workspace
-            / "install"
-            / package
-            / "share"
-            / package
-            / "launch"
-            / launch_file
-        )
+    def _share_dirs(self, package: str) -> list[Path]:
+        """Where *package*'s installed share directory may be: colcon's
+        isolated layout's (``install/<pkg>/share/<pkg>``) or a
+        ``--merge-install`` build's (``install/share/<pkg>``, #2851)."""
+        install = self._workspace / "install"
+        return [install / package / "share" / package, install / "share" / package]
+
+    def _installed_launches(self, package: str, launch_file: str) -> list[Path]:
+        """The files named *launch_file* in *package*'s installed share
+        directories (:meth:`_share_dirs`), as ``ros2 launch <package>
+        <launch_file>`` looks for them: anywhere under it, not only in
+        ``launch/``, as ``ros2launch.api.get_share_file_path_from_package``
+        does (#2851).  Isolated before merged, and within each by path, so
+        the order is the same on every run; links into the workspace's mount
+        (a ``--symlink-install`` build) are followed on this host.
+        """
+        found: list[Path] = []
+        for share in self._share_dirs(package):
+            found += self._files_named(share, launch_file)
+        return found
+
+    def _files_named(self, top: Path, name: str) -> list[Path]:
+        """The files named *name* under the directory *top*, ordered by their
+        paths under it; its links are followed on this host
+        (:meth:`_on_host`) and each directory is walked once.  A path
+        returned is the file's on this host, which :meth:`_on_host` leaves
+        as it is."""
+        found: list[tuple[str, Path]] = []
+        seen: set[str] = set()
+        # (the path under *top*, the path on this host)
+        pending: list[tuple[str, Path]] = [("", top)]
+        while len(pending) > 0:
+            logical, path = pending.pop()
+            try:
+                directory = self._on_host(path)
+                if not directory.is_dir():
+                    continue
+                key = str(directory.resolve())
+                if key in seen:
+                    continue
+                seen.add(key)
+                entries = sorted(directory.glob("*"))
+            except (OSError, RuntimeError):
+                # RuntimeError: resolve() of a link loop on Python < 3.13.
+                continue
+            for entry in entries:
+                under = f"{logical}/{entry.name}"
+                if entry.name != name:
+                    pending.append((under, entry))
+                    continue
+                try:
+                    host = self._on_host(entry)
+                    is_dir = host.is_dir()
+                except OSError:
+                    # A link that cannot be read: neither a directory nor a
+                    # file of the name.
+                    continue
+                if is_dir:
+                    pending.append((under, entry))
+                else:
+                    found.append((under, host))
+        return [path for _, path in sorted(found)]
 
     def _on_host(self, path: Path) -> Path:
         """*path*, its links into the workspace's mount followed on this host.

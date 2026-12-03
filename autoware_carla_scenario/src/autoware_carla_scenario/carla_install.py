@@ -95,6 +95,7 @@ from .carla_install_paths import install_dir as install_dir
 from .carla_install_paths import installed_executable as installed_executable
 from .carla_install_paths import launcher_in as launcher_in
 from .carla_install_paths import package_url as package_url
+from .dotenv_file import load_run_dotenv
 
 # The errors of a ``flock`` the file system does not support (some NFS and
 # Lustre mounts) are the checked slurm.start_lock's, whose start lock tells
@@ -1024,6 +1025,10 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 
 def _main(argv: Optional[list[str]]) -> int:
+    # Before the parser, whose --dir default names install_dir(): a .env may
+    # move it (AUTOWARE_CARLA_SCENARIO_HOME), and the runner, which loads the
+    # .env too, looks there (#2851).
+    load_run_dotenv()
     parser = argparse.ArgumentParser(
         prog="scenario-setup",
         description="Download a CARLA server for the scenario runner to launch.",
