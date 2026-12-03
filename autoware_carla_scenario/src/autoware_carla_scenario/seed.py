@@ -142,7 +142,13 @@ def check_whole_number(key: str, value: int) -> int:
         raise ValueError(f"{key} must be finite, got {shown(value)}")
     if math.floor(number) != number:
         raise ValueError(f"{key} must be a whole number, got {shown(value)}")
-    return int(value)
+    # float() rounds a fraction below its precision away
+    # (Decimal("1.00000000000000001"), Fraction(2**54 + 1, 2)), so the
+    # number itself is compared with the int it truncates to.
+    whole = int(value)
+    if whole != value:
+        raise ValueError(f"{key} must be a whole number, got {shown(value)}")
+    return whole
 
 
 def check_seed(key: str, seed: int) -> int:

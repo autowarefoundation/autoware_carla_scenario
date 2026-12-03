@@ -477,3 +477,37 @@ def test_check_whole_number_names_its_key_for_a_signaling_nan() -> None:
 
     with pytest.raises(ValueError, match=r"^x\.n must be a whole number"):
         check_whole_number("x.n", Decimal("sNaN"))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "fraction",
+    [
+        "Decimal('1.00000000000000001')",
+        "Decimal('7.0000000000000000001')",
+        "Fraction(2**54 + 1, 2)",
+    ],
+)
+def test_check_whole_number_refuses_a_fraction_float_rounds_away(fraction: str) -> None:
+    """float() rounds a fraction below its precision to a whole number, which
+    int() then truncated: the number itself must be whole (#2853)."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    from autoware_carla_scenario.seed import check_whole_number
+
+    value = eval(fraction, {"Decimal": Decimal, "Fraction": Fraction})  # noqa: S307
+    with pytest.raises(ValueError, match=r"^x\.n must be a whole number"):
+        check_whole_number("x.n", value)
+
+
+def test_check_whole_number_takes_a_whole_decimal_and_fraction() -> None:
+    """A whole Decimal or Fraction is still taken, as the int it equals."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    from autoware_carla_scenario.seed import check_whole_number
+
+    assert check_whole_number("x.n", Decimal("7.000"))  # type: ignore[arg-type]
+    assert check_whole_number("x.n", Decimal("7.000")) == 7  # type: ignore[arg-type]
+    assert check_whole_number("x.n", Fraction(2**54, 2)) == 2**53  # type: ignore[arg-type]
+    assert type(check_whole_number("x.n", Fraction(6, 3))) is int  # type: ignore[arg-type]
