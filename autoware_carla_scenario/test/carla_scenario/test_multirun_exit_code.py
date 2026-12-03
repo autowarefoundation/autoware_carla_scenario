@@ -1353,11 +1353,13 @@ def test_lanelet_sweeper_marks_a_job_given_up(
             "0/2 succeeded, 2 failed (0 timed out)",
             "crashed (SIGKILL)",
         ),
+        # The job must start and write its result inside the timeout before
+        # it hangs: 1 s was too short for a loaded CI runner (#2859).
         (
-            ("+late_crash=hang", "+sweep.job_timeout_seconds=1"),
+            ("+late_crash=hang", "+sweep.job_timeout_seconds=5"),
             0,
             "2/2 succeeded, 0 failed",
-            "timed out after 1s",
+            "timed out after 5s",
         ),
     ],
 )
