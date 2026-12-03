@@ -148,7 +148,14 @@ class TestDefaultRules:
 
     @pytest.mark.parametrize(
         ("rain", "low", "high"),
-        [(0.0, 0.0, 0.0), (2.5, 25.0, 35.0), (7.6, 60.0, 75.0), (25.0, 95.0, 100.0)],
+        [
+            (0.0, 0.0, 0.0),
+            (0.0999, 0.0, 0.0),
+            (0.1, 1.0, 1.0),
+            (2.5, 30.0, 30.0),
+            (7.6, 70.0, 70.0),
+            (25.0, 95.0, 100.0),
+        ],
     )
     def test_the_rainfall_rate_gives_carlas_precipitation(
         self, rain, low, high
@@ -156,6 +163,55 @@ class TestDefaultRules:
         assert weather_range(
             "carla_precipitation", {"rainfall_rate": rain}
         ) == pytest.approx((low, high))
+
+    # The default ODD's rainfall buckets, mm/h, the level the `rain` probe
+    # reads each one's CARLA precipitation back as, and the road surface the
+    # `road_surface_condition` probe reads its water back as.
+    _RAIN_BUCKETS = (
+        (0.0, 0.1, "none", "dry"),  # no_rain
+        (0.1, 2.5, "light", "wet"),  # light_rain
+        (2.5, 7.6, "moderate", "standing_water"),  # moderate_rain
+        (7.6, 30.0, "heavy", "standing_water"),  # heavy_rain (the knob's range)
+    )
+
+    @pytest.mark.parametrize(("low", "high", "level", "surface"), _RAIN_BUCKETS)
+    def test_every_rainfall_rate_reads_back_as_its_bucket(
+        self, low: float, high: float, level: str, surface: str
+    ) -> None:
+        """No rain renders no rain and leaves the road dry, and each rain
+        bucket renders its own level, at any quantile of each quantity
+        (#2826): the rule narrows at each bucket's edge, as the wind's."""
+        steps = 40
+        rates = [low + (high - low) * i / steps for i in range(steps)]
+        rates += [high - 1e-6, high - 1e-3]
+        if level == "heavy":
+            rates += [high, 150.0]
+        quantiles = (0.0, 0.5, 1.0)
+        for rate in rates:
+            for q in quantiles:
+                precipitation = weather_at(
+                    "carla_precipitation", {"rainfall_rate": rate}, q
+                )
+                assert (
+                    probes.intensity_level(precipitation) == level
+                ), f"{rate} mm/h at quantile {q} draws precipitation {precipitation}"
+                # The water is drawn at quantiles of its own.
+                for qw in quantiles:
+                    for qd in quantiles:
+                        wetness = weather_at(
+                            "carla_wetness", {"carla_precipitation": precipitation}, qw
+                        )
+                        deposits = weather_at(
+                            "carla_precipitation_deposits",
+                            {"carla_precipitation": precipitation},
+                            qd,
+                        )
+                        assert probes.road_surface_level(wetness, deposits) == (
+                            surface
+                        ), (
+                            f"{rate} mm/h (precipitation {precipitation}) leaves "
+                            f"wetness {wetness}, standing water {deposits}"
+                        )
 
     @pytest.mark.parametrize(
         ("time", "altitude", "azimuth"),
@@ -1495,8 +1551,8 @@ quantities:
     parts:
       rain:
         uniform:
-          low:  [0, 0, 0, 0, 0]
-          high: [0, 0, 0, 0, 0]
+          low: 0
+          high: 0
 """
 
 

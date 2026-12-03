@@ -658,7 +658,13 @@ its path as makes it unique.
 | `unknown` (`none`, `null`, `undefined`, or YAML `null`) | the value is missing, unless the categorical has a literal of that name |
 
 A number's unit must measure the concept's unit type. It is converted into
-the probe's unit, so `"> 50 km/h"` against a probe in m/s is `> 13.89`. The
+the probe's unit, so `"> 50 km/h"` against a probe in m/s is `> 13.89`. A
+built-in probe returns its own unit, which the binding need not give: a
+binding `unit` other than it (`wind_speed: {probe: wind_speed_kmh, unit:
+mph}`, a length on a count) is refused as the ODD is read (`ValueError: ODD
+...: ...wind_speed: the built-in probe wind_speed_kmh returns km/h, not the
+binding's unit mph ...`), since the probe's values would be read in it and
+its knob would write the drawn numbers into a setting in its own (#2826). The
 units known are listed below; a document adds more with OpenODD's
 `conversion:` block.
 
@@ -817,7 +823,7 @@ sweep:
     knobs: {}              # by ODD attribute, replacing the scenario's controls; see below
     flaky: null            # look for flaky cases; see "Finding flaky cases" below
     tire_friction: true    # draw each case's grip in the range its weather allows; see "Tire friction follows the weather"
-    visibility: true       # draw how far each case's drivers see in the range its weather allows; see "Visibility follows the weather"
+    visibility: true       # draw how far each case's drivers see in the range its weather allows; see "Visibility follows the conditions"
 ```
 
 `count` and `seed` are whole numbers (`20` or `20.0`, not `2.7` or a
@@ -1145,9 +1151,19 @@ say -- a Bayesian network from the conditions to CARLA's `precipitation`,
 `sun_altitude_angle` and `sun_azimuth_angle`, and on to the grip and the
 visibility. They are worked out **once, before the run**, and the run applies
 numbers: a `sweep.odd_sample` draws each field that follows from a condition
-the ODD names with the case, at a quantile of its own (an effect,
+the ODD draws with the case -- an attribute of the condition's concept whose
+knob writes the condition's setting (`environment.rainfall_rate_mm_h`, ...)
+-- at a quantile of its own (an effect,
 `environment.precipitation=...` among the case's overrides, its value in the
-case's `quantities`, which the flaky search moves); a config that names a
+case's `quantities`, which the flaky search moves). A condition the ODD only
+measures -- bound to a probe or a measure of its own, with no knob
+(`rainfall_rate: {probe: my_package.probes:rain_rate_mm_h}`) -- sets nothing:
+no case writes CARLA's rain, fog, wind or sky for it, so the scenario
+config's weather stands; nor does a case write a field that reads it beside
+a condition the ODD draws -- CARLA's cloudiness, which reads the sky and the
+rain, with the rainfall rate drawn and the cloud cover only measured, or the
+other way round -- which the runner works out from the config's
+(#2826). A config that names a
 condition gets the rest at its median
 (`weather_rules.resolve_environment`). A CARLA field the config sets itself
 is kept, and what follows from it in the rules reads it. The probes read the
@@ -1158,6 +1174,15 @@ The cloud cover is the sky's: rain clouds CARLA's sky past it (the rules'
 case drawn `clear` in moderate rain renders a cloudy sky and is measured
 `clear`, the cell it was drawn for. A run that names no cloud cover is
 measured off CARLA's cloudiness.
+
+The default rules render each of the default ODD's rain and wind buckets in
+its own level of CARLA's fields, at any quantile: the rule narrows to the
+level's edge at each bucket's edge. No rain (under 0.1 mm/h) is no
+precipitation and a dry road; light rain (0.1-2.5 mm/h) a `rain` of `light`
+(precipitation 1-30) and a wet road; moderate (2.5-7.6) `moderate` (30-70)
+and heavy (from 7.6) `heavy` (from 70), each with standing water
+(`road_surface_condition`), so no case is covered as no rain on a wet road
+(#2826). The wind's levels follow its speed buckets alike.
 
 A config that sets CARLA's fields alone names no condition: the ODD's
 weather is not measured, and drivers see as they always did (a warning says
@@ -1234,6 +1259,9 @@ drawn: its knob sets the sun's altitude, which the time of day is read back
 from, so no run could keep the buckets drawn for both (`ValueError: ODD
 ...: environment.illumination sets environment.sun_altitude_angle with its
 knob, which ...time_of_day is read back from ...`); an ODD names one of them.
+The check follows the probes and their knobs, not the attributes' names: a
+binding file's own names (`tod: {probe: time_of_day}`, `light: {probe:
+illumination}`) are refused alike (#2826).
 
 Every `environment.*` value must be a finite number -- an integer or a
 float, not a boolean or a string (`true` and `"15"` are refused, not read as
@@ -1506,10 +1534,10 @@ quantities:
   carla_precipitation:
     parts:
       rain:
-        at: {rainfall_rate: [0, 0.1, 2.5, 7.6, 25]}
+        at: {rainfall_rate: [0, 0.0999, 0.1, 1.3, 2.5, 5, 7.6, 25]}
         uniform:
-          low:  [0, 1, 25, 60, 95]
-          high: [0, 10, 35, 75, 100]
+          low:  [0, 0, 1, 10, 30, 40, 70, 95]
+          high: [0, 0, 1, 22, 30, 60, 70, 100]
   tire_friction:
     combine: min
     parts:
@@ -1579,7 +1607,8 @@ no concept is refused.
 **A run's rules.** `environment.rules` names a rule file -- a path, absolute
 or relative to the directory the run starts in, or an `https://` URL --
 merged over the default rules: it names only what it changes (a part's
-`uniform` without its `at`, say), and may `extends` other files, by path,
+`uniform` without its `at`, say: one value per point of the default part's
+`at`, or one number for all of them), and may `extends` other files, by path,
 URL (pinned with `{url, sha256}`) or git source. A sweep sets it like any
 other key (`environment.rules=/data/grip_measured.yaml`); every run sets the
 rules it names, or the default ones, when it starts, so one run's do not

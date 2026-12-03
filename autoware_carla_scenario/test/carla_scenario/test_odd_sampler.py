@@ -2822,6 +2822,165 @@ def test_an_odd_whose_knob_sets_what_another_attribute_reads_is_refused() -> Non
         sampler_from_config({"count": 1, "seed": 3}, odd=odd)
 
 
+@pytest.mark.parametrize(
+    ("cause", "unit", "buckets"),
+    [
+        (_RAINFALL, "mm/h", [0.0, 0.1, 2.5, 7.6]),
+        (_FOG, "m", [15.0, 50.0, 1000.0]),
+        (_WIND, "km/h", [0.0, 5.0, 20.0, 50.0]),
+    ],
+)
+def test_a_condition_only_measured_sets_no_weather(
+    cause: str, unit: str, buckets: list[float]
+) -> None:
+    """A condition the ODD binds to a probe of its own (no knob) is measured,
+    not drawn: no case writes the CARLA weather that follows from it at the
+    rule input's default -- no rain, no fog, no wind -- over the scenario
+    config's weather (#2826)."""
+    from autoware_carla_scenario.odd.backend import weather_effects
+
+    odd = OddDefinition(
+        "measured",
+        [
+            OddAttribute(cause, lambda world: None, unit=unit, buckets=buckets),
+            *_weather_odd().attributes[1:],  # the illumination, drawn
+        ],
+    )
+
+    assert weather_effects(odd) == []
+    sampler = OddSampler(odd, seed=3)
+    assert sampler.effects == []
+    for case in sampler.sample(5):
+        assert {o.partition("=")[0] for o in case.overrides} == {
+            "environment.sun_altitude_angle"
+        }
+
+
+def test_a_cloud_cover_only_measured_sets_no_weather() -> None:
+    from autoware_carla_scenario.odd import probes
+    from autoware_carla_scenario.odd.backend import weather_effects
+
+    odd = OddDefinition(
+        "measured",
+        [
+            OddAttribute(_CLOUD, lambda world: None, values=list(probes.CLOUD_COVERS)),
+            *_weather_odd().attributes[1:],
+        ],
+    )
+
+    assert weather_effects(odd) == []
+
+
+@pytest.mark.parametrize("drawn", ["rain", "sky"])
+def test_a_field_reading_a_measured_condition_is_not_drawn(drawn: str) -> None:
+    """CARLA's cloudiness reads the sky and the rain.  With one drawn and the
+    other only measured, the sampler would read the measured one at its
+    default -- a clear sky, no rain -- so the case writes no cloudiness: the
+    runner works it out from the config's sky or rain (#2826)."""
+    from autoware_carla_scenario.odd import probes
+    from autoware_carla_scenario.odd.backend import weather_effects
+    from autoware_carla_scenario.weather_rules import resolve_environment
+
+    (rainfall,) = [a for a in default_odd().attributes if a.name == _RAINFALL]
+    (cloud,) = [a for a in default_odd().attributes if a.name == _CLOUD]
+    if drawn == "rain":
+        cloud = OddAttribute(
+            _CLOUD, lambda world: None, values=list(probes.CLOUD_COVERS)
+        )
+        config: dict[str, Any] = {"cloud_cover": "overcast"}
+    else:
+        rainfall = OddAttribute(
+            _RAINFALL, lambda world: None, unit="mm/h", buckets=[0.0, 0.1, 2.5]
+        )
+        config = {"rainfall_rate_mm_h": 10.0}
+    odd = OddDefinition("mixed", [rainfall, cloud])
+
+    quantities = {str(e.quantity) for e in weather_effects(odd)}
+    assert "carla_cloudiness" not in quantities
+    if drawn == "rain":
+        assert "carla_precipitation" in quantities
+    else:
+        assert quantities == set()
+    for case in OddSampler(odd, seed=3).sample(10):
+        written = {o.partition("=")[0] for o in case.overrides}
+        assert "environment.cloudiness" not in written
+        # What the run then has: the config's condition, and the case's.
+        environment = {**config, **_environment_of(case.overrides)}
+        cloudiness = resolve_environment(environment)["cloudiness"]
+        if drawn == "rain":
+            assert cloudiness >= 70.0  # overcast, whatever the rain adds
+        else:
+            assert cloudiness > 80.0  # the config's 10 mm/h clouds the sky
+
+
+def test_a_backend_naming_some_input_knobs_keeps_the_built_in_others() -> None:
+    """A backend's ``rule_input_knobs`` naming one input leaves the others'
+    built-in knobs: the default ODD's other conditions still draw their
+    weather (#2826)."""
+    from autoware_carla_scenario.odd.backend import CarlaBackend, weather_effects
+
+    backend = CarlaBackend(
+        rule_input_knobs={"rainfall_rate": "environment.rainfall_rate_mm_h"}
+    )
+    quantities = {
+        str(e.quantity) for e in weather_effects(default_odd(), backend=backend)
+    }
+    assert {"carla_precipitation", "carla_fog_density", "carla_sun_altitude"} <= (
+        quantities
+    )
+
+
+def test_an_odds_own_names_cannot_hide_a_knob_another_reads_back() -> None:
+    """The illumination's knob sets the sun the time of day is read back
+    from, whatever a binding file calls the two: the ODD is refused, though
+    no attribute is a concept of the rules (#2826)."""
+    from autoware_carla_scenario.odd import probes
+
+    odd = OddDefinition(
+        "own_names",
+        [
+            OddAttribute("tod", probes.time_of_day, values=list(probes.TIMES_OF_DAY)),
+            OddAttribute(
+                "light", illumination, values=["day", "low_sun", "twilight", "night"]
+            ),
+        ],
+    )
+
+    with pytest.raises(ValueError, match="light sets environment.sun_altitude_angle"):
+        OddSampler(odd, seed=3)
+    with pytest.raises(ValueError, match="which tod is read back from"):
+        sampler_from_config({"count": 1, "seed": 3}, odd=odd)
+
+
+def test_every_default_odd_rain_bucket_renders_its_own_level() -> None:
+    """A case drawn from the default ODD renders its rainfall bucket's
+    level of CARLA rain and the road it leaves: no rain is dry, and light,
+    moderate and heavy rain read back as such (#2826)."""
+    from autoware_carla_scenario.odd.probes import road_surface_level
+
+    expected = (
+        (0.1, "none", "dry"),
+        (2.5, "light", "wet"),
+        (7.6, "moderate", "standing_water"),
+        (math.inf, "heavy", "standing_water"),
+    )
+    seen = set()
+    for case in OddSampler(default_odd(), seed=7).sample(400):
+        rate = case.values[_RAINFALL]
+        level, surface = next((lv, sf) for edge, lv, sf in expected if rate < edge)
+        precipitation = _value(case.overrides, "environment.precipitation")
+        wetness = _value(case.overrides, "environment.wetness")
+        deposits = _value(case.overrides, "environment.precipitation_deposits")
+        assert intensity_level(precipitation) == level, (rate, precipitation)
+        assert road_surface_level(wetness, deposits) == surface, (
+            rate,
+            wetness,
+            deposits,
+        )
+        seen.add(level)
+    assert seen == {"none", "light", "moderate", "heavy"}
+
+
 def test_a_replaced_built_in_probe_keeps_its_knob_and_read_back_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -1,5 +1,28 @@
 # Migrating
 
+## The default rain rules have more points
+
+The default weather rules' rain parts are written at more points (#2826,
+[Weather rules](odd.md#weather-rules)), so each of the default ODD's
+rainfall buckets renders its own level of CARLA rain and road water:
+
+| Quantity | Its part's `at` |
+|---|---|
+| `carla_precipitation` | `rainfall_rate: [0, 0.0999, 0.1, 1.3, 2.5, 5, 7.6, 25]` (was 5 points) |
+| `carla_wetness` | `carla_precipitation: [0, 0.99, 1, 30, 60, 100]` (was 4) |
+| `carla_precipitation_deposits` | `carla_precipitation: [0, 29.99, 30, 60, 100]` (was 4) |
+
+A rule file (`environment.rules`) that overrides one of these parts'
+`uniform` without its own `at` must give one value per new point -- or one
+number for all of them, or its own `at` -- else it is refused as it is read
+(`RulesError: quantities.carla_precipitation.parts.rain.uniform.low:
+expected 8 values (one per point), got 5`).
+
+A case drawn from the default ODD at a given seed now draws other CARLA
+precipitation, wetness and standing water: no rain is dry (precipitation 0),
+and light rain no longer reaches moderate. Re-run a seed whose weather a
+result was compared against to get its new reference.
+
 ## Seeded random streams are independent
 
 Every consumer of a run's seed now draws from a stream of it of its own
