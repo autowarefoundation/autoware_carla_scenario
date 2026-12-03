@@ -12,7 +12,10 @@ The MGRS offset corrects for this:
     xodr_xy = mgrs_xy - mgrs_offset
     mgrs_xy = xodr_xy + mgrs_offset
 
-where ``mgrs_offset = MGRSProjector.forward(lat_0, lon_0)``.
+where ``mgrs_offset = MGRSProjector.forward(lat_0, lon_0)``.  Whatever the
+projection, it is the geoReference's (lat_0, lon_0) that is forwarded, through
+the projector anchored where the map's descriptor says: the two origins are
+warned about when they disagree (#2835).
 
 That correction is a single translation, so it only holds while the whole map
 projects into one continuous MGRS square.  A map whose geoReference sits on a
@@ -32,6 +35,7 @@ loader reads it; only a node without them, and the origin, go through
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional
 
@@ -40,6 +44,7 @@ import lanelet2.io
 from pyxodr.road_objects.network import RoadNetwork
 
 if TYPE_CHECKING:
+    import lanelet2.projection
     import lanelet2.routing
     import typesafe_carla.carla as carla
 
@@ -47,6 +52,8 @@ if TYPE_CHECKING:
 # the only thing that consults it now.  Re-exported because it is the
 # geoReference parser this package has always offered under this name.
 from .projection import (
+    LOCAL_XY,
+    PROJECTOR_INFO_FILENAME,
     _parse_geo_reference,
     load_lanelet2,
     map_origin,
@@ -65,6 +72,13 @@ logger = logging.getLogger(__name__)
 #: Lanelet2 <-> CARLA height.  Matches on the spawn point's own level agree to
 #: well within this.
 _Z_OFFSET_SAME_LEVEL_M = 2.0
+
+#: How far apart (m), projected, the origin a map's ``map_projector_info.yaml``
+#: states and its OpenDRIVE geoReference may be before they are warned about
+#: (#2835).  The Lanelet2 <-> CARLA offset is taken from the geoReference
+#: either way; a disagreement is a map pair built against two origins, which
+#: a translation only partly reconciles.
+_ORIGIN_AGREEMENT_M = 0.5
 
 
 def _road_z(carla_map: carla.Map, location: carla.Location) -> float:
@@ -229,8 +243,14 @@ class MapManager:
         # relative to the geoReference origin, so we need this correction.
         # A Local map read from its local tags has its frame's origin there,
         # which is where UtmProjector puts it too: (0, 0).
-        fwd = projector.forward(lanelet2.core.GPSPoint(lat, lon, alt))
-        self._mgrs_offset = (fwd.x, fwd.y)
+        self._mgrs_offset = _xodr_offset(
+            projector,
+            projector_type,
+            (lat, lon, alt),
+            anchored_by == PROJECTOR_INFO_FILENAME,
+            xodr_path,
+            lanelet2_path,
+        )
 
         # Parse the OpenDRIVE road network; its roads are built on first use,
         # remembered per map content (maps.road_network_cache).
@@ -552,6 +572,80 @@ class MapManager:
                 best_z = float(road.z_coordinates[min_idx])
 
         return ll2_z - best_z
+
+
+def _xodr_offset(
+    projector: lanelet2.projection.Projector,
+    projector_type: str,
+    anchor: tuple[float, float, float],
+    anchored_by_descriptor: bool,
+    xodr_path: Path,
+    lanelet2_path: Path,
+) -> tuple[float, float]:
+    """Where the OpenDRIVE frame's origin lies in the Lanelet2 map's frame.
+
+    The OpenDRIVE frame's origin is its geoReference's, so that is what is
+    forwarded through *projector* -- anchored at *anchor*, the origin the
+    map's descriptor states where it states one (:func:`.projection.map_origin`).
+    Forwarding *anchor* instead put every projection anchored at it (UTM,
+    LocalCartesian, TransverseMercator) at an offset of (0, 0) whatever the
+    geoReference said, so a descriptor origin 100 m off the geoReference moved
+    the whole Lanelet2 map 100 m against CARLA (#2835).  The two are warned
+    about when they part by more than :data:`_ORIGIN_AGREEMENT_M`: the offset
+    is a translation, and it cannot take up the rotation between two
+    projections anchored apart.
+
+    Where *anchor* is the geoReference's -- no descriptor origin, or one at
+    the same latitude and longitude -- the offset is what it always was,
+    bit for bit.  A ``local_xy`` map is read from its local tags, which no
+    projector placed: its frame is taken as the OpenDRIVE's, as it always was.
+    The geoReference's altitude is not used: only x and y are, and the
+    anchor's altitude keeps LocalCartesian's plane the one the map is read in.
+    """
+    lat, lon, alt = anchor
+    at_anchor = projector.forward(lanelet2.core.GPSPoint(lat, lon, alt))
+    anchored = (float(at_anchor.x), float(at_anchor.y))
+    if not anchored_by_descriptor or projector_type == LOCAL_XY:
+        return anchored
+    try:
+        geo_lat, geo_lon, _geo_alt = _parse_geo_reference(
+            xodr_path.read_text(encoding="utf-8")
+        )
+    except ValueError:
+        logger.warning(
+            "%s has no usable geoReference: its frame is taken to start at "
+            "the origin %s states (%s, %s)",
+            xodr_path.name,
+            PROJECTOR_INFO_FILENAME,
+            lat,
+            lon,
+        )
+        return anchored
+    at_geo = projector.forward(lanelet2.core.GPSPoint(geo_lat, geo_lon, alt))
+    offset = (float(at_geo.x), float(at_geo.y))
+    apart = math.hypot(offset[0] - anchored[0], offset[1] - anchored[1])
+    if apart > _ORIGIN_AGREEMENT_M:
+        logger.warning(
+            "%s beside %s anchors the map at (%s, %s), but the geoReference "
+            "of %s, where the OpenDRIVE frame starts, is (%s, %s): %.2f m "
+            "apart through the %s projection.  The Lanelet2 map is placed "
+            "against CARLA by the geoReference (an offset of (%.3f, %.3f) m); "
+            "a translation cannot take up the rotation between projections "
+            "anchored that far apart, so poses far from the origin may still "
+            "disagree.  Give both files the same origin.",
+            PROJECTOR_INFO_FILENAME,
+            lanelet2_path.name,
+            lat,
+            lon,
+            xodr_path.name,
+            geo_lat,
+            geo_lon,
+            apart,
+            projector_type,
+            offset[0],
+            offset[1],
+        )
+    return offset
 
 
 def build_routing_graph(

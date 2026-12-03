@@ -1704,3 +1704,239 @@ class TestRoadsTooShortToSample:
         )
         with pytest.raises(ValueError, match="'9'"):
             transform._unsampled_road_start(road, "9")
+
+
+# ---------------------------------------------------------------------------
+# #2835: the Lanelet2 <-> CARLA offset follows the OpenDRIVE geoReference,
+# non-finite poses are refused, and an off-road OpenDRIVE s is warned about
+# ---------------------------------------------------------------------------
+
+
+class TestDescriptorOriginAgainstGeoReference:
+    """A descriptor origin off the geoReference no longer moves the Lanelet2 map.
+
+    The offset was the descriptor origin forwarded through a projector
+    anchored at it -- (0, 0) whatever the geoReference said -- so a
+    ``LocalCartesianUTM`` origin 100 m north of the ``.xodr``'s placed every
+    lanelet 100 m off in CARLA (#2835).
+    """
+
+    #: About 100 m north of the fixture's geoReference.
+    NORTH = 0.0009
+
+    @staticmethod
+    def _map(directory: Path, dlat: float) -> Path:
+        import shutil
+
+        directory.mkdir()
+        map_path = directory / "lanelet2_map.osm"
+        shutil.copyfile(OSM_PATH, map_path)
+        lat, lon, _ = _parse_geo_reference(XODR_PATH.read_text(encoding="utf-8"))
+        (directory / "map_projector_info.yaml").write_text(
+            "projector_type: LocalCartesianUTM\n"
+            "vertical_datum: WGS84\n"
+            "map_origin:\n"
+            f"  latitude: {lat + dlat}\n"
+            f"  longitude: {lon}\n"
+            "  altitude: 0.0\n",
+            encoding="utf-8",
+        )
+        return map_path
+
+    @staticmethod
+    def _read(map_path: Path):
+        """``(offset, world pose of lanelet 187 at s=1, its road)`` on the map."""
+        saved = MapManager._instance
+        MapManager.reset()
+        mm = MapManager.get_instance()
+        try:
+            mm.initialize(XODR_PATH, map_path)
+            placed = to_carla_world(Lanelet2Pose(lanelet_id=187, s=1.0))
+            return mm.mgrs_offset, placed, to_opendrive(placed).road_id
+        finally:
+            mm._lanelet_map = None
+            mm._road_network = None
+            mm._geo_origin = None
+            mm._mgrs_offset = None
+            MapManager._instance = saved
+
+    @staticmethod
+    def _warnings(caplog) -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "WARNING" and "geoReference of" in r.getMessage()
+        ]
+
+    def test_an_agreeing_origin_gives_the_offset_it_always_did(self, tmp_path, caplog):
+        with caplog.at_level("WARNING"):
+            offset, _placed, road = self._read(self._map(tmp_path / "same", 0.0))
+        assert offset == (0.0, 0.0)
+        assert road == "82"
+        assert self._warnings(caplog) == []
+
+    def test_a_mismatched_origin_is_placed_by_the_geo_reference(self, tmp_path, caplog):
+        _offset, agreeing, _road = self._read(self._map(tmp_path / "same", 0.0))
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            offset, placed, road = self._read(self._map(tmp_path / "north", self.NORTH))
+        # The geoReference, 99.8 m south of the anchor (and 1.3 m west: UTM
+        # grid north is not true north there).
+        assert offset == pytest.approx((-1.33, -99.83), abs=0.01)
+        assert (placed.x, placed.y, placed.yaw) == pytest.approx(
+            (agreeing.x, agreeing.y, agreeing.yaw), abs=1e-6
+        )
+        assert road == "82"
+        warned = self._warnings(caplog)
+        assert len(warned) == 1
+        assert "99.84 m apart" in warned[0]
+        assert "nishishinjuku_carla.xodr" in warned[0]
+
+
+class TestNonFinitePosesAreRefused:
+    """A NaN or infinite coordinate names no point (#2835)."""
+
+    @pytest.mark.parametrize(
+        "pose",
+        [
+            OpenDrivePose("82", -1, s=math.nan),
+            OpenDrivePose("82", -1, s=math.inf),
+            OpenDrivePose("82", -1, s=1.0, t=math.nan),
+            OpenDrivePose("82", -1, s=1.0, heading=-math.inf),
+            Lanelet2Pose(187, 1.0, t=math.nan),
+            Lanelet2Pose(187, math.inf),
+            Lanelet2Pose(187, 1.0, heading=math.nan),
+        ],
+    )
+    def test_a_non_finite_frenet_pose(self, map_manager, pose):
+        with pytest.raises(ValueError, match="a coordinate has to be finite"):
+            to_carla_world(pose)
+
+    @pytest.mark.parametrize(
+        "pose",
+        [
+            CarlaWorldPose(math.nan, 0.0, 0.0),
+            CarlaWorldPose(0.0, math.inf, 0.0),
+        ],
+    )
+    def test_a_non_finite_world_pose(self, map_manager, pose):
+        for convert in (
+            to_lanelet2,
+            to_opendrive,
+            lambda p: transform._carla_to_opendrive_bruteforce(p, map_manager),
+            lambda p: project_onto_lanelet(p, 187),
+            lambda p: transform.project_onto_road(p, "82"),
+        ):
+            with pytest.raises(ValueError, match="a coordinate has to be finite"):
+                convert(pose)
+
+    def test_a_nan_lanelet_s_says_so_as_before(self, map_manager):
+        with pytest.raises(ValueError, match="s is NaN on lanelet 187"):
+            to_carla_world(Lanelet2Pose(187, math.nan))
+
+
+class TestAnOffRoadOpenDriveS:
+    """An ``s`` off its road is clamped with a warning, as a lanelet's is (#2835)."""
+
+    @pytest.fixture
+    def fresh_warnings(self):
+        transform._clear_clamped_s_warnings()
+        yield
+        transform._clear_clamped_s_warnings()
+
+    @staticmethod
+    def _length(map_manager) -> float:
+        road = map_manager.road_network.road_ids_to_object["82"]
+        return max(
+            transform._xml_length(road),
+            float(transform._road_arc_lengths(map_manager.road_network, "82")[-1]),
+        )
+
+    @staticmethod
+    def _warned(caplog) -> int:
+        return sum(
+            "is not on OpenDRIVE road 82" in r.getMessage() for r in caplog.records
+        )
+
+    @pytest.mark.parametrize("s, end", [(1e9, "end"), (-5.0, "start")])
+    def test_it_is_clamped_with_a_warning(
+        self, map_manager, fresh_warnings, caplog, s, end
+    ):
+        at_end = to_carla_world(
+            OpenDrivePose(
+                "82", -1, s=self._length(map_manager) if end == "end" else 0.0
+            )
+        )
+        with caplog.at_level("WARNING"):
+            clamped = to_carla_world(OpenDrivePose("82", -1, s=s))
+        assert (clamped.x, clamped.y) == pytest.approx((at_end.x, at_end.y))
+        assert self._warned(caplog) == 1
+        assert f"clamped onto its {end}" in caplog.text
+
+    def test_once_a_run_and_never_on_the_road(
+        self, map_manager, fresh_warnings, caplog
+    ):
+        length = self._length(map_manager)
+        with caplog.at_level("WARNING"):
+            for s in (0.0, length / 2, length):
+                to_carla_world(OpenDrivePose("82", -1, s=s))
+            assert self._warned(caplog) == 0
+            for _ in range(3):
+                to_carla_world(OpenDrivePose("82", -1, s=length + 10.0))
+            assert self._warned(caplog) == 1
+            transform._clear_clamped_s_warnings()
+            to_carla_world(OpenDrivePose("82", -1, s=length + 10.0))
+            assert self._warned(caplog) == 2
+
+
+class TestOpenDriveProjectsOntoTheReferenceLine:
+    """CARLA -> OpenDRIVE reads ``s`` at the foot of the perpendicular (#2835).
+
+    It snapped ``s`` to the nearest reference-line vertex and measured ``t``
+    against the segment leaving it: an outer lane centre came back 2.5 cm off
+    at the median.
+    """
+
+    def test_a_point_between_two_vertices(self, map_manager):
+        arcs = transform._road_arc_lengths(map_manager.road_network, "82")
+        middle = len(arcs) // 2
+        s = float(arcs[middle] + arcs[middle + 1]) / 2.0
+        placed = to_carla_world(OpenDrivePose("82", -1, s=s, t=-1.5))
+        for read in (
+            transform.project_onto_road(placed, "82"),
+            transform._carla_to_opendrive_bruteforce(placed, map_manager),
+        ):
+            assert read.road_id == "82"
+            assert (read.s, read.t) == pytest.approx((s, -1.5), abs=1e-9)
+
+    def test_every_road_s_outer_lane_centre_round_trips(self, map_manager):
+        import numpy as np
+
+        errors = []
+        for road_id, road in map_manager.road_network.road_ids_to_object.items():
+            if len(road.reference_line) < 2:
+                continue
+            s = (
+                float(
+                    transform._road_arc_lengths(map_manager.road_network, road_id)[-1]
+                )
+                / 2
+            )
+            for left in (True, False):
+                edges = transform._lane_edges(road, s, left)
+                if not edges:
+                    continue
+                inner = edges[-2][1] if len(edges) > 1 else 0.0
+                lane_id, outer = edges[-1]
+                t = (
+                    transform._lane_offset_at_s(road, s)
+                    + (1.0 if left else -1.0) * (inner + outer) / 2.0
+                )
+                placed = to_carla_world(OpenDrivePose(road_id, lane_id, s=s, t=t))
+                back = to_carla_world(transform.project_onto_road(placed, road_id))
+                errors.append(math.hypot(back.x - placed.x, back.y - placed.y))
+        assert len(errors) > 500
+        # Exact but where |t| exceeds the line's radius of curvature, which a
+        # point can then be nearer another stretch of.
+        assert float(np.median(errors)) < 1e-6
+        assert float(np.percentile(errors, 99)) < 1e-3

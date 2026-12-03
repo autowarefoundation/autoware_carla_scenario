@@ -29,7 +29,10 @@ __all__ = ["cached_z_offset", "z_offset_key"]
 #: LocalCartesian map's z (and so its offset) under an unchanged projection key.
 #: 3: spawn points matched to a lanelet on another level of stacked roads are
 #: left out of the mean (#1874), which moves a stacked map's offset.
-_METHOD_VERSION = 3
+#: 4: the Lanelet2 <-> CARLA offset the spawn points are matched through is
+#: the geoReference's, not the descriptor origin's (#2835), which moves the
+#: offset of a map whose two origins disagree under an unchanged key.
+_METHOD_VERSION = 4
 
 
 #: Each file's digest by what it is now (``(path, device, inode, size,
