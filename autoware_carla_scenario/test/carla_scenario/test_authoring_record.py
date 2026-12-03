@@ -95,6 +95,14 @@ def test_the_controls_post_what_they_show(tmp_path: Path) -> None:
     assert parse_params((POINT,), form) == {"point": {"x": 2.3, "y": -0.4}}
 
 
+def test_an_unset_record_posts_back_unset(tmp_path: Path) -> None:
+    """Its fields show blank, not their ``0.0`` defaults, which would post
+    the origin as a record and save a form posted unchanged."""
+    form = _render(None, tmp_path)
+    assert form == {"point.__record": "1", "point.x": "", "point.y": ""}
+    assert parse_params((POINT,), form) == {"point": None}
+
+
 def test_blank_controls_post_no_record() -> None:
     form = {"point.__record": "1", "point.x": "", "point.y": " "}
     assert parse_params((POINT,), form) == {"point": None}

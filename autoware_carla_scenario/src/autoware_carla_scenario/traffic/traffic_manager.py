@@ -342,6 +342,39 @@ class _Kept:
         self.lane_changes = []
 
 
+class _Draws:
+    """One vehicle's own draws, as last drawn (:meth:`TrafficManagerBackend._draw_for`):
+    what a background vehicle that leaves CARLA and comes back
+    (``traffic.backend=hybrid``) is given again, rather than draw anew and
+    shift every later vehicle's draws (#2823)."""
+
+    #: The actor id it was first drawn under: where it stands among the
+    #: vehicles a run-wide override draws for, in the order they were spawned.
+    first_id: int
+    #: Its driver's quantile of the sight speed (:meth:`TrafficManagerBackend._give_quantile`).
+    quantile: float
+    #: Each draw, as the TrafficManager is told it (a percentage under the
+    #: limit, metres, percentages); ``None``: not drawn.
+    speed_difference: Optional[float]
+    min_gap: Optional[float]
+    ignore_lights: Optional[float]
+    ignore_signs: Optional[float]
+    ignore_vehicles: Optional[float]
+    ignore_walkers: Optional[float]
+    random_lane_changes: Optional[float]
+
+    def __init__(self, first_id: int, quantile: float) -> None:
+        self.first_id = first_id
+        self.quantile = quantile
+        self.speed_difference = None
+        self.min_gap = None
+        self.ignore_lights = None
+        self.ignore_signs = None
+        self.ignore_vehicles = None
+        self.ignore_walkers = None
+        self.random_lane_changes = None
+
+
 class TrafficManagerBackend(TrafficBackend):
     """Traffic driven by CARLA's own TrafficManager.
 
@@ -395,6 +428,8 @@ class TrafficManagerBackend(TrafficBackend):
     _drawn: set[int]
     _quantiles: dict[int, float]
     _sighted: int
+    _records: dict[int, _Draws]
+    _returning: dict[int, _Draws]
     _entity_overrides: dict[int, VehicleParameters]
     _emergencies: set[int]
     _own_ignores: dict[int, tuple[float, float]]
@@ -441,10 +476,11 @@ class TrafficManagerBackend(TrafficBackend):
         self._closed = False
         #: Handle -> actor of every background vehicle spawned this run.
         self._background = {}
-        #: The background vehicles capped at a speed (their spawn speed), by
-        #: actor id: the cap is exactly that on every backend
-        #: (:meth:`TrafficBackend.spawn_background`), so no draw of their
-        #: speed factor lifts it (:meth:`_draw_for`).
+        #: The background vehicles given a speed of their own (their spawn
+        #: speed), by actor id: exactly that speed here, whatever the road's
+        #: limit, as SUMO's is a cap (:meth:`TrafficBackend.spawn_background`),
+        #: so no draw of their speed factor lifts or replaces it
+        #: (:meth:`_draw_for`).
         self._capped = set()
         #: Handle -> the frame a background vehicle was spawned on and where
         #: (x, y, z): until the world ticks, a client reads a new actor as
@@ -495,6 +531,13 @@ class TrafficManagerBackend(TrafficBackend):
         #: vehicles were given one this run.
         self._quantiles = {}
         self._sighted = 0
+        #: Actor id -> its draws and quantile, as last drawn: given its first
+        #: draw.
+        self._records = {}
+        #: Actor id -> the draws of a background vehicle back in CARLA under
+        #: a new actor (:meth:`_spawn_background_actor`), sent again in place
+        #: of a first draw when it is put on autopilot.
+        self._returning = {}
         #: Actor id -> what the entity overrides of its vehicle
         #: (:meth:`override_entity_parameters`) set, layered in order: its
         #: draws take these over the run's parameters, whenever they are made.
@@ -818,6 +861,8 @@ class TrafficManagerBackend(TrafficBackend):
         self._drawn = set()
         self._quantiles = {}
         self._sighted = 0
+        self._records = {}
+        self._returning = {}
         # Actor ids are reused across runs: none keeps a finished run's.
         self._entity_overrides = {}
         self._emergencies = set()
@@ -885,8 +930,11 @@ class TrafficManagerBackend(TrafficBackend):
 
         One spawned before :meth:`start` is put on autopilot there, with every
         other vehicle; one spawned during the run is put on it at once.  It is
-        capped at exactly *speed_kmh* and starts at it, as SUMO's are
-        (:meth:`TrafficBackend.spawn_background`).
+        given exactly *speed_kmh* (``set_desired_speed``) and starts at it.
+        LibCarla uses an exact desired speed as it is, not capped by the
+        road's speed limit (``Parameters::GetVehicleTargetVelocity``), so on a
+        road limited below it the vehicle still aims for *speed_kmh*, where
+        SUMO's is capped by the limit (:meth:`TrafficBackend.spawn_background`).
         """
         speed_kmh = check_background_speed(speed_kmh)
         return self._spawn_background_actor(
@@ -905,11 +953,17 @@ class TrafficManagerBackend(TrafficBackend):
         speed_kmh: Optional[float],
         start_mps: float,
         handle: str = "",
+        draws: Optional[_Draws] = None,
     ) -> Optional[str]:
         """Spawn background vehicle *handle* (a new one when empty) as
         :meth:`spawn_background` describes, starting at *start_mps* and capped
         at *speed_kmh* (``None``: at the TrafficManager's own speed); its
-        handle, or ``None`` where it was refused or the spot is taken."""
+        handle, or ``None`` where it was refused or the spot is taken.
+
+        *draws* are those it had before it left CARLA (:meth:`_take_draws`):
+        put on autopilot, it is given them again, and its quantile, in place
+        of a first draw, which would take new ones from the run's stream and
+        shift every later vehicle's (#2823)."""
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
         lane = _background_lane(world, transform)
@@ -937,6 +991,8 @@ class TrafficManagerBackend(TrafficBackend):
         if actor is None:
             return None  # The spot is taken; the caller tries elsewhere.
         self._background[handle] = actor
+        if draws is not None:
+            self._returning[int(actor.id)] = draws
         if speed_kmh is not None:
             # Capped: no later draw lifts the cap.  During the run the first
             # draw (in _autopilot() below) still sends a speed difference;
@@ -1807,7 +1863,9 @@ class TrafficManagerBackend(TrafficBackend):
         background vehicle).
 
         Drawn once per vehicle: one taken back (:meth:`release_actor`) and
-        resumed keeps the draws the TrafficManager holds for it.
+        resumed keeps the draws the TrafficManager holds for it, and a
+        background vehicle back in CARLA is given its draws again
+        (:meth:`_give_draws_back`).
         """
         actor.set_autopilot(True, self.port)
         self._autopiloted[actor.id] = actor
@@ -1838,8 +1896,15 @@ class TrafficManagerBackend(TrafficBackend):
                 self._kept[actor.id] = kept
         if actor.id not in self._drawn:
             self._drawn.add(actor.id)
-            self._give_quantile(int(actor.id))
-            self._draw_for(actor, self._parameters_of(actor), first=True)
+            actor_id = int(actor.id)
+            if actor_id in self._returning:
+                # Back in CARLA: the draws it had, not new ones (#2823).
+                self._give_draws_back(actor, self._returning[actor_id])
+                del self._returning[actor_id]
+            else:
+                self._give_quantile(actor_id)
+                self._records[actor_id] = _Draws(actor_id, self._quantiles[actor_id])
+                self._draw_for(actor, self._parameters_of(actor), first=True)
         if self._sight_kmh >= 0.0:
             # Held to sight at once, not at the next update: one resumed after
             # a speed was set on it while released would drive at that speed
@@ -1877,6 +1942,10 @@ class TrafficManagerBackend(TrafficBackend):
         self._drawn.discard(actor_id)
         if actor_id in self._quantiles:
             del self._quantiles[actor_id]
+        if actor_id in self._records:
+            del self._records[actor_id]
+        if actor_id in self._returning:
+            del self._returning[actor_id]
         self._route_locked.discard(actor_id)
         self._crossing_locked.discard(actor_id)
         if actor_id in self._paused:
@@ -1925,16 +1994,29 @@ class TrafficManagerBackend(TrafficBackend):
         was the command.  A speed it was given (:attr:`_exact_kmh`) is kept
         over its speed factor, as a speed given after the draw is, and a route
         it follows keeps the TrafficManager's own lane changes off
-        (:meth:`follow_route`).  A background vehicle's cap (:attr:`_capped`)
-        is kept over every draw of its speed factor, first or not: it is
-        exactly its spawn speed on every backend.  Each value is drawn all the
-        same, so the vehicles after it draw what they would have.
+        (:meth:`follow_route`).  A background vehicle's spawn speed
+        (:attr:`_capped`) is kept over every draw of its speed factor, first
+        or not: it is its exact speed here (a cap on SUMO).  Each value is
+        drawn all the same, so the vehicles after it draw what they would
+        have.
         """
         if not parameters.set_fields():
             return
         tm = self._require_tm("traffic parameters")
         if tm is None:
             return
+        actor_id = int(actor.id)
+        if actor_id not in self._records:
+            self._records[actor_id] = _Draws(
+                actor_id, self._quantiles.get(actor_id, 0.5)
+            )
+        record = self._records[actor_id]
+        self._draw_into(record, parameters)
+        self._send_draws(tm, actor, record, parameters, first)
+
+    def _draw_into(self, record: _Draws, parameters: VehicleParameters) -> None:
+        """Draw each field *parameters* sets from the run's stream into
+        *record*, in the order every vehicle draws them."""
         if self._draws is None:
             # A stream of the run's seed of their own, not the seed itself,
             # which a traffic source (where a vehicle spawns) and the other
@@ -1944,13 +2026,47 @@ class TrafficManagerBackend(TrafficBackend):
                 None if seed is None else derived_seed(seed, TRAFFIC_PARAMETERS_STREAM)
             )
         rng: random.Random = self._draws
-        vehicle = _vehicle(actor)
-        actor_id = int(actor.id)
         speed_factor = parameters.speed_factor
         if speed_factor is not None:
             # The TrafficManager's is a percentage *under* the limit.
             factor = speed_factor.draw(rng, VEHICLE_BOUNDS["speed_factor"])
-            difference = (1.0 - factor) * 100.0
+            record.speed_difference = (1.0 - factor) * 100.0
+        min_gap = parameters.min_gap_m
+        if min_gap is not None:
+            record.min_gap = min_gap.draw(rng, VEHICLE_BOUNDS["min_gap_m"])
+        # The TrafficManager's are percentages, the parameters' probabilities.
+        ignore_lights = parameters.ignore_lights
+        if ignore_lights is not None:
+            record.ignore_lights = _percent(ignore_lights, rng, "ignore_lights")
+        ignore_signs = parameters.ignore_signs
+        if ignore_signs is not None:
+            record.ignore_signs = _percent(ignore_signs, rng, "ignore_signs")
+        ignore_vehicles = parameters.ignore_vehicles
+        if ignore_vehicles is not None:
+            record.ignore_vehicles = _percent(ignore_vehicles, rng, "ignore_vehicles")
+        ignore_walkers = parameters.ignore_walkers
+        if ignore_walkers is not None:
+            record.ignore_walkers = _percent(ignore_walkers, rng, "ignore_walkers")
+        random_lane_changes = parameters.random_lane_changes
+        if random_lane_changes is not None:
+            record.random_lane_changes = _percent(
+                random_lane_changes, rng, "random_lane_changes"
+            )
+
+    def _send_draws(
+        self,
+        tm: "carla.TrafficManager",
+        actor: "carla.Actor",
+        record: _Draws,
+        parameters: VehicleParameters,
+        first: bool,
+    ) -> None:
+        """Tell the TrafficManager *record*'s value of each field *parameters*
+        sets, for *actor*, as :meth:`_draw_for` describes."""
+        vehicle = _vehicle(actor)
+        actor_id = int(actor.id)
+        difference = record.speed_difference
+        if parameters.speed_factor is not None and difference is not None:
             # A first draw keeps a speed it was given before it, and a
             # background vehicle's cap is exactly its spawn speed whatever is
             # drawn after (TrafficBackend.spawn_background): drawn, unsent.
@@ -1971,45 +2087,99 @@ class TrafficManagerBackend(TrafficBackend):
                 ):
                     # Held, it is held again from this at once.
                     self._hold_to_sight(tm, actor, self._sight_limit_kmh(actor_id))
-        min_gap = parameters.min_gap_m
-        if min_gap is not None:
-            tm.distance_to_leading_vehicle(
-                vehicle, min_gap.draw(rng, VEHICLE_BOUNDS["min_gap_m"])
-            )
+        min_gap = record.min_gap
+        if parameters.min_gap_m is not None and min_gap is not None:
+            tm.distance_to_leading_vehicle(vehicle, min_gap)
         lane_changes = parameters.lane_changes
         if lane_changes is not None and not (first and self._lanes_locked(actor_id)):
             tm.auto_lane_change(vehicle, lane_changes)
-        # The TrafficManager's are percentages, the parameters' probabilities.
-        # An emergency vehicle on a call keeps running them (set_emergency):
-        # its draws are kept for when it is off duty again.
+        # An emergency vehicle on a call keeps running lights and signs
+        # (set_emergency): its draws are kept for when it is off duty again.
         lights, signs = self._own_ignores.get(actor_id, (0.0, 0.0))
         on_call = actor_id in self._emergencies
-        ignore_lights = parameters.ignore_lights
-        if ignore_lights is not None:
-            lights = _percent(ignore_lights, rng, "ignore_lights")
+        drawn_lights = record.ignore_lights
+        if parameters.ignore_lights is not None and drawn_lights is not None:
+            lights = drawn_lights
             if not on_call:
                 tm.ignore_lights_percentage(vehicle, lights)
-        ignore_signs = parameters.ignore_signs
-        if ignore_signs is not None:
-            signs = _percent(ignore_signs, rng, "ignore_signs")
+        drawn_signs = record.ignore_signs
+        if parameters.ignore_signs is not None and drawn_signs is not None:
+            signs = drawn_signs
             if not on_call:
                 tm.ignore_signs_percentage(vehicle, signs)
         self._own_ignores[actor_id] = (lights, signs)
-        ignore_vehicles = parameters.ignore_vehicles
-        if ignore_vehicles is not None:
-            tm.ignore_vehicles_percentage(
-                vehicle, _percent(ignore_vehicles, rng, "ignore_vehicles")
-            )
-        ignore_walkers = parameters.ignore_walkers
-        if ignore_walkers is not None:
-            tm.ignore_walkers_percentage(
-                vehicle, _percent(ignore_walkers, rng, "ignore_walkers")
-            )
-        random_lane_changes = parameters.random_lane_changes
-        if random_lane_changes is not None:
-            chance = _percent(random_lane_changes, rng, "random_lane_changes")
+        ignore_vehicles = record.ignore_vehicles
+        if parameters.ignore_vehicles is not None and ignore_vehicles is not None:
+            tm.ignore_vehicles_percentage(vehicle, ignore_vehicles)
+        ignore_walkers = record.ignore_walkers
+        if parameters.ignore_walkers is not None and ignore_walkers is not None:
+            tm.ignore_walkers_percentage(vehicle, ignore_walkers)
+        chance = record.random_lane_changes
+        if parameters.random_lane_changes is not None and chance is not None:
             tm.random_left_lanechange_percentage(vehicle, chance)
             tm.random_right_lanechange_percentage(vehicle, chance)
+
+    def _give_draws_back(self, actor: "carla.Actor", record: _Draws) -> None:
+        """Give *actor*, a background vehicle back in CARLA under a new actor,
+        the draws and quantile it had (*record*), as its first draw sent them:
+        nothing is drawn from the run's stream, and no quantile is used up, so
+        the vehicles after it draw what they would have had it never left
+        (#2823)."""
+        actor_id = int(actor.id)
+        self._records[actor_id] = record
+        self._quantiles[actor_id] = record.quantile
+        parameters = self._parameters_of(actor)
+        if not parameters.set_fields():
+            return
+        tm = self._require_tm("traffic parameters")
+        if tm is None:
+            return
+        self._send_draws(tm, actor, record, parameters, True)
+
+    def _take_draws(self, actor_id: int) -> Optional[_Draws]:
+        """The draws of background vehicle *actor_id*, about to leave CARLA,
+        to give it again when it comes back (:meth:`_spawn_background_actor`);
+        ``None`` if it has none yet."""
+        if actor_id in self._returning:
+            # Back, and gone again before it was put on autopilot.
+            return self._returning[actor_id]
+        if actor_id in self._records:
+            return self._records[actor_id]
+        return None
+
+    def _parked_draws(self) -> list[_Draws]:
+        """The draws of the background vehicles out of CARLA, kept for when
+        they come back: none here, as this backend's never leave it."""
+        return []
+
+    def _draw_for_everyone(
+        self, world: "carla.World", parameters: VehicleParameters
+    ) -> None:
+        """Give every vehicle that drew already a new draw of the fields
+        *parameters* sets, in the order they were spawned: those in CARLA,
+        and those out of it (:meth:`_parked_draws`), whose new draws are kept
+        for when they come back, so the vehicles after one draw what they
+        would have had it never left (#2823)."""
+        in_world: dict[int, "carla.Actor"] = {}
+        for driven in world.get_actors().filter("vehicle.*"):
+            actor_id = int(driven.id)
+            if actor_id in self._drawn:
+                first_id = actor_id
+                if actor_id in self._records:
+                    first_id = self._records[actor_id].first_id
+                in_world[first_id] = driven
+        parked: dict[int, _Draws] = {}
+        for record in self._parked_draws():
+            parked[record.first_id] = record
+        if len(in_world) == 0 and len(parked) == 0:
+            return
+        # As _draw_for() draws for those in CARLA: with a TrafficManager.
+        drawing = len(parameters.set_fields()) > 0 and self._client is not None
+        for first_id in sorted(set(in_world) | set(parked)):
+            if first_id in in_world:
+                self._draw_for(in_world[first_id], parameters)
+            elif drawing:
+                self._draw_into(parked[first_id], parameters)
 
     # ------------------------------------------------------------------
     # Vehicles the TrafficManager must not destroy
@@ -2306,12 +2476,10 @@ class TrafficManagerBackend(TrafficBackend):
                 del self._entity_overrides[actor_id]
         if overrides.follow_visibility is not None:
             self._sight_due = 0.0  # held or let go at the next tick
-        for driven in sorted(world.get_actors().filter("vehicle.*"), key=_actor_id):
-            # In the order they were spawned, as start() draws them.
-            # The ones that drew already: a vehicle not yet on autopilot draws
-            # from the new parameters when it is put on it.
-            if driven.id in self._drawn:
-                self._draw_for(driven, overrides)
+        # The ones that drew already, in the order they were spawned, as
+        # start() draws them: a vehicle not yet on autopilot draws from the
+        # new parameters when it is put on it.
+        self._draw_for_everyone(world, overrides)
 
     def override_entity_parameters(
         self, world: "carla.World", overrides: VehicleParameters, entity: DrivenEntity

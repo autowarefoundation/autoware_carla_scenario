@@ -20,6 +20,7 @@ import typesafe_carla.carla as carla
 
 from autoware_carla_scenario.traffic import (
     SimulationFidelity,
+    Spread,
     TrafficContext,
     TrafficParameterError,
     VehicleParameters,
@@ -43,16 +44,25 @@ STEP = 0.1
 
 
 class _TM:
-    """A TrafficManager that takes every call and keeps the desired speeds."""
+    """A TrafficManager that takes every call and keeps the desired speeds
+    and, by actor id, the last value of each per-vehicle setting."""
 
     def __init__(self) -> None:
         self.desired: dict[int, float] = {}
+        self.settings: dict[int, dict[str, Any]] = {}
 
     def set_desired_speed(self, actor: Any, kmh: float) -> None:
         self.desired[actor.id] = kmh
 
     def __getattr__(self, name: str) -> Any:
-        return lambda *args, **kwargs: None
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        def record(*args: Any, **kwargs: Any) -> None:
+            if len(args) == 2 and hasattr(args[0], "id"):
+                self.settings.setdefault(args[0].id, {})[name] = args[1]
+
+        return record
 
 
 class _Client:
@@ -231,7 +241,7 @@ def make(grid: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterato
     monkeypatch.setattr(tm_module, "_background_lane", _on_lane)
     runs: list[_Run] = []
 
-    def build(**mesoscopic: Any) -> _Run:
+    def build(vehicles: Optional[VehicleParameters] = None, **mesoscopic: Any) -> _Run:
         world, client = _World(), _Client()
         backend = build_backend(
             "hybrid",
@@ -239,6 +249,7 @@ def make(grid: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterato
                 "net_path": str(grid),
                 "mesoscopic": {"update_interval_s": 0.5, **mesoscopic},
             },
+            vehicles=vehicles,
         )
         backend.prepare(
             TrafficContext(
@@ -683,6 +694,100 @@ def test_the_lane_is_looked_up_at_the_height_of_the_road(
     assert backend._to_microscopic(world, handle, now)
     (transform,) = asked
     assert transform.location.z == pytest.approx(12.5)
+
+
+# Every per-vehicle draw the TrafficManager supports, spread so that each
+# vehicle draws differently.
+_DRAWN = VehicleParameters(
+    speed_factor=Spread(1.0, 0.1),
+    min_gap_m=Spread(3.0, 1.0),
+    ignore_lights=Spread(0.2, 0.1),
+    ignore_signs=Spread(0.2, 0.1),
+    ignore_vehicles=Spread(0.2, 0.1),
+    ignore_walkers=Spread(0.2, 0.1),
+    random_lane_changes=Spread(0.2, 0.1),
+)
+
+
+def _drivers(
+    make: Any,
+    round_trip: bool,
+    between: Optional[VehicleParameters] = None,
+) -> list[tuple[dict[str, Any], float, float]]:
+    """Three background vehicles, the first sent out of CARLA and back before
+    the second is spawned if *round_trip*, and *between* (a run-wide
+    override) given meanwhile: each one's TrafficManager settings, desired
+    speed and quantile of the sight speed, as it is in CARLA at the end."""
+    run = make(vehicles=_DRAWN, engine="queue", micro_radius_m=60.0, meso_radius_m=80.0)
+    backend, world = run.backend, run.world
+    ego = world.place(0.0, -400.0, _NORTH)  # far from everything
+    backend.start(world, skip_actor_ids={ego.id})
+    first = run.spawn(150.0, 4.8, _EAST, speed_kmh=30.0)
+    second = run.spawn(250.0, 4.8, _EAST, speed_kmh=40.0)
+    now = backend._now()
+    if round_trip:
+        assert backend._to_mesoscopic(world, first, now)
+    if between is not None:
+        backend.override_vehicle_parameters(world, between)
+    if round_trip:
+        assert backend._to_microscopic(world, first, now)
+    third = run.spawn(150.0, 204.8, _EAST, speed_kmh=50.0)
+    actors = backend.background_actors(world)
+    tm = run.client.tm
+    out = [
+        (
+            dict(tm.settings[actors[h].id]),
+            tm.desired[actors[h].id],
+            backend._quantiles[actors[h].id],
+        )
+        for h in (first, second, third)
+    ]
+    backend.close()
+    # Closing forgets every draw kept, in CARLA or out of it.
+    assert backend._records == {}
+    assert backend._returning == {}
+    assert backend._parked == {}
+    return out
+
+
+@needs_sumo
+def test_a_vehicle_back_in_carla_keeps_its_draws_and_the_later_ones_theirs(
+    make: Any,
+) -> None:
+    """Coming back, it drew anew from the run's stream and took a new quantile,
+    so it changed driver and every vehicle after it drew differently (#2823)."""
+    stayed = _drivers(make, round_trip=False)
+    returned = _drivers(make, round_trip=True)
+    assert returned == stayed
+    settings, desired, _ = returned[0]
+    # The draws are sent again, not left at the TrafficManager's defaults.
+    assert {
+        "vehicle_percentage_speed_difference",
+        "distance_to_leading_vehicle",
+        "ignore_lights_percentage",
+        "ignore_signs_percentage",
+        "ignore_vehicles_percentage",
+        "ignore_walkers_percentage",
+        "random_left_lanechange_percentage",
+        "random_right_lanechange_percentage",
+    } <= set(settings)
+    assert desired == pytest.approx(30.0)  # its cap set after, as at its spawn
+    # Three drivers, three different draws and quantiles.
+    assert len({str(driver) for driver in stayed}) == 3
+
+
+@needs_sumo
+def test_an_override_while_out_of_carla_is_drawn_for_it_in_its_turn(
+    make: Any,
+) -> None:
+    """A run-wide override draws for a vehicle out of CARLA too, in the order
+    the vehicles were spawned: it comes back with that draw, and the others
+    draw what they would have had it never left (#2823)."""
+    override = VehicleParameters(min_gap_m=Spread(6.0, 1.0))
+    stayed = _drivers(make, round_trip=False, between=override)
+    returned = _drivers(make, round_trip=True, between=override)
+    assert returned == stayed
+    assert stayed != _drivers(make, round_trip=False)
 
 
 def test_the_queue_engine_needs_no_sumo_binary(

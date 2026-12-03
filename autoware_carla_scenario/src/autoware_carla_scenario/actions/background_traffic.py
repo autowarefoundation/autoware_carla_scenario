@@ -314,8 +314,10 @@ class TrafficSourceAction(_BackendAction):
         max_vehicles: The most background vehicles on the road at once -- this
             source's and any other's -- past which it adds none; ``None`` for
             no limit.
-        speed_kmh: The speed each drives at, at most: the traffic model may
-            hold it below that (a queue, a bend, a red light).  At least
+        speed_kmh: The speed each drives at: the traffic model may hold it
+            below that (a queue, a bend, a red light), and SUMO also caps it
+            at its lane's speed limit times its speed factor, where the
+            TrafficManager does not (``spawn_background``).  At least
             :data:`~autoware_carla_scenario.constants.MIN_BACKGROUND_SPEED_KMH`
             (1 km/h) and finite: a vehicle that never moves is no traffic.
         min_gap_m: The least distance from a new vehicle to any other one.
