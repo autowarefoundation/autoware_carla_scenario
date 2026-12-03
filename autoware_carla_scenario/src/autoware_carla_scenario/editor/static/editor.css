@@ -781,6 +781,10 @@ textarea.ed-input { resize: vertical; min-height: 58px; line-height: 1.5; }
   transition: box-shadow 0.15s, border-color 0.13s, transform 0.1s;
 }
 .ed-action:hover { box-shadow: var(--shadow-lift); transform: translateY(-1px); }
+/* Left out of the case the parameters' defaults make (`enabled`). */
+.ed-action.is-disabled { opacity: 0.45; filter: grayscale(0.8); }
+.ed-lane.is-disabled > .ed-lane-head,
+.ed-lane.is-disabled .ed-action { opacity: 0.45; filter: grayscale(0.8); }
 .ed-action.is-selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-wash), var(--shadow);

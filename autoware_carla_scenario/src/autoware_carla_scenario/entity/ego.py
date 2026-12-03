@@ -226,6 +226,7 @@ class EgoVehicle(BackendDriven):
             spawn_retry_z_step=config.spawn_retry_z_step,
             ground_projection=config.ground_projection,
             ros2_autoware_role_name=self._ros2_autoware_role_name(),
+            color=config.color,
         )
         return self._vehicle
 

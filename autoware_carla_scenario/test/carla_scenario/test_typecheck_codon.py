@@ -3412,6 +3412,10 @@ def test_what_the_constructors_take_still_compiles(tmp_path: Path) -> None:
         )
         self.register_pre_tick(TurnAction("npc1", TurnDirection.LEFT))
         npc = VehicleEntity(VehicleEntityConfig("npc1", SpawnPointIndex(0)))
+        dark = VehicleEntity(
+            VehicleEntityConfig("dark", SpawnPointIndex(4), color="50,50,50")
+        )
+        logger.info("%s", dark.role_name)
         rider = MotorcycleEntity(MotorcycleEntityConfig("rider", SpawnPointIndex(1)))
         named = MotorcycleEntity(
             MotorcycleEntityConfig(
@@ -3426,6 +3430,7 @@ def test_what_the_constructors_take_still_compiles(tmp_path: Path) -> None:
                 SpawnPointIndex(3),
                 vehicle_type="vehicle.ford.ambulance",
                 emergency=True,
+                color="245,245,245",
             )
         )
         ambulance.set_emergency(False)

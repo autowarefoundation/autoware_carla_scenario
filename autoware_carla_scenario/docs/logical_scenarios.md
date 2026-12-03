@@ -948,6 +948,18 @@ straight ahead of it).
   ```yaml
   - {id: child, kind: pedestrian, vehicle_type: "auto:child", spawn: {hidden: true}}
   ```
+* `color` paints a vehicle, the ego, a motorcycle or a bicycle: `"R,G,B"`
+  (three whole numbers 0-255, `"50,50,50"`) or a name -- `black`, `dark_grey`, `grey`,
+  `silver`, `white`, `red`, `dark_red`, `blue`, `dark_blue`, `green`,
+  `dark_green`, `yellow`, `orange` (`NAMED_COLORS`; any case, `gray` for
+  `grey`). It is set as the blueprint's `color` attribute when the vehicle
+  spawns, directly, whatever colours the blueprint recommends; a blueprint
+  with no such attribute spawns in its own colour, which the run warns of
+  once per blueprint. Unset, the blueprint's own. Euro NCAP's obstruction
+  vehicles are "of a dark colour" (Appendix B): `color: dark_grey`. A
+  malformed colour, or one on a pedestrian (a walker has none), is a
+  validation error. The ego's lands on the run's ego config
+  (`EgoConfig.color`) unless the run already set one.
 * A `motorcycle` (`kind: motorcycle`) is an NPC vehicle on a motorcycle's
   blueprint (`MotorcycleEntity`) and may do whatever a `vehicle` may. Its
   `vehicle_type` is `auto` by default: whichever motorcycle the running CARLA
@@ -1067,6 +1079,8 @@ They may be written in
   trees -- including a route vertex list (rows or the text form) and a spawn
   card's `route_pose`;
 * an entity's `initial_speed_kmh`, and the document's `timeout_seconds`;
+* an entity's or an action's `enabled`, which is true where the expression
+  is not 0 ([Actions and entities only some cases have](#actions-and-entities-only-some-cases-have));
 * the route search's `ego_spawn_s`, `ego_goal_margin` and every length
   bound: a segment's `length.min` / `length.max` and a junction path's
   `before` / `after` bounds ([Route search expressions](#route-search-expressions)).
@@ -1078,6 +1092,10 @@ is replaced by its number when the scenario is compiled for a run
 
 An expression holds numbers, parameter names, `+ - * / ** %`, a unary `-`,
 parentheses, `abs`, `min`, `max`, `sqrt`, `round`, `floor`, `ceil`, the
+trigonometry `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`,
+`hypot(x, y)` -- angles in radians, as the document's headings are --
+`radians` and `degrees` to convert a protocol's degrees
+(`${sin(radians(crossing_angle_deg)) * gap_m}`), the constant `pi`, the
 comparisons `< <= > >= == !=` (chained too), `and` / `or` / `not` and
 `a if c else b`. It is parsed with Python's `ast` and walked, never run:
 attribute access (`a.b`), subscripts, strings and any other call are refused.
@@ -1161,6 +1179,66 @@ each grid point like every other expression; a value its field refuses -- a
 negative length, a `min` above the `max` -- is an error at the field naming the
 point (`route.ego_spawn_s: At vut_speed_kmh=10: Input should be greater than
 or equal to 0.`).
+
+### Actions and entities only some cases have
+
+A protocol's cases do not all have the same road users. Euro NCAP's CCCscp
+(crossing, straight path) runs its Standard Range with three parked cars
+obstructing the VUT's view of the crossing and its Extended Range without
+them: the same document, a swept parameter, and an `enabled` switch on the
+entities that only some cases have.
+
+```yaml
+parameters:
+  - {name: obstructed, default: 1, min: 0, max: 1, description: "1 Standard Range, 0 Extended Range"}
+sweep:
+  constraints:
+    obstructed: [{type: values, values: [0, 1]}]
+  tags:
+    standard: "obstructed == 1"
+    extended: "obstructed == 0"
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware, initial_speed_kmh: "${vut_speed_kmh}"}
+  - {id: gvt, kind: vehicle, spawn: {hidden: true}}
+  - id: obstruction_1
+    kind: vehicle
+    color: dark_grey               # Appendix B: "of a dark colour"
+    enabled: "${obstructed == 1}"  # spawned in the Standard Range only
+    spawn: {hidden: true}
+  # obstruction_2, obstruction_3 alike
+
+actions:
+  - id: obstruction_1_parked
+    type: spawn
+    actor: obstruction_1           # dropped with its entity: no switch of its own
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params: {speed_ms: 0.0, route_pose: "lane ds=30 offset=3.5"}
+```
+
+* `enabled` (default `true`) is a bool or an expression over the
+  parameters, true where its value is not 0. It is resolved for each case
+  when the document is compiled (`compile_document(document, params=...)`).
+* A disabled **action** is not built at all: its trigger is never
+  evaluated and it has no state. An `action_state` condition naming it sees
+  an action that **never started**: it stays in `standbyState` for the whole
+  run, so a condition waiting on `completeState` never holds and one on
+  `standbyState` always does.
+* A disabled **entity** (any kind but the ego, which every run has: a
+  validation error) is not spawned, and its actions are not built, whatever
+  their own switch says. It keeps its role (`npc<N>`), so the other
+  entities' roles are the same in every case; a condition naming it --
+  a collision's `target`, an `entity_distance` -- watches a role no actor
+  has, and sees no such actor.
+* The validator warns of each condition (or card field) that names an action
+  or an entity that can be disabled -- `enabled: false`, or an expression --
+  from outside what is dropped with it: a reference in the entity's own
+  actions, or in an action switched by the same `enabled`, is not warned of.
+  A disabled entity's or action's card is still validated as any card is.
+* The editor offers *Enabled* on every action card and on every entity card
+  but the ego's, with *Enabled when* for an expression once the document has
+  parameters; a card the parameters' defaults leave out is drawn greyed, its
+  expression beside its title.
 
 ### What the validator checks
 

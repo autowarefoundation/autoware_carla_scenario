@@ -29,7 +29,7 @@ from ..authoring._builders_generated import (
     POST_RUN_CONDITIONS,
 )
 from ..authoring.hydra_config import run_map_group
-from ..authoring.models import SIGNAL_STATE_NAMES, actor_kind
+from ..authoring.models import NAMED_COLORS, SIGNAL_STATE_NAMES, actor_kind
 from ..authoring.persistence import DraftStore, default_draft_dir
 from ..serve_bind import DEFAULT_HOST
 from ..trajectory.authoring import (
@@ -251,6 +251,8 @@ def create_app(
         # The colours a phase may set, from the one list the runtime and the
         # validator both hold to.
         signal_state_names=SIGNAL_STATE_NAMES,
+        # The colour names an entity's Colour field offers.
+        named_colors=sorted(NAMED_COLORS),
         # A trajectory field's rows as the text the inspector edits.
         format_vertices=format_vertices,
         trajectory_summary=trajectory_summary,

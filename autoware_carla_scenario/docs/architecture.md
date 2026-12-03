@@ -1339,6 +1339,7 @@ classDiagram
         +spawn_retry_max_count: int
         +spawn_retry_t_step: float
         +spawn_retry_z_step: float
+        +color: str | None
     }
 
     class EgoConfig {

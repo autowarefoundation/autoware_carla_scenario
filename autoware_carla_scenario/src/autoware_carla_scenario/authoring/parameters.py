@@ -7,9 +7,9 @@ width.  A :class:`~.models.ScenarioDocument` is written once for all of them:
 * ``parameters`` declare the numbers the scenario is written in
   (:class:`~.models.DocumentParameter`: a name, a default, a unit, a range);
 * any action or condition parameter, a route vertex, a spawn card's
-  ``route_pose``, an entity's initial speed, the timeout and the route
-  search's distances and lengths may be an **expression** over them,
-  written ``${...}``;
+  ``route_pose``, an entity's initial speed, an entity's or an action's
+  ``enabled``, the timeout and the route search's distances and lengths may
+  be an **expression** over them, written ``${...}``;
 * the document's ``sweep`` (:class:`~.models.DocumentSweep`) says which
   values a sweep runs them at -- the grid -- with the sweeper's own
   machinery (``docs/logical_scenarios.md``, "Parameters and the grid").
@@ -19,8 +19,9 @@ A value that is entirely one ``${expr}`` is that expression's number; a
 replaced by the number, formatted (:func:`format_number`).  An expression is
 parsed with :mod:`ast` and walked here -- never ``eval``-ed -- and may hold
 numbers, parameter names, ``+ - * / ** %``, a unary ``-`` or ``+``,
-parentheses, the functions of :data:`EXPRESSION_FUNCTIONS`, the comparisons
-``< <= > >= == !=`` (chained too), ``and`` / ``or`` / ``not`` and
+parentheses, the functions of :data:`EXPRESSION_FUNCTIONS` (trigonometry in
+radians among them) and the constant ``pi`` (:data:`EXPRESSION_CONSTANTS`),
+the comparisons ``< <= > >= == !=`` (chained too), ``and`` / ``or`` / ``not`` and
 ``a if c else b``.  Anything else -- an attribute (``a.b``), a subscript, a
 call to another function, a string -- is refused, naming it.
 
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PARAMS_KEY",
+    "EXPRESSION_CONSTANTS",
     "EXPRESSION_FUNCTIONS",
     "Expression",
     "ExpressionError",
@@ -108,6 +110,19 @@ def _round(value: float, digits: float = 0) -> float:
     return float(round(value, int(digits)))
 
 
+def _inverse(name: str, function: Callable[[float], float]) -> Callable[[float], float]:
+    """*function* (``asin``, ``acos``), refusing a value outside [-1, 1]."""
+
+    def inverse(value: float) -> float:
+        if not -1.0 <= value <= 1.0:
+            raise ExpressionError(
+                f"{name} of a number outside -1..1 ({format_number(value)})"
+            )
+        return function(value)
+
+    return inverse
+
+
 #: The functions an expression may call, by name.
 EXPRESSION_FUNCTIONS: dict[str, Callable[..., float]] = {
     "abs": lambda value: float(abs(value)),
@@ -117,7 +132,22 @@ EXPRESSION_FUNCTIONS: dict[str, Callable[..., float]] = {
     "round": _round,
     "floor": lambda value: float(math.floor(value)),
     "ceil": lambda value: float(math.ceil(value)),
+    # Angles in radians, as the document's headings are; radians() and
+    # degrees() convert a protocol's degrees.
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "asin": _inverse("asin", math.asin),
+    "acos": _inverse("acos", math.acos),
+    "atan": math.atan,
+    "atan2": math.atan2,
+    "hypot": math.hypot,
+    "radians": math.radians,
+    "degrees": math.degrees,
 }
+#: The constants an expression may name, by name.  A parameter may not be
+#: named so.
+EXPRESSION_CONSTANTS: dict[str, float] = {"pi": math.pi}
 #: How many arguments each takes: ``(least, most)``, ``None`` for any.
 _ARITY: dict[str, tuple[int, Optional[int]]] = {
     "abs": (1, 1),
@@ -127,6 +157,16 @@ _ARITY: dict[str, tuple[int, Optional[int]]] = {
     "round": (1, 2),
     "floor": (1, 1),
     "ceil": (1, 1),
+    "sin": (1, 1),
+    "cos": (1, 1),
+    "tan": (1, 1),
+    "asin": (1, 1),
+    "acos": (1, 1),
+    "atan": (1, 1),
+    "atan2": (2, 2),
+    "hypot": (2, 2),
+    "radians": (1, 1),
+    "degrees": (1, 1),
 }
 
 _BINARY: dict[type, Callable[[float, float], float]] = {
@@ -176,7 +216,8 @@ def _check(node: ast.AST, text: str, names: set[str]) -> None:
     if isinstance(node, ast.Name):
         if node.id in EXPRESSION_FUNCTIONS:
             raise _refuse(node, text, f"{node.id} is a function; call it")
-        names.add(node.id)
+        if node.id not in EXPRESSION_CONSTANTS:
+            names.add(node.id)
         return
     if isinstance(node, ast.UnaryOp) and isinstance(
         node.op, (ast.USub, ast.UAdd, ast.Not)
@@ -273,6 +314,8 @@ def _evaluate(node: ast.AST, values: Mapping[str, float], text: str) -> Any:
     if isinstance(node, ast.Constant):
         return float(cast(float, node.value))
     if isinstance(node, ast.Name):
+        if node.id in EXPRESSION_CONSTANTS:
+            return EXPRESSION_CONSTANTS[node.id]
         if node.id not in values:
             raise ExpressionError(f"{text!r} names {node.id!r}, which is no parameter")
         return float(values[node.id])
@@ -512,12 +555,14 @@ def parameter_values(
 def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, Any]]:
     """Every place of *document* an expression may be written, as
     ``(path, value)`` with the validator's paths: the timeout, each entity's
-    initial speed, each action's and condition's params (triggers, waypoint
+    initial speed and ``enabled``, each action's ``enabled``, each action's
+    and condition's params (triggers, waypoint
     conditions and assertions, nested ones too), and the route search's
     distances and lengths."""
     sites: list[tuple[str, Any]] = [("timeout_seconds", document.timeout_seconds)]
     for index, entity in enumerate(document.entities):
         sites.append((f"entities[{index}].initial_speed_kmh", entity.initial_speed_kmh))
+        sites.append((f"entities[{index}].enabled", entity.enabled))
 
     def condition(path: str, node: Any) -> None:
         for key, value in node.params.items():
@@ -527,6 +572,7 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
 
     for index, action in enumerate(document.actions):
         path = f"actions[{index}]"
+        sites.append((f"{path}.enabled", action.enabled))
         for key, value in action.params.items():
             sites.append((f"{path}.params.{key}", value))
         if action.trigger is not None:
@@ -627,10 +673,15 @@ def resolve_document(
     A document with no expression and no parameter is returned as a copy all
     the same.
 
+    An ``enabled`` expression (an entity's, an action's) becomes ``True``
+    where its value is not 0 and ``False`` where it is; the disabled entity
+    or action stays in the document, for the compiler to leave out
+    (:func:`~.compiler.compile_document`).
+
     With *strict* off (the validator's), an expression that does not
     evaluate is left as written, and a typed number field holding one (an
-    entity's initial speed, the timeout) is set to ``nan``, a route
-    distance to 0 and a route length's bound left open:
+    entity's initial speed, the timeout) is set to ``nan``, an ``enabled``
+    to ``True``, a route distance to 0 and a route length's bound left open:
     the validator reports the expression itself.
 
     Raises:
@@ -659,12 +710,21 @@ def resolve_document(
                 raise
             return fallback
 
+    def flag(value: Any) -> Any:
+        # An ``enabled``: true where the expression is not 0.  One that does
+        # not evaluate (not strict) is enabled: the validator reports it.
+        if not is_expression(value):
+            return value
+        resolved = number(value, 1)
+        return bool(resolved != 0)
+
     data = document.model_dump(mode="python", by_alias=True)
     data["parameters"] = []
     data["sweep"] = None
     data["timeout_seconds"] = number(data["timeout_seconds"])
     for entity in data["entities"]:
         entity["initial_speed_kmh"] = number(entity["initial_speed_kmh"])
+        entity["enabled"] = flag(entity["enabled"])
 
     def condition(node: dict[str, Any]) -> None:
         node["params"] = sub(node["params"])
@@ -672,6 +732,7 @@ def resolve_document(
             condition(child)
 
     for action in data["actions"]:
+        action["enabled"] = flag(action["enabled"])
         action["params"] = sub(action["params"])
         if action.get("trigger") is not None:
             condition(action["trigger"])

@@ -1571,10 +1571,18 @@ class EditorService:
                 # refuses one beside a named blueprint; the inspector has no
                 # size field to clear it from, so naming the blueprint does.
                 entity.size = None
+        if "color" in form:
+            # Stored as written -- the validator says what a colour is --
+            # and blank for the blueprint's own.
+            entity.color = str(form["color"]).strip() or None
         if "initial_speed_kmh" in form:
             entity.initial_speed_kmh = _as_number_or_expression(
                 form["initial_speed_kmh"], "Initial speed", entity.initial_speed_kmh
             )
+
+        if entity.kind != "ego":
+            # The ego is in every run: its card offers no switch.
+            _apply_enabled(entity, form)
 
         if entity.kind == "ego" and "driven_by" in form:
             driven_by = str(form["driven_by"])
@@ -1849,6 +1857,7 @@ class EditorService:
         action.overrides = action.type in OVERRIDING_ACTIONS and is_checked(
             form, "overrides"
         )
+        _apply_enabled(action, form)
         merge_params(spec.fields, action.params, _parse(spec.fields, form))
 
     def delete_action(self, document: ScenarioDocument, action_id: str) -> None:
@@ -2200,6 +2209,34 @@ def _as_number_or_expression(raw: Any, label: str, fallback: Any) -> Any:
     if is_expression(raw):
         return str(raw).strip()
     return _as_float(raw, label, fallback if isinstance(fallback, float) else 0.0)
+
+
+def _apply_enabled(node: "Entity | ActionNode", form: Mapping[str, Any]) -> None:
+    """Apply the *Enabled* control of an entity's or an action's form.
+
+    The form says it showed one (``enabled_shown``), since a cleared checkbox
+    submits nothing.  An expression in ``enabled_when`` (``${obstructed ==
+    1}``) is stored as written -- the validator checks it -- and takes the
+    checkbox's place; with none, the checkbox decides.
+
+    Raises:
+        EditorError: When ``enabled_when`` holds something other than one
+            ``${...}`` expression.
+    """
+    from ..authoring.parameters import is_expression  # noqa: PLC0415
+
+    if "enabled_shown" not in form:
+        return
+    when = str(form.get("enabled_when") or "").strip()
+    if when:
+        if not is_expression(when):
+            raise EditorError(
+                f"Enabled when: {when!r} is not an expression; write it ${{...}}, "
+                "e.g. ${obstructed == 1}, or clear it and use the checkbox."
+            )
+        node.enabled = when
+        return
+    node.enabled = is_checked(form, "enabled")
 
 
 def _parse_parameters(form: Mapping[str, Any]) -> list[Any]:

@@ -48,12 +48,13 @@ class VehicleEntityConfig:
     spawn_retry_z_step: float
     od_pose: Optional[OpenDrivePose]
     ground_projection: Optional[GroundProjectionConfig]
+    color: Optional[str]
 
     def __init__(self, role_name, spawn_location: SpawnLocation,
                  vehicle_type: str = "vehicle.mini.cooper", initial_speed_kmh: float = 0.0,
                  spawn_retry_max_count: int = 0, spawn_retry_t_step: float = 0.1,
                  spawn_retry_z_step: float = 0.5, od_pose: Optional[OpenDrivePose] = None,
-                 ground_projection = None):
+                 ground_projection = None, color: Optional[str] = None):
         self.role_name = _expect_role_name(role_name)
         self.spawn_location = spawn_location
         self.vehicle_type = vehicle_type
@@ -63,6 +64,7 @@ class VehicleEntityConfig:
         self.spawn_retry_z_step = spawn_retry_z_step
         self.od_pose = od_pose
         self.ground_projection = _expect_optional_ground_projection(ground_projection)
+        self.color = color
 
 
 class VehicleEntity:
@@ -177,10 +179,11 @@ class MotorcycleEntityConfig(VehicleEntityConfig):
     def __init__(self, role_name, spawn_location: SpawnLocation, vehicle_type: str = ANY_MOTORCYCLE,
                  initial_speed_kmh: float = 0.0, spawn_retry_max_count: int = 0,
                  spawn_retry_t_step: float = 0.1, spawn_retry_z_step: float = 0.5,
-                 od_pose: Optional[OpenDrivePose] = None, ground_projection = None):
+                 od_pose: Optional[OpenDrivePose] = None, ground_projection = None,
+                 color: Optional[str] = None):
         super().__init__(role_name, spawn_location, vehicle_type, initial_speed_kmh,
                          spawn_retry_max_count, spawn_retry_t_step, spawn_retry_z_step,
-                         od_pose, ground_projection)
+                         od_pose, ground_projection, color)
 
 
 # A VehicleEntity ridden on a motorcycle's blueprint: everything else is
@@ -205,10 +208,11 @@ class BicycleEntityConfig(VehicleEntityConfig):
     def __init__(self, role_name, spawn_location: SpawnLocation, vehicle_type: str = ANY_BICYCLE,
                  initial_speed_kmh: float = 0.0, spawn_retry_max_count: int = 0,
                  spawn_retry_t_step: float = 0.1, spawn_retry_z_step: float = 0.5,
-                 od_pose: Optional[OpenDrivePose] = None, ground_projection = None):
+                 od_pose: Optional[OpenDrivePose] = None, ground_projection = None,
+                 color: Optional[str] = None):
         super().__init__(role_name, spawn_location, vehicle_type, initial_speed_kmh,
                          spawn_retry_max_count, spawn_retry_t_step, spawn_retry_z_step,
-                         od_pose, ground_projection)
+                         od_pose, ground_projection, color)
 
 
 # A VehicleEntity ridden on a bicycle's blueprint: everything else is
@@ -232,14 +236,23 @@ ANY_EMERGENCY_VEHICLE: str = ""
 class EmergencyVehicleEntityConfig(VehicleEntityConfig):
     emergency: bool
 
+    # Codon would build it by its fields' names too, *color* before
+    # *emergency*, where Python's constructor takes *emergency* first
+    # (docs/typecheck.md, #244).
+    def __init__(self, role_name, spawn_location, vehicle_type, initial_speed_kmh,
+                 spawn_retry_max_count, spawn_retry_t_step, spawn_retry_z_step, od_pose,
+                 ground_projection, color, emergency):
+        compile_error("EmergencyVehicleEntityConfig(): no constructor takes these arguments")
+
     def __init__(self, role_name, spawn_location: SpawnLocation,
                  vehicle_type: str = ANY_EMERGENCY_VEHICLE, initial_speed_kmh: float = 0.0,
                  spawn_retry_max_count: int = 0, spawn_retry_t_step: float = 0.1,
                  spawn_retry_z_step: float = 0.5, od_pose: Optional[OpenDrivePose] = None,
-                 ground_projection = None, emergency: bool = False):
+                 ground_projection = None, emergency: bool = False,
+                 color: Optional[str] = None):
         super().__init__(role_name, spawn_location, vehicle_type, initial_speed_kmh,
                          spawn_retry_max_count, spawn_retry_t_step, spawn_retry_z_step,
-                         od_pose, ground_projection)
+                         od_pose, ground_projection, color)
         self.emergency = emergency
 
 

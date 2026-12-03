@@ -831,6 +831,25 @@ evaluates each at the defaults and at every combination of the sweep's grid,
 naming the combination where one has no value. A document without parameters
 keeps its number inputs.
 
+Every action card, and every entity card but the ego's, has an *Enabled*
+checkbox: unchecked, the action is not built, the entity not spawned (nor its
+actions built) -- [Actions and entities only some cases
+have](logical_scenarios.md#actions-and-entities-only-some-cases-have). Once
+the document has a parameter, *Enabled when* beside it takes an expression
+instead, `${obstructed == 1}` (Euro NCAP CCCscp's obstruction cars, parked in
+its Standard Range only): the card is in the cases where it is not 0. Clearing
+the expression hands the choice back to the checkbox. A card the parameters'
+defaults leave out is drawn greyed on the canvas, its expression (`if
+${obstructed == 1}`) or `disabled` beside its title; an action is greyed with
+its entity.
+
+Every entity card but a pedestrian's has a *Colour* field: `R,G,B` (0-255,
+`50,50,50`) or a name it offers (`dark_grey`, `black`, ...), set as the
+vehicle blueprint's `color` attribute when it spawns; blank keeps the
+blueprint's own ([Entities in a logical
+scenario](logical_scenarios.md#entities-in-a-logical-scenario)). What it holds
+is stored as written and judged by the validator.
+
 ## Ego: who drives, and where to
 
 The ego's inspector opens with **Driven by** — the stack that drives it, exported

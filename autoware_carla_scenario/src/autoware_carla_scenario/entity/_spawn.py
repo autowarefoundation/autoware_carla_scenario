@@ -25,6 +25,35 @@ logger = logging.getLogger(__name__)
 #: ``/vehicle/status/*`` itself.  It has to be set before the vehicle spawns.
 ROS2_AUTOWARE_CONTROL_ATTRIBUTE: str = "ros2_autoware_control"
 
+#: The blueprint attribute a vehicle's paint is set by, ``"R,G,B"``.
+COLOR_ATTRIBUTE: str = "color"
+
+#: The blueprints already warned of having no :data:`COLOR_ATTRIBUTE`: said
+#: once per blueprint, not once per vehicle spawned from it.
+_colorless_blueprints: set[str] = set()
+
+
+def _apply_color(
+    vehicle_bp: "carla.ActorBlueprint", vehicle_type: str, color: str
+) -> None:
+    """Paint *vehicle_bp* *color* (``"R,G,B"``), if it has a colour to set.
+
+    The value is set directly, whatever the blueprint's recommended colours
+    are.  A blueprint without :data:`COLOR_ATTRIBUTE` (a walker's, some
+    trucks') spawns in its own colour, said once per blueprint.
+    """
+    if vehicle_bp.has_attribute(COLOR_ATTRIBUTE):
+        vehicle_bp.set_attribute(COLOR_ATTRIBUTE, color)
+        return
+    if vehicle_type not in _colorless_blueprints:
+        _colorless_blueprints.add(vehicle_type)
+        logger.warning(
+            "Blueprint %r has no %r attribute: it spawns in its own colour, not %s",
+            vehicle_type,
+            COLOR_ATTRIBUTE,
+            color,
+        )
+
 
 @dataclass(frozen=True)
 class SpawnTransform:
@@ -119,6 +148,7 @@ def spawn_vehicle_actor(
     spawn_retry_z_step: float = 0.5,
     ground_projection: Optional["GroundProjectionConfig"] = None,
     ros2_autoware_role_name: Optional[str] = None,
+    color: Optional[str] = None,
 ) -> "carla.Actor":
     """Spawn a vehicle actor in the CARLA world.
 
@@ -161,6 +191,10 @@ def spawn_vehicle_actor(
             when it has not (a server older than CARLA 1.0), a warning says so
             and the vehicle spawns as it would without it.  ``None`` (the
             default) does neither.
+        color: The vehicle's paint, ``"R,G,B"`` (0-255), set as the
+            blueprint's :data:`COLOR_ATTRIBUTE` when it has one -- whatever
+            colours it recommends -- and warned of once per blueprint when
+            it has not.  ``None`` (the default) leaves the blueprint's own.
 
     Returns:
         The spawned vehicle actor.
@@ -226,6 +260,8 @@ def spawn_vehicle_actor(
                 role_name,
             )
     vehicle_bp.set_attribute("role_name", role_name)
+    if color is not None:
+        _apply_color(vehicle_bp, vehicle_type, color)
 
     # try_spawn_actor returns None on collision / out-of-bounds instead of
     # raising an opaque std::exception like spawn_actor does.

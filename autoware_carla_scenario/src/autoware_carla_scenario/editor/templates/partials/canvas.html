@@ -60,7 +60,8 @@
   {%- set spec = get_action_spec(action.type) -%}
   {%- set hue = CATEGORY_HUES.get(spec.category, 'var(--accent)') if spec else 'var(--fail)' -%}
   <div class="ed-step-item">
-    <div class="ed-action {% if selected == action.id %}is-selected{% endif %}"
+    {# Greyed when the parameters' defaults leave it out (enabled). #}
+    <div class="ed-action {% if selected == action.id %}is-selected{% endif %} {% if not document.is_enabled(action) %}is-disabled{% endif %}"
          style="--action-hue: {{ hue }}"
          tabindex="0" role="button" id="node-{{ action.id }}"
          data-object-id="{{ action.id }}"
@@ -78,6 +79,8 @@
         <span>{{ action.phase.replace('_', ' ') }}</span>
         {% if not action.once %}<span class="dot"></span><span>repeats</span>{% endif %}
         {% if action.overrides %}<span class="dot"></span><span>overrides</span>{% endif %}
+        {% if action.enabled is string %}<span class="dot"></span><span class="mono" title="Enabled where this is not 0">if {{ action.enabled }}</span>
+        {% elif action.enabled is sameas false %}<span class="dot"></span><span>disabled</span>{% endif %}
         {# Waypoint conditions are edited in the inspector; the card says it
            has some, since they change when the action ends. #}
         {% if action.advance_conditions %}
@@ -214,7 +217,7 @@
 
     {% for entity in document.ordered_entities() %}
       {%- set hue = f.entity_hue(entity.id, document)|trim -%}
-      <div class="ed-lane" data-entity="{{ entity.id }}" style="--lane-hue: {{ hue }}">
+      <div class="ed-lane {% if not document.is_enabled(entity) %}is-disabled{% endif %}" data-entity="{{ entity.id }}" style="--lane-hue: {{ hue }}">
         <div class="ed-lane-head {% if selected == entity.id %}is-selected{% endif %}"
              tabindex="0" role="button" data-object-id="{{ entity.id }}"
              hx-get="/draft/{{ draft.id }}/inspector/{{ entity.id }}"
@@ -223,7 +226,7 @@
             <span class="ed-avatar">{{ ic.icon({'ego': 'user', 'motorcycle': 'motorcycle', 'bicycle': 'bicycle'}.get(entity.kind, 'car'), 13) }}</span>
             <span style="min-width:0">
               <span class="ed-actor-name" style="display:block">{{ entity.display_name }}</span>
-              <span class="ed-actor-role">{{ 'Ego' if entity.kind == 'ego' else entity.id }}</span>
+              <span class="ed-actor-role">{{ 'Ego' if entity.kind == 'ego' else entity.id }}{% if entity.enabled is string %} &middot; <span class="mono" title="Enabled where this is not 0">if {{ entity.enabled }}</span>{% elif entity.enabled is sameas false %} &middot; disabled{% endif %}</span>
             </span>
           </div>
           <div class="ed-spawn-chip">

@@ -132,6 +132,7 @@ def _own_ego_config(config: EgoConfig) -> EgoConfig:
     own.role_name = config.role_name
     own.od_pose = config.od_pose
     own.ground_projection = config.ground_projection
+    own.color = config.color
     return own
 
 

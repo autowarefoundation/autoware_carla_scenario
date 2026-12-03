@@ -90,6 +90,7 @@
         </label>
       </div>
       {% endif %}
+      {{ f.enabled_field(target, document) }}
       {% if target.type in overriding_actions %}
       <div class="ed-field">
         <label class="ed-check">

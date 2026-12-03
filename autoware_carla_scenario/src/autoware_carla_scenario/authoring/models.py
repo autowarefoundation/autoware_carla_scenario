@@ -94,6 +94,11 @@ __all__ = [
     "DocumentParameter",
     "DocumentSweep",
     "NumberOrExpression",
+    "FlagOrExpression",
+    "NAMED_COLORS",
+    "COLOR_KINDS",
+    "can_be_disabled",
+    "color_attribute",
     "new_object_id",
 ]
 
@@ -245,6 +250,38 @@ def _number_or_expression(value: Any) -> Any:
 NumberOrExpression = Annotated[
     Union[float, str], BeforeValidator(_number_or_expression)
 ]
+
+
+def _flag_or_expression(value: Any) -> Any:
+    """Keep a ``${expr}`` text as written; read any other value as a bool.
+
+    What :data:`FlagOrExpression` takes: ``true`` / ``false`` (and the words
+    :func:`~.registry.read_bool` reads, ``yes``, ``off``, ``1``...), or an
+    expression over the document's parameters, which
+    :func:`~.parameters.resolve_document` replaces with ``True`` where its
+    value is not 0 and ``False`` where it is.
+    """
+    if isinstance(value, str) and is_expression(value):
+        return value.strip()
+    flag = read_bool(value)
+    if flag is None:
+        raise ValueError(
+            "Input should be true or false, or an expression written ${...}"
+        )
+    return flag
+
+
+#: A bool, or an expression over the document's parameters written
+#: ``${...}`` that is true where its value is not 0: an action's or an
+#: entity's ``enabled`` (``docs/logical_scenarios.md``, "Actions and entities
+#: only some cases have").
+FlagOrExpression = Annotated[Union[bool, str], BeforeValidator(_flag_or_expression)]
+
+
+def can_be_disabled(value: "bool | str") -> bool:
+    """Whether an ``enabled`` value may be false in some case: ``false``, or
+    an expression (which some point of the grid may make 0)."""
+    return value is not True
 
 
 # ---------------------------------------------------------------------------
@@ -546,6 +583,55 @@ AUTO_MODEL = "auto"
 PEDESTRIAN_AUTO_MODELS: tuple[str, ...] = (AUTO_MODEL, "auto:child", "auto:adult")
 
 
+#: The colours an entity's :attr:`Entity.color` may name, and the ``R,G,B``
+#: (0-255) each is.  Euro NCAP's obstruction vehicles are "of a dark colour"
+#: (AEB C2C protocol, Appendix B): ``black`` or ``dark_grey`` say so.
+NAMED_COLORS: dict[str, tuple[int, int, int]] = {
+    "black": (10, 10, 10),
+    "dark_grey": (50, 50, 50),
+    "grey": (128, 128, 128),
+    "silver": (192, 192, 192),
+    "white": (245, 245, 245),
+    "red": (200, 20, 20),
+    "dark_red": (100, 10, 10),
+    "blue": (20, 40, 200),
+    "dark_blue": (10, 20, 80),
+    "green": (20, 160, 40),
+    "dark_green": (10, 60, 20),
+    "yellow": (230, 200, 20),
+    "orange": (240, 120, 20),
+}
+#: The kinds of entity a colour is applied to: those spawned from a vehicle
+#: blueprint, whose ``color`` attribute it sets.
+COLOR_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle", "bicycle"})
+
+
+def color_attribute(text: str) -> str:
+    """The blueprint ``color`` attribute *text* (an :attr:`Entity.color`)
+    stands for: ``"R,G,B"``, each 0-255.
+
+    *text* is ``"R,G,B"`` -- three whole numbers 0-255, spaces allowed -- or a
+    name of :data:`NAMED_COLORS`, in any case, with ``-`` or a space for
+    ``_`` and ``gray`` for ``grey``.
+
+    Raises:
+        ValueError: When it is neither, saying what it should be.
+    """
+    raw = str(text).strip()
+    name = raw.lower().replace("-", "_").replace(" ", "_").replace("gray", "grey")
+    if name in NAMED_COLORS:
+        return ",".join(str(c) for c in NAMED_COLORS[name])
+    parts = [part.strip() for part in raw.split(",")]
+    if len(parts) == 3 and all(part.isdigit() for part in parts):
+        channels = [int(part) for part in parts]
+        if all(0 <= c <= 255 for c in channels):
+            return ",".join(str(c) for c in channels)
+    raise ValueError(
+        f"{raw!r} is no colour: write it R,G,B (three whole numbers 0-255, "
+        "e.g. 50,50,50) or one of " + ", ".join(sorted(NAMED_COLORS)) + "."
+    )
+
+
 class EntitySize(_Node):
     """The size of the box an entity is to fill, in metres."""
 
@@ -603,6 +689,15 @@ class Entity(_Node):
     #: only an ``autoware`` ego is a validation error for: it plans its own
     #: route and will not move without one.
     goal: Optional[GoalSpec] = None
+    #: The vehicle's colour: ``"R,G,B"`` (0-255) or a name of
+    #: :data:`NAMED_COLORS`, set as its blueprint's ``color`` attribute when
+    #: it spawns (:func:`color_attribute`).  ``None`` leaves the blueprint's
+    #: own.  Only for a kind of :data:`COLOR_KINDS`.
+    color: Optional[str] = None
+    #: Whether the entity takes part in the run: ``false`` (or an expression
+    #: that is 0 for the case) and it is not spawned, and its actions are not
+    #: built.  Never false for the ego, which every run has.
+    enabled: FlagOrExpression = True
 
     @field_validator("id")
     @classmethod
@@ -812,6 +907,11 @@ class ActionNode(_Node):
     #: Waypoint conditions, in vertex order: see :class:`VertexCondition`.
     #: Only for an action whose spec takes them; the validator says so.
     advance_conditions: list[VertexCondition] = Field(default_factory=list)
+    #: Whether the action is part of the run: ``false`` (or an expression
+    #: that is 0 for the case) and it is not built at all -- no trigger
+    #: evaluated, no state; an ``action_state`` condition naming it sees it
+    #: in ``standbyState``, never started.
+    enabled: FlagOrExpression = True
 
     def search(self, field: str) -> Optional[LaneletChoice]:
         """Return the stored choice for the lanelet parameter *field*."""
@@ -1772,6 +1872,45 @@ class ScenarioDocument(_Node):
         """Return the parameter named *name*, or ``None``."""
         return next((p for p in self.parameters if p.name == name), None)
 
+    def is_enabled(
+        self,
+        node: "Entity | ActionNode",
+        params: "Optional[dict[str, Any]]" = None,
+    ) -> bool:
+        """Whether *node* takes part in the case *params* sets (the
+        parameters' defaults where it sets none).
+
+        An entity or an action is out of the case when its ``enabled`` is
+        false or an expression 0 there; an action is out with its entity
+        too.  An expression with no value there (the validator reports it)
+        reads as enabled.  What the editor greys a card by.
+        """
+        from .parameters import (  # noqa: PLC0415 -- parameters imports models lazily
+            ExpressionError,
+            parameter_values,
+            substitute,
+        )
+
+        def flag(value: "bool | str", values: dict[str, float]) -> bool:
+            if isinstance(value, bool):
+                return value
+            try:
+                return bool(substitute(value, values) != 0)
+            except (ExpressionError, TypeError, ValueError):
+                return True
+
+        try:
+            values = parameter_values(self, params)
+        except ValueError:
+            values = parameter_values(self)
+        if not flag(node.enabled, values):
+            return False
+        if isinstance(node, ActionNode) and node.actor:
+            entity = self.entity(node.actor)
+            if entity is not None and not flag(entity.enabled, values):
+                return False
+        return True
+
     @property
     def ego(self) -> Optional[Entity]:
         """Return the ego entity, or ``None`` when the document has none."""
@@ -2127,10 +2266,22 @@ class ScenarioDocument(_Node):
         A document with no route search says nothing about one, as it did
         before routes existed; a route search leaves its unset bounds out.
         Likewise a document with no gate, and a gate its unset thresholds,
-        and a document with no parameters or no sweep: a document written
-        before they existed dumps (and digests) as it did.
+        and a document with no parameters or no sweep, an entity with no
+        colour, and an entity or an action that is ``enabled`` (the default):
+        a document written before
+        they existed dumps (and digests) as it did.
         """
         out = self.model_dump(mode="json", by_alias=True)
+        # Written only where it says something: a document from before the
+        # switch existed dumps (and digests) as it did.
+        for entity in out["entities"]:
+            if entity.get("enabled") is True:
+                entity.pop("enabled")
+            if entity.get("color") is None:
+                entity.pop("color", None)
+        for action in out["actions"]:
+            if action.get("enabled") is True:
+                action.pop("enabled")
         if not self.parameters:
             out.pop("parameters", None)
         if self.sweep is None:

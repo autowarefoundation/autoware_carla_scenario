@@ -194,6 +194,14 @@ class CompiledScenario:
         fail_conditions: Compiled FAIL assertions.
         warnings: The validator's warnings about the document (advisory; an
             error would have stopped compilation).
+        disabled_entities: The ids of the entities this case leaves out
+            (``enabled`` false): not spawned, their actions not built.  Each
+            keeps its role in :attr:`roles`, so the other entities' roles are
+            the same in every case, and a condition naming it watches a role
+            no actor has.
+        disabled_actions: The ids of the actions this case leaves out: those
+            ``enabled`` false and those of a disabled entity.  None is in
+            :attr:`actions`.
     """
 
     document: ScenarioDocument
@@ -202,6 +210,8 @@ class CompiledScenario:
     pass_conditions: "tuple[CompiledCondition, ...]" = ()
     fail_conditions: "tuple[CompiledCondition, ...]" = ()
     warnings: "tuple[Issue, ...]" = field(default=())
+    disabled_entities: "tuple[str, ...]" = ()
+    disabled_actions: "tuple[str, ...]" = ()
 
     # -- entity helpers -------------------------------------------------
 
@@ -214,8 +224,13 @@ class CompiledScenario:
 
     @property
     def npcs(self) -> list[Entity]:
-        """Every non-ego entity, in document order."""
-        return [e for e in self.document.entities if e.kind != "ego"]
+        """Every non-ego entity this case spawns, in document order: a
+        disabled one (:attr:`disabled_entities`) left out."""
+        return [
+            e
+            for e in self.document.entities
+            if e.kind != "ego" and e.id not in self.disabled_entities
+        ]
 
     def role_of(self, entity_id: str) -> str:
         """Return the CARLA ``role_name`` assigned to *entity_id*."""
@@ -307,6 +322,13 @@ def compile_document(
     its number before any builder sees it.  The compiled scenario's
     :attr:`CompiledScenario.document` is that concrete one.
 
+    An action or a non-ego entity whose ``enabled`` is false for the case is
+    left out: the action is not compiled (nor is any action of a disabled
+    entity), and the entity is not among :attr:`CompiledScenario.npcs`.
+    Both stay in the document, and are listed in
+    :attr:`CompiledScenario.disabled_actions` and
+    :attr:`CompiledScenario.disabled_entities`.
+
     Args:
         document: The scenario IR to compile.
         params: Parameter name -> value, in place of its default.
@@ -333,10 +355,22 @@ def compile_document(
         document = resolve_document(document)
 
     roles = _assign_roles(document)
+    disabled_entities = tuple(
+        e.id for e in document.entities if e.kind != "ego" and e.enabled is False
+    )
+    disabled_actions = tuple(
+        a.id
+        for a in document.actions
+        if a.enabled is False or a.actor in disabled_entities
+    )
     return CompiledScenario(
         document=document,
         roles=roles,
-        actions=tuple(_compile_action(a, roles) for a in document.actions),
+        actions=tuple(
+            _compile_action(a, roles)
+            for a in document.actions
+            if a.id not in disabled_actions
+        ),
         pass_conditions=tuple(
             _compile_condition(c, roles) for c in document.assertions.pass_conditions
         ),
@@ -344,6 +378,8 @@ def compile_document(
             _compile_condition(c, roles) for c in document.assertions.fail_conditions
         ),
         warnings=report.warnings,
+        disabled_entities=disabled_entities,
+        disabled_actions=disabled_actions,
     )
 
 
