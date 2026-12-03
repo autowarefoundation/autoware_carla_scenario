@@ -220,6 +220,17 @@ def test_an_override_to_null_leaves_a_relation_to_the_default(override: str) -> 
     assert {_value(case, _V) for case in cases} == {"10", "20"}
 
 
+@pytest.mark.parametrize("value", ["inf", "[30]"])
+def test_an_override_no_relation_can_read_is_refused_despite_a_default(
+    value: str,
+) -> None:
+    sweep = _ccrs(
+        defaults={"scenario.params.cap": 20}, relations=[f"{_V} <= scenario.params.cap"]
+    )
+    with pytest.raises(ValueError, match="names scenario.params.cap, which is neither"):
+        expand_sweep(sweep, None, [f"scenario.params.cap={value}"])
+
+
 def test_an_override_to_null_leaves_a_drawn_relation_to_the_default() -> None:
     sweep = {
         "constraints": {"scenario.gap_m": [{"type": "uniform", "low": 1, "high": 9}]},

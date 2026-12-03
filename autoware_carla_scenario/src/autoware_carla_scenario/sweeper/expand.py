@@ -761,10 +761,9 @@ def _relation_values(
             continue
         parsed = parser.parse_override(override)
         if not parsed.is_sweep_override():
-            held = None if parsed.is_delete() else constant_value(parsed.value())
-            if held is None:
-                held = constant_value(defaults.get(_override_key(override)))
-            values[_override_key(override)] = held
+            key = _override_key(override)
+            raw = None if parsed.is_delete() else parsed.value()
+            values[key] = constant_value(defaults.get(key) if raw is None else raw)
     return values
 
 
