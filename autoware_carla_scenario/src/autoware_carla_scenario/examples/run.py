@@ -4283,9 +4283,9 @@ def add_environment(cfg: DictConfig, scenario: BaseScenario) -> None:
     if not settings and default is None and not vehicles:
         return
     # Once, before the run: the action applies numbers. The time of day and
-    # the visibility quantile are the rules' alone; the cloud cover is
-    # recorded as the run's, which the ODD measures (rain may render the sky
-    # cloudier, #1930).
+    # the visibility quantile it takes, and neither applies nor records; the
+    # cloud cover is recorded as the run's, which the ODD measures (rain may
+    # render the sky cloudier, #1930).
     # The lights are switches, not weather: the rules read none of them.
     switches: dict[str, Any] = {
         key: settings.pop(key)
@@ -4294,8 +4294,6 @@ def add_environment(cfg: DictConfig, scenario: BaseScenario) -> None:
     }
     settings = resolve_environment(settings)
     settings.update(switches)
-    settings.pop("time_of_day", None)
-    settings.pop("visibility_quantile", None)
     from autoware_carla_scenario import EnvironmentAction  # noqa: PLC0415
 
     scenario.register_init(EnvironmentAction(**settings, label="config.environment"))
@@ -4305,9 +4303,8 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
     """The config's ``environment`` settings but ``rules``, checked: the ones
     set, by name, each a number (an int or a float; not a boolean or a
     string, which ``float()`` would read) that
-    :class:`~autoware_carla_scenario.EnvironmentAction` takes, or that the
-    weather rules read (``visibility_quantile``) -- but ``time_of_day`` and
-    ``cloud_cover``, one of the taxonomy's labels (``day``, ``dusk``,
+    :class:`~autoware_carla_scenario.EnvironmentAction` takes -- but
+    ``time_of_day`` and ``cloud_cover``, one of the taxonomy's labels (``day``, ``dusk``,
     ``night``, ``dawn``; ``clear``, ``partly_cloudy``, ``overcast``) --
     and ``street_lights`` and ``building_lights``, a light switch
     (``unchanged``, ``on``, ``off``; the boolean YAML reads an unquoted
@@ -4342,13 +4339,13 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
     env_cfg = cfg.get("environment")
     raw = {} if env_cfg is None else _to_dict(env_cfg)
     raw.pop("rules", None)
-    # What the action takes, but its own (when and how it runs), and what
-    # the weather rules read before it (add_environment).
+    # What the action takes, but its own (when and how it runs): the weather
+    # rules' time_of_day and visibility_quantile among them (add_environment).
     known = {
         name
         for name in inspect.signature(EnvironmentAction.__init__).parameters
         if name not in ("self", "condition", "timing", "label", "once")
-    } | {"time_of_day", "visibility_quantile"}
+    }
     settings: dict[str, Any] = {}
     for key, value in raw.items():
         if key not in known:

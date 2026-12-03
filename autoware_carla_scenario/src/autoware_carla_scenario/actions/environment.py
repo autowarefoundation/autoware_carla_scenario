@@ -48,6 +48,7 @@ from ..weather_rules import (
     weather_at,
     weather_range,
 )
+from ..world_reset import episode_of, note_lights_switched
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -106,6 +107,10 @@ _QUANTILE_ARGUMENTS: tuple[str, ...] = ("tire_friction_quantile", "visibility_qu
 #: (``odd.probes.CLOUD_COVERS``, which a test holds this to; not imported, so
 #: the action does not load the ODD package).
 _CLOUD_COVERS: tuple[str, ...] = ("clear", "partly_cloudy", "overcast")
+#: The times of day *time_of_day* takes: the taxonomy's
+#: (``odd.probes.TIMES_OF_DAY``, which a test holds this to; not imported,
+#: for the same reason).
+_TIMES_OF_DAY: tuple[str, ...] = ("day", "dusk", "night", "dawn")
 #: What *street_lights* and *building_lights* take: leave the level's lights
 #: as they are (CARLA's own day/night cycle switches them with the sun), or
 #: switch every light of the group on or off and keep it so.
@@ -572,11 +577,22 @@ def _apply_light_switches(
     so a switch first turns the cycle off, for the rest of the episode
     (every later weather change keeps the lights as switched).  The lights
     of a group left ``unchanged`` then keep what they are.
+
+    The episode is noted as one whose lights were switched
+    (:func:`~autoware_carla_scenario.world_reset.note_lights_switched`): a
+    soft reset cannot put the cycle and every light back as the freshly
+    loaded world had them, so it refuses that episode and the runner loads
+    the map instead (#2849).
     """
     if street_lights == "unchanged" and building_lights == "unchanged":
         return
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
+    # Before anything is switched: a switch that fails halfway leaves the
+    # lights changed all the same.
+    episode = episode_of(world)
+    if episode is not None:
+        note_lights_switched(episode)
     world.get_lightmanager().set_day_night_cycle(False)
     for name, group, switch in (
         ("street", int(carla.LightGroup.Street), street_lights),
@@ -661,6 +677,12 @@ class EnvironmentAction(BaseAction):
     it draws)::
 
         EnvironmentAction(**resolve_environment({"rainfall_rate_mm_h": 5.0}))
+
+    It takes whatever :func:`~autoware_carla_scenario.weather_rules.resolve_environment`
+    hands back, the ``time_of_day`` and ``visibility_quantile`` it passes
+    through included: those two are checked, and not applied (the sun
+    renders the time of day, and the visibility they lead to is already
+    worked out).
 
     *rainfall_rate_mm_h*, *fog_visibility_range_m*, *wind_speed_kmh* and
     *cloud_cover* are recorded as what the run was set to, which the ODD's
@@ -747,11 +769,21 @@ class EnvironmentAction(BaseAction):
             the one an earlier action in the run read it at, else 0.5.  *tire_friction* wins over it.  An ODD sweep
             draws it per case.  Keyword-only.
         visibility_m: How far drivers see, metres.  Keyword-only.
+        time_of_day: The time of day the run is set to, ``day``, ``dusk``,
+            ``night`` or ``dawn``: checked, and neither applied nor
+            recorded -- the sun (*sun_altitude_angle*,
+            *sun_azimuth_angle*) renders it, and the ODD reads it off the
+            sun.  Taken so that what ``resolve_environment`` hands back
+            builds the action.  Keyword-only.
+        visibility_quantile: The quantile, 0-1, of how far drivers see that
+            ``resolve_environment`` read *visibility_m* at: checked, and not
+            applied (*visibility_m* is the visibility).  Keyword-only.
         street_lights: The level's street lights (``carla.LightGroup.Street``):
             ``unchanged`` (the default) leaves them to CARLA, whose day/night
             cycle lights them when the sun sets; ``on`` or ``off`` switches
             every one of them so and keeps it so for the rest of the episode
-            (the day/night cycle is turned off).  Keyword-only.
+            (the day/night cycle is turned off; a soft reset then loads the
+            map instead, ``world_reset``).  Keyword-only.
         building_lights: The same for the buildings' lights
             (``carla.LightGroup.Building``).  Keyword-only.
         condition: Trigger condition (see :class:`BaseCondition`).
@@ -768,8 +800,9 @@ class EnvironmentAction(BaseAction):
             *fog_visibility_range_m* is not positive; *fog_distance*,
             *rainfall_rate_mm_h* or *wind_speed_kmh* is negative;
             *sun_altitude_angle* is outside [-90, 90] or *sun_azimuth_angle*
-            outside [0, 360]; *tire_friction_quantile* is outside
-            [0, 1]; or *cloud_cover* is none of its labels.  The message names
+            outside [0, 360]; *tire_friction_quantile* or
+            *visibility_quantile* is outside [0, 1]; or *cloud_cover* or
+            *time_of_day* is none of its labels.  The message names
             the argument.  *street_lights* or *building_lights* is none of
             :data:`LIGHT_SWITCHES`.
 
@@ -813,6 +846,8 @@ class EnvironmentAction(BaseAction):
         tire_friction: Optional[float] = None,
         tire_friction_quantile: Optional[float] = None,
         visibility_m: Optional[float] = None,
+        time_of_day: Optional[str] = None,
+        visibility_quantile: Optional[float] = None,
         street_lights: str = "unchanged",
         building_lights: str = "unchanged",
         label: str = "environment",
@@ -835,6 +870,7 @@ class EnvironmentAction(BaseAction):
             ("tire_friction", tire_friction),
             ("tire_friction_quantile", tire_friction_quantile),
             ("visibility_m", visibility_m),
+            ("visibility_quantile", visibility_quantile),
         ):
             if value is not None:
                 refusal = _refusal(name, value)
@@ -848,11 +884,23 @@ class EnvironmentAction(BaseAction):
                 f"EnvironmentAction: cloud_cover must be one of "
                 f"{list(_CLOUD_COVERS)}, got {cloud_cover!r}"
             )
+        if time_of_day is not None and str(time_of_day) not in _TIMES_OF_DAY:
+            raise ValueError(
+                f"EnvironmentAction: time_of_day must be one of "
+                f"{list(_TIMES_OF_DAY)}, got {time_of_day!r}"
+            )
         self._wind_speed_kmh = wind_speed_kmh
         self._cloud_cover = cloud_cover
         self._tire_friction = tire_friction
         self._tire_friction_quantile = tire_friction_quantile
         self._visibility_m = visibility_m
+        if visibility_quantile is not None and visibility_m is None:
+            logger.debug(
+                "EnvironmentAction '%s': visibility_quantile %s is given without "
+                "visibility_m; it is not applied",
+                label,
+                visibility_quantile,
+            )
         for name, switch in (
             ("street_lights", street_lights),
             ("building_lights", building_lights),
