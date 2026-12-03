@@ -2813,7 +2813,11 @@ given:</p>
   Python <code>DeclareLaunchArgument("scenario_mode")</code> or a YAML
   <code>- arg: {name: scenario_mode}</code>; one that only reads it
   (<code>$(var scenario_mode)</code>) or passes it to an <code>&lt;include&gt;</code> does not
-  count (see <a href="#carla-10-autoware_carla_interface_v2">CARLA 1.0</a>).</li>
+  count (see <a href="#carla-10-autoware_carla_interface_v2">CARLA 1.0</a>).
+  The launch file is looked for as <code>ros2 launch</code> finds it: anywhere
+  under the package's installed share directory, in colcon's default
+  layout (<code>install/&lt;pkg&gt;/share/&lt;pkg&gt;</code>) or a <code>--merge-install</code> build's
+  (<code>install/share/&lt;pkg&gt;</code>).</li>
 <li>Containers left behind by a run of yours that was killed are removed.
   Each container carries the <code>autoware_carla_scenario.stack=uid-&lt;your uid&gt;</code>
   label, so another user's are left alone, and the
@@ -3206,7 +3210,10 @@ the node's generated code, so install a newer one over it there
 (<code>pip install 'protobuf&gt;=4.25.0,&lt;8'</code>). It imports nothing of the framework
 but <code>autoware_carla_scenario.autoware_bridge</code>: <code>{scenario_bridge}</code> puts a
 directory on <code>PYTHONPATH</code> that holds that package alone
-(<code>~/.cache/autoware_carla_scenario/ros_bridge/</code>).</p>
+(<code>~/.cache/autoware_carla_scenario/ros_bridge/</code>, under <code>$XDG_CACHE_HOME</code> when
+that is set). Only a command that names <code>{scenario_bridge}</code> needs that cache
+to be writable; when it is not (a read-only home), the start fails naming the
+directory, and pointing <code>XDG_CACHE_HOME</code> at a writable one fixes it.</p>
 <p>Started with <code>({scenario_bridge} &amp;)</code>, the node is no child of the stack, so
 the <code>SIGTERM</code> above does not reach it when the run dies. Instead,
 <code>{scenario_bridge}</code> hands it the pid of the shell it runs in (<code>-p
@@ -3544,7 +3551,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 01:04:35 UTC"><span class="timeago" datetime="2026-12-03T01:04:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 01:04:35 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 10:15:15 UTC"><span class="timeago" datetime="2026-12-03T10:15:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 10:15:15 UTC">2026-12-03</span>
   </span>
 
     
