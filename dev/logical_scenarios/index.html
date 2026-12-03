@@ -4220,7 +4220,9 @@ is replaced by its number when the scenario is compiled for a run
 (<code>compile_document(document, params=...)</code>,
 <code>autoware_carla_scenario.authoring.parameters.resolve_document</code>).</p>
 <p>An expression holds numbers, parameter names, <code>+ - * / ** %</code>, a unary <code>-</code>,
-parentheses, <code>abs</code>, <code>min</code>, <code>max</code>, <code>sqrt</code>, <code>round</code>, <code>floor</code>, <code>ceil</code>, the
+parentheses, <code>abs</code>, <code>min</code>, <code>max</code>, <code>sqrt</code>, <code>round</code> (<code>round(x)</code> or
+<code>round(x, digits)</code>; a half rounds to the even neighbour, as Python's does:
+<code>${round(2.5)}</code> is 2, <code>${round(3.5)}</code> is 4), <code>floor</code>, <code>ceil</code>, the
 trigonometry <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>asin</code>, <code>acos</code>, <code>atan</code>, <code>atan2(y, x)</code>,
 <code>hypot(x, y)</code> -- angles in radians, as the document's headings are --
 <code>radians</code> and <code>degrees</code> to convert a protocol's degrees
@@ -4229,7 +4231,11 @@ comparisons <code>&lt; &lt;= &gt; &gt;= == !=</code> (chained too), <code>and</c
 <code>a if c else b</code>. It is parsed with Python's <code>ast</code> and walked, never run:
 attribute access (<code>a.b</code>), subscripts, strings and any other call are refused.
 A <code>${...}</code> that is a dotted key or a resolver (<code>${map.no_3d_model_lanelet_ids}</code>,
-<code>${oc.env:HOME}</code>) is a Hydra interpolation and left alone.</p>
+<code>${oc.env:HOME}</code>) is a Hydra interpolation and left alone. A text that is a
+valid expression is never a key, so a decimal subtracted without spaces is
+an expression: <code>${gap_m-1.5}</code> and <code>${gap_m-0.5e3}</code> are numbers, while
+<code>${waypoints.0.x}</code> (a list index) and <code>${a-b.c}</code> are keys -- the latter is
+not <code>a</code> minus an attribute of <code>b</code>, which an expression may not read.</p>
 <h3 id="sweep"><code>sweep</code><a class="headerlink" href="#sweep" title="Permanent link">&para;</a></h3>
 <p>The sweeper's sections over the parameters' names
 (<a href="../usage/#a-grid-of-cases">A grid of cases</a>,
@@ -4702,7 +4708,7 @@ so a hand-written scenario using them passes the <a href="../typecheck/">static 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 01:32:02 UTC"><span class="timeago" datetime="2026-12-03T01:32:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 01:32:02 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 07:01:27 UTC"><span class="timeago" datetime="2026-12-03T07:01:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 07:01:27 UTC">2026-12-03</span>
   </span>
 
     
