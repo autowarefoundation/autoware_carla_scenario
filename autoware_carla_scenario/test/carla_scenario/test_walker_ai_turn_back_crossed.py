@@ -337,3 +337,20 @@ def test_crossed_to_reads_the_stretch_stepped_onto() -> None:
     assert _walker_ai._crossed_to(stretches, 15.5, 17.0) is None
     assert _walker_ai._crossed_to(stretches, 15.5, 19.6) == (19.5, -1.0)
     assert _walker_ai._crossed_to([], 9.0, 12.0) is None
+
+
+@pytest.mark.parametrize("far_start", [15.05, 15.2])
+@pytest.mark.parametrize("threat_from_x", [15.3, 15.6, 17.0])
+def test_a_walker_turned_back_from_the_far_carriageway_stands_on_the_median(
+    monkeypatch: pytest.MonkeyPatch, far_start: float, threat_from_x: float
+) -> None:
+    # The far carriageway starting short of where its samples put it
+    # (15.5): turned back from it, the walker stops short of the place it
+    # walks back to (by _BACK_REACHED_M) -- still on the median, not just
+    # inside the far lane.
+    kind = _kinds([_NEAR, (far_start, _FAR[1])])
+    run = _walk(monkeypatch, kind, 10.0, threat_from_x, seconds=15.0)
+    assert run.turn_backs >= 1
+    assert _walker_ai._DRIVEN[_WALKER_ID].waiting_back
+    assert run.final_x >= _NEAR[1]
+    assert kind(run.final_x, 0.0) != "road"

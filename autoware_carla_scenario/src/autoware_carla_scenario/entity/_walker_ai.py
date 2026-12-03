@@ -654,9 +654,11 @@ def _turns_back(
         return _walk_back(walker, driven, location, speed)
     if driven.kerb_here < 0.0:
         return False
-    # The stretch's ends are sampled (to half a sample): looked for half a
-    # sample early, past it once the map has it off the road -- or, where
-    # the map cannot say, half a sample past the sampled end.
+    # The stretch's ends are sampled (to within half a sample): the stretch
+    # is looked for half a sample early, and passed once the map does not
+    # have the walker on the road (no Lanelet2 map reads as off the road,
+    # though without one there are no stretches), or once it is half a
+    # sample past the sampled end.
     crossed = _crossed_to(driven.stretches, driven.kerb_here, here + _SAMPLE_M / 2.0)
     if crossed is not None:
         sampled_end, _next = crossed
@@ -700,6 +702,12 @@ def _turns_back(
         # where it stands, as before the first one (where it stepped off
         # just short of the road), no further back than onto the median.
         kerb = min(kerb, here)
+        if _kind_at_or_none(location.x, location.y) == "road":
+            # On the next carriageway, whose start is sampled (to within half
+            # a sample): stepped back from where it may start at the
+            # earliest, so that stopping short of the place (by
+            # _BACK_REACHED_M) still leaves it on the median.
+            kerb = min(kerb, driven.kerb_here - _SAMPLE_M / 2.0)
     back = path.at_distance(max(driven.back_from, 0.0, kerb - STEP_BACK_M))
     driven.back_to = back
     driven.turning_back = True
