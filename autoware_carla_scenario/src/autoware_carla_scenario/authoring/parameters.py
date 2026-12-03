@@ -87,12 +87,12 @@ _PLACEHOLDER = re.compile(r"\$\{([^{}]*)\}")
 #: A Hydra interpolation: a dotted key (``map.no_3d_model_lanelet_ids``) or a
 #: resolver call (``oc.env:HOME``).  Never an expression: an expression has no
 #: attribute access, and no ``:`` outside ``a if c else b``... which has none.
-#: Every segment of a key starts with a letter or ``_``, so a decimal literal
-#: is not one (``${gap-1.5}`` is ``gap`` minus 1.5, not the key ``gap-1`` +
-#: ``.5``); a text that is a well-formed expression is never a key either
-#: (``${gap-1.e5}``, see :func:`is_hydra_reference`).  ``${a-b.c}`` stays a
+#: A key's segments may be digits (``${waypoints.0.x}``, an OmegaConf list
+#: index), so ``gap-1.5`` matches too: a text that is a well-formed
+#: expression is never a key (``${gap-1.5}`` is ``gap`` minus 1.5, not the key
+#: ``gap-1`` + ``.5``; see :func:`is_hydra_reference`).  ``${a-b.c}`` stays a
 #: key: as an expression it would read the attribute ``c`` of ``b``.
-_HYDRA_KEY = re.compile(r"^\s*[A-Za-z_][\w-]*(\.[A-Za-z_][\w-]*)+\s*$")
+_HYDRA_KEY = re.compile(r"^\s*[A-Za-z_][\w-]*(\.[\w-]+)+\s*$")
 _HYDRA_RESOLVER = re.compile(r"^\s*[A-Za-z_][\w.-]*\s*:")
 
 #: The largest exponent ``**`` takes: ``10 ** 10 ** 10`` must not hang the
@@ -422,6 +422,7 @@ def _as_value(value: float) -> "int | float":
     return rounded
 
 
+@functools.lru_cache(maxsize=4096)
 def is_hydra_reference(text: str) -> bool:
     """Whether the inside of a ``${...}`` is a Hydra interpolation (a dotted
     key, a resolver call) rather than an expression.

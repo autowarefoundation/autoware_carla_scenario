@@ -273,6 +273,10 @@ def test_subtracting_a_decimal_without_spaces_is_an_expression(
         "map.no_3d_model_lanelet_ids",
         "scenario.spawn_overrides.npc1.lanelet_id",
         "my-group.some_key",
+        # OmegaConf list indexes and digit keys.
+        "l.1",
+        "a.0.b",
+        "waypoints.0.x",
         "hydra:runtime.output_dir",
         "oc.env:HOME",
         "oc.env:HOME,/tmp",

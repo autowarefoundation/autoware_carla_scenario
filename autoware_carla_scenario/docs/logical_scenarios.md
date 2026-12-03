@@ -1102,11 +1102,11 @@ comparisons `< <= > >= == !=` (chained too), `and` / `or` / `not` and
 `a if c else b`. It is parsed with Python's `ast` and walked, never run:
 attribute access (`a.b`), subscripts, strings and any other call are refused.
 A `${...}` that is a dotted key or a resolver (`${map.no_3d_model_lanelet_ids}`,
-`${oc.env:HOME}`) is a Hydra interpolation and left alone. Each segment of a
-dotted key starts with a letter or `_`, and a text that is a valid expression
-is never a key, so a decimal subtracted without spaces is an expression:
-`${gap_m-1.5}` and `${gap_m-0.5e3}` are numbers. `${a-b.c}` is a key, not
-`a` minus an attribute of `b`, which an expression may not read.
+`${oc.env:HOME}`) is a Hydra interpolation and left alone. A text that is a
+valid expression is never a key, so a decimal subtracted without spaces is
+an expression: `${gap_m-1.5}` and `${gap_m-0.5e3}` are numbers, while
+`${waypoints.0.x}` (a list index) and `${a-b.c}` are keys -- the latter is
+not `a` minus an attribute of `b`, which an expression may not read.
 
 ### `sweep`
 
