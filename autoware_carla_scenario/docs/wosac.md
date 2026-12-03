@@ -273,6 +273,14 @@ What the log does not hold is held, never made up:
   tick the log skipped (a tick without road users is not logged) -- keeps
   its last pose on the rows it is missing from, and `valid` is false there.
   WOSAC assumes every agent valid for the whole rollout.
+- **An unknown value** -- one the log holds as null, not finite: an
+  element of a tick's actor state, or of an actor's `extent` or `center` --
+  is never written. An agent whose pose (position or rotation) or box is
+  unknown on a row is not on it: it holds its last pose there, and `valid`
+  is false. A road user whose pose or box is unknown on the current row has
+  no state to simulate from: it is left out, with a warning naming it, but
+  the ego (an agent unless `--no-ego`) and a role given an object id are
+  refused.
 - **The rows after the log's end** (`--pad`) hold every agent's last pose,
   and are counted in `padded_steps`.
 - **A road user without a role name** has no id that holds across runs: it

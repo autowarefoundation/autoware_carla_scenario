@@ -21,7 +21,9 @@ actor id it got.  A row where an agent is not in the log (it was despawned, or
 the log skipped the tick) holds its last pose, and is marked invalid in
 ``valid`` when the boxes are written (``with_boxes``).  An agent is followed
 by its role on every row, so a new actor of its role (a walker CARLA's crowd
-took for run over, re-spawned) goes on as the same agent.
+took for run over, re-spawned) goes on as the same agent.  A value the log
+holds as null (not finite) is unknown: a road user whose pose or box is
+unknown on a row is not on it (docs/wosac.md).
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from ..run_outputs import WOSAC_SUFFIX, wosac_agents_path
 # The trajectory log's reader and its frame math are the T4Scene export's.
 from ..t4_scene.convert import _Log, _MapFrame, _read_log, box_poses
 from ..t4_scene.grid import is_ego, scene_stem, step_frames
+from ..utils.clearance import HIDDEN_BELOW_M
 from ._proto import scenario_pb2, sim_agents_submission_pb2
 
 # The ids and counts are wosac.ids', re-exported here, where they were.
@@ -196,6 +199,30 @@ def object_type_of(type_id: str) -> int:
     return _TRACK.TYPE_OTHER
 
 
+def _unknown(log: _Log, states: Any, frame: int) -> Any:
+    """Which of the (N, 10) actor *states* of the tick on *frame* are road
+    users on the scene whose pose there, or whose box, is unknown: a
+    position, rotation, ``extent`` or ``center`` value the log holds as null
+    (a non-finite one), which :func:`box_poses` would turn into NaN.  One
+    whose height alone is unknown is also not :meth:`_Log.present`; one
+    hidden under the map (a known height below ``HIDDEN_BELOW_M``) is off the
+    scene, whatever else is unknown."""
+    unknown = []
+    for state in states:
+        actor = log.actors.get(int(state[0]))
+        hidden = bool(np.isfinite(state[3]) and state[3] < HIDDEN_BELOW_M)
+        unknown.append(
+            actor is not None
+            and log.on_scene(int(state[0]), frame)
+            and not hidden
+            and not (
+                np.isfinite(state[1:7]).all()
+                and np.isfinite(actor.extent + actor.center).all()
+            )
+        )
+    return np.array(unknown, dtype=bool).reshape(-1)
+
+
 def _roles_at(
     log: _Log,
     states: Any,
@@ -203,18 +230,25 @@ def _roles_at(
     include_ego: bool,
     path: Path,
     only: Optional[Container[str]] = None,
-) -> tuple[dict[str, tuple[int, int]], list[int]]:
+) -> tuple[dict[str, tuple[int, int]], list[int], list[tuple[str, int]]]:
     """The road users of the (N, 10) actor *states* of the tick on *frame*
     that are on the scene, by canonical role: each one's (index in *states*,
-    actor id), in the order the log has them; and the actor ids of the ones
-    without a role name.  Two of one role are refused.
+    actor id), in the order the log has them; the actor ids of the ones
+    without a role name; and the (canonical role, actor id) of the named ones
+    whose pose or box is unknown there (:func:`_unknown`), which are not
+    among the roles.  Two of one role are refused, whether their poses are
+    known or not.
 
     With *only* (the agents' roles), the others are left out unchecked: a
     road user that is not an agent is not read, so two of its role on a row
     after the current one do not stop the export."""
     roles: dict[str, tuple[int, int]] = {}
     unnamed: list[int] = []
-    for index in np.flatnonzero(log.present(states, frame)):
+    lost: list[tuple[str, int]] = []
+    #: The actor of each role seen, its pose known or not.
+    seen: dict[str, int] = {}
+    unknown = _unknown(log, states, frame)
+    for index in np.flatnonzero(log.present(states, frame) | unknown):
         actor_id = int(states[index][0])
         actor = log.actors[actor_id]
         if is_ego(actor.role) and not include_ego:
@@ -225,26 +259,52 @@ def _roles_at(
         role = canonical_role_name(actor.role)
         if only is not None and role not in only:
             continue
-        if role in roles:
+        if role in seen:
             raise ValueError(
-                f"{path}: actors {roles[role][1]} and {actor_id} are both "
+                f"{path}: actors {seen[role]} and {actor_id} are both "
                 f"{role!r}: an agent's object id is its role's, which has to be "
                 "one actor's"
             )
+        seen[role] = actor_id
+        if unknown[index]:
+            lost.append((role, actor_id))
+            continue
         roles[role] = (int(index), actor_id)
-    return roles, unnamed
+    return roles, unnamed, lost
 
 
 def _agents_at(
-    log: _Log, frame: int, include_ego: bool, path: Path
+    log: _Log,
+    frame: int,
+    include_ego: bool,
+    path: Path,
+    required: Container[str] = (),
 ) -> list[tuple[int, str]]:
     """The (actor id, canonical role) of every road user on the scene at
     *frame*, in the order the log has them: the ones WOSAC would simulate.
 
     One without a role name has no id that holds across runs, and is left
-    out with a warning; two of one role are refused.
+    out with a warning; two of one role are refused.  One whose pose or box
+    is unknown there (null in the log) has no current state to simulate
+    from: it is left out with a warning, but the ego and a role in
+    *required* (one given an object id) are refused.
     """
-    roles, unnamed = _roles_at(log, log.states(frame), frame, include_ego, path)
+    roles, unnamed, lost = _roles_at(log, log.states(frame), frame, include_ego, path)
+    for role, actor_id in lost:
+        if is_ego(log.actors[actor_id].role) or role in required:
+            raise ValueError(
+                f"{path}: the pose or box of {role!r} (actor {actor_id}) at the "
+                f"current row (frame {frame}) is unknown (null in the log): it "
+                "has no state to simulate from"
+            )
+    if lost:
+        logger.warning(
+            "%s: leaving out %s, whose pose or box at the current row (frame %d) "
+            "is unknown (null in the log)",
+            path,
+            ", ".join(f"{role!r} (actor {actor_id})" for role, actor_id in lost),
+            frame,
+        )
     if unnamed:
         logger.warning(
             "%s: leaving out actors %s, which have no role name to give them "
@@ -334,7 +394,7 @@ def trajectory_log_to_rollout(
         )
     padded = max(steps - available, 0)
 
-    roles = _agents_at(log, current_frame, include_ego, path)
+    roles = _agents_at(log, current_frame, include_ego, path, given_ids)
     if not roles:
         raise ValueError(f"{path} has no road user on the scene at row {current_index}")
     ids = [given_ids.get(role, object_id_of(role)) for _, role in roles]
@@ -366,7 +426,8 @@ def trajectory_log_to_rollout(
             positions[row] = positions[row - 1]
             headings[row] = headings[row - 1]
         states = log.states(frame)
-        on_row, _ = _roles_at(log, states, frame, include_ego, path, agent_roles)
+        # An agent whose pose or box is unknown on the row is not on it.
+        on_row, _, _ = _roles_at(log, states, frame, include_ego, path, agent_roles)
         found = [on_row.get(role) for _, role in roles]
         here = np.array([f is not None for f in found], dtype=bool)
         if not here.any():
