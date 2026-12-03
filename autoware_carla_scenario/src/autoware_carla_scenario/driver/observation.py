@@ -36,6 +36,7 @@ __all__ = [
     "camera_extrinsics_to_rig",
     "encode_frame_jpeg",
     "ego_observation",
+    "ego_observations",
     "lidar_points_to_rig",
     "rear_axle_offset",
     "RouteLine",
@@ -43,6 +44,7 @@ __all__ = [
     "route_waypoints_in_rig",
     "sensor_pose_in_rig",
     "to_local_pose",
+    "to_local_pose_3d",
     "to_local_vector",
 ]
 
@@ -113,6 +115,44 @@ def to_local_pose(
     yaw = -math.radians(transform.rotation.yaw)
     pose = Pose.from_xyz_yaw(
         transform.location.x, -transform.location.y, transform.location.z, yaw
+    )
+    if rear_axle_offset_m == 0.0:
+        return pose
+    shift = Pose.from_xyz_yaw(rear_axle_offset_m, 0.0, 0.0, 0.0)
+    return pose @ shift
+
+
+def to_local_pose_3d(
+    transform: "carla.Transform", rear_axle_offset_m: float = 0.0
+) -> Pose:
+    """Return the right-handed local pose of a CARLA transform, with its full rotation.
+
+    :func:`to_local_pose` keeps the yaw only (the driver contract's rig sits on the
+    ground); this keeps the roll and the pitch too, as a ROS 2 ``base_link`` does.
+    CARLA's ``yaw * pitch * roll`` rotation, rebuilt in the right-handed frame, is the
+    same rotation with the yaw and pitch negated and the roll kept, as in
+    :func:`camera_extrinsics_to_rig`.
+
+    Args:
+        transform: CARLA actor transform.
+        rear_axle_offset_m: Signed offset along the vehicle's own forward axis (its
+            body x, pitched and rolled with it) from the actor origin to the rig
+            origin.  Negative values move the origin backwards.
+    """
+    rotation = camera_extrinsics_to_rig(
+        0.0,
+        0.0,
+        0.0,
+        transform.rotation.roll,
+        transform.rotation.pitch,
+        transform.rotation.yaw,
+    )
+    pose = Pose(
+        np.array(
+            [transform.location.x, -transform.location.y, transform.location.z],
+            dtype=np.float64,
+        ),
+        rotation.quat_xyzw,
     )
     if rear_axle_offset_m == 0.0:
         return pose
@@ -319,12 +359,70 @@ def ego_observation(
         timestamp_us: Simulation time of this observation.
         rear_axle_offset_m: Offset from the actor origin to the rig origin.
     """
-    pose = to_local_pose(actor.get_transform(), rear_axle_offset_m)
-    rotation = pose.rotation_matrix
+    return _observation_at(
+        to_local_pose(actor.get_transform(), rear_axle_offset_m),
+        actor.get_velocity(),
+        actor.get_acceleration(),
+        actor.get_angular_velocity(),
+        timestamp_us,
+        rear_axle_offset_m,
+    )
 
+
+def ego_observations(
+    actor: "carla.Actor", timestamp_us: int, rear_axle_offset_m: float = 0.0
+) -> Tuple[EgoObservation, EgoObservation]:
+    """Return :func:`ego_observation`'s observation and its full-3D counterpart.
+
+    The first is :func:`ego_observation`'s, field for field.  The second is the
+    ego's ``base_link`` as ROS 2 has it: the pose with its roll and pitch
+    (:func:`to_local_pose_3d`, the rear-axle offset along the vehicle's own,
+    pitched, x axis), and the velocities and the acceleration rotated into that
+    frame by the full rotation, so on a grade the forward speed is all along
+    ``x``.  The actor is read once for both.
+
+    Args:
+        actor: The ego vehicle actor.
+        timestamp_us: Simulation time of this observation.
+        rear_axle_offset_m: Offset from the actor origin to the rig origin.
+    """
+    transform = actor.get_transform()
     velocity = actor.get_velocity()
     acceleration = actor.get_acceleration()
     angular = actor.get_angular_velocity()
+    return (
+        _observation_at(
+            to_local_pose(transform, rear_axle_offset_m),
+            velocity,
+            acceleration,
+            angular,
+            timestamp_us,
+            rear_axle_offset_m,
+        ),
+        _observation_at(
+            to_local_pose_3d(transform, rear_axle_offset_m),
+            velocity,
+            acceleration,
+            angular,
+            timestamp_us,
+            rear_axle_offset_m,
+        ),
+    )
+
+
+def _observation_at(
+    pose: Pose,
+    velocity: "carla.Vector3D",
+    acceleration: "carla.Vector3D",
+    angular: "carla.Vector3D",
+    timestamp_us: int,
+    rear_axle_offset_m: float,
+) -> EgoObservation:
+    """The ego's observation at *pose*, its world vectors rotated into its frame.
+
+    See :func:`ego_observation`.
+    """
+    rotation = pose.rotation_matrix
 
     linear_local = to_local_vector(velocity.x, velocity.y, velocity.z)
     accel_local = to_local_vector(acceleration.x, acceleration.y, acceleration.z)

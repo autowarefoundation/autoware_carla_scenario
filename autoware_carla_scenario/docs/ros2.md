@@ -76,7 +76,7 @@ CARLA's `/clock` carries, which is what nodes with `use_sim_time` read.
 | --- | --- | --- |
 | `kinematic_state_topic` (`/localization/kinematic_state`) | `nav_msgs/Odometry` | pose in `frame_id`, twist in `child_frame_id` |
 | `steering_status_topic` (`/vehicle/status/steering_status`) | `autoware_vehicle_msgs/SteeringReport` | front tyre angle, positive to the left |
-| `speed_topic` (`/vehicle/speed`) | `std_msgs/Float64` | ground speed, m/s: a magnitude, never negative, even while a `control` source reverses the ego (the odometry's twist is signed) |
+| `speed_topic` (`/vehicle/speed`) | `std_msgs/Float64` | speed along the grade (the 3D norm of the odometry's linear twist), m/s: a magnitude, never negative, even while a `control` source reverses the ego (the odometry's twist is signed) |
 | `clock_topic` (off) | `rosgraph_msgs/Clock` | for a CARLA server built without ROS 2 |
 | `turn_indicators_report_topic` (`/vehicle/status/turn_indicators_status`) | `autoware_vehicle_msgs/TurnIndicatorsReport` | the indicators the ego shows (hazard, both lit, reports as off, as the report has no hazard) |
 
@@ -86,12 +86,28 @@ sources' and the cameras' -- is checked as the config is read: a ROS 2 name, abs
 or relative (taken from the root namespace), made of `A-Z`, `a-z`, `0-9`, `_` and `/`,
 with no `//`, no trailing `/` and no token starting with a digit. A private name (`~`)
 or a substitution (`{node}`) is refused too: a ROS 2 node expands those, and the entity
-is not one. The pose is in the right-handed local frame --
-CARLA's world with `y` flipped, as CARLA's own ROS 2 interface publishes it -- with
-its origin on the rear axle, Autoware's `base_link` (`rear_axle_offset_m`, derived
-from the wheels, else the box, when `null`). The run's [trajectory log](trajectory_log.md)
-(its `rear_axle` record) and [T4 dataset](t4_dataset.md) put the ego's `base_link`
-there too.
+is not one.
+
+The pose is in the right-handed local frame -- CARLA's world with `y` flipped, as
+CARLA's own ROS 2 interface publishes it -- with its origin on the rear axle,
+Autoware's `base_link` (`rear_axle_offset_m`, derived from the wheels, else the box,
+when `null`, and taken along the vehicle's own `x` axis, pitched and rolled with it).
+The run's [trajectory log](trajectory_log.md) (its `rear_axle` record) and
+[T4 dataset](t4_dataset.md) put the ego's `base_link` there too.
+
+The orientation is the full rotation, roll, pitch and yaw (#2829): CARLA's yaw and
+pitch are negated and its roll kept, the conversion a camera mount gets too. CARLA's
+nose up is a positive pitch, so a climb is a negative ROS pitch about `y`: the slope
+Autoware's longitudinal controller reads. The twist, linear and angular, is in
+`base_link` with that full rotation: driving up a grade, the speed is along `x`, none
+along `z`. The trajectory follower still tracks plans by the yaw only, on the ground,
+as for an [external driver policy](driver_interface.md).
+
+!!! note "Check the pitch sign once"
+    The conversion follows CARLA's documented `Transform` matrix. CARLA UE5 builds
+    have differed in the signs of pitch and roll in it, so check the odometry's pitch
+    sign once on a live server (it is negative going uphill) before relying on
+    Autoware's slope compensation.
 
 Cameras and `/clock` are CARLA's to publish when the server is built with ROS 2. For a
 server built without it, the entity publishes them as well:
@@ -108,7 +124,11 @@ A camera in `cameras` takes the rendering and mount fields of a
 numbers (`960`, or `960.0` kept as the int `960`, so CARLA is given
 `image_size_x="960"`; not `960.5`, a bool or a string), `fps` positive and
 finite, `fov` in (0, 180) degrees, and the mount finite. A camera out of these bounds is
-refused as the config is read, not when it attaches after the ego spawned. As a driver
+refused as the config is read, not when it attaches after the ego spawned.
+
+Two cameras whose images carry one `frame_id` -- a camera's `frame_id`, else its
+`logical_id` -- are refused too (`camera frame ids must be unique`): they would give
+one frame two mounts. As a driver
 camera's, its frame period is rounded to whole 0.05 s ticks: `fps` above 20 publishes at
 20 Hz, and an `fps` whose `1 / fps` is not a whole number of ticks (`15`) alternates
 between the two around it, 50 or 100 ms apart; the run warns once as the config is read,
@@ -382,6 +402,9 @@ installed. They are written in XCDR1, the representation `rmw_cyclonedds_cpp` wr
   been checked against a server yet. A camera in `cameras` is published under the
   `topic` it names, whatever the role name.
 * A camera in `cameras` publishes no `sensor_msgs/CameraInfo`.
+* No TF is published: nothing goes on `/tf` or `/tf_static`, neither `map` to
+  `base_link` nor `base_link` to a camera. Stock Autoware nodes that look the ego up
+  in TF need it from elsewhere (a node that broadcasts the odometry's pose, say).
 * Commands are read in the local frame `frame_id` names; nothing transforms a plan
   published in another frame (a Lanelet2 `map`, say).
 * The ego publishes no acceleration (`/localization/acceleration`), no

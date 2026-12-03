@@ -8,6 +8,7 @@ simulation run.
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict
 
@@ -131,6 +132,63 @@ def test_camera_topics_must_be_unique() -> None:
     camera = Ros2CameraConfig(topic="/carla/hero/main_cam/image")
     with pytest.raises(ValueError, match="camera topics must be unique"):
         Ros2EgoConfig(cameras=(camera, camera))
+
+
+@pytest.mark.parametrize(
+    ("cameras", "frame_ids"),
+    [
+        # Both default to logical_id "camera", the frame id they publish.
+        ([{"topic": "/a"}, {"topic": "/b"}], ["camera", "camera"]),
+        # Distinct logical ids, one explicit frame id.
+        (
+            [
+                {"topic": "/a", "logical_id": "a", "frame_id": "cam"},
+                {"topic": "/b", "logical_id": "b", "frame_id": "cam"},
+            ],
+            ["cam", "cam"],
+        ),
+        # One's logical id is the other's frame id.
+        (
+            [
+                {"topic": "/a", "logical_id": "front"},
+                {"topic": "/b", "logical_id": "b", "frame_id": "front"},
+            ],
+            ["front", "front"],
+        ),
+    ],
+)
+def test_camera_frame_ids_must_be_unique(cameras, frame_ids) -> None:
+    """#2829: two cameras' images would carry one ``header.frame_id`` from two
+    mounts."""
+    with pytest.raises(
+        ValueError,
+        match=rf"^camera frame ids must be unique, got {re.escape(repr(frame_ids))}$",
+    ):
+        Ros2EgoConfig.from_mapping({"cameras": cameras})
+
+
+def test_cameras_with_one_logical_id_and_distinct_frame_ids_are_accepted() -> None:
+    config = Ros2EgoConfig.from_mapping(
+        {
+            "cameras": [
+                {"topic": "/a", "frame_id": "cam_front"},
+                {"topic": "/b", "frame_id": "cam_rear"},
+            ]
+        }
+    )
+    assert [c.header_frame_id for c in config.cameras] == ["cam_front", "cam_rear"]
+
+
+def test_cameras_with_distinct_logical_ids_are_accepted() -> None:
+    config = Ros2EgoConfig.from_mapping(
+        {
+            "cameras": [
+                {"topic": "/a", "logical_id": "front"},
+                {"topic": "/b", "logical_id": "rear"},
+            ]
+        }
+    )
+    assert [c.header_frame_id for c in config.cameras] == ["front", "rear"]
 
 
 @pytest.mark.parametrize(

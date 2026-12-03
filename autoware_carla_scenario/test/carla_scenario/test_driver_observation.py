@@ -22,11 +22,13 @@ from autoware_carla_scenario.driver.observation import (
     AccelerationEstimate,
     camera_extrinsics_to_rig,
     ego_observation,
+    ego_observations,
     encode_frame_jpeg,
     rear_axle_offset,
     route_reference_trajectory,
     route_waypoints_in_rig,
     to_local_pose,
+    to_local_pose_3d,
     to_local_vector,
 )
 
@@ -1121,3 +1123,139 @@ def test_reset_starts_the_estimate_from_rest() -> None:
     estimate(_moving(50_000, 5.0))
     estimate.reset()
     assert estimate(_moving(100_000, 5.0)).linear_acceleration[0] == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Full-3D base_link (#2829): the ROS 2 entity's odometry
+# ---------------------------------------------------------------------------
+
+
+def _carla_matrix(x, y, z, roll, pitch, yaw) -> np.ndarray:
+    """CARLA's ``Transform.get_matrix()`` (left-handed, degrees)."""
+    cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    cr, sr = math.cos(math.radians(roll)), math.sin(math.radians(roll))
+    cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
+    return np.array(
+        [
+            [cp * cy, cy * sp * sr - sy * cr, -cy * sp * cr - sy * sr, x],
+            [cp * sy, sy * sp * sr + cy * cr, -sy * sp * cr + cy * sr, y],
+            [sp, -cp * sr, cp * cr, z],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    )
+
+
+_FLIP = np.diag([1.0, -1.0, 1.0])
+
+
+def _tilted_actor(rng: np.random.Generator):
+    x, y, z = rng.uniform(-50.0, 50.0, 3)
+    roll, pitch = rng.uniform(-35.0, 35.0, 2)
+    yaw = rng.uniform(-180.0, 180.0)
+    matrix = _carla_matrix(x, y, z, roll, pitch, yaw)
+    body_v = rng.uniform(-12.0, 12.0, 3)
+    body_w_deg = rng.uniform(-45.0, 45.0, 3)
+    body_a = rng.uniform(-4.0, 4.0, 3)
+    world_v, world_w, world_a = (
+        matrix[:3, :3] @ v for v in (body_v, body_w_deg, body_a)
+    )
+    actor = MagicMock()
+    actor.get_transform.return_value = SimpleNamespace(
+        location=SimpleNamespace(x=x, y=y, z=z),
+        rotation=SimpleNamespace(roll=roll, pitch=pitch, yaw=yaw),
+    )
+    actor.get_velocity.return_value = SimpleNamespace(
+        x=world_v[0], y=world_v[1], z=world_v[2]
+    )
+    actor.get_acceleration.return_value = SimpleNamespace(
+        x=world_a[0], y=world_a[1], z=world_a[2]
+    )
+    actor.get_angular_velocity.return_value = SimpleNamespace(
+        x=world_w[0], y=world_w[1], z=world_w[2]
+    )
+    return actor, matrix, body_v, np.radians(body_w_deg), body_a
+
+
+def test_to_local_pose_3d_matches_carlas_transform_matrix() -> None:
+    rng = np.random.default_rng(28291)
+    for _ in range(200):
+        actor, matrix, *_ = _tilted_actor(rng)
+        offset = float(rng.uniform(-2.5, 0.5))
+        pose = to_local_pose_3d(actor.get_transform(), offset)
+        np.testing.assert_allclose(
+            pose.rotation_matrix, _FLIP @ matrix[:3, :3] @ _FLIP, atol=1e-12
+        )
+        # The rear-axle offset along CARLA's own (pitched, rolled) body x.
+        rear = (matrix @ np.array([offset, 0.0, 0.0, 1.0]))[:3]
+        np.testing.assert_allclose(pose.position, _FLIP @ rear, atol=1e-9)
+
+
+def test_to_local_pose_3d_is_to_local_pose_on_level_ground() -> None:
+    transform = _transform(x=3.0, y=-4.0, z=1.0, yaw=37.0)
+    flat, full = to_local_pose(transform, -1.4), to_local_pose_3d(transform, -1.4)
+    np.testing.assert_allclose(full.position, flat.position, atol=1e-12)
+    np.testing.assert_allclose(full.rotation_matrix, flat.rotation_matrix, atol=1e-12)
+
+
+def test_ego_observations_base_link_is_the_full_3d_body_frame() -> None:
+    rng = np.random.default_rng(28292)
+    for _ in range(200):
+        actor, matrix, body_v, body_w, body_a = _tilted_actor(rng)
+        offset = float(rng.uniform(-2.5, 0.5))
+        _, base_link = ego_observations(actor, 7, offset)
+        lever = np.cross(body_w, [offset, 0.0, 0.0])
+        np.testing.assert_allclose(
+            base_link.linear_velocity, _FLIP @ (body_v + lever), atol=1e-9
+        )
+        # Angular velocity is a pseudovector: the mirror flips its sign too.
+        np.testing.assert_allclose(
+            base_link.angular_velocity, -_FLIP @ body_w, atol=1e-12
+        )
+        np.testing.assert_allclose(
+            base_link.linear_acceleration, _FLIP @ body_a, atol=1e-9
+        )
+        assert base_link.timestamp_us == 7
+        assert base_link.speed_mps == pytest.approx(
+            float(np.linalg.norm(body_v + lever))
+        )
+
+
+def test_ego_observations_first_is_ego_observation_exactly() -> None:
+    """The driver contract's yaw-only observation is unchanged, bit for bit."""
+    rng = np.random.default_rng(28293)
+    for _ in range(50):
+        actor, *_ = _tilted_actor(rng)
+        offset = float(rng.uniform(-2.5, 0.5))
+        flat, _ = ego_observations(actor, 11, offset)
+        expected = ego_observation(actor, 11, offset)
+        for name in ("linear_velocity", "angular_velocity", "linear_acceleration"):
+            assert np.array_equal(getattr(flat, name), getattr(expected, name))
+        assert np.array_equal(flat.pose.position, expected.pose.position)
+        assert np.array_equal(flat.pose.quat_xyzw, expected.pose.quat_xyzw)
+        assert flat.speed_mps == expected.speed_mps
+        assert flat.timestamp_us == expected.timestamp_us
+
+
+def test_ego_observation_stays_yaw_only_on_a_grade() -> None:
+    """The driver contract's rig sits on the ground: a pitched, rolled actor
+    still gets a yaw-only pose (the issue #2829 repro, on the driver side)."""
+    matrix = _carla_matrix(0.0, 0.0, 0.0, 5.0, 10.0, 0.0)
+    velocity = matrix[:3, :3] @ np.array([10.0, 0.0, 0.0])
+    actor = MagicMock()
+    actor.get_transform.return_value = SimpleNamespace(
+        location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        rotation=SimpleNamespace(roll=5.0, pitch=10.0, yaw=0.0),
+    )
+    actor.get_velocity.return_value = SimpleNamespace(
+        x=velocity[0], y=velocity[1], z=velocity[2]
+    )
+    actor.get_acceleration.return_value = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+    actor.get_angular_velocity.return_value = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+    flat = ego_observation(actor, 0, -1.4)
+    np.testing.assert_allclose(flat.pose.quat_xyzw, [0.0, 0.0, 0.0, 1.0], atol=1e-12)
+    np.testing.assert_allclose(flat.pose.position, [-1.4, 0.0, 0.0], atol=1e-12)
+    np.testing.assert_allclose(
+        flat.linear_velocity,
+        [10.0 * math.cos(math.radians(10)), 0.0, 10.0 * math.sin(math.radians(10))],
+        atol=1e-9,
+    )
