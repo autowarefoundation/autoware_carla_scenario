@@ -207,6 +207,52 @@ def test_a_relation_reads_a_derived_key_and_a_default() -> None:
     assert {_value(case, _V) for case in expand_sweep(sweep, None)} == {"10", "20"}
 
 
+@pytest.mark.parametrize(
+    "override", ["scenario.params.cap=null", "~scenario.params.cap"]
+)
+def test_an_override_to_null_leaves_a_relation_to_the_default(override: str) -> None:
+    # A null config key reads sweep.defaults (the document's default); a
+    # run override setting it to null, or deleting it, does the same.
+    sweep = _ccrs(
+        defaults={"scenario.params.cap": 20}, relations=[f"{_V} <= scenario.params.cap"]
+    )
+    cases = expand_sweep(sweep, None, [override])
+    assert {_value(case, _V) for case in cases} == {"10", "20"}
+
+
+@pytest.mark.parametrize("value", ["inf", "[30]"])
+def test_an_override_no_relation_can_read_is_refused_despite_a_default(
+    value: str,
+) -> None:
+    sweep = _ccrs(
+        defaults={"scenario.params.cap": 20}, relations=[f"{_V} <= scenario.params.cap"]
+    )
+    with pytest.raises(ValueError, match="names scenario.params.cap, which is neither"):
+        expand_sweep(sweep, None, [f"scenario.params.cap={value}"])
+
+
+def test_an_override_to_null_leaves_a_drawn_relation_to_the_default() -> None:
+    sweep = {
+        "constraints": {"scenario.gap_m": [{"type": "uniform", "low": 1, "high": 9}]},
+        "defaults": {"scenario.params.cap": 3},
+        "relations": ["scenario.gap_m <= scenario.params.cap"],
+        "samples": 5,
+    }
+    cases = expand_sweep(sweep, None, ["scenario.params.cap=null"])
+    assert len(cases) == 5
+    assert all(float(_value(case, "scenario.gap_m")) <= 3 for case in cases)
+
+
+def test_an_override_to_null_leaves_a_tag_to_the_default() -> None:
+    sweep = _ccrs(
+        defaults={"scenario.params.cap": 20},
+        tags={"slow": f"{_V} <= scenario.params.cap"},
+        case_tags_filter=["slow"],
+    )
+    cases = expand_sweep(sweep, None, ["scenario.params.cap=null"])
+    assert {_value(case, _V) for case in cases} == {"10", "20"}
+
+
 def test_an_override_may_not_set_a_key_the_grid_sets() -> None:
     with pytest.raises(ValueError, match="the sweep's grid sets"):
         expand_sweep(_ccrs(), None, [f"{_V}=50"])

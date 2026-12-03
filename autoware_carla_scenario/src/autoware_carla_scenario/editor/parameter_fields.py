@@ -207,6 +207,24 @@ def _values(text: Any, row: int) -> list[float]:
     return values
 
 
+def _unique_key(
+    seen: dict[str, int], key: str, row: int, table: str, noun: str
+) -> None:
+    """Record that row *row* of the *table* rows names *key*; refuse a
+    second row naming it (a blank one too), which would replace the first
+    in the sweep's mapping without a word (#2877)."""
+    first = seen.get(key)
+    if first is not None:
+        named = f"the {noun} {key!r}" if key else f"no {noun}"
+        hint = (
+            f"name the {noun} of each row (a row added names none until then)"
+            if not key
+            else f"give each row its own {noun}"
+        )
+        raise ValueError(f"{table} rows {first} and {row} both name {named}: {hint}")
+    seen[key] = row
+
+
 def sweep_from_rows(
     rows: Mapping[str, list[dict[str, Any]]],
     samples: Optional[int],
@@ -217,15 +235,21 @@ def sweep_from_rows(
 
     A row naming no parameter or tag, or holding no expression, is kept as
     written: the validator names it, and the row's own button removes it.
+    Two rows of a table naming the same parameter or tag (two naming none
+    included) are refused: the sweep keeps one of each, and the second would
+    replace the first without a word (#2877).
 
     Raises:
-        ValueError: For a values cell that is no number.
+        ValueError: For a values cell that is no number, or two rows of a
+            table naming the same parameter or tag.
     """
     from ..authoring.models import DocumentSweep  # noqa: PLC0415 -- pydantic
 
     constraints: dict[str, list[dict[str, Any]]] = {}
+    grid_names: dict[str, int] = {}
     for index, row in enumerate(rows.get("sweep_grid", []), start=1):
         name = str(row.get("parameter") or "")
+        _unique_key(grid_names, name, index, "Values", "parameter")
         kind = str(row.get("kind") or "values")
         item: dict[str, Any] = {"type": kind}
         if kind == "values":
@@ -238,17 +262,21 @@ def sweep_from_rows(
                 if row.get(key) is not None:
                     item[key] = row[key]
         constraints[name] = [item]
-    derived = {
-        str(row.get("parameter") or ""): str(row.get("expression") or "")
-        for row in rows.get("sweep_derived", [])
-    }
+    derived: dict[str, str] = {}
+    derived_names: dict[str, int] = {}
+    for index, row in enumerate(rows.get("sweep_derived", []), start=1):
+        name = str(row.get("parameter") or "")
+        _unique_key(derived_names, name, index, "Derived", "parameter")
+        derived[name] = str(row.get("expression") or "")
     relations = [
         str(row.get("condition") or "") for row in rows.get("sweep_relations", [])
     ]
-    tags = {
-        str(row.get("tag") or ""): str(row.get("condition") or "")
-        for row in rows.get("sweep_tags", [])
-    }
+    tags: dict[str, str] = {}
+    tag_names: dict[str, int] = {}
+    for index, row in enumerate(rows.get("sweep_tags", []), start=1):
+        tag = str(row.get("tag") or "")
+        _unique_key(tag_names, tag, index, "Tags", "tag")
+        tags[tag] = str(row.get("condition") or "")
     sweep = DocumentSweep(
         constraints=constraints,
         derived=derived,

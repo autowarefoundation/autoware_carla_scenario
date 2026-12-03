@@ -33,7 +33,8 @@ cell of a test protocol's matrix, as Euro NCAP writes its CCRs tests::
   value meets with probability 0.
 * ``defaults`` hold the value of a key that neither the case nor the config
   sets -- a document parameter's default, whose config key is ``null``
-  ("the document's") -- for ``derived``, ``tags``, ``relations`` and a route
+  ("the document's"), or which a run's override sets to null (``key=null``,
+  ``~key``) -- for ``derived``, ``tags``, ``relations`` and a route
   search's expressions to read.  A run does not see them.
 * ``tags`` name conditions (the relations' grammar); every case carries the
   tags that hold for it as ``scenario.case_tags=[...]`` -- a config with
@@ -289,11 +290,14 @@ def case_values(
     keys: Sequence[str],
     overrides: Sequence[str],
     config_value: Callable[[str], Any] | None,
+    defaults: Mapping[str, Any],
 ) -> Callable[[str], Any]:
     """A reader of a case's value at a key: what *overrides* (the case's,
     then the run's; the last setting it wins) set it to, as Hydra reads
     them, else *config_value*'s, else ``None``.  Only *keys* are read out of
-    the overrides."""
+    the overrides.  An override setting a key to null (or deleting it)
+    leaves it to the document's default, as a null config value does:
+    *defaults*' value (``sweep.defaults``), else ``None``."""
     from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
         OverridesParser,
     )
@@ -310,7 +314,8 @@ def case_values(
 
     def value(key: str) -> Any:
         if key in found:
-            return found[key]
+            held = found[key]
+            return defaults.get(key) if held is None else held
         return config_value(key) if config_value is not None else None
 
     return value
