@@ -120,6 +120,23 @@ jobs:
           typecheck-${{ runner.arch }}-${{ matrix.python-version }}-${{ matrix.shard }}-
           typecheck-${{ runner.arch }}-${{ matrix.python-version }}-
 
+    # The library compile (test_the_checked_modules_compile) is one Codon
+    # process of all the checked modules, some 14-15 GB at 5.3 million
+    # characters, run alone on a 16 GB runner. With the image's small swap
+    # the runner thrashed until it was lost ("lost communication with the
+    # server") whenever a change missed that verdict (#2861). Swap lets the
+    # build finish, more slowly, instead.
+    - name: Give the Codon compiles swap
+      if: env.CODON == 'true'
+      run: |
+        sudo swapoff -a
+        sudo rm -f /mnt/swapfile
+        sudo fallocate -l 16G /mnt/swapfile
+        sudo chmod 600 /mnt/swapfile
+        sudo mkswap /mnt/swapfile
+        sudo swapon /mnt/swapfile
+        free -h
+
     # -n logical: one worker a vCPU. `auto` counts physical cores, two on the
     # x86_64 runner (four vCPUs), so the Codon leg ran on half the machine.
     # worksteal: the Codon compiles take ~11 s a test, and with the default

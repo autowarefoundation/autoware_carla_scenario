@@ -651,12 +651,18 @@ def _resolve_vertices(
 ) -> ResolvedTrajectory:
     """:func:`resolve_trajectory` with the resolver decided; *ways* the
     points to follow between each vertex and the next (:func:`_lane_ways`;
-    none, or fewer lists than stretches, for straight lines)."""
+    none, or fewer lists than stretches, for straight lines), which the
+    resolved trajectory holds among its points, saying where the written
+    vertices are (``vertex_points``)."""
     xs: list[float] = []
     ys: list[float] = []
     zs: list[Optional[float]] = []
     yaws: list[Optional[float]] = []
+    # Where each written vertex goes among the points, the ones that follow
+    # the lanes between them included (#2860).
+    written: list[int] = []
     for index, vertex in enumerate(trajectory.vertices):
+        written.append(len(xs))
         try:
             x, y, z, yaw = resolve(vertex.position)
         except ValueError as exc:
@@ -710,5 +716,11 @@ def _resolve_vertices(
     if trajectory.is_timed:
         times = [float(vertex.time) for vertex in trajectory.vertices]  # type: ignore[arg-type]
     return ResolvedTrajectory(
-        xs=xs, ys=ys, zs=heights, yaws=yaws, times=times, closed=trajectory.closed
+        xs=xs,
+        ys=ys,
+        zs=heights,
+        yaws=yaws,
+        times=times,
+        closed=trajectory.closed,
+        vertex_points=written,
     )
