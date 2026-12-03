@@ -225,25 +225,39 @@ def test_an_equality_is_met_by_drawing_one_after_another() -> None:
     assert len({_values(c)["a.y"] for c in cases}) > 1
 
 
-def test_a_case_s_sequential_draw_does_not_depend_on_the_draws_before_it() -> None:
-    # The first draw fails the rejection loop and marks the case's constants
-    # sequential; a later draw skips the loop.  The same rng gives the same
-    # values either way, so a case keeps its values whichever cases come
-    # before it in the sweep (#2868).
+@pytest.mark.parametrize(
+    "relations",
+    [
+        # An equality: the rejection loop never passes.
+        ["a.x == a.y"],
+        # A narrow region: it passes for most rngs and fails for a few (#2868).
+        ["a.x - a.y < 0.002", "a.y - a.x < 0.002"],
+    ],
+)
+def test_a_case_s_draw_does_not_depend_on_the_draws_before_it(
+    relations: list[str],
+) -> None:
+    # A draw that fails the rejection loop marks the case's constants; the
+    # same rng gives the same values whether or not such a draw came first,
+    # so a case keeps its values whichever cases come before it (#2868).
     def solver() -> RelationSolver:
         return RelationSolver(
-            parse_relations(["a.x == a.y"]),
+            parse_relations(relations),
             {
                 "a.x": UniformDistribution(0.0, 1.0),
                 "a.y": UniformDistribution(0.0, 1.0),
             },
         )
 
-    alone = solver().draw({}, random.Random(7))
+    seeds = range(2000, 2040)
+    alone = [solver().draw({}, random.Random(seed)) for seed in seeds]
     shared = solver()
-    shared.draw({}, random.Random(3))
+    for seed in range(100):
+        shared.draw({}, random.Random(seed))
+        if shared._case({}).sequential:
+            break
     assert shared._case({}).sequential
-    assert shared.draw({}, random.Random(7)) == alone
+    assert [shared.draw({}, random.Random(seed)) for seed in seeds] == alone
 
 
 @pytest.mark.parametrize(
