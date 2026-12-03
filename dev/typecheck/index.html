@@ -5231,8 +5231,8 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-374 of the package's 515
-modules (73%; about 131,100 of
+375 of the package's 516
+modules (73%; about 131,400 of
 222,300 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
@@ -5351,7 +5351,7 @@ tooling around a run that need nothing Codon lacks. A checked package's
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 374 CHECKED modules</summary>
+<summary>The 375 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5943,6 +5943,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>driver</code></td>
 <td>connect the ego vehicle to an external driving policy.</td>
+</tr>
+<tr>
+<td><code>driver.autoware_lateral_config</code></td>
+<td>The settings of Autoware's lateral control chain (driver.autoware_lateral).</td>
 </tr>
 <tr>
 <td><code>driver.base</code></td>
@@ -6859,7 +6863,7 @@ with the first paragraph of its docstring:</p>
 </tbody>
 </table>
 </details>
-<p>219 functions and methods of those modules are <code>UNCALLED</code>
+<p>220 functions and methods of those modules are <code>UNCALLED</code>
 (73 of them protected helpers, see <em>What is
 compiled</em> below). Most of them build or read values of mixed or unknown
 types: a condition's <code>get_details()</code> or a backend's <code>describe()</code> (a
@@ -6872,7 +6876,7 @@ Codon 0.19 cannot call them with (it fails on a <code>Union</code> in a paramete
 annotation, <code>union already sealed</code>, so the checker drops one). Some are
 compiled through their callers all the same. Each is listed with its reason:</p>
 <details class="note">
-<summary>The 219 UNCALLED functions and methods, and why</summary>
+<summary>The 220 UNCALLED functions and methods, and why</summary>
 <ul>
 <li><code>actions.background_traffic.LaneletRegion.__init__</code>: takes lanelet constraints as <code>Constraints = Union[Sequence[ConstraintSpec], Mapping[str, Any]]</code>: a sequence of Hydra nodes (<code>Mapping[str, Any]</code>) or parsed constraints (<code>ConstraintSpec = Union[Mapping[str, Any], Any]</code>), or a single mapping, which Codon cannot express; LaneletRegion.__init__ parses them (parse_constraints, itself uncalled), and LaneletRegion.lanelet_ids reads the parsed list in the <code>else</code> branch of <code>if TYPE_CHECKING:</code></li>
 <li><code>actions.background_traffic.TrafficSinkAction.__init__</code>: takes lanelet constraints as <code>Constraints = Union[Sequence[ConstraintSpec], Mapping[str, Any]]</code>: a sequence of Hydra nodes (<code>Mapping[str, Any]</code>) or parsed constraints (<code>ConstraintSpec = Union[Mapping[str, Any], Any]</code>), or a single mapping, which Codon cannot express; LaneletRegion.__init__ parses them (parse_constraints, itself uncalled), and LaneletRegion.lanelet_ids reads the parsed list in the <code>else</code> branch of <code>if TYPE_CHECKING:</code></li>
@@ -6933,6 +6937,7 @@ compiled through their callers all the same. Each is listed with its reason:</p>
 <li><code>coordinate.projection.read_map_origin</code>: reads a YAML mapping of values of any type (<code>Any</code>: numbers, strings, booleans, lists, mappings or None), which Codon cannot express (map_projector_info.yaml); map_origin calls it in the <code>else</code> branch of <code>if TYPE_CHECKING:</code></li>
 <li><code>coordinate.projection.read_projector_info</code>: reads a YAML mapping of values of any type (<code>Any</code>: numbers, strings, booleans, lists, mappings or None), which Codon cannot express (map_projector_info.yaml, with yaml, imported inside it, which Codon does not have); only _projector_info, itself uncalled, and the excluded trajectory_recorder call it</li>
 <li><code>coordinate.projection.read_projector_type</code>: reads a YAML mapping of values of any type (<code>Any</code>: numbers, strings, booleans, lists, mappings or None), which Codon cannot express (map_projector_info.yaml); resolve_projector calls it in the <code>else</code> branch of <code>if TYPE_CHECKING:</code></li>
+<li><code>driver.autoware_lateral_config.LateralChainConfig.from_mapping</code>: takes a Hydra node (<code>Mapping[str, Any]</code>) of mixed value types, which Codon cannot express, checks its keys with utils.config, which reads a dataclass's fields from its class (<code>type</code>), and builds the config with <code>**</code> of a dict; utils.config is imported inside it, so it is not compiled</li>
 <li><code>driver.base.DriverCameraConfig.from_mapping</code>: takes a Hydra node (<code>Mapping[str, Any]</code>) of mixed value types, which Codon cannot express, checks its keys with utils.config, which reads a dataclass's fields from its class (<code>type</code>), and builds the config with <code>**</code> of a dict; utils.config is imported inside it, so it is not compiled</li>
 <li><code>driver.base.DriverCameraLens.from_mapping</code>: takes a Hydra node (<code>Mapping[str, Any]</code>) of mixed value types, which Codon cannot express, checks its keys with utils.config, which reads a dataclass's fields from its class (<code>type</code>), and builds the config with <code>**</code> of a dict; utils.config is imported inside it, so it is not compiled</li>
 <li><code>driver.base.DriverClientConfig.from_mapping</code>: takes a Hydra node (<code>Mapping[str, Any]</code>) of mixed value types, which Codon cannot express, checks its keys with utils.config, which reads a dataclass's fields from its class (<code>type</code>), and builds the config with <code>**</code> of a dict; utils.config is imported inside it, so it is not compiled</li>
@@ -7160,7 +7165,7 @@ the first:</p>
 <li><code>coverage.report</code>: re-exports openodd's coverage merge and report (a Rust extension)</li>
 <li><code>crash_report</code>: imports sentry_sdk and faulthandler, which are neither checked nor modelled; subclasses a log handler and sentry_sdk's transport, and walks an exception's <code>__cause__</code> and <code>__context__</code>, which Codon cannot express; reads its settings off the environment into <code>dict[str, Any]</code> of mixed value types and builds them with <code>dataclasses.replace(..., **values)</code> (<code>read_settings()</code>); the command and script that run a crashed case again (<code>repro_command()</code>, <code>repro_script()</code>) are the checked crash_report_settings's (#2364), the reporter passing its argv, overrides, directory and kept environment, and so are what of that environment repro.sh exports and the case's overrides with the map's source pinned (<code>repro_environment()</code>, <code>pin_map_source()</code>, #2460); the settings, their environment variables and parsers, the size cut, a file's safe name and the environment variables a report keeps (<code>Settings</code>, <code>ITEMS</code>, the <code>*_ENV</code> names, <code>_parse_items()</code>, <code>_parse_size()</code>, <code>_parse_count()</code>, <code>_truncate()</code>, <code>_safe_name()</code>, <code>_ENV_PATTERNS</code>) are the checked crash_report_settings's (#2354), which it re-exports</li>
 <li><code>declarative</code>: imports authoring.builders, authoring.compiler, authoring.models (pydantic) and authoring.persistence (yaml), which are not checked and have no model</li>
-<li><code>driver.autoware_lateral</code>: imports scipy (interpolate.CubicSpline, optimize.least_squares, special.expit), which Codon cannot compile, and yaml inside a function; holds the TSO's optional temporal-consistency weights and the MPC's diagnostics as <code>Dict[str, float]</code> built with <code>**</code> and reads its config's fields by a name held in a variable, through getattr() and dataclasses.fields()</li>
+<li><code>driver.autoware_lateral</code>: imports scipy (interpolate.CubicSpline, optimize.least_squares, special.expit), which Codon cannot compile, and yaml inside a function, and reads the parameter files into values of any type (<code>Dict[str, Any]</code>, <code>_ros_parameters()</code>), which Codon cannot express; holds the TSO's optional temporal-consistency weights and the MPC's diagnostics as <code>Dict[str, float]</code> built with <code>**</code>; the chain's settings, <code>driver.lateral</code>'s config and the controllers and optimizers it names (<code>LateralChainConfig</code>, <code>LATERAL_CONTROLLERS</code>, <code>TRAJECTORY_OPTIMIZERS</code>), the MPC's, its stop handling's and the TSO's parameters (<code>MpcParams</code>, <code>MpcStopParams</code>, <code>TsoParams</code>), the weights the MPC takes at a curvature (<code>_weights()</code>) and its short-segment test (<code>_short_segment()</code>) are the checked driver.autoware_lateral_config's, which it re-exports</li>
 <li><code>driver.egodriver_client</code>: imports grpc, google.protobuf, numpy.typing (<code>NDArray</code>), which Codon's numpy lacks, and carla_driver_interface's contract, policies, server, service, driver, inprocess and protocol, which its model (geometry only) does not declare</li>
 <li><code>driver.hdmap_export</code>: hands the converter's module around as a value (<code>_import_roadgen()</code> returns it, typed <code>Any</code>, or <code>None</code> beside it) and the map it reads as <code>world_map: Any</code>, which Codon cannot express (the model of <code>roadgen</code>, #2312, declares read_opendrive() and the map's read_warnings(), export_ir() and write_read_trace(), which it calls, but not export_clipgt()); export_map() names its scratch directory <code>with tempfile.TemporaryDirectory(...) as scratch</code>, which Codon binds to the manager, not to the directory's name; _can_export() and _export() test for and call the map's exporter by a name held in a variable, through hasattr() and getattr() (<code>export_{name}</code>), which Codon does not compile; _file_digest() reads the file in chunks with the two-argument <code>iter(callable, sentinel)</code>, and Codon's <code>iter()</code> takes one argument; builds the manifest and its format records as <code>Dict[str, Any]</code> of mixed value types, and _known() reads them as <code>Mapping[str, Any]</code>, which Codon cannot express; the file names of a map set, where each format is written (<code>MAP_FORMATS</code>) and map_id_for() are the checked driver.hdmap_files's (#1728), which it re-exports</li>
 <li><code>driver.renderer</code>: imports carla_driver_interface.protocol (the protobuf messages it builds and reads: CarlaRendererData, CarlaActorState, CarlaWeather, TrafficLight, StopPoint, LidarSweep, the TrafficLightState values, and common_pb2's AABB, DynamicState and Vec3), which its model (geometry only) does not declare; and _weather() reads the weather's fields by a name held in a variable, through getattr(), and passes them to CarlaWeather as ** a dict, neither of which Codon compiles; and the velocity it reports for an actor is a measured Vector3 or CARLA's Vector3D in one conditional expression, which Codon cannot type; which light governs the ego and where it stops for it are the checked driver.stop_lines'</li>
