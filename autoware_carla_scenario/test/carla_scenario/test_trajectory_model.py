@@ -1000,6 +1000,64 @@ def _big_square() -> ResolvedTrajectory:
     )
 
 
+class TestWrittenVertices:
+    """Points a resolution adds between the written vertices leave the
+    vertex queries on the vertices as written (#2860)."""
+
+    @staticmethod
+    def _square(vertex_points: Optional[list[int]]) -> ResolvedTrajectory:
+        # A 100 m square, with a point half way along its second side.
+        return ResolvedTrajectory(
+            xs=[0.0, 100.0, 100.0, 100.0, 0.0],
+            ys=[0.0, 0.0, 50.0, 100.0, 100.0],
+            zs=[0.0] * 5,
+            yaws=[None] * 5,
+            closed=True,
+            vertex_points=vertex_points,
+        )
+
+    def test_the_vertex_queries_take_the_written_index(self) -> None:
+        square = self._square([0, 1, 3, 4])
+        assert [square.vertex_distance(i) for i in range(5)] == pytest.approx(
+            [0.0, 100.0, 200.0, 300.0, 400.0]
+        )
+        assert [square.point_distance(i) for i in range(6)] == pytest.approx(
+            [0.0, 100.0, 150.0, 200.0, 300.0, 400.0]
+        )
+        third = square.at_vertex(2)
+        assert (third.x, third.y) == (100.0, 100.0)
+        # The closing vertex: the first again, a lap later, facing as it.
+        closing = square.at_vertex(4)
+        assert (closing.x, closing.y) == (0.0, 0.0)
+        assert closing.yaw == pytest.approx(square.at_vertex(0).yaw)
+
+    def test_the_identity_is_the_default(self) -> None:
+        given = self._square([0, 1, 2, 3, 4])
+        assert given.vertex_points is None
+        assert given == self._square(None)
+        assert self._square([0, 1, 3, 4]) != self._square(None)
+        assert [given.vertex_distance(i) for i in range(6)] == pytest.approx(
+            [given.point_distance(i) for i in range(6)]
+        )
+
+    def test_it_survives_pickling(self) -> None:
+        import pickle
+
+        square = self._square([0, 1, 3, 4])
+        again = pickle.loads(pickle.dumps(square))
+        assert again == square
+        assert again.vertex_distance(2) == pytest.approx(200.0)
+
+    @pytest.mark.parametrize(
+        "vertex_points", [[], [1, 4], [0, 3], [0, 2, 2, 4], [0, 3, 2, 4]]
+    )
+    def test_a_mapping_off_the_points_is_refused(
+        self, vertex_points: list[int]
+    ) -> None:
+        with pytest.raises(ValueError, match="vertex_points"):
+            self._square(vertex_points)
+
+
 # ---------------------------------------------------------------------------
 # Placing a trajectory in CARLA
 # ---------------------------------------------------------------------------

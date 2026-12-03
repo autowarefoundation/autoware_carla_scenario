@@ -369,16 +369,18 @@ class ResolvedTrajectory:
     yaws: List[Optional[float]]
     times: Optional[List[float]]
     closed: bool
+    vertex_points: Optional[List[int]]
 
     def __init__(self, xs: List[float], ys: List[float], zs: List[float],
                  yaws: List[Optional[float]], times: Optional[List[float]] = None,
-                 closed: bool = False):
+                 closed: bool = False, vertex_points: Optional[List[int]] = None):
         self.xs = xs
         self.ys = ys
         self.zs = zs
         self.yaws = yaws
         self.times = times
         self.closed = closed
+        self.vertex_points = vertex_points
 
     @property
     def length(self) -> float:
@@ -396,6 +398,9 @@ class ResolvedTrajectory:
         raise NotImplementedError()
 
     def vertex_distance(self, index: int) -> float:
+        raise NotImplementedError()
+
+    def point_distance(self, index: int) -> float:
         raise NotImplementedError()
 
     def start(self) -> TrajectorySample:

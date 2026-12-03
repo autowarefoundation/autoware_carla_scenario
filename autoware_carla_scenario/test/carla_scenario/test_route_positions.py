@@ -34,6 +34,7 @@ from autoware_carla_scenario import (
     RouteOppositePose,
     RouteProgressCondition,
     RouteRoadsidePose,
+    RoutingAction,
     Trajectory,
     TrajectoryVertex,
 )
@@ -528,6 +529,67 @@ class TestTrajectoriesOnTheRoute:
         )
         with pytest.raises(ValueError, match="vertex 1: .*no lane 3"):
             resolve_trajectory(path, reference=lambda ref: CarlaWorldPose(0, 0, 0, 0))
+
+
+class TestTheWrittenVerticesOfALaneFollowingPath:
+    """A path between route poses on lanes holds the points that follow the
+    lanes between its vertices, yet is indexed by its vertices as written
+    (#2860): from 10 m to 40 m into the route, on W_IN1 then W_IN2."""
+
+    @staticmethod
+    def _path(second: float = 40.0) -> Trajectory:
+        return Trajectory(
+            "route",
+            [
+                TrajectoryVertex(RouteLanePose(ds=10.0, anchor="start")),
+                TrajectoryVertex(RouteLanePose(ds=second, anchor="start")),
+            ],
+        )
+
+    def test_the_written_vertices_are_found_among_the_points(
+        self, loaded: None
+    ) -> None:
+        resolved = resolve_trajectory(self._path())
+        assert len(resolved.xs) == 2 + 14  # every 2 m of the 30 m between
+        assert resolved.vertex_points == [0, 15]
+        assert resolved.vertex_distance(0) == pytest.approx(0.0)
+        assert resolved.vertex_distance(1) == pytest.approx(30.0)
+        assert resolved.point_distance(1) == pytest.approx(2.0)
+        end = resolved.at_vertex(1)
+        assert (end.x, end.y) == pytest.approx((-30.0, 1.75))
+        assert resolved.at_vertex(-1) == resolved.at_vertex(1)
+
+    def test_the_driver_is_sent_to_the_written_goal(self, loaded: None) -> None:
+        action = RoutingAction("npc", trajectory=self._path())
+        action._resolved = resolve_trajectory(self._path())
+        stops = action._stops(False)
+        assert stops[-1] == _approx_pose(rm.W_IN2, 30.0)
+        assert action._stop_vertices == [0, 1]
+        ((_, x0, y0), (_, x1, y1)) = action._mark_points
+        assert (x0, y0, x1, y1) == pytest.approx((-60.0, 1.75, -30.0, 1.75))
+
+    def test_the_pace_marks_are_at_the_written_vertices(self, loaded: None) -> None:
+        action = RoutingAction("npc", trajectory=self._path(), mode=RoutingMode.FOLLOW)
+        action._resolved = resolve_trajectory(self._path())
+        action._begun = True
+        action._observe_run()  # no actor: the marks are laid out all the same
+        assert action._pacer is not None
+        marks = action._pacer._marks
+        assert [mark.vertex for mark in marks] == [0, 1]
+        assert [mark.distance for mark in marks] == pytest.approx([0.0, 30.0])
+
+    def test_a_walk_as_written_goes_to_the_written_vertices(self, loaded: None) -> None:
+        # 6 m apart: near enough to walk as written, with two points between.
+        path = self._path(16.0)
+        action = RoutingAction("npc", trajectory=path)
+        action._resolved = resolve_trajectory(path)
+        assert len(action._resolved.xs) == 4
+        action._start_pose = CarlaWorldPose(-60.0, 1.75, 0.0, 0.0)
+        action._stops(True)
+        track = action._walked_track()
+        assert track is not None
+        assert (track.xs[-1], track.ys[-1]) == pytest.approx((-54.0, 1.75))
+        assert track.length == pytest.approx(6.0)
 
 
 class TestSpawnThenRoute:
