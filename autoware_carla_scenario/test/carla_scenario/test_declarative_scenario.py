@@ -243,6 +243,135 @@ class TestConstruction:
             _scenario(config=config)
         assert str(error.value) == message
 
+    def test_overrides_leave_the_caller_s_document_alone(self) -> None:
+        """#2841: the overrides were written into the passed document, so
+        the next case built from it ran with this case's."""
+        document = new_document()
+        npc = document.entity("npc1")
+        assert npc is not None
+        before = (npc.spawn.lanelet_id, npc.spawn.s.value)
+        overridden = _scenario(
+            document,
+            DeclarativeScenarioConfig(
+                name="cut_in", spawn_overrides={"npc1": {"lanelet_id": 999, "s": 7.0}}
+            ),
+        )
+        moved = overridden.document.entity("npc1")
+        assert moved is not None
+        assert (moved.spawn.lanelet_id, moved.spawn.s.value) == (999, 7.0)
+        assert (npc.spawn.lanelet_id, npc.spawn.s.value) == before
+        plain = _scenario(document, DeclarativeScenarioConfig(name="cut_in"))
+        again = plain.document.entity("npc1")
+        assert again is not None
+        assert (again.spawn.lanelet_id, again.spawn.s.value) == before
+
+    def test_param_overrides_leave_the_caller_s_document_alone(self) -> None:
+        document = new_document()
+        node = document.actions[0]
+        assert node.params["direction"] == "left"
+        config = DeclarativeScenarioConfig(
+            name="cut_in", param_overrides={node.id: {"direction": "right"}}
+        )
+        scenario = _scenario(document, config)
+        overridden = scenario.document.action(node.id)
+        assert overridden is not None
+        assert overridden.params["direction"] == "right"
+        assert node.params["direction"] == "left"
+
+    @staticmethod
+    def _with_a_record(reference: Any) -> Any:
+        from autoware_carla_scenario.authoring.models import ActionNode
+
+        document = new_document()
+        params: dict[str, Any] = {"partner": "ego", "meet": "paths_cross"}
+        if reference is not None:
+            params["partner_reference"] = reference
+        document.actions.append(
+            ActionNode(id="sync", type="arrive_together", actor="npc1", params=params)
+        )
+        return document
+
+    @staticmethod
+    def _reference(scenario: DeclarativeScenario) -> Any:
+        node = scenario.document.action("sync")
+        assert node is not None
+        return node.params.get("partner_reference")
+
+    def test_a_null_sub_field_keeps_a_record_s_value(self) -> None:
+        """#2841: a single record merged ``{**current, **value}``, so a null
+        sub-field overwrote it, where a record list's row skips a null."""
+        config = DeclarativeScenarioConfig(
+            name="cut_in",
+            param_overrides={"sync": {"partner_reference": {"x": None, "y": 0.5}}},
+        )
+        scenario = _scenario(self._with_a_record({"x": 2.3, "y": 0.0}), config)
+        assert self._reference(scenario) == {"x": 2.3, "y": 0.5}
+
+    def test_an_unset_record_takes_only_the_non_null_fields(self) -> None:
+        config = DeclarativeScenarioConfig(
+            name="cut_in",
+            param_overrides={"sync": {"partner_reference": {"x": None, "y": 0.5}}},
+        )
+        scenario = _scenario(self._with_a_record(None), config)
+        assert self._reference(scenario) == {"y": 0.5}
+
+    def test_an_all_null_override_leaves_an_unset_record_unset(self) -> None:
+        config = DeclarativeScenarioConfig(
+            name="cut_in",
+            param_overrides={"sync": {"partner_reference": {"x": None, "y": None}}},
+        )
+        scenario = _scenario(self._with_a_record(None), config)
+        assert self._reference(scenario) is None
+
+    def test_an_ego_spawn_override_is_refused(self) -> None:
+        """#2841: it was written onto the document's ego and changed
+        nothing, the ego spawning from ``ego.spawn_lanelet_id``/``spawn_s``."""
+        ego = new_document().ego
+        assert ego is not None
+        config = DeclarativeScenarioConfig(
+            name="cut_in", spawn_overrides={ego.id: {"lanelet_id": 999}}
+        )
+        with pytest.raises(ValueError) as error:
+            _scenario(config=config)
+        assert str(error.value) == (
+            f"scenario.spawn_overrides.{ego.id} overrides the ego, which spawns "
+            "from ego.spawn_lanelet_id / ego.spawn_s; override those instead"
+        )
+
+    @pytest.mark.parametrize(
+        "override", [{"s": 3.0}, {"lanelet_id": None, "s": 3.0}, {"lanelet_id": 999}]
+    )
+    def test_an_ego_override_with_any_value_is_refused(self, override: Any) -> None:
+        ego = new_document().ego
+        assert ego is not None
+        config = DeclarativeScenarioConfig(
+            name="cut_in", spawn_overrides={ego.id: override}
+        )
+        with pytest.raises(ValueError, match="ego.spawn_lanelet_id / ego.spawn_s"):
+            _scenario(config=config)
+
+    def test_an_all_null_ego_spawn_override_is_no_override(self) -> None:
+        """Every field null is "the document's values", as a null override is."""
+        document = new_document()
+        ego = document.ego
+        assert ego is not None
+        config = DeclarativeScenarioConfig(
+            name="cut_in",
+            spawn_overrides={ego.id: {"lanelet_id": None, "s": None}},
+        )
+        spawned = _scenario(document, config).document.ego
+        assert spawned is not None
+        assert spawned.spawn.lanelet_id == ego.spawn.lanelet_id
+        assert spawned.spawn.s.value == ego.spawn.s.value
+
+    def test_a_null_ego_spawn_override_is_no_override(self) -> None:
+        ego = new_document().ego
+        assert ego is not None
+        config = DeclarativeScenarioConfig(
+            name="cut_in", spawn_overrides={ego.id: None}
+        )
+        assert _scenario(config=config).document.ego is not None
+
     @pytest.mark.parametrize("override", [5, "lanelet", False, [1]])
     def test_a_param_override_that_is_no_mapping_is_refused(
         self, override: Any
