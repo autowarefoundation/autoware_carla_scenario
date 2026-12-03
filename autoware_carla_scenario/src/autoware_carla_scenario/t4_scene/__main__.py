@@ -103,7 +103,7 @@ def _main(argv: Optional[list[str]]) -> int:
         for option, given in (("--lanelet2", args.lanelet2), ("--xodr", args.xodr)):
             if given is not None and not given.is_file():
                 # A usage error up front, not one failure per log.
-                parser.error(f"{option} {given}: no such file")
+                parser.error(f"{option} {given}: not a file")
 
     missing = next((path for path in args.paths if not path.exists()), None)
     if missing is not None:

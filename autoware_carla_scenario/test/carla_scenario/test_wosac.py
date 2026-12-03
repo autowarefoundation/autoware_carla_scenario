@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.resources
 import json
 import logging
 import math
@@ -13,6 +14,7 @@ import tarfile
 from pathlib import Path
 from typing import Any, Optional
 
+import jsonschema
 import numpy as np
 import pytest
 
@@ -87,6 +89,7 @@ def _tick(row: int, *states: list) -> dict:
         "frame": frame,
         "t": round(row * 0.1, 3),
         "actors": list(states),
+        "control": {},
     }
 
 
@@ -384,6 +387,142 @@ def test_an_entity_spawned_later_is_not_an_agent(tmp_path: Path) -> None:
     log = _write_log(tmp_path / "Run.trajectory.jsonl", extra=(spawn,))
     rollout = trajectory_log_to_rollout(log)
     assert [agent.role for agent in rollout.agents] == ["Ego"]
+
+
+# -- unknown values: the schema's nulls (#2837) --------------------------------
+
+_TRAJECTORY_SCHEMA = importlib.resources.files("autoware_carla_scenario").joinpath(
+    "schemas", "trajectory.schema.json"
+)
+#: WOSAC's current row (``CURRENT_INDEX``).
+CURRENT = 10
+
+
+def _valid_nulls(log: Path) -> Path:
+    """*log*, whose actor and tick records -- the ones holding nulls -- the
+    trajectory-log schema allows."""
+    validator = jsonschema.Draft202012Validator(
+        json.loads(_TRAJECTORY_SCHEMA.read_text())
+    )
+    for line in log.read_text().splitlines():
+        record = json.loads(line)
+        if record["type"] in ("actor", "tick"):
+            validator.validate(record)
+    return log
+
+
+def _nulled(
+    actor: dict, row: int, element: int, rows: tuple[int, ...]
+) -> Optional[list]:
+    """The default state, *element* of *actor*'s null on *rows*."""
+    state = _state(actor["id"], float(row), 3.0 * actor["id"])
+    if row in rows:
+        state[element] = None
+    return state
+
+
+def _assert_all_finite(rollout: Any) -> None:
+    for trajectory in _trajectories(rollout.rollouts).values():
+        for name in ("center_x", "center_y", "center_z", "heading"):
+            assert np.isfinite(list(getattr(trajectory, name))).all(), name
+        for name in ("length", "width", "height"):
+            assert np.isfinite(list(getattr(trajectory, name))).all(), name
+    for agent in rollout.agents:
+        assert np.isfinite(agent.current).all()
+    # The sidecar has no null (an orjson NaN) in it.
+    assert "null" not in json.dumps(rollout.metadata()["agents"])
+
+
+@pytest.mark.parametrize("with_boxes", [False, True])
+@pytest.mark.parametrize(
+    "car",
+    [
+        {**CAR, "extent": [2.0, None, 0.7]},
+        {**CAR, "center": [0.0, None, 0.7]},
+    ],
+    ids=["extent", "center"],
+)
+def test_a_road_user_whose_box_is_unknown_is_left_out(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, car: dict, with_boxes: bool
+) -> None:
+    log = _valid_nulls(
+        _write_log(tmp_path / "Run.trajectory.jsonl", actors=(EGO, car, BIKE))
+    )
+    with caplog.at_level(logging.WARNING):
+        rollout = trajectory_log_to_rollout(log, with_boxes=with_boxes)
+    assert [agent.role for agent in rollout.agents] == ["Ego", "cyclist"]
+    assert "leaving out 'npc1' (actor 2)" in caplog.text
+    _assert_all_finite(rollout)
+
+
+@pytest.mark.parametrize("with_boxes", [False, True])
+def test_an_ego_whose_box_is_unknown_is_refused(
+    tmp_path: Path, with_boxes: bool
+) -> None:
+    ego = {**EGO, "extent": [None, 1.0, 0.75]}
+    log = _valid_nulls(_write_log(tmp_path / "Run.trajectory.jsonl", actors=(ego, CAR)))
+    with pytest.raises(ValueError, match=r"'Ego' \(actor 1\).*unknown"):
+        trajectory_log_to_rollout(log, with_boxes=with_boxes)
+    # Left out of the agents, it is not read.
+    rollout = trajectory_log_to_rollout(log, with_boxes=with_boxes, include_ego=False)
+    assert [agent.role for agent in rollout.agents] == ["npc1"]
+    _assert_all_finite(rollout)
+
+
+def test_a_road_user_given_an_object_id_whose_box_is_unknown_is_refused(
+    tmp_path: Path,
+) -> None:
+    car = {**CAR, "center": [0.0, 0.0, None]}
+    log = _valid_nulls(_write_log(tmp_path / "Run.trajectory.jsonl", actors=(EGO, car)))
+    with pytest.raises(ValueError, match=r"'npc1' \(actor 2\).*unknown"):
+        trajectory_log_to_rollout(log, object_ids={"npc1": 7})
+
+
+@pytest.mark.parametrize("element", [1, 2, 3, 6], ids=["x", "y", "z", "yaw"])
+def test_a_null_pose_on_the_current_row_leaves_a_road_user_out_or_refuses_the_ego(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, element: int
+) -> None:
+    def state(actor: dict, row: int) -> Optional[list]:
+        return _nulled(actor, row, element, (CURRENT,) if actor is CAR else ())
+
+    log = _valid_nulls(_write_log(tmp_path / "Run.trajectory.jsonl", state=state))
+    with caplog.at_level(logging.WARNING):
+        rollout = trajectory_log_to_rollout(log, with_boxes=True)
+    assert [agent.role for agent in rollout.agents] == ["Ego"]
+    assert "leaving out 'npc1' (actor 2)" in caplog.text
+    _assert_all_finite(rollout)
+
+    def ego_state(actor: dict, row: int) -> Optional[list]:
+        return _nulled(actor, row, element, (CURRENT,) if actor is EGO else ())
+
+    log = _valid_nulls(_write_log(tmp_path / "Ego.trajectory.jsonl", state=ego_state))
+    with pytest.raises(ValueError, match=r"'Ego' \(actor 1\).*unknown"):
+        trajectory_log_to_rollout(log)
+
+
+@pytest.mark.parametrize("with_boxes", [False, True])
+@pytest.mark.parametrize("element", [1, 2, 3, 6], ids=["x", "y", "z", "yaw"])
+def test_a_null_pose_on_a_later_row_holds_the_last_pose_and_is_invalid(
+    tmp_path: Path, element: int, with_boxes: bool
+) -> None:
+    unknown = (CURRENT + 5, CURRENT + 6)
+
+    def state(actor: dict, row: int) -> Optional[list]:
+        return _nulled(actor, row, element, unknown)
+
+    log = _valid_nulls(_write_log(tmp_path / "Run.trajectory.jsonl", state=state))
+    rollout = trajectory_log_to_rollout(log, with_boxes=with_boxes)
+    _assert_all_finite(rollout)
+    for agent in ("Ego", "npc1"):
+        trajectory = _trajectories(rollout.rollouts)[object_id_of(agent)]
+        # Steps 5 and 6 are rows 15 and 16: they hold row 14's pose.
+        held = list(trajectory.center_x[3:7])
+        assert held[1] == held[2] == held[0]
+        assert held[3] == pytest.approx(held[0] + 3.0)
+        if with_boxes:
+            assert list(trajectory.valid[:7]) == [True] * 4 + [False] * 2 + [True]
+        else:
+            assert not trajectory.valid
 
 
 @pytest.mark.parametrize(

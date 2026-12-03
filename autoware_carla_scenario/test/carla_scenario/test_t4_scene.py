@@ -4,6 +4,7 @@ the command line -- all from logs written here, without CARLA."""
 
 from __future__ import annotations
 
+import importlib.resources
 import json
 import math
 import re
@@ -15,8 +16,6 @@ import jsonschema
 import lanelet2
 import numpy as np
 import pytest
-
-import autoware_carla_scenario
 
 from autoware_carla_scenario.coordinate.projection import load_lanelet2, map_origin
 from autoware_carla_scenario.t4_scene import (
@@ -769,8 +768,8 @@ def test_a_second_ego_role_actor_is_a_road_user(tmp_path: Path) -> None:
 
 # -- unknown values: the schema's nulls (#2837) --------------------------------
 
-_TRAJECTORY_SCHEMA = (
-    Path(autoware_carla_scenario.__file__).parent / "schemas" / "trajectory.schema.json"
+_TRAJECTORY_SCHEMA = importlib.resources.files("autoware_carla_scenario").joinpath(
+    "schemas", "trajectory.schema.json"
 )
 
 
@@ -924,9 +923,9 @@ def test_cli_refuses_a_map_file_that_does_not_exist(
     )
     missing = tmp_path / "moved.osm"
     line = _cli_error(capsys, [str(log), "--lanelet2", str(missing)])
-    assert line == f"scenario-t4scene: error: --lanelet2 {missing}: no such file\n"
-    line = _cli_error(capsys, [str(log), "--xodr", str(missing)])
-    assert line == f"scenario-t4scene: error: --xodr {missing}: no such file\n"
+    assert line == f"scenario-t4scene: error: --lanelet2 {missing}: not a file\n"
+    line = _cli_error(capsys, [str(log), "--xodr", str(tmp_path)])
+    assert line == f"scenario-t4scene: error: --xodr {tmp_path}: not a file\n"
     assert calls == []
     # --no-map reads neither.
     assert main([str(log), "--no-map", "--lanelet2", str(missing)]) == 0
