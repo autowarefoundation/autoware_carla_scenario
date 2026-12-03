@@ -723,7 +723,7 @@ node's override (`scenario.spawn_overrides.<entity>`,
 `scenario.param_overrides.<node id>`) must be a mapping of fields; anything else
 is refused, naming the full key. An override of an entity the document does not
 have is logged and skipped, but one of the ego under `scenario.spawn_overrides`
-is refused: the ego spawns from `ego.spawn_lanelet_id` / `ego.spawn_s`, which
+that sets any field is refused: the ego spawns from `ego.spawn_lanelet_id` / `ego.spawn_s`, which
 are the keys to override. A null field of a record keeps the record's value.
 
 ### What an export copies

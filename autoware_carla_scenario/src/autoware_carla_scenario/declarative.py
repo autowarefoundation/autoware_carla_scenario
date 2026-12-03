@@ -306,7 +306,8 @@ class DeclarativeScenario(BaseScenario):
         that is not a mapping is refused, naming its key.
 
         An unknown entity is logged and skipped, a stale override being the
-        run's opinion about a document.  The ego's is refused: the ego spawns
+        run's opinion about a document.  The ego's is refused unless every
+        field of it is null (the document's values): the ego spawns
         from ``spawn_pose`` (``ego.spawn_lanelet_id`` / ``ego.spawn_s``), so
         an override here would change :attr:`document` and not the run
         (#2841).  No export declares one; only a hand-written override does.
@@ -334,6 +335,9 @@ class DeclarativeScenario(BaseScenario):
                 )
                 continue
             if entity.kind == "ego":
+                if all(value is None for value in override.values()):
+                    # Every field null: the document's values, no override.
+                    continue
                 raise ValueError(
                     f"{key} overrides the ego, which spawns from "
                     "ego.spawn_lanelet_id / ego.spawn_s; override those instead"
@@ -368,7 +372,9 @@ class DeclarativeScenario(BaseScenario):
         A whole list replaces the field as any other value does.  A single
         record (a ``record`` field) is overridden a field at a time,
         ``...<field>.<sub>=<value>``, merged into it.  A null sub-field keeps
-        the record's value in both, as a null field keeps the node's.
+        the record's value in both, as a null field keeps the node's; a
+        record the node leaves unset takes the override's non-null fields,
+        and stays unset when there are none.
 
         Raises:
             ValueError: When a node's override is not a mapping, naming
@@ -406,18 +412,18 @@ class DeclarativeScenario(BaseScenario):
                     _merge_records(str(node_id), str(name), current, value)
                 elif (
                     str(name) in singles
-                    and isinstance(current, dict)
+                    and (current is None or isinstance(current, dict))
                     and isinstance(value, Mapping)
                 ):
                     # One record's fields: ``...<field>.<sub>=<value>``.
-                    node.params[str(name)] = {
-                        **current,
-                        **{
-                            str(sub): sub_value
-                            for sub, sub_value in value.items()
-                            if sub_value is not None
-                        },
+                    fields = {
+                        str(sub): sub_value
+                        for sub, sub_value in value.items()
+                        if sub_value is not None
                     }
+                    if current is None and not fields:
+                        continue
+                    node.params[str(name)] = {**(current or {}), **fields}
                 else:
                     node.params[str(name)] = value
 
