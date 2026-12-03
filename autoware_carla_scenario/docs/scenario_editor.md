@@ -721,7 +721,10 @@ A run checks what such an override sets: only `null` keeps the document's value,
 blank) and `s` a finite number (not a boolean or a blank), and an entity's or a
 node's override (`scenario.spawn_overrides.<entity>`,
 `scenario.param_overrides.<node id>`) must be a mapping of fields; anything else
-is refused, naming the full key.
+is refused, naming the full key. An override of an entity the document does not
+have is logged and skipped, but one of the ego under `scenario.spawn_overrides`
+that sets any field is refused: the ego spawns from `ego.spawn_lanelet_id` / `ego.spawn_s`, which
+are the keys to override. A null field of a record keeps the record's value.
 
 ### What an export copies
 

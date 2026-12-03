@@ -202,10 +202,15 @@ class DeclarativeScenario(BaseScenario):
             *document* is not passed directly.
         ground_projection: Ground-projection settings for spawn snapping.
         document: A pre-loaded document, which takes precedence over
-            ``config.document_path``.
+            ``config.document_path``.  The scenario works on a deep copy of
+            it, so the run's overrides never reach the caller's object: one
+            loaded document can build every case of a sweep (#2841).
+            :attr:`document` is that copy, the overrides in it.
 
     Raises:
-        ValueError: If neither *document* nor a readable ``document_path`` is given.
+        ValueError: If neither *document* nor a readable ``document_path`` is
+            given, or an override is malformed (an ego spawn override among
+            them, :meth:`_apply_spawn_overrides`).
     """
 
     def __init__(
@@ -220,7 +225,14 @@ class DeclarativeScenario(BaseScenario):
             ego_config, spawn_pose=spawn_pose, ground_projection=ground_projection
         )
         self._config = config or DeclarativeScenarioConfig()
-        self._document = document or self._load_document(self._config)
+        # A copy: the overrides below write into the document, and the
+        # caller's object must not carry one case's overrides into the next
+        # (#2841).
+        self._document = (
+            document.model_copy(deep=True)
+            if document is not None
+            else self._load_document(self._config)
+        )
         # Before the overrides fold a case's lanelets into the document: every
         # case of one logical scenario has the digest of the one document.
         # Only a gate record reads it.
@@ -293,9 +305,17 @@ class DeclarativeScenario(BaseScenario):
         ``s`` a finite number, not a boolean or a blank (#2143); an override
         that is not a mapping is refused, naming its key.
 
+        An unknown entity is logged and skipped, a stale override being the
+        run's opinion about a document.  The ego's is refused unless every
+        field of it is null (the document's values): the ego spawns
+        from ``spawn_pose`` (``ego.spawn_lanelet_id`` / ``ego.spawn_s``), so
+        an override here would change :attr:`document` and not the run
+        (#2841).  No export declares one; only a hand-written override does.
+
         Raises:
             ValueError: naming the key, ``scenario.spawn_overrides.<entity>``
-                or ``scenario.spawn_overrides.<entity>.<field>``.
+                or ``scenario.spawn_overrides.<entity>.<field>``; for the
+                ego's, naming ``ego.spawn_lanelet_id`` / ``ego.spawn_s``.
         """
         overrides = self._config.spawn_overrides or {}
         if not overrides:
@@ -314,6 +334,14 @@ class DeclarativeScenario(BaseScenario):
                     "spawn_overrides names unknown entity %r; ignoring.", entity_id
                 )
                 continue
+            if entity.kind == "ego":
+                if all(value is None for value in override.values()):
+                    # Every field null: the document's values, no override.
+                    continue
+                raise ValueError(
+                    f"{key} overrides the ego, which spawns from "
+                    "ego.spawn_lanelet_id / ego.spawn_s; override those instead"
+                )
             lanelet_id = whole_number_setting(
                 f"{key}.lanelet_id", override.get("lanelet_id")
             )
@@ -343,7 +371,10 @@ class DeclarativeScenario(BaseScenario):
         arrives as ``{index: {sub: value}}`` and is merged into that record.
         A whole list replaces the field as any other value does.  A single
         record (a ``record`` field) is overridden a field at a time,
-        ``...<field>.<sub>=<value>``, merged into it.
+        ``...<field>.<sub>=<value>``, merged into it.  A null sub-field keeps
+        the record's value in both, as a null field keeps the node's; a
+        record the node leaves unset takes the override's non-null fields,
+        and stays unset when there are none.
 
         Raises:
             ValueError: When a node's override is not a mapping, naming
@@ -381,11 +412,18 @@ class DeclarativeScenario(BaseScenario):
                     _merge_records(str(node_id), str(name), current, value)
                 elif (
                     str(name) in singles
-                    and isinstance(current, dict)
+                    and (current is None or isinstance(current, dict))
                     and isinstance(value, Mapping)
                 ):
                     # One record's fields: ``...<field>.<sub>=<value>``.
-                    node.params[str(name)] = {**current, **dict(value)}
+                    fields = {
+                        str(sub): sub_value
+                        for sub, sub_value in value.items()
+                        if sub_value is not None
+                    }
+                    if current is None and not fields:
+                        continue
+                    node.params[str(name)] = {**(current or {}), **fields}
                 else:
                     node.params[str(name)] = value
 
