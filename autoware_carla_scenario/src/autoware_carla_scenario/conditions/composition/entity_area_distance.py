@@ -263,6 +263,17 @@ class EntityAreaDistanceCondition(CompositionCondition):
                     region.road_id,
                 )
                 continue
+            except ValueError as exc:
+                # A point of its outline the transform refuses -- not finite
+                # (#2835) -- or a road too short to place it on: passed over,
+                # as a grid on no road is, rather than raised out of setup().
+                logger.warning(
+                    "%s: an OpenCRG grid on road %s is passed over: %s",
+                    self.label,
+                    region.road_id,
+                    exc,
+                )
+                continue
             if points:
                 self._outlines.append(
                     _Outline(points, heights, "surface", index, region.describe())

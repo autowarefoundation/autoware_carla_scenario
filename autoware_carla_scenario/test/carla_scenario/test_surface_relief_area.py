@@ -456,3 +456,33 @@ class TestOnTheMap:
             )
         finally:
             MapManager._instance = saved
+
+
+def test_a_grid_with_a_non_finite_outline_is_passed_over(
+    run_map: MapManager, monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    """A point the transform refuses (#2835) passes the grid over, as a grid
+    on a road not on the map is, rather than raising out of setup()."""
+    from types import SimpleNamespace
+
+    from autoware_carla_scenario.conditions.composition import entity_area_distance
+
+    broken = SimpleNamespace(
+        road_id=_ROAD,
+        outline=[(20.0, 0.0), (math.nan, 1.0)],
+        relief=[0.06, 0.06],
+        describe=lambda: "raised 0.060 m on road 80",
+    )
+    monkeypatch.setattr(
+        entity_area_distance, "surface_regions", lambda path, area: ([broken], [])
+    )
+    with caplog.at_level("WARNING"):
+        condition = EntityAreaDistanceCondition(
+            entity_name="Ego",
+            area=MapArea(AreaGround.SURFACE_RAISED),
+            value=1.0,
+            label="near the hump",
+        )
+    assert "an OpenCRG grid on road 80 is passed over" in caplog.text
+    assert "a coordinate has to be finite" in caplog.text
+    assert condition.problem.startswith("no ")
