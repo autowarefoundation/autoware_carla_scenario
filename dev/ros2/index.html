@@ -2645,7 +2645,7 @@ CARLA's <code>/clock</code> carries, which is what nodes with <code>use_sim_time
 <tr>
 <td><code>speed_topic</code> (<code>/vehicle/speed</code>)</td>
 <td><code>std_msgs/Float64</code></td>
-<td>ground speed, m/s: a magnitude, never negative, even while a <code>control</code> source reverses the ego (the odometry's twist is signed)</td>
+<td>speed along the grade (the 3D norm of the odometry's linear twist), m/s: a magnitude, never negative, even while a <code>control</code> source reverses the ego (the odometry's twist is signed)</td>
 </tr>
 <tr>
 <td><code>clock_topic</code> (off)</td>
@@ -2665,12 +2665,27 @@ sources' and the cameras' -- is checked as the config is read: a ROS 2 name, abs
 or relative (taken from the root namespace), made of <code>A-Z</code>, <code>a-z</code>, <code>0-9</code>, <code>_</code> and <code>/</code>,
 with no <code>//</code>, no trailing <code>/</code> and no token starting with a digit. A private name (<code>~</code>)
 or a substitution (<code>{node}</code>) is refused too: a ROS 2 node expands those, and the entity
-is not one. The pose is in the right-handed local frame --
-CARLA's world with <code>y</code> flipped, as CARLA's own ROS 2 interface publishes it -- with
-its origin on the rear axle, Autoware's <code>base_link</code> (<code>rear_axle_offset_m</code>, derived
-from the wheels, else the box, when <code>null</code>). The run's <a href="../trajectory_log/">trajectory log</a>
-(its <code>rear_axle</code> record) and <a href="../t4_dataset/">T4 dataset</a> put the ego's <code>base_link</code>
-there too.</p>
+is not one.</p>
+<p>The pose is in the right-handed local frame -- CARLA's world with <code>y</code> flipped, as
+CARLA's own ROS 2 interface publishes it -- with its origin on the rear axle,
+Autoware's <code>base_link</code> (<code>rear_axle_offset_m</code>, derived from the wheels, else the box,
+when <code>null</code>, and taken along the vehicle's own <code>x</code> axis, pitched and rolled with it).
+The run's <a href="../trajectory_log/">trajectory log</a> (its <code>rear_axle</code> record) and
+<a href="../t4_dataset/">T4 dataset</a> put the ego's <code>base_link</code> there too.</p>
+<p>The orientation is the full rotation, roll, pitch and yaw (#2829): CARLA's yaw and
+pitch are negated and its roll kept, the conversion a camera mount gets too. CARLA's
+nose up is a positive pitch, so a climb is a negative ROS pitch about <code>y</code>: the slope
+Autoware's longitudinal controller reads. The twist, linear and angular, is in
+<code>base_link</code> with that full rotation: driving up a grade, the speed is along <code>x</code>, none
+along <code>z</code>. The trajectory follower still tracks plans by the yaw only, on the ground,
+as for an <a href="../driver_interface/">external driver policy</a>.</p>
+<div class="admonition note">
+<p class="admonition-title">Check the pitch sign once</p>
+<p>The conversion follows CARLA's documented <code>Transform</code> matrix. CARLA UE5 builds
+have differed in the signs of pitch and roll in it, so check the odometry's pitch
+sign once on a live server (it is negative going uphill) before relying on
+Autoware's slope compensation.</p>
+</div>
 <p>Cameras and <code>/clock</code> are CARLA's to publish when the server is built with ROS 2. For a
 server built without it, the entity publishes them as well:</p>
 <table>
@@ -2701,7 +2716,10 @@ server built without it, the entity publishes them as well:</p>
 numbers (<code>960</code>, or <code>960.0</code> kept as the int <code>960</code>, so CARLA is given
 <code>image_size_x="960"</code>; not <code>960.5</code>, a bool or a string), <code>fps</code> positive and
 finite, <code>fov</code> in (0, 180) degrees, and the mount finite. A camera out of these bounds is
-refused as the config is read, not when it attaches after the ego spawned. As a driver
+refused as the config is read, not when it attaches after the ego spawned.</p>
+<p>Two cameras whose images carry one <code>frame_id</code> -- a camera's <code>frame_id</code>, else its
+<code>logical_id</code> -- are refused too (<code>camera frame ids must be unique</code>): they would give
+one frame two mounts. As a driver
 camera's, its frame period is rounded to whole 0.05 s ticks: <code>fps</code> above 20 publishes at
 20 Hz, and an <code>fps</code> whose <code>1 / fps</code> is not a whole number of ticks (<code>15</code>) alternates
 between the two around it, 50 or 100 ms apart; the run warns once as the config is read,
@@ -2981,6 +2999,9 @@ installed. They are written in XCDR1, the representation <code>rmw_cyclonedds_cp
   been checked against a server yet. A camera in <code>cameras</code> is published under the
   <code>topic</code> it names, whatever the role name.</li>
 <li>A camera in <code>cameras</code> publishes no <code>sensor_msgs/CameraInfo</code>.</li>
+<li>No TF is published: nothing goes on <code>/tf</code> or <code>/tf_static</code>, neither <code>map</code> to
+  <code>base_link</code> nor <code>base_link</code> to a camera. Stock Autoware nodes that look the ego up
+  in TF need it from elsewhere (a node that broadcasts the odometry's pose, say).</li>
 <li>Commands are read in the local frame <code>frame_id</code> names; nothing transforms a plan
   published in another frame (a Lanelet2 <code>map</code>, say).</li>
 <li>The ego publishes no acceleration (<code>/localization/acceleration</code>), no
@@ -3019,7 +3040,7 @@ installed. They are written in XCDR1, the representation <code>rmw_cyclonedds_cp
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 07:50:03 UTC"><span class="timeago" datetime="2026-12-02T07:50:03+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 07:50:03 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 01:22:48 UTC"><span class="timeago" datetime="2026-12-03T01:22:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 01:22:48 UTC">2026-12-03</span>
   </span>
 
     
