@@ -1063,6 +1063,17 @@ def _plan_is_finite(
     return _all_finite(velocities) and _all_finite(accelerations)
 
 
+def _timestamps_increase(plan: Trajectory) -> bool:
+    """Whether each of *plan*'s timestamps is later than the one before it (the
+    anchor's included): a plan's speeds are its distances over the times between
+    its points, so an equal or earlier stamp would ask for a near-infinite one."""
+    stamps = plan.timestamps_us
+    for index in range(1, len(stamps)):
+        if int(stamps[index]) <= int(stamps[index - 1]):
+            return False
+    return True
+
+
 def _pose_is_finite(pose: Pose) -> bool:
     """Whether *pose*'s position and orientation are all finite."""
     return bool(np.isfinite(pose.position).all()) and bool(
@@ -1139,6 +1150,9 @@ class TrajectoryFollower:
     # How many non-finite plans, measurements and commands were refused (the log's
     # rate limit); not cleared by reset().
     _non_finite: int
+    # How many plans whose timestamps do not increase were refused (the log's
+    # rate limit); not cleared by reset().
+    _unordered: int
     # Whether a negative speed at the target has been logged: once a follower,
     # not cleared by reset().
     _reverse_logged: bool
@@ -1161,6 +1175,7 @@ class TrajectoryFollower:
         self._config = config
         self.powertrain = powertrain
         self._non_finite = 0
+        self._unordered = 0
         self._reverse_logged = False
         self.reset()
 
@@ -1280,6 +1295,13 @@ class TrajectoryFollower:
             that comes out non-finite, gives :meth:`_fallback` (no throttle, the
             stop brake, the steering held), the controllers' state untouched.
             Each is logged, the first time and then once in a hundred.
+
+            So is a plan whose timestamps do not strictly increase (an equal or an
+            earlier stamp than the point before it, the anchor's included) where its
+            times make its speeds or accelerations (``time_indexed``, or ``pid``
+            without both *plan_velocities_mps* and *plan_accelerations_mps2*): they
+            would be read as near-infinite.  Refused, logged the first time and then
+            once in a hundred, and the last plan tracked on.
         """
         time_indexed = self._config.longitudinal_controller == "time_indexed"
         given_checked: Optional[List[float]] = None
@@ -1288,8 +1310,19 @@ class TrajectoryFollower:
             # time_indexed does not read the plan's own speeds.
             given_checked = plan_velocities_mps
             accelerations_checked = plan_accelerations_mps2
+        # Whether the plan's times make its speeds or accelerations: time_indexed
+        # reads it in time, and pid puts speeds on it from its stamps, or with its
+        # own speeds alone, accelerations.  A plan carrying both its speeds and
+        # accelerations is not timed by its stamps.
+        timed = time_indexed or given_checked is None or accelerations_checked is None
+        refused = True
         if not _plan_is_finite(plan_in_local, given_checked, accelerations_checked):
             self._refuse_non_finite("plan")
+        elif timed and not _timestamps_increase(plan_in_local):
+            self._refuse_unordered()
+        else:
+            refused = False
+        if refused:
             last = self._last_plan
             if last is None:
                 return self._hold_still()
@@ -1428,6 +1461,17 @@ class TrajectoryFollower:
                 self._non_finite + 1,
             )
         self._non_finite += 1
+
+    def _refuse_unordered(self) -> None:
+        """Log a refused plan whose timestamps do not increase: the first time, then
+        once in a hundred."""
+        if self._unordered % _NON_FINITE_LOG_EVERY == 0:
+            logger.warning(
+                "TrajectoryFollower: refused a plan whose timestamps do not strictly "
+                "increase (%d refused so far); the last plan is tracked on",
+                self._unordered + 1,
+            )
+        self._unordered += 1
 
     def _lookahead_m(self, speed_mps: float) -> float:
         """Pure pursuit's lookahead distance at *speed_mps*."""

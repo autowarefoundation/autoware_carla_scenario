@@ -370,7 +370,16 @@ What differs from Autoware, because CARLA or the plan has no counterpart:
   rate is not fed back, and a non-finite speed or ego pose, or a command that comes out
   non-finite gives no throttle and the stop brake, the steering held. No
   controller state is updated with a non-finite value, so one bad inference
-  cannot latch in it.
+  cannot latch in it. A policy's NaN or infinite orientation, which the plan's
+  poses cannot carry, arrives as a NaN position at that pose, refused the same
+  way, and the gRPC client warns of it, the first time and then once in a hundred.
+- So is a plan whose timestamps do not strictly increase (a point stamped at or
+  before the one before it, the anchor included), with a warning the first time
+  and then once in a hundred, where its times make its speeds: always for
+  `time_indexed`, and for `pid` unless the plan carries its own speeds and
+  accelerations (a ROS 2 trajectory, Autoware's lateral chain's). Its speeds are
+  distances over the times between points, which such a stamp would read as
+  about 1e6 m/s.
 - A follower taken over on a moving ego (the warm-up's hand-off, a spawn at
   speed, a new ROS 2 command source) starts in DRIVE rather than STOPPED, which
   would brake for a tick.
@@ -445,12 +454,15 @@ Autoware's does. Where the chain differs from the replay:
   (a spawn at speed) tracks the policy's own plan, with `control`'s steering,
   rather than braking for want of a trajectory; an ego at rest is held.
 - A plan with a non-finite position or orientation is refused: the chain keeps the
-  previous plan and warns once a run. A TSO solution that is not finite is taken as
-  a failed solve: as on any failed solve, the TSO's previous good trajectory is
-  published if there is one, else the plan unoptimized. A non-finite MPC command is not used either:
-  the chain holds the previous command and resets the MPC's state to it, warning
-  once a run, and the entity logs, once a run, when it steers by pure pursuit
-  because the chain's angle was not finite.
+  previous plan and warns once a run. So is a plan whose timestamps do not
+  strictly increase (the anchor included), with a warning of its own once a run.
+  A TSO solution that is not finite is taken as a failed solve: as on any failed
+  solve, the TSO's previous good trajectory is published if there is one, else
+  the plan unoptimized (led by its own ego point, not a second one at the same
+  stamp). A non-finite MPC command is not used either: the chain holds the
+  previous command and resets the MPC's state to it, warning once a run, and the
+  entity logs, once a run, when it steers by pure pursuit because the chain's
+  angle was not finite.
 
 ### Warming up a policy
 
