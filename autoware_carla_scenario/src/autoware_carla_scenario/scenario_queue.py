@@ -516,9 +516,17 @@ class ScenarioQueue:
                     _use_log_stem(self._autoware_launcher, file_stem)
                 last_error: Optional[Exception] = None
                 last_message = ""
+                # The Rerun recording of the last attempt that raised, which
+                # the runner handed over to the converter all the same: the
+                # errored result names it, so that its conversion (written or
+                # failed) is the case's in the batch's results (#2843).
+                errored_recording: Optional[str] = None
                 for attempt in range(max_attempts):
                     # Whether this attempt reset the world a run left.
                     reset = False
+                    # Whether it got as far as the runner's run, whose
+                    # last_rerun_recording is then this attempt's.
+                    ran = False
                     try:
                         # Recovery wait before a retry, ahead of its restart and
                         # reset.  (Between consecutive scenarios the cooldown
@@ -560,6 +568,8 @@ class ScenarioQueue:
                             # would refuse to write over ...) makes way for this
                             # one's.
                             remove_run_outputs(self._output_dir, run_stem)
+                            # Gone with them, and forgotten above.
+                            errored_recording = None
                         if self._world_dirty:
                             # The queue owns every reset between runs (#1941):
                             # the world a run left -- the case before's, a failed
@@ -599,6 +609,7 @@ class ScenarioQueue:
                         # (here, or out of run_all() on Ctrl-C) leaves what it
                         # spawned and set in the world too.
                         self._world_dirty = True
+                        ran = True
                         # The runner never resets at the end of its run: a reset
                         # that raised there would turn a verdict into an error.
                         if file_stem is None:
@@ -625,6 +636,8 @@ class ScenarioQueue:
                     except Exception as exc:
                         last_error = exc
                         last_message = f"{type(exc).__name__}: {exc}"
+                        if ran:
+                            errored_recording = _last_rerun_recording(self._runner)
                         # With its traceback: a batch that goes on keeps only a
                         # line of it in the result.
                         logger.warning(
@@ -656,6 +669,7 @@ class ScenarioQueue:
                             at=0.0,
                             message=message,
                         ),
+                        rerun_recording=errored_recording,
                     )
                     logger.error(
                         "[%d/%d] Scenario %s errored after %d attempt(s), "
@@ -1086,6 +1100,19 @@ def _use_log_stem(launcher: "AutowareLauncher", stem: Optional[str]) -> None:
         use = getattr(launcher, "use_log_stem", None)
         if use is not None:
             use(stem)
+
+
+def _last_rerun_recording(runner: Optional[ScenarioRunner]) -> Optional[str]:
+    """The Rerun recording *runner*'s last run handed its log over to
+    (:attr:`.ScenarioRunner.last_rerun_recording`), or None: also for a
+    runner of one's own that does not say."""
+    if runner is None:
+        return None
+    if TYPE_CHECKING:
+        return runner.last_rerun_recording
+    else:
+        recording = getattr(runner, "last_rerun_recording", None)
+        return recording if isinstance(recording, str) else None
 
 
 def _wait_with_progress(seconds: float, *, desc: str = "Waiting") -> None:

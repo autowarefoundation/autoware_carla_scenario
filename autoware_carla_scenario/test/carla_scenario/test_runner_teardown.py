@@ -12,6 +12,7 @@ import pytest
 
 from autoware_carla_scenario import ScenarioRunner
 from autoware_carla_scenario.debug_markers import DebugMarkers, DebugPolyline
+from autoware_carla_scenario.rerun import recording_path
 
 from .test_scenario_runner import _mock_scenario
 
@@ -67,10 +68,14 @@ def _run(
     coverage_end_error: BaseException | None = None,
     coverage_write_error: BaseException | None = None,
     settings_before: Any = None,
+    runner_out: list[ScenarioRunner] | None = None,
 ) -> ScenarioRunner:
-    """Run a scenario of three ticks through run_scenario, on stand-ins."""
+    """Run a scenario of three ticks through run_scenario, on stand-ins
+    (the runner also appended to *runner_out*, for a run that raises)."""
     with patch("autoware_carla_scenario.scenario_runner.carla.Client"):
         runner = ScenarioRunner(MagicMock(), output_dir=tmp_path)
+    if runner_out is not None:
+        runner_out.append(runner)
     if stop_recorder_fails:
         runner._client.stop_recorder.side_effect = RuntimeError("std::exception")
     if traffic_backend is not None:
@@ -304,6 +309,85 @@ def test_a_log_the_recorder_gave_up_on_goes_to_rerun_when_the_run_raises(
         )
     rerun.submit.assert_called_once_with(trajectory.path, ANY)
     write_result.assert_not_called()
+
+
+def _converter() -> MagicMock:
+    """A Rerun converter whose submit() returns the recording, as the real
+    one's does."""
+    rerun = MagicMock()
+    rerun.submit.side_effect = lambda path, label: recording_path(path)
+    return rerun
+
+
+def test_the_runner_names_the_recording_of_a_run_that_raised(
+    tmp_path: Path,
+) -> None:
+    # #2843: the queue's errored result names the recording the runner
+    # handed the log of a run that raised over to, so that its conversion
+    # (written or failed) is the case's in the batch's results.
+    trajectory = MagicMock()
+    trajectory.active = True
+    trajectory.path = tmp_path / "S.trajectory.jsonl"
+    runners: list[ScenarioRunner] = []
+    with pytest.raises(ValueError, match="coverage broke"):
+        _run(
+            tmp_path,
+            trajectory,
+            rerun=_converter(),
+            coverage_end_error=ValueError("coverage broke"),
+            runner_out=runners,
+        )
+    assert runners[0].last_rerun_recording == str(tmp_path / "S.rrd")
+
+
+def test_the_runner_names_the_recording_when_the_result_cannot_be_written(
+    tmp_path: Path,
+) -> None:
+    trajectory = MagicMock()
+    trajectory.active = True
+    trajectory.path = tmp_path / "S.trajectory.jsonl"
+    runners: list[ScenarioRunner] = []
+    with pytest.raises(OSError):
+        _run(
+            tmp_path,
+            trajectory,
+            write_result=MagicMock(side_effect=OSError("disk full")),
+            rerun=_converter(),
+            runner_out=runners,
+        )
+    assert runners[0].last_rerun_recording == str(tmp_path / "S.rrd")
+
+
+def test_the_runner_names_the_recording_of_a_run_with_a_verdict(
+    tmp_path: Path,
+) -> None:
+    trajectory = MagicMock()
+    trajectory.active = True
+    trajectory.path = tmp_path / "S.trajectory.jsonl"
+    runner = _run(tmp_path, trajectory, rerun=_converter())
+    assert runner.last_rerun_recording == str(tmp_path / "S.rrd")
+
+
+def test_a_run_that_raises_before_its_log_names_no_recording(
+    tmp_path: Path,
+) -> None:
+    # Not the last run's: a queue would name it in this run's errored result.
+    with patch("autoware_carla_scenario.scenario_runner.carla.Client"):
+        runner = ScenarioRunner(MagicMock(), output_dir=tmp_path)
+    runner.rerun = _converter()
+    runner.last_rerun_recording = str(tmp_path / "Earlier.rrd")
+    scenario = _mock_scenario()
+    scenario.random_seed = -1
+    with pytest.raises(ValueError):
+        runner.run_scenario(scenario, reset_world=False)
+    assert runner.last_rerun_recording is None
+    runner.rerun.submit.assert_not_called()
+
+
+def test_a_runner_names_no_recording_before_it_runs(tmp_path: Path) -> None:
+    with patch("autoware_carla_scenario.scenario_runner.carla.Client"):
+        runner = ScenarioRunner(MagicMock(), output_dir=tmp_path)
+    assert runner.last_rerun_recording is None
 
 
 def test_a_log_that_never_started_is_not_converted(tmp_path: Path) -> None:
