@@ -340,26 +340,50 @@ class _MedianMap:
 MEDIAN_T = 1.5
 
 
+@pytest.mark.parametrize("into", [0.05, 0.1, 0.2, 0.3, 0.5])
 def test_on_a_median_with_road_ahead_it_turns_back_to_the_median(
-    scene: Any, monkeypatch: pytest.MonkeyPatch
+    scene: Any, monkeypatch: pytest.MonkeyPatch, into: float
 ) -> None:
     # Off the road after the first carriageway, the second lies ahead within
     # turn_back_within_m: the median is a kerb to turn back to, not the far
-    # side of the road (#2847).
+    # side of the road -- and however little of it the walker has crossed,
+    # its step back leaves it on the median, not in the carriageway behind
+    # (#2847).
     monkeypatch.setattr(walk_module, "run_carla_map", lambda world: _MedianMap())
     s = scene(_Vehicle(CROSSING_S + 130.0))
     action = _action(turn_back_distance_m=10.0, turn_back_within_m=10.0)
 
     def close_in(scene: _Scene) -> None:
-        if scene.t > -MEDIAN_T + 0.5:
+        if scene.t > -MEDIAN_T + into:
             scene.vehicles[0].s = CROSSING_S + 8.0
 
     s.run(action, 3.0, close_in)
-    assert s.reversed
+    # Turned back (at once standing, when it is still where it came onto the
+    # median), and stands.
     assert s.walker.speed == 0.0
-    # Stood back on the median, not on either carriageway.
-    assert -MEDIAN_T - 0.1 < s.t < -MEDIAN_T + 0.6
     assert action.state is ActionState.COMPLETE
+    # Stood back on the median, not in the carriageway behind it: no further
+    # back than where it came onto it, give or take the tick of overshoot a
+    # walk back has (0.1 m at 2 m/s).  Before #2847's set-off point moved to
+    # the median, a step back from near its edge stood 0.2-0.45 m into it.
+    assert -MEDIAN_T - SPEED * DT < s.t < -MEDIAN_T + into + 0.2
+
+
+def test_the_probe_for_road_ahead_stops_at_30_m(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A road further ahead than 30 m is another street, whatever
+    # turn_back_within_m says.
+    action = _action(turn_back_distance_m=10.0, turn_back_within_m=100.0)
+    probed: list[float] = []
+
+    def on_road(world: Any, location: Any) -> bool:
+        probed.append(math.hypot(location.x, location.y))
+        return False
+
+    monkeypatch.setattr(action, "_on_road", on_road)
+    assert not action._road_ahead(MagicMock(), carla.Location(0.0, 0.0, 0.0))
+    assert max(probed) == pytest.approx(walk_module._AHEAD_MAX_M)
 
 
 def test_across_both_carriageways_and_the_median_it_settles(
