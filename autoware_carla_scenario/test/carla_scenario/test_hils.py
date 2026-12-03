@@ -1161,6 +1161,8 @@ def test_simulated_clock_lidar_sends_nothing_of_an_empty_revolution(
         world,
     )
     try:
+        assert bridge.clock is not None
+        start = float(bridge.clock.now)  # the world's 0.05 s, its first tick
         world.tick()
         bridge.step()
         [sensor] = world.sensors
@@ -1183,6 +1185,9 @@ def test_simulated_clock_lidar_sends_nothing_of_an_empty_revolution(
         assert packets
         assert all(len(p["x"]) for p in packets)
         assert sum(len(p["x"]) for p in packets) == 1000
+        # Dated by its own start (the world's 0.20 s), not by the empty one's.
+        dated = min(float(p["timestamp"]) for p in packets)
+        assert dated == pytest.approx(start + 0.15, abs=1e-6)
     finally:
         bridge.close()
         receiver.close()
