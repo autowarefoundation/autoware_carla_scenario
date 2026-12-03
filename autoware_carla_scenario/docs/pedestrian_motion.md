@@ -220,7 +220,10 @@ The action takes the pedestrian's **movement and animation**
 [control domains](architecture.md) for as long as it moves the walker. It runs
 for `duration_s`. Without that, it runs until its last waypoint's or
 keyframe's time, whichever is later (both counted from when the action starts),
-and with neither, until the scenario ends.
+and with neither, until the scenario ends. When it ends -- however it ends, an
+overriding action included -- the walker is stopped and handed back to its
+animation: it stands until another action moves it, rather than walking on at
+the motion's last speed.
 
 The generator and the action talk over
 `proto/pedestrian_motion/v0/pedestrian_motion.proto`, which uses a right-handed,
