@@ -811,6 +811,22 @@ def test_only_the_episode_whose_lights_were_switched_is_refused(
     assert soft_reset_world(server, world, baseline) == 0  # type: ignore[arg-type]
 
 
+def test_two_servers_switched_lights_are_both_refused() -> None:
+    """Two runners in one process, each on its own server: a note for one
+    episode does not erase the other's."""
+    first, second = _Server(), _Server()
+    second.foreign_load("Town10HD_Opt")  # another episode id than first's
+    assert first.world.id != second.world.id
+    baselines = [capture_baseline(s.world) for s in (first, second)]  # type: ignore[arg-type]
+    EnvironmentAction(street_lights="off").execute(first.world)  # type: ignore[arg-type]
+    EnvironmentAction(building_lights="on").execute(second.world)  # type: ignore[arg-type]
+
+    for server, baseline in zip((first, second), baselines):
+        assert lights_switched(server.world.id)
+        with pytest.raises(RuntimeError, match="street or building lights"):
+            soft_reset_world(server, server.world, baseline)  # type: ignore[arg-type]
+
+
 def test_the_soft_reset_counts_what_it_destroyed(server: _Server) -> None:
     baseline = capture_baseline(server.world)  # type: ignore[arg-type]
     _play_a_case(server.world)

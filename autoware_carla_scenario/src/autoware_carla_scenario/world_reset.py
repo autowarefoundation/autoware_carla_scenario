@@ -17,7 +17,7 @@ docs/usage.md "Resetting the world between cases"):
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
+from typing import List, Optional, Set
 
 import typesafe_carla.carla as carla
 
@@ -112,10 +112,11 @@ def episode_of(world: carla.World) -> Optional[int]:
         return None
 
 
-#: The episode whose street or building lights a run switched
-#: (:func:`note_lights_switched`), if any: the last one only, as a newer
-#: episode means the world was loaded again.
-_LIGHTS_SWITCHED: List[int] = []
+#: The episodes whose street or building lights a run switched
+#: (:func:`note_lights_switched`).  Every one is kept: two runners in one
+#: process, each on a server of its own, must not erase each other's.  One
+#: id per episode that switched lights, so it stays small.
+_LIGHTS_SWITCHED: Set[int] = set()
 
 
 def note_lights_switched(episode: int) -> None:
@@ -128,8 +129,7 @@ def note_lights_switched(episode: int) -> None:
     as the freshly loaded world had it.  So :func:`soft_reset_world` refuses
     the episode, and the runner loads the map instead (#2849).
     """
-    _LIGHTS_SWITCHED.clear()
-    _LIGHTS_SWITCHED.append(int(episode))
+    _LIGHTS_SWITCHED.add(int(episode))
 
 
 def lights_switched(episode: Optional[int]) -> bool:

@@ -4303,9 +4303,8 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
     """The config's ``environment`` settings but ``rules``, checked: the ones
     set, by name, each a number (an int or a float; not a boolean or a
     string, which ``float()`` would read) that
-    :class:`~autoware_carla_scenario.EnvironmentAction` takes, or that the
-    weather rules read (``visibility_quantile``) -- but ``time_of_day`` and
-    ``cloud_cover``, one of the taxonomy's labels (``day``, ``dusk``,
+    :class:`~autoware_carla_scenario.EnvironmentAction` takes -- but
+    ``time_of_day`` and ``cloud_cover``, one of the taxonomy's labels (``day``, ``dusk``,
     ``night``, ``dawn``; ``clear``, ``partly_cloudy``, ``overcast``) --
     and ``street_lights`` and ``building_lights``, a light switch
     (``unchanged``, ``on``, ``off``; the boolean YAML reads an unquoted

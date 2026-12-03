@@ -48,7 +48,7 @@ from ..weather_rules import (
     weather_at,
     weather_range,
 )
-from ..world_reset import note_lights_switched
+from ..world_reset import episode_of, note_lights_switched
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -590,7 +590,9 @@ def _apply_light_switches(
 
     # Before anything is switched: a switch that fails halfway leaves the
     # lights changed all the same.
-    note_lights_switched(world.id)
+    episode = episode_of(world)
+    if episode is not None:
+        note_lights_switched(episode)
     world.get_lightmanager().set_day_night_cycle(False)
     for name, group, switch in (
         ("street", int(carla.LightGroup.Street), street_lights),
@@ -892,6 +894,13 @@ class EnvironmentAction(BaseAction):
         self._tire_friction = tire_friction
         self._tire_friction_quantile = tire_friction_quantile
         self._visibility_m = visibility_m
+        if visibility_quantile is not None and visibility_m is None:
+            logger.debug(
+                "EnvironmentAction '%s': visibility_quantile %s is given without "
+                "visibility_m; it is not applied",
+                label,
+                visibility_quantile,
+            )
         for name, switch in (
             ("street_lights", street_lights),
             ("building_lights", building_lights),
