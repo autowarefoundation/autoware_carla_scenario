@@ -33,7 +33,9 @@ from autoware_carla_scenario.authoring.parameters import (
     ExpressionError,
     evaluate_expression,
     format_number,
+    has_expression,
     is_expression,
+    is_hydra_reference,
     parameter_values,
     parse_expression,
     resolve_document,
@@ -240,6 +242,63 @@ def test_substitution_keeps_hydra_references_and_formats_numbers() -> None:
     assert substitute([{"ds": "${d}"}, "x"], values) == [{"ds": 1.5}, "x"]
     assert not is_expression("${map.a}") and is_expression(" ${d} ")
     assert format_number(-0.0) == "0" and format_number(1e-7) == "1e-07"
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        # A decimal literal subtracted without spaces is not the dotted key
+        # ``gap-1`` + ``.5`` (#2845).
+        ("gap-1.5", 8.5),
+        ("gap-0.5e1", 5.0),
+        ("gap-1.e1", 0.0),
+        ("gap-2.5e-1", 9.75),
+        ("gap+.5", 10.5),
+    ],
+)
+def test_subtracting_a_decimal_without_spaces_is_an_expression(
+    text: str, value: float
+) -> None:
+    assert not is_hydra_reference(text)
+    placeholder = "${" + text + "}"
+    assert is_expression(placeholder) and has_expression(f"d={placeholder}")
+    assert substitute(placeholder, {"gap": 10}) == pytest.approx(value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "scenario.params.vut_speed_kmh",
+        "ego.spawn_s",
+        "map.no_3d_model_lanelet_ids",
+        "scenario.spawn_overrides.npc1.lanelet_id",
+        "my-group.some_key",
+        # OmegaConf list indexes and digit keys.
+        "l.1",
+        "a.0.b",
+        "waypoints.0.x",
+        "hydra:runtime.output_dir",
+        "oc.env:HOME",
+        "oc.env:HOME,/tmp",
+        "now:%Y-%m-%d",
+        # Not an expression either way: as one, it reads the attribute ``c``
+        # of ``b``, which an expression refuses.  It stays a key.
+        "a-b.c",
+    ],
+)
+def test_hydra_keys_and_resolver_calls_are_kept(text: str) -> None:
+    assert is_hydra_reference(text)
+    assert substitute("${" + text + "}", {"a": 1, "b": 2}) == "${" + text + "}"
+
+
+def test_a_number_field_takes_a_decimal_subtracted_without_spaces() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["entities"][0]["initial_speed_kmh"] = "${vut_speed_kmh-0.5}"
+
+    document = _with(mutate)
+    assert _issues(document) == []
+    compiled = compile_document(document, params={"vut_speed_kmh": 72})
+    assert compiled.document.entities[0].initial_speed_kmh == pytest.approx(71.5)
 
 
 # -- the document -------------------------------------------------------------------

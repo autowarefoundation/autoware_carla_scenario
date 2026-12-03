@@ -87,6 +87,11 @@ _PLACEHOLDER = re.compile(r"\$\{([^{}]*)\}")
 #: A Hydra interpolation: a dotted key (``map.no_3d_model_lanelet_ids``) or a
 #: resolver call (``oc.env:HOME``).  Never an expression: an expression has no
 #: attribute access, and no ``:`` outside ``a if c else b``... which has none.
+#: A key's segments may be digits (``${waypoints.0.x}``, an OmegaConf list
+#: index), so ``gap-1.5`` matches too: a text that is a well-formed
+#: expression is never a key (``${gap-1.5}`` is ``gap`` minus 1.5, not the key
+#: ``gap-1`` + ``.5``; see :func:`is_hydra_reference`).  ``${a-b.c}`` stays a
+#: key: as an expression it would read the attribute ``c`` of ``b``.
 _HYDRA_KEY = re.compile(r"^\s*[A-Za-z_][\w-]*(\.[\w-]+)+\s*$")
 _HYDRA_RESOLVER = re.compile(r"^\s*[A-Za-z_][\w.-]*\s*:")
 
@@ -417,10 +422,25 @@ def _as_value(value: float) -> "int | float":
     return rounded
 
 
+@functools.lru_cache(maxsize=4096)
 def is_hydra_reference(text: str) -> bool:
     """Whether the inside of a ``${...}`` is a Hydra interpolation (a dotted
-    key, a resolver call) rather than an expression."""
-    return bool(_HYDRA_KEY.match(text) or _HYDRA_RESOLVER.match(text))
+    key, a resolver call) rather than an expression.
+
+    A dotted key that is also a well-formed expression (``gap-1.e5``: ``gap``
+    minus ``1.e5``) is the expression: a real key never is one, since an
+    expression refuses attribute access."""
+    if _HYDRA_RESOLVER.match(text):
+        return True
+    return bool(_HYDRA_KEY.match(text)) and not _is_well_formed(text)
+
+
+def _is_well_formed(text: str) -> bool:
+    try:
+        parse_expression(text)
+    except ExpressionError:
+        return False
+    return True
 
 
 def _placeholders(text: str) -> Iterator["re.Match[str]"]:

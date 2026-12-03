@@ -1863,6 +1863,73 @@ class TestScenarioIdAgreement:
         assert result.returncode == 0, result.stdout + result.stderr
 
 
+def _document_with_disabled_actions():
+    """The starter document, plus an action with ``enabled: false`` and one
+    acting on a disabled entity: both left out of the compiled scenario."""
+    document = new_document()
+    cut_in = document.actions[0]
+    npc1 = document.entity("npc1")
+    assert npc1 is not None
+    document.entities.append(
+        npc1.model_copy(deep=True, update={"id": "npc2", "enabled": False})
+    )
+    document.actions += [
+        cut_in.model_copy(
+            deep=True, update={"id": "a_off", "enabled": False, "trigger": None}
+        ),
+        cut_in.model_copy(
+            deep=True, update={"id": "a_npc2", "actor": "npc2", "trigger": None}
+        ),
+    ]
+    return document
+
+
+class TestDisabledActions:
+    """An exported package's own test holds when actions are disabled (#2845)."""
+
+    def test_the_test_counts_disabled_actions_too(self, tmp_path: Path) -> None:
+        document = _document_with_disabled_actions()
+        compiled = compile_document(document)
+        assert compiled.disabled_actions == ("a_off", "a_npc2")
+        assert len(compiled.actions) == 1
+
+        package = export_package(document, tmp_path, **OFFLINE).root
+        test = (package / "tests" / "test_scenario.py").read_text()
+        assert (
+            "assert len(compiled.actions) + len(compiled.disabled_actions) == 3" in test
+        )
+
+    def test_the_exported_packages_own_tests_pass(self, tmp_path: Path) -> None:
+        """Run the generated tests offline, as TestScenarioIdAgreement does."""
+        import subprocess
+
+        package = export_package(
+            _document_with_disabled_actions(), tmp_path, **OFFLINE
+        ).root
+        path = [str(package / "src"), os.environ.get("PYTHONPATH", "")]
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, path))}
+        result = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "-o",
+                "addopts=",
+                "tests",
+            ],
+            cwd=package,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
 class TestExportRefusals:
     def test_an_invalid_document_is_refused(self, tmp_path: Path) -> None:
         document = new_document()
