@@ -97,6 +97,23 @@ class TestTheAction:
             EnvironmentAction(street_lights="off", label="dark").execute(_world())
         assert "sets nothing" not in caplog.text
 
+    def test_an_unreadable_episode_still_switches_the_lights(self) -> None:
+        """The note for the soft reset reads the episode id; a failing read
+        leaves the note out, not the switch (#2849)."""
+        from autoware_carla_scenario import world_reset
+        from autoware_carla_scenario.actions.environment import (
+            _apply_light_switches,
+        )
+
+        def unreadable(_: object) -> int:
+            raise RuntimeError("no episode")
+
+        world = _world()
+        type(world).id = property(unreadable)
+        _apply_light_switches(world, "off", "unchanged")
+        _manager(world).turn_off.assert_called_once()
+        assert not world_reset._LIGHTS_SWITCHED
+
     @pytest.mark.parametrize("name", ["street_lights", "building_lights"])
     def test_an_unknown_switch_is_refused(self, name: str) -> None:
         with pytest.raises(ValueError, match=name):
