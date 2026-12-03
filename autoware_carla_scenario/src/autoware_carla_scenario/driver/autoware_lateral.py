@@ -45,7 +45,12 @@ from scipy.interpolate import CubicSpline
 from scipy.optimize import least_squares
 from scipy.special import expit
 
-from .control import ControlConfig, _plan_is_finite, plan_velocities
+from .control import (
+    ControlConfig,
+    _plan_is_finite,
+    _timestamps_increase,
+    plan_velocities,
+)
 from .geometry import Pose, Trajectory
 
 __all__ = [
@@ -1232,8 +1237,10 @@ class AutowareLateralChain:
         self._hold_since: Optional[float] = None
         self._conf_since: Optional[float] = None
         self._poses: List[_PoseSample] = []
-        #: Whether this run already warned of a non-finite plan, or command.
+        #: Whether this run already warned of a non-finite plan, of a plan whose
+        #: timestamps do not increase, or of a non-finite command.
         self._warned_plan = False
+        self._warned_order = False
         self._warned_command = False
         #: How many MPC ticks ran.
         self.tick_count = 0
@@ -1263,10 +1270,16 @@ class AutowareLateralChain:
 
         A plan with a non-finite position or orientation (or one the TSO turned
         non-finite) is refused, the previous one kept, as the trajectory follower
-        refuses it: a NaN would reach the MPC and its memory.
+        refuses it: a NaN would reach the MPC and its memory.  So is a plan whose
+        timestamps do not strictly increase (the anchor's included): its speeds are
+        distances over the times between points, which an equal or an earlier stamp
+        turns into a near-infinite speed.
         """
         if not _plan_is_finite(plan, None, None):
             self._refuse_plan(stamp_us)
+            return
+        if not _timestamps_increase(plan):
+            self._refuse_unordered(stamp_us)
             return
         stamp_s = stamp_us / _US_PER_S
         times = (np.asarray(plan.timestamps_us, dtype=np.int64) - stamp_us) / _US_PER_S
@@ -1335,6 +1348,19 @@ class AutowareLateralChain:
         logger.warning(
             "Autoware's lateral chain refused a plan with non-finite poses "
             "(asked for at %d us); it keeps the previous one (warned once a run)",
+            stamp_us,
+        )
+
+    def _refuse_unordered(self, stamp_us: int) -> None:
+        """Warn, once a run, that the plan asked for at *stamp_us* is refused for
+        timestamps that do not increase."""
+        if self._warned_order:
+            return
+        self._warned_order = True
+        logger.warning(
+            "Autoware's lateral chain refused a plan whose timestamps do not "
+            "strictly increase (asked for at %d us); it keeps the previous one "
+            "(warned once a run)",
             stamp_us,
         )
 

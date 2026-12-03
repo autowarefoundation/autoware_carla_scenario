@@ -271,6 +271,33 @@ def test_a_non_finite_plan_keeps_the_previous_one() -> None:
         assert command is not None and math.isfinite(command)
 
 
+@pytest.mark.parametrize("how", ["equal", "decreasing"])
+def test_a_plan_whose_timestamps_do_not_increase_keeps_the_previous_one(
+    how: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#2839: equal or decreasing stamps were read as 1e6 m/s speeds."""
+    config = LateralChainConfig(controller="mpc", trajectory_optimizer="none")
+    chain = AutowareLateralChain(config)
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan(_straight(), 0), 0, pose, 5.0, 0.0, 0.0)
+    good = chain.published(100_000)
+    assert good is not None
+    pts = _straight()
+    count = len(pts)
+    if how == "equal":
+        pts[1:, 5] = 0.1
+    else:
+        pts[1:, 5] = 0.1 * (count - np.arange(1, count))
+    with caplog.at_level("WARNING"):
+        chain.submit(_plan(pts, 100_000), 100_000, pose, 5.0, 0.0, 0.0)
+        chain.submit(_plan(pts, 150_000), 150_000, pose, 5.0, 0.0, 0.0)
+    assert caplog.text.count("timestamps do not strictly increase") == 1
+    for now in range(100_000, 400_000, 50_000):
+        command = chain.step(now, pose, 5.0, 0.0)
+        assert command is not None and math.isfinite(command)
+    assert chain.published(400_000) is good
+
+
 def test_a_non_finite_mpc_command_is_not_kept(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -558,6 +558,59 @@ def test_drive_returns_the_policy_plan(policy: _StubPolicy) -> None:
     assert outcome.debug_info == b"stub-debug"
 
 
+class _NonFinitePolicy(_StubPolicy):
+    """Answers ``drive`` with the stub's plan, its second pose's quaternion *bad*:
+    a ``Pose`` cannot hold one, so the response is edited on the wire."""
+
+    def __init__(self, bad: float) -> None:
+        super().__init__()
+        self._bad = bad
+
+    def drive(self, request, context):  # noqa: ANN001, D102
+        response = super().drive(request, context)
+        response.trajectory.poses[1].pose.quat.w = self._bad
+        return response
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf])
+def test_a_non_finite_quaternion_is_handed_over_as_a_refused_plan(
+    bad: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#2839: ``Trajectory.from_proto`` raised (scipy: zero norm quaternions) and
+    ended the run; the plan now arrives with that pose not finite, which the
+    follower and Autoware's lateral chain refuse, keeping the last plan."""
+    from autoware_carla_scenario.driver.control import _plan_is_finite
+
+    stub = _NonFinitePolicy(bad)
+    for _ in _serve(stub):
+        client = _client(stub)
+        try:
+            client.start_session("session-1", "scene")
+            with caplog.at_level(
+                "WARNING", logger="autoware_carla_scenario.driver.egodriver_client"
+            ):
+                outcomes = [
+                    client.drive(i * 100_000, i * 100_000 + 1) for i in range(101)
+                ]
+        finally:
+            client.close_session()
+    plan = outcomes[0].trajectory
+    assert len(plan) == 4
+    assert plan.timestamps_us == [100_000, 200_000, 300_000, 400_000]
+    assert not _plan_is_finite(plan, None, None)
+    assert np.isnan(plan.positions[1]).all()
+    assert np.allclose(
+        plan.positions[[0, 2, 3]], [[0.8, 0, 0], [2.4, 0, 0], [3.2, 0, 0]]
+    )
+    # The first time, then once in a hundred.
+    assert [record.getMessage() for record in caplog.records] == [
+        "The policy's plan has a non-finite orientation at 1 of its 4 poses (NaN "
+        "or infinite); it is refused and the last plan tracked on (%d such plans "
+        "so far)" % count
+        for count in (1, 101)
+    ]
+
+
 def test_drive_reports_termination(terminating_policy: _StubPolicy) -> None:
     client = _client(terminating_policy)
     try:
