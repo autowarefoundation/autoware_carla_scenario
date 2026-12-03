@@ -857,6 +857,31 @@ class TestEntityEditing:
             for node in root.walk():
                 assert "npc1" not in {str(v) for v in node.params.values()}
 
+    def test_deleting_an_entity_a_required_field_names_deletes_the_card(
+        self, tmp_path: Path
+    ) -> None:
+        """A Set Relative Speed card cannot be without its relative_to: it
+        goes with the entity, rather than stay with the required field empty
+        (#2876)."""
+        from autoware_carla_scenario.authoring.starter import new_document
+
+        service = EditorService(DraftStore(tmp_path / "drafts"))
+        document = new_document()
+        other = service.add_entity(document)
+        actor = next(
+            e.id for e in document.entities if e.id != other.id and e.kind != "ego"
+        )
+        card = service.add_action(document, "set_relative_speed", actor)
+        card.params["relative_to"] = other.id
+        assert not [
+            i for i in validate_document(document).issues if i.severity == "error"
+        ]
+        service.delete_entity(document, other.id)
+        assert document.action(card.id) is None
+        assert not [
+            i for i in validate_document(document).issues if i.severity == "error"
+        ]
+
 
 class TestActionEditing:
     def test_add_update_and_delete(
