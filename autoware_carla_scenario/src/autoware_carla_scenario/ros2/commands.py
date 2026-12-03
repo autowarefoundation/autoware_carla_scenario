@@ -47,7 +47,7 @@ class EgoState:
         linear_velocity: ``(3,)`` velocity in ``base_link`` (its full rotation),
             m/s.
         angular_velocity: ``(3,)`` angular velocity in ``base_link``, rad/s.
-        speed_mps: Ground speed.
+        speed_mps: Speed along the grade: the norm of ``linear_velocity``.
         steering_tire_angle_rad: Front tyre angle, positive to the left.
         turn_indicators: The indicators the ego shows, as a
             ``TurnIndicatorsReport`` value (1 off, 2 left, 3 right).

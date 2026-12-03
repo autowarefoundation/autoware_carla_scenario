@@ -592,11 +592,12 @@ class Ros2EgoConfig:
                     f"{seen[absolute]!r} and {topic!r} are the same topic"
                 )
             seen[absolute] = topic
-        # A camera's images carry its logical id as their frame id unless it
-        # names one: two cameras would give one frame id two mounts (#2829).
-        camera_ids = [camera.logical_id for camera in self.cameras]
-        if len(set(camera_ids)) != len(camera_ids):
-            raise ValueError(f"camera logical ids must be unique, got {camera_ids}")
+        # Two cameras whose images carry one frame id would give it two
+        # mounts (#2829): compared as published, the frame_id or else the
+        # logical id.
+        frame_ids = [camera.header_frame_id for camera in self.cameras]
+        if len(set(frame_ids)) != len(frame_ids):
+            raise ValueError(f"camera frame ids must be unique, got {frame_ids}")
         self._check_topic_roles()
 
     def _check_topic_roles(self) -> None:

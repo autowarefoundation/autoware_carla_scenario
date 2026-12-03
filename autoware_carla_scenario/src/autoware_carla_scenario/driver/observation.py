@@ -418,8 +418,10 @@ def _observation_at(
     timestamp_us: int,
     rear_axle_offset_m: float,
 ) -> EgoObservation:
-    """The observation of an ego at *pose*, its CARLA world velocities rotated into
-    the pose's frame (:func:`ego_observation`)."""
+    """The ego's observation at *pose*, its world vectors rotated into its frame.
+
+    See :func:`ego_observation`.
+    """
     rotation = pose.rotation_matrix
 
     linear_local = to_local_vector(velocity.x, velocity.y, velocity.z)
