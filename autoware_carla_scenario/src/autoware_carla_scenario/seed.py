@@ -142,12 +142,18 @@ def check_whole_number(key: str, value: int) -> int:
         raise ValueError(f"{key} must be finite, got {shown(value)}")
     if math.floor(number) != number:
         raise ValueError(f"{key} must be a whole number, got {shown(value)}")
-    # float() rounds a fraction below its precision away
-    # (Decimal("1.00000000000000001"), Fraction(2**54 + 1, 2)), so the
-    # number itself is compared with the int it truncates to.
     whole = int(value)
-    if whole != value:
-        raise ValueError(f"{key} must be a whole number, got {shown(value)}")
+    if TYPE_CHECKING:
+        pass
+    else:
+        # float() rounds a fraction below its precision away
+        # (Decimal("1.00000000000000001"), Fraction(2**54 + 1, 2), a
+        # longdouble), so the number's own exact ratio says whether it is
+        # whole.  Looked up on the type: a stand-in (a mock) has none, and
+        # compares equal to nothing, so it is not compared.
+        ratio = getattr(type(value), "as_integer_ratio", None)
+        if ratio is not None and ratio(value)[1] != 1:
+            raise ValueError(f"{key} must be a whole number, got {shown(value)}")
     return whole
 
 

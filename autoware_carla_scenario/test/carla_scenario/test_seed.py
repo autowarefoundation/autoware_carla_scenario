@@ -5,6 +5,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Iterator
 
+from decimal import Decimal
+from fractions import Fraction
+
 import pytest
 import typesafe_carla.carla as carla
 from omegaconf import OmegaConf
@@ -480,34 +483,68 @@ def test_check_whole_number_names_its_key_for_a_signaling_nan() -> None:
 
 
 @pytest.mark.parametrize(
-    "fraction",
+    "value",
     [
-        "Decimal('1.00000000000000001')",
-        "Decimal('7.0000000000000000001')",
-        "Fraction(2**54 + 1, 2)",
+        pytest.param(Decimal("1.00000000000000001"), id="decimal-1e-17"),
+        pytest.param(Decimal("7.0000000000000000001"), id="decimal-1e-19"),
+        pytest.param(Fraction(2**54 + 1, 2), id="fraction-half-past-2**53"),
     ],
 )
-def test_check_whole_number_refuses_a_fraction_float_rounds_away(fraction: str) -> None:
+def test_check_whole_number_refuses_a_fraction_float_rounds_away(value: object) -> None:
     """float() rounds a fraction below its precision to a whole number, which
-    int() then truncated: the number itself must be whole (#2853)."""
-    from decimal import Decimal
-    from fractions import Fraction
-
+    int() then truncated: the number's own ratio must be whole (#2853)."""
     from autoware_carla_scenario.seed import check_whole_number
 
-    value = eval(fraction, {"Decimal": Decimal, "Fraction": Fraction})  # noqa: S307
     with pytest.raises(ValueError, match=r"^x\.n must be a whole number"):
-        check_whole_number("x.n", value)
+        check_whole_number("x.n", value)  # type: ignore[arg-type]
 
 
-def test_check_whole_number_takes_a_whole_decimal_and_fraction() -> None:
-    """A whole Decimal or Fraction is still taken, as the int it equals."""
-    from decimal import Decimal
-    from fractions import Fraction
+def test_check_whole_number_refuses_a_longdouble_fraction() -> None:
+    """A longdouble wider than a float holds a fraction float() drops (#2853)."""
+    import numpy as np
 
     from autoware_carla_scenario.seed import check_whole_number
 
-    assert check_whole_number("x.n", Decimal("7.000"))  # type: ignore[arg-type]
-    assert check_whole_number("x.n", Decimal("7.000")) == 7  # type: ignore[arg-type]
-    assert check_whole_number("x.n", Fraction(2**54, 2)) == 2**53  # type: ignore[arg-type]
-    assert type(check_whole_number("x.n", Fraction(6, 3))) is int  # type: ignore[arg-type]
+    value = np.longdouble(2**53) + np.longdouble(0.5)
+    if float(value) != value:
+        with pytest.raises(ValueError, match=r"^x\.n must be a whole number"):
+            check_whole_number("x.n", value)  # type: ignore[arg-type]
+    else:
+        pytest.skip("longdouble is a float64 here")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(Decimal("7.000"), 7, id="decimal-7.000"),
+        pytest.param(Decimal("2E+6"), 2_000_000, id="decimal-2e6"),
+        pytest.param(Fraction(2**54, 2), 2**53, id="fraction-whole"),
+    ],
+)
+def test_check_whole_number_takes_a_whole_decimal_and_fraction(
+    value: object, expected: int
+) -> None:
+    """A whole Decimal or Fraction is still taken, as the int it equals."""
+    from autoware_carla_scenario.seed import check_whole_number
+
+    got = check_whole_number("x.n", value)  # type: ignore[arg-type]
+    assert type(got) is int
+    assert got == expected
+
+
+def test_check_whole_number_takes_a_stand_in_with_float_and_int() -> None:
+    """A stand-in (a mock's attribute, an object with __float__ and __int__)
+    compares equal to nothing, and is taken as before (#2853)."""
+    from unittest.mock import MagicMock
+
+    from autoware_carla_scenario.seed import check_whole_number
+
+    class _Number:
+        def __float__(self) -> float:
+            return 3.0
+
+        def __int__(self) -> int:
+            return 3
+
+    assert check_whole_number("x.n", MagicMock().random_seed) == 1
+    assert check_whole_number("x.n", _Number()) == 3  # type: ignore[arg-type]
