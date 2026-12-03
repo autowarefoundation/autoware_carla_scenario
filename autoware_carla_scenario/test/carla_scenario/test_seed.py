@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import Iterator
-
 from decimal import Decimal
 from fractions import Fraction
+from types import SimpleNamespace
+from typing import Iterator
 
 import pytest
 import typesafe_carla.carla as carla
