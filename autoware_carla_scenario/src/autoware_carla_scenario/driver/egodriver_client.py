@@ -17,6 +17,7 @@ from __future__ import annotations
 import atexit
 import functools
 import logging
+import math
 import os
 import shutil
 import tempfile
@@ -60,11 +61,15 @@ from .base import (
     EgoObservation,
 )
 from ..seed import resolve_seed
-from .geometry import Trajectory, waypoints_to_proto
+from .geometry import Pose, Trajectory, waypoints_to_proto
 from .observation import sensor_pose_in_rig
 
 
 logger = logging.getLogger(__name__)
+
+#: A plan with a non-finite orientation is logged the first time, then once in
+#: this many (as the trajectory follower logs the non-finite plans it refuses).
+_NON_FINITE_LOG_EVERY = 100
 
 # The wire constants live with the contract; re-exported for existing callers.
 __all__ = [
@@ -100,6 +105,8 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         #: asked again.
         self._serves_vehicle_commands = True
         self._session_uuid: Optional[str] = None
+        #: How many plans with a non-finite orientation arrived (the log's rate limit).
+        self._non_finite_plans = 0
         #: Where the policy is, for the log: an address, or the in-process servicer.
         self._target = "an injected channel" if channel is not None else config.address
 
@@ -373,13 +380,55 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         )
         raw_debug = bytes(response.debug_info.unstructured_debug_info)
         outcome = DriveOutcome(
-            trajectory=Trajectory.from_proto(response.trajectory),
+            trajectory=self._plan_from_proto(response.trajectory),
             terminate_session=bool(response.terminate_session),
             debug_info=raw_debug,
         )
         _decode_debug_info(raw_debug, outcome)
         outcome.turn_indicator = self._turn_indicator()
         return outcome
+
+    def _plan_from_proto(self, message: common_pb2.Trajectory) -> Trajectory:
+        """The policy's plan, with each pose whose orientation is not finite made
+        a NaN position.
+
+        ``Trajectory.from_proto`` cannot carry a NaN quaternion (scipy refuses it,
+        and the run would end); a NaN position it carries, and the trajectory
+        follower and Autoware's lateral chain refuse the plan for it, keeping the
+        last one, as for a policy's NaN position.  Logged the first time, then once
+        in a hundred.
+        """
+        bad = [
+            index
+            for index, entry in enumerate(message.poses)
+            if not _all_finite(
+                entry.pose.quat.x,
+                entry.pose.quat.y,
+                entry.pose.quat.z,
+                entry.pose.quat.w,
+            )
+        ]
+        if not bad:
+            return Trajectory.from_proto(message)
+        if self._non_finite_plans % _NON_FINITE_LOG_EVERY == 0:
+            logger.warning(
+                "The policy's plan has a non-finite orientation at %d of its %d "
+                "poses (NaN or infinite); it is refused and the last plan tracked "
+                "on (%d such plans so far)",
+                len(bad),
+                len(message.poses),
+                self._non_finite_plans + 1,
+            )
+        self._non_finite_plans += 1
+        refused = set(bad)
+        timestamps = [int(entry.timestamp_us) for entry in message.poses]
+        poses = [
+            Pose(np.full(3, np.nan), np.array([0.0, 0.0, 0.0, 1.0]))
+            if index in refused
+            else Pose.from_proto(entry.pose)
+            for index, entry in enumerate(message.poses)
+        ]
+        return Trajectory(timestamps, poses)
 
     def _turn_indicator(self) -> int:
         """The turn indicator the policy decided with its latest drive.
@@ -461,6 +510,11 @@ def _decode_debug_info(raw: bytes, outcome: DriveOutcome) -> None:
     outcome.policy_name = str(message.policy_name)
     outcome.inference_seconds = float(message.inference_seconds)
     outcome.debug_scalars = dict(message.scalars)
+
+
+def _all_finite(*values: float) -> bool:
+    """Whether every one of *values* is finite."""
+    return all(math.isfinite(value) for value in values)
 
 
 def _vec3(values: NDArray[np.float64]) -> common_pb2.Vec3:

@@ -929,6 +929,86 @@ def test_a_non_finite_plan_is_refused_and_the_last_one_tracked(
     ]
 
 
+def _unordered_plan(how: str) -> Trajectory:
+    """:func:`_policy_plan`'s points, stamped all alike or each earlier than the
+    one before it: once read as 1e6 m/s targets (#2839)."""
+    plan = Trajectory.empty()
+    for index, pose in enumerate(_policy_plan().poses):
+        stamp = _STEP_US if how == "equal" else (40 - index) * _STEP_US
+        plan.append(stamp, pose)
+    return plan
+
+
+@pytest.mark.parametrize("controller", _CONTROLLERS)
+@pytest.mark.parametrize("how", ["equal", "decreasing"])
+def test_a_plan_whose_timestamps_do_not_increase_is_refused(
+    controller: str, how: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#2839: the pid controller drove at the acceleration limit towards a 1e6 m/s
+    target and time_indexed stopped; both now refuse it and track the last plan."""
+    config = ControlConfig(longitudinal_controller=controller)
+    good = [_policy_plan() for _ in range(61)]
+    bad = [good[0], *[_unordered_plan(how) for _ in range(150)], *good[1:]]
+    with caplog.at_level("WARNING", logger="autoware_carla_scenario.driver.control"):
+        hit = _drive(_follower(config), bad)
+    reference = _drive(_follower(config), [good[0]] * 151 + good[1:])
+    assert hit == reference
+    assert all(command.target_speed_mps < 20.0 for command in hit)
+    # The first time, then once in a hundred.
+    assert [record.getMessage() for record in caplog.records] == [
+        "TrajectoryFollower: refused a plan whose timestamps do not strictly "
+        "increase (1 refused so far); the last plan is tracked on",
+        "TrajectoryFollower: refused a plan whose timestamps do not strictly "
+        "increase (101 refused so far); the last plan is tracked on",
+    ]
+
+
+def test_a_plan_with_its_own_speeds_and_accelerations_is_not_timed_by_its_stamps(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """pid with a plan's own speeds and accelerations (a ROS 2 trajectory, the
+    lateral chain's) reads no speed from its stamps: equal ones are tracked."""
+    plans = [_unordered_plan("equal") for _ in range(5)]
+    given: list[list[float] | None] = [[8.0] * 40 for _ in plans]
+    zeros: list[list[float] | None] = [[0.0] * 40 for _ in plans]
+    with caplog.at_level("WARNING", logger="autoware_carla_scenario.driver.control"):
+        hit = _drive(_follower(), plans, velocities=given, accelerations=zeros)
+    assert not caplog.records
+    assert all(command.target_speed_mps == pytest.approx(8.0) for command in hit)
+    assert hit[-1].throttle > 0.0
+
+
+def test_own_speeds_without_accelerations_are_timed_by_the_stamps() -> None:
+    """Without its accelerations, the change of speed over the stamps gives them:
+    equal stamps are refused (a first plan: the vehicle held)."""
+    (command,) = _drive(
+        _follower(), [_unordered_plan("equal")], velocities=[[8.0] * 40]
+    )
+    assert command == VehicleCommand(brake=ControlConfig().stop_brake)
+
+
+@pytest.mark.parametrize("controller", _CONTROLLERS)
+def test_a_first_plan_whose_timestamps_do_not_increase_holds_the_vehicle(
+    controller: str,
+) -> None:
+    follower = _follower(ControlConfig(longitudinal_controller=controller))
+    (command,) = _drive(follower, [_unordered_plan("equal")])
+    assert command == VehicleCommand(brake=ControlConfig().stop_brake)
+
+
+@pytest.mark.parametrize("controller", _CONTROLLERS)
+def test_a_plan_stamped_at_its_anchor_again_is_refused(controller: str) -> None:
+    """The anchor counts: a first planned point stamped with it would be reached
+    in no time."""
+    plan = Trajectory.empty()
+    plan.append(0, Pose.identity())  # the anchor, at now
+    for timestamp, pose in zip(_policy_plan().timestamps_us, _policy_plan().poses):
+        plan.append(timestamp - _STEP_US, pose)  # the first point at now too
+    follower = _follower(ControlConfig(longitudinal_controller=controller))
+    (command,) = _drive(follower, [plan])
+    assert command == VehicleCommand(brake=ControlConfig().stop_brake)
+
+
 @pytest.mark.parametrize("controller", _CONTROLLERS)
 def test_a_non_finite_first_plan_holds_the_vehicle(controller: str) -> None:
     follower = _follower(ControlConfig(longitudinal_controller=controller))
