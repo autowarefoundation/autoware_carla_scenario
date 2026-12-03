@@ -3443,9 +3443,15 @@ threat turns back after it steps off a kerb (the route's turn-back
 thresholds) is stepped back behind the kerb (or waits where it stands if its
 steps back get it no nearer for 1.5 s), waits there and steps off again, all
 off the controller, which would walk it straight back onto the road; 60 s
-after it first turned back it crosses and turns back no more. A walker taken
-off its controller (arrived, its walk stopped or overridden) has its physics
-and collisions, which the controller turned off, turned on again.
+after it first turned back it crosses and turns back no more. Off the road
+past the road stretch it stepped onto (across a road narrower than
+<code>turn_back_within_m</code>) it turns back no more either, unless another stretch
+starts within <code>turn_back_within_m</code> ahead (and at most 30 m): on a median, it
+may turn back to the median, as to a kerb of its own (60 s again), stepping
+back no further than where it came onto it -- as a <code>WalkStraightAction</code>
+pedestrian does. A walker taken off its controller (arrived, its walk stopped
+or overridden) has its physics and collisions, which the controller turned
+off, turned on again.
 Whether it may cross a road away from a crossing is its own: the
 RoutingAction's <code>cross_factor</code> (the card's <em>Crosses away from crossings</em>), the
 probability its route may use the road anywhere -- 1 for a recorded walk that
@@ -3787,7 +3793,7 @@ the same projector.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 22:46:15 UTC"><span class="timeago" datetime="2026-12-02T22:46:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 22:46:15 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 10:46:43 UTC"><span class="timeago" datetime="2026-12-03T10:46:43+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 10:46:43 UTC">2026-12-03</span>
   </span>
 
     
