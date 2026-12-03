@@ -1470,7 +1470,10 @@ class TestDockerThatStopsAnswering:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        monkeypatch.setattr(docker_module, "_CALL_TIMEOUT_S", 1.0)
+        # Every docker call gets this timeout, the answering ones too: each
+        # starts a Python interpreter, which took over 1 s on a loaded CI
+        # runner (#2863), so `image inspect` timed out before the rm hung.
+        monkeypatch.setattr(docker_module, "_CALL_TIMEOUT_S", 4.0)
         host = docker_module.socket.gethostname()
         docker, record = _hanging_docker(
             tmp_path, ("rm --force dead",), listing=f"dead {host}:999999999"
