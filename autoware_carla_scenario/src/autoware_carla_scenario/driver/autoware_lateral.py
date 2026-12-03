@@ -1103,6 +1103,7 @@ class TimeSequenceRawOptimizer:
         ego = raw[0].copy()
         prev = None if self._prev is None else (self._prev[0], now - self._prev[1])
         pts = raw
+        unchanged = False
         try:
             solved, u, X, status = tso_optimized_points(
                 self.params, raw, speed, steer, accel, self.wheelbase, warm, prev
@@ -1122,11 +1123,12 @@ class TimeSequenceRawOptimizer:
             # The node on a failed solve (universe #3638): the previous successful
             # trajectory, else the input unchanged; warm start and previous solution kept.
             pts = self._ok if self._ok is not None else raw
+            unchanged = pts is raw
             logger.warning(
                 "TSO solve failed at t=%.2f s (%s): %s",
                 now,
                 type(error).__name__,
-                "previous trajectory" if pts is not raw else "input unchanged",
+                "input unchanged" if unchanged else "previous trajectory",
             )
         # resolve_steer_stop_mode: with the ego stopped on a stopped reference the OCP
         # still runs, and front_wheel_angle_rad is the tire angle latched at entry.
@@ -1139,7 +1141,9 @@ class TimeSequenceRawOptimizer:
             pts[:, 6] = self._latched
         else:
             self._steer_hold = False
-        if self.t0_point:
+        # The input unchanged already leads with the ego point at t = 0: a second
+        # one would publish the stamp twice (#2839).
+        if self.t0_point and not unchanged:
             ego[3], ego[5], ego[6] = pts[0, 3], 0.0, steer
             pts = np.r_[ego[None, : pts.shape[1]], pts]
         return pts

@@ -21,8 +21,15 @@ from autoware_carla_scenario.driver.autoware_lateral import (
     tso_optimized_points,
 )
 from autoware_carla_scenario.driver.base import DriverClientConfig
+from autoware_carla_scenario.driver.control import (
+    ControlConfig,
+    TrajectoryFollower,
+    VehicleCommand,
+)
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
 from autoware_carla_scenario.scenario_config import DriverLateralSpec
+
+from ._vehicle_physics import mkz_powertrain
 
 _L = 2.75
 
@@ -296,6 +303,55 @@ def test_a_plan_whose_timestamps_do_not_increase_keeps_the_previous_one(
         command = chain.step(now, pose, 5.0, 0.0)
         assert command is not None and math.isfinite(command)
     assert chain.published(400_000) is good
+
+
+def _track_published(chain: AutowareLateralChain, now_us: int) -> VehicleCommand:
+    """What the follower does with *chain*'s published plan at *now_us*, as the
+    driver entity hands it over, the ego at 10 m/s."""
+    published = chain.published(now_us)
+    assert published is not None
+    stamps = published.trajectory.timestamps_us
+    assert all(later > earlier for earlier, later in zip(stamps, stamps[1:]))
+    follower = TrajectoryFollower(ControlConfig(), mkz_powertrain())
+    return follower.step(
+        published.trajectory,
+        Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0),
+        10.0,
+        0.05,
+        yaw_rate_rps=0.0,
+        now_us=now_us,
+        plan_velocities_mps=published.velocities,
+        plan_accelerations_mps2=published.accelerations,
+    )
+
+
+@pytest.mark.parametrize("failure", ["too_short", "failed_solve"])
+def test_the_tso_s_unchanged_input_is_tracked_not_held(
+    failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2839 review: a TSO fallback to its input, which already leads with the ego
+    point at t = 0, used to prepend a second one: the stamp published twice, which
+    the follower's timestamp check would refuse, holding the ego."""
+    import autoware_carla_scenario.driver.autoware_lateral as lateral  # noqa: PLC0415
+
+    chain = AutowareLateralChain(
+        LateralChainConfig(controller="mpc", trajectory_optimizer="tso")
+    )
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    stamp = 1_000_000
+    if failure == "too_short":
+        pts = _straight(speed=10.0, seconds=0.05, dt=0.05)  # shorter than a stage
+    else:
+        pts = _straight(speed=10.0)
+
+        def fail(*args: object, **kwargs: object) -> tuple:
+            raise np.linalg.LinAlgError("no solution")
+
+        monkeypatch.setattr(lateral, "tso_optimized_points", fail)
+    chain.submit(_plan(pts, stamp), stamp, pose, 10.0, 0.0, 0.0)
+    command = _track_published(chain, stamp + 100_000)
+    assert command.target_speed_mps == pytest.approx(10.0, rel=0.05)
+    assert command.throttle > 0.0
 
 
 def test_a_non_finite_mpc_command_is_not_kept(

@@ -1297,9 +1297,11 @@ class TrajectoryFollower:
             Each is logged, the first time and then once in a hundred.
 
             So is a plan whose timestamps do not strictly increase (an equal or an
-            earlier stamp than the point before it, the anchor's included), which
-            would be read as a near-infinite speed: refused, logged the first time
-            and then once in a hundred, and the last plan tracked on.
+            earlier stamp than the point before it, the anchor's included) where its
+            times make its speeds or accelerations (``time_indexed``, or ``pid``
+            without both *plan_velocities_mps* and *plan_accelerations_mps2*): they
+            would be read as near-infinite.  Refused, logged the first time and then
+            once in a hundred, and the last plan tracked on.
         """
         time_indexed = self._config.longitudinal_controller == "time_indexed"
         given_checked: Optional[List[float]] = None
@@ -1308,10 +1310,15 @@ class TrajectoryFollower:
             # time_indexed does not read the plan's own speeds.
             given_checked = plan_velocities_mps
             accelerations_checked = plan_accelerations_mps2
+        # Whether the plan's times make its speeds or accelerations: time_indexed
+        # reads it in time, and pid puts speeds on it from its stamps, or with its
+        # own speeds alone, accelerations.  A plan carrying both its speeds and
+        # accelerations is not timed by its stamps.
+        timed = time_indexed or given_checked is None or accelerations_checked is None
         refused = True
         if not _plan_is_finite(plan_in_local, given_checked, accelerations_checked):
             self._refuse_non_finite("plan")
-        elif not _timestamps_increase(plan_in_local):
+        elif timed and not _timestamps_increase(plan_in_local):
             self._refuse_unordered()
         else:
             refused = False

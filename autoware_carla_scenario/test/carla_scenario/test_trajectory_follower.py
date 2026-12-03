@@ -963,6 +963,30 @@ def test_a_plan_whose_timestamps_do_not_increase_is_refused(
     ]
 
 
+def test_a_plan_with_its_own_speeds_and_accelerations_is_not_timed_by_its_stamps(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """pid with a plan's own speeds and accelerations (a ROS 2 trajectory, the
+    lateral chain's) reads no speed from its stamps: equal ones are tracked."""
+    plans = [_unordered_plan("equal") for _ in range(5)]
+    given: list[list[float] | None] = [[8.0] * 40 for _ in plans]
+    zeros: list[list[float] | None] = [[0.0] * 40 for _ in plans]
+    with caplog.at_level("WARNING", logger="autoware_carla_scenario.driver.control"):
+        hit = _drive(_follower(), plans, velocities=given, accelerations=zeros)
+    assert not caplog.records
+    assert all(command.target_speed_mps == pytest.approx(8.0) for command in hit)
+    assert hit[-1].throttle > 0.0
+
+
+def test_own_speeds_without_accelerations_are_timed_by_the_stamps() -> None:
+    """Without its accelerations, the change of speed over the stamps gives them:
+    equal stamps are refused (a first plan: the vehicle held)."""
+    (command,) = _drive(
+        _follower(), [_unordered_plan("equal")], velocities=[[8.0] * 40]
+    )
+    assert command == VehicleCommand(brake=ControlConfig().stop_brake)
+
+
 @pytest.mark.parametrize("controller", _CONTROLLERS)
 def test_a_first_plan_whose_timestamps_do_not_increase_holds_the_vehicle(
     controller: str,
