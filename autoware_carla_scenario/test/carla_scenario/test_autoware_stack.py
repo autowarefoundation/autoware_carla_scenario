@@ -2595,11 +2595,8 @@ def test_rosdep_keeps_pip_keys_in_the_images_venv(
     _docker_launcher(ws, docker, rosdep=True).prepare(log_dir=tmp_path / "out")
 
     script = next(c for c in calls() if c[0] == "run" and "rosdep install" in c[-1])[-1]
-    rosdep = script[
-        script.index("rosdep install") : script.index(
-            docker_module._protobuf_upgrade_script()
-        )
-    ]
+    # Up to the next step: the typesafe-carla pin, or the protobuf step.
+    rosdep = script[script.index("rosdep install") :].split(" && ", 1)[0]
     expanded = subprocess.run(
         ["bash", "-c", f'printf %s "{rosdep}"'],
         env={"VIRTUAL_ENV": virtual_env, "ROS_DISTRO": "jazzy"},
@@ -3069,6 +3066,90 @@ def test_the_protobuf_requirement_feeds_the_dependency_images_digest(
     launcher.prepare()
     before = launcher._dependency_digest("base")  # noqa: SLF001
     monkeypatch.setattr(docker_module, "BRIDGE_PROTOBUF_REQUIREMENT", "protobuf>=9")
+    assert launcher._dependency_digest("base") != before  # noqa: SLF001
+
+
+def test_rosdeps_typesafe_carla_is_pinned_to_the_frameworks(
+    tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unversioned rosdep key installs the newest typesafe-carla; the image
+    is brought to the framework's, the client ``scenario-setup --auto`` picks
+    the server for, right after rosdep."""
+    monkeypatch.setattr(docker_module, "host_typesafe_carla", lambda: "0.8.15")
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    _docker_launcher(ws, docker, rosdep=True).prepare()
+
+    deps = next(c for c in calls() if c[0] == "run" and "rosdep install" in c[-1])
+    pin = docker_module._typesafe_carla_pin_script("0.8.15")
+    assert pin in deps[-1]
+    assert deps[-1].index("rosdep install") < deps[-1].index(pin)
+    assert "pip install typesafe-carla==0.8.15" in pin
+
+
+def test_no_pin_without_rosdep_or_a_framework_client(
+    tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    _docker_launcher(ws, docker, rosdep=False).prepare()
+    monkeypatch.setattr(docker_module, "host_typesafe_carla", lambda: None)
+    _docker_launcher(ws, docker, rosdep=True).prepare()
+    scripts = [c[-1] for c in calls() if c[0] == "run" and "apt-get install" in c[-1]]
+    assert scripts and all("typesafe-carla==" not in s for s in scripts)
+
+
+@pytest.mark.parametrize(
+    ("installed", "venv", "expected"),
+    [
+        (False, None, []),
+        (True, None, ["sudo", "python3 -m pip install typesafe-carla==0.8.15"]),
+        (True, "/opt/venv", ["python3 -m pip install typesafe-carla==0.8.15"]),
+    ],
+)
+def test_the_pin_installs_only_over_a_typesafe_carla_rosdep_installed(
+    tmp_path: Path, installed: bool, venv: str | None, expected: list[str]
+) -> None:
+    """An image whose keys installed no typesafe-carla gets none; pip runs into
+    Autoware's venv when the image has one, else system-wide with sudo."""
+    log = tmp_path / "calls.log"
+    log.touch()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shown = 0 if installed else 1
+    tools = {
+        "python3": (
+            f'if [ "$3" = "show" ]; then exit {shown}; fi\n'
+            f'echo "python3 $*" >> {log}\n'
+        ),
+        "sudo": f'echo "sudo" >> {log}\nexec "$@"\n',
+    }
+    for name, body in tools.items():
+        tool = bin_dir / name
+        tool.write_text("#!/bin/sh\n" + body)
+        tool.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+    if venv is not None:
+        env["VIRTUAL_ENV"] = venv
+    subprocess.run(
+        ["bash", "-c", "true" + docker_module._typesafe_carla_pin_script("0.8.15")],
+        env=env,
+        check=True,
+    )
+    assert log.read_text().splitlines() == expected
+
+
+def test_the_frameworks_typesafe_carla_feeds_the_dependency_images_digest(
+    tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A framework that moves to another typesafe-carla makes the image again."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    launcher = _docker_launcher(ws, docker, rosdep=True)
+    launcher.prepare()
+    monkeypatch.setattr(docker_module, "host_typesafe_carla", lambda: "0.8.15")
+    before = launcher._dependency_digest("base")  # noqa: SLF001
+    monkeypatch.setattr(docker_module, "host_typesafe_carla", lambda: "0.8.16")
     assert launcher._dependency_digest("base") != before  # noqa: SLF001
 
 

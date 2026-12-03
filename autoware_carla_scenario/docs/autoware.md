@@ -122,7 +122,13 @@ What happens:
       was built by someone running `rosdep install` in it; a fresh container
       per scenario does not, so the launcher does it once, and again only
       when a `package.xml` or the dev container's image changes
-      (`autoware.launcher.rosdep=false` leaves the workspace's out). A dev
+      (`autoware.launcher.rosdep=false` leaves the workspace's out).
+      A typesafe-carla that rosdep installs (`autoware_carla_interface_v2`'s
+      unversioned `python3-typesafe-carla-pip` key would take the newest) is
+      then put at the framework's own, the release `uv.lock` pins, so the
+      node's client, the framework's and the server `scenario-setup --auto`
+      chose for it are one; the image is made again when that release
+      changes. A dev
       container image the host's Docker does not have (a SLURM node where
       the dev container was never opened) is pulled first. The output, the
       pull's included, goes to `autoware-deps-<host>_<pid>.log`, named after

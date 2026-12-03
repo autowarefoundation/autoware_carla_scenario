@@ -368,6 +368,41 @@ def _protobuf_upgrade_script() -> str:
     )
 
 
+def host_typesafe_carla() -> Optional[str]:
+    """The typesafe-carla version this framework runs, as its lock pins it;
+    ``None`` where it is not installed (a platform it does not ship for)."""
+    from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
+
+    try:
+        return version("typesafe-carla")
+    except PackageNotFoundError:
+        return None
+
+
+def _typesafe_carla_pin_script(pinned: str) -> str:
+    """The dependency image's step that puts the image's typesafe-carla at
+    *pinned*, the framework's own: ``&& ...``, to append after rosdep's.
+
+    A workspace node that talks to CARLA (``autoware_carla_interface_v2``)
+    depends on typesafe-carla through an unversioned rosdep pip key, so rosdep
+    installs whichever release is newest when the image is made, and the image
+    keeps it.  The server is chosen for the framework's client
+    (``scenario-setup --auto``), so the two clients and the server agree only
+    when the image's client is the framework's.  An image whose rosdep keys
+    installed no typesafe-carla is left without one.  pip runs as
+    :func:`_protobuf_upgrade_script`'s does.
+    """
+    requirement = shlex.quote(f"typesafe-carla=={pinned}")
+    return (
+        " && if python3 -m pip show -q typesafe-carla >/dev/null 2>&1; then "
+        + 'if [ -n "${VIRTUAL_ENV:-}" ]; then python3 -m pip install '
+        + requirement
+        + "; else sudo python3 -m pip install "
+        + requirement
+        + "; fi; fi"
+    )
+
+
 def _image_missing(stderr: str) -> bool:
     """Whether a failed ``docker image inspect`` said the image is not there
     (Docker's ``Error: No such image: ...`` or ``No such object``, Podman's
@@ -1148,6 +1183,9 @@ class DockerAutowareLauncher:
         if not self._config.rosdep:
             return digest.hexdigest()[:16]
         digest.update(b"rosdep\0")
+        # The typesafe-carla the image's is pinned to: a framework that moves
+        # to another release makes the image again.
+        digest.update(f"typesafe-carla {host_typesafe_carla()}\0".encode())
         source = self._workspace / "src"
         for relative in _package_manifests(source):
             digest.update(relative.encode())
@@ -1246,6 +1284,9 @@ class DockerAutowareLauncher:
                 '--rosdistro "${ROS_DISTRO}"'
                 "${VIRTUAL_ENV:+ --as-root pip:false}"
             )
+            pinned = host_typesafe_carla()
+            if pinned is not None:
+                script += _typesafe_carla_pin_script(pinned)
         # Last, so it checks the protobuf the image ends up with: one of
         # rosdep's keys may have installed another (#2217).
         script += _protobuf_upgrade_script()

@@ -1422,6 +1422,16 @@ def test_auto_installs_the_release_for_the_release_client(nightlies: list[str]) 
     assert nightlies == []
 
 
+def test_auto_installs_a_later_release_for_its_client(nightlies: list[str]) -> None:
+    """A typesafe-carla that adds a client for a later CARLA release needs no
+    change to the framework: the release's package is where CARLA uploads it."""
+    url, why = carla_install.auto_url("1.1", "e" * 40)
+    assert url == "https://downloads.carlasim.com/Linux/CARLA_1.1.tar.gz"
+    assert "1.1 release" in why
+    assert carla_install.release_url("1.0") == carla_install.RELEASE_URL
+    assert nightlies == []
+
+
 def test_auto_installs_the_nightly_built_from_the_clients_commit(
     nightlies: list[str],
 ) -> None:

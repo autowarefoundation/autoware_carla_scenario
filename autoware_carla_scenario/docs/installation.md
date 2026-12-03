@@ -91,7 +91,11 @@ or, when CARLA's CI did not build that commit (or has deleted it), the nightly
 of `ue58-dev` whose commit is closest in time to it, within 14 days; it says
 which. It looks commits up like `--nightly` (set `GITHUB_TOKEN`). The
 `ue5-dev` client (CARLA 0.10) has no package to download and is refused; use
-`--url` for it. Both package layouts are
+`--url` for it. A client of any CARLA release (`1.0`, or a later one a
+newer typesafe-carla adds) gets that release's package,
+`Linux/CARLA_<version>.tar.gz`, so moving the framework to a newer
+typesafe-carla and running `scenario-setup --auto` again is all an upgrade
+takes: an install that no longer matches is replaced. Both package layouts are
 accepted: CARLA 1.0's, with `CarlaUnreal.sh` at the package's top, and
 0.10's, with it in `Linux/`. An install made before CARLA 1.0 became the
 default (the old nightly) is replaced by the next `scenario-setup`, since it
