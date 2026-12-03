@@ -4,6 +4,7 @@ starts (#664), and how it stops (#1351)."""
 from __future__ import annotations
 
 import os
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -807,6 +808,27 @@ def test_a_raw_log_that_is_a_symlink_is_not_read(tmp_path: Path) -> None:
     assert runner._read_raw_log(job) == ""
     (job / "run.log").write_text("logged\n", encoding="utf-8")
     assert runner._read_raw_log(job) == "logged\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs here")
+def test_a_raw_log_that_is_a_fifo_is_not_read(tmp_path: Path) -> None:
+    # Reading one would block the viewer for good (#2866).
+    job = tmp_path / "job"
+    job.mkdir()
+    os.mkfifo(job / runner.RAW_OUTPUT_LOG)
+    (job / "run.log").write_text("logged\n", encoding="utf-8")
+    result: list[str] = []
+    reader = threading.Thread(
+        target=lambda: result.append(runner._read_raw_log(job)), daemon=True
+    )
+    reader.start()
+    reader.join(5.0)
+    if reader.is_alive():
+        # Unblock the reader: open the FIFO's other end and close it.
+        os.close(os.open(job / runner.RAW_OUTPUT_LOG, os.O_WRONLY | os.O_NONBLOCK))
+        reader.join(5.0)
+        pytest.fail("the FIFO was read")
+    assert result == ["logged\n"]
 
 
 @pytest.mark.parametrize(

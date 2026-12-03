@@ -768,7 +768,8 @@ def _format_value(value: Any) -> str:
 class _Case:
     """What the solver keeps for the constants of a case (a signature):
     the relations in Z3, the ranges the relations leave each related key,
-    and whether drawing until a draw meets them has failed once."""
+    and whether drawing until a draw meets them has failed once (so the
+    warning is given once)."""
 
     constants: dict[str, Any]
     env: dict[str, Any]
@@ -981,16 +982,24 @@ class RelationSolver:
         case = self._case(values)
         if not self.related:
             return {}
+        # Every draw tries the rejection loop, and the sequential step draws
+        # from the rng as it was before the loop: what a case draws depends
+        # on its own rng alone, not on whether an earlier draw of the same
+        # constants (another case of the sweep, another sample) failed the
+        # loop, so a case keeps its values whichever cases come before it
+        # (#2868).
+        start = rng.getstate()
+        for _ in range(MAX_REJECTIONS):
+            drawn = {
+                key: _draw_in(self.distributions[key], *case.ranges[key], rng)
+                for key in self.related
+            }
+            scope = {**case.constants, **drawn}
+            if all(r.holds(scope) for r in self.relations):
+                return drawn
+        rng.setstate(start)
         if not case.sequential:
-            for _ in range(MAX_REJECTIONS):
-                drawn = {
-                    key: _draw_in(self.distributions[key], *case.ranges[key], rng)
-                    for key in self.related
-                }
-                scope = {**case.constants, **drawn}
-                if all(r.holds(scope) for r in self.relations):
-                    return drawn
-            # It fails again for the case's next draws: go straight on.
+            # Said once for the case's constants.
             case.sequential = True
             logger.warning(
                 "No draw met sweep.relations in %d tries (an equality, or a "
