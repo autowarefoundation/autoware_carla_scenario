@@ -408,17 +408,22 @@ def test_undefined_names_and_syntax_errors_name_their_field() -> None:
 
     errors = _issues(_with(mutate))
     assert (
-        "actions[1].params.speed_ms",
+        "actions[1].speed_ms",
         "Expression ${nope / 2} names 'nope', which is no declared parameter "
         "(declared: impact_location_pct, target_distance_m, vut_speed_kmh, "
         "vut_width_m).",
     ) in errors
     assert any(
-        path == "actions[0].trigger.children[0].params.value" and "does not parse" in m
+        path == "actions[0].trigger.children[0].value" and "does not parse" in m
         for path, m in errors
     )
-    # The follow-on "must be a number" is left unsaid.
-    assert sum(path == "actions[1].params.speed_ms" for path, _ in errors) == 1
+    # The follow-on "must be a number" is left unsaid: one issue a field,
+    # and none at the params path either (#2874).
+    assert sum(path == "actions[1].speed_ms" for path, _ in errors) == 1
+    assert (
+        sum(path == "actions[0].trigger.children[0].value" for path, _ in errors) == 1
+    )
+    assert not any(".params." in path for path, _ in errors)
 
 
 def test_a_division_by_zero_at_a_grid_point_is_named_with_its_values() -> None:
@@ -427,7 +432,7 @@ def test_a_division_by_zero_at_a_grid_point_is_named_with_its_values() -> None:
 
     errors = _issues(_with(mutate))
     assert any(
-        path == "actions[1].params.speed_ms"
+        path == "actions[1].speed_ms"
         and m.startswith("At vut_speed_kmh=40, impact_location_pct=-50:")
         and "divides by zero" in m
         for path, m in errors

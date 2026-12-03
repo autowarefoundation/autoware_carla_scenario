@@ -577,7 +577,9 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
     ``(path, value)`` with the validator's paths: the timeout, each entity's
     initial speed and ``enabled``, each action's ``enabled``, each action's
     and condition's params (triggers, waypoint
-    conditions and assertions, nested ones too), and the route search's
+    conditions and assertions, nested ones too; at ``<card>.<key>``, as the
+    validator's field checks name them, so the follow-on problems of an
+    expression's error are left unsaid, #2874), and the route search's
     distances and lengths."""
     sites: list[tuple[str, Any]] = [("timeout_seconds", document.timeout_seconds)]
     for index, entity in enumerate(document.entities):
@@ -586,7 +588,7 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
 
     def condition(path: str, node: Any) -> None:
         for key, value in node.params.items():
-            sites.append((f"{path}.params.{key}", value))
+            sites.append((f"{path}.{key}", value))
         for child_index, child in enumerate(node.children):
             condition(f"{path}.children[{child_index}]", child)
 
@@ -594,7 +596,7 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
         path = f"actions[{index}]"
         sites.append((f"{path}.enabled", action.enabled))
         for key, value in action.params.items():
-            sites.append((f"{path}.params.{key}", value))
+            sites.append((f"{path}.{key}", value))
         if action.trigger is not None:
             condition(f"{path}.trigger", action.trigger)
         for gate_index, gate in enumerate(action.advance_conditions):
