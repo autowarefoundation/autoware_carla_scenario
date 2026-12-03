@@ -44,7 +44,7 @@ from ..debug_markers import DebugMarkers
 from ..driver.base import EgoObservation
 from ..driver.control import ControlConfig, TrajectoryFollower, VehicleCommand
 from ..driver.geometry import Trajectory
-from ..driver.observation import ego_observation, rear_axle_offset
+from ..driver.observation import ego_observations, rear_axle_offset
 from ..ego_base_link import clear_ego_base_link, set_ego_base_link
 from ..ego_plan import PlanMarkers, ego_plan_markers
 from ..ros2.commands import (
@@ -393,13 +393,18 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
         stamp_us = int(
             round(float(world.get_snapshot().timestamp.elapsed_seconds) * US_PER_S)
         )
-        observation = ego_observation(actor, stamp_us, self._rear_axle_offset_m)
+        # The follower tracks plans on the ground, by the yaw-only rig the driver
+        # contract has; the odometry is base_link's, roll and pitch included
+        # (#2829), as Autoware reads a slope off its pitch.
+        observation, base_link = ego_observations(
+            actor, stamp_us, self._rear_axle_offset_m
+        )
         state = EgoState(
             stamp_us=stamp_us,
-            pose=observation.pose,
-            linear_velocity=observation.linear_velocity,
-            angular_velocity=observation.angular_velocity,
-            speed_mps=observation.speed_mps,
+            pose=base_link.pose,
+            linear_velocity=base_link.linear_velocity,
+            angular_velocity=base_link.angular_velocity,
+            speed_mps=base_link.speed_mps,
             # Two server round trips a tick: only when something reads it.
             steering_tire_angle_rad=(
                 tire_steering_angle(actor)

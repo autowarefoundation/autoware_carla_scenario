@@ -106,6 +106,18 @@ logger = logging.getLogger(__name__)
 RELEASE_URL = "https://downloads.carlasim.com/Linux/CARLA_1.0.tar.gz"
 """The CARLA release the framework targets (1.0), as linked from its release page."""
 
+_RELEASE_REF = re.compile(r"\d+\.\d+(?:\.\d+)?")
+"""A typesafe-carla client ref that names a CARLA release (``1.0``, ``1.1``)
+rather than a branch: CARLA's release workflow tags ``<version>`` and uploads
+its package as ``Linux/CARLA_<version>.tar.gz``."""
+
+
+def release_url(version: str) -> str:
+    """The Linux package of the CARLA release *version*, where CARLA's release
+    workflow uploads it (``Deploy.sh --release-version``)."""
+    return f"https://downloads.carlasim.com/Linux/CARLA_{version}.tar.gz"
+
+
 NIGHTLY_URL = "https://downloads.carlasim.com/Linux/Dev/CARLA_UE5_Latest.tar.gz"
 """CARLA's nightly Linux build (the ``ue58-dev`` branch), as linked from its
 download page."""
@@ -796,8 +808,9 @@ def auto_url(ref: str, commit: str) -> tuple[str, str]:
     """The CARLA package whose server speaks the RPC of a client built from
     CARLA *ref* at *commit* (``scenario-setup --auto``), and a line saying why.
 
-    - ``1.0`` (:data:`~autoware_carla_scenario.carla_release.CARLA_RELEASE`): the
-      release, :data:`RELEASE_URL`, cut from the commit the client is built from.
+    - A release, ``1.0`` (:data:`~autoware_carla_scenario.carla_release.CARLA_RELEASE`)
+      or any later one (``1.1``): that release's package (:func:`release_url`;
+      :data:`RELEASE_URL` for 1.0), cut from the commit the client is built from.
     - ``ue58-dev`` (:data:`NIGHTLY_BRANCH`): the nightly built from *commit*;
       if CARLA's CI did not build it (or deleted it), the nightly of the branch
       whose commit is closest in time to *commit*, within
@@ -813,10 +826,12 @@ def auto_url(ref: str, commit: str) -> tuple[str, str]:
     from .carla_release import CARLA_REF_ENV, CARLA_RELEASE  # noqa: PLC0415
 
     short = commit[:12]
-    if ref == CARLA_RELEASE:
+    if _RELEASE_REF.fullmatch(ref):
+        # The release the client names, whichever: a typesafe-carla that adds
+        # a client for a later release (1.1) needs no change here.
         return (
-            RELEASE_URL,
-            f"the CARLA {CARLA_RELEASE} release (client: {ref} at {short})",
+            release_url(ref),
+            f"the CARLA {ref} release (client: {ref} at {short})",
         )
     if ref != NIGHTLY_BRANCH:
         raise ValueError(
