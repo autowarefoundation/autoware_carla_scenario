@@ -599,8 +599,9 @@ def _turns_back(
     (across a road narrower than ``within_m``), it carries on too -- unless
     another stretch starts within ``within_m`` ahead (and at most
     :data:`~..actions._road_threat.TURN_BACK_AHEAD_MAX_M`): on a median, it
-    sets off again from there, a kerb to turn back to, and steps back no
-    further than onto the median.  As a
+    sets off again from there, a kerb to turn back to (for
+    :data:`KERB_WAIT_MAX_S` of its own), and steps back no further than onto
+    the median.  As a
     :class:`~..actions.walk_straight.WalkStraightAction` pedestrian does."""
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
@@ -653,9 +654,19 @@ def _turns_back(
         return _walk_back(walker, driven, location, speed)
     if driven.kerb_here < 0.0:
         return False
-    crossed = _crossed_to(driven.stretches, driven.kerb_here, here)
+    # The stretch's ends are sampled (to half a sample): looked for half a
+    # sample early, past it once the map has it off the road -- or, where
+    # the map cannot say, half a sample past the sampled end.
+    crossed = _crossed_to(driven.stretches, driven.kerb_here, here + _SAMPLE_M / 2.0)
     if crossed is not None:
-        median_end, ahead = crossed
+        sampled_end, _next = crossed
+        if (
+            _kind_at_or_none(location.x, location.y) == "road"
+            and here <= sampled_end + _SAMPLE_M / 2.0
+        ):
+            crossed = None  # still on the road it stepped onto
+    if crossed is not None:
+        _end, ahead = crossed
         if ahead < 0.0 or ahead - here > min(within_m, TURN_BACK_AHEAD_MAX_M):
             # Past the road it stepped onto, with no more road ahead within
             # turning back: across, on the far side.  Turning back would send
@@ -668,10 +679,14 @@ def _turns_back(
             driven.kerb_here = -1.0
             return False
         # More road ahead: a median, a refuge, a strip between carriageways.
-        # It sets off again from here, a kerb (the next stretch's) to turn
-        # back to, stepping back no further than onto the median (#2852).
+        # It sets off again from here, the first place off the road, a kerb
+        # (the next stretch's) to turn back to, stepping back no further
+        # than onto the median (#2852) -- a fresh kerb, with its own
+        # KERB_WAIT_MAX_S of turning back.
         driven.kerb_here = ahead
-        driven.back_from = min(max(here, median_end), ahead)
+        driven.back_from = min(here, ahead)
+        driven.back_to = None
+        driven.back_s = 0.0
     out_m = here - driven.kerb_here
     if out_m > within_m:
         driven.kerb_here = -1.0  # too far out to turn back: it carries on

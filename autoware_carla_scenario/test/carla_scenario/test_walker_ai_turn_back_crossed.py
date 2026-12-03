@@ -70,6 +70,8 @@ class _Run:
         self.back_to: list[float] = []
         #: Where it stood as it turned back (x).
         self.turned_at: list[float] = []
+        #: How far back along its walk it might step back then (m).
+        self.back_from: list[float] = []
         self.max_x = 0.0
         self.final_x = 0.0
 
@@ -82,10 +84,12 @@ def _walk(
     seconds: float = 30.0,
     length: float = 30.0,
     threat_for_s: float = math.inf,
+    standing_too: bool = True,
 ) -> _Run:
     """Walk a walker *length* m straight along x (cross factor 1) for
-    *seconds*, a vehicle threatening it, walking or standing, from when it is
-    first past *threat_from_x* for *threat_for_s*."""
+    *seconds*, a vehicle threatening it, walking (and *standing_too*:
+    standing), from when it is first past *threat_from_x* for
+    *threat_for_s*."""
     monkeypatch.setattr(_walker_ai, "_kind_at", kind)
     clock = {"t": 0.0, "from": math.inf}
 
@@ -93,6 +97,8 @@ def _walk(
         if float(location.x) > threat_from_x:
             clock["from"] = min(clock["from"], clock["t"])
         since = clock["t"] - clock["from"]
+        if standing and not standing_too:
+            return ""
         return "vehicle 9 3 m away" if 0.0 <= since <= threat_for_s else ""
 
     monkeypatch.setattr(_walker_ai, "_threat", threat)
@@ -121,6 +127,7 @@ def _walk(
             run.turn_backs += 1
             run.turned_at.append(walker.x)
             run.back_to.append(float(state.back_to.x))
+            run.back_from.append(state.back_from)
         back_to = state.back_to
         if not driven:
             pedestrian_entity.steer_walker(
@@ -221,6 +228,73 @@ def test_a_threat_on_the_far_carriageway_turns_back_to_the_median(
     assert run.turn_backs == 1
     assert _NEAR[1] <= run.back_to[0] < _FAR[0]
     assert _NEAR[1] - 0.1 <= run.final_x < _FAR[0]
+
+
+def test_a_threat_that_comes_back_turns_it_back_onto_the_median_each_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Clear as it stands on the median, a threat whenever it walks onto the
+    # far carriageway: it turns back again and again, never behind where it
+    # came onto the median.
+    roads = [_NEAR, _FAR]
+    run = _walk(
+        monkeypatch,
+        _kinds(roads),
+        10.0,
+        _FAR[0] + 0.5,
+        seconds=20.0,
+        standing_too=False,
+    )
+    assert run.turn_backs >= 2
+    for back_to, back_from in zip(run.back_to, run.back_from):
+        assert back_from >= _NEAR[1]
+        assert back_to >= back_from - 1e-6
+        assert back_to < _FAR[0]
+
+
+@pytest.mark.parametrize("kerb", [13.2, 13.8])
+@pytest.mark.parametrize("depth_m", [0.05, 0.3])
+@pytest.mark.parametrize("beside", ["walk", ""])
+def test_a_crossed_road_off_the_sampled_kerb_is_crossed_where_the_map_says(
+    monkeypatch: pytest.MonkeyPatch, kerb: float, depth_m: float, beside: str
+) -> None:
+    # The far kerb off the half metre its samples put it on (13.5): crossed
+    # once the map has it off the road -- not while still on it (13.8), nor
+    # only later (13.2), turning it back over the whole road.
+    kind = _kinds([(_NEAR[0], kerb)], beside=beside)
+    run = _walk(monkeypatch, kind, 10.0, kerb + depth_m)
+    assert run.turn_backs == 0
+    assert run.final_x > 25.0
+
+
+@pytest.mark.parametrize("kerb", [13.2, 13.8])
+@pytest.mark.parametrize("depth_m", [0.05, 0.3])
+def test_a_median_off_the_sampled_kerb_is_turned_back_to_off_the_road(
+    monkeypatch: pytest.MonkeyPatch, kerb: float, depth_m: float
+) -> None:
+    # The near carriageway ending off the half metre: on the median, it
+    # turns back onto the median -- never behind the near kerb, never left
+    # standing in the carriageway behind it.
+    kind = _kinds([(_NEAR[0], kerb), _FAR])
+    run = _walk(monkeypatch, kind, 10.0, kerb + depth_m, seconds=15.0)
+    assert run.turn_backs >= 1
+    assert all(back_to >= kerb for back_to in run.back_to)
+    assert _walker_ai._DRIVEN[_WALKER_ID].waiting_back
+    assert kerb <= run.final_x < _FAR[0]
+    assert kind(run.final_x, 0.0) != "road"
+
+
+@pytest.mark.parametrize("kerb", [13.2, 13.8])
+def test_a_threat_on_the_road_short_of_an_off_sample_kerb_still_turns_it_back(
+    monkeypatch: pytest.MonkeyPatch, kerb: float
+) -> None:
+    # Still on the road it stepped onto, though past (13.8) or near (13.2)
+    # its sampled end: it turns back behind the near kerb, as before.
+    kind = _kinds([(_NEAR[0], kerb), _FAR])
+    run = _walk(monkeypatch, kind, 10.0, kerb - 0.25, seconds=20.0)
+    assert run.turn_backs == 1
+    assert run.back_to[0] < _NEAR[0]
+    assert run.final_x < _NEAR[0]
 
 
 def test_a_road_beyond_the_probe_cap_is_another_street(
