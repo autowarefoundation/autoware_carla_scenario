@@ -68,9 +68,11 @@ class LaneChangeAction(BaseAction):
     By default the manoeuvre's place and shape are the backend's own.
     *start_after_m* and *lane_change_length_m* ask for them, in metres the
     vehicle drives, so a slower vehicle takes longer over the same geometry and
-    a stopped one waits.  The vehicle then also slows for what is ahead of it
-    between it and the lane it goes to, on the TrafficManager and SUMO backends
-    (SUMO's stretched crossing needs its sublane model).
+    a stopped one waits.  With *lane_change_length_m*, the vehicle also slows
+    for what is ahead of it between it and the lane it goes to, on the
+    TrafficManager and SUMO backends (SUMO's stretched crossing needs its
+    sublane model); *start_after_m* alone only moves where the backend's own
+    lane change starts.
 
     Args:
         entity_name: ``role_name`` of the vehicle actor to control.

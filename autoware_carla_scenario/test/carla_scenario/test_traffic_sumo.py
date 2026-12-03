@@ -7557,6 +7557,65 @@ def test_a_lane_change_starts_where_it_was_asked_and_takes_the_length_asked(
 
 
 @needs_sumo
+@pytest.mark.parametrize(
+    ("options", "start_after_m", "lane_change_length_m", "refused"),
+    [
+        ({}, 30.0, 0.0, False),
+        ({}, 30.0, 15.0, False),
+        # The stretched change falls back to SUMO's own, still 30 m on.
+        ({"lateral_resolution_m": None}, 30.0, 15.0, False),
+        # A stretched change the marking refuses never starts.
+        ({}, 0.0, 15.0, True),
+    ],
+)
+def test_a_lane_change_waiting_to_start_has_not_finished(
+    crossroads: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, Any],
+    start_after_m: float,
+    lane_change_length_m: float,
+    refused: bool,
+) -> None:
+    """A cut-in then a return asked for after some driving: the return is not
+    finished while it waits, though the vehicle is settled on the lane the
+    cut-in went to (#2831)."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path, **options)
+    sumo_id, entity = next(iter(backend._driven.items()))
+    vehicle = backend._traci.vehicle
+    try:
+        backend.tick(world, 0.0)
+        lane = vehicle.getLaneIndex(sumo_id)
+        backend.change_lane(entity, world, LaneChangeDirection.LEFT, 0.0, 0.0)
+        i = 0
+        for i in range(400):
+            backend.tick(world, (i + 1) * 0.05)
+            if backend.lane_change_finished(entity, world):
+                break
+        assert backend.lane_change_finished(entity, world)
+        assert vehicle.getLaneIndex(sumo_id) == lane + 1
+
+        if refused:
+            monkeypatch.setattr(
+                backend, "_lane_change_allowed", lambda _id, _step: False
+            )
+        backend.change_lane(
+            entity,
+            world,
+            LaneChangeDirection.RIGHT,
+            start_after_m,
+            lane_change_length_m,
+        )
+        assert (sumo_id in backend._lane_change_requests) is not refused
+        assert not backend.lane_change_finished(entity, world)
+        backend.tick(world, (i + 2) * 0.05)
+        assert vehicle.getLaneIndex(sumo_id) == lane + 1
+        assert not backend.lane_change_finished(entity, world)
+    finally:
+        backend.close()
+
+
+@needs_sumo
 def test_a_stretched_lane_change_slows_for_one_ahead_in_the_lane_it_goes_to(
     crossroads: Path, tmp_path: Path
 ) -> None:
