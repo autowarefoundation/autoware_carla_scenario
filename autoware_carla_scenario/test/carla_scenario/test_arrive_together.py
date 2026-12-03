@@ -660,6 +660,35 @@ class TestClosedLoop:
         assert sync.state is ActionState.COMPLETE
         assert "did not arrive together" in caplog.text
 
+    def test_a_repeating_card_times_each_run_afresh(self, car: _Entity) -> None:
+        # The first run ends at once: the partner starts past its point.
+        # Once the partner is back 150 m short of it, the card fires again
+        # and times the entity anew, from the points it places then (#2870).
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(once=False)
+        partner = _partner(start=5.0)
+        world = _Scene([car.actor, partner])
+        elapsed = 0.0
+        for _ in range(3):
+            route.tick(world, elapsed)
+            sync.tick(world, elapsed)
+            elapsed += _DT
+        assert sync._outcome.done
+        first_pace = route._pace()
+        partner.y = -150.0
+        partner.vy = 10.0
+        paces = []
+        for _ in range(int(round(2.0 / _DT))):
+            route.tick(world, elapsed)
+            sync.tick(world, elapsed)
+            partner.y += 10.0 * _DT
+            elapsed += _DT
+            paces.append(route._pace())
+        assert sync.state is ActionState.RUNNING
+        assert not sync._outcome.done
+        assert sync._partner_y == pytest.approx(0.0)
+        assert any(pace != pytest.approx(first_pace) for pace in paces)
+
     def test_a_standing_partner_leaves_the_pace_as_it_is(self, car: _Entity) -> None:
         car.actor.vx = car.actor.speed = 5.0
         route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
