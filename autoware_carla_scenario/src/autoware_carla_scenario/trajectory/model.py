@@ -1473,7 +1473,10 @@ class ResolvedTrajectory:
         return best_distance, best_along
 
     def vertices(self) -> list[TrajectorySample]:
-        """Every vertex, with the heading it resolved to and its times' velocity.
+        """Every point, with the heading it resolved to and its times' velocity.
+
+        The points include those a resolution added between the written
+        vertices (*vertex_points*); :meth:`at_vertex` takes a written index.
 
         On a timed trajectory each is what :meth:`at_time` gives at the
         vertex's time, leaving it; a vertex with no timed segment after it
