@@ -999,6 +999,160 @@ class TestAStopOnALaneletSpillsOntoTheLaneletsAroundIt:
         assert sorted(watched) == [("lanelet2", 183), ("lanelet2", 187)]
 
 
+def _junction_network(xml: str) -> MagicMock:
+    """A MapManager whose road network is the roads and junctions of *xml*."""
+    import xml.etree.ElementTree as ET  # noqa: PLC0415
+
+    root = ET.fromstring(xml)
+    roads = {
+        road.attrib["id"]: MagicMock(road_xml=road) for road in root.findall("road")
+    }
+    manager = MagicMock()
+    manager.road_network.road_ids_to_object = roads
+    manager.road_network.root = root
+    return manager
+
+
+#: #2833's repro: road 1 (10 m) runs into junction 9, whose connecting road 2
+#: (10 m) leads on to road 3; road 4's connecting road 5 leads into road 1's
+#: start, through the same junction, and road 6 comes in by a connection whose
+#: road names no link back.
+_JUNCTION_XML = """
+<OpenDRIVE>
+  <road id="1" junction="-1">
+    <link>
+      <predecessor elementType="junction" elementId="9"/>
+      <successor elementType="junction" elementId="9"/>
+    </link>
+  </road>
+  <road id="2" junction="9">
+    <link>
+      <predecessor elementType="road" elementId="1" contactPoint="end"/>
+      <successor elementType="road" elementId="3" contactPoint="start"/>
+    </link>
+  </road>
+  <road id="3" junction="-1"/>
+  <road id="5" junction="9">
+    <link>
+      <predecessor elementType="road" elementId="4" contactPoint="end"/>
+      <successor elementType="road" elementId="1" contactPoint="start"/>
+    </link>
+  </road>
+  <road id="7" junction="9"/>
+  <junction id="9">
+    <connection id="0" incomingRoad="1" connectingRoad="2" contactPoint="start"/>
+    <connection id="1" incomingRoad="4" connectingRoad="5" contactPoint="start"/>
+    <connection id="2" incomingRoad="1" connectingRoad="7" contactPoint="end"/>
+    <connection id="3" incomingRoad="8" connectingRoad="7" contactPoint="start"/>
+  </junction>
+</OpenDRIVE>
+"""
+
+
+class TestAStopMarginSpillsIntoAJunction:
+    """A margin past a road's end into a junction is matched on the
+    junction's connecting roads, as a Lanelet2 stop's is on its lanelets
+    (#2833)."""
+
+    @pytest.fixture
+    def network(self) -> Generator[None, None, None]:
+        with patch.object(
+            MapManager, "get_instance", return_value=_junction_network(_JUNCTION_XML)
+        ):
+            yield
+
+    def test_the_connecting_roads_at_that_end(self, network: None) -> None:
+        # Past road 1's end: road 2 (it names road 1's end) and road 7 (no
+        # link of its own: its connection's contact point) -- not road 5,
+        # which joins road 1's start.
+        assert TemporaryStopCondition._find_linked_roads("1", "successor") == [
+            ("2", "start"),
+            ("7", "end"),
+        ]
+        # Before road 1's start: road 5, which leads into it, entered at its
+        # end; and road 7 again, as road 1 is its connection's incoming road
+        # and it says nothing of which end.
+        assert TemporaryStopCondition._find_linked_roads("1", "predecessor") == [
+            ("5", "end"),
+            ("7", "end"),
+        ]
+
+    def test_the_overflow_is_matched_in_the_junction(self, network: None) -> None:
+        stretches: list[tuple[str, float, float]] = []
+
+        def record(entity, road_id, lo, hi, *, label):  # type: ignore[no-untyped-def]
+            stretches.append((road_id, lo, hi))
+            return EntityLanePositionCondition(
+                entity, OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0), label=label
+            )
+
+        lengths = {"1": 10.0, "2": 10.0, "3": 50.0, "5": 10.0, "7": 10.0}
+        with (
+            patch.object(
+                TemporaryStopCondition,
+                "_get_road_length",
+                side_effect=lengths.__getitem__,
+            ),
+            patch.object(
+                TemporaryStopCondition,
+                "_make_road_segment_condition",
+                side_effect=record,
+            ),
+        ):
+            TemporaryStopCondition._build_position_conditions(
+                "ego", OpenDrivePose("1", -1, s=9.0), 5.0, label="stop"
+            )
+        # [4, 14] around s=9: the 4 m past road 1's end are in the junction.
+        assert stretches == [("1", 4.0, 10.0), ("2", 0.0, 4.0), ("7", 6.0, 10.0)]
+
+
+class TestAStopBeforeAJunctionOnTheFixtureMap:
+    """On the nishishinjuku map road 124 runs into junction 1000, where
+    connecting road 351 takes it on to road 125."""
+
+    @pytest.fixture(scope="class")
+    def loaded_map(self) -> Generator[None, None, None]:
+        yield from _load_map(XODR_PATH, OSM_PATH)
+
+    def test_the_margin_reaches_the_connecting_road(self, loaded_map: None) -> None:
+        length = TemporaryStopCondition._get_road_length("124")
+        past_end = [
+            (road_id, round(lo, 3), round(hi, 3))
+            for road_id, lo, hi in _road_stretches(
+                OpenDrivePose("124", -1, s=length - 1.0), 5.0
+            )
+        ]
+        assert past_end[0][0] == "124"
+        assert ("351", 0.0, 4.0) in past_end
+        # And back from road 125, into 351 and 352, which lead into it.
+        before_start = _road_stretches(OpenDrivePose("125", -1, s=1.0), 3.0)
+        assert sorted(road_id for road_id, _, _ in before_start) == [
+            "125",
+            "351",
+            "352",
+        ]
+
+
+def _road_stretches(
+    pose: OpenDrivePose, s_margin: float
+) -> list[tuple[str, float, float]]:
+    """The (road, lo, hi) stretches a stop at *pose* is matched on."""
+    found: list[tuple[str, float, float]] = []
+    original = TemporaryStopCondition._make_road_segment_condition
+
+    def record(entity, road_id, lo, hi, *, label):  # type: ignore[no-untyped-def]
+        found.append((road_id, lo, hi))
+        return original(entity, road_id, lo, hi, label=label)
+
+    with patch.object(
+        TemporaryStopCondition, "_make_road_segment_condition", side_effect=record
+    ):
+        TemporaryStopCondition(
+            "ego", stop_positions=[pose], s_margin=s_margin, label="stop"
+        )
+    return found
+
+
 class TestAnOpenDriveAddressNeedsNoMap:
     """An address already in the runtime's frame is passed straight through.
 

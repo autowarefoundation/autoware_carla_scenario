@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from .base import BaseCondition, ScenarioResult
 from .comparison import ComparisonRule, compare
-from .entity_filter import EntityFilter
+from .entity_filter import EntityFilter, SelectedEntity
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -26,6 +26,13 @@ class EntityCountCondition(BaseCondition):
         count: The number compared with: a whole number (``2``, or ``2.0``
             read as 2), not negative.
         label: Human-readable identifier.
+
+    A filter with a relative bound (distance, ahead, left) needs its
+    reference in the world: while the reference is not spawned, destroyed,
+    parked under the map, or misspelled, the condition is pending -- neither
+    "a vehicle near the pedestrian" nor "no vehicle near the pedestrian"
+    holds (:meth:`~.entity_filter.EntityFilter.try_select`).  A scenario
+    document refuses a reference that names no entity.
 
     Raises:
         ValueError: *count* a boolean, a fraction, NaN, infinite or below
@@ -83,9 +90,17 @@ class EntityCountCondition(BaseCondition):
         }
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
-        """Hold while the number taken compares to the count."""
+        """Hold while the number taken compares to the count; pending while
+        a relative bound of the filter cannot be measured (its reference
+        absent, hidden or unknown), whatever the rule (#2833)."""
+        taken = self._entities.try_select(world)
+        if taken is None:
+            self._matched = []
+            return None
         names: list[str] = []
-        for entity in self._entities.select(world):
+        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+        found: list[SelectedEntity] = taken
+        for entity in found:
             names.append(entity.name)
         self._matched = names
         if not compare(float(len(names)), self._rule, float(self._count)):
