@@ -303,6 +303,52 @@ def test_too_far_onto_the_road_it_keeps_going(scene: Any) -> None:
     assert s.t > KERB_T + 2.5
 
 
+def test_across_a_road_narrower_than_turn_back_within_it_settles(
+    scene: Any,
+) -> None:
+    # The road is 6 m wide (|t| < 3) and it may turn back within 10 m: it
+    # crosses all of it, and off the road on the far side it is past turning
+    # back -- not at a new kerb to step back from towards the road (#2847).
+    s = scene(_Vehicle(CROSSING_S + 130.0))
+    action = _action(turn_back_distance_m=10.0, turn_back_within_m=10.0)
+
+    def close_in(scene: _Scene) -> None:
+        # Across, on the far pavement, a vehicle comes close.
+        if scene.t > -KERB_T + 0.5:
+            scene.vehicles[0].s = CROSSING_S + 8.0
+
+    s.run(action, 5.0, close_in)
+    assert s.t > -KERB_T + 2.0
+    assert not s.reversed
+    assert s.walker.speed == pytest.approx(SPEED)
+    assert action.settled
+    assert action.state is ActionState.COMPLETE
+
+
+def test_a_rerun_crossing_watches_again_from_the_start(scene: Any) -> None:
+    # A walk that crossed once and was reset turns back again on its next
+    # run: having been on the road is forgotten with the rest of the walk.
+    s = scene(_Vehicle(CROSSING_S + 130.0))
+    action = _action(turn_back_distance_m=10.0, turn_back_within_m=10.0)
+    s.run(action, 5.0)
+    assert action.settled
+    action.reset()
+    s.walker.location = carla.Location(
+        x=_world_at(CROSSING_S, START_T).x,
+        y=_world_at(CROSSING_S, START_T).y,
+        z=_world_at(CROSSING_S, START_T).z,
+    )
+
+    def close_in(scene: _Scene) -> None:
+        if scene.t > KERB_T + 0.5:
+            scene.vehicles[0].s = CROSSING_S + 8.0
+
+    s.run(action, 2.0, close_in)
+    assert s.reversed
+    assert s.walker.speed == 0.0
+    assert s.t < KERB_T
+
+
 def test_a_backend_that_walks_it_is_told_to_walk_it_back(scene: Any) -> None:
     s = scene(_Vehicle(CROSSING_S + 30.0))
     calls: list[tuple[float, Optional[float]]] = []

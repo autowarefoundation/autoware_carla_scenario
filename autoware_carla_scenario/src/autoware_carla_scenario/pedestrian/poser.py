@@ -54,6 +54,7 @@ class WalkerPoser:
     _retarget: Optional[WalkerRetarget]
     _walker: Optional[carla.Actor]
     _blended: bool
+    _placed: bool
 
     def __init__(self, entity_name: str, owner: str) -> None:
         self._entity_name = entity_name
@@ -61,6 +62,7 @@ class WalkerPoser:
         self._retarget = None
         self._walker = None
         self._blended = False
+        self._placed = False
 
     @property
     def actor(self) -> Optional[carla.Actor]:
@@ -191,6 +193,7 @@ class WalkerPoser:
                     direction=direction, speed=walker_control_speed(speed)
                 )
             )
+            self._placed = True
         except RuntimeError:
             self._forget()
             return False
@@ -199,15 +202,25 @@ class WalkerPoser:
     def end(self) -> bool:
         """Hand the walker back to its animation.
 
+        A walker :meth:`place` drove is stopped first: CARLA keeps applying
+        the last :class:`carla.WalkerControl` it was given, so it would walk
+        on at the motion's last speed (#2847).  One only :meth:`show` posed
+        was never told to move, and is not told anything now.
+
         Returns:
-            Whether a walker was posed and has been handed back.
+            Whether a walker was posed and has been handed back (``False``
+            too when it was destroyed under the motion).
         """
         actor = self._walker
+        placed = self._placed
         self._forget()
         if actor is None:
             return False
         try:
-            _as_walker(actor).blend_pose(0.0)
+            walker = _as_walker(actor)
+            if placed:
+                walker.apply_control(carla.WalkerControl(speed=0.0))
+            walker.blend_pose(0.0)
         except RuntimeError:
             return False
         return True
@@ -228,6 +241,7 @@ class WalkerPoser:
         self._walker = None
         self._retarget = None
         self._blended = False
+        self._placed = False
 
 
 def _as_walker(actor: carla.Actor) -> carla.Walker:

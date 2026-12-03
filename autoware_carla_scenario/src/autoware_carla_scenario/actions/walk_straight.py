@@ -83,12 +83,15 @@ class WalkStraightAction(BaseAction):
       walker or an obstacle behind it), as a routed pedestrian turned back
       does.  Further out, it keeps going.
     * Not on the road yet, it steps back the same way rather than step out.
+    * Off the road again after it was on it -- across a road narrower than
+      *turn_back_within_m* -- it is past turning back and keeps going.
 
     Either way the walk ends there: the pedestrian stands until another
     action moves it.  The action runs, watching, until the pedestrian has
-    turned back and stopped, or is too far out to (or started on the road,
-    with no kerb behind it to go back to); a walk that does not turn back is
-    over the tick after it was commanded, as before.
+    turned back and stopped, or is too far out to, or has crossed the road
+    (or started on the road, with no kerb behind it to go back to); a walk
+    that does not turn back is over the tick after it was commanded, as
+    before.
 
     Args:
         entity_name: ``role_name`` of the pedestrian to command.
@@ -127,6 +130,7 @@ class WalkStraightAction(BaseAction):
     _phase: str
     _yaw_deg: float
     _has_kerb: bool
+    _was_on_road: bool
     _kerb_x: float
     _kerb_y: float
     _start_x: float
@@ -212,6 +216,7 @@ class WalkStraightAction(BaseAction):
         self._phase = _SETTLED
         self._yaw_deg = 0.0
         self._has_kerb = False
+        self._was_on_road = False
         self._kerb_x = 0.0
         self._kerb_y = 0.0
         self._start_x = 0.0
@@ -256,6 +261,7 @@ class WalkStraightAction(BaseAction):
         self._phase = _SETTLED
         self._yaw_deg = 0.0
         self._has_kerb = False
+        self._was_on_road = False
         self._kerb_x = 0.0
         self._kerb_y = 0.0
         self._start_x = 0.0
@@ -312,6 +318,7 @@ class WalkStraightAction(BaseAction):
         self._start_x = transform.location.x
         self._start_y = transform.location.y
         self._has_kerb = False
+        self._was_on_road = False
         self._mark_kerb(world, transform.location)
         self._phase = _WALKING
 
@@ -369,6 +376,18 @@ class WalkStraightAction(BaseAction):
             )
             self._phase = _SETTLED
             return
+        if not on_road and self._was_on_road:
+            # Off the road after it was on it: across, on the far side.  Its
+            # kerb is now the far one, and turning back would send it back
+            # over the road it has just crossed (#2847).
+            logger.info(
+                "WalkStraightAction: '%s' has crossed the road; it keeps going",
+                self._entity_name,
+            )
+            self._phase = _SETTLED
+            return
+        if on_road:
+            self._was_on_road = True
         out_m = 0.0
         if on_road:
             out_m = math.hypot(location.x - self._kerb_x, location.y - self._kerb_y)
