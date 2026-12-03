@@ -299,7 +299,8 @@ background_traffic:
     stop_after_seconds: null
     # The most background vehicles on the road at once.
     max_vehicles: 30
-    # The speed they drive at, at most; finite and at least 1 km/h.
+    # The speed they drive at, finite and at least 1 km/h: exact under the
+    # TrafficManager (and hybrid), whatever the road's limit; a cap under SUMO.
     speed_kmh: 30.0
     min_gap_m: 20.0
     blueprint: null
