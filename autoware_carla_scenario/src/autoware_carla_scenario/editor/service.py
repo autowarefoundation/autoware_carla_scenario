@@ -1548,6 +1548,11 @@ class EditorService:
         # to ids that no longer exist.
         for owned in [a for a in document.actions if a.actor == entity_id]:
             self.delete_action(document, owned.id)
+        # A card that cannot be without the entity (a Set Relative Speed
+        # card's relative_to) goes as the entity's own do: cleared, its
+        # required field would be the validation error (#2876).
+        for bound in [a for a in document.actions if _requires_entity(a, entity_id)]:
+            self.delete_action(document, bound.id)
         _purge_references(document, "entity", entity_id)
         _clear_action_entity_refs(document, entity_id)
         document.sync_layout()
@@ -2545,14 +2550,30 @@ def _purge_references(document: ScenarioDocument, kind: str, target: str) -> Non
     ]
 
 
+def _requires_entity(action: ActionNode, entity_id: str) -> bool:
+    """Whether a required entity field of *action* names *entity_id*: one
+    in a record list's row too, which takes the whole card (no card has
+    such a field yet)."""
+    spec = get_action_spec(action.type)
+    if spec is None:
+        return False
+    return any(
+        field_spec.kind == "entity"
+        and field_spec.required
+        and holder.get(field_spec.name) == entity_id
+        for field_spec, holder in field_holders(spec.fields, action.params)
+    )
+
+
 def _clear_action_entity_refs(document: ScenarioDocument, entity_id: str) -> None:
     """Unset every action parameter that names *entity_id* through an entity field.
 
-    An action's entity fields are optional references -- the entity a
+    The entity fields left by then are optional references -- the entity a
     *Set Goal* card's relative vertices are measured from -- whose
     absence has a meaning of its own (the card's own actor), so the action is
     kept and the reference cleared, rather than the card being deleted with
-    everything written on it.
+    everything written on it.  A card whose required field names the entity
+    was deleted before (:func:`_requires_entity`, #2876).
     """
     for action in document.actions:
         spec = get_action_spec(action.type)
