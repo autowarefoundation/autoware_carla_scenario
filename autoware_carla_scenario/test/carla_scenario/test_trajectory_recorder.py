@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import re
 import os
+import re
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -184,7 +184,7 @@ def test_the_schema_s_description_counts_its_records() -> None:
     schema = _validator().schema
     match = re.search(r"one of ([a-z-]+) records", schema["description"])
     assert match, schema["description"]
-    assert _COUNT_WORDS[match.group(1)] == len(schema["oneOf"])
+    assert _COUNT_WORDS.get(match.group(1)) == len(schema["oneOf"]), match.group(0)
     assert len(schema["discriminator"]["mapping"]) == len(schema["oneOf"])
 
 
