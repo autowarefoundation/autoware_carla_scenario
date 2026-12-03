@@ -2283,6 +2283,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-default-rain-rules-have-more-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The default rain rules have more points
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#seeded-random-streams-are-independent" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2615,6 +2626,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-default-rain-rules-have-more-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The default rain rules have more points
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#seeded-random-streams-are-independent" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2933,6 +2955,41 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="the-default-rain-rules-have-more-points">The default rain rules have more points<a class="headerlink" href="#the-default-rain-rules-have-more-points" title="Permanent link">&para;</a></h2>
+<p>The default weather rules' rain parts are written at more points (#2826,
+<a href="../odd/#weather-rules">Weather rules</a>), so each of the default ODD's
+rainfall buckets renders its own level of CARLA rain and road water:</p>
+<table>
+<thead>
+<tr>
+<th>Quantity</th>
+<th>Its part's <code>at</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>carla_precipitation</code></td>
+<td><code>rainfall_rate: [0, 0.0999, 0.1, 1.3, 2.5, 5, 7.6, 25]</code> (was 5 points)</td>
+</tr>
+<tr>
+<td><code>carla_wetness</code></td>
+<td><code>carla_precipitation: [0, 0.99, 1, 30, 60, 100]</code> (was 4)</td>
+</tr>
+<tr>
+<td><code>carla_precipitation_deposits</code></td>
+<td><code>carla_precipitation: [0, 29.99, 30, 60, 100]</code> (was 4)</td>
+</tr>
+</tbody>
+</table>
+<p>A rule file (<code>environment.rules</code>) that overrides one of these parts'
+<code>uniform</code> without its own <code>at</code> must give one value per new point -- or one
+number for all of them, or its own <code>at</code> -- else it is refused as it is read
+(<code>RulesError: quantities.carla_precipitation.parts.rain.uniform.low:
+expected 8 values (one per point), got 5</code>).</p>
+<p>A case drawn from the default ODD at a given seed now draws other CARLA
+precipitation, wetness and standing water: no rain is dry (precipitation 0),
+and light rain no longer reaches moderate. Re-run a seed whose weather a
+result was compared against to get its new reference.</p>
 <h2 id="seeded-random-streams-are-independent">Seeded random streams are independent<a class="headerlink" href="#seeded-random-streams-are-independent" title="Permanent link">&para;</a></h2>
 <p>Every consumer of a run's seed now draws from a stream of it of its own
 (<code>autoware_carla_scenario.seed.derived_seed</code>, #2798,
@@ -3388,7 +3445,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 18:06:22 UTC"><span class="timeago" datetime="2026-12-02T18:06:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 18:06:22 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 00:50:30 UTC"><span class="timeago" datetime="2026-12-03T00:50:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 00:50:30 UTC">2026-12-03</span>
   </span>
 
     

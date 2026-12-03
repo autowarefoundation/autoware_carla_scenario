@@ -3949,7 +3949,13 @@ its path as makes it unique.</p>
 </tbody>
 </table>
 <p>A number's unit must measure the concept's unit type. It is converted into
-the probe's unit, so <code>"&gt; 50 km/h"</code> against a probe in m/s is <code>&gt; 13.89</code>. The
+the probe's unit, so <code>"&gt; 50 km/h"</code> against a probe in m/s is <code>&gt; 13.89</code>. A
+built-in probe returns its own unit, which the binding need not give: a
+binding <code>unit</code> other than it (<code>wind_speed: {probe: wind_speed_kmh, unit:
+mph}</code>, a length on a count) is refused as the ODD is read (<code>ValueError: ODD
+...: ...wind_speed: the built-in probe wind_speed_kmh returns km/h, not the
+binding's unit mph ...</code>), since the probe's values would be read in it and
+its knob would write the drawn numbers into a setting in its own (#2826). The
 units known are listed below; a document adds more with OpenODD's
 <code>conversion:</code> block.</p>
 <table>
@@ -4161,7 +4167,7 @@ path); a scenario on another ODD starts afresh.</p>
 <a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="w">    </span><span class="nt">knobs</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{}</span><span class="w">              </span><span class="c1"># by ODD attribute, replacing the scenario's controls; see below</span>
 <a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="w">    </span><span class="nt">flaky</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">            </span><span class="c1"># look for flaky cases; see "Finding flaky cases" below</span>
 <a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="w">    </span><span class="nt">tire_friction</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">    </span><span class="c1"># draw each case's grip in the range its weather allows; see "Tire friction follows the weather"</span>
-<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="w">    </span><span class="nt">visibility</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">       </span><span class="c1"># draw how far each case's drivers see in the range its weather allows; see "Visibility follows the weather"</span>
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="w">    </span><span class="nt">visibility</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">       </span><span class="c1"># draw how far each case's drivers see in the range its weather allows; see "Visibility follows the conditions"</span>
 </code></pre></div>
 <p><code>count</code> and <code>seed</code> are whole numbers (<code>20</code> or <code>20.0</code>, not <code>2.7</code> or a
 boolean), <code>count</code> at least 1 and <code>seed</code> from 0 to 2147483647 (<code>2**31 - 1</code>); any other value is
@@ -4546,9 +4552,19 @@ say -- a Bayesian network from the conditions to CARLA's <code>precipitation</co
 <code>sun_altitude_angle</code> and <code>sun_azimuth_angle</code>, and on to the grip and the
 visibility. They are worked out <strong>once, before the run</strong>, and the run applies
 numbers: a <code>sweep.odd_sample</code> draws each field that follows from a condition
-the ODD names with the case, at a quantile of its own (an effect,
+the ODD draws with the case -- an attribute of the condition's concept whose
+knob writes the condition's setting (<code>environment.rainfall_rate_mm_h</code>, ...)
+-- at a quantile of its own (an effect,
 <code>environment.precipitation=...</code> among the case's overrides, its value in the
-case's <code>quantities</code>, which the flaky search moves); a config that names a
+case's <code>quantities</code>, which the flaky search moves). A condition the ODD only
+measures -- bound to a probe or a measure of its own, with no knob
+(<code>rainfall_rate: {probe: my_package.probes:rain_rate_mm_h}</code>) -- sets nothing:
+no case writes CARLA's rain, fog, wind or sky for it, so the scenario
+config's weather stands; nor does a case write a field that reads it beside
+a condition the ODD draws -- CARLA's cloudiness, which reads the sky and the
+rain, with the rainfall rate drawn and the cloud cover only measured, or the
+other way round -- which the runner works out from the config's
+(#2826). A config that names a
 condition gets the rest at its median
 (<code>weather_rules.resolve_environment</code>). A CARLA field the config sets itself
 is kept, and what follows from it in the rules reads it. The probes read the
@@ -4559,6 +4575,14 @@ The cloud cover is the sky's: rain clouds CARLA's sky past it (the rules'
 case drawn <code>clear</code> in moderate rain renders a cloudy sky and is measured
 <code>clear</code>, the cell it was drawn for. A run that names no cloud cover is
 measured off CARLA's cloudiness.</p>
+<p>The default rules render each of the default ODD's rain and wind buckets in
+its own level of CARLA's fields, at any quantile: the rule narrows to the
+level's edge at each bucket's edge. No rain (under 0.1 mm/h) is no
+precipitation and a dry road; light rain (0.1-2.5 mm/h) a <code>rain</code> of <code>light</code>
+(precipitation 1-30) and a wet road; moderate (2.5-7.6) <code>moderate</code> (30-70)
+and heavy (from 7.6) <code>heavy</code> (from 70), each with standing water
+(<code>road_surface_condition</code>), so no case is covered as no rain on a wet road
+(#2826). The wind's levels follow its speed buckets alike.</p>
 <p>A config that sets CARLA's fields alone names no condition: the ODD's
 weather is not measured, and drivers see as they always did (a warning says
 so). Where a condition does give the visibility, a <code>sun_altitude_angle</code>
@@ -4696,7 +4720,10 @@ left. <code>illumination</code> beside <code>time_of_day</code> is refused when 
 drawn: its knob sets the sun's altitude, which the time of day is read back
 from, so no run could keep the buckets drawn for both (<code>ValueError: ODD
 ...: environment.illumination sets environment.sun_altitude_angle with its
-knob, which ...time_of_day is read back from ...</code>); an ODD names one of them.</p>
+knob, which ...time_of_day is read back from ...</code>); an ODD names one of them.
+The check follows the probes and their knobs, not the attributes' names: a
+binding file's own names (<code>tod: {probe: time_of_day}</code>, <code>light: {probe:
+illumination}</code>) are refused alike (#2826).</p>
 <p>Every <code>environment.*</code> value must be a finite number -- an integer or a
 float, not a boolean or a string (<code>true</code> and <code>"15"</code> are refused, not read as
 1 and 15) -- but <code>time_of_day</code>, one of <code>day</code>, <code>dusk</code>, <code>night</code>, <code>dawn</code>, and
@@ -5014,10 +5041,10 @@ quantities and gives the quantity's distribution at points of them:</p>
 <a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="w">  </span><span class="nt">carla_precipitation</span><span class="p">:</span>
 <a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="w">    </span><span class="nt">parts</span><span class="p">:</span>
 <a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="w">      </span><span class="nt">rain</span><span class="p">:</span>
-<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="w">        </span><span class="nt">at</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">rainfall_rate</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.1</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">2.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">7.6</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">25</span><span class="p p-Indicator">]}</span>
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="w">        </span><span class="nt">at</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">rainfall_rate</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0999</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.1</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">2.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">7.6</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">25</span><span class="p p-Indicator">]}</span>
 <a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a><span class="w">        </span><span class="nt">uniform</span><span class="p">:</span>
-<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="w">          </span><span class="nt">low</span><span class="p">:</span><span class="w">  </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">25</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">60</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">95</span><span class="p p-Indicator">]</span>
-<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a><span class="w">          </span><span class="nt">high</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">10</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">35</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">75</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">100</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="w">          </span><span class="nt">low</span><span class="p">:</span><span class="w">  </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">10</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">30</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">70</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">95</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a><span class="w">          </span><span class="nt">high</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">22</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">30</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">60</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">70</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">100</span><span class="p p-Indicator">]</span>
 <a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a><span class="w">  </span><span class="nt">tire_friction</span><span class="p">:</span>
 <a id="__codelineno-21-10" name="__codelineno-21-10" href="#__codelineno-21-10"></a><span class="w">    </span><span class="nt">combine</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">min</span>
 <a id="__codelineno-21-11" name="__codelineno-21-11" href="#__codelineno-21-11"></a><span class="w">    </span><span class="nt">parts</span><span class="p">:</span>
@@ -5102,7 +5129,8 @@ no concept is refused.</p>
 <p><strong>A run's rules.</strong> <code>environment.rules</code> names a rule file -- a path, absolute
 or relative to the directory the run starts in, or an <code>https://</code> URL --
 merged over the default rules: it names only what it changes (a part's
-<code>uniform</code> without its <code>at</code>, say), and may <code>extends</code> other files, by path,
+<code>uniform</code> without its <code>at</code>, say: one value per point of the default part's
+<code>at</code>, or one number for all of them), and may <code>extends</code> other files, by path,
 URL (pinned with <code>{url, sha256}</code>) or git source. A sweep sets it like any
 other key (<code>environment.rules=/data/grip_measured.yaml</code>); every run sets the
 rules it names, or the default ones, when it starts, so one run's do not
@@ -5724,7 +5752,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 20:56:38 UTC"><span class="timeago" datetime="2026-12-02T20:56:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 20:56:38 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 00:50:30 UTC"><span class="timeago" datetime="2026-12-03T00:50:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 00:50:30 UTC">2026-12-03</span>
   </span>
 
     
