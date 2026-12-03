@@ -5872,13 +5872,31 @@ beside the log, and open that in the Rerun viewer. The conversion is the
   then, without a <code>result</code> record, and a warning naming the file. A write
   cut off mid-line (a full disk) leaves a last line that is not JSON, which
   the converter refuses: that conversion fails, as any other does (below).</li>
+<li>A number that was NaN or infinity is written as <code>null</code>
+  (<a href="../trajectory_log/#what-a-reader-has-to-handle">trajectory_log.md</a>, "A number can be
+  null"). <code>autoware-carla-scenario-rerun</code> 0.3 reads a null only in an
+  actor's state (<code>actors</code>) and a control input (<code>control</code>), drawn as NaN; a
+  null in a vector (<code>angular_velocity</code>, an actor's <code>extent</code> or <code>center</code>, a
+  traffic light's <code>location</code>), a traffic light's <code>boxes</code> or <code>stops</code>, a
+  <code>collision</code>'s <code>impulse</code>, a <code>walker_fallen</code>'s <code>drop</code> or <code>tilt</code>, or a
+  <code>markers</code> polyline's points it refuses (<code>MalformedLineError: ...: tick:
+  invalid type: null, expected f64</code>), strict or not. That run gets no <code>.rrd</code>
+  (and its <code>.sensors.rrd</code> is not merged into one); a null in a traffic
+  light's record, which every log of a map holds, costs every run on that
+  map its recording. The failure is reported as any other (below), and the
+  run's verdict stands; its log is unchanged, and converts once the
+  converter reads these as unknown.</li>
 <li>At the end the run waits for the last conversions and prints how they went:
   <code>Rerun recordings: N/M written</code>, and a line per failure naming its case. A
   retried case counts once, by the conversion of its last attempt. A
   failed conversion does not change any verdict or the exit code.</li>
 <li>Each case's <code>{ScenarioName}_result.json</code> names its recording
   (<code>rerun_recording</code>), and so does its entry in a batch's
-  <code>batch_results.json</code>, with <code>rerun_error</code> when the conversion failed. The
+  <code>batch_results.json</code>, with <code>rerun_error</code> when the conversion failed. So
+  does an errored case's entry (<code>Errored after N attempt(s)</code>), by the log of
+  its last attempt, which the runner converted though the run raised; a
+  SLURM task's case record and <code>scenario-slurm collect</code>'s summary count it
+  as a local batch's does. The
   viewer's scenario page shows it in the embedded Rerun viewer, without
   converting the log again (<a href="#seeing-a-run-in-the-viewer">Seeing a run in the viewer</a>).</li>
 <li>A Hydra sweep (<code>--multirun</code> without a glob) runs each case in a process of
@@ -5891,19 +5909,20 @@ beside the log, and open that in the Rerun viewer. The conversion is the
 <p><code>rerun.strict=true</code> fails the conversion of a log holding a record type or a
 field the converter does not know. A run writes the record types the
 <a href="../trajectory_log/">trajectory log's schema</a> lists as it has something for
-them, and some in every log (<code>world</code>, <code>map</code>, <code>run</code>, <code>warmup</code>, <code>tick</code>), so a
+them, and some in every log (<code>world</code>, <code>map</code>, <code>sensors</code>, <code>run</code>, <code>warmup</code>,
+<code>tick</code>), so a
 converter that does not know one of those would fail every log. A run asking for strict recordings checks the installed converter
 up front: when its <code>RECORD_TYPES</code> leave out a record type the schema has, the
 run is refused before anything starts (exit code 2, as a missing converter
 is), naming <code>rerun.strict</code> and the types:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>rerun.strict is set, but autoware-carla-scenario-rerun 0.3.0 does not know run, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>rerun.strict is set, but autoware-carla-scenario-rerun 0.3.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
 </code></pre></div>
 <p>The check is of record types only: a converter lists the record types it
 knows, not the fields. So a converter that knows every record type but not a
 field added to one later (<code>collision.start_frame</code>) passes the check, and a strict conversion of a log holding that field still
 fails, as any other failed conversion does (above). <code>autoware-carla-scenario-rerun</code>
-0.3, the version the <code>rerun</code> extra installs, knows neither the <code>run</code> record
-nor <code>collision.start_frame</code>: with it, <code>rerun.strict=true</code> is refused, and
+0.3, the version the <code>rerun</code> extra installs, knows neither the <code>run</code> and
+<code>sensors</code> records nor <code>collision.start_frame</code>: with it, <code>rerun.strict=true</code> is refused, and
 <code>rerun.strict=false</code> (the default) converts every log, skipping what the
 converter does not know with a warning. <code>python -m autoware_carla_scenario.rerun
 --strict</code> does not check up front: each log that holds what the converter
@@ -8234,7 +8253,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 03:03:32 UTC"><span class="timeago" datetime="2026-12-03T03:03:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 03:03:32 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 06:23:12 UTC"><span class="timeago" datetime="2026-12-03T06:23:12+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 06:23:12 UTC">2026-12-03</span>
   </span>
 
     
