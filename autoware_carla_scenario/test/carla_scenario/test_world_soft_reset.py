@@ -18,11 +18,18 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from autoware_carla_scenario import ScenarioQueue, ScenarioRunner, ServerConfig
+from autoware_carla_scenario import (
+    EnvironmentAction,
+    ScenarioQueue,
+    ScenarioRunner,
+    ServerConfig,
+)
 from autoware_carla_scenario.world_reset import (
     RESET_STRATEGIES,
     capture_baseline,
     check_world_reset,
+    lights_switched,
+    note_lights_switched,
     soft_reset_world,
 )
 
@@ -117,6 +124,36 @@ class _TrafficLight(_Actor):
         self.frozen = frozen
 
 
+class _LightManager:
+    """The level's lights: three street and two building lights, on with
+    the day/night cycle as a freshly loaded world has them."""
+
+    def __init__(self) -> None:
+        self.day_night_cycle = True
+        # Light id -> (group, on).
+        self.lights: dict[int, list] = {
+            1: [2, False],
+            2: [2, False],
+            3: [2, False],
+            4: [3, True],
+            5: [3, True],
+        }
+
+    def set_day_night_cycle(self, active: bool) -> None:
+        self.day_night_cycle = active
+
+    def get_all_lights(self, group: int) -> list[int]:
+        return [i for i, (g, _) in self.lights.items() if g == group]
+
+    def turn_on(self, lights: list[int]) -> None:
+        for i in lights:
+            self.lights[i][1] = True
+
+    def turn_off(self, lights: list[int]) -> None:
+        for i in lights:
+            self.lights[i][1] = False
+
+
 class _ActorList(list):
     def filter(self, pattern: str) -> "_ActorList":
         return _ActorList(a for a in self if fnmatch.fnmatch(a.type_id, pattern))
@@ -136,6 +173,7 @@ class _World:
         )
         self.weather = SimpleNamespace(cloudiness=0.0, fog_density=0.0)
         self.ticks = 0
+        self.light_manager = _LightManager()
         self._spectator = self._add(_Actor(self, 0, "spectator"))
         self._add(_TrafficLight(self, 0))
         self._add(_TrafficLight(self, 0))
@@ -170,6 +208,9 @@ class _World:
 
     def get_spectator(self) -> _Actor:
         return self._spectator
+
+    def get_lightmanager(self) -> _LightManager:
+        return self.light_manager
 
     def reset_all_traffic_lights(self) -> None:
         self.events.append(("reset_all_traffic_lights", ""))
@@ -569,6 +610,37 @@ class TestTheReloadFallback:
         assert read == [("Town10HD_Opt", 1)]
         assert runner._baseline is not None
 
+    def test_a_case_that_switched_the_lights_reloads(self, server: _Server) -> None:
+        """The day/night cycle and the lights cannot be put back (#2849)."""
+        runner = _runner(server, world_reset="soft")
+        runner.load_map_by_name("Town10HD_Opt")
+        world = server.world
+        _play_a_case(world)
+        EnvironmentAction(street_lights="off").execute(world)  # type: ignore[arg-type]
+        assert world.light_manager.day_night_cycle is False
+
+        runner.reset_world("Case0")
+
+        assert server.loads == ["Town10HD_Opt", "Town10HD_Opt"]
+        assert server.world is not world
+        assert runner._world is server.world
+        assert server.world.light_manager.day_night_cycle is True
+        # The next case leaves the lights alone: the reset is soft again.
+        _play_a_case(server.world)
+        runner.reset_world("Case1")
+        assert server.loads == ["Town10HD_Opt", "Town10HD_Opt"]
+
+    def test_a_case_that_left_the_lights_soft_resets(self, server: _Server) -> None:
+        runner = _runner(server, world_reset="soft")
+        runner.load_map_by_name("Town10HD_Opt")
+        world = server.world
+        EnvironmentAction(cloudiness=50.0).execute(world)  # type: ignore[arg-type]
+
+        runner.reset_world("Case0")
+
+        assert server.loads == ["Town10HD_Opt"]
+        assert server.world is world
+
     def test_a_runner_that_loaded_no_map_reloads_first_then_soft_resets(
         self, server: _Server
     ) -> None:
@@ -710,6 +782,33 @@ def test_the_soft_reset_refuses_another_episode(server: _Server) -> None:
 
     with pytest.raises(RuntimeError, match="not the episode"):
         soft_reset_world(server, server.world, baseline)  # type: ignore[arg-type]
+
+
+def test_the_soft_reset_refuses_switched_lights_before_changing_anything(
+    server: _Server,
+) -> None:
+    world = server.world
+    baseline = capture_baseline(world)  # type: ignore[arg-type]
+    left = _play_a_case(world)
+    EnvironmentAction(building_lights="on").execute(world)  # type: ignore[arg-type]
+    assert lights_switched(world.id)
+
+    with pytest.raises(RuntimeError, match="street or building lights"):
+        soft_reset_world(server, world, baseline)  # type: ignore[arg-type]
+    # The map is loaded instead: nothing was destroyed on the way.
+    assert all(actor.id in world.actors for actor in left)
+
+
+def test_only_the_episode_whose_lights_were_switched_is_refused(
+    server: _Server,
+) -> None:
+    note_lights_switched(server.world.id)
+    server.foreign_load("Town10HD_Opt")
+    world = server.world
+    baseline = capture_baseline(world)  # type: ignore[arg-type]
+    assert not lights_switched(world.id) and not lights_switched(None)
+
+    assert soft_reset_world(server, world, baseline) == 0  # type: ignore[arg-type]
 
 
 def test_the_soft_reset_counts_what_it_destroyed(server: _Server) -> None:

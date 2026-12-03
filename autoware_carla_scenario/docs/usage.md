@@ -355,6 +355,11 @@ the TrafficManager).
 - the world has a traffic light the baseline does not list (the server listed
   it only after the baseline was read): its timing and frozen state are not
   known, so whatever a case did to it could not be put back;
+- a case switched the street or building lights (`EnvironmentAction`'s
+  `street_lights` / `building_lights`, `environment.street_lights` /
+  `environment.building_lights`): that turns CARLA's day/night cycle off, and
+  neither the cycle nor each light can be read back or reliably put back as
+  the freshly loaded world had them;
 - `server.reload_every` is N > 0 and N - 1 soft resets have been done since
   the last load (every N-th reset is a reload; `1` is the same as `reload`).
 
@@ -378,11 +383,12 @@ reset:
   gear differed on every tick from a fresh-world run of the same case.
 - **What has no getter in the CARLA API.** Map layers unloaded with
   `World.unload_map_layer()`, environment objects toggled with
-  `enable_environment_objects()`, street lights switched through the
-  `LightManager`, the pedestrians' cross factor and seed, and debug drawings
-  still within their `life_time`. The framework changes none of these but the
-  pedestrians' cross factor, which it puts back itself after starting each
-  walker; a scenario that changes the others needs `reload`.
+  `enable_environment_objects()`, lights switched through the `LightManager`
+  by a scenario's own code, the pedestrians' cross factor and seed, and debug
+  drawings still within their `life_time`. The framework changes none of
+  these but the pedestrians' cross factor, which it puts back itself after
+  starting each walker, and the lights, after which it loads the map (see
+  above); a scenario that changes the others itself needs `reload`.
 - **The TrafficManager.** It lives outside the episode, so a reload does not
   reset it either: the traffic backend's `close()` after each run is what does.
 
