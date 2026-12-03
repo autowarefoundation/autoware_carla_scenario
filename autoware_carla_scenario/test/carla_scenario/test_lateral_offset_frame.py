@@ -42,6 +42,9 @@ class _Road:
     # ``None`` from the placeholder.
     reference_line: Any = None
     z_coordinates: Any = None
+    # The road's XML attributes: none, so no `length` (read as 0, the samples'
+    # length then holding an OpenDRIVE s, #2835).
+    road_xml: Any = None
 
 
 class _RoadNetwork:
@@ -66,6 +69,7 @@ def _map(monkeypatch: pytest.MonkeyPatch):
 
     _Road.reference_line = np.array([[0.0, 0.0], [5.0, 0.0], [10.0, 0.0]])
     _Road.z_coordinates = np.array([0.0, 0.0, 0.0])
+    _Road.road_xml = {}
     monkeypatch.setattr(transform, "MapManager", _MapManager)
 
 

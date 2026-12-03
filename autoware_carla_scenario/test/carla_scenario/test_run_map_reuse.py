@@ -142,6 +142,7 @@ class TestWithAHeldMap:
         road = SimpleNamespace(
             reference_line=np.array([[0.0, 0.0], [100.0, 0.0]]),
             z_coordinates=np.array([0.0, 10.0]),
+            road_xml={"length": "100.0"},
         )
         network = SimpleNamespace(road_ids_to_object={"7": road})
         MapManager.get_instance()._road_network = network

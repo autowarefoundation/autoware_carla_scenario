@@ -92,10 +92,41 @@ _clamped_s_warned: set[tuple[int, int]] = set()
 _CLAMPED_S_WARNINGS_MAX: int = 1024
 
 
+#: The ``(road id, s in millimetres)`` of every off-road ``s`` already warned
+#: about (:func:`_opendrive_to_carla`): the OpenDRIVE counterpart of
+#: :data:`_clamped_s_warned`, kept and cleared the same way.
+_clamped_road_s_warned: set[tuple[str, int]] = set()
+
+
 def _clear_clamped_s_warnings() -> None:
-    """Forget which off-lanelet ``s`` were warned about, for the runner at the
-    start of a run: each run's log says so again."""
+    """Forget which off-lanelet and off-road ``s`` were warned about, for the
+    runner at the start of a run: each run's log says so again."""
     _clamped_s_warned.clear()
+    _clamped_road_s_warned.clear()
+
+
+def _require_finite(what: str, name: str, value: float) -> None:
+    """Raise ``ValueError`` unless *value*, *what*'s *name*, is finite.
+
+    A NaN or infinite coordinate names no point on any map: converted, it came
+    back as a NaN world pose, or as a real lanelet or road id for a point
+    nowhere (#2835).
+    """
+    if not math.isfinite(value):
+        raise ValueError(f"{name} is {value} in {what}: a coordinate has to be finite")
+
+
+def _require_finite_xy(pose: CarlaWorldPose, what: str) -> None:
+    """Raise ``ValueError`` unless *pose*'s x and y are finite."""
+    _require_finite(what, "x", pose.x)
+    _require_finite(what, "y", pose.y)
+
+
+def _require_finite_frenet(s: float, t: float, heading: float, what: str) -> None:
+    """Raise ``ValueError`` unless *s*, *t* and *heading* are finite."""
+    _require_finite(what, "s", s)
+    _require_finite(what, "t", t)
+    _require_finite(what, "heading", heading)
 
 
 # ---------------------------------------------------------------------------
@@ -122,9 +153,11 @@ def project_onto_road(pose: CarlaWorldPose, road_id: str) -> OpenDrivePose:
         An :class:`OpenDrivePose` with ``road_id`` set to *road_id*.
 
     Raises:
-        ValueError: If the road has fewer than two reference-line samples and
-            no ``<geometry>`` to place it by.
+        ValueError: If the pose's x or y is not finite (#2835), or the road
+            has fewer than two reference-line samples and no ``<geometry>``
+            to place it by.
     """
+    _require_finite_xy(pose, f"the CARLA pose projected onto road {road_id!r}")
     mm = MapManager.get_instance()
     road = mm.road_network.road_ids_to_object[road_id]
     ref_line: np.ndarray = road.reference_line
@@ -199,7 +232,11 @@ def project_onto_lanelet(pose: CarlaWorldPose, lanelet_id: int) -> Lanelet2Pose:
 
     Returns:
         A :class:`Lanelet2Pose` on *lanelet_id*.
+
+    Raises:
+        ValueError: If the pose's x or y is not finite (#2835).
     """
+    _require_finite_xy(pose, f"the CARLA pose projected onto lanelet {lanelet_id}")
     mm = MapManager.get_instance()
     lanelet = mm.lanelet_map.laneletLayer[lanelet_id]
     x, y, heading = _carla_to_lanelet2_frame(pose)
@@ -698,7 +735,8 @@ def _lanelet2_to_carla(pose: Lanelet2Pose) -> CarlaWorldPose:
     further on belongs on the lanelet that follows.
 
     Raises:
-        ValueError: If ``s`` is NaN, which names no point on any lanelet.
+        ValueError: If ``s`` is NaN, which names no point on any lanelet, or
+            ``s``, ``t`` or ``heading`` is not finite (#2835).
     """
     mm = MapManager.get_instance()
     lanelet = mm.lanelet_map.laneletLayer[pose.lanelet_id]
@@ -709,6 +747,9 @@ def _lanelet2_to_carla(pose: Lanelet2Pose) -> CarlaWorldPose:
             f"s is NaN on lanelet {pose.lanelet_id}: a Lanelet2Pose's s runs "
             "from 0 to its lanelet's length"
         )
+    _require_finite_frenet(
+        pose.s, pose.t, pose.heading, f"a Lanelet2Pose on lanelet {pose.lanelet_id}"
+    )
     length = _polyline_length_2d(points)
     if not -_S_TOLERANCE_M <= pose.s <= length + _S_TOLERANCE_M:
         _warn_clamped_s(int(pose.lanelet_id), float(pose.s), length)
@@ -747,22 +788,43 @@ def _opendrive_to_carla(pose: OpenDrivePose) -> CarlaWorldPose:
     ``<geometry>`` starts: ``s`` along its ``hdg`` from its ``x``/``y``,
     clamped to the road's length (:func:`_unsampled_road_start`).
 
+    An ``s`` before 0 or past the road's length (its ``length``, or its
+    sampled reference line's where that is longer) by more than
+    :data:`_S_TOLERANCE_M` is clamped onto the nearer end, as it always was,
+    with a WARNING naming the road, ``s`` and the length, once per road and
+    ``s`` (to the millimetre) a run, as :func:`_lanelet2_to_carla` warns about
+    a lanelet's (#2835).
+
     Raises:
-        ValueError: If the road has fewer than two reference-line samples and
-            no ``<geometry>`` to place it by.
+        ValueError: If ``s``, ``t`` or ``heading`` is not finite (#2835), or
+            the road has fewer than two reference-line samples and no
+            ``<geometry>`` to place it by.
     """
+    _require_finite_frenet(
+        pose.s, pose.t, pose.heading, f"an OpenDrivePose on road {pose.road_id!r}"
+    )
     mm = MapManager.get_instance()
     road = mm.road_network.road_ids_to_object[pose.road_id]
     ref_line: np.ndarray = road.reference_line  # shape (N, 2)
 
     if len(ref_line) < 2:
         x0, y0, z_ref, heading_ref = _unsampled_road_start(road, pose.road_id)
-        along = min(max(pose.s, 0.0), _xml_length(road))
+        length = _xml_length(road)
+        if not -_S_TOLERANCE_M <= pose.s <= length + _S_TOLERANCE_M:
+            _warn_clamped_road_s(pose.road_id, float(pose.s), length)
+        along = min(max(pose.s, 0.0), length)
         x_ref = x0 + along * math.cos(heading_ref)
         y_ref = y0 + along * math.sin(heading_ref)
     else:
         z_coords: np.ndarray = road.z_coordinates  # shape (N,)
         arc_lengths = _road_arc_lengths(mm.road_network, pose.road_id)
+        # The road's own length, which s runs to, or the samples' (what
+        # np.interp holds the end values beyond, and the farthest s
+        # to_opendrive reads), whichever is longer: the two differ by up to
+        # 0.2 m on the fixture map.
+        length = max(_xml_length(road), float(arc_lengths[-1]))
+        if not -_S_TOLERANCE_M <= pose.s <= length + _S_TOLERANCE_M:
+            _warn_clamped_road_s(pose.road_id, float(pose.s), length)
 
         x_ref = float(np.interp(pose.s, arc_lengths, ref_line[:, 0]))
         y_ref = float(np.interp(pose.s, arc_lengths, ref_line[:, 1]))
@@ -773,8 +835,8 @@ def _opendrive_to_carla(pose: OpenDrivePose) -> CarlaWorldPose:
 
     # OpenDRIVE defines t as the offset perpendicular to the REFERENCE LINE,
     # positive to its left, and that is how it was measured on the way in (see
-    # _signed_perp_distance, which is given heading_ref). The pose's own heading
-    # says which way the thing at (s, t) faces; it does not move it. Laying t off
+    # _foot_on_polyline, which measures it from the foot's segment). The pose's
+    # own heading says which way the thing at (s, t) faces; it does not move it. Laying t off
     # `total_heading` instead is the same thing only while the pose happens to
     # point along the reference line -- and this map is full of lanelets that do
     # not, because it is left-hand traffic converted from Lanelet2, where the
@@ -894,7 +956,11 @@ def _carla_to_opendrive(pose: CarlaWorldPose) -> OpenDrivePose:
 
     Uses ``carla.Map.get_waypoint()`` when available for accurate road/lane
     identification; falls back to brute-force reference-line search otherwise.
+
+    Raises:
+        ValueError: If the pose's x or y is not finite (#2835).
     """
+    _require_finite_xy(pose, "the CARLA pose converted to OpenDRIVE")
     mm = MapManager.get_instance()
     carla_map = mm.carla_map
 
@@ -982,13 +1048,19 @@ def _carla_to_opendrive_bruteforce(
     elevation at the point is more than
     :data:`.stacked.STACKED_HEIGHT_TOLERANCE_M` farther from ``pose.z`` than
     the nearest one's are read only after those on its level (#2678).
+
+    Raises:
+        ValueError: If the pose's x or y is not finite (#2835): every road
+            was as far from it, and the first one read was returned.
     """
+    _require_finite_xy(pose, "the CARLA pose converted to OpenDRIVE")
     # CARLA world coords share the same origin as XODR; just flip y back.
     point = np.array([pose.x, -pose.y])
 
     # Every vertex of the map measured at once; each road then reads its own.
     _network, roads, stacked, starts, _arcs = _ref_lines(mm.road_network)
     all_dists = np.linalg.norm(stacked - point, axis=1)
+    deltas, lengths = _segments(stacked)
 
     # (outside, dist, at_end, road_id, road, s, t, heading_ref) of the best so
     # far, and of every road measured, with how far (m) the pose's elevation
@@ -1009,10 +1081,16 @@ def _carla_to_opendrive_bruteforce(
         # read, on the pose's level or off it.
         if overshoot > closest + _STACKED_REACH_M:
             continue
-        s = float(arc_lengths[nearest_idx])
-        heading_ref = _heading_at_s(ref_line, arc_lengths, s)
-        t = _signed_perp_distance(
-            float(point[0]), float(point[1]), ref_line, nearest_idx, heading_ref
+        # s and t at the foot of the perpendicular, not at the nearest vertex
+        # (#2835); which road holds the point is still told by that vertex.
+        end = begin + len(ref_line)
+        _segment, _foot, s, heading_ref, t = _foot_on_segments(
+            ref_line,
+            arc_lengths,
+            deltas[begin : end - 1],
+            lengths[begin : end - 1],
+            float(point[0]),
+            float(point[1]),
         )
         # The lanes stack from the lane offset line, not the reference line.
         t_lane = t - _lane_offset_at_s(road, s)
@@ -1094,20 +1172,21 @@ def _project_onto_ref_line(
     point: np.ndarray[tuple[int], np.dtype[np.float64]],
     arc_lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
 ) -> tuple[int, float, float, float, float]:
-    """Project *point* onto *ref_line* at its nearest vertex.
+    """Project *point* onto *ref_line* at the foot of the perpendicular.
 
-    Returns ``(nearest_idx, dist, s, heading_ref, t)``: the vertex, the
-    distance to it, the arc length there, the reference heading at that arc
-    length and the signed lateral offset from it.
+    The OpenDRIVE counterpart of :func:`_project_to_centerline`, and the same
+    projection (:func:`_foot_on_polyline`): ``s`` is exact along the reference
+    line, not snapped to its nearest vertex, and ``t`` is measured from the
+    line of the segment the foot lies on -- past either end, the end
+    segment's line extended -- which is how :func:`_opendrive_to_carla` lays
+    it off.  Snapped to a vertex, a point read the outgoing segment's heading
+    and came back up to 1 m off on a short road (#2835).
+
+    Returns ``(segment, dist, s, heading_ref, t)``: the index of the vertex
+    the foot's segment starts at, the distance to the foot, the arc length
+    there, the segment's heading and the signed lateral offset from it.
     """
-    dists = np.linalg.norm(ref_line - point, axis=1)
-    nearest_idx = int(np.argmin(dists))
-    s = float(arc_lengths[nearest_idx])
-    heading_ref = _heading_at_s(ref_line, arc_lengths, s)
-    t = _signed_perp_distance(
-        float(point[0]), float(point[1]), ref_line, nearest_idx, heading_ref
-    )
-    return nearest_idx, float(dists[nearest_idx]), s, heading_ref, t
+    return _foot_on_polyline(ref_line, arc_lengths, float(point[0]), float(point[1]))
 
 
 def _overshoot_along(
@@ -1142,7 +1221,13 @@ def _overshoot_along(
 
 
 def _carla_to_lanelet2(pose: CarlaWorldPose) -> Lanelet2Pose:
-    """Convert a CARLA world pose to the nearest Lanelet2 Frenet pose."""
+    """Convert a CARLA world pose to the nearest Lanelet2 Frenet pose.
+
+    Raises:
+        ValueError: If the pose's x or y is not finite (#2835): it was read on
+            a real lanelet, at a NaN ``s`` and ``t``.
+    """
+    _require_finite_xy(pose, "the CARLA pose converted to Lanelet2")
     mm = MapManager.get_instance()
 
     # CARLA world uses XODR-relative coords; Lanelet2 uses MGRS absolute.
@@ -1259,6 +1344,27 @@ def _warn_clamped_s(lanelet_id: int, s: float, length: float) -> None:
     )
 
 
+def _warn_clamped_road_s(road_id: str, s: float, length: float) -> None:
+    """Warn that *s* is off OpenDRIVE road *road_id*, *length* m long, and is
+    clamped onto its nearer end -- unless already said this run (#2835)."""
+    key = (road_id, int(round(min(max(s, -1e15), 1e15) * 1000.0)))
+    if key in _clamped_road_s_warned:
+        return
+    if len(_clamped_road_s_warned) >= _CLAMPED_S_WARNINGS_MAX:
+        _clamped_road_s_warned.clear()
+    _clamped_road_s_warned.add(key)
+    end = "start (s=0)" if s < 0.0 else f"end (s={length:.3f})"
+    logger.warning(
+        "s=%.3f m is not on OpenDRIVE road %s, which is %.3f m long: clamped "
+        "onto its %s. An OpenDrivePose's s runs from 0 to its road's length; "
+        "a point further on belongs on the road that follows.",
+        s,
+        road_id,
+        length,
+        end,
+    )
+
+
 def _polyline_length_2d(points: list[tuple[float, float, float]]) -> float:
     """The plan-view length of a 3D polyline: the arc length
     :func:`_interpolate_at_s` measures ``s`` along."""
@@ -1348,27 +1454,6 @@ def _segment_heading(
     return 0.0
 
 
-def _signed_perp_distance(
-    x: float,
-    y: float,
-    ref_line: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    nearest_idx: int,
-    heading_ref: float,
-) -> float:
-    """Signed perpendicular distance from point (x, y) to the reference line.
-
-    Positive = left of the reference line direction (OpenDRIVE convention).
-    Uses the cross product of the heading vector and the displacement vector.
-    """
-    rx = ref_line[nearest_idx, 0]
-    ry = ref_line[nearest_idx, 1]
-    # 2D cross product: heading_vec × displacement_vec
-    # heading_vec = (cos θ, sin θ), displacement = (x − rx, y − ry)
-    # cross = cos θ * (y − ry) − sin θ * (x − rx)
-    t = math.cos(heading_ref) * (y - ry) - math.sin(heading_ref) * (x - rx)
-    return t
-
-
 def _project_to_centerline(
     points: list[tuple[float, float, float]], x: float, y: float
 ) -> tuple[float, float, float]:
@@ -1396,44 +1481,116 @@ def _project_to_centerline(
         heading – direction of that segment (radians)
     """
     xy = np.array([(p[0], p[1]) for p in points], dtype=np.float64)
-    point = np.array([x, y], dtype=np.float64)
+    _segment, _dist, s, heading, t = _foot_on_polyline(
+        xy, _compute_arc_lengths_2d(xy), x, y
+    )
+    return s, t, heading
 
-    starts = xy[:-1]
+
+def _foot_on_polyline(
+    xy: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    arc_lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
+    x: float,
+    y: float,
+) -> tuple[int, float, float, float, float]:
+    """Project (x, y) onto the plan-view polyline *xy* (N x 2), whose
+    cumulative arc lengths are *arc_lengths* (:func:`_compute_arc_lengths_2d`).
+
+    What :func:`_project_to_centerline` and :func:`_project_onto_ref_line`
+    both measure with: the foot of the perpendicular on every segment at once,
+    clamped to the segment, the nearest winning; a foot exactly on an interior
+    vertex belongs to the segment that starts there.  Zero-length segments are
+    skipped; a polyline of one distinct point reads ``s = 0``, heading 0 and
+    ``t`` the offset north of it.
+
+    Returns ``(segment, dist, s, heading, t)``: the index of the vertex the
+    foot's segment starts at, the distance to the foot, the arc length there,
+    the segment's direction (rad) and the signed offset from its line
+    (positive = left).
+    """
     deltas = np.diff(xy, axis=0)
-    lengths = np.linalg.norm(deltas, axis=1)
-    arc_starts = np.concatenate(([0.0], np.cumsum(lengths)))[:-1]
-    keep = lengths > 0.0
-    if not keep.any():
-        # One distinct point: no direction to measure along.
-        return 0.0, float(point[1] - xy[0, 1]), 0.0
-    starts, deltas, lengths, arc_starts = (
-        starts[keep],
-        deltas[keep],
-        lengths[keep],
-        arc_starts[keep],
+    return _foot_on_segments(
+        xy, arc_lengths, deltas, np.linalg.norm(deltas, axis=1), x, y
     )
 
-    offsets = point - starts
+
+def _foot_on_segments(
+    xy: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    arc_lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
+    deltas: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
+    x: float,
+    y: float,
+) -> tuple[int, float, float, float, float]:
+    """:func:`_foot_on_polyline`, given the polyline's segment vectors
+    (``np.diff(xy, axis=0)``) and their lengths: what the brute-force road
+    search keeps for every road of the map (:func:`_segments`)."""
+    point = np.array([x, y], dtype=np.float64)
+    has_length = lengths > 0.0
+    if not has_length.any():
+        # One distinct point: no direction to measure along.
+        gap = float(np.linalg.norm(point - xy[0]))
+        return 0, gap, 0.0, 0.0, float(point[1] - xy[0, 1])
+
+    offsets = point - xy[:-1]
     # Fraction of each segment at the foot of the perpendicular, clamped.
     # (Row-wise dot products written out: Codon's numpy has no einsum.)
     dot = offsets[:, 0] * deltas[:, 0] + offsets[:, 1] * deltas[:, 1]
-    u = np.clip(dot / lengths**2, 0.0, 1.0)
+    u = np.clip(dot / np.where(has_length, lengths**2, 1.0), 0.0, 1.0)
     gap_x = offsets[:, 0] - u * deltas[:, 0]
     gap_y = offsets[:, 1] - u * deltas[:, 1]
-    dists = gap_x * gap_x + gap_y * gap_y
+    # A segment of zero length has no foot.
+    dists = np.where(has_length, gap_x * gap_x + gap_y * gap_y, np.inf)
     idx = int(np.argmin(dists))
-    if u[idx] == 1.0 and idx + 1 < len(u):
-        # The foot is the end vertex, which the next segment starts at: it is
-        # at least as near there, and a vertex belongs to the segment it starts.
-        idx += 1
+    if float(u[idx]) == 1.0:
+        # The foot is the end vertex, which the next segment of any length
+        # starts at: it is at least as near there, and a vertex belongs to
+        # the segment it starts.
+        following = idx + 1
+        while following < len(lengths) and float(lengths[following]) == 0.0:
+            following += 1
+        if following < len(lengths):
+            idx = following
 
     dx, dy = float(deltas[idx, 0]), float(deltas[idx, 1])
     length = float(lengths[idx])
-    s = float(arc_starts[idx] + u[idx] * length)
+    s = float(arc_lengths[idx] + u[idx] * length)
     # 2D cross product of the unit direction with the offset: positive = left.
     ox, oy = float(offsets[idx, 0]), float(offsets[idx, 1])
     t = (dx * oy - dy * ox) / length
-    return s, t, math.atan2(dy, dx)
+    return idx, math.sqrt(float(dists[idx])), s, math.atan2(dy, dx), t
+
+
+#: The segment vectors and lengths of every reference line in
+#: :data:`_REF_LINES`'s stack of vertices (that stack, held, then both): the
+#: brute-force road search projects onto the reference lines of every road
+#: near enough on every call (#2835).  The segment from one road's last
+#: vertex to the next road's first is in them too, outside every road's slice.
+_SEGMENTS: Optional[
+    tuple[
+        np.ndarray[tuple[int, int], np.dtype[np.float64]],
+        np.ndarray[tuple[int, int], np.dtype[np.float64]],
+        np.ndarray[tuple[int], np.dtype[np.float64]],
+    ]
+] = None
+
+
+def _segments(
+    stacked: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+) -> tuple[
+    np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    np.ndarray[tuple[int], np.dtype[np.float64]],
+]:
+    """What :data:`_SEGMENTS` keeps of *stacked*, computed on first use."""
+    global _SEGMENTS
+
+    kept = _SEGMENTS
+    if kept is not None and kept[0] is stacked:
+        return kept[1], kept[2]
+    deltas = np.diff(stacked, axis=0)
+    lengths = np.linalg.norm(deltas, axis=1)
+    _SEGMENTS = (stacked, deltas, lengths)
+    return deltas, lengths
 
 
 def _lane_width_at_ds(lane: Lane, ds: float) -> float:
