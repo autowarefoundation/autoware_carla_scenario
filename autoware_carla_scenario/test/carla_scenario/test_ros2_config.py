@@ -133,6 +133,28 @@ def test_camera_topics_must_be_unique() -> None:
         Ros2EgoConfig(cameras=(camera, camera))
 
 
+def test_camera_logical_ids_must_be_unique() -> None:
+    """#2829: both cameras' images would carry ``header.frame_id="camera"``
+    from two mounts; driver cameras refuse this too."""
+    with pytest.raises(
+        ValueError,
+        match=r"^camera logical ids must be unique, got \['camera', 'camera'\]$",
+    ):
+        Ros2EgoConfig.from_mapping({"cameras": [{"topic": "/a"}, {"topic": "/b"}]})
+
+
+def test_cameras_with_distinct_logical_ids_are_accepted() -> None:
+    config = Ros2EgoConfig.from_mapping(
+        {
+            "cameras": [
+                {"topic": "/a", "logical_id": "front"},
+                {"topic": "/b", "logical_id": "rear"},
+            ]
+        }
+    )
+    assert [c.header_frame_id for c in config.cameras] == ["front", "rear"]
+
+
 @pytest.mark.parametrize(
     ("first", "second"), [("/cam/image", "cam/image"), ("cam/image", "/cam/image")]
 )

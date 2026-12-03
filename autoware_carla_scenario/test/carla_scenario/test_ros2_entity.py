@@ -157,6 +157,85 @@ def test_every_tick_publishes_the_state_in_the_local_frame() -> None:
     assert state.steering_tire_angle_rad == pytest.approx(-math.radians(10.0))
 
 
+def _carla_rotation(roll: float, pitch: float, yaw: float) -> np.ndarray:
+    """CARLA's ``Transform.get_matrix()`` rotation (left-handed, degrees)."""
+    cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    cr, sr = math.cos(math.radians(roll)), math.sin(math.radians(roll))
+    cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
+    return np.array(
+        [
+            [cp * cy, cy * sp * sr - sy * cr, -cy * sp * cr - sy * sr],
+            [cp * sy, sy * sp * sr + cy * cr, -sy * sp * cr + cy * sr],
+            [sp, -cp * sr, cp * cr],
+        ]
+    )
+
+
+def test_the_odometry_carries_roll_and_pitch_and_a_base_link_twist() -> None:
+    """#2829: on a 10 deg grade banked 5 deg, at 10 m/s along the nose, the
+    published orientation has the pitch and the roll, the twist is all along
+    base_link's x, and base_link is 1.4 m back along the pitched body x."""
+    rotation = _carla_rotation(5.0, 10.0, 0.0)
+    velocity = rotation @ np.array([10.0, 0.0, 0.0])
+    actor = _actor()
+    actor.get_transform.return_value = SimpleNamespace(
+        location=SimpleNamespace(x=10.0, y=-2.0, z=0.0),
+        rotation=SimpleNamespace(roll=5.0, pitch=10.0, yaw=0.0),
+    )
+    actor.get_velocity.return_value = SimpleNamespace(
+        x=velocity[0], y=velocity[1], z=velocity[2]
+    )
+    _, transport, _, _ = _started(actor=actor)
+    state = transport.published[-1]
+    flip = np.diag([1.0, -1.0, 1.0])
+    np.testing.assert_allclose(
+        state.pose.rotation_matrix, flip @ rotation @ flip, atol=1e-12
+    )
+    np.testing.assert_allclose(state.linear_velocity, [10.0, 0.0, 0.0], atol=1e-12)
+    np.testing.assert_allclose(
+        state.pose.position,
+        flip @ (np.array([10.0, -2.0, 0.0]) + rotation @ np.array([-1.4, 0.0, 0.0])),
+        atol=1e-12,
+    )
+    assert state.pose.position[2] == pytest.approx(-1.4 * math.sin(math.radians(10)))
+
+
+def test_the_odometry_twist_is_rotated_by_the_full_rotation() -> None:
+    """#2829: random attitudes and rates; the twist is base_link's, CARLA's
+    body-frame values with y mirrored (angular: the pseudovector's sign)."""
+    rng = np.random.default_rng(2829)
+    flip = np.diag([1.0, -1.0, 1.0])
+    for _ in range(20):
+        roll, pitch = rng.uniform(-30.0, 30.0, 2)
+        yaw = rng.uniform(-180.0, 180.0)
+        body_v = rng.uniform(-10.0, 10.0, 3)
+        body_w_deg = rng.uniform(-40.0, 40.0, 3)
+        rotation = _carla_rotation(roll, pitch, yaw)
+        world_v, world_w = rotation @ body_v, rotation @ body_w_deg
+        actor = _actor()
+        actor.get_transform.return_value = SimpleNamespace(
+            location=SimpleNamespace(x=1.0, y=2.0, z=3.0),
+            rotation=SimpleNamespace(roll=roll, pitch=pitch, yaw=yaw),
+        )
+        actor.get_velocity.return_value = SimpleNamespace(
+            x=world_v[0], y=world_v[1], z=world_v[2]
+        )
+        actor.get_angular_velocity.return_value = SimpleNamespace(
+            x=world_w[0], y=world_w[1], z=world_w[2]
+        )
+        _, transport, _, _ = _started(actor=actor)
+        state = transport.published[-1]
+        body_w = np.radians(body_w_deg)
+        lever = np.cross(body_w, [-1.4, 0.0, 0.0])
+        np.testing.assert_allclose(
+            state.linear_velocity, flip @ (body_v + lever), atol=1e-9
+        )
+        np.testing.assert_allclose(state.angular_velocity, -flip @ body_w, atol=1e-12)
+        np.testing.assert_allclose(
+            state.pose.rotation_matrix, flip @ rotation @ flip, atol=1e-12
+        )
+
+
 def test_end_closes_the_transport_once() -> None:
     entity, transport, _, clock = _started()
     entity.on_scenario_end(clock.world)
