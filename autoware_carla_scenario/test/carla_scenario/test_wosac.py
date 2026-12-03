@@ -500,6 +500,47 @@ def test_a_null_pose_on_the_current_row_leaves_a_road_user_out_or_refuses_the_eg
         trajectory_log_to_rollout(log)
 
 
+def test_a_hidden_road_user_with_a_null_pose_is_off_the_scene_unwarned(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Parked under the map, its unknown yaw or x is no reason to refuse it
+    # (the ego) or to warn about it (another road user): it is not an agent.
+    def state(actor: dict, row: int) -> Optional[list]:
+        if actor is BIKE:
+            return _state(3, float(row), 9.0)
+        hidden = _state(actor["id"], 0.0, 0.0, z=-500.0)
+        hidden[6 if actor is EGO else 1] = None
+        return hidden
+
+    log = _valid_nulls(
+        _write_log(
+            tmp_path / "Run.trajectory.jsonl", actors=(EGO, CAR, BIKE), state=state
+        )
+    )
+    with caplog.at_level(logging.WARNING):
+        rollout = trajectory_log_to_rollout(log)
+    assert [agent.role for agent in rollout.agents] == ["cyclist"]
+    assert "leaving out" not in caplog.text
+
+
+def test_two_actors_of_one_role_are_refused_though_one_pose_is_null(
+    tmp_path: Path,
+) -> None:
+    twin = {**CAR, "id": 5}
+
+    def state(actor: dict, row: int) -> Optional[list]:
+        # Its x is unknown on every row, so no row has both known.
+        return _nulled(actor, row, 1, (row,) if actor is twin else ())
+
+    log = _valid_nulls(
+        _write_log(
+            tmp_path / "Run.trajectory.jsonl", actors=(EGO, CAR, twin), state=state
+        )
+    )
+    with pytest.raises(ValueError, match="actors 2 and 5 are both 'npc1'"):
+        trajectory_log_to_rollout(log)
+
+
 @pytest.mark.parametrize("with_boxes", [False, True])
 @pytest.mark.parametrize("element", [1, 2, 3, 6], ids=["x", "y", "z", "yaw"])
 def test_a_null_pose_on_a_later_row_holds_the_last_pose_and_is_invalid(
@@ -513,6 +554,7 @@ def test_a_null_pose_on_a_later_row_holds_the_last_pose_and_is_invalid(
     log = _valid_nulls(_write_log(tmp_path / "Run.trajectory.jsonl", state=state))
     rollout = trajectory_log_to_rollout(log, with_boxes=with_boxes)
     _assert_all_finite(rollout)
+    # Step k is row CURRENT + k, at index k - 1.
     for agent in ("Ego", "npc1"):
         trajectory = _trajectories(rollout.rollouts)[object_id_of(agent)]
         # Steps 5 and 6 are rows 15 and 16: they hold row 14's pose.

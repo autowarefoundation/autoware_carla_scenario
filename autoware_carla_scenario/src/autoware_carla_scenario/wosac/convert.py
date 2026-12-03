@@ -45,6 +45,7 @@ from ..run_outputs import WOSAC_SUFFIX, wosac_agents_path
 # The trajectory log's reader and its frame math are the T4Scene export's.
 from ..t4_scene.convert import _Log, _MapFrame, _read_log, box_poses
 from ..t4_scene.grid import is_ego, scene_stem, step_frames
+from ..utils.clearance import HIDDEN_BELOW_M
 from ._proto import scenario_pb2, sim_agents_submission_pb2
 
 # The ids and counts are wosac.ids', re-exported here, where they were.
@@ -203,13 +204,17 @@ def _unknown(log: _Log, states: Any, frame: int) -> Any:
     users on the scene whose pose there, or whose box, is unknown: a
     position, rotation, ``extent`` or ``center`` value the log holds as null
     (a non-finite one), which :func:`box_poses` would turn into NaN.  One
-    whose height alone is unknown is also not :meth:`_Log.present`."""
+    whose height alone is unknown is also not :meth:`_Log.present`; one
+    hidden under the map (a known height below ``HIDDEN_BELOW_M``) is off the
+    scene, whatever else is unknown."""
     unknown = []
     for state in states:
         actor = log.actors.get(int(state[0]))
+        hidden = bool(np.isfinite(state[3]) and state[3] < HIDDEN_BELOW_M)
         unknown.append(
             actor is not None
             and log.on_scene(int(state[0]), frame)
+            and not hidden
             and not (
                 np.isfinite(state[1:7]).all()
                 and np.isfinite(actor.extent + actor.center).all()
@@ -231,7 +236,8 @@ def _roles_at(
     actor id), in the order the log has them; the actor ids of the ones
     without a role name; and the (canonical role, actor id) of the named ones
     whose pose or box is unknown there (:func:`_unknown`), which are not
-    among the roles.  Two of one role are refused.
+    among the roles.  Two of one role are refused, whether their poses are
+    known or not.
 
     With *only* (the agents' roles), the others are left out unchecked: a
     road user that is not an agent is not read, so two of its role on a row
@@ -239,6 +245,8 @@ def _roles_at(
     roles: dict[str, tuple[int, int]] = {}
     unnamed: list[int] = []
     lost: list[tuple[str, int]] = []
+    #: The actor of each role seen, its pose known or not.
+    seen: dict[str, int] = {}
     unknown = _unknown(log, states, frame)
     for index in np.flatnonzero(log.present(states, frame) | unknown):
         actor_id = int(states[index][0])
@@ -251,15 +259,16 @@ def _roles_at(
         role = canonical_role_name(actor.role)
         if only is not None and role not in only:
             continue
-        if unknown[index]:
-            lost.append((role, actor_id))
-            continue
-        if role in roles:
+        if role in seen:
             raise ValueError(
-                f"{path}: actors {roles[role][1]} and {actor_id} are both "
+                f"{path}: actors {seen[role]} and {actor_id} are both "
                 f"{role!r}: an agent's object id is its role's, which has to be "
                 "one actor's"
             )
+        seen[role] = actor_id
+        if unknown[index]:
+            lost.append((role, actor_id))
+            continue
         roles[role] = (int(index), actor_id)
     return roles, unnamed, lost
 
