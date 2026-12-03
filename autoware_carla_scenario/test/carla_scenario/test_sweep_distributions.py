@@ -289,6 +289,7 @@ def test_a_drawn_key_may_not_be_set_by_an_override_or_a_binding(
             [],
             None,
             None,
+            {},
         )
 
 
@@ -340,7 +341,7 @@ def test_a_route_case_keeps_its_values_whatever_other_matches_the_map_has() -> N
             f"scenario.route.case_count={count}",
         ]
         (out,) = _with_distribution_draws(
-            [case], {_DIST: UniformDistribution(0.5, 3.0)}, 1, 5, "", [], None, None
+            [case], {_DIST: UniformDistribution(0.5, 3.0)}, 1, 5, "", [], None, None, {}
         )
         return _value(out, _DIST)
 
@@ -355,6 +356,7 @@ def test_a_route_case_keeps_its_values_whatever_other_matches_the_map_has() -> N
         [],
         None,
         None,
+        {},
     )
     assert _value(other[0], _DIST) != drawn(0, 1)
 

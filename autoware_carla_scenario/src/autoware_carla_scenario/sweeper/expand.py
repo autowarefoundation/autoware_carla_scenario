@@ -294,7 +294,7 @@ def expand_sweep(
     if solver is not None and base_cases:
         judged = base_cases
         base_cases = _with_relations_holding(
-            base_cases, solver, run_overrides, config_value
+            base_cases, solver, run_overrides, config_value, grid.defaults
         )
         held = base_cases
         if distinct:
@@ -315,6 +315,7 @@ def expand_sweep(
             run_overrides,
             solver,
             config_value,
+            grid.defaults,
         )
     if route_cases is not None:
         # Before the tag filter: a filtered run still counts the whole
@@ -381,7 +382,7 @@ def _grid_combinations(
             "with sweep.case_tags_filter, or drop the override)"
         )
     names = sorted({key for term in grid.derived.values() for key in term.keys})
-    value_of = case_values(names, arguments, config_value)
+    value_of = case_values(names, arguments, config_value, grid.defaults)
     return [
         [f"{key}={number_text(value)}" for key, value in pairs]
         for pairs in grid.combinations(value_of)
@@ -443,7 +444,10 @@ def _route_cases(
         searches = []
         for combo in combos:
             value_of = case_values(
-                list(keys.values()), [*combo, *arguments], config_value
+                list(keys.values()),
+                [*combo, *arguments],
+                config_value,
+                grid.defaults,
             )
             values: dict[str, float] = {}
             for name, key in keys.items():
@@ -573,7 +577,9 @@ def _with_case_tags(
     names = sorted({key for relation in grid.tags.values() for key in relation.keys})
     kept: list[list[str]] = []
     for case in base_cases:
-        tags = grid.case_tags(case_values(names, [*case, *arguments], config_value))
+        tags = grid.case_tags(
+            case_values(names, [*case, *arguments], config_value, grid.defaults)
+        )
         if grid.keeps(tags):
             kept.append([*case, f"{CASE_TAGS_KEY}={_override_value(tags)}"])
     if not kept:
@@ -732,11 +738,14 @@ def _relation_values(
     solver: RelationSolver,
     overrides: Sequence[str],
     config_value: Callable[[str], Any] | None,
+    defaults: Mapping[str, Any],
 ) -> dict[str, Any]:
     """What a case holds for each key the relations name and no distribution
     draws, as relations' constants (:func:`.relations.constant_value`): what
     *overrides* (the case's, then the run's) set, read as Hydra reads them,
-    else *config_value*'s; ``None`` when neither holds a value."""
+    else *config_value*'s; ``None`` when neither holds a value.  An override
+    setting a key to null (or deleting it) leaves it to *defaults*
+    (``sweep.defaults``), as a null config value does."""
     from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
         OverridesParser,
     )
@@ -752,9 +761,9 @@ def _relation_values(
             continue
         parsed = parser.parse_override(override)
         if not parsed.is_sweep_override():
-            values[_override_key(override)] = (
-                None if parsed.is_delete() else constant_value(parsed.value())
-            )
+            key = _override_key(override)
+            raw = None if parsed.is_delete() else parsed.value()
+            values[key] = constant_value(defaults.get(key) if raw is None else raw)
     return values
 
 
@@ -763,6 +772,7 @@ def _with_relations_holding(
     solver: RelationSolver,
     arguments: Sequence[str],
     config_value: Callable[[str], Any] | None,
+    defaults: Mapping[str, Any],
 ) -> list[list[str]]:
     """*base_cases* but those the relations cannot hold for (Z3,
     :class:`.relations.RelationSolver`), with the values each holds
@@ -776,7 +786,9 @@ def _with_relations_holding(
     dropped: list[str] = []
     for case in base_cases:
         try:
-            solver.check(_relation_values(solver, [*case, *arguments], config_value))
+            solver.check(
+                _relation_values(solver, [*case, *arguments], config_value, defaults)
+            )
         except RelationsUnsatisfiable as exc:
             dropped.append(str(exc))
             continue
@@ -811,6 +823,7 @@ def _with_distribution_draws(
     arguments: Sequence[str],
     solver: RelationSolver | None,
     config_value: Callable[[str], Any] | None,
+    defaults: Mapping[str, Any],
 ) -> list[list[str]]:
     """Each of *base_cases* *samples* times, each time with a value drawn for
     every key of *distributions*, in the order of the base cases.  A draw's
@@ -857,7 +870,7 @@ def _with_distribution_draws(
     for case in base_cases:
         named = [o for o in case if _override_key(o) not in unseeded]
         held = (
-            _relation_values(joint, [*case, *arguments], config_value)
+            _relation_values(joint, [*case, *arguments], config_value, defaults)
             if joint is not None
             else {}
         )

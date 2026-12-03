@@ -803,6 +803,28 @@ def test_a_route_reading_a_drawn_parameter_is_refused() -> None:
         expand_sweep(sweep, rm.crossroads())
 
 
+@pytest.mark.parametrize(
+    "override", ["scenario.params.run_up_s=null", "~scenario.params.run_up_s"]
+)
+def test_a_route_reads_the_default_of_a_parameter_overridden_to_null(
+    override: str,
+) -> None:
+    from . import _route_maps as rm
+
+    exported = {
+        k: v
+        for k, v in build_scenario_config(_routed())["sweep"].items()
+        if k != "exclude"
+    }
+    sweep = OmegaConf.to_container(OmegaConf.create(exported), resolve=True)
+    assert isinstance(sweep, dict)
+    cases = expand_sweep(sweep, rm.crossroads())
+    # The document's default, as a null config value reads it.
+    assert expand_sweep(sweep, rm.crossroads(), [override]) == [
+        [*case, override] for case in cases
+    ]
+
+
 def test_an_unexpanded_run_searches_with_its_parameters() -> None:
     document = _routed()
     scenario = _scenario(
