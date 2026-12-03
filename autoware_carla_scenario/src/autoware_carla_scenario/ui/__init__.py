@@ -7,12 +7,47 @@ import os
 import sys
 from pathlib import Path
 
-from ..dotenv_file import load_run_dotenv
+from ..dotenv_file import run_dotenv_path
 from ..serve_cli import add_bind_arguments, warn_if_exposed
 from ..web_origin import is_wildcard
 
 SHUTDOWN_TIMEOUT_SECONDS = 5
 """How long the viewer's server waits for open connections as it shuts down."""
+
+
+#: The prefix of the variables the viewer takes from the run's ``.env``.
+VIEWER_ENV_PREFIX = "VIEWER_"
+
+
+def load_viewer_dotenv() -> list[str]:
+    """Set the ``VIEWER_*`` variables of the run's ``.env`` that the
+    environment does not; return their names.
+
+    Only those (#2851): the viewer starts scenario and SLURM runs in its
+    base path, which load that directory's own ``.env``, and anything else
+    of the viewer's file it exported (``CARLA_EXECUTABLE``,
+    ``NISHISHINJUKU_*``, ...) would override theirs.  An exported variable
+    wins over the file, and ``PYTHON_DOTENV_DISABLED`` turns it off, as for
+    ``load_dotenv()``.
+    """
+    disabled = os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold()
+    if disabled in {"1", "true", "t", "yes", "y"}:
+        return []
+    path = run_dotenv_path()
+    if not path:
+        return []
+    from dotenv import dotenv_values  # noqa: PLC0415
+
+    loaded: list[str] = []
+    for key, value in dotenv_values(path).items():
+        if (
+            key.startswith(VIEWER_ENV_PREFIX)
+            and value is not None
+            and key not in os.environ
+        ):
+            os.environ[key] = value
+            loaded.append(key)
+    return loaded
 
 
 def _fetch_web_viewer(argv: list[str]) -> None:
@@ -82,9 +117,9 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """Entry point for ``uv run viewer`` (``viewer --help`` for its options)."""
-    # The run's .env, before the parser whose defaults read VIEWER_HOST,
-    # VIEWER_PORT and VIEWER_BASE_PATH (#2851).
-    load_run_dotenv()
+    # Before the parser, whose defaults read VIEWER_HOST, VIEWER_PORT and
+    # VIEWER_BASE_PATH (#2851).
+    load_viewer_dotenv()
     args = _parser().parse_args(sys.argv[1:] if argv is None else argv)
     if args.fetch_args is not None:
         _fetch_web_viewer(args.fetch_args)

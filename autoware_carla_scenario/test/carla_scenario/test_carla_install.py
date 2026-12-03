@@ -55,6 +55,22 @@ def _carla(path: Path, version: bytes = b"nightly") -> str:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_developer_dotenv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Run from a directory of the test's own: scenario-setup loads the
+    nearest .env from the working directory up (#2851), and a developer's
+    one at the repository root must not reach the tests."""
+    monkeypatch.chdir(tmp_path)
+
+
+def _restored_env(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Delete *name* from the environment and have it restored after the
+    test -- to what it was, absent included -- whatever a .env sets it to.
+    ``delenv(raising=False)`` records nothing when it is absent."""
+    monkeypatch.setenv(name, "placeholder")
+    monkeypatch.delenv(name)
+
+
 @pytest.fixture
 def home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv(HOME_ENV, str(tmp_path / "home"))
@@ -114,7 +130,7 @@ def test_scenario_setup_reads_the_framework_home_from_the_dotenv_file(
     run_dir = tmp_path / "run" / "nested"
     run_dir.mkdir(parents=True)
     (tmp_path / "run" / ".env").write_text(f"{HOME_ENV}={acs_home}\n")
-    monkeypatch.delenv(HOME_ENV, raising=False)  # also undoes what .env sets
+    _restored_env(monkeypatch, HOME_ENV)  # also undoes what .env sets
     monkeypatch.chdir(run_dir)
     monkeypatch.setenv("COLUMNS", "1000")
     with pytest.raises(SystemExit):
@@ -133,6 +149,8 @@ def test_scenario_setup_reads_the_framework_home_from_the_dotenv_file(
     monkeypatch.setattr(carla_install, "install", recorded)
     assert carla_install.main([]) == 0
     assert unpacked == [acs_home / "bin" / "carla"]
+    monkeypatch.undo()
+    assert os.environ.get(HOME_ENV) != str(acs_home)  # nothing leaks out
 
 
 def test_an_exported_framework_home_wins_over_the_dotenv_file(

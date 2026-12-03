@@ -3534,6 +3534,60 @@ def test_installed_launches_are_ordered_and_follow_symlink_install_links(
     assert launcher._installed_launches("missing", "x.launch.xml") == []
 
 
+def test_several_launch_files_of_the_configured_name_are_refused(
+    tmp_path: Path, fake_docker
+) -> None:
+    """``ros2 launch`` raises MultipleLaunchFilesError when the package's share
+    directory holds two files of the name, so prepare() must not pass it."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=False)
+    share = ws / "install" / "share" / "pkg"
+    for directory in (share / "launch", share / "old"):
+        directory.mkdir(parents=True)
+        (directory / "s.launch.xml").write_text(
+            '<launch><arg name="scenario_mode" default="true"/></launch>'
+        )
+    launcher = _docker_launcher(ws, docker, launch=("pkg", "s.launch.xml"))
+    with pytest.raises(AutowareStackError, match=r"holds 2 files named s\.launch\.xml"):
+        launcher.prepare()
+    # One in each layout's share directory is not that: ros2 launch looks in
+    # the one the ament index names.
+    shutil.rmtree(share / "old")
+    isolated = ws / "install" / "pkg" / "share" / "pkg" / "launch"
+    isolated.mkdir(parents=True)
+    (isolated / "s.launch.xml").write_text("<launch/>")
+    assert launcher.has_scenario_support()
+
+
+def test_a_link_that_cannot_be_read_is_skipped_in_the_share_directory(
+    tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry whose link cannot be read (EACCES) is neither a directory
+    nor a match; the walk goes on rather than crash prepare()."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=False)
+    share = ws / "install" / "share" / "pkg"
+    (share / "launch").mkdir(parents=True)
+    (share / "launch" / "s.launch.xml").write_text(
+        '<launch><arg name="scenario_mode"/></launch>'
+    )
+    (share / "a").symlink_to("/home/aw/autoware/src/pkg/a")
+    (share / "s.launch.xml").symlink_to("/home/aw/autoware/src/pkg/s.launch.xml")
+    real_readlink = os.readlink
+
+    def readlink(path: Any) -> str:
+        if Path(path).parent == share:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real_readlink(path)
+
+    monkeypatch.setattr(docker_module.os, "readlink", readlink)
+    launcher = _docker_launcher(ws, docker, launch=("pkg", "s.launch.xml"))
+    assert launcher._installed_launches("pkg", "s.launch.xml") == [
+        share / "launch" / "s.launch.xml"
+    ]
+    assert launcher.has_scenario_support()
+
+
 @pytest.mark.parametrize(
     ("file_name", "text"),
     [
