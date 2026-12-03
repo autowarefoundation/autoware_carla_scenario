@@ -563,13 +563,15 @@ class ScenarioQueue:
                                 self._rerun.forget(
                                     self._output_dir / (run_stem + RECORDING_SUFFIX)
                                 )
+                            # Forgotten, and about to go with the outputs: set
+                            # before the removal, so that a removal that raises
+                            # leaves no errored result naming it.
+                            errored_recording = None
                             # What the failed attempt wrote under the stem (its
                             # trajectory log, a partial T4 dataset the writer
                             # would refuse to write over ...) makes way for this
                             # one's.
                             remove_run_outputs(self._output_dir, run_stem)
-                            # Gone with them, and forgotten above.
-                            errored_recording = None
                         if self._world_dirty:
                             # The queue owns every reset between runs (#1941):
                             # the world a run left -- the case before's, a failed
