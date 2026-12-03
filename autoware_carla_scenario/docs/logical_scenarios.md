@@ -1091,7 +1091,9 @@ is replaced by its number when the scenario is compiled for a run
 `autoware_carla_scenario.authoring.parameters.resolve_document`).
 
 An expression holds numbers, parameter names, `+ - * / ** %`, a unary `-`,
-parentheses, `abs`, `min`, `max`, `sqrt`, `round`, `floor`, `ceil`, the
+parentheses, `abs`, `min`, `max`, `sqrt`, `round` (`round(x)` or
+`round(x, digits)`; a half rounds to the even neighbour, as Python's does:
+`${round(2.5)}` is 2, `${round(3.5)}` is 4), `floor`, `ceil`, the
 trigonometry `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`,
 `hypot(x, y)` -- angles in radians, as the document's headings are --
 `radians` and `degrees` to convert a protocol's degrees
@@ -1100,7 +1102,11 @@ comparisons `< <= > >= == !=` (chained too), `and` / `or` / `not` and
 `a if c else b`. It is parsed with Python's `ast` and walked, never run:
 attribute access (`a.b`), subscripts, strings and any other call are refused.
 A `${...}` that is a dotted key or a resolver (`${map.no_3d_model_lanelet_ids}`,
-`${oc.env:HOME}`) is a Hydra interpolation and left alone.
+`${oc.env:HOME}`) is a Hydra interpolation and left alone. A text that is a
+valid expression is never a key, so a decimal subtracted without spaces is
+an expression: `${gap_m-1.5}` and `${gap_m-0.5e3}` are numbers, while
+`${waypoints.0.x}` (a list index) and `${a-b.c}` are keys -- the latter is
+not `a` minus an attribute of `b`, which an expression may not read.
 
 ### `sweep`
 
