@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+from ..dotenv_file import load_run_dotenv
 from ..serve_cli import add_bind_arguments, warn_if_exposed
 from ..web_origin import is_wildcard
 
@@ -81,6 +82,9 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """Entry point for ``uv run viewer`` (``viewer --help`` for its options)."""
+    # The run's .env, before the parser whose defaults read VIEWER_HOST,
+    # VIEWER_PORT and VIEWER_BASE_PATH (#2851).
+    load_run_dotenv()
     args = _parser().parse_args(sys.argv[1:] if argv is None else argv)
     if args.fetch_args is not None:
         _fetch_web_viewer(args.fetch_args)

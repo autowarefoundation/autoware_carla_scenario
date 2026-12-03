@@ -15,16 +15,14 @@ from typing import ClassVar, List, Optional
 
 import typesafe_carla.carla as carla
 
-from dotenv import find_dotenv, load_dotenv
-
 from .carla_install_paths import installed_executable
 from .carla_release import client_server_mismatch
+from .dotenv_file import load_run_dotenv
 
-# The run's own ``.env``: the nearest one from the working directory up, not
-# the one nearest this file (find_dotenv()'s default), which is no file in a
-# global, Docker or ``uv tool`` install and the framework checkout's in an
-# editable one.  The environment wins over it.
-load_dotenv(find_dotenv(usecwd=True), override=False)
+# The run's own ``.env`` (the nearest one from the working directory up); the
+# environment wins over it.  ``scenario-setup`` and ``viewer`` load the same
+# file the same way (dotenv_file, #2851).
+load_run_dotenv()
 
 logger = logging.getLogger(__name__)
 

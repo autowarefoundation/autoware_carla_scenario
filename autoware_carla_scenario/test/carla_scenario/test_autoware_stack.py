@@ -14,6 +14,7 @@ import re
 import logging
 import os
 import signal
+import shutil
 import socket
 import subprocess
 import sys
@@ -3224,6 +3225,74 @@ def test_parent_pid_is_not_a_bridge_parameter_to_set() -> None:
         bridge_ros_args("h:1", {"parent_pid": 1})
 
 
+def _unwritable_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An ``XDG_CACHE_HOME`` under a file, which no directory can be made in."""
+    blocker = tmp_path / "ro" / "file"
+    blocker.parent.mkdir()
+    blocker.write_text("")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(blocker / "cache"))
+    return blocker / "cache"
+
+
+def test_a_command_without_the_scenario_bridge_starts_without_a_writable_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2851: start() made the node's directory under the user cache for
+    every command, so a read-only home failed one that never runs the node
+    with a raw NotADirectoryError/PermissionError."""
+    cache = _unwritable_cache(tmp_path, monkeypatch)
+    launcher = CommandAutowareLauncher(["sleep", "30"], stop_timeout_s=1)
+    launcher.prepare()
+    episode = launcher.start(name="x", bridge_address="localhost:7")
+    try:
+        assert episode.index == 0
+        assert launcher.poll() is None
+    finally:
+        launcher.stop()
+    assert not cache.exists()
+
+
+def test_the_scenario_bridge_without_a_writable_cache_is_an_autoware_stack_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2851: the error names the cache directory, and AutowareStackError is
+    what AutowareLauncher.start() raises."""
+    cache = _unwritable_cache(tmp_path, monkeypatch)
+    launcher = CommandAutowareLauncher(
+        ["bash", "-c", "{scenario_bridge} & exec sleep 30"], stop_timeout_s=1
+    )
+    launcher.prepare()
+    with pytest.raises(AutowareStackError) as raised:
+        launcher.start(name="x", bridge_address="localhost:7")
+    message = str(raised.value)
+    assert str(cache / "autoware_carla_scenario" / "ros_bridge") in message
+    assert "XDG_CACHE_HOME" in message
+    assert isinstance(raised.value.__cause__, OSError)
+    assert launcher.poll() is None  # nothing was started
+    # Nor is the episode counted: the next start is still the first stack.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    try:
+        assert launcher.start(name="x", bridge_address="localhost:7").index == 0
+    finally:
+        launcher.stop()
+
+
+def test_the_scenario_bridge_without_a_home_is_an_autoware_stack_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``Path.home()`` raises RuntimeError for a uid without a home."""
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "home", staticmethod(no_home))
+    launcher = CommandAutowareLauncher(["echo", "{scenario_bridge}"])
+    launcher.prepare()
+    with pytest.raises(AutowareStackError, match=r"no home directory"):
+        launcher.start(name="x", bridge_address="localhost:7")
+
+
 def test_the_host_python_root_replaces_a_stale_link(tmp_path: Path) -> None:
     """A link to another install is replaced, and no temporary link is left."""
     root = host_python_root(tmp_path)
@@ -3386,6 +3455,83 @@ def test_docker_launcher_accepts_a_launch_file_that_takes_scenario_mode(
     )
     assert launcher.has_scenario_support()
     assert not _docker_launcher(ws, docker).has_scenario_support()
+
+
+def test_docker_launcher_finds_the_launch_file_of_a_merge_install_workspace(
+    tmp_path: Path, fake_docker
+) -> None:
+    """#2851: ``colcon build --merge-install`` puts the launch file in
+    ``install/share/<pkg>/launch``, which was not looked in, so prepare()
+    refused the workspace as built without scenario support."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=True)
+    isolated = ws / "install" / "autoware_carla_interface"
+    shutil.rmtree(isolated)
+    launch = ws / "install" / "share" / "autoware_carla_interface" / "launch"
+    launch.mkdir(parents=True)
+    (launch / "autoware_carla_interface.launch.xml").write_text(
+        '<launch><arg name="scenario_mode" default="false"/></launch>'
+    )
+    launcher = _docker_launcher(ws, docker)
+    assert launcher.has_scenario_support()
+    launcher.prepare()
+
+
+def test_docker_launcher_finds_a_launch_file_anywhere_in_the_share_directory(
+    tmp_path: Path, fake_docker
+) -> None:
+    """#2851: ``ros2 launch`` finds a launch file anywhere under the package's
+    share directory (get_share_file_path_from_package), not only in launch/."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=False)
+    for share in (
+        ws / "install" / "pkg_a" / "share" / "pkg_a",
+        ws / "install" / "share" / "pkg_b",
+    ):
+        nested = share / "launch" / "scenario"
+        nested.mkdir(parents=True)
+        (nested / "s.launch.xml").write_text(
+            '<launch><arg name="scenario_mode" default="true"/></launch>'
+        )
+        (share / "launch" / "other.launch.xml").write_text(
+            '<launch><arg name="scenario_mode"/></launch>'
+        )
+    for package in ("pkg_a", "pkg_b"):
+        launcher = _docker_launcher(ws, docker, launch=(package, "s.launch.xml"))
+        assert launcher.has_scenario_support()
+    # A file of that name in another package is not the package's.
+    assert not _docker_launcher(
+        ws, docker, launch=("pkg_c", "s.launch.xml")
+    ).has_scenario_support()
+
+
+def test_installed_launches_are_ordered_and_follow_symlink_install_links(
+    tmp_path: Path, fake_docker
+) -> None:
+    """Several files of the name: isolated before merged, then by path, the
+    same on every run; a directory linked by its container path is walked."""
+    docker, _calls = fake_docker
+    ws = _workspace(tmp_path, built=True, scenario=False)
+    isolated = ws / "install" / "pkg" / "share" / "pkg"
+    merged = ws / "install" / "share" / "pkg"
+    for directory in (isolated / "z", isolated / "launch", merged / "a"):
+        directory.mkdir(parents=True)
+        (directory / "x.launch.xml").write_text("<launch/>")
+    source = ws / "src" / "pkg" / "config"
+    source.mkdir(parents=True)
+    (source / "x.launch.xml").write_text("<launch/>")
+    (isolated / "config").symlink_to("/home/aw/autoware/src/pkg/config")
+    (isolated / "loop").symlink_to(isolated)  # walked once, not forever
+
+    launcher = _docker_launcher(ws, docker)
+    found = launcher._installed_launches("pkg", "x.launch.xml")
+    assert [launcher._on_host(p) for p in found] == [
+        source / "x.launch.xml",
+        isolated / "launch" / "x.launch.xml",
+        isolated / "z" / "x.launch.xml",
+        merged / "a" / "x.launch.xml",
+    ]
+    assert launcher._installed_launches("missing", "x.launch.xml") == []
 
 
 @pytest.mark.parametrize(

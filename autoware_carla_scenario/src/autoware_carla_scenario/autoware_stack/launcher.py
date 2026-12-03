@@ -49,6 +49,7 @@ from typing import (
     runtime_checkable,
 )
 
+from ..utils.cache_dir import user_cache_dir
 from ..utils.process_group import signal_group
 from .bridge_node import bridge_command, host_python_root
 from .topic_rates import (
@@ -616,20 +617,24 @@ class CommandAutowareLauncher:
                 "An Autoware stack is already running; stop it before starting another"
             )
         episode = AutowareEpisode(self._episodes, name, bridge_address)
+        # The node's directory under the user cache is made only for a
+        # command that runs the node: one that does not starts without a
+        # writable cache (a read-only home, a uid with none, #2851).
+        extra: dict[str, str] = {}
+        if _uses_scenario_bridge(self.argv):
+            root = _bridge_root()
+            if TYPE_CHECKING:
+                # bridge_command() takes the ROS parameters as
+                # `Mapping[str, Any]`, which Codon cannot express
+                # (typecheck/library.py: UNCALLED).
+                bridge = root
+            else:
+                bridge = bridge_command(
+                    root, episode.bridge_address, self.bridge_parameters
+                )
+            extra["scenario_bridge"] = bridge
         self._episodes += 1
-        root = str(host_python_root())
-        if TYPE_CHECKING:
-            # bridge_command() takes the ROS parameters as `Mapping[str, Any]`,
-            # which Codon cannot express (typecheck/library.py: UNCALLED).
-            bridge = root
-        else:
-            bridge = bridge_command(
-                root, episode.bridge_address, self.bridge_parameters
-            )
-        argv = [
-            fill_placeholders(arg, episode, {"scenario_bridge": bridge})
-            for arg in self.argv
-        ]
+        argv = [fill_placeholders(arg, episode, extra) for arg in self.argv]
         env = os.environ.copy()
         env.update(self.env)
         env["AUTOWARE_BRIDGE_ADDRESS"] = episode.bridge_address
@@ -693,6 +698,41 @@ class CommandAutowareLauncher:
 _SAFE_NAME_CHARACTERS = (
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
 )
+
+
+def _uses_scenario_bridge(argv: Sequence[str]) -> bool:
+    """Whether an argument of *argv* names ``{scenario_bridge}``, which
+    :func:`fill_placeholders` replaces wherever the text holds it."""
+    for arg in argv:
+        if "{scenario_bridge}" in arg:
+            return True
+    return False
+
+
+def _bridge_cache_dir() -> str:
+    """Where :func:`host_python_root` keeps the node's directory, for an error."""
+    try:
+        return str(user_cache_dir() / "autoware_carla_scenario" / "ros_bridge")
+    except RuntimeError:
+        # Path.home(): no home directory, and no absolute XDG_CACHE_HOME.
+        return "~/.cache/autoware_carla_scenario/ros_bridge (no home directory)"
+
+
+def _bridge_root() -> str:
+    """:func:`host_python_root`, its errors an :class:`AutowareStackError`.
+
+    It makes a directory and a link under the user cache, which a read-only
+    home, or a process with no home directory, refuses (#2851).
+    """
+    try:
+        return str(host_python_root())
+    except (OSError, RuntimeError) as exc:
+        raise AutowareStackError(
+            "Could not make the scenario_bridge node's directory, which "
+            "{scenario_bridge} runs it from, under the user cache "
+            f"({_bridge_cache_dir()}): {exc}. Set XDG_CACHE_HOME to a "
+            "writable directory."
+        ) from exc
 
 
 def _safe_name(name: str) -> str:

@@ -234,8 +234,11 @@ machines. A run on the built-in map still reads the variables, because the
 Configure your environment by exporting the variables consumed by the
 package, or by loading a `.env` file (the package depends on
 `python-dotenv`): the first `.env` found from the working directory up
-is loaded when `autoware_carla_scenario.server` is imported, wherever the
-package is installed, and an exported variable wins over the file. In a
+is loaded, wherever the package is installed, and an exported variable wins
+over the file. The commands that read these variables load it: `scenario`
+(the runner), `scenario-setup` and `viewer`, before they parse their
+options, so `--help` shows the defaults it sets. Python code loads it when it
+imports `autoware_carla_scenario.server`. In a
 checkout of this repository that is a `.env` at its root (copy
 `autoware_carla_scenario/.env.example` there), found from anywhere inside it.
 Since the file can set `CARLA_EXECUTABLE`, the program the runner launches,

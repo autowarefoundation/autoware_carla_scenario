@@ -261,6 +261,27 @@ class TestViewer:
         assert app_module.HOSTS.allows("box.lan")
         assert not app_module.HOSTS.allows("evil.example")
 
+    def test_the_dotenv_file_configures_it(
+        self,
+        served: list[dict[str, Any]],
+        base_path: None,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        # docs/installation.md lists the VIEWER_* variables among those a .env
+        # may set; the viewer loads it before its parser reads them (#2851).
+        # _clean_env deleted them, so what the .env sets is undone after.
+        (tmp_path / ".env").write_text(
+            f"VIEWER_HOST=127.0.0.5\nVIEWER_PORT=8383\nVIEWER_BASE_PATH={tmp_path}\n"
+        )
+        monkeypatch.setenv("VIEWER_PORT", "8484")  # exported: wins over the file
+        monkeypatch.chdir(tmp_path)
+        from autoware_carla_scenario.ui import app as app_module
+
+        ui.main([])
+        assert (served[0]["host"], served[0]["port"]) == ("127.0.0.5", 8484)
+        assert app_module.BASE_PATH == tmp_path.resolve()
+
     def test_fetch_rerun_web_viewer_still_fetches_instead_of_serving(
         self, served: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
     ) -> None:
