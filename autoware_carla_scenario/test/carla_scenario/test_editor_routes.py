@@ -861,8 +861,8 @@ class TestEntityEditing:
         self, tmp_path: Path
     ) -> None:
         """A Set Relative Speed card cannot be without its relative_to: it
-        goes with the entity, and the conditions waiting on it with it,
-        rather than stay with the required field empty (#2876)."""
+        goes with the entity, rather than stay with the required field empty
+        (#2876)."""
         from autoware_carla_scenario.authoring.starter import new_document
 
         service = EditorService(DraftStore(tmp_path / "drafts"))

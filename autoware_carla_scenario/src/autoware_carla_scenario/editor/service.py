@@ -2551,7 +2551,9 @@ def _purge_references(document: ScenarioDocument, kind: str, target: str) -> Non
 
 
 def _requires_entity(action: ActionNode, entity_id: str) -> bool:
-    """Whether a required entity field of *action* names *entity_id*."""
+    """Whether a required entity field of *action* names *entity_id*: one
+    in a record list's row too, which takes the whole card (no card has
+    such a field yet)."""
     spec = get_action_spec(action.type)
     if spec is None:
         return False
