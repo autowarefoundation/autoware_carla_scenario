@@ -82,6 +82,7 @@ from .sensor_spec import (
     _lidar_attributes,
     _relative_file,
     checked_signal,
+    lidar_rpm,
 )
 from .sensor_spec import _attribute_number as _attribute_number  # noqa: F401 - re-exported
 from .sensor_spec import _decimal as _decimal
@@ -857,6 +858,8 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         raise HilsConfigError(
             f"{where}: a device with a sensor has no messages or inputs"
         )
+    if sensor is not None and sensor.is_lidar:
+        _codec_rpm(options, sensor, where)
     if sensor is not None and canonical_role_name(name) == str(EGO_ROLE_NAME):
         # The sensor is spawned under the device's name, and the framework
         # reads 'Ego', 'ego' and 'hero' (any case) as the ego (#2046).
@@ -874,6 +877,31 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         sensor=sensor,
         inputs=inputs,
     )
+
+
+def _codec_rpm(options: Dict[str, Any], sensor: SensorSpec, where: str) -> None:
+    """Give a LiDAR device's codec the sensor's ``rpm``
+    (:func:`~.sensor_spec.lidar_rpm`), or refuse one given that is not it:
+    the codec dates the rays and paces each revolution by its ``rpm``
+    (600 unless given), the bridge gathers revolutions by the sensor's
+    ``rotation_frequency``, and two rates would drop or overlap revolutions
+    and stamp each ray at another time than it was measured at (#2872)."""
+    rpm = lidar_rpm(sensor.attributes, f"{where}.sensor.attributes")
+    given = options.get("rpm")
+    if given is None:
+        options["rpm"] = rpm
+        return
+    if (
+        isinstance(given, bool)
+        or not isinstance(given, (int, float))
+        or not math.isclose(float(given), rpm, rel_tol=1e-9)
+    ):
+        raise HilsConfigError(
+            f"{where}.options.rpm: the codec turns at the sensor's "
+            f"rotation_frequency ({rpm / 60.0:g} Hz), {rpm:g} revolutions a "
+            f"minute, got {given!r}; leave rpm out to take it from "
+            "rotation_frequency"
+        )
 
 
 def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:

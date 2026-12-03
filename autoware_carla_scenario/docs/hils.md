@@ -437,7 +437,10 @@ front_camera:
   `dropoff_intensity_limit`, an intensity threshold rather than a proportion,
   is passed as it is. Points go from CARLA's sensor frame (y right) to the
   sensor's (y left). Match `channels`, the field of view and
-  `rotation_frequency` to the model.
+  `rotation_frequency` to the model. The codec dates each ray and paces a
+  revolution's packets by its `rpm` option, not by the scan: the device's
+  `rpm` is `rotation_frequency` times 60 (600 at CARLA's default 10 Hz)
+  when left out, and one given that differs is refused.
 
   Nor are the attributes CARLA casts nothing with (or asserts on)
   accepted, and the bridge would otherwise send nothing without a word:

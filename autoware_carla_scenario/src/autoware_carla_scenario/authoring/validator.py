@@ -3253,7 +3253,7 @@ def _reference_sites(
                 if field_spec.kind == "entity" and value:
                     found.append(
                         (
-                            f"{path}.params.{field_spec.name}",
+                            f"{path}.{field_spec.name}",
                             action,
                             "entity",
                             str(value),
