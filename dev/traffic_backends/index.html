@@ -3216,7 +3216,10 @@ given, which is also what each road user's draw is cut to; a mean outside it,
 or a negative std, is refused when the config is read, before the backend is
 built. Each vehicle draws once, when it is first put on autopilot
 (TrafficManager; those there at the start in the order they were spawned) or
-departs (SUMO), and keeps its draws.</p>
+departs (SUMO), and keeps its draws -- also across a change of level: a
+background vehicle that leaves CARLA under <code>hybrid</code> and comes back is given
+the draws it had (and its quantile of the sight speed), drawing nothing new,
+so the vehicles after it draw what they would have had it never left.</p>
 <h4 id="trafficvehicles"><code>traffic.vehicles</code><a class="headerlink" href="#trafficvehicles" title="Permanent link">&para;</a></h4>
 <p><strong>Shared by <code>traffic_manager</code> and <code>sumo</code></strong></p>
 <ul>
@@ -3232,10 +3235,11 @@ departs (SUMO), and keeps its draws.</p>
   speed for a vehicle, not both, the one given last: a speed set on it
   (a background vehicle's spawn speed, a <code>SetSpeedAction</code>) drops its
   percentage, and a new draw (<code>TrafficParametersAction</code>) drops a speed a
-  scenario set. A background vehicle's spawn speed is its cap, exactly,
-  on every backend (<a href="#background-traffic">Background traffic</a>): no draw
-  lifts it, so it keeps that speed whatever <code>speed_factor</code> is drawn,
-  at its spawn or during the run.</li>
+  scenario set. A background vehicle's spawn speed is its exact speed
+  here, whatever the road's limit, and a cap under <code>sumo</code>
+  (<a href="#background-traffic">Background traffic</a>): no draw lifts or replaces
+  it, so it keeps that speed whatever <code>speed_factor</code> is drawn, at its
+  spawn or during the run.</li>
 <li><code>sumo</code>: the vehicle's speed factor (<code>setSpeedFactor</code>), under a
   background vehicle's cap (<code>setMaxSpeed</code>). Unset, SUMO's own
   draw around 1.0 (spread 0.1).</li>
@@ -3945,9 +3949,15 @@ same action means "every lane outside a junction" on any map:</p>
   refused. Both refuse a spot more than 5 m
   (<code>BACKGROUND_MAX_OFFSET_M</code> in <code>traffic/base.py</code>) from any driving lane -- a
   crosswalk, a footway -- with an info message; the source tries elsewhere.</li>
-<li><strong><code>speed_kmh</code></strong> is the speed they drive at, at most: both backends cap a
-  vehicle at exactly this and let it enter at no more. It must be finite and at
-  least 1 km/h; <code>0</code>, a negative speed, NaN or infinity is refused by
+<li><strong><code>speed_kmh</code></strong> is the speed they drive at, and they enter at no more.
+  Under <code>traffic_manager</code> (and <code>hybrid</code>) it is the vehicle's exact desired
+  speed (<code>set_desired_speed</code>): LibCarla uses it as it is, not capped by the
+  road's speed limit (<code>Parameters::GetVehicleTargetVelocity</code> returns an exact
+  speed before it looks at the limit), so on a road limited below it the
+  vehicle still aims for <code>speed_kmh</code>, slowing only for lights, signs, turns
+  and the traffic ahead. Under <code>sumo</code> it is a cap (<code>setMaxSpeed</code>): the
+  vehicle drives at the lower of it and its lane's limit times its speed
+  factor. It must be finite and at least 1 km/h; <code>0</code>, a negative speed, NaN or infinity is refused by
   <code>TrafficSourceAction</code>, by <code>background_traffic.source.speed_kmh</code> and by the
   editor's validator, because a vehicle that never moves is no traffic (a parked
   car is an entity). <strong><code>max_vehicles</code></strong> counts every background vehicle on the
@@ -4145,7 +4155,16 @@ are drawn from the run's seed.</p>
 <p><strong>How it comes back.</strong> On the nearest driving lane to where the model has
 it (the model has no lanes: its rightmost lane a car may use), facing along
 it, as the same blueprint with the same <code>role_name</code> (its handle), at the
-model's speed, on autopilot again and capped at its speed as before. The
+model's speed, on autopilot again and capped at its speed as before. It is
+the same driver: the TrafficManager is told the draws of <code>traffic.vehicles</code>
+it had before it left (its gap, its percentages of lights, signs, vehicles,
+walkers and lane changes ignored or taken, its speed difference) and it keeps
+its quantile of the sight speed, all kept by its handle while it is out of
+CARLA; nothing is drawn from the run's stream for it, so the vehicles put on
+autopilot after it draw as they would have had it stayed, whatever
+<code>micro_radius_m</code>, <code>horizon_s</code> and the timing of the decisions. A
+<code>TrafficParametersAction</code> for every vehicle while it is out of CARLA draws for
+it too, in its turn, and it comes back with that draw. The
 model has its bounding box's centre, as SUMO places a vehicle; it is spawned
 at the origin that puts its box there, by the box offset it had when it left
 (about a metre behind the centre for a car), so it does not come back a
@@ -4981,7 +5000,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 18:06:59 UTC"><span class="timeago" datetime="2026-12-02T18:06:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 18:06:59 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 00:19:59 UTC"><span class="timeago" datetime="2026-12-03T00:19:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 00:19:59 UTC">2026-12-03</span>
   </span>
 
     
