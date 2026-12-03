@@ -205,6 +205,105 @@ def test_the_ego_carries_what_the_policy_was_told() -> None:
     assert ego.shape.wheel_base == pytest.approx(2.85)
 
 
+class _TiltedSnapshot(_ActorSnapshot):
+    """The ego on a grade and a banked road: its whole CARLA transform and
+    world vectors as given."""
+
+    def __init__(
+        self,
+        x: float,
+        rotation: SimpleNamespace,
+        velocity: SimpleNamespace,
+        angular: SimpleNamespace,
+    ) -> None:
+        super().__init__(1, x, velocity.x)
+        self._transform = SimpleNamespace(location=_vec(x, 1.0, 2.0), rotation=rotation)
+        self._velocity, self._angular = velocity, angular
+
+    def get_transform(self) -> SimpleNamespace:
+        return self._transform
+
+    def get_velocity(self) -> SimpleNamespace:
+        return self._velocity
+
+    def get_angular_velocity(self) -> SimpleNamespace:
+        return self._angular
+
+
+def _body_to_map(roll: float, pitch: float, yaw: float) -> np.ndarray:
+    """The map frame's ZYX rotation of map-frame roll, pitch and yaw (rad)."""
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cw, sw = math.cos(yaw), math.sin(yaw)
+    rz = np.array([[cw, -sw, 0.0], [sw, cw, 0.0], [0.0, 0.0, 1.0]])
+    ry = np.array([[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]])
+    rx = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]])
+    return rz @ ry @ rx
+
+
+def test_the_level_rig_s_vectors_turn_by_the_yaw_alone_on_a_tilted_road() -> None:
+    """On a grade and a banked road the policy's vectors are in its level rig
+    (the yaw alone): the scene's map-frame velocity, acceleration and angular
+    velocity are the true ones, not turned by a pitch and a roll they never
+    had (#2864)."""
+    from autoware_carla_scenario.driver.observation import (
+        _observation_at,
+        to_local_pose,
+    )
+
+    # CARLA's angles, degrees: a 5.7 degree grade, a 4 degree bank, heading
+    # 30 degrees (clockwise); the map frame's are the roll, -pitch and -yaw.
+    rotation = SimpleNamespace(roll=4.0, pitch=5.7, yaw=30.0)
+    body = _body_to_map(math.radians(4.0), -math.radians(5.7), -math.radians(30.0))
+    # 15 m/s along the body's x, turning at 20 deg/s about its z; a
+    # horizontal acceleration.
+    velocity = body @ np.array([15.0, 0.0, 0.0])
+    angular = body @ np.array([0.0, 0.0, math.radians(20.0)])
+    acceleration = np.array([0.4, -0.8, 0.0])
+    # The map frame to CARLA's: y flips; an axial vector's x and z flip
+    # instead, in degrees per second.
+    carla_velocity = _vec(velocity[0], -velocity[1], velocity[2])
+    carla_angular = _vec(*np.degrees(angular * np.array([-1.0, 1.0, -1.0])))
+    carla_acceleration = _vec(acceleration[0], -acceleration[1], acceleration[2])
+
+    world = _World()
+    live = LiveT4Scene(3, rear_axle_offset_m=0.0)
+    live.start(world)
+    for tick in range(5):
+        world.frame = 100 + tick
+        snapshot = _TiltedSnapshot(0.5 * tick, rotation, carla_velocity, carla_angular)
+        world.snapshot = [snapshot]
+        # What the driver entity records (_record_t4): ego_observation's.
+        told = _observation_at(
+            to_local_pose(snapshot.get_transform()),
+            carla_velocity,
+            carla_acceleration,
+            carla_angular,
+            0,
+            0.0,
+        )
+        live.record(
+            world,
+            0.05 * tick,
+            EgoExtras(
+                acceleration_rig=told.linear_acceleration[:2],
+                angular_velocity=told.angular_velocity[:3],
+                velocity_rig=told.linear_velocity[:2],
+            ),
+        )
+    scene = live.scene("run")
+    assert scene is not None
+    ego = scene.ego
+    np.testing.assert_allclose(_numeric(ego.poses_3d)[-1, :3, :3], body, atol=1e-9)
+    np.testing.assert_allclose(_numeric(ego.velocities_3d)[-1], velocity, atol=1e-9)
+    np.testing.assert_allclose(
+        _numeric(ego.accelerations_3d)[-1], acceleration, atol=1e-9
+    )
+    np.testing.assert_allclose(
+        _numeric(ego.angular_velocities_3d)[-1], angular, atol=1e-9
+    )
+
+
 def test_without_extras_they_are_masked_not_zero() -> None:
     scene = _run(ticks=5, extras=False).scene("run")
     assert scene is not None

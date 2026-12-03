@@ -13,9 +13,12 @@ does not hold, on the rows it has them:
 
 * the ego's velocity and acceleration as the policy is told them (with the
   egodriver's observations: of ``base_link``, the acceleration an estimate),
-  its angular velocity and front tyres' angle, and the odometry times;
-* the current LiDAR sweep, ``[N, 5]`` in the rig (``base_link``) frame, T4's
-  layout: intensity on the 0-255 scale, the fifth column zero;
+  its angular velocity and front tyres' angle, and the odometry times -- the
+  vectors in the policy's level rig frame, turned into the scene's axes by the
+  row's yaw alone (#2864);
+* the current LiDAR sweep, ``[N, 5]`` in the ego's ``base_link`` frame --
+  the sensor is fixed to the vehicle, so pitched and rolled with it, the
+  frame of the row's ``poses_3d`` -- T4's layout: intensity on the 0-255 scale, the fifth column zero;
 * the route's lanelets -- the road ahead the policy is sent
   (``route_waypoints_in_rig``) walked along the map's lanelets, with the few
   just passed -- and the goal.
@@ -81,6 +84,11 @@ _ON_ROUTE_M = 3.0
 @dataclass(frozen=True)
 class EgoExtras:
     """What the policy is told of the ego on one tick beyond its pose and velocity.
+
+    The vectors are in the policy's rig frame (``driver.observation``'s
+    ``ego_observation``): ``base_link`` turned by the ego's yaw alone, level
+    on the ground however the road tilts it -- not the pitched and rolled
+    ``poses_3d`` frame.
 
     Attributes:
         acceleration_rig: ``(2,)`` acceleration in the rig frame, m/s^2.
@@ -312,8 +320,9 @@ class LiveT4Scene:
 
         Args:
             stem: The scene's id.
-            lidar_points: The current sweep, ``[N, 4]`` rig-frame x, y, z and
-                intensity in ``[0, 1]``.
+            lidar_points: The current sweep, ``[N, 4]`` x, y, z in the ego's
+                ``base_link`` frame (the vehicle body's, pitched and rolled
+                with it: the row's ``poses_3d``) and intensity in ``[0, 1]``.
             lidar_age_ns: How long before the current row it was taken.
             route_lanelet_ids: The route's lanelets, in order.
             road_ahead: Instead, the road ahead as ``(N, 2)`` map-frame
@@ -411,16 +420,18 @@ class LiveT4Scene:
         """The ego's acceleration, angular velocity and tyre angle, on the
         rows they were told; masked on the others, but for the angular
         velocity the log has (the converter's).  The rig's vectors turn into
-        the scene's axes by the row's ``poses_3d`` rotation.  The odometry
+        the scene's axes by the row's yaw alone: the policy's rig sits level
+        (``driver.observation``'s ``to_local_pose`` keeps only the yaw), so
+        the row's ``poses_3d`` rotation would turn in a pitch and a roll they
+        never had (#2864).  The rig's acceleration is planar: its vertical
+        stays 0.  The odometry
         times are the rows' ticks, masked where the ego is unavailable: the
         contract's masks mark unknown values, and a row without the ego has
         no odometry (#2352)."""
         ego = scene.ego
         rows = len(frames)
-        rotations = (
-            np.frombuffer(ego.poses_3d.data, dtype="<f8")
-            .reshape(rows, 4, 4)[:, :3, :3]
-            .copy()
+        rotations = _yaw_rotations(
+            np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)
         )
         velocities = (
             np.frombuffer(ego.velocities_3d.data, dtype="<f8").reshape(rows, 3).copy()
@@ -489,6 +500,20 @@ class LiveT4Scene:
             ego.shape.wheel_base = float(self.wheel_base_m)
 
 
+def _yaw_rotations(poses: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """(N, 3, 3) rotations about z by the yaw of each of (N, 4, 4) *poses*:
+    the level rig's axes in the scene's, the pitch and roll left out."""
+    yaw = np.arctan2(poses[:, 1, 0], poses[:, 0, 0])
+    cos, sin = np.cos(yaw), np.sin(yaw)
+    rotations = np.zeros((len(poses), 3, 3))
+    rotations[:, 0, 0] = cos
+    rotations[:, 0, 1] = -sin
+    rotations[:, 1, 0] = sin
+    rotations[:, 1, 1] = cos
+    rotations[:, 2, 2] = 1.0
+    return rotations
+
+
 def _ego_z(ego: pb.EgoSequence) -> float:
     """The map-frame elevation of the ego's ``base_link`` on the latest row it
     is on, from its ``poses_3d``; ``0`` when it is on none."""
@@ -548,7 +573,7 @@ def _manager_map() -> Optional[_Map]:
 
 
 def _t4_points(points: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
-    """``[N, 4]`` rig-frame x, y, z, intensity in ``[0, 1]`` as T4's ``[N, 5]``:
+    """``[N, 4]`` ``base_link``-frame x, y, z, intensity in ``[0, 1]`` as T4's ``[N, 5]``:
     intensity on the 0-255 scale, as the T4 dataset's sweeps
     (:func:`~autoware_carla_scenario.t4_settings.t4_lidar_points`), the fifth
     (source-defined) column zero."""
