@@ -32,6 +32,7 @@ __all__ = [
     "SensorSpec",
     "check_lidar_tick",
     "checked_signal",
+    "lidar_rpm",
 ]
 
 #: What the devices' time is:
@@ -146,6 +147,16 @@ def _lidar_number(
     if key in attributes:
         return _attribute_number(attributes, key, where)
     return default
+
+
+def lidar_rpm(attributes: Mapping[str, str], where: str) -> float:
+    """The revolutions a minute a LiDAR of *attributes* turns at: its
+    ``rotation_frequency`` (CARLA's 10 Hz when left out) times 60.  hilspy's
+    ``lidar:MODEL`` codec dates each ray and paces a revolution's packets by
+    its own ``rpm`` option, 600 unless given, not by the scan (#2872)."""
+    return 60.0 * _lidar_number(
+        attributes, "rotation_frequency", _LIDAR_DEFAULT_ROTATION_FREQUENCY, where
+    )
 
 
 #: The largest integer CARLA's ``int`` attributes hold (a C ``int``).

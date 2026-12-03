@@ -551,7 +551,74 @@ def test_a_relative_profiles_option_is_relative_to_the_configuration(
         "    sensor: {blueprint: sensor.lidar.ray_cast}\n"
     )
     config = load_config(path)
-    assert config.devices[0].options == {"profiles": str(tmp_path / "p.yaml")}
+    assert config.devices[0].options == {
+        "profiles": str(tmp_path / "p.yaml"),
+        "rpm": 600.0,
+    }
+
+
+def _rpm_device(options: Any, frequency: Optional[float]) -> dict[str, Any]:
+    sensor: dict[str, Any] = {"blueprint": "sensor.lidar.ray_cast"}
+    if frequency is not None:
+        sensor["attributes"] = {"rotation_frequency": frequency}
+    device: dict[str, Any] = {"url": _mem(), "codec": "lidar:vlp16", "sensor": sensor}
+    if options is not None:
+        device["options"] = options
+    return {"devices": {"lidar": device}}
+
+
+@pytest.mark.parametrize(
+    "options, frequency, rpm",
+    [
+        (None, None, 600.0),  # CARLA's 10 Hz
+        (None, 20, 1200.0),
+        ({"rpm": None}, 5, 300.0),
+        ({"rpm": 1200}, 20, 1200),
+    ],
+)
+def test_a_lidar_codec_turns_at_the_sensor_s_rotation_frequency(
+    options: Any, frequency: Optional[float], rpm: float
+) -> None:
+    # The codec dates the rays and paces a revolution by its own rpm, 600
+    # unless given: the sensor's rotation_frequency, the bridge's (#2872).
+    config = parse_config(_rpm_device(options, frequency))
+    assert config.devices[0].options["rpm"] == rpm
+
+
+@pytest.mark.parametrize("rpm", [600, 1199.0, "1200", True])
+def test_a_lidar_codec_rpm_other_than_the_sensor_s_is_refused(rpm: Any) -> None:
+    with pytest.raises(HilsConfigError, match=r"devices\.lidar\.options\.rpm: .*20 Hz"):
+        parse_config(_rpm_device({"rpm": rpm}, 20))
+
+
+def _scan_packets(codec: str, options: dict[str, Any]) -> int:
+    """How many packets the codec sends one 4-point revolution in."""
+    url = _mem()
+    receiver = hilspy.open(url, codec, frame="packet")
+    sender = hilspy.open(url, codec, **options)
+    try:
+        sender.send(
+            "scan",
+            {
+                "x": [10.0, 0.0, -10.0, 0.0],
+                "y": [0.0, -10.0, 0.0, 10.0],
+                "z": [0.0] * 4,
+                "intensity": [100] * 4,
+            },
+        )
+        return len(_drain(receiver))
+    finally:
+        sender.close()
+        receiver.close()
+
+
+def test_a_lidar_revolution_is_paced_at_the_sensor_s_rotation_frequency() -> None:
+    # The codec the configuration opens sends a 20 Hz sensor's revolution
+    # as a 1200 rpm sensor does, not as its default 600 rpm one (#2872).
+    device = parse_config(_rpm_device(None, 20)).devices[0]
+    sent = _scan_packets(device.codec, dict(device.options))
+    assert sent == _scan_packets(device.codec, {"rpm": 1200})
+    assert sent < _scan_packets(device.codec, {})
 
 
 def test_a_missing_file_is_refused(tmp_path: Path) -> None:
@@ -1469,7 +1536,10 @@ def test_a_lidar_revolution_sweeps_its_horizontal_fov(world: _World) -> None:
             bridge.step()
         packets = _drain(receiver)
         assert packets and all(p.name == "scan" for p in packets)
-        assert sum(len(p["x"]) for p in packets) == 720
+        # The codec turns at the sensor's 15 Hz (#2872): a VLP-16 at 900 rpm
+        # fires every 0.3 degrees, so the 720 rays 0.25 degrees apart land
+        # in its 600 firings over 180 degrees (720 at 600 rpm's 0.2).
+        assert sum(len(p["x"]) for p in packets) == 600
     finally:
         bridge.close()
         receiver.close()
