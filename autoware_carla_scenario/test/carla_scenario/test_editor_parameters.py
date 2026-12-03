@@ -279,7 +279,10 @@ class TestTheSweepTables:
         form = _sweep(sweep_tags=written)
         form["sweep_tags.__op"] = "add"
         response = client.post(f"/draft/{draft_id}/scenario", data=form)
-        assert "name the tag of row 1 before adding another" in response.text
+        assert (
+            "Tags rows 1 and 2 both name no tag: name the tag of each row"
+            in response.text
+        )
         sweep = _stored(tmp_path, draft_id).sweep
         assert sweep is not None and sweep.tags == {"": "vut_speed_kmh > 30"}
 

@@ -217,7 +217,7 @@ def _unique_key(
     if first is not None:
         named = f"the {noun} {key!r}" if key else f"no {noun}"
         hint = (
-            f"name the {noun} of row {first} before adding another"
+            f"name the {noun} of each row (a row added names none until then)"
             if not key
             else f"give each row its own {noun}"
         )
