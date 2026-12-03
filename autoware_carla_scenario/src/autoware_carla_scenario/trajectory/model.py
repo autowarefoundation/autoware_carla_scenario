@@ -1066,6 +1066,25 @@ def _finite_column(name: str, values: Sequence[float]) -> None:
             )
 
 
+def _written_points(given: Optional[Sequence[int]], count: int) -> list[int]:
+    """The point index of each written vertex: *given*, checked, or every
+    one of the *count* points when ``None``."""
+    if given is None:
+        return list(range(count))
+    points = [int(value) for value in given]
+    if not points or points[0] != 0 or points[-1] != count - 1:
+        raise ValueError(
+            "ResolvedTrajectory.vertex_points must run from the first point "
+            f"(0) to the last ({count - 1}), got {points}"
+        )
+    for index in range(1, len(points)):
+        if points[index] <= points[index - 1]:
+            raise ValueError(
+                f"ResolvedTrajectory.vertex_points must increase, got {points}"
+            )
+    return points
+
+
 @dataclass
 class ResolvedTrajectory:
     """A trajectory whose vertices are CARLA world points.
@@ -1108,11 +1127,21 @@ class ResolvedTrajectory:
             trajectory's does (:meth:`at_time`); only along the path
             (:meth:`at_distance`, which wraps) does it turn at the seam.
         closed: Whether the last vertex joins back to the first.
+        vertex_points: The index among the points above of each vertex of the
+            trajectory as written, in order, or ``None`` when every point is
+            a written vertex (the default).  A resolution that adds points
+            between the written vertices -- the lane-following points of a
+            path between route poses on lanes (#2779) -- says here where the
+            written ones went, so :meth:`vertex_distance` and
+            :meth:`at_vertex` take the index as written (#2860).  The first
+            is ``0`` and the last the last point; on a closed trajectory the
+            written vertex one past the last is the first again, a lap later.
 
     Raises:
         ValueError: The columns differ in length, there are fewer than two
-            vertices, or a value (a position, a given yaw, a time) is not
-            finite.
+            vertices, a value (a position, a given yaw, a time) is not
+            finite, or *vertex_points* does not run from the first point to
+            the last in increasing order.
     """
 
     xs: Sequence[float]
@@ -1121,7 +1150,9 @@ class ResolvedTrajectory:
     yaws: Sequence[Optional[float]]
     times: Optional[Sequence[float]] = None
     closed: bool = False
+    vertex_points: Optional[Sequence[int]] = None
     _arc: list[float] = field(init=False, repr=False)
+    _written: list[int] = field(init=False, repr=False)
     _headings: list[float] = field(init=False, repr=False)
     _given: list[bool] = field(init=False, repr=False)
     _corner_before: list[float] = field(init=False, repr=False)
@@ -1160,6 +1191,12 @@ class ResolvedTrajectory:
         times = self.times
         if times is not None:
             _finite_column("times", times)
+        self._written = _written_points(self.vertex_points, count)
+        # Normalised, so that a trajectory given the identity equals one given
+        # none.
+        self.vertex_points = None
+        if len(self._written) != count:
+            self.vertex_points = list(self._written)
         # The last vertex as written: where the clock of a timed trajectory
         # ends, a closed one's too, whose closing segment has no time.
         self._last = count - 1
@@ -1170,6 +1207,8 @@ class ResolvedTrajectory:
             self.ys.append(self.ys[0])
             self.zs.append(self.zs[0])
             self.yaws = [*self.yaws, self.yaws[0]]
+            # The written vertex after the last: the first again, a lap on.
+            self._written.append(count)
         arc = [0.0]
         for index in range(1, len(self.xs)):
             arc.append(
@@ -1194,16 +1233,27 @@ class ResolvedTrajectory:
         return self._arc[-1]
 
     def at_vertex(self, index: int) -> TrajectorySample:
-        """Vertex *index* itself, at rest, with the heading it resolved to."""
-        return self._vertex(index)
+        """Vertex *index* itself, at rest, with the heading it resolved to.
+
+        The index is the vertex's in the trajectory as written, as for
+        :meth:`vertex_distance`.
+        """
+        return self._vertex(self._written[index])
 
     def vertex_distance(self, index: int) -> float:
         """How far along the path (m) vertex *index* is.
 
-        The index is the vertex's in the trajectory as written; on a closed
-        trajectory the first vertex is at ``0`` (and again at :attr:`length`,
-        a lap later).
+        The index is the vertex's in the trajectory as written -- not among
+        the points resolving added between them (*vertex_points*), which
+        :meth:`point_distance` takes; on a closed trajectory the first vertex
+        is at ``0`` (and again at :attr:`length`, a lap later).
         """
+        return self._arc[self._written[index]]
+
+    def point_distance(self, index: int) -> float:
+        """How far along the path (m) point *index* is: among every point
+        the trajectory resolved to (:attr:`xs`), the ones added between the
+        written vertices included (*vertex_points*)."""
         return self._arc[index]
 
     @property
