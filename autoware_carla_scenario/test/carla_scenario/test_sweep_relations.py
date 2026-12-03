@@ -225,6 +225,27 @@ def test_an_equality_is_met_by_drawing_one_after_another() -> None:
     assert len({_values(c)["a.y"] for c in cases}) > 1
 
 
+def test_a_case_s_sequential_draw_does_not_depend_on_the_draws_before_it() -> None:
+    # The first draw fails the rejection loop and marks the case's constants
+    # sequential; a later draw skips the loop.  The same rng gives the same
+    # values either way, so a case keeps its values whichever cases come
+    # before it in the sweep (#2868).
+    def solver() -> RelationSolver:
+        return RelationSolver(
+            parse_relations(["a.x == a.y"]),
+            {
+                "a.x": UniformDistribution(0.0, 1.0),
+                "a.y": UniformDistribution(0.0, 1.0),
+            },
+        )
+
+    alone = solver().draw({}, random.Random(7))
+    shared = solver()
+    shared.draw({}, random.Random(3))
+    assert shared._case({}).sequential
+    assert shared.draw({}, random.Random(7)) == alone
+
+
 @pytest.mark.parametrize(
     "distributions, relations, key, value",
     [

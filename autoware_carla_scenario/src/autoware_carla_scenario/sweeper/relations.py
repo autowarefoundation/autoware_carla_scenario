@@ -981,6 +981,12 @@ class RelationSolver:
         case = self._case(values)
         if not self.related:
             return {}
+        # The sequential step draws from the rng as it is here, whether or
+        # not the rejection loop ran first: the loop is skipped once an
+        # earlier draw of the case's constants (another case of the sweep,
+        # maybe) has failed it, and a case keeps its values whichever cases
+        # come before it (#2868).
+        start = rng.getstate()
         if not case.sequential:
             for _ in range(MAX_REJECTIONS):
                 drawn = {
@@ -1000,6 +1006,7 @@ class RelationSolver:
                 MAX_REJECTIONS,
                 ", ".join(self.related),
             )
+            rng.setstate(start)
         z3 = _z3()
         try:
             return self._draw_sequentially(case, rng)

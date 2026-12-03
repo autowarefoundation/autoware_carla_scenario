@@ -965,7 +965,9 @@ For each case:
    one after another, in key order, each within what the relations leave it
    given those drawn before it. Every case still meets the relations, but the
    values are no longer exactly the conditioned distribution, and a warning
-   says so.
+   says so. Later draws for the same case values go straight to this step.
+   It draws from the same seed whether or not the 1000 draws ran first, so a
+   case keeps its values whichever cases come before it in the sweep.
 
 The related parameters are drawn together from a seed of their own, made like
 a distribution's; a parameter in no relation draws exactly what it drew
