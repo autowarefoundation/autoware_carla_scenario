@@ -24,6 +24,8 @@ not its ``base_type``);
 a light's bulbs beyond its one round lamp's colour.
 A tick the log does not have (it skips a tick without road users) is a row
 whose ego, objects and lights are unavailable, never an interpolated one.
+A value the log holds as null -- not finite, as CARLA may report one -- is
+unknown, never written as available (docs/t4_scene.md, "Unknown values").
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import logging
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,7 +59,6 @@ from .frames import checked_rear_axle_offset as checked_rear_axle_offset
 from .frames import map_angles, map_positions
 from .frames import quaternions as _quaternions
 from .frames import rotations as _rotations
-from .frames import xyz as _xyz
 from .grid import (
     checked_max_distance,
     indicator_at,
@@ -124,6 +126,26 @@ _FLIP_AXIAL = np.array([-1.0, 1.0, -1.0])
 _NO_STATES = np.zeros((0, 10))
 #: A road user no fault touches: seen, as it is.
 _SEEN = PerceptionFault()
+
+
+def _xyz(values: Sequence[Optional[float]]) -> tuple[float, float, float]:
+    """The first three of *values* as floats, null (an unknown value: the
+    log writes a non-finite one as null) as NaN."""
+    return (
+        _nullable(values[0]),
+        _nullable(values[1]),
+        _nullable(values[2]),
+    )
+
+
+def _nullable(value: Optional[float]) -> float:
+    """*value* as a float, null as NaN."""
+    return float("nan") if value is None else float(value)
+
+
+def _finite_rows(values: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
+    """Which rows of the (N, K) *values* are finite throughout."""
+    return np.isfinite(values).all(axis=1)
 
 
 @dataclass(frozen=True)
@@ -205,6 +227,8 @@ class _Log:
                     **{int(i): str(v) for i, v in changes.items()},
                 }
             if (frame - self.first_frame) % self.step_frames == 0:
+                # A null element is unknown: NumPy reads it as NaN, which the
+                # rows leave out (_fill_ego, _fill_annotations).
                 states = np.asarray(record["actors"], dtype=np.float64).reshape(-1, 10)
                 self.rows[frame] = (states, self.current_lights)
                 angular = record.get("angular_velocity")
@@ -486,6 +510,14 @@ def _load_map(
     lanelet2_record = record.get("lanelet2") or {}
     if lanelet2_path is None:
         if not lanelet2_record.get("path"):
+            if xodr_path is not None:
+                # It anchors a Lanelet2 map, and there is none to anchor.
+                logger.warning(
+                    "The log names no Lanelet2 map: the OpenDRIVE file %s is not "
+                    "used, and the scene is written without a map (pass "
+                    "lanelet2_path to give it one)",
+                    xodr_path,
+                )
             return None
         lanelet2_path = Path(lanelet2_record["path"])
         if not lanelet2_path.is_file():
@@ -596,6 +628,13 @@ def _fill_ego(
     ``poses_3d``, ``velocities_3d`` and ``angular_velocities_3d``.  A reader
     derives the planar pose, velocity and longitudinal speed from them; the
     contract has no planar fields of its own.
+
+    An unknown value (null in the log, NaN here) is never written as
+    available: a row whose pose is not finite is a row the ego is not on; a
+    velocity component that is not finite is masked; an angular velocity that
+    is not finite adds no lever arm (the row keeps the origin's velocity, as
+    a log without angular velocities does) and has its unknown components
+    masked.  A box whose size is unknown leaves the shape's lengths out.
     """
     count = len(frames)
     poses_3d = np.tile(np.eye(4), (count, 1, 1))
@@ -609,6 +648,8 @@ def _fill_ego(
         if not len(mine):
             continue
         state = mine[0]
+        if not np.isfinite(state[1:7]).all():
+            continue
         rotation = _rotations(_MapFrame.angles(state[None, 4:7]))[0]
         origin = frame.positions(state[1:4])
         base_link = origin + rotation[:, 0] * rear_axle
@@ -616,7 +657,8 @@ def _fill_ego(
         carla_angular = log.angular_velocities.get(carla_frame, {}).get(ego_id)
         if carla_angular is not None:
             omega = np.radians(np.array(carla_angular) * _FLIP_AXIAL)
-            velocity = velocity + np.cross(omega, rotation[:, 0] * rear_axle)
+            if np.isfinite(omega).all():
+                velocity = velocity + np.cross(omega, rotation[:, 0] * rear_axle)
             angular[row] = omega
             spun[row] = True
         poses_3d[row, :3, :3] = rotation
@@ -627,9 +669,13 @@ def _fill_ego(
     missing = ~available
     message = scene.ego
     message.poses_3d.CopyFrom(_array(poses_3d, "f8", missing[:, None, None]))
-    message.velocities_3d.CopyFrom(_array(velocities, "f8", missing[:, None]))
+    message.velocities_3d.CopyFrom(
+        _array(velocities, "f8", missing[:, None] | ~np.isfinite(velocities))
+    )
     if spun.any():
-        message.angular_velocities_3d.CopyFrom(_array(angular, "f8", ~spun[:, None]))
+        message.angular_velocities_3d.CopyFrom(
+            _array(angular, "f8", ~spun[:, None] | ~np.isfinite(angular))
+        )
     message.available.CopyFrom(_array(available, "?"))
     changes = log.turn_indicators.get(ego_id)
     if changes is not None:
@@ -645,9 +691,13 @@ def _fill_ego(
                 indicators[row] = _TURN_INDICATORS.get(state, 0)
         message.turn_indicators.CopyFrom(_array(indicators, "i8", unknown))
     ex, ey, _ = ego.extent
-    message.shape.length = 2.0 * ex
-    message.shape.width = 2.0 * ey
-    message.shape.base_link_to_front = ego.center[0] + ex - rear_axle
+    # An unknown size leaves its field out (each has presence).
+    if math.isfinite(ex):
+        message.shape.length = 2.0 * ex
+    if math.isfinite(ey):
+        message.shape.width = 2.0 * ey
+    if math.isfinite(ego.center[0] + ex):
+        message.shape.base_link_to_front = ego.center[0] + ex - rear_axle
     message.shape.base_link_to_rear_axle = 0.0
     return origins
 
@@ -665,8 +715,20 @@ def _fill_annotations(
 
     With *max_distance_m*, a row the ego is not on has its objects
     unavailable: there is nothing for them to be near.
+
+    An unknown value (null in the log, NaN here) is never written: a road
+    user whose position or rotation on a tick is not finite is left out of
+    that row (as one whose height is unknown is off the scene,
+    :meth:`_Log.present`), one whose box's size or centre is not finite out
+    of every row, and a velocity component that is not finite is masked.
     """
     others = {i: actor for i, actor in log.actors.items() if i != ego_id}
+    # The road users whose box is known: the others have no box to write.
+    boxed = {
+        i
+        for i, actor in others.items()
+        if np.isfinite(actor.extent + actor.center).all()
+    }
     available = np.array([f in log.rows for f in frames])
     if max_distance_m is not None:
         available &= np.array([origin is not None for origin in ego_origins])
@@ -674,7 +736,12 @@ def _fill_annotations(
     for row, carla_frame in enumerate(frames):
         states = log.states(carla_frame) if available[row] else _NO_STATES
         ids = states[:, 0].astype(np.int64)
-        keep = log.present(states, carla_frame) & (ids != ego_id)
+        keep = (
+            log.present(states, carla_frame)
+            & (ids != ego_id)
+            & _finite_rows(states[:, 1:7])
+            & np.array([int(i) in boxed for i in ids], dtype=bool)
+        )
         origins = frame.positions(states[:, 1:4])
         centre = ego_origins[row]
         if max_distance_m is not None and centre is not None:
@@ -720,7 +787,7 @@ def _fill_annotations(
     boxes.positions.CopyFrom(_array(positions, "f8"))
     boxes.dimensions.CopyFrom(_array(dimensions, "f8"))
     boxes.headings.CopyFrom(_array(headings, "f8"))
-    boxes.velocities.CopyFrom(_array(velocities, "f8"))
+    boxes.velocities.CopyFrom(_array(velocities, "f8", ~np.isfinite(velocities)))
     boxes.labels.CopyFrom(_array(labels, "i8"))
     boxes.orientations.CopyFrom(_array(orientations, "f8"))
     boxes.track_ids.values.extend(pb.OptionalString(value=str(i)) for i in track_ids)
@@ -966,6 +1033,16 @@ def log_to_scene(
     rear_axle = rear_axle_offset_m
     if rear_axle is None:
         rear_axle = log.rear_axles.get(ego_id, -0.5 * ego.extent[0])
+    if not math.isfinite(rear_axle):
+        # Only the box's half-length can be unknown (null in the log): an
+        # offset given or recorded is checked finite.
+        logger.warning(
+            "%s: the ego's box length is unknown, and no rear_axle record gives "
+            "its base_link: taking its origin as its base_link (pass "
+            "rear_axle_offset_m to give one)",
+            source,
+        )
+        rear_axle = 0.0
     ego_origins = _fill_ego(scene, log, frames, ego_id, ego, frame, rear_axle)
     _fill_annotations(scene, log, frames, ego_id, ego_origins, frame, max_distance_m)
     if loaded is None:

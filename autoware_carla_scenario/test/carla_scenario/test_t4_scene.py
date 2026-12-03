@@ -11,9 +11,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+import jsonschema
 import lanelet2
 import numpy as np
 import pytest
+
+import autoware_carla_scenario
 
 from autoware_carla_scenario.coordinate.projection import load_lanelet2, map_origin
 from autoware_carla_scenario.t4_scene import (
@@ -762,6 +765,184 @@ def test_a_second_ego_role_actor_is_a_road_user(tmp_path: Path) -> None:
         log, with_map=False
     ).scene.annotations.values.boxes
     assert [track.value for track in values.track_ids.values] == ["2"]
+
+
+# -- unknown values: the schema's nulls (#2837) --------------------------------
+
+_TRAJECTORY_SCHEMA = (
+    Path(autoware_carla_scenario.__file__).parent / "schemas" / "trajectory.schema.json"
+)
+
+
+def _null_log(path: Path, *records: dict) -> Path:
+    """A log of *records*, each of which the trajectory-log schema allows:
+    the nulls in them are ones a run may write.  A tick gets the ``control``
+    the schema requires (unread here)."""
+    validator = jsonschema.Draft202012Validator(
+        json.loads(_TRAJECTORY_SCHEMA.read_text())
+    )
+    records = tuple(
+        {"control": {}, **record} if record["type"] == "tick" else record
+        for record in records
+    )
+    for record in records:
+        validator.validate(record)
+    return _write_log(path, *records)
+
+
+def _assert_nothing_unknown_is_available(scene: pb.T4Scene) -> None:
+    """No NaN anywhere it is not masked."""
+    ego = scene.ego
+    boxes = scene.annotations.values.boxes
+    for array in (
+        ego.poses_3d,
+        ego.velocities_3d,
+        ego.angular_velocities_3d,
+        boxes.positions,
+        boxes.dimensions,
+        boxes.headings,
+        boxes.velocities,
+        boxes.orientations,
+    ):
+        if array.data:
+            values = _numeric(array)
+            assert np.isfinite(values.data[~values.mask]).all()
+    for field in ("length", "width", "base_link_to_front"):
+        if ego.shape.HasField(field):
+            assert math.isfinite(getattr(ego.shape, field))
+
+
+def test_a_null_angular_velocity_adds_no_lever_arm(tmp_path: Path) -> None:
+    ticks, _ = _bicycle_turn(3)
+    ticks[2]["angular_velocity"]["1"][2] = None
+    log = _null_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        {"type": "rear_axle", "id": 1, "offset": -_AXLE_TO_ORIGIN},
+        *ticks,
+    )
+    scene = trajectory_log_to_t4_scene(log, with_map=False).scene
+    _assert_nothing_unknown_is_available(scene)
+    assert list(_numeric(scene.ego.available)) == [True, True]
+    origin = ticks[2]["actors"][0]
+    np.testing.assert_allclose(
+        _velocities(scene.ego)[1], [origin[7], -origin[8]], atol=1e-12
+    )
+    angular = _numeric(scene.ego.angular_velocities_3d)
+    assert angular.mask.tolist() == [[False] * 3, [False, False, True]]
+
+
+def test_a_null_box_is_no_box_and_a_null_ego_box_has_no_length(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    log = _null_log(
+        tmp_path / "Run.trajectory.jsonl",
+        {**EGO, "extent": [None, 1.0, 0.75]},
+        {**CAR, "extent": [2.0, None, 0.7]},
+        {**WALKER, "center": [0.0, None, 0.0]},
+        _tick(100, _state(1, 0.0, 0.0), _state(2, 5.0, 0.0), _state(3, 6.0, 0.0)),
+    )
+    with caplog.at_level("WARNING"):
+        scene = trajectory_log_to_t4_scene(log, with_map=False).scene
+    _assert_nothing_unknown_is_available(scene)
+    assert "box length is unknown" in caplog.text
+    # Its base_link is its origin.
+    np.testing.assert_allclose(_poses(scene.ego)[0][:2], [1000.0, 2000.0])
+    assert not scene.ego.shape.HasField("length")
+    assert not scene.ego.shape.HasField("base_link_to_front")
+    assert scene.ego.shape.width == pytest.approx(2.0)
+    assert list(_numeric(scene.annotations.box_offsets)) == [0, 0]
+
+
+def test_a_null_ego_pose_is_a_row_the_ego_is_not_on(tmp_path: Path) -> None:
+    unknown = _state(1, 0.0, 0.0)
+    unknown[1] = None
+    log = _null_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        CAR,
+        _tick(100, unknown, _state(2, 5.0, 0.0)),
+        _tick(102, _state(1, 1.0, 0.0, vx=2.0), _state(2, 5.0, 0.0)),
+    )
+    scene = trajectory_log_to_t4_scene(log, with_map=False).scene
+    _assert_nothing_unknown_is_available(scene)
+    assert list(_numeric(scene.ego.available)) == [False, True]
+    assert np.ma.getmaskarray(_poses(scene.ego))[0].all()
+    assert _poses(scene.ego)[1][0] == pytest.approx(1001.0 - 0.5 * 2.4)
+    # Nothing to be near on the row without it.
+    assert list(_numeric(scene.annotations.available)) == [False, True]
+
+
+def test_a_null_ego_velocity_component_is_masked(tmp_path: Path) -> None:
+    unknown = _state(1, 0.0, 0.0, vy=1.0)
+    unknown[7] = None
+    log = _null_log(tmp_path / "Run.trajectory.jsonl", EGO, _tick(100, unknown))
+    scene = trajectory_log_to_t4_scene(log, with_map=False).scene
+    _assert_nothing_unknown_is_available(scene)
+    assert list(_numeric(scene.ego.available)) == [True]
+    velocities = _numeric(scene.ego.velocities_3d)
+    assert velocities.mask.tolist() == [[True, False, False]]
+    assert velocities[0, 1] == pytest.approx(-1.0)
+
+
+def test_a_road_users_null_pose_drops_it_and_a_null_velocity_is_masked(
+    tmp_path: Path,
+) -> None:
+    gone = _state(2, 5.0, 0.0)
+    gone[6] = None
+    unknown_speed = _state(3, 6.0, 0.0, vy=2.0)
+    unknown_speed[7] = None
+    lost = _state(3, 6.0, 0.0)
+    lost[1] = None
+    log = _null_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        CAR,
+        WALKER,
+        _tick(100, _state(1, 0.0, 0.0), gone, unknown_speed),
+        _tick(102, _state(1, 0.0, 0.0), _state(2, 5.0, 0.0), lost),
+    )
+    # However far: an unknown position is no distance to leave it out by.
+    scene = trajectory_log_to_t4_scene(log, with_map=False, max_distance_m=None).scene
+    _assert_nothing_unknown_is_available(scene)
+    boxes = scene.annotations.values.boxes
+    assert [track.value for track in boxes.track_ids.values] == ["3", "2"]
+    assert list(_numeric(scene.annotations.box_offsets)) == [0, 1, 2]
+    velocities = _numeric(boxes.velocities)
+    assert velocities.mask.tolist() == [[True, False], [False, False]]
+    assert velocities[0, 1] == pytest.approx(-2.0)
+
+
+def test_cli_refuses_a_map_file_that_does_not_exist(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls = _recording_cli(monkeypatch)
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl", EGO, _tick(100, _state(1, 0.0, 0.0))
+    )
+    missing = tmp_path / "moved.osm"
+    line = _cli_error(capsys, [str(log), "--lanelet2", str(missing)])
+    assert line == f"scenario-t4scene: error: --lanelet2 {missing}: no such file\n"
+    line = _cli_error(capsys, [str(log), "--xodr", str(missing)])
+    assert line == f"scenario-t4scene: error: --xodr {missing}: no such file\n"
+    assert calls == []
+    # --no-map reads neither.
+    assert main([str(log), "--no-map", "--lanelet2", str(missing)]) == 0
+
+
+def test_an_unused_xodr_is_warned_about(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl", EGO, _tick(100, _state(1, 0.0, 0.0))
+    )
+    with caplog.at_level("WARNING"):
+        export = trajectory_log_to_t4_scene(log, xodr_path=XODR)
+    assert export.map_resource is None
+    assert "names no Lanelet2 map" in caplog.text
+    assert str(XODR) in caplog.text
 
 
 # -- the map and its lights ---------------------------------------------------

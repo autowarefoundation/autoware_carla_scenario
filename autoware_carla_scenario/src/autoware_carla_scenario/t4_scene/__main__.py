@@ -98,6 +98,12 @@ def _main(argv: Optional[list[str]]) -> int:
             checked_rear_axle_offset(args.rear_axle_offset, "--rear-axle-offset")
     except ValueError as error:
         parser.error(str(error))
+    if not args.no_map:
+        # --no-map reads neither map file, so neither is checked.
+        for option, given in (("--lanelet2", args.lanelet2), ("--xodr", args.xodr)):
+            if given is not None and not given.is_file():
+                # A usage error up front, not one failure per log.
+                parser.error(f"{option} {given}: no such file")
 
     missing = next((path for path in args.paths if not path.exists()), None)
     if missing is not None:
