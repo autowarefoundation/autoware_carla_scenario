@@ -621,6 +621,11 @@ class _SensorDevice:
                 return None
             fields: Dict[str, Any]
             if arc is None:
+                if not len(revolution):
+                    # Nothing is sent of a revolution without points, as
+                    # on the wall clock: an empty scan would still go out
+                    # as a revolution of empty packets (#2855).
+                    return None
                 fields = dict(lidar_scan_fields(revolution, spec.intensity_scale))
                 # Date the revolution by when its first ray fired, on the
                 # simulated clock, not by its send: a renderer (carla_canvas)

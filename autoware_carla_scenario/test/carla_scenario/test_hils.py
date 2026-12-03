@@ -1137,6 +1137,57 @@ def test_simulated_clock_lidar_revolutions_are_dated_by_their_measurement(
         receiver.close()
 
 
+def test_simulated_clock_lidar_sends_nothing_of_an_empty_revolution(
+    world: _World,
+) -> None:
+    # A revolution without a point is not sent, on the simulated clock as on
+    # the wall clock: its empty scan went out as a revolution of empty
+    # packets (#2855).  The next revolution with points is sent whole.
+    url = _mem()
+    receiver = hilspy.open(url, "lidar:vlp16", frame="packet")
+    bridge = _bridge(
+        {
+            "devices": {
+                "lidar": {
+                    "url": url,
+                    "codec": "lidar:vlp16",
+                    "sensor": {
+                        "blueprint": "sensor.lidar.ray_cast",
+                        "attributes": {"rotation_frequency": 10, "channels": 16},
+                    },
+                }
+            }
+        },
+        world,
+    )
+    try:
+        world.tick()
+        bridge.step()
+        [sensor] = world.sensors
+        assert sensor.callback is not None
+        empty = np.zeros((0, 4), np.float32).tobytes()
+        for t in (0.05, 0.10, 0.15, 0.20):
+            sensor.callback(types.SimpleNamespace(timestamp=t, raw_data=empty))
+            world.tick()
+            bridge.step()
+        for _ in range(4):
+            world.tick()
+            bridge.step()
+        assert _drain(receiver) == []
+        sensor.callback(_lidar_measurement(0.25, 500, 0))
+        sensor.callback(_lidar_measurement(0.30, 500, 1))
+        for _ in range(4):
+            world.tick()
+            bridge.step()
+        packets = _drain(receiver)
+        assert packets
+        assert all(len(p["x"]) for p in packets)
+        assert sum(len(p["x"]) for p in packets) == 1000
+    finally:
+        bridge.close()
+        receiver.close()
+
+
 def test_a_sensor_that_fails_to_attach_fails_the_scenarios_start(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
