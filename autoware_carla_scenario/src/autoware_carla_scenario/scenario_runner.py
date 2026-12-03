@@ -1097,6 +1097,12 @@ class ScenarioRunner:
     #: the log is closed (``rerun.enabled``), or None for no recording.  The
     #: queue sets it.
     rerun: Optional[RerunConverter]
+    #: The Rerun recording the last :meth:`run_scenario` handed its trajectory
+    #: log over to be converted into (what :meth:`.RerunConverter.submit`
+    #: returned), or None for none: set whether the run returned or raised,
+    #: so that a queue can name the recording of a run that raised in the
+    #: errored result it records for it (#2843).
+    last_rerun_recording: Optional[str]
     #: What writes each run as a T4 dataset, with sensors of its own on the
     #: ego (``t4.enabled``), or None for no dataset.  The queue sets it.
     t4: Optional[T4Recorder]
@@ -1183,6 +1189,7 @@ class ScenarioRunner:
         self.lanelet2_path = None
         self.projector_type = None
         self.rerun = None
+        self.last_rerun_recording = None
         self.t4 = None
         self.t4scene = None
         self.preparer = None
@@ -1830,6 +1837,8 @@ class ScenarioRunner:
                 timeout (*timeout_seconds*, or the runner's) is not positive
                 and finite, before the world is touched.
         """
+        # First: a run that raises before it hands a log over names none.
+        self.last_rerun_recording = None
         if timeout_seconds is None:
             timeout_seconds = self.timeout_seconds
         scenario_name = type(scenario).__name__
@@ -2702,7 +2711,9 @@ class ScenarioRunner:
                         # and the log, without its result record, is
                         # converted now.
                         converter: RerunConverter = self.rerun
-                        converter.submit(trajectory.path, file_stem)
+                        self.last_rerun_recording = str(
+                            converter.submit(trajectory.path, file_stem)
+                        )
                 if self.t4scene is not None:
                     # Best effort, as the log itself: a failure is logged.
                     exporter: T4SceneExporter = self.t4scene
@@ -2800,7 +2811,9 @@ class ScenarioRunner:
             finally:
                 if rerun_log is not None and self.rerun is not None:
                     written: RerunConverter = self.rerun
-                    written.submit(rerun_log, file_stem)
+                    self.last_rerun_recording = str(
+                        written.submit(rerun_log, file_stem)
+                    )
             logger.info("[%s] Result JSON written to: %s", scenario_name, json_path)
 
         return result
