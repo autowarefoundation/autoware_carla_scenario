@@ -451,6 +451,10 @@ class SetSpeedAction(BaseAction):
             # The trigger fired: a run of its own, which reads the reference
             # anew (a repeating action fires again after it completed).
             self._resolved.kmh = None
+            # A walker reference was last measured in the previous run: its
+            # move since then is an average over the gap, not its speed now.
+            # Measured afresh, it reads as on a first run (#2831).
+            self._velocities.clear()
         entity = find_vehicle_entity(self._entity_name)
         if entity is None:
             fail_if_pedestrian(self._entity_name, "set_desired_speed")

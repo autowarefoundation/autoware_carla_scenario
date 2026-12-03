@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 from unittest.mock import MagicMock
 
 import typesafe_carla.carla as carla
@@ -23,6 +23,7 @@ import pytest
 from autoware_carla_scenario import SetSpeedAction
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions.set_speed import ARRIVAL_TOLERANCE_KMH
+from autoware_carla_scenario.conditions.base import BaseCondition, ScenarioResult
 from autoware_carla_scenario.entity import (
     AutowareEgoEntity,
     CarlaDriverEntity,
@@ -736,6 +737,62 @@ class TestARepeatingRelativeAction:
 
         assert vehicle.commanded[0] == pytest.approx(20.0)
         assert vehicle.commanded[-1] == pytest.approx(60.0)
+
+
+class _OpenAtTimes(BaseCondition):
+    """A trigger that holds before *until* seconds and from *again*."""
+
+    def __init__(self, until: float, again: float) -> None:
+        super().__init__(label="open_at_times")
+        self._until = until
+        self._again = again
+
+    def check(self, world: object, elapsed: float) -> Optional[ScenarioResult]:
+        if self._until <= elapsed < self._again:
+            return None
+        return ScenarioResult(passed=True, message="open", elapsed_seconds=elapsed)
+
+
+class TestARepeatingActionRelativeToAWalker:
+    @pytest.mark.parametrize("rate_kmh_s", [None, 100.0])
+    def test_a_new_run_measures_the_walker_afresh(
+        self, vehicle: _RecordingVehicle, rate_kmh_s: Optional[float]
+    ) -> None:
+        """A walker's speed is its move since it was last read: a run that
+        fires again long after the last one measures it anew rather than take
+        its average over the gap (#2831).  The walker stands until 19 s, then
+        walks 1.5 m/s."""
+        walker = _reference(0.0)
+        walker.actor.type_id = "walker.pedestrian.0001"
+        position = {"x": 0.0}
+        walker.actor.get_location.side_effect = lambda: carla.Location(
+            position["x"], 0.0, 0.5
+        )
+        world = _TimedWorld(vehicle, walker)
+        action = SetSpeedAction(
+            entity_name="npc1",
+            relative_to="ego",
+            delta_kmh=1.0,
+            rate_kmh_s=rate_kmh_s,
+            once=False,
+            condition=_OpenAtTimes(2.5, 20.0),
+        )
+
+        before = 0
+        for tick in range(25):
+            if tick == 20:
+                before = len(vehicle.commanded)
+            world.seconds = float(tick)
+            position["x"] = 1.5 * max(0.0, tick - 19.0)
+            action.tick(world, float(tick))
+            if vehicle.commanded:
+                vehicle.speed_kmh = vehicle.commanded[-1]  # keeps up exactly
+
+        later = vehicle.commanded[before:]
+        # Only the walker's speed now, never 1.5 m over the 17 s since the
+        # first run last read it (0.3 km/h).
+        assert later
+        assert later == pytest.approx([1.5 * _KMH_PER_MS + 1.0] * len(later))
 
 
 class TestAnImmediateRelativeChangeWaitsForItsTarget:

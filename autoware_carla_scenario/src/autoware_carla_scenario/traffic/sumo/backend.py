@@ -1926,6 +1926,11 @@ class SumoTrafficBackend(TrafficBackend):
                 if start_after_m <= 0.0:
                     self._ask_lane_change(sumo_id, direction)
                     return
+            # Not aimed anywhere until the crossing starts
+            # (_start_lane_change_request): the previous change's target would
+            # read as settled before this one has begun, as the
+            # TrafficManager's does not.
+            self._lane_targets.pop(sumo_id, None)
             tc = self._traci
             request = _LaneChangeRequest(
                 sumo_id,
