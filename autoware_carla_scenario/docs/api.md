@@ -420,7 +420,7 @@ compiled and exported anywhere.
 
 | Symbol | Description |
 |--------|-------------|
-| `DeclarativeScenario` | A `BaseScenario` whose content comes from a `ScenarioDocument`. Registers the same pre/post-tick actions and pass/fail conditions a hand-written scenario would. Imports CARLA. |
+| `DeclarativeScenario` | A `BaseScenario` whose content comes from a `ScenarioDocument`. A document passed as `document=` is copied, so the run's overrides never change the caller's object. Registers the same pre/post-tick actions and pass/fail conditions a hand-written scenario would. Imports CARLA. |
 | `DeclarativeScenarioConfig` | Hydra config group: `document_path`, `timeout_seconds`, `spawn_overrides` (the addressable per-entity spawn keys a sweep drives), `param_overrides`, and `route` (a logical scenario's route match, as `scenario-expand` writes it). |
 
 ## Scenario editor (`autoware_carla_scenario.editor`)
