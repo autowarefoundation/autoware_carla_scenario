@@ -1905,6 +1905,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="What goes where">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#unknown-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unknown values
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2470,6 +2487,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="What goes where">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#unknown-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unknown values
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2681,7 +2715,8 @@ frozen history as now; that is logged once, and the run goes on.</p>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-t4scene<span class="w"> </span>outputs/.../CutInScenario.trajectory.jsonl<span class="w"> </span>-o<span class="w"> </span>scenes/<span class="w"> </span>--step<span class="w"> </span><span class="m">0</span>.05<span class="w"> </span>--all-objects
 </code></pre></div>
 <p>A path that does not exist, or a directory with no log under it, is a usage
-error (exit 2) before anything is written. Ctrl-C prints
+error (exit 2) before anything is written, and so is a <code>--lanelet2</code> or
+<code>--xodr</code> that is not a file (unless <code>--no-map</code>, which reads neither). Ctrl-C prints
 <code>scenario-t4scene: interrupted</code> and exits 130.</p>
 <p>A log whose last line is cut off -- a run killed while it wrote its last
 tick -- is converted without that line, with a warning; a line that is not
@@ -2791,6 +2826,29 @@ always has the map it names beside it.</p>
   moved it before its tick, a post-tick despawn destroyed it after), not
   while it is parked out of sight.</li>
 </ul>
+<h3 id="unknown-values">Unknown values<a class="headerlink" href="#unknown-values" title="Permanent link">&para;</a></h3>
+<p>The log writes a value that is not finite (NaN or infinity, as CARLA may
+report one) as <code>null</code>, which a reader takes for an unknown value
+(<a href="../trajectory_log/">trajectory log</a>): any element of a tick's actor state,
+of its <code>angular_velocity</code>, and of an actor's <code>extent</code> and <code>center</code>.  The
+scene never writes one as available, and a null does not fail the log:</p>
+<ul>
+<li><strong>The ego's pose</strong> (a position or rotation element) unknown on a tick makes
+  that row one the ego is not on: <code>available</code> false, its pose and velocity
+  masked, and its objects unavailable unless <code>--all-objects</code>.</li>
+<li><strong>The ego's velocity</strong>: an unknown component is masked in
+  <code>velocities_3d</code>, the others kept.</li>
+<li><strong>The ego's angular velocity</strong>: an unknown component is masked in
+  <code>angular_velocities_3d</code>, and the row's velocity gets no lever arm -- it
+  is the origin's, as in a log without angular velocities.</li>
+<li><strong>The ego's box</strong>: an unknown <code>extent</code> leaves the <code>shape</code> lengths it gives
+  out, and without a <code>rear_axle</code> record (or <code>--rear-axle-offset</code>) its
+  <code>base_link</code> is its origin, with a warning.</li>
+<li><strong>Another road user</strong> whose position or rotation is unknown on a tick is
+  left out of that row, as one whose height is unknown is off the scene;
+  one whose <code>extent</code> or <code>center</code> is unknown has no box and is left out of
+  every row; an unknown velocity component is masked in <code>boxes.velocities</code>.</li>
+</ul>
 <h2 id="frames">Frames<a class="headerlink" href="#frames" title="Permanent link">&para;</a></h2>
 <ul>
 <li>The scene's axes are Autoware's <code>map</code> frame, the Lanelet2 map's, converted
@@ -2835,7 +2893,9 @@ always has the map it names beside it.</p>
 <p><code>scenario-t4scene</code> reads a map once however many of its logs ran on it.</p>
 <h2 id="the-map">The map<a class="headerlink" href="#the-map" title="Permanent link">&para;</a></h2>
 <p>The map is the run's own <code>.osm</code> (its path is in the log's <code>map</code> record;
-<code>--lanelet2</code> and <code>--xodr</code> point at it when it has moved), read with the
+<code>--lanelet2</code> and <code>--xodr</code> point at it when it has moved; an <code>--xodr</code> for a
+log that names no Lanelet2 map, and is given no <code>--lanelet2</code>, is unused, with
+a warning), read with the
 projection the run read it with, and written in the contract's one profile,
 <code>LANELET2_OSM</code> in <code>LOCAL_METERS</code>: OSM XML whose nodes carry their exact map
 coordinates as <code>local_x</code>/<code>local_y</code>/<code>ele</code>, with auxiliary <code>lat</code>/<code>lon</code> that are
@@ -2889,7 +2949,7 @@ that release and regenerate.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 16:59:19 UTC"><span class="timeago" datetime="2026-12-02T16:59:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 16:59:19 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 04:06:05 UTC"><span class="timeago" datetime="2026-12-03T04:06:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 04:06:05 UTC">2026-12-03</span>
   </span>
 
     
