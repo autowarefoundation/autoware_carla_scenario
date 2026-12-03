@@ -34,7 +34,9 @@ def test_scenario_compiles() -> None:
     """The document compiles to the framework's actions and conditions."""
     compiled = compile_document(load_document())
     assert compiled.ego is not None
-    assert len(compiled.actions) == {{ action_count }}
+    # An action left out (`enabled: false`, or its entity disabled) is listed
+    # in `disabled_actions`; the two together are every action authored.
+    assert len(compiled.actions) + len(compiled.disabled_actions) == {{ action_count }}
     assert len(compiled.pass_conditions) == {{ pass_count }}
     assert len(compiled.fail_conditions) == {{ fail_count }}
 

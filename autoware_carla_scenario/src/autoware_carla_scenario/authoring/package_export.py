@@ -274,6 +274,8 @@ def _template_context(
         "map_group": run_map_group(document),
         "own_map_group": own_map_group(document) is not None,
         "generated_at": generated_at,
+        # Every authored action, disabled ones included: the generated test adds
+        # `compiled.actions` and `compiled.disabled_actions` (#2845).
         "action_count": len(document.actions),
         "pass_count": len(document.assertions.pass_conditions),
         "fail_count": len(document.assertions.fail_conditions),
