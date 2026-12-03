@@ -4530,7 +4530,10 @@ Weather card's <em>Street lights</em> and <em>Building lights</em>, <code>Enviro
 <code>street_lights</code> and <code>building_lights</code>) switch them: <code>unchanged</code> (the default)
 leaves them to CARLA, <code>on</code> or <code>off</code> switches every light of the group
 (<code>carla.LightGroup.Street</code>, <code>carla.LightGroup.Building</code>) so and turns the
-day/night cycle off, so it stays so for the rest of the run. A night test
+day/night cycle off, so it stays so for the rest of the run. Under
+<code>server.world_reset: soft</code> the reset after such a case loads the map
+instead, so the next case starts with the lights and the cycle of a freshly
+loaded world (<a href="../usage/#resetting-the-world-between-cases">usage</a>). A night test
 "without street lights" is:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="nt">environment</span><span class="p">:</span>
 <a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="w">  </span><span class="nt">sun_altitude_angle</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">-30</span>
@@ -4748,7 +4751,11 @@ camera sees, or set <code>server.fog_density_scale=0.01</code>
 (<a href="../driver_interface/#lidar">LiDAR</a>).</p>
 <p>A scenario that sets the weather itself has the last word over the config:
 its own <code>EnvironmentAction</code>, with numbers -- worked out from conditions with
-<code>EnvironmentAction(**resolve_environment({"rainfall_rate_mm_h": 5.0}))</code>.</p>
+<code>EnvironmentAction(**resolve_environment({"rainfall_rate_mm_h": 5.0}))</code>.
+The action takes everything <code>resolve_environment</code> hands back: the
+<code>time_of_day</code> and <code>visibility_quantile</code> it passes through are checked and
+not applied (the sun renders the time of day, and <code>visibility_m</code> is the
+visibility they lead to).</p>
 <p><code>resolve_environment</code> reads no run state: it works out what the conditions
 it is given lead to, alone. An action that runs during the run merges them
 with the run's where they meet (#2458):</p>
@@ -5752,7 +5759,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 00:50:30 UTC"><span class="timeago" datetime="2026-12-03T00:50:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 00:50:30 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 09:23:14 UTC"><span class="timeago" datetime="2026-12-03T09:23:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 09:23:14 UTC">2026-12-03</span>
   </span>
 
     
