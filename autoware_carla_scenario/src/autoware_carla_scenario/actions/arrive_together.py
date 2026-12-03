@@ -22,6 +22,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Optional, Union
 
+from ..action_state import ActionState
 from ..conditions.base import BaseCondition, ScenarioResult, find_actor_by_role_name
 from ..constants import EGO_ROLE_NAME, tick_seconds
 from ..control_domain import ControlDomain
@@ -217,7 +218,8 @@ class ArriveTogetherAction(BaseAction):
     no routing or lateral change.  It claims no control domain, so it
     conflicts with nothing, and nothing is handed back to traffic.  An entity
     no such run drives is waited for (said once); if its run ends before it
-    arrives, the action ends, saying so.
+    arrives, the action ends, saying so.  A repeating action (``once=False``)
+    starts each run afresh: it places its points and plans again (#2870).
 
     **The two points.**  With ``meet=MeetingPoint.POSITIONS`` (default),
     *position* (the entity's) and *partner_position* (the partner's), any
@@ -662,6 +664,11 @@ class ArriveTogetherAction(BaseAction):
 
     def execute(self, world: "carla.World") -> None:
         """Re-plan the entity's pace for this tick (see the class)."""
+        if self._lifecycle is not ActionState.RUNNING:
+            # The trigger fired: a run of its own, which places its points
+            # and plans anew (a repeating action fires again after its last
+            # run was over, #2870).
+            self._forget()
         if self._outcome.done:
             return
         at = self._elapsed
