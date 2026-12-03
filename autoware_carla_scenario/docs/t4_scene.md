@@ -100,7 +100,8 @@ uv run scenario-t4scene outputs/.../CutInScenario.trajectory.jsonl -o scenes/ --
 ```
 
 A path that does not exist, or a directory with no log under it, is a usage
-error (exit 2) before anything is written. Ctrl-C prints
+error (exit 2) before anything is written, and so is a `--lanelet2` or
+`--xodr` that is not a file (unless `--no-map`, which reads neither). Ctrl-C prints
 `scenario-t4scene: interrupted` and exits 130.
 
 A log whose last line is cut off -- a run killed while it wrote its last
@@ -174,6 +175,30 @@ What the log does not hold is left out, never made up:
   moved it before its tick, a post-tick despawn destroyed it after), not
   while it is parked out of sight.
 
+### Unknown values
+
+The log writes a value that is not finite (NaN or infinity, as CARLA may
+report one) as `null`, which a reader takes for an unknown value
+([trajectory log](trajectory_log.md)): any element of a tick's actor state,
+of its `angular_velocity`, and of an actor's `extent` and `center`.  The
+scene never writes one as available, and a null does not fail the log:
+
+- **The ego's pose** (a position or rotation element) unknown on a tick makes
+  that row one the ego is not on: `available` false, its pose and velocity
+  masked, and its objects unavailable unless `--all-objects`.
+- **The ego's velocity**: an unknown component is masked in
+  `velocities_3d`, the others kept.
+- **The ego's angular velocity**: an unknown component is masked in
+  `angular_velocities_3d`, and the row's velocity gets no lever arm -- it
+  is the origin's, as in a log without angular velocities.
+- **The ego's box**: an unknown `extent` leaves the `shape` lengths it gives
+  out, and without a `rear_axle` record (or `--rear-axle-offset`) its
+  `base_link` is its origin, with a warning.
+- **Another road user** whose position or rotation is unknown on a tick is
+  left out of that row, as one whose height is unknown is off the scene;
+  one whose `extent` or `center` is unknown has no box and is left out of
+  every row; an unknown velocity component is masked in `boxes.velocities`.
+
 ## Frames
 
 - The scene's axes are Autoware's `map` frame, the Lanelet2 map's, converted
@@ -220,7 +245,9 @@ What the log does not hold is left out, never made up:
 ## The map
 
 The map is the run's own `.osm` (its path is in the log's `map` record;
-`--lanelet2` and `--xodr` point at it when it has moved), read with the
+`--lanelet2` and `--xodr` point at it when it has moved; an `--xodr` for a
+log that names no Lanelet2 map, and is given no `--lanelet2`, is unused, with
+a warning), read with the
 projection the run read it with, and written in the contract's one profile,
 `LANELET2_OSM` in `LOCAL_METERS`: OSM XML whose nodes carry their exact map
 coordinates as `local_x`/`local_y`/`ele`, with auxiliary `lat`/`lon` that are
