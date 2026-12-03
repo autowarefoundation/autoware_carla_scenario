@@ -392,7 +392,11 @@ Between two route poses on lanes that following lanelets join, the resolved
 path follows those lanes (a point every 2 m along their centrelines, the
 offset moving evenly), not the straight line: `resolve_trajectory` inserts
 the points, facing along the path, when the trajectory is open and no vertex
-departs on a time or a condition.
+departs on a time or a condition. The `ResolvedTrajectory` records where the
+written vertices went among them (`vertex_points`), so `vertex_distance` and
+`at_vertex` still take a vertex's index as written -- a route's waypoints,
+its goal and its pace marks are the vertices written, not the inserted
+points (`point_distance` takes an index among every point).
 
 ### Speed profiles: accelerating and braking along the path
 
