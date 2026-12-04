@@ -161,18 +161,21 @@ def _rear_axle(actor: Any) -> Optional[float]:
     a driver entity's rig origin, else the ``base_link`` the running ego set,
     else ``driver.rear_axle_offset_m`` of the run's T4 dataset, else from its
     wheels or its box), so the two put ``base_link`` in one place; ``None``
-    when none can be read."""
+    when none can be read, or it is not finite (a box CARLA reports NaN long),
+    for the readers to fall back as docs/t4_scene.md says."""
     # Inside: t4 imports this module (map_frame_offset, inside too), and
     # loads its sensors and CARLA, which a log without an ego never needs.
     from .t4 import ego_rear_axle  # noqa: PLC0415
 
     try:
-        return ego_rear_axle(actor)
+        offset = ego_rear_axle(actor)
     except Exception:  # noqa: BLE001 - the log goes on without it
         logger.debug(
             "No rear axle for actor %s", getattr(actor, "id", "?"), exc_info=True
         )
         return None
+    # The schema's offset is a number: null would fail every reader (#2887).
+    return offset if math.isfinite(offset) else None
 
 
 def _r(value: float) -> float:
