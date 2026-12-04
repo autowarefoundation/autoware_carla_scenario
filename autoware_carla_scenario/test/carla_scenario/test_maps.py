@@ -648,6 +648,21 @@ class TestMapSource:
         with pytest.raises(MapSourceError, match="begins with '-'"):
             MapSource.parse("https://github.com/o/n/tree/--foo=bar/maps/T")
 
+    @pytest.mark.parametrize(
+        "uri, character",
+        [
+            ("https://github.com/o/r/tree/a%40b/maps/T", "@"),
+            ("https://github.com/o/r/tree/feat%231/maps/T", "#"),
+        ],
+    )
+    def test_refuses_a_ref_its_uri_cannot_hold(self, uri: str, character: str) -> None:
+        """Accepted, it was written as ``git+REPO@a@b#...``, which reads back
+        as another repository or ref (#2930)."""
+        with pytest.raises(MapSourceError, match=f"contains '{character}'"):
+            MapSource.parse(uri)
+        with pytest.raises(MapSourceError, match=f"contains '{character}'"):
+            MapSource(repo_url="https://github.com/o/r", ref=f"a{character}b")
+
     def test_refuses_an_at_with_no_ref_after_it(self) -> None:
         with pytest.raises(MapSourceError, match="names no ref"):
             MapSource.parse("https://example.com/o/n@")

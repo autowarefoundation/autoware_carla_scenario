@@ -232,11 +232,20 @@ def _ref_problem(ref: str) -> str:
     here rather than by running git: a branch, a tag, ``refs/...``, ``HEAD``
     and a full or abbreviated commit hash all pass.  On top of them a ref may
     not begin with ``-``, which git would read as an option of the command
-    the ref is handed to (#1848).  An empty *ref* -- the default branch -- is
+    the ref is handed to (#1848), nor contain ``@`` or ``#``, which git
+    allows but :attr:`MapSource.uri` cannot write: read back, the ref is what
+    follows the last ``@`` and the path what follows the first ``#``, so the
+    URI named another repository or ref (#2930).  An empty *ref* -- the default branch -- is
     not checked here; :class:`MapSource` allows it.
     """
     if ref.startswith("-"):
         return "it begins with '-'"
+    for character in "@#":
+        if character in ref:
+            return (
+                f"it contains {character!r}, which a map source URI cannot "
+                "hold in a ref"
+            )
     for character in ref:
         code = ord(character)
         if code < 0x20 or code == 0x7F:
@@ -463,8 +472,9 @@ class MapSource:
     Attributes:
         repo_url: The URL :mod:`~autoware_carla_scenario.maps.cache` clones.
         ref: Branch, tag or commit.  Empty means the default branch.  Any
-            other value must be a name ``git check-ref-format`` accepts and
-            must not begin with ``-`` (see :func:`_ref_problem`).
+            other value must be a name ``git check-ref-format`` accepts,
+            must not begin with ``-`` and must not contain ``@`` or ``#``
+            (see :func:`_ref_problem`).
         path: POSIX path of the map directory inside the repository.  Empty
             means the repository root.  It may not contain a control
             character (a newline, a tab), nor an empty, ``.`` or ``..``
