@@ -8,6 +8,7 @@ walker to the first route's target and ``entity.walking`` stayed true.
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator, Optional
@@ -402,9 +403,10 @@ def test_a_timed_walk_is_paced_up_to_the_servers_walker_limit(
     limits: list[float] = []
     speed = RoutePacer.speed
 
-    def spy(self: RoutePacer, *args: Any) -> float:
-        limits.append(args[4])  # world, here, elapsed, cruise, limit
-        return speed(self, *args)
+    def spy(self: RoutePacer, *args: Any, **kwargs: Any) -> float:
+        bound = inspect.signature(speed).bind(self, *args, **kwargs)
+        limits.append(bound.arguments["limit"])
+        return speed(self, *args, **kwargs)
 
     monkeypatch.setattr(RoutePacer, "speed", spy)
     points = _east()
