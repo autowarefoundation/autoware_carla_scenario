@@ -645,10 +645,9 @@ another's `auto` build uses it rather than build again.
   from another task's ([Autoware stacks](#autoware-stacks)), so tasks sharing
   a node do not meet. A command launcher's script that sets `ROS_DOMAIN_ID`
   itself rather than reading it from its environment is the exception.
-- **File names.** A case is named by its position in the batch, which is the
-  name a local batch gives it whenever every earlier case opened its trajectory
-  log. A case that raises before it opens it (while its ego is created or the
-  world is set to synchronous mode) leaves its name to the next case in a local
-  batch; under SLURM every case keeps its own.
+- **File names.** A case is named by its position in the batch (the
+  scenario's class and then `-1`, `-2`, ...), the stem a local batch gives it
+  too: a case that raises before it writes anything keeps its own stem, as
+  [usage.md](usage.md) says.
 - **`build_scenario_fn`.** A batch run from code with a `build_scenario_fn` is
   run by the tasks only when that function can be imported by name.
