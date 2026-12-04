@@ -2624,7 +2624,8 @@ and the typed criteria its evaluator judges (`gate.criteria`: the criterion
 results, the trajectory consistency, the case coverage and the changes from a
 baseline; and `gate.report`, #1738: a verdict's and a comparison's Markdown,
 the criteria and the cases compared from a baseline's runs to a candidate's,
-and the records grouped by scenario; not the evaluator itself, which reads the
+the records grouped by scenario, and the records and outputs that could not be
+read or written; not the evaluator itself, which reads the
 gate's pydantic model and openodd's merged coverage), the HILS bridge's wire format (a command's values included),
 what a scenario's cuts stop on a device's channel and why a cut is refused
 (`hils.cuts`, #2386; not the channels they are applied to, `hils.bridge`,
