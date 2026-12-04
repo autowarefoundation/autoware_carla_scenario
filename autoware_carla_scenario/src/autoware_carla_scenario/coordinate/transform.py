@@ -62,7 +62,9 @@ logger = logging.getLogger(__name__)
 _SEAM_TOLERANCE = 1e-3
 
 #: How many lanelets nearest in plan view are weighed against the pose's
-#: elevation, to tell stacked lanelets apart.
+#: elevation, to tell stacked lanelets apart; where all of them are within
+#: _STACKED_REACH_M of the nearest, every lanelet within that reach is read
+#: (#2909).
 _STACKED_CANDIDATES = 8
 
 #: How much farther (m) in plan view than the nearest lanelet or road a
@@ -116,10 +118,15 @@ def _require_finite(what: str, name: str, value: float) -> None:
         raise ValueError(f"{name} is {value} in {what}: a coordinate has to be finite")
 
 
-def _require_finite_xy(pose: CarlaWorldPose, what: str) -> None:
-    """Raise ``ValueError`` unless *pose*'s x and y are finite."""
+def _require_finite_xy_yaw(pose: CarlaWorldPose, what: str) -> None:
+    """Raise ``ValueError`` unless *pose*'s x, y and yaw are finite.
+
+    A NaN yaw came back as a NaN heading, which :func:`to_carla_world` then
+    refuses: the same pose taken one way and not the other (#2909).
+    """
     _require_finite(what, "x", pose.x)
     _require_finite(what, "y", pose.y)
+    _require_finite(what, "yaw", pose.yaw)
 
 
 def _require_finite_frenet(s: float, t: float, heading: float, what: str) -> None:
@@ -153,11 +160,11 @@ def project_onto_road(pose: CarlaWorldPose, road_id: str) -> OpenDrivePose:
         An :class:`OpenDrivePose` with ``road_id`` set to *road_id*.
 
     Raises:
-        ValueError: If the pose's x or y is not finite (#2835), or the road
-            has fewer than two reference-line samples and no ``<geometry>``
-            to place it by.
+        ValueError: If the pose's x, y or yaw is not finite (#2835,
+            #2909), or the road has fewer than two reference-line samples
+            and no ``<geometry>`` to place it by.
     """
-    _require_finite_xy(pose, f"the CARLA pose projected onto road {road_id!r}")
+    _require_finite_xy_yaw(pose, f"the CARLA pose projected onto road {road_id!r}")
     mm = MapManager.get_instance()
     road = mm.road_network.road_ids_to_object[road_id]
     ref_line: np.ndarray = road.reference_line
@@ -234,9 +241,9 @@ def project_onto_lanelet(pose: CarlaWorldPose, lanelet_id: int) -> Lanelet2Pose:
         A :class:`Lanelet2Pose` on *lanelet_id*.
 
     Raises:
-        ValueError: If the pose's x or y is not finite (#2835).
+        ValueError: If the pose's x, y or yaw is not finite (#2835, #2909).
     """
-    _require_finite_xy(pose, f"the CARLA pose projected onto lanelet {lanelet_id}")
+    _require_finite_xy_yaw(pose, f"the CARLA pose projected onto lanelet {lanelet_id}")
     mm = MapManager.get_instance()
     lanelet = mm.lanelet_map.laneletLayer[lanelet_id]
     x, y, heading = _carla_to_lanelet2_frame(pose)
@@ -958,9 +965,9 @@ def _carla_to_opendrive(pose: CarlaWorldPose) -> OpenDrivePose:
     identification; falls back to brute-force reference-line search otherwise.
 
     Raises:
-        ValueError: If the pose's x or y is not finite (#2835).
+        ValueError: If the pose's x, y or yaw is not finite (#2835, #2909).
     """
-    _require_finite_xy(pose, "the CARLA pose converted to OpenDRIVE")
+    _require_finite_xy_yaw(pose, "the CARLA pose converted to OpenDRIVE")
     mm = MapManager.get_instance()
     carla_map = mm.carla_map
 
@@ -1050,10 +1057,12 @@ def _carla_to_opendrive_bruteforce(
     the nearest one's are read only after those on its level (#2678).
 
     Raises:
-        ValueError: If the pose's x or y is not finite (#2835): every road
-            was as far from it, and the first one read was returned.
+        ValueError: If the pose's x, y or yaw is not finite: at a
+            non-finite x or y every road was as far from it, and the first
+            one read was returned (#2835); a non-finite yaw came back as a
+            NaN heading (#2909).
     """
-    _require_finite_xy(pose, "the CARLA pose converted to OpenDRIVE")
+    _require_finite_xy_yaw(pose, "the CARLA pose converted to OpenDRIVE")
     # CARLA world coords share the same origin as XODR; just flip y back.
     point = np.array([pose.x, -pose.y])
 
@@ -1220,14 +1229,21 @@ def _overshoot_along(
 # ---------------------------------------------------------------------------
 
 
+def _by_distance(result: tuple[float, lanelet2.core.Lanelet]) -> float:
+    """The sort key of a ``(distance, lanelet)`` result: its distance."""
+    return result[0]
+
+
 def _carla_to_lanelet2(pose: CarlaWorldPose) -> Lanelet2Pose:
     """Convert a CARLA world pose to the nearest Lanelet2 Frenet pose.
 
     Raises:
-        ValueError: If the pose's x or y is not finite (#2835): it was read on
-            a real lanelet, at a NaN ``s`` and ``t``.
+        ValueError: If the pose's x, y or yaw is not finite: at a
+            non-finite x or y it was read on a real lanelet, at a NaN ``s``
+            and ``t`` (#2835); a non-finite yaw came back as a NaN heading
+            (#2909).
     """
-    _require_finite_xy(pose, "the CARLA pose converted to Lanelet2")
+    _require_finite_xy_yaw(pose, "the CARLA pose converted to Lanelet2")
     mm = MapManager.get_instance()
 
     # CARLA world uses XODR-relative coords; Lanelet2 uses MGRS absolute.
@@ -1236,9 +1252,19 @@ def _carla_to_lanelet2(pose: CarlaWorldPose) -> Lanelet2Pose:
     ll2_heading = -math.radians(pose.yaw)
 
     query = lanelet2.core.BasicPoint2d(ll2_x, ll2_y)
-    results = lanelet2.geometry.findNearest(
-        mm.lanelet_map.laneletLayer, query, _STACKED_CANDIDATES
-    )
+    layer = mm.lanelet_map.laneletLayer
+    results = lanelet2.geometry.findNearest(layer, query, _STACKED_CANDIDATES)
+    if (
+        len(results) == _STACKED_CANDIDATES
+        and results[-1][0] <= results[0][0] + _STACKED_REACH_M
+    ):
+        # More lanelets than that may be as near -- a junction's, all at
+        # distance 0 -- and which of them come back is arbitrary: the one the
+        # pose's heading picks may not (#2909).  Read every one within reach.
+        results = lanelet2.geometry.findWithin2d(
+            layer, query, results[0][0] + _STACKED_REACH_M
+        )
+        results.sort(key=_by_distance)
     # Lanelets stacked over one another -- an overpass and the road beneath
     # it -- and lanelets overlapping on one level -- a junction's -- are all
     # as near in plan view: the pose's elevation picks the level, and its
