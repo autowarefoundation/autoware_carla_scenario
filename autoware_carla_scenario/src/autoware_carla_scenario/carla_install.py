@@ -909,7 +909,11 @@ def _parse_day(text: str, build: str) -> datetime.date:
 def _maybe_day(name: str) -> Optional[datetime.date]:
     """The day *name* writes (``YYYYMMDD``, ``YYYY-MM-DD``), or ``None``.
 
-    Eight digits that are no date are left to be read as a commit hash."""
+    Eight digits that are no date are left to be read as a commit hash, and
+    so is any other shape: strptime() takes a one-digit month or day, which
+    would read the commit ``2024123`` as 2024-12-03 (#2943)."""
+    if not re.fullmatch(r"\d{8}|\d{4}-\d{2}-\d{2}", name):
+        return None
     for pattern in ("%Y%m%d", "%Y-%m-%d"):
         try:
             return datetime.datetime.strptime(name, pattern).date()
