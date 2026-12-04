@@ -39,6 +39,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Optional, Sequence, Union
 
+from ..carla_release import walker_max_speed_mps
 from ..conditions.base import BaseCondition
 from ..constants import tick_seconds
 from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
@@ -80,8 +81,6 @@ __all__ = ["RoutingAction", "RoutingMode"]
 _PACE_STEP_M = 2.0
 #: The speed (m/s) a vehicle with no speed limit to read may go at.
 _DEFAULT_LIMIT_MPS = 50.0 / 3.6
-#: The fastest (m/s) CARLA walks a pedestrian.
-_WALKER_LIMIT_MPS = 2.0
 #: The farthest (m) a pedestrian's written-out waypoint may be from the one
 #: before for the waypoints to be walked as written (a recorded walk).
 _WALK_AS_WRITTEN_M = 10.0
@@ -390,7 +389,8 @@ class RoutingAction(TrajectoryRun):
             speed that is a boolean or not finite and positive, a *speed* or turn-back
             threshold that is negative or not finite (or, a turn-back one, a
             boolean), an *acceleration* or *initial_speed* in ``driver``
-            mode, or what :class:`~._trajectory_run.TrajectoryRun` refuses.
+            mode, a *cross_factor* that is a boolean or outside 0..1, or
+            what :class:`~._trajectory_run.TrajectoryRun` refuses.
     """
 
     _stop_at_goal: bool
@@ -494,7 +494,7 @@ class RoutingAction(TrajectoryRun):
             )
         if cross_factor is not None:
             share: float = cross_factor
-            if not 0.0 <= share <= 1.0:
+            if isinstance(cross_factor, bool) or not 0.0 <= share <= 1.0:
                 raise ValueError("cross_factor is a probability, 0 to 1")
         if (goal is None) == (trajectory is None):
             raise ValueError(
@@ -1241,7 +1241,7 @@ class RoutingAction(TrajectoryRun):
                 self._here,
                 self._elapsed,
                 self._cruise_walk(),
-                _WALKER_LIMIT_MPS,
+                walker_max_speed_mps(),
                 (location.x, location.y),
                 tick_seconds(world),
             )

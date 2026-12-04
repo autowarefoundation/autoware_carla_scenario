@@ -298,6 +298,19 @@ def test_each_physics_error_falls_back_and_each_bbox_error_yields_zero(
     assert "Could not determine the rear-axle offset" in caplog.text
 
 
+@pytest.mark.parametrize("length", [math.nan, math.inf, -math.inf])
+def test_a_box_of_no_finite_length_yields_zero(
+    length: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A NaN or infinite box locates no axle: the actor origin, with a warning."""
+    actor = MagicMock()
+    actor.get_physics_control.side_effect = RuntimeError("no physics")
+    actor.bounding_box.extent.x = length
+    with caplog.at_level("WARNING"):
+        assert rear_axle_offset(actor) == 0.0
+    assert "Could not determine the rear-axle offset" in caplog.text
+
+
 def test_another_physics_error_propagates() -> None:
     actor = MagicMock()
     actor.get_physics_control.side_effect = ValueError("not ours")

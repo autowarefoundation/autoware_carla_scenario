@@ -1058,6 +1058,17 @@ class TrajectorySample:
         return math.hypot(self.vx, self.vy)
 
 
+def _not_nan(method: str, name: str, value: float) -> None:
+    """Raise ``ValueError`` if *value*, *method*'s *name*, is NaN.
+
+    Every comparison with NaN is false: the lookup fell through to
+    ``bisect_right``, which put it past the last point, and indexed out of
+    the list (#2912).  An infinite one clamps to an end, as a far one does.
+    """
+    if math.isnan(value):
+        raise ValueError(f"ResolvedTrajectory.{method}: {name} is NaN")
+
+
 def _finite_column(name: str, values: Sequence[float]) -> None:
     for index, value in enumerate(values):
         if not math.isfinite(value):
@@ -1191,6 +1202,14 @@ class ResolvedTrajectory:
         times = self.times
         if times is not None:
             _finite_column("times", times)
+            for index in range(1, count):
+                if times[index] < times[index - 1]:
+                    # Trajectory refuses them too; read as given, the entity
+                    # waited and then jumped ahead (#2912).
+                    raise ValueError(
+                        f"ResolvedTrajectory.times decrease at [{index}]: "
+                        f"{times[index]} after {times[index - 1]}"
+                    )
         self._written = _written_points(self.vertex_points, count)
         # Normalised, so that a trajectory given the identity equals one given
         # none.
@@ -1304,10 +1323,11 @@ class ResolvedTrajectory:
         path is driven round by :meth:`at_distance`, which wraps).
 
         Raises:
-            ValueError: On an untimed trajectory.
+            ValueError: On an untimed trajectory, or a NaN *time*.
         """
         if self.times is None:
             raise ValueError("at_time needs a timed trajectory")
+        _not_nan("at_time", "time", time)
         times = self.times
         last = self._last
         if time <= times[0]:
@@ -1325,8 +1345,18 @@ class ResolvedTrajectory:
         """Where the entity is *distance* metres along the path, moving at *speed*.
 
         A closed trajectory wraps around; an open one clamps to its ends.
+
+        Raises:
+            ValueError: On a NaN *distance*, or an infinite one on a closed
+                trajectory of some length, which has no end to clamp to.
         """
+        _not_nan("at_distance", "distance", distance)
         if self.closed and self.length > _EPSILON_M:
+            if math.isinf(distance):
+                raise ValueError(
+                    "ResolvedTrajectory.at_distance: a closed path has no "
+                    f"end to clamp {distance} to"
+                )
             distance = distance % self.length
         if distance <= 0.0:
             index, fraction = 0, 0.0
@@ -1358,9 +1388,13 @@ class ResolvedTrajectory:
         From the last vertex's time on, the last written vertex's distance --
         the length, except on a closed trajectory, whose closing segment has no
         time (:meth:`at_time`).
+
+        Raises:
+            ValueError: On an untimed trajectory, or a NaN *time*.
         """
         if self.times is None:
             raise ValueError("distance_at_time needs a timed trajectory")
+        _not_nan("distance_at_time", "time", time)
         times = self.times
         last = self._last
         if time <= times[0]:
@@ -1377,9 +1411,13 @@ class ResolvedTrajectory:
 
         At or past the last written vertex, its time: on a closed trajectory
         the closing segment has none, and the distance does not wrap.
+
+        Raises:
+            ValueError: On an untimed trajectory, or a NaN *distance*.
         """
         if self.times is None:
             raise ValueError("time_at_distance needs a timed trajectory")
+        _not_nan("time_at_distance", "distance", distance)
         last = self._last
         if distance <= 0.0:
             return float(self.times[0])

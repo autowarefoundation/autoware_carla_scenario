@@ -91,6 +91,8 @@ from .report import (
     comparison_markdown,
     criterion_changes,
     records_by_scenario,
+    path_failures,
+    unreadable_markdown,
     verdict_markdown,
 )
 
@@ -364,11 +366,16 @@ def _coverage_criteria(
 
 
 def judge(
-    records: Sequence[GateRecord], gate: Optional[GateSpec] = None
+    records: Sequence[GateRecord],
+    gate: Optional[GateSpec] = None,
+    drawn: Optional[set[str]] = None,
 ) -> GateVerdict:
     """Judge one logical scenario's gate over *records*, its runs.
 
     *gate* replaces the one the records state (a document's, edited since).
+    *drawn* names the drawn parameters a case is keyed without, when more
+    runs than *records* are judged together (a comparison's two sides);
+    by default, those *records* name.
     Without one, the gate of the latest record (by file time) is judged, and
     a warning says so when the records state different ones.
 
@@ -411,7 +418,7 @@ def judge(
             _criterion("min_success_rate", rate, ">=", gate.min_success_rate, detail)
         )
     if gate.min_case_coverage is not None:
-        value, detail = _case_coverage(records)
+        value, detail = _case_coverage(records, drawn)
         warnings.extend(_case_count_warnings(records))
         out.append(
             _criterion("min_case_coverage", value, ">=", gate.min_case_coverage, detail)
@@ -577,9 +584,15 @@ def compare(
     if len(ids) != 1:
         raise ValueError(f"expected the runs of one scenario, got {sorted(ids)}")
     warnings: list[str] = []
+    # The parameters either side drew: a baseline recorded before drawn
+    # parameters were told apart pairs with a candidate recorded after, in
+    # the baseline's case coverage as in the cases that changed (#2813,
+    # #2890).  The candidate is judged as it would be alone: a parameter the
+    # baseline drew and the candidate enumerates stays part of its cases.
+    drawn = drawn_names([*baseline, *candidate])
     after = judge(candidate, gate) if candidate else None
     used = gate if gate is not None else (after.gate if after is not None else None)
-    before = judge(baseline, used) if baseline else None
+    before = judge(baseline, used, drawn) if baseline else None
     if gate is None and after is not None and before is not None:
         stated = {_gate_key(r.gate) for r in baseline}
         if stated != {_gate_key(after.gate.to_dict())}:
@@ -597,9 +610,6 @@ def compare(
     criteria = criterion_changes(
         before.criteria if before else [], after.criteria if after else []
     )
-    # The parameters either side drew: a baseline recorded before drawn
-    # parameters were told apart pairs with a candidate recorded after (#2813).
-    drawn = drawn_names([*baseline, *candidate])
     newly_failing, fixed, missing = case_changes(
         _outcomes(baseline, drawn), _outcomes(candidate, drawn)
     )
@@ -725,27 +735,6 @@ def _write_output(path: Path, text: str, failed: list[tuple[Path, str]]) -> None
         failed.append((path, str(exc.strerror or exc)))
 
 
-def _failures(failed: Sequence[tuple[Path, str]]) -> list[dict[str, str]]:
-    """``(path, why)`` pairs as the JSON report lists them."""
-    return [{"path": str(path), "reason": reason} for path, reason in failed]
-
-
-def _unreadable_markdown(failed: Sequence[tuple[Path, str]]) -> str:
-    """The records that could not be read, as the report's Markdown lists
-    them; empty without any."""
-    if not failed:
-        return ""
-    lines = [
-        "## Records that could not be read",
-        "",
-        f"{len(failed)} record(s) could not be read and are not judged "
-        "(scenario-gate exits 2):",
-        "",
-    ]
-    lines += [f"- `{path}`: {reason}" for path, reason in failed]
-    return "\n".join(lines)
-
-
 def main(
     argv: Optional[Sequence[str]] = None, prog: Optional[str] = "scenario-gate"
 ) -> int:
@@ -851,7 +840,7 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
         print("scenario-gate: no gate record to judge", file=sys.stderr)
         return EXIT_ERROR
     sections = [title]
-    unreadable_section = _unreadable_markdown(unread_records)
+    unreadable_section = unreadable_markdown(unread_records)
     if unreadable_section:
         sections.append(unreadable_section)
     sections += [r.to_markdown() for r in reports]
@@ -880,8 +869,8 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
         # unaffected: what could not be read or written, and the exit code
         # (2 when the JSON itself cannot be written, which then does not
         # exist).
-        payload["unreadable_records"] = _failures(unread_records)
-        payload["unwritable_outputs"] = _failures(unwritable)
+        payload["unreadable_records"] = path_failures(unread_records)
+        payload["unwritable_outputs"] = path_failures(unwritable)
         payload["exit_code"] = code
         _write_output(args.json, json.dumps(payload, indent=2), unwritable)
     for path, reason in unwritable:

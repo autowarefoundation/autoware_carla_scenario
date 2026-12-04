@@ -818,3 +818,30 @@ def test_refuses_a_start_time_that_is_not_finite(start_time: float) -> None:
     """A NaN start time fails every comparison, so the zone would never appear."""
     with pytest.raises(ValueError, match="start_time must be finite"):
         ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, start_time=start_time)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"lanelet_id": True},
+        {"lanelet_id": 7.9},
+        {"lanelet_id": "7"},
+        {"start_s": False},
+        {"end_s": True},
+        {"start_time": False},
+        {"end_time": True},
+    ],
+)
+def test_a_zone_refuses_a_boolean_for_a_number(arguments: dict[str, Any]) -> None:
+    """A boolean is no lanelet, distance or time, though Python counts it as
+    0 or 1: refused, as every other action does (#2899)."""
+    given: dict[str, Any] = {
+        "lanelet_id": 7,
+        "start_s": 0.0,
+        "end_s": 30.0,
+        "start_time": 0.0,
+        "end_time": None,
+        **arguments,
+    }
+    with pytest.raises(ValueError, match=r"must be (an integer|a number)"):
+        ConstructionZoneAction(**given)

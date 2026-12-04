@@ -1860,6 +1860,10 @@ class TestNonFinitePosesAreRefused:
         [
             CarlaWorldPose(math.nan, 0.0, 0.0),
             CarlaWorldPose(0.0, math.inf, 0.0),
+            # A NaN yaw came back as a NaN heading, which to_carla_world
+            # refused (#2909).
+            CarlaWorldPose(0.0, 0.0, 0.0, yaw=math.nan),
+            CarlaWorldPose(0.0, 0.0, 0.0, yaw=-math.inf),
         ],
     )
     def test_a_non_finite_world_pose(self, map_manager, pose):
@@ -1983,3 +1987,55 @@ class TestOpenDriveProjectsOntoTheReferenceLine:
         # point can then be nearer another stretch of.
         assert float(np.median(errors)) < 1e-6
         assert float(np.percentile(errors, 99)) < 1e-3
+
+
+class TestMoreLaneletsThanCandidatesAtAPoint:
+    """Where more lanelets than _STACKED_CANDIDATES hold a point -- a large
+    junction's, all at distance 0 -- the one the pose's heading picks is read,
+    not one of whichever came back nearest (#2909)."""
+
+    def test_every_heading_reads_its_own_lanelet(self) -> None:
+        from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d, getId
+
+        count = transform._STACKED_CANDIDATES + 4
+
+        def side(heading: float, off: float) -> LineString3d:
+            return LineString3d(
+                getId(),
+                [
+                    Point3d(
+                        getId(),
+                        s * math.cos(heading) - off * math.sin(heading),
+                        s * math.sin(heading) + off * math.cos(heading),
+                        0.0,
+                    )
+                    for s in (-20.0, 0.0, 20.0)
+                ],
+            )
+
+        lanelet_map = LaneletMap()
+        ids = []
+        for k in range(count):
+            heading = 2.0 * math.pi * k / count
+            lanelet = Lanelet(getId(), side(heading, 1.75), side(heading, -1.75))
+            lanelet_map.add(lanelet)
+            ids.append(lanelet.id)
+        saved = MapManager._instance
+        MapManager.reset()
+        mm = MapManager.get_instance()
+        mm._lanelet_map = lanelet_map
+        mm._mgrs_offset = (0.0, 0.0)
+        mm._z_offset = 0.0
+        try:
+            read = [
+                to_lanelet2(
+                    CarlaWorldPose(
+                        0.0, 0.0, 0.0, yaw=-math.degrees(2.0 * math.pi * k / count)
+                    )
+                ).lanelet_id
+                for k in range(count)
+            ]
+        finally:
+            mm._lanelet_map = None
+            MapManager._instance = saved
+        assert read == ids

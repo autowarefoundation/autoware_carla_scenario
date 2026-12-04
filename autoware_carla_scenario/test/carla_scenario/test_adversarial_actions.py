@@ -216,6 +216,27 @@ def test_a_given_condition_fires_it_and_the_trigger_is_asked_then(
     assert "'npc1' cannot brake check now" in caplog.text
 
 
+def test_a_run_that_does_nothing_holds_the_movement_for_its_tick_alone() -> None:
+    """The trigger does not hold when the given condition fires: nothing is
+    done, so the entity's movement is free on the next tick for another
+    action to take (#2897)."""
+    from autoware_carla_scenario.actions.base import control_holder
+    from autoware_carla_scenario.actions.set_speed import SetSpeedAction
+    from autoware_carla_scenario.control_domain import ControlDomain
+
+    alone = _world(_actor(1, "npc1", -40.0, INNER, 10.0), frame=9)
+    action = AdversarialBrakeAction("npc1", ANY, AlwaysTrueCondition())
+    action.tick(alone, 0.0)
+    for domain in (ControlDomain.LONGITUDINAL, ControlDomain.LATERAL):
+        assert control_holder("npc1", domain, 0.0) is not None
+        assert control_holder("npc1", domain, 0.1) is None
+    SetSpeedAction("npc1", 10.0).tick(alone, 0.1)  # no ControlConflictError
+    # Its own run ending on that tick leaves the speed command its domain.
+    action.tick(alone, 0.1)
+    holder = control_holder("npc1", ControlDomain.LONGITUDINAL, 0.1)
+    assert holder is not None and holder.startswith("SetSpeedAction")
+
+
 def test_a_command_with_no_path_to_plan_does_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -227,10 +248,17 @@ def test_a_command_with_no_path_to_plan_does_nothing(
         _actor(1, "npc1", -40.0, INNER, 10.0),
         _actor(2, "npc2", -46.0, -5.25, 10.0),
     )
+    from autoware_carla_scenario.actions.base import control_holder
+    from autoware_carla_scenario.control_domain import ControlDomain
+
     action = AdversarialCutInAction("npc1", ANY)
     with pytest.MonkeyPatch.context() as patch, caplog.at_level(logging.WARNING):
         patch.setattr(executions, "plan_command", refuse)
-        states = _run(action, [world, world, world])
+        states = _run(action, [world])
+        # Nothing done: the movement is held for the trigger's tick alone (#2897).
+        assert control_holder("npc1", ControlDomain.LONGITUDINAL, 0.0) is not None
+        assert control_holder("npc1", ControlDomain.LONGITUDINAL, 0.1) is None
+        states += _run(action, [world, world], start=0.1)
     assert states[-1] is ActionState.COMPLETE and made == []
     assert "no lane on the right; nothing done" in caplog.text
 
