@@ -749,19 +749,20 @@ def _too_many_fail(path: str, line: int, column: int | None) -> bool:
     if column is None:
         return False
     try:
-        source = Path(path).read_text(encoding="utf-8")
+        # utf-8-sig: ast.parse refuses the U+FEFF a BOM leaves at the start.
+        source = Path(path).read_text(encoding="utf-8-sig")
         tree = ast.parse(source)
     except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
         return False
-    lines = source.splitlines()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod)):
             continue
         right = node.right
-        if right.lineno != line or line > len(lines):
-            continue
-        prefix = lines[line - 1].encode("utf-8")[: right.col_offset]
-        if len(prefix.decode("utf-8", errors="replace")) + 1 != column:
+        # mypy numbers lines as ast does and reports the operand's UTF-8 byte
+        # offset (col_offset) plus one. Re-splitting the source with
+        # splitlines() shifted lines after a \f or U+2028, and a character
+        # count matched another operand after non-ASCII text (#2949).
+        if right.lineno != line or column != right.col_offset + 1:
             continue
         if isinstance(right, ast.Tuple):
             return bool(right.elts) and not any(
