@@ -550,9 +550,14 @@ class CarlaLidarSensor:
 
 
 def _mount_key(config: CarlaLidarSensorConfig) -> str:
-    """A LiDAR's mount as text: what tells it apart when it is given no id."""
+    """A LiDAR's mount as text: what tells it apart when it is given no id.
+
+    Each number as a float, so a mount written ``position_z=2`` has the
+    same key, and draws the same noise, as one written ``2.0`` (#2917);
+    ``+ 0.0`` turns a ``-0.0`` into ``0.0``.
+    """
     return ",".join(
-        str(value)
+        str(float(value) + 0.0)
         for value in (
             config.position_x,
             config.position_y,
