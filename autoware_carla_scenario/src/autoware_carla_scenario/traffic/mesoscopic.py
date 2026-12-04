@@ -12,9 +12,12 @@ the road's speed (or its own, or the speed it was told to keep), and then only
 * when the junction lets it through (an optional *gate*: a red light).
 
 What is left out is everything about lanes: no lane changes, no overtaking
-within a road, no car-following.  Nobody sees a mesoscopic vehicle, so none of
-that shows; what does show, when it comes back, is when it arrives and how
-long the queue it arrives in is, and those the model keeps.
+within a road -- a vehicle is held a jam spacing behind the one ``lanes``
+places ahead of it in the queue (the lanes are only the queue's order), so a
+faster one catches a slower one up and follows it -- and no car-following
+beyond that.  Nobody sees a mesoscopic vehicle, so none of that shows; what
+does show, when it comes back, is when it arrives and how long the queue it
+arrives in is, and those the model keeps.
 
 A step costs a look at the vehicle at the head of every road that has one,
 not a look at every vehicle: a road whose head is still driving costs one
@@ -123,6 +126,9 @@ class MesoscopicTraffic:
     _gate: Optional[Callable[[str, str], bool]]
     _vehicles: dict[str, MesoVehicle]
     _queues: dict[str, _Queue]
+    _version: int
+    _now: float
+    _places: dict[str, tuple[int, float, list[float], list[float]]]
 
     def __init__(
         self,
@@ -138,6 +144,12 @@ class MesoscopicTraffic:
         self._gate = gate
         self._vehicles: dict[str, MesoVehicle] = {}
         self._queues: dict[str, _Queue] = {}
+        # Every road's positions and speeds for one ``now`` (_queue_state()),
+        # good while nothing has changed since: _version counts the changes.
+        self._version = 0
+        # The latest time the model was told (remove() is told none).
+        self._now = -math.inf
+        self._places: dict[str, tuple[int, float, list[float], list[float]]] = {}
 
     # ------------------------------------------------------------------
     # The vehicles
@@ -161,7 +173,12 @@ class MesoscopicTraffic:
         return self._links[link_id]
 
     def vehicle(self, vehicle_id: str) -> MesoVehicle:
-        """The vehicle *vehicle_id*; ``KeyError`` if the model has none."""
+        """The vehicle *vehicle_id*; ``KeyError`` if the model has none.
+
+        To read: the model keeps where its vehicles are for the time last
+        asked about, so a field written here is not seen until something
+        else changes; tell a vehicle what to do with the ``set_*`` methods.
+        """
         return self._vehicles[vehicle_id]
 
     def add(
@@ -183,12 +200,15 @@ class MesoscopicTraffic:
         read the queue: ahead of every vehicle that has further to drive,
         behind the rest -- and behind one with as far to drive, so a vehicle
         put at the start of a road joins its back, and of several put at one
-        offset the first is first out.  A vehicle's distance is where it
-        would be driving freely (:meth:`position` before its place in the
-        queue holds it back, which that place itself decides).  Put at the
-        back whatever its offset, a vehicle near the road's end was held
-        behind ones physically behind it, reported standing, and could leave
-        only after them (#2283).
+        offset the first is first out.  Its own distance is *offset_m*;
+        another's is where it would be driving freely, but no further than a
+        jam spacing ahead of where :meth:`position` reports it now: one held
+        back by the queue fills the gap up to the one ahead of it, and no
+        more.  Put at the back whatever its offset, a vehicle near the road's
+        end was held behind ones physically behind it, reported standing, and
+        could leave only after them (#2283); compared with where the others
+        would be driving freely alone -- the road's end, for every one in a
+        jam -- one put into a jam still went to its back (#2928).
 
         Raises:
             ValueError: The route is empty, or starts on a road the model does
@@ -196,6 +216,7 @@ class MesoscopicTraffic:
         """
         if vehicle_id in self._vehicles:
             raise ValueError(f"{vehicle_id} is in the mesoscopic model already")
+        self._now = max(self._now, now)
         if not route or route[0] not in self._links:
             raise ValueError(f"{vehicle_id}: no mesoscopic road {list(route)[:1]}")
         link = self._links[route[0]]
@@ -213,29 +234,42 @@ class MesoscopicTraffic:
         )
         vehicle.exit_s = self._exit_time(vehicle, link, now)
         queue = self._queue(link.id).vehicles
+        offsets = self._queue_state(link, now)[0]
         place = len(queue)
-        for index, other in enumerate(queue):
-            if self._free_offset(self._vehicles[other], link, now) < vehicle.start_m:
+        for index, offset in enumerate(offsets):
+            free = self._free_offset(self._vehicles[queue[index]], link, now)
+            if min(free, offset + self._jam_spacing_m) < vehicle.start_m:
                 place = index
                 break
         self._vehicles[vehicle_id] = vehicle
         queue.insert(place, vehicle_id)
+        self._version += 1
         return vehicle
 
     def remove(self, vehicle_id: str) -> Optional[MesoVehicle]:
-        """Take *vehicle_id* out of the model; ``None`` if it was not in it."""
+        """Take *vehicle_id* out of the model; ``None`` if it was not in it.
+
+        The vehicles it held back drive on from where they are, at the
+        latest time the model was told: left with where they would be
+        driving freely, a follower jumped to the road's end and left it on
+        the next step (#2928).
+        """
         if vehicle_id not in self._vehicles:
             return None
+        self._release_held(self._vehicles[vehicle_id].link)
         vehicle = self._vehicles.pop(vehicle_id)
         queue = self._queues.get(vehicle.link)
         if queue is not None and vehicle_id in queue.vehicles:
             queue.vehicles.remove(vehicle_id)
+        self._version += 1
         return vehicle
 
     def clear(self) -> None:
         """Take every vehicle out."""
         self._vehicles = {}
         self._queues = {}
+        self._places = {}
+        self._version += 1
 
     def close(self) -> None:
         """Nothing to stop: the model is in-process.  As SUMO's mesoscopic
@@ -251,22 +285,26 @@ class MesoscopicTraffic:
     ) -> None:
         """Hold *vehicle_id* to *speed* (m/s) from where it is now; ``None``
         lets it drive at the road's speed again."""
+        self._now = max(self._now, now)
         vehicle = self._vehicles[vehicle_id]
         link = self._links[vehicle.link]
         vehicle.start_m = self.position(vehicle_id, now)[1]
         vehicle.entered_s = now
         vehicle.speed_cap = speed
         vehicle.exit_s = self._exit_time(vehicle, link, now)
+        self._version += 1
 
     def set_max_speed(self, vehicle_id: str, speed: float, now: float) -> None:
         """Give *vehicle_id* the top speed *speed* (m/s) from where it is
         now -- one that held it down, the visibility's, has changed."""
+        self._now = max(self._now, now)
         vehicle = self._vehicles[vehicle_id]
         link = self._links[vehicle.link]
         vehicle.start_m = self.position(vehicle_id, now)[1]
         vehicle.entered_s = now
         vehicle.max_speed = speed
         vehicle.exit_s = self._exit_time(vehicle, link, now)
+        self._version += 1
 
     def set_route(self, vehicle_id: str, route: Sequence[str]) -> None:
         """Drive *route* from now on; it starts with the road the vehicle is on."""
@@ -287,28 +325,28 @@ class MesoscopicTraffic:
         """The road *vehicle_id* is on and how far along it, metres.
 
         Where it would be driving freely, but no further forward than its
-        place in the queue: the n-th vehicle of a road's queue is at most
-        ``n // lanes`` jam spacings short of the road's end.
+        place in the queue: the first ``lanes`` vehicles of a road's queue
+        at most at its end, every other at least a jam spacing behind the one
+        ``lanes`` places ahead of it.  Held only by its index -- the n-th
+        ``n // lanes`` jam spacings short of the end --, a faster vehicle
+        drove past a slower one it was queued behind (#2928).
         """
+        self._now = max(self._now, now)
         vehicle = self._vehicles[vehicle_id]
         link = self._links[vehicle.link]
-        free = self._free_offset(vehicle, link, now)
-        place = self._queue(link.id).vehicles.index(vehicle_id) // max(link.lanes, 1)
-        limit = link.length - place * self._jam_spacing_m
-        return link.id, max(min(free, limit), 0.0)
+        index = self._queue(link.id).vehicles.index(vehicle_id)
+        return link.id, self._queue_state(link, now)[0][index]
 
     def speed(self, vehicle_id: str, now: float) -> float:
         """How fast *vehicle_id* is going now, m/s: its free speed while it
-        drives, nothing once it waits in a queue or at the road's end."""
+        drives, the speed of the one ahead holding it back while that one
+        does, nothing once it waits in a queue, at the road's end or at its
+        start behind one just ahead of it."""
+        self._now = max(self._now, now)
         vehicle = self._vehicles[vehicle_id]
         link = self._links[vehicle.link]
-        if now >= vehicle.exit_s:
-            return 0.0
-        offset = self.position(vehicle_id, now)[1]
-        free = vehicle.start_m + self._free_speed(vehicle, link) * (
-            now - vehicle.entered_s
-        )
-        return self._free_speed(vehicle, link) if offset >= free - 1e-6 else 0.0
+        index = self._queue(link.id).vehicles.index(vehicle_id)
+        return self._queue_state(link, now)[1][index]
 
     # ------------------------------------------------------------------
     # Stepping
@@ -321,6 +359,7 @@ class MesoscopicTraffic:
             The vehicles that reached the end of their route, which are out of
             the model now.
         """
+        self._now = max(self._now, now)
         arrived: list[MesoVehicle] = []
         for link_id in [k for k, q in self._queues.items() if q.vehicles]:
             link = self._links[link_id]
@@ -334,6 +373,7 @@ class MesoscopicTraffic:
                 ):
                     queue.vehicles.pop(0)
                     del self._vehicles[vehicle.id]
+                    self._version += 1
                     arrived.append(vehicle)
                     continue
                 to_link = self._links[vehicle.route[vehicle.index + 1]]
@@ -347,6 +387,7 @@ class MesoscopicTraffic:
                 vehicle.entered_s = now
                 vehicle.start_m = 0.0
                 vehicle.exit_s = self._exit_time(vehicle, to_link, now)
+                self._version += 1
                 # At the road's start, so at the back of its queue: every
                 # vehicle on it is at least as far along (add() keeps the
                 # queue in that order too).
@@ -363,6 +404,60 @@ class MesoscopicTraffic:
             queue = _Queue()
             self._queues[link_id] = queue
         return queue
+
+    def _queue_state(
+        self, link: MesoLink, now: float
+    ) -> tuple[list[float], list[float]]:
+        """Where every vehicle of *link*'s queue is at *now*, and how fast it
+        goes, in the queue's order (:meth:`position`, :meth:`speed`).
+
+        Worked out head first, each from the one ``lanes`` places ahead of
+        it, so a road costs one pass, and kept for the next caller asking
+        about the same *now* until anything changes: a backend reads every
+        vehicle each tick.
+        """
+        cached = self._places.get(link.id)
+        if cached is not None and cached[0] == self._version and cached[1] == now:
+            return cached[2], cached[3]
+        lanes = max(link.lanes, 1)
+        offsets: list[float] = []
+        speeds: list[float] = []
+        for index, vehicle_id in enumerate(self._queue(link.id).vehicles):
+            vehicle = self._vehicles[vehicle_id]
+            free = self._free_offset(vehicle, link, now)
+            own = self._free_speed(vehicle, link)
+            if index < lanes:
+                limit = link.length
+                ahead = 0.0
+            else:
+                limit = offsets[index - lanes] - self._jam_spacing_m
+                ahead = speeds[index - lanes]
+            if free > limit:
+                # Held back by the one ahead, whose speed it goes at -- but
+                # one with no room left on the road stands at its start.
+                offsets.append(max(limit, 0.0))
+                speeds.append(min(ahead, own) if limit > 0.0 else 0.0)
+            else:
+                offsets.append(max(free, 0.0))
+                speeds.append(0.0 if now >= vehicle.exit_s else own)
+        self._places[link.id] = (self._version, now, offsets, speeds)
+        return offsets, speeds
+
+    def _release_held(self, link_id: str) -> None:
+        """Let every vehicle of *link_id*'s queue held back by the one ahead
+        drive on from where it is now, as if put there now."""
+        link = self._links[link_id]
+        now = self._now
+        if not math.isfinite(now):
+            return
+        offsets = self._queue_state(link, now)[0]
+        for index, vehicle_id in enumerate(list(self._queue(link_id).vehicles)):
+            vehicle = self._vehicles[vehicle_id]
+            if offsets[index] < self._free_offset(vehicle, link, now) - 1e-9:
+                vehicle.start_m = offsets[index]
+                vehicle.entered_s = now
+                vehicle.exit_s = self._exit_time(vehicle, link, now)
+        self._version += 1
 
     def _capacity(self, link: MesoLink) -> int:
         """How many vehicles *link* holds; at least one, so none is closed."""
