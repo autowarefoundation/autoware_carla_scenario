@@ -17,6 +17,7 @@ before and after, held at the pose, stopped, in between.
 
 from __future__ import annotations
 
+import math
 from typing import Optional, Union
 
 from ..conditions.base import BaseCondition
@@ -75,8 +76,9 @@ class StalledObjectAction(TrajectoryRun):
 
     Raises:
         ValueError: A :class:`MapPose` without a ``yaw`` (a pose that stays
-            put has no direction of its own), a negative *start_time*, or an
-            *end_time* not after it.
+            put has no direction of its own), a *start_time* that is a
+            boolean, not finite or negative, or an *end_time* that is a
+            boolean or not after it.
     """
 
     _pose: Union[Lanelet2Pose, MapPose, CarlaWorldPose]
@@ -95,6 +97,11 @@ class StalledObjectAction(TrajectoryRun):
     ) -> None:
         if isinstance(pose, MapPose) and pose.yaw is None:
             raise ValueError(f"{label}: a stalled object's MapPose needs its yaw")
+        # A boolean is no time, though Python counts it as 0 or 1 (#2899).
+        if isinstance(start_time, bool) or not math.isfinite(start_time):
+            raise ValueError(f"{label}: start_time must be a finite number")
+        if end_time is not None and isinstance(end_time, bool):
+            raise ValueError(f"{label}: end_time must be a number")
         start = float(start_time)
         end = FOREVER_S
         if end_time is not None:
