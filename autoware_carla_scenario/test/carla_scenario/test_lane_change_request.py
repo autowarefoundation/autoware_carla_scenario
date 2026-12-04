@@ -669,3 +669,59 @@ class TestAction:
     def test_zero_is_taken(self, option: str) -> None:
         options: dict[str, Any] = {option: 0.0}
         LaneChangeAction("npc", LaneChangeDirection.LEFT, **options)
+
+
+def test_a_lane_change_of_no_entity_ends_and_frees_the_lane() -> None:
+    """No vehicle to change lane: nothing ever settles, so the run ends rather
+    than wait for ever, holding the vehicle's lateral domain for its trigger's
+    tick alone; a later lateral action on it does not conflict (#2898)."""
+    from autoware_carla_scenario import TurnAction, TurnDirection
+    from autoware_carla_scenario.actions.base import control_holder
+
+    action = LaneChangeAction("absent", LaneChangeDirection.LEFT)
+    action.tick(None, 0.0)  # type: ignore[arg-type]
+    assert control_holder("absent", ControlDomain.LATERAL, 0.0) is not None
+    assert control_holder("absent", ControlDomain.LATERAL, 0.05) is None
+    action.tick(None, 0.05)  # type: ignore[arg-type]
+    assert action.state is ActionState.COMPLETE  # ends on the next tick
+    TurnAction("absent", TurnDirection.LEFT).tick(None, 0.2)  # type: ignore[arg-type]
+
+
+def test_a_repeating_lane_change_waits_on_its_vehicle_again() -> None:
+    """A run with no entity dropped the default *until*; the next run puts it
+    back, so a vehicle there by then is waited on (#2898)."""
+    action = LaneChangeAction("absent", LaneChangeDirection.LEFT, once=False)
+    awaits = action._until
+    action.tick(None, 0.0)  # type: ignore[arg-type]
+    assert action._until is None
+    action.reset()
+    assert action._until is awaits
+
+
+def test_a_vehicle_there_by_the_next_run_is_waited_on() -> None:
+    """A repeating lane change fired with no vehicle; by its next firing one
+    is there, and that run waits on it settling, holding its lane (#2898)."""
+    from autoware_carla_scenario.actions.base import control_holder
+
+    run = _Run()
+    action = LaneChangeAction(
+        "npc", LaneChangeDirection.LEFT, once=False, start_after_m=40.0
+    )
+    action.tick(run.world, 0.0)
+    register_entity("npc", _Driven(run.actor, run.backend))
+    try:
+        for tick in range(1, 5):
+            action.tick(run.world, 0.05 * tick)
+        assert len(run.backend._lane_change_requests) == 1
+        assert action.state is ActionState.RUNNING
+        assert control_holder("npc", ControlDomain.LATERAL, 0.2) is not None
+    finally:
+        unregister_entity("npc")
+
+
+def test_a_given_until_is_kept_with_no_entity() -> None:
+    """An *until* the scenario gave is its own to end the run on."""
+    until = _Never()
+    action = LaneChangeAction("absent", LaneChangeDirection.LEFT, until=until)
+    action.tick(None, 0.0)  # type: ignore[arg-type]
+    assert action._until is until
