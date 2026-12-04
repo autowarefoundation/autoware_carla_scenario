@@ -157,7 +157,8 @@ MAP_SWEEP_SETTINGS: tuple[str, ...] = ("no_3d_model_lanelet_ids",)
 #: The ``scenario`` settings a run only logs and records beside its gate
 #: case, as key paths below ``scenario``: the case's tags, how many cases
 #: its expansion found, and which of ``scenario.params`` it drew.  Nothing
-#: simulated reads them.  Left out of the digest (#2951).
+#: simulated reads them.  Left out of the digest whatever the scenario's
+#: class, so a scenario's config gives these keys no other meaning (#2951).
 SCENARIO_RECORD_SETTINGS: tuple[tuple[str, ...], ...] = (
     ("case_tags",),
     ("route", "case_count"),

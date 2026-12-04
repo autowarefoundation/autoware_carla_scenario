@@ -171,7 +171,10 @@ Nor are `scenario.case_tags`, `scenario.route.case_count` and
 run only logs them and records them beside its gate case. An expansion
 writes how many cases it found into every case, so growing a sweep's grid
 by a value leaves the hash of each case it already had as it was, and the
-drawn parameters' values are digested in `scenario.params` (#2951).
+drawn parameters' values are digested in `scenario.params` (#2951). A declarative case's
+hash therefore differs from one its runs were given before #2951, so pack
+rollouts recorded on one side of that change only.
+The three keys are reserved for this meaning in every scenario class's config.
 Likewise, of `traffic.options`, where the traffic backend caches its SUMO
 networks on this machine (`cache_dir`), the SUMO executable it runs
 (`binary`) and whether it records SUMO's floating car data (`fcd_output`)
