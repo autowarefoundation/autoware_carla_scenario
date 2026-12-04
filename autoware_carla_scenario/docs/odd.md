@@ -1255,8 +1255,8 @@ cloudiness, standing water and wetness), so every bucket a case records is
 the one the run reads back (#2072). That holds whether or not the field the
 knob writes would have been an effect: `rain` beside only the cloud cover
 writes the precipitation, so the sky's cloudiness is not drawn either, which
-the sampler would draw from no rain (#2895). The runner works those fields out from
-the value the knob wrote, at their median
+the sampler would draw from no rain (#2895). The runner works those fields
+out from the value the knob wrote, at their median
 (`weather_rules.resolve_environment`, and `EnvironmentAction`'s road water,
 in which a field set wins), as it does for a config that sets the field
 itself; the case's `quantities` and the flaky search hold only the effects

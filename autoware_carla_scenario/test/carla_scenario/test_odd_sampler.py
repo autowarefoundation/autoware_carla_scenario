@@ -2928,6 +2928,7 @@ def test_no_effect_follows_from_a_field_a_knob_writes_that_is_no_effect() -> Non
     )
 
     assert weather_effects(odd) == []
+    rainy_clear = 0
     for case in OddSampler(odd, seed=2).sample(10):
         environment = _environment_of(case.overrides)
         assert "cloudiness" not in environment
@@ -2935,6 +2936,8 @@ def test_no_effect_follows_from_a_field_a_knob_writes_that_is_no_effect() -> Non
         if environment["cloud_cover"] == "clear" and environment["precipitation"]:
             # Rain clouds a clear sky: the rules' cloudiness, not one of none.
             assert resolve_environment(environment)["cloudiness"] > 10.0
+            rainy_clear += 1
+    assert rainy_clear
 
 
 def test_a_backend_naming_some_input_knobs_keeps_the_built_in_others() -> None:
