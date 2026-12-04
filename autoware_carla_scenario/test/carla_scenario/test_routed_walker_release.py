@@ -440,7 +440,13 @@ def test_a_cross_factor_that_is_no_probability_is_refused(factor: Any) -> None:
     with pytest.raises(ValueError, match="cross_factor is a probability"):
         RoutingAction(
             "w1",
-            trajectory=_trajectory("east", _east()),
+            trajectory=Trajectory(
+                "east",
+                [
+                    TrajectoryVertex(CarlaWorldPose(0.0, 0.0, 0.0)),
+                    TrajectoryVertex(CarlaWorldPose(10.0, 0.0, 0.0)),
+                ],
+            ),
             cross_factor=factor,
             label="east",
         )
