@@ -669,3 +669,45 @@ class TestAction:
     def test_zero_is_taken(self, option: str) -> None:
         options: dict[str, Any] = {option: 0.0}
         LaneChangeAction("npc", LaneChangeDirection.LEFT, **options)
+
+
+class _OncomingTransform(_Transform):
+    """Facing the other way: its right is the vehicle's left."""
+
+    def get_forward_vector(self) -> _Vector:
+        return _Vector(-1.0, 0.0)
+
+    def get_right_vector(self) -> _Vector:
+        return _Vector(0.0, -1.0)
+
+
+class _OncomingWaypoint(_Waypoint):
+    """A two-way road: the lane on the left runs the other way."""
+
+    def get_left_lane(self) -> "_Waypoint":
+        oncoming = _Waypoint(-LANE_WIDTH_M, self._x, self.lane_change, lane_id=1)
+        oncoming.transform = _OncomingTransform(_Vector(self._x, -LANE_WIDTH_M))
+        return oncoming
+
+
+def test_no_lane_change_into_an_oncoming_lane(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The lane on the left runs the other way: there is no lane to change
+    into, so no offset swings the vehicle into the oncoming traffic (#2902)."""
+    import logging
+
+    run = _Run()
+    monkeypatch.setattr(
+        run.world.map,
+        "get_waypoint",
+        lambda location, **kwargs: _OncomingWaypoint(
+            location.y, location.x, run.world.map.lane_change
+        ),
+    )
+    with caplog.at_level(logging.WARNING):
+        run.ask(0.0, 40.0)
+    assert run.entity._lane_change_target is None
+    assert run.tm.offsets == []
+    assert run.backend._lane_change_requests == []
+    assert "no lane left to change into" in caplog.text
