@@ -237,6 +237,8 @@ def test_a_mount_written_as_a_whole_number_draws_the_same_noise() -> None:
         _stream_of,
     )
 
+    # A mount written in floats keeps the key, and the stream, it had.
+    assert _mount_key(CarlaLidarSensorConfig()) == "0.0,0.0,2.0,0.0,0.0,0.0"
     default = _stream_of(_mount_key(CarlaLidarSensorConfig(position_z=2.0, yaw=0.0)))
     assert (
         _stream_of(_mount_key(CarlaLidarSensorConfig(position_z=2, yaw=0))) == default
