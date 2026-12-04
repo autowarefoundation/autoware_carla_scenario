@@ -158,8 +158,13 @@ class TestSpawning:
         )
         entity.spawn(world)
         first.destroy.assert_not_called()
+        # Destroyed before the new one is spawned: it may stand on the point.
+        order = MagicMock()
+        order.attach_mock(first.destroy, "destroy_first")
+        order.attach_mock(world.try_spawn_actor, "spawn")
         entity.spawn(world)
         first.destroy.assert_called_once()
+        assert [c[0] for c in order.mock_calls][:2] == ["destroy_first", "spawn"]
         assert entity.actor is second
         entity.destroy()
         second.destroy.assert_called_once()

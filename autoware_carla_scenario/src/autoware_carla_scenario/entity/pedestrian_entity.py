@@ -363,6 +363,9 @@ class PedestrianEntity(WalkedEntity):
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the pedestrian in the CARLA world.
 
+        A walker this entity still holds is destroyed first, so a spawn called
+        again does not leave it in the world.
+
         Raises:
             ValueError: If the blueprint is not available, or the server has
                 no walker of the ``auto`` kind asked for.
