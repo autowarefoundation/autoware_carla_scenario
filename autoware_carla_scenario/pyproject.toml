@@ -38,7 +38,7 @@ dependencies = [
     # with typesafe-carla under the same version and tested against that
     # client alone, so the two pins move together (test_mini_carla.py checks
     # they agree, and the run refuses a mismatch: server.py).
-    "typesafe-carla==0.9.3; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "typesafe-carla==0.10.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pyxodr>=0.1.0",
     # maps/road_network_cache.py imports lxml at module level: it pickles
     # pyxodr's roads with each lxml element they hold stored by position.
@@ -250,7 +250,7 @@ viewer = [
 # typesafe-carla under the same version and tested against that client only:
 # the pin is typesafe-carla's own, above, and moves with it.
 mini-carla = [
-    "mini-carla==0.9.3; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==0.10.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 
 [build-system]

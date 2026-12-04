@@ -239,7 +239,7 @@ If pre-commit hooks fail:
 
 - **simple-lanelet2** (>=1.2.3) - Provides `lanelet2` and
   `autoware_lanelet2_extension_python` as a single prebuilt wheel
-- **typesafe-carla** (==0.9.3, pinned with the `mini-carla` extra's
+- **typesafe-carla** (==0.10.0, pinned with the `mini-carla` extra's
   **mini-carla**, released with it under the same version: bump the two
   together; `server.backend=mini_carla` runs on it, docs/mini_carla.md) - The CARLA client (CARLA 1.0 by default; Linux
   x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. Its PyPI wheel
