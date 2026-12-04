@@ -27,22 +27,34 @@ __all__ = [
 ]
 
 
+#: The key a route case names its spawn lanelet with.
+_SPAWN_LANELET_KEY = "ego.spawn_lanelet_id"
+
+
 def case_lanelet(case: Sequence[str]) -> Optional[int]:
-    """The lanelet a base case is on, read off its overrides: its first
-    ``*lanelet_id`` override (a route case's spawn).
+    """The lanelet a base case is on, read off its overrides: its
+    ``ego.spawn_lanelet_id`` (a route case's spawn), else its first
+    ``*lanelet_id`` override.  The spawn first: a route case starts with
+    its grid combination, which may set another ``*lanelet_id`` (#2919).
 
     A lanelet case is on the constraints' pick, which its overrides name only
     until a ``stop_line_offset`` walk-back moves the target key off it, so
     :mod:`.expand` carries each lanelet case's pick to the ODD's readings
     itself and reads this only for a case it holds no pick for (#2454)."""
+    found = ""
     for item in case:
         key, _, value = item.lstrip("+").partition("=")
-        if key.endswith("lanelet_id"):
-            try:
-                return int(value)
-            except ValueError:
-                return None
-    return None
+        if key == _SPAWN_LANELET_KEY:
+            found = value
+            break
+        if not found and key.endswith("lanelet_id"):
+            found = value
+    if not found:
+        return None
+    try:
+        return int(found)
+    except ValueError:
+        return None
 
 
 def fits(

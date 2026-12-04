@@ -325,3 +325,87 @@ def test_a_term_is_a_number_of_its_keys() -> None:
 def test_rename_keys_qualifies_bare_names() -> None:
     renamed = rename_keys("v >= 20 or abs(o) == 0", {"v": _V, "o": _O})
     assert renamed == f"{_V} >= 20 or abs({_O}) == 0"
+
+
+# -- keys the cases set after the grid (#2919) ---------------------------------------
+
+
+def _stop_line_sweep(**constraints: Any) -> dict[str, Any]:
+    return {
+        "constraints": {
+            "ego.spawn_lanelet_id": [{"type": "has_traffic_light_stop_line"}],
+            **constraints,
+        },
+        "bindings": {"ego.spawn_s": {"type": "stop_line_offset", "offset": 15.0}},
+    }
+
+
+def test_a_grid_key_a_binding_sets_is_refused() -> None:
+    lanelet_map = load_lanelet2_map(
+        _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
+    )
+    with pytest.raises(
+        ValueError, match=r"grid sets ego\.spawn_s .*but the sweep's bindings set"
+    ):
+        expand_sweep(_stop_line_sweep(**{"ego.spawn_s": _values(5, 10)}), lanelet_map)
+    sweep = {**_stop_line_sweep(**{_V: _values(10)}), "derived": {"ego.spawn_s": _V}}
+    with pytest.raises(ValueError, match=r"grid sets ego\.spawn_s "):
+        expand_sweep(sweep, lanelet_map)
+
+
+def test_a_derived_key_may_not_read_a_key_a_binding_sets() -> None:
+    lanelet_map = load_lanelet2_map(
+        _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
+    )
+    sweep = {
+        **_stop_line_sweep(**{_V: _values(10)}),
+        "derived": {"npc.s": f"ego.spawn_s + {_V}"},
+    }
+    with pytest.raises(
+        ValueError, match=r"sweep\.derived reads ego\.spawn_s, which the sweep's"
+    ):
+        expand_sweep(sweep, lanelet_map, [], config_value={"ego.spawn_s": 0.0}.get)
+
+
+def test_a_grid_key_or_derived_read_a_route_match_sets_is_refused() -> None:
+    from autoware_carla_scenario.sweeper.expand import (
+        _refuse_case_set_grid_keys,
+        check_constraint_keys,
+    )
+    from autoware_carla_scenario.sweeper.grid import parse_grid as _parse
+
+    def parse_grid(sweep: dict[str, Any]) -> Any:
+        return _parse(sweep, check_constraint_keys(sweep)[1])
+
+    match = [["ego.spawn_lanelet_id=100", "ego.spawn_s=3.0"]]
+    grid = parse_grid({"constraints": {"ego.spawn_s": _values(1, 2)}})
+    with pytest.raises(ValueError, match=r"grid sets ego\.spawn_s .*the route's"):
+        _refuse_case_set_grid_keys(grid, match, "the route's matches")
+    grid = parse_grid(
+        {"constraints": {_V: _values(1)}, "derived": {_G: f"ego.spawn_s + {_V}"}}
+    )
+    with pytest.raises(ValueError, match=r"sweep\.derived reads ego\.spawn_s"):
+        _refuse_case_set_grid_keys(grid, match, "the route's matches")
+    # A grid over keys no match sets passes.
+    _refuse_case_set_grid_keys(
+        parse_grid({"constraints": {_V: _values(1)}}), match, "the route's matches"
+    )
+
+
+def test_a_route_case_is_on_its_spawn_not_a_grid_lanelet_key() -> None:
+    from autoware_carla_scenario.sweeper.case_choice import case_lanelet
+
+    assert (
+        case_lanelet(["scenario.params.npc_lanelet_id=5", "ego.spawn_lanelet_id=100"])
+        == 100
+    )
+    assert (
+        case_lanelet(
+            ["scenario.params.stop_lanelet_id=2.5", "ego.spawn_lanelet_id=100"]
+        )
+        == 100
+    )
+    # Without a spawn, the first *lanelet_id override, as before.
+    assert case_lanelet(["npc.lanelet_id=7", "other.lanelet_id=8"]) == 7
+    assert case_lanelet(["npc.lanelet_id=x"]) is None
+    assert case_lanelet(["ego.spawn_s=1.0"]) is None

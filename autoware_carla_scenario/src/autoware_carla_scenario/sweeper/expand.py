@@ -256,6 +256,7 @@ def expand_sweep(
         lanelets = [_case_lanelet(case) for case in base_cases]
     elif lanelet_constraints:
         base_cases, picks = _lanelet_cases(sweep, lanelet_map)
+        _refuse_case_set_grid_keys(grid, base_cases, "the sweep's bindings")
         # Every lanelet case in every combination of the grid.
         base_cases = [[*case, *combo] for combo in combos for case in base_cases]
         picks = [pick for _ in combos for pick in picks]
@@ -473,6 +474,8 @@ def _route_cases(
             len(combos),
             len(found),
         )
+    for matches in searches:
+        _refuse_case_set_grid_keys(grid, matches, "the route's matches")
     cases = [
         [*combo, *_without_case_count(match)]
         for combo, matches in zip(combos, searches)
@@ -680,6 +683,40 @@ def _parsed_overrides(
                 written = _written_paths(value)
         parsed_overrides.append((key, written))
     return parsed_overrides
+
+
+def _refuse_case_set_grid_keys(
+    grid: Grid, cases: Sequence[Sequence[str]], setter: str
+) -> None:
+    """Refuse a grid over a key *cases* (lanelet cases with their bindings, or
+    route matches) set, or a derived term that reads one (#2919).
+
+    The grid is laid out before those cases exist, so a derived term reads
+    the config's value of such a key, not the case's; and of a grid key and
+    a case's value of it, the run would follow whichever comes last, while
+    the case recorded both -- as a drawn key over one is refused
+    (:func:`_with_distribution_draws`).
+
+    Raises:
+        ValueError: Naming the keys.
+    """
+    keys = {*grid.enumerated, *grid.derived}
+    read = {key for term in grid.derived.values() for key in term.keys}
+    for case in cases:
+        clash = _clashes(keys, case)
+        if clash:
+            raise ValueError(
+                f"the sweep's grid sets {clash} (sweep.constraints type: values, "
+                f"or sweep.derived), but {setter} set it too"
+            )
+        clash = _clashes(read, case)
+        if clash:
+            raise ValueError(
+                f"sweep.derived reads {clash}, which {setter} set for each case "
+                "after the grid is laid out; the term would read the config's "
+                "value, not the case's (use sweep.relations or sweep.tags, "
+                "which read the case's own values)"
+            )
 
 
 def _clashes(keys: set[str], overrides: Sequence[str]) -> str:
