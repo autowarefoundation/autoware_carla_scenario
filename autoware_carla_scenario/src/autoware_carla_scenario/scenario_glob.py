@@ -189,9 +189,14 @@ def resolve_scenario_glob(pattern: str, conf_dirs: list[Path]) -> list[str]:
             (``/lane_change/*``), ends with ``/`` (``lane_change/**/``) or
             has a ``..`` component (``../*``).
     """
-    glob = [part for part in f"{_glob_pattern(pattern)}.yaml".split("/")]
-    # As pathlib reads it: an empty or a "." component is none.
-    components = [part for part in glob if part not in ("", ".")]
+    glob = f"{_glob_pattern(pattern)}.yaml".split("/")
+    # As pathlib reads it: an empty or a "." component is none, and a run
+    # of "**" is one (each would try every split of the path again).
+    components: list[str] = []
+    for part in glob:
+        if part in ("", ".") or (part == "**" and components[-1:] == ["**"]):
+            continue
+        components.append(part)
     names: set[str] = set()
     for scenario_dir in scenario_dirs(conf_dirs):
         for match in config_files(scenario_dir):
