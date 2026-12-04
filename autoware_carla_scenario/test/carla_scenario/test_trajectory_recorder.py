@@ -391,12 +391,39 @@ def test_the_rear_axle_is_the_one_a_driver_entity_offered(tmp_path: Path) -> Non
     assert rear_axles == [{"type": "rear_axle", "id": 1, "offset": -1.4}]
 
 
-def test_an_ego_box_of_a_nan_length_writes_no_rear_axle(
+def _record_three_steps(path: Path, world: "_World") -> TrajectoryRecorder:
+    recorder = TrajectoryRecorder(path)
+    recorder.start(world)
+    for step in range(3):
+        world.snapshot = [_ActorSnapshot(1, 0.5 * step, 10.0)]
+        recorder.record(world, 0.05 * step)
+        world.frame += 1
+    recorder.close()
+    return recorder
+
+
+def test_a_rear_axle_that_is_not_finite_writes_no_rear_axle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CARLA may report a box NaN long: the rear axle is then unknown, and no
-    record says otherwise -- an ``offset: null`` fails the schema and the
-    T4Scene readers (#2887), which take the ego's origin without one."""
+    """A rear axle that is not finite is unknown, and no record says otherwise
+    -- an ``offset: null`` fails the schema and the T4Scene readers (#2887),
+    which take the ego's origin without one."""
+    from autoware_carla_scenario import ego_base_link, t4
+    from autoware_carla_scenario.t4_scene.convert import trajectory_log_to_t4_scene
+
+    monkeypatch.setattr(ego_base_link, "_OFFSET_M", float("nan"))
+    monkeypatch.setattr(t4, "_driver_rear_axle", None)
+    monkeypatch.setattr(t4, "_active", None)
+    recorder = _record_three_steps(tmp_path / "s.trajectory.jsonl", _World())
+    assert not [r for r in _lines(recorder.path) if r["type"] == "rear_axle"]
+    trajectory_log_to_t4_scene(recorder.path, with_map=False)
+
+
+def test_an_ego_box_of_a_nan_length_puts_the_rear_axle_at_the_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CARLA may report a box NaN long: the rear axle is then the ego's origin,
+    as for an unreadable box (#2888)."""
     from autoware_carla_scenario import ego_base_link, t4
     from autoware_carla_scenario.t4_scene.convert import trajectory_log_to_t4_scene
 
@@ -405,14 +432,10 @@ def test_an_ego_box_of_a_nan_length_writes_no_rear_axle(
     monkeypatch.setattr(t4, "_active", None)
     world = _World()
     world.actors[1].bounding_box.extent = _vec(float("nan"), 1.07, 0.77)
-    recorder = TrajectoryRecorder(tmp_path / "s.trajectory.jsonl")
-    recorder.start(world)
-    for step in range(3):
-        world.snapshot = [_ActorSnapshot(1, 0.5 * step, 10.0)]
-        recorder.record(world, 0.05 * step)
-        world.frame += 1
-    recorder.close()
-    assert not [r for r in _lines(recorder.path) if r["type"] == "rear_axle"]
+    recorder = _record_three_steps(tmp_path / "s.trajectory.jsonl", world)
+    assert [r for r in _lines(recorder.path) if r["type"] == "rear_axle"] == [
+        {"type": "rear_axle", "id": 1, "offset": 0.0}
+    ]
     trajectory_log_to_t4_scene(recorder.path, with_map=False)
 
 
