@@ -52,7 +52,7 @@ __all__ = [
     "PlannedJob",
     "find_sweep_plans",
     "read_sweep_plan",
-    "read_sweep_plan_times",
+    "read_sweep_plan_since",
     "write_sweep_plan",
 ]
 
@@ -208,18 +208,23 @@ def read_sweep_plan(path: Path) -> list[PlannedJob]:
     return jobs
 
 
-def read_sweep_plan_times(path: Path) -> list[Optional[float]]:
-    """When each job of the plan at *path* was planned (its ``"since"``), in
-    :func:`read_sweep_plan`'s order; ``None`` for an entry without one (a
-    plan written before entries recorded it, #2922), whose job any output
-    counts for, as before.
+def read_sweep_plan_since(
+    path: Path,
+) -> list[tuple[Path, list[str], Optional[float]]]:
+    """The jobs of the plan at *path*, as :func:`read_sweep_plan` reads them,
+    each with when it was planned (its ``"since"``): ``None`` for an entry
+    without one (a plan written before entries recorded it, #2922), whose
+    job any output counts for, as before.  One read, so a plan rewritten
+    meanwhile cannot pair a job with another's time.
 
     Raises:
         OSError: When it cannot be read.
         ValueError: When it is not a plan (:func:`_read_entries`).
     """
-    times: list[Optional[float]] = []
+    jobs: list[tuple[Path, list[str], Optional[float]]] = []
     for entry in _read_entries(path):
+        overrides = entry.get("overrides")
+        listed = [str(o) for o in overrides] if isinstance(overrides, list) else []
         since = entry.get("since")
         # A JSON number other than a bool, as gate.errored's marker_since()
         # reads a marker's: a hand-written one may be whole, or too long for
@@ -232,8 +237,8 @@ def read_sweep_plan_times(path: Path) -> list[Optional[float]]:
                 planned = float(since)
             except OverflowError:
                 planned = None
-        times.append(planned)
-    return times
+        jobs.append((path.parent / str(entry["dir"]), listed, planned))
+    return jobs
 
 
 def find_sweep_plans(path: Path) -> list[Path]:

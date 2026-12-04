@@ -37,7 +37,7 @@ from .errored import (
     written_since,
 )
 from .record import GATE_RECORD_SUFFIX
-from .sweep_plan import find_sweep_plans, read_sweep_plan, read_sweep_plan_times
+from .sweep_plan import find_sweep_plans, read_sweep_plan_since
 
 __all__ = [
     "BATCH_RESULTS",
@@ -308,12 +308,19 @@ def _has_gate_record_since(marker: Path) -> bool:
 
 
 def _ran_since(job: Path, since: Optional[float]) -> bool:
-    """Whether the job directory *job* holds a gate record or a result
-    written no earlier than *since* (any, without it)."""
+    """Whether the job directory *job* holds a marker, a gate record or a
+    result written no earlier than *since* (any, without it).  A marker an
+    earlier sweep left beside its record (killed between writing the record
+    and removing the marker) is older than the entry too: counting it would
+    let that record, newer than the marker's attempt, be judged as this
+    sweep's (#2922)."""
+    marker = job / CASE_ERRORED
     if since is None:
-        return _has_gate_record(job) or _has_result(job)
-    return _has_file_since(job, GATE_RECORD_SUFFIX, since) or _has_file_since(
-        job, _RESULT_SUFFIX, since
+        return marker.is_file() or _has_gate_record(job) or _has_result(job)
+    return (
+        written_since(marker, since)
+        or _has_file_since(job, GATE_RECORD_SUFFIX, since)
+        or _has_file_since(job, _RESULT_SUFFIX, since)
     )
 
 
@@ -330,16 +337,13 @@ def _unstarted_jobs(path: Path) -> tuple[list[str], list[str]]:
     unreadable: list[str] = []
     for plan in find_sweep_plans(path):
         try:
-            jobs = read_sweep_plan(plan)
-            times = read_sweep_plan_times(plan)
+            jobs = read_sweep_plan_since(plan)
         except (OSError, ValueError) as exc:
             unreadable.append(f"{plan}: the sweep plan cannot be read ({exc})")
             continue
         names: list[str] = []
-        for (job, _overrides), since in zip(jobs, times):
-            if job.is_dir() and (
-                (job / CASE_ERRORED).is_file() or _ran_since(job, since)
-            ):
+        for job, _overrides, since in jobs:
+            if job.is_dir() and _ran_since(job, since):
                 continue
             try:
                 names.append(job.relative_to(plan.parent).as_posix())
