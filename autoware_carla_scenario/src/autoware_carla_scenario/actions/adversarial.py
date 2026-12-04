@@ -226,6 +226,11 @@ class AdversarialAction(BaseAction):
                 previous: AdversarialExecution = self._execution
                 previous.close()
             self._execution = self._plan(world)
+            if self._execution is None:
+                # Nothing done (the trigger does not hold, or no path): over
+                # the moment it was commanded, so it holds the entity's
+                # movement for this tick alone, not into the next one (#2897).
+                self._hold_for_the_trigger_tick()
         if self._execution is None:
             return
         execution: AdversarialExecution = self._execution

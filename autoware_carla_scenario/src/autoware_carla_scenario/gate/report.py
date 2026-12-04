@@ -3,8 +3,9 @@
 The parts of :mod:`.evaluate` that read only the checked :mod:`.criteria`
 types and the per-run records (:mod:`.record`): a verdict's and a
 comparison's Markdown, a criterion's cell in a comparison, the criteria and
-the cases compared from a baseline's runs to a candidate's, and the records
-grouped by scenario.  :mod:`.evaluate`'s ``GateVerdict`` and
+the cases compared from a baseline's runs to a candidate's, the records
+grouped by scenario, and the records and outputs that could not be read or
+written, as the JSON and the Markdown list them.  :mod:`.evaluate`'s ``GateVerdict`` and
 ``GateComparison`` hold a pydantic ``GateSpec`` and delegate to these.  See
 ``docs/gate.md``.
 """
@@ -12,6 +13,7 @@ grouped by scenario.  :mod:`.evaluate`'s ``GateVerdict`` and
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Optional
 
 from .criteria import (
@@ -29,7 +31,9 @@ __all__ = [
     "comparison_markdown",
     "criterion_cell",
     "criterion_changes",
+    "path_failures",
     "records_by_scenario",
+    "unreadable_markdown",
     "verdict_markdown",
 ]
 
@@ -281,3 +285,25 @@ def records_by_scenario(
                 groups[record.scenario] = []
             groups[record.scenario].append(record)
     return groups
+
+
+def path_failures(failed: Sequence[tuple[Path, str]]) -> list[dict[str, str]]:
+    """``(path, why)`` pairs -- the records that could not be read, the
+    outputs that could not be written -- as the JSON report lists them."""
+    return [{"path": str(path), "reason": reason} for path, reason in failed]
+
+
+def unreadable_markdown(failed: Sequence[tuple[Path, str]]) -> str:
+    """The records that could not be read, as the report's Markdown lists
+    them; empty without any."""
+    if not failed:
+        return ""
+    lines = [
+        "## Records that could not be read",
+        "",
+        f"{len(failed)} record(s) could not be read and are not judged "
+        "(scenario-gate exits 2):",
+        "",
+    ]
+    lines += [f"- `{path}`: {reason}" for path, reason in failed]
+    return "\n".join(lines)
