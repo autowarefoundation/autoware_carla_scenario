@@ -413,30 +413,29 @@ def _log_name_is_secret(run: str) -> bool:
     starts = [
         i
         for i, char in enumerate(tail)
-        if (char == "_" or ("a" <= char.lower() <= "z"))
+        if (char == "_" or (char.isascii() and char.isalpha()))
         and (i == 0 or tail[i - 1] in ".-")
     ]
     if not starts:
         return False
-    lowered = tail.lower()
-    if any(part in lowered[starts[0] :] for part in _DENYLIST_PARTS):
+    longest = tail[starts[0] :].lower()
+    if any(part in longest for part in _DENYLIST_PARTS):
         return True
     dot = tail.rfind(".")
     if dot >= starts[0] and _named_like_a_secret(tail[dot + 1 :]):
         return True
+    # Each lowered by itself: lower() can lengthen a character (U+0130).
     return any(
-        lowered[i:] in _DENYLIST for i in starts if len(tail) - i <= _LONGEST_DENYLISTED
+        tail[i:].lower() in _DENYLIST
+        for i in starts
+        if len(tail) - i <= _LONGEST_DENYLISTED
     )
 
 
 #: The ``name=`` of a ``name=value`` in a log line: an override, a keyword;
 #: with the quote it opens with, if any (``'db.password=a b'``, as
 #: ``shlex.join`` or a list's repr writes an override with a space in it).
-#: Its leading ``+~-`` are taken as :data:`_LOG_NAME`'s are, linearly.
-_LOG_ASSIGN = re.compile(
-    r"(?:(?<![\w'\".\-/@+~])(['\"]?)[+~-]*|(?<![\w'\".\-/@])(['\"]?)[+~-]{0,3})"
-    r"([A-Za-z_][\w.\-/@]*)=(?!=)"
-)
+_LOG_ASSIGN = re.compile(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)")
 
 
 def _key_named_like_a_secret(key: str) -> bool:
@@ -458,9 +457,9 @@ def _scrub_log_assignments(line: str) -> str:
     out: list[str] = []
     pos = 0
     for assign in _LOG_ASSIGN.finditer(line):
-        if assign.start() < pos or not _key_named_like_a_secret(assign.group(3)):
+        if assign.start() < pos or not _key_named_like_a_secret(assign.group(2)):
             continue
-        quote = assign.group(1) or assign.group(2)
+        quote = assign.group(1)
         if quote:
             closing = line.find(quote, assign.end())
             end = len(line) if closing < 0 else closing

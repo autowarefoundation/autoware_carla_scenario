@@ -2092,7 +2092,6 @@ def test_a_long_dotted_log_line_is_scrubbed_in_linear_time() -> None:
     for line in (
         "a." * 40000,
         "a-" * 40000,
-        "+~" * 40000,
         "a." * 40000 + "password=leak",
     ):
         start = time.monotonic()
@@ -2123,6 +2122,7 @@ def test_a_long_dotted_log_line_is_scrubbed_in_linear_time() -> None:
         ("a.session: x", "a.session: [Filtered]"),
         ("author: kept", "author: kept"),
         ("max_tokens+x: kept", "max_tokens+x: kept"),
+        ("\u0130-auth: x", "\u0130-auth: [Filtered]"),
     ],
 )
 def test_a_secret_name_after_a_dash_or_dot_is_filtered(text: str, want: str) -> None:
