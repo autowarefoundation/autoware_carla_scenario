@@ -579,6 +579,18 @@ class MapSource:
                 f"{redacted_url(uri)!r} has an '@' but names no ref after it."
             )
         repo_url, web_ref, web_path = _normalise_web_url(text)
+        if ref and web_ref and not web_path and not text.endswith("/"):
+            # The '@' is inside the page's own ref segment
+            # (`/tree/a@b/maps/T`): a browser leaves an '@' in a branch name
+            # unencoded, and read as `@ref` it named the ref `b/maps/T` at
+            # the repository root (#2932).  `/tree/main@v1` is as ambiguous.
+            raise MapSourceError(
+                f"{redacted_url(uri)!r} has an '@' inside the ref of the page "
+                f"URL ({web_ref}@{ref.split('/')[0]}...): a map source cannot "
+                "name a branch with an '@'. To pin another ref, write it after "
+                "the path (/tree/<ref>/<path>@<ref>) or on the repository URL "
+                "(REPO@REF#PATH)."
+            )
         if path and not written_as_source and _is_page_anchor(text, path, web_ref):
             path = ""
         ref = ref or web_ref

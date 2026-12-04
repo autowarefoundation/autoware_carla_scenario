@@ -663,6 +663,25 @@ class TestMapSource:
         with pytest.raises(MapSourceError, match=f"contains '{character}'"):
             MapSource(repo_url="https://github.com/o/r", ref=f"a{character}b")
 
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "https://github.com/o/r/tree/a@b/maps/T",
+            "https://github.com/o/r/tree/main@v1",
+            "https://gitlab.com/g/r/-/tree/a@b/maps/T",
+        ],
+    )
+    def test_refuses_an_at_inside_a_page_url_s_ref(self, uri: str) -> None:
+        """Read as ``@ref``, ``/tree/a@b/maps/T`` named the ref ``b/maps/T``
+        at the repository root (#2932)."""
+        with pytest.raises(MapSourceError, match="inside the ref of the page URL"):
+            MapSource.parse(uri)
+
+    def test_an_explicit_ref_after_a_page_url_s_path_or_slash_is_kept(self) -> None:
+        assert MapSource.parse("https://github.com/o/r/tree/main/@v1").ref == "v1"
+        source = MapSource.parse("https://github.com/o/r/tree/dev/maps/T@v9")
+        assert (source.ref, source.path) == ("v9", "maps/T")
+
     def test_refuses_an_at_with_no_ref_after_it(self) -> None:
         with pytest.raises(MapSourceError, match="names no ref"):
             MapSource.parse("https://example.com/o/n@")
