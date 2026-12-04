@@ -75,6 +75,9 @@ dev = [
     "ruff==0.7.4",
     # ...and the `agent` extra (`scenario-agent`) and its tests.
     "agent-skill-installer>=0.5.0,<0.6",
+    # ...and the `mini-carla` extra (`server.backend=mini_carla`) and its
+    # tests, which run scenarios on it: the same pin as the extra's.
+    "mini-carla==0.10.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 
 [tool.ruff]
