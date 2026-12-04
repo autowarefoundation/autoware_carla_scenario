@@ -621,6 +621,36 @@ def test_a_faster_vehicle_follows_a_slower_one_it_is_queued_behind() -> None:
     assert model.speed("behind", 20.0) == pytest.approx(10.0)
 
 
+def test_a_follower_drives_on_from_where_it_was_held_when_its_leader_goes() -> None:
+    # Left with where it would be driving freely, "fast" jumped 507.5 m to
+    # the road's end when "slow" went back to CARLA, and left the road on the
+    # next step (#2928).
+    model = MesoscopicTraffic(
+        {"a": MesoLink("a", 1000.0, 1, 30.0), "b": MesoLink("b", 100.0, 1, 30.0)},
+        jam_spacing_m=7.5,
+    )
+    model.add("slow", ["a", "b"], now=0.0, max_speed=10.0)
+    model.add("fast", ["a", "b"], now=0.0)
+    model.step(50.0)
+    assert model.position("fast", 50.0) == ("a", pytest.approx(492.5))
+    model.remove("slow")
+    assert model.position("fast", 50.0) == ("a", pytest.approx(492.5))
+    assert model.speed("fast", 50.0) == pytest.approx(30.0)
+    model.step(50.1)
+    assert model.vehicle("fast").link == "a"
+    assert model.vehicle("fast").exit_s == pytest.approx(50.0 + 507.5 / 30.0)
+    assert model.position("fast", 60.0) == ("a", pytest.approx(792.5))
+
+
+def test_a_vehicle_with_no_room_behind_the_one_ahead_stands() -> None:
+    model = MesoscopicTraffic({"a": MesoLink("a", 1000.0, 1, 30.0)})
+    model.add("slow", ["a"], now=0.0, max_speed=10.0)
+    model.add("fast", ["a"], now=0.0)
+    assert model.position("fast", 0.3) == ("a", 0.0)
+    assert model.speed("fast", 0.3) == 0.0
+    assert model.speed("fast", 1.0) == pytest.approx(10.0)
+
+
 def test_a_vehicle_added_to_a_jam_takes_its_place_by_where_the_others_stand() -> None:
     # Compared with where the others would drive freely -- the road's end,
     # every one of them -- D went to the back, 17.5 m behind where it was put
