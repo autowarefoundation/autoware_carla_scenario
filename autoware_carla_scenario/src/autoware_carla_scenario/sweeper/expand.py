@@ -256,7 +256,9 @@ def expand_sweep(
         lanelets = [_case_lanelet(case) for case in base_cases]
     elif lanelet_constraints:
         base_cases, picks = _lanelet_cases(sweep, lanelet_map)
-        _refuse_case_set_grid_keys(grid, base_cases, "the sweep's bindings")
+        _refuse_case_set_grid_keys(
+            grid, base_cases, "the lanelet cases (their target key or bindings)"
+        )
         # Every lanelet case in every combination of the grid.
         base_cases = [[*case, *combo] for combo in combos for case in base_cases]
         picks = [pick for _ in combos for pick in picks]
@@ -1077,8 +1079,9 @@ def _with_odd_samples(
     docstring), so a base case may run more than once, or not at all; without
     it, the base cases are taken in turn.  The map reads each base case's
     lanelet, one of *lanelets* (the constraints' pick, not the lanelet a
-    walk-back moved its spawn to), or, without them, its first
-    ``*lanelet_id`` override (:func:`.case_choice.case_lanelet`).
+    walk-back moved its spawn to), or, without them, its
+    ``ego.spawn_lanelet_id``, else its first ``*lanelet_id`` override
+    (:func:`.case_choice.case_lanelet`).
 
     *arguments* are the run's own overrides: one that sets a key a drawn
     case sets is refused (:func:`_refuse_overridden`); one that sets the grip

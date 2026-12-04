@@ -41,20 +41,21 @@ def case_lanelet(case: Sequence[str]) -> Optional[int]:
     until a ``stop_line_offset`` walk-back moves the target key off it, so
     :mod:`.expand` carries each lanelet case's pick to the ODD's readings
     itself and reads this only for a case it holds no pick for (#2454)."""
-    found = ""
     for item in case:
         key, _, value = item.lstrip("+").partition("=")
         if key == _SPAWN_LANELET_KEY:
-            found = value
-            break
-        if not found and key.endswith("lanelet_id"):
-            found = value
-    if not found:
-        return None
-    try:
-        return int(found)
-    except ValueError:
-        return None
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    for item in case:
+        key, _, value = item.lstrip("+").partition("=")
+        if key.endswith("lanelet_id"):
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
 
 
 def fits(

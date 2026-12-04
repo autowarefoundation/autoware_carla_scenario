@@ -345,7 +345,8 @@ def test_a_grid_key_a_binding_sets_is_refused() -> None:
         _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
     )
     with pytest.raises(
-        ValueError, match=r"grid sets ego\.spawn_s .*but the sweep's bindings set"
+        ValueError,
+        match=r"grid sets ego\.spawn_s .*but the lanelet cases \(their target key",
     ):
         expand_sweep(_stop_line_sweep(**{"ego.spawn_s": _values(5, 10)}), lanelet_map)
     sweep = {**_stop_line_sweep(**{_V: _values(10)}), "derived": {"ego.spawn_s": _V}}
@@ -362,7 +363,7 @@ def test_a_derived_key_may_not_read_a_key_a_binding_sets() -> None:
         "derived": {"npc.s": f"ego.spawn_s + {_V}"},
     }
     with pytest.raises(
-        ValueError, match=r"sweep\.derived reads ego\.spawn_s, which the sweep's"
+        ValueError, match=r"sweep\.derived reads ego\.spawn_s, which the lanelet cases"
     ):
         expand_sweep(sweep, lanelet_map, [], config_value={"ego.spawn_s": 0.0}.get)
 
