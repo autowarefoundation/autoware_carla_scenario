@@ -1214,6 +1214,13 @@ class TrafficManagerBackend(TrafficBackend):
             # Codon does not narrow an Optional (docs/typecheck.md).
             origin: "carla.Waypoint" = here
             neighbour = _adjacent_lane(origin, direction)
+            if neighbour is not None:
+                beside: "carla.Waypoint" = neighbour
+                if not _same_direction(origin, beside):
+                    # An oncoming lane, which the TrafficManager never changes
+                    # into: an offset measured from it would swing the vehicle
+                    # into the oncoming traffic (#2902).
+                    neighbour = None
         entity._lane_change_target = None
         entity._lane_change_waypoint = neighbour
         entity._lane_change_ahead = None
@@ -2949,6 +2956,15 @@ def _adjacent_lane(
     else:
         neighbour = waypoint.get_left_lane()
     return neighbour
+
+
+def _same_direction(waypoint: "carla.Waypoint", other: "carla.Waypoint") -> bool:
+    """Whether *other*, a lane beside *waypoint*, runs the same way: OpenDRIVE
+    numbers the lanes of one direction with one sign, and the TrafficManager
+    links only those (``InMemoryMap::FindAndLinkLaneChange`` takes a lane change
+    only where the two lane ids' product is positive): a lane change into an
+    oncoming lane it never makes."""
+    return int(waypoint.lane_id) * int(other.lane_id) > 0
 
 
 def _lane_change_allowed(
