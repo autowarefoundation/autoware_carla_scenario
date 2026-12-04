@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -166,6 +167,38 @@ def _lines(path: Path) -> list[dict]:
         _validator().validate(record)
         _draft7_validator().validate(record)
     return records
+
+
+#: The counts the schema's description may spell out.
+_COUNT_WORDS = {
+    f"{tens}-{unit}" if unit else tens: 10 * t + u
+    for t, tens in [(2, "twenty"), (3, "thirty")]
+    for u, unit in enumerate(
+        ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+    )
+}
+
+
+def test_the_schema_s_description_counts_its_records() -> None:
+    # Code generators copy the description into the types (#2883).
+    schema = _validator().schema
+    match = re.search(r"one of ([a-z-]+) records", schema["description"])
+    assert match, schema["description"]
+    assert _COUNT_WORDS.get(match.group(1)) == len(schema["oneOf"]), match.group(0)
+    assert len(schema["discriminator"]["mapping"]) == len(schema["oneOf"])
+
+
+def test_the_schema_s_adversity_kinds_are_every_adversity_kind() -> None:
+    # A run may log any kind NADE samples (#2886).
+    from autoware_carla_scenario.adversity.triggers import AdversityKind
+
+    defs = _validator().schema["$defs"]
+    (record,) = [
+        d
+        for d in defs.values()
+        if d.get("properties", {}).get("type", {}).get("const") == "adversity"
+    ]
+    assert set(record["properties"]["kind"]["enum"]) == {k.value for k in AdversityKind}
 
 
 def test_the_schema_is_a_valid_2020_12_schema() -> None:
