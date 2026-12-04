@@ -167,7 +167,7 @@ def test_a_new_file_under_umask_002_is_group_writable(tmp_path: Path) -> None:
     assert _mode(tmp_path / "shared.json") == 0o664
 
 
-@pytest.mark.parametrize("stem", ["r" * 250, "\u3042" * 80])
+@pytest.mark.parametrize("stem", ["r" * 250, "\u3042" * 80, "\U0001f600" * 60])
 def test_a_name_write_text_takes_is_written(tmp_path: Path, stem: str) -> None:
     """The scratch file's name stays within the 255 bytes a name may have,
     however long the file's own is (#2953)."""

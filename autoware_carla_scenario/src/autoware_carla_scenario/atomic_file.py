@@ -41,8 +41,8 @@ __all__ = [
 
 
 #: How many characters of a file's name its scratch file's name takes: at
-#: most 4 bytes each in UTF-8, so the scratch name stays within the 255
-#: bytes a file name may have.
+#: most 4 bytes each in UTF-8 (and 1 for a byte surrogateescape decoded), so
+#: the scratch name stays within the 255 bytes a file name may have.
 _SCRATCH_NAME_CHARS = 50
 
 
