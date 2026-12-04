@@ -1669,6 +1669,21 @@ def test_a_valid_or_doubtful_string_formatting_is_left_alone(tmp_path: Path) -> 
     assert {f.kind for f in findings} == {"str-format"}
 
 
+@pytest.mark.parametrize("separator", ["\f", "\v", "\x85", "\u2028", "\u2029"])
+def test_a_string_formatting_after_a_line_separator_splitlines_breaks_at_is_found(
+    tmp_path: Path, separator: str
+) -> None:
+    # str.splitlines() breaks at these, the tokenizer does not (#2949).
+    module = tmp_path / "sep_mod.py"
+    module.write_text(
+        f"import os\n# a{separator}b\n\ndef f() -> None:\n    y = 1\n"
+        '    x = "%d" % (1, 2)\n',
+        encoding="utf-8",
+    )
+    findings = run_none_check([module])
+    assert [(f.line, f.code) for f in findings] == [(6, "str-format")]
+
+
 @pytest.mark.parametrize(
     ("code", "message", "expected"),
     [

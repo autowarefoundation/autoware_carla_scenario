@@ -753,7 +753,10 @@ def _too_many_fail(path: str, line: int, column: int | None) -> bool:
         tree = ast.parse(source)
     except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
         return False
-    lines = source.splitlines()
+    # Lines end at \n alone, as the tokenizer counts them: splitlines() also
+    # breaks at \f, \v, \x1c-\x1e, \x85, U+2028 and U+2029, and shifts every
+    # later line against mypy's numbers (#2519, #2949).
+    lines = source.split("\n")
     for node in ast.walk(tree):
         if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod)):
             continue
