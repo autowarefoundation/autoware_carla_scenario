@@ -264,7 +264,9 @@ every tick, sets the driver's speed to meet them (`TrafficManager`
 
 - the next waypoint with a time: the distance left to it **along the planned
   path** over the time left, clamped to `[0, limit]` (the lane's speed limit,
-  2 m/s for a walker) and smoothed. A late entity goes at the limit to catch
+  for a walker, what the server walks one at:
+  `carla_release.walker_max_speed_mps()`, 10 m/s on CARLA 1.0 and 2 m/s on
+  CARLA 0.10) and smoothed. A late entity goes at the limit to catch
   up. The driver still stops for lights and yields; the speed is a target;
 - the next waypoint with a departure condition: a rising `route_progress`
   condition (what a logical scenario times its road users by) is
