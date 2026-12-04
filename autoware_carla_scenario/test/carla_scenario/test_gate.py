@@ -1050,6 +1050,7 @@ class TestCli:
         "content",
         # The last nested too deep for the decoder (#2955).
         [b"{", b"\xff", b"[1]", b"[" * 100_000 + b"]" * 100_000],
+        ids=["unclosed", "not-utf-8", "not-an-object", "nested-too-deep"],
     )
     def test_a_corrupt_coverage_file_exits_2(
         self, tmp_path: Path, capsys: Any, content: bytes

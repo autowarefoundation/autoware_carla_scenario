@@ -334,7 +334,7 @@ def _coverage_criteria(
         # One file at a time: the loader lets a RecursionError (JSON nested
         # too deep for the decoder) through, which would end the whole read;
         # such a file is as unreadable as a corrupt one (#2955).
-        documents = load_coverage_files([])
+        documents: list[tuple[Path, dict[str, Any]]] = []
         for coverage_path in paths:
             try:
                 documents.extend(load_coverage_files([coverage_path]))
