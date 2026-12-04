@@ -1205,7 +1205,7 @@ class ResolvedTrajectory:
             for index in range(1, count):
                 if times[index] < times[index - 1]:
                     # Trajectory refuses them too; read as given, the entity
-                    # stood at the start until the first time (#2912).
+                    # waited and then jumped ahead (#2912).
                     raise ValueError(
                         f"ResolvedTrajectory.times decrease at [{index}]: "
                         f"{times[index]} after {times[index - 1]}"
@@ -1348,7 +1348,7 @@ class ResolvedTrajectory:
 
         Raises:
             ValueError: On a NaN *distance*, or an infinite one on a closed
-                trajectory, which has no end to clamp to.
+                trajectory of some length, which has no end to clamp to.
         """
         _not_nan("at_distance", "distance", distance)
         if self.closed and self.length > _EPSILON_M:
