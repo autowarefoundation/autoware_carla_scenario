@@ -702,7 +702,6 @@ UNCALLED: dict[str, str] = {
     "autoware_carla_scenario.sweeper.distributions.parse_distribution": _YAML,
     "autoware_carla_scenario.sweeper.distributions._number": "reads a distribution's field from its YAML mapping (`spec: Mapping[str, Any]` of mixed value types), which Codon cannot express; only the uncalled parse_distribution calls it",
     "autoware_carla_scenario.sweeper.distributions.is_distribution": "reads a `sweep.constraints` entry as a YAML document or the editor wrote it (`Sequence[Any]` of mappings of mixed value types), which Codon cannot express",
-    "autoware_carla_scenario.sweeper.distributions.enumerate_values": "builds each combination as a dict merged with `**` (`{**combo, key: value}`), which Codon does not compile; ValuesDistribution itself, and its low and high, are checked",
     "autoware_carla_scenario.sweeper.distributions._values": "reads a `type: values` list as a YAML document or the editor wrote it (`raw: Any`), which Codon cannot express; only the uncalled parse_distribution calls it",
     "autoware_carla_scenario.sweeper.distributions.draw_case": "takes a mapping of key -> either distribution (`Mapping[str, Any]`), which Codon cannot express (a union); both distributions' draw() and fnv1a() are checked",
     "autoware_carla_scenario.slurm.manifest.Manifest.get": _MANIFEST_VALUE,

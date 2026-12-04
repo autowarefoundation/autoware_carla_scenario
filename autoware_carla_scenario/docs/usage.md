@@ -1029,8 +1029,9 @@ sweep:
   the VUT's -- derive it: a relation `a == b` would be met by a drawn value
   with probability 0.
 - `defaults` stand in for a key that neither the case nor the config holds
-  (a document parameter's `scenario.params.<name>: null`): `derived`, `tags`,
-  `relations` and a route search's expressions read them. A run does not.
+  (a document parameter's `scenario.params.<name>: null`, or a run's override
+  setting it to null: `key=null`, `~key`): `derived`, `tags`, `relations` and
+  a route search's expressions read them. A run does not.
 - `relations` filter the combinations as they filter any case, a derived key
   and a default being the case's constants.
 - `tags` name conditions; every case carries the tags that hold for it as

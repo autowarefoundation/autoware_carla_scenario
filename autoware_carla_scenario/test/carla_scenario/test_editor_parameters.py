@@ -219,6 +219,73 @@ class TestTheSweepTables:
         assert "Values row 1" in response.text
         assert _stored(tmp_path, draft_id).sweep is None
 
+    @pytest.mark.parametrize(
+        "table, rows, message",
+        [
+            (
+                "sweep_tags",
+                [
+                    {"tag": "fast", "condition": "vut_speed_kmh > 30"},
+                    {"tag": "fast", "condition": "vut_speed_kmh > 40"},
+                ],
+                "Tags rows 1 and 2 both name the tag &#39;fast&#39;",
+            ),
+            (
+                "sweep_derived",
+                [
+                    {"parameter": "impact_location_pct", "expression": "1"},
+                    {"parameter": "impact_location_pct", "expression": "2"},
+                ],
+                "Derived rows 1 and 2 both name the parameter",
+            ),
+            (
+                "sweep_grid",
+                [
+                    {"parameter": "vut_speed_kmh", "kind": "values", "values": "10"},
+                    {"parameter": "vut_speed_kmh", "kind": "values", "values": "20"},
+                ],
+                "Values rows 1 and 2 both name the parameter",
+            ),
+        ],
+    )
+    def test_two_rows_naming_the_same_key_are_refused(
+        self,
+        client: TestClient,
+        draft_id: str,
+        tmp_path: Path,
+        table: str,
+        rows: list[dict[str, Any]],
+        message: str,
+    ) -> None:
+        """The sweep keeps one of each: the second row would replace the
+        first without a word (#2877)."""
+        _declare(client, draft_id)
+        response = client.post(
+            f"/draft/{draft_id}/scenario", data=_sweep(**{table: rows})
+        )
+        assert message in response.text
+        assert _stored(tmp_path, draft_id).sweep is None
+
+    def test_adding_a_row_beside_one_naming_no_tag_keeps_it(
+        self, client: TestClient, draft_id: str, tmp_path: Path
+    ) -> None:
+        """Add row appends a row naming no tag: beside a half-filled one it
+        is refused rather than wiping the row's condition (#2877)."""
+        _declare(client, draft_id)
+        written = [{"tag": "", "condition": "vut_speed_kmh > 30"}]
+        client.post(f"/draft/{draft_id}/scenario", data=_sweep(sweep_tags=written))
+        sweep = _stored(tmp_path, draft_id).sweep
+        assert sweep is not None and sweep.tags == {"": "vut_speed_kmh > 30"}
+        form = _sweep(sweep_tags=written)
+        form["sweep_tags.__op"] = "add"
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert (
+            "Tags rows 1 and 2 both name no tag: name the tag of each row"
+            in response.text
+        )
+        sweep = _stored(tmp_path, draft_id).sweep
+        assert sweep is not None and sweep.tags == {"": "vut_speed_kmh > 30"}
+
     def test_a_sweep_naming_no_parameter_is_reported_by_the_validator(
         self, client: TestClient, draft_id: str, tmp_path: Path
     ) -> None:
