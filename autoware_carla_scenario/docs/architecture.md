@@ -826,7 +826,8 @@ run ends (`endTransition`, or `close()`); one that is over the moment it is
 commanded holds them for that tick alone -- so does one that runs on but
 turns out to command nothing past its trigger's tick (a `PlayMotionAction` or
 `SmartPedestrianControllerAction` whose pedestrian is not there, a
-`RoutingAction` whose route is already over). An action that fires to command a
+`RoutingAction` whose route is already over, a `LaneChangeAction` whose
+vehicle is not there). An action that fires to command a
 domain another action holds raises `ControlConflictError`, naming both, and
 commands nothing: the run ends in error. So two speed commands to one vehicle
 in the same tick, or a `SetSpeedAction` while a `WalkStraightAction` that turns
