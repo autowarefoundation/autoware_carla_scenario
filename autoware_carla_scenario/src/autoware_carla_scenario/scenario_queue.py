@@ -46,43 +46,22 @@ def _mini_carla_xodr(
     backend: str,
     map_name: Optional[str],
     xodr_path: Optional[Path],
-    opendrive_path: Optional[Path],
     map_pack: Optional[MapPack],
 ) -> Optional[Path]:
-    """The OpenDRIVE mini-carla is to serve as *map_name*, or ``None`` (not
-    mini-carla, no map, or its own ``GridTown``).
+    """The OpenDRIVE mini-carla is to serve as *map_name*, or ``None``.
 
-    It is *xodr_path* -- ``map.xodr_path``, the ``.xodr`` a ``map.directory``
-    or ``map.source`` ships, or the OpenDRIVE a content pack (*map_pack*)
-    carries, which is the one its CARLA map was cooked from -- else an
-    *opendrive_path* already written.  The pack itself is not mounted:
-    mini-carla runs the OpenDRIVE alone.
-
-    Raises:
-        ValueError: For mini-carla and a map it has no OpenDRIVE for.
+    mini-carla finds most maps by name itself: its ``GridTown``, CARLA's
+    towns (it downloads their OpenDRIVE) and the maps of the content packs
+    mounted on it (*map_pack* is deployed as on CARLA).  A map given only as
+    an ``.xodr`` -- ``map.xodr_path``, or the one a ``map.directory`` or
+    ``map.source`` ships -- is served under *map_name* instead, as CARLA has
+    it installed (``map.overwrite_xodr``).
     """
-    if backend != BACKEND_MINI_CARLA:
+    if backend != BACKEND_MINI_CARLA or map_pack is not None:
         return None
-    if map_name is None:
+    if map_name is None or xodr_path is None:
         return None
-    if xodr_path is not None:
-        return xodr_path
-    if opendrive_path is not None and opendrive_path.is_file():
-        return opendrive_path
-    if map_name.split("/")[-1] == "GridTown":
-        return None
-    if map_pack is not None:
-        raise ValueError(
-            f"server.backend=mini_carla runs the map's OpenDRIVE, and the content "
-            f"pack of {map_name} (map.pack) carries none: give it as map.xodr_path "
-            "(docs/mini_carla.md)"
-        )
-    raise ValueError(
-        f"server.backend=mini_carla runs the map's OpenDRIVE, and there is none "
-        f"for {map_name}: set map.xodr_path (or a map.directory / map.source "
-        "that ships an .xodr), or read the town's OpenDRIVE from a CARLA "
-        "server once, which caches it (docs/mini_carla.md)"
-    )
+    return xodr_path
 
 
 class ScenarioQueue:
@@ -313,13 +292,11 @@ class ScenarioQueue:
                 processes write into one output directory, set it (#2247).
             server_backend: The simulator the queue's own server launches
                 (``server.backend``): ``"carla"`` or ``"mini_carla"``
-                (docs/mini_carla.md).  With mini-carla the map's OpenDRIVE
-                (*xodr_path*, else an *opendrive_path* already written) is
-                served as *map_name* rather than installed into CARLA, so
-                *overwrite_xodr* changes nothing; a *map_pack* gives the
-                OpenDRIVE it carries (as *xodr_path*) and is not mounted; a
-                map without one (other than mini-carla's own ``GridTown``)
-                is refused.
+                (docs/mini_carla.md).  mini-carla loads a CARLA town, its
+                ``GridTown`` or a *map_pack*'s map (deployed as on CARLA) by
+                name; a map given as *xodr_path* alone is served as
+                *map_name* rather than installed into CARLA, so
+                *overwrite_xodr* changes nothing.
             mini_carla_maps_dir: With mini-carla, a directory of more
                 ``<Name>.xodr`` maps it offers.
 
@@ -329,8 +306,7 @@ class ScenarioQueue:
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
-                *map_name*, or *server_backend* is unknown, or is mini-carla
-                with a map it has no OpenDRIVE for.
+                *map_name*, or *server_backend* is unknown.
         """
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).
@@ -347,7 +323,7 @@ class ScenarioQueue:
             )
         check_backend(server_backend)
         mini_carla_xodr = _mini_carla_xodr(
-            server_backend, map_name, xodr_path, opendrive_path, map_pack
+            server_backend, map_name, xodr_path, map_pack
         )
         if server is not None:
             self._server = server
@@ -875,7 +851,7 @@ class ScenarioQueue:
             world_reset=self._world_reset,
             reload_every=self._reload_every,
         )
-        if self._map_pack is not None and self._server.backend != BACKEND_MINI_CARLA:
+        if self._map_pack is not None:
             # Before the map is loaded: a map that comes in a content pack is
             # on the server only once the pack is mounted there.
             pack: MapPack = self._map_pack

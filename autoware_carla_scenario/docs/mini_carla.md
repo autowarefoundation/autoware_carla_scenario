@@ -61,25 +61,32 @@ and the server manager refuses another client with that advice.
 
 ## Maps
 
-mini-carla runs the map's OpenDRIVE. The run serves it under `map.name`, so
-`load_world(map.name)` loads it as on CARLA:
+mini-carla runs a map's OpenDRIVE, so a map config written for CARLA runs on
+it unchanged:
 
-- the OpenDRIVE a content pack carries (`map.pack`,
-  [content_packs.md](content_packs.md)): the one its CARLA map was cooked
-  from. The pack is fetched and verified as for CARLA, and its Lanelet2 map
-  read, but it is not mounted anywhere: mini-carla runs the OpenDRIVE alone;
-- the `.xodr` a `map.directory` or a `map.source` repository ships;
-- `map.xodr_path`, which wins over the others, whether or not
-  `map.overwrite_xodr` is set: nothing is installed into a CARLA
-  installation;
-- for a CARLA town without one, the OpenDRIVE read from a CARLA server once
-  and cached (`maps.md`): run the map on CARLA once, or give its `.xodr`;
+- a **CARLA town** (`map.name: Town10HD_Opt`, ...): mini-carla downloads the
+  town's OpenDRIVE from CARLA's content repository the first time it loads it,
+  checks it against its SHA-256 and caches it (`~/.cache/mini-carla`,
+  `MINI_CARLA_CACHE_DIR`). Fetch the towns ahead of time, e.g. for an offline
+  machine, with `mini-carla --fetch-carla-maps Town10HD_Opt` and run with
+  `MINI_CARLA_OFFLINE=1`;
+- a **content pack** (`map.pack`, [content_packs.md](content_packs.md)): the
+  pack is fetched, verified and deployed as for CARLA, and mini-carla mounts it
+  through the same content pack API (`mount_content_pack`), then loads the
+  map's OpenDRIVE that the pack's `carla-pack.json` names. A pack map without
+  one cannot be loaded;
+- a map given as an **`.xodr`** -- `map.xodr_path`, or the one a
+  `map.directory` or a `map.source` repository ships: served under `map.name`,
+  so `load_world(map.name)` loads it as on CARLA, whether or not
+  `map.overwrite_xodr` is set (nothing is installed into a CARLA
+  installation);
 - `map.name: GridTown`, mini-carla's built-in town (3x3 junctions, traffic
   lights, sidewalks, hills).
 
-So a map config written for CARLA runs on mini-carla unchanged. One with no
-OpenDRIVE anywhere (a pack that carries none, a CARLA town never read) is
-refused before anything starts.
+`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. See
+mini-carla's own
+[Maps](https://github.com/hakuturu583/typesafe_carla/blob/main/simulator/README.md#maps)
+for the details.
 
 ## What it does not do
 

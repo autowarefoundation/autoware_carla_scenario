@@ -47,10 +47,10 @@ _XODR = _REPO / "data" / "nishishinjuku_carla.xodr"
 
 
 class _FakePack:
-    """A stand-in for a MapPack: mini-carla never mounts it."""
+    """A stand-in for a MapPack."""
 
     def deploy(self, *args: object, **kwargs: object) -> None:
-        raise AssertionError("a content pack was mounted on mini-carla")
+        raise AssertionError("not deployed here")
 
 
 #: A MapPack as far as the queue is concerned.
@@ -263,47 +263,27 @@ def test_the_cli_starts_again_with_the_client(monkeypatch: pytest.MonkeyPatch) -
 
 def test_the_xodr_path_is_served(tmp_path: Path) -> None:
     xodr = tmp_path / "Map.xodr"
-    assert _mini_carla_xodr(BACKEND_MINI_CARLA, "Map", xodr, None, None) == xodr
+    assert _mini_carla_xodr(BACKEND_MINI_CARLA, "Map", xodr, None) == xodr
 
 
-def test_a_cached_opendrive_is_served(tmp_path: Path) -> None:
-    cached = tmp_path / "Town10HD_Opt.xodr"
-    cached.write_text("<OpenDRIVE/>")
-    assert (
-        _mini_carla_xodr(BACKEND_MINI_CARLA, "Town10HD_Opt", None, cached, None)
-        == cached
-    )
+def test_a_map_by_name_is_not_served() -> None:
+    # GridTown, CARLA's towns: mini-carla loads them by name.
+    assert _mini_carla_xodr(BACKEND_MINI_CARLA, "Town10HD_Opt", None, None) is None
+    assert _mini_carla_xodr(BACKEND_MINI_CARLA, "GridTown", None, None) is None
 
 
-def test_grid_town_needs_no_opendrive() -> None:
-    assert _mini_carla_xodr(BACKEND_MINI_CARLA, "GridTown", None, None, None) is None
-
-
-def test_a_map_without_opendrive_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="no OpenDRIVE|there is none"):
-        _mini_carla_xodr(
-            BACKEND_MINI_CARLA, "Town10HD_Opt", None, tmp_path / "missing.xodr", None
-        )
-
-
-def test_a_content_packs_opendrive_is_served(tmp_path: Path) -> None:
-    # resolve_map_paths() gives the OpenDRIVE a pack carries as xodr_path.
+def test_a_content_packs_map_is_not_served(tmp_path: Path) -> None:
+    # resolve_map_paths() gives the OpenDRIVE a pack carries as xodr_path,
+    # but the pack is mounted on mini-carla as on CARLA.
     pack_xodr = tmp_path / "NishishinjukuMap.xodr"
     assert (
-        _mini_carla_xodr(BACKEND_MINI_CARLA, "NishishinjukuMap", pack_xodr, None, _PACK)
-        == pack_xodr
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "NishishinjukuMap", pack_xodr, _PACK)
+        is None
     )
-
-
-def test_a_content_pack_without_opendrive_is_refused() -> None:
-    with pytest.raises(ValueError, match="content pack .* carries none"):
-        _mini_carla_xodr(BACKEND_MINI_CARLA, "PackMap", None, None, _PACK)
 
 
 def test_carla_serves_nothing(tmp_path: Path) -> None:
-    assert (
-        _mini_carla_xodr(BACKEND_CARLA, "Map", tmp_path / "x.xodr", None, None) is None
-    )
+    assert _mini_carla_xodr(BACKEND_CARLA, "Map", tmp_path / "x.xodr", None) is None
 
 
 def test_the_queue_serves_the_map_instead_of_installing_it() -> None:
@@ -371,13 +351,31 @@ _ON_MINI_CARLA = textwrap.dedent(
 
 
     class Pack:
-        # The OpenDRIVE of a content pack reaches the queue as xodr_path
-        # (resolve_map_paths); the pack itself is not mounted on mini-carla.
-        def deploy(self, *args, **kwargs):
-            raise AssertionError("a content pack was mounted on mini-carla")
+        # MapPack.deploy mounts the installed pack through the server's
+        # content pack API; mini-carla mounts it as CARLA does.
+        def __init__(self, path):
+            self.path = path
+            self.deployed = False
+
+        def deploy(self, host, port, map_name, timeout=60.0):
+            client = carla.Client(host, port)
+            client.set_timeout(timeout)
+            info = client.mount_content_pack(str(self.path))
+            assert info.mounted and map_name in list(info.maps), list(info.maps)
+            self.deployed = True
 
 
     xodr, out = sys.argv[1:]
+    # A content pack carrying the map, as carla-pack-registry installs it.
+    pack_dir = Path(out) / "packs" / "NishiPack"
+    (pack_dir / "Content" / "Maps" / "OpenDrive").mkdir(parents=True)
+    (pack_dir / "Content" / "Maps" / "OpenDrive" / "PackMap.xodr").write_bytes(
+        Path(xodr).read_bytes()
+    )
+    (pack_dir / "carla-pack.json").write_text(
+        '{"name": "NishiPack", "version": "1.0.0", "maps": '
+        '[{"name": "PackMap", "xodr": "Maps/OpenDrive/PackMap.xodr"}]}'
+    )
     manager = CarlaServerManager(port=free_port(), backend="mini_carla", timeout=30)
     manager.serve_map("NishishinjukuMap", xodr)
     with manager:
@@ -389,21 +387,37 @@ _ON_MINI_CARLA = textwrap.dedent(
         assert len(world.get_map().get_spawn_points()) > 0
     assert not manager.is_alive()
 
-    port = free_port()
+    # A map given as an .xodr: served as map_name.
     queue = ScenarioQueue(
         host="127.0.0.1",
-        port=port,
+        port=free_port(),
         tm_port=free_port(),
         xodr_path=Path(xodr),
         overwrite_xodr=True,
         map_name="NishishinjukuMap",
-        map_pack=Pack(),
-        output_dir=Path(out),
+        output_dir=Path(out) / "xodr",
         server_backend="mini_carla",
     )
     with queue:
         world = queue._runner._world
         assert world.get_map().name.endswith("NishishinjukuMap"), world.get_map().name
+
+    # A content pack's map: the pack is deployed (mounted), then loaded by name.
+    pack = Pack(pack_dir)
+    queue = ScenarioQueue(
+        host="127.0.0.1",
+        port=free_port(),
+        tm_port=free_port(),
+        xodr_path=pack_dir / "Content" / "Maps" / "OpenDrive" / "PackMap.xodr",
+        map_name="PackMap",
+        map_pack=pack,
+        output_dir=Path(out) / "pack",
+        server_backend="mini_carla",
+    )
+    with queue:
+        assert pack.deployed
+        world = queue._runner._world
+        assert world.get_map().name == "NishiPack/Maps/PackMap", world.get_map().name
     print("OK")
     """
 )
