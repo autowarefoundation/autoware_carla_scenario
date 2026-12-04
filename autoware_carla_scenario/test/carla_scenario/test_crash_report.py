@@ -2089,8 +2089,24 @@ def test_a_long_dotted_log_line_is_scrubbed_in_linear_time() -> None:
     """_LOG_NAME no longer starts a match inside a dotted name (#2939)."""
     import time
 
-    line = "a." * 40000 + "password: leak"
-    start = time.monotonic()
-    scrubbed = crash_report._scrub_log_text(line)
-    assert time.monotonic() - start < 2.0
-    assert "leak" not in scrubbed
+    for line in ("a." * 40000, "a-" * 40000, "a." * 40000 + "password=leak"):
+        start = time.monotonic()
+        scrubbed = crash_report._scrub_log_text(line)
+        assert time.monotonic() - start < 2.0
+        assert "leak" not in scrubbed
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("--password: x", "--password: [Filtered]"),
+        ("key=val --password: x", "key=val --password: [Filtered]"),
+        ("--db.password: x", "--db.password: [Filtered]"),
+        (".password: x", ".password: [Filtered]"),
+        ("- password: x", "- password: [Filtered]"),
+        ("db.password: x", "db.password: [Filtered]"),
+        ("x-api-token: y", "x-api-token: [Filtered]"),
+    ],
+)
+def test_a_secret_name_after_a_dash_or_dot_is_filtered(text: str, want: str) -> None:
+    assert crash_report._scrub_log_text(text) == want

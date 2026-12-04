@@ -233,7 +233,9 @@ The rule applies to:
   the sent `repro.sh`, written again from that, says to put the values back;
 - the breadcrumbs' messages, the message of a captured log record, the
   event's exception messages, and the sent `log.txt` and `traceback.txt`
-  (an exception's message can quote an override): a `name=value` (whose value runs to the next ` name=` on
+  (an exception's message can quote an override; a traceback line naming an
+  exception class like a secret, `TokenError: ...`, is cut there too): a
+  `name=value` (whose value runs to the next ` name=` on
   the line, or its end; quoted, as `shlex.join` or a list's `repr()` writes
   an override with a space, to the closing quote -- a secret that itself
   holds ` word=` is cut there), a `repr()` pair

@@ -393,8 +393,9 @@ def _scrub_text(text: str) -> str:
 
 #: The ``name: `` of a ``name: value`` in a log line (or YAML).
 #: Not started inside a name (after a ``.`` or ``-`` of it): a long dotted
-#: line would otherwise be scanned again from each of its parts (#2939).
-_LOG_NAME = re.compile(r"(?<![\w'\".-])([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
+#: line would otherwise be scanned again from each of its parts (#2939); a
+#: leading ``--`` or ``.`` (``--password: x``) is taken in front of the name.
+_LOG_NAME = re.compile(r"(?<![\w'\".-])[+~.-]*([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
 #: The ``name=`` of a ``name=value`` in a log line: an override, a keyword;
 #: with the quote it opens with, if any (``'db.password=a b'``, as
 #: ``shlex.join`` or a list's repr writes an override with a space in it).
