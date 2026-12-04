@@ -2051,3 +2051,46 @@ def test_a_case_whose_config_selects_slurm_is_run_again_here() -> None:
         "scenario=s",
         "launcher=local",
     ]
+
+
+def test_a_secret_quoted_by_an_exception_is_sent_filtered_and_written_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exception's message can quote an override: the sent traceback.txt
+    and the event's exception value filter it, the written traceback.txt
+    keeps it (#2939)."""
+    from sentry_sdk.transport import Transport
+
+    sent: list[Any] = []
+
+    class Recorder(Transport):
+        def capture_envelope(self, envelope: Any) -> None:
+            sent.append(envelope)
+
+    with _installed(tmp_path, monkeypatch):
+        sentry_sdk.get_client().transport.upstream = Recorder()  # type: ignore[union-attr]
+        report = crash_report.capture(_caught("bad db.password=HUNTER5 here"))
+    assert report is not None
+    assert "db.password=HUNTER5" in (report / "traceback.txt").read_text()
+    (envelope,) = sent
+    for item in envelope.items:
+        assert b"HUNTER5" not in item.get_bytes(), item.headers
+    files = {
+        item.headers["filename"]: item.get_bytes().decode()
+        for item in envelope.items
+        if item.type == "attachment"
+    }
+    assert "bad db.password=[Filtered]" in files["traceback.txt"]
+    (value,) = envelope.get_event()["exception"]["values"]
+    assert value["value"] == "bad db.password=[Filtered]"
+
+
+def test_a_long_dotted_log_line_is_scrubbed_in_linear_time() -> None:
+    """_LOG_NAME no longer starts a match inside a dotted name (#2939)."""
+    import time
+
+    line = "a." * 40000 + "password: leak"
+    start = time.monotonic()
+    scrubbed = crash_report._scrub_log_text(line)
+    assert time.monotonic() - start < 2.0
+    assert "leak" not in scrubbed

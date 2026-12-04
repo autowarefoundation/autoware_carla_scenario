@@ -75,7 +75,8 @@ a pair in the ``repr()`` text the SDK writes for what it does not walk, and
 such a key of ``config.yaml`` -- written and sent alike -- and, in the sent
 ``context.json`` and ``repro.sh`` only, such an argument or override
 (``db.password=``, ``+api_token=``; :func:`_scrubbed_context`), and in the
-breadcrumbs' messages and the sent ``log.txt``, such a ``name=value`` or
+breadcrumbs' messages, the exceptions' messages and the sent ``log.txt``
+and ``traceback.txt``, such a ``name=value`` or
 ``name: value`` (:func:`_scrub_log_text`): the files written keep them, to run the case again (:func:`_scrub_dict`,
 :func:`_scrub_text`, :func:`_scrubbed_config_yaml`, :func:`_locals_option`,
 #2725).
@@ -391,7 +392,9 @@ def _scrub_text(text: str) -> str:
 
 
 #: The ``name: `` of a ``name: value`` in a log line (or YAML).
-_LOG_NAME = re.compile(r"(?<![\w'\"])([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
+#: Not started inside a name (after a ``.`` or ``-`` of it): a long dotted
+#: line would otherwise be scanned again from each of its parts (#2939).
+_LOG_NAME = re.compile(r"(?<![\w'\".-])([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
 #: The ``name=`` of a ``name=value`` in a log line: an override, a keyword;
 #: with the quote it opens with, if any (``'db.password=a b'``, as
 #: ``shlex.join`` or a list's repr writes an override with a space in it).
@@ -609,6 +612,9 @@ def _scrub_event(event: Any) -> None:
         for value in values or ():
             if isinstance(value, dict):
                 _scrub_frames(value.get("stacktrace"))
+                # The exception's message, as traceback.txt's (#2939).
+                if isinstance(value.get("value"), str):
+                    value["value"] = _scrub_log_text(value["value"])
     _scrub_frames(event.get("stacktrace"))
     for span in event.get("spans") or ():
         if isinstance(span, dict):
@@ -793,8 +799,9 @@ class _LocalTransport(Transport):
 def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
     """*envelope* with only what :attr:`Settings.send_items` sends, and
     ``context.json`` and ``repro.sh`` with every secret-named argument's value
-    ``[Filtered]`` (:func:`_scrubbed_context`), and ``log.txt`` with every
-    secret-named pair's (:func:`_scrub_log_text`, #2725)."""
+    ``[Filtered]`` (:func:`_scrubbed_context`), and ``log.txt`` and
+    ``traceback.txt`` with every secret-named pair's (:func:`_scrub_log_text`,
+    #2725, #2939)."""
     left_out = settings.items - settings.send_items
     sent = Envelope(headers=dict(envelope.headers))
     context: dict[str, Any] | None = None
@@ -818,8 +825,9 @@ def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
         data = item.get_bytes()
         if name == "context.json" and context is not None:
             data = json.dumps(context, indent=2).encode()
-        elif name == "log.txt":
-            # The file written keeps every line whole (#2725).
+        elif name in ("log.txt", "traceback.txt"):
+            # The file written keeps every line whole (#2725); an exception's
+            # message can quote a secret-named override too (#2939).
             data = _scrub_log_text(data.decode("utf-8", "replace")).encode()
         elif name == "repro.sh":
             if context is None:
