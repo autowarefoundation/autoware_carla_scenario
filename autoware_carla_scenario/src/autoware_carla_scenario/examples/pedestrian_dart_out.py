@@ -56,9 +56,6 @@ logger = logging.getLogger(__name__)
 #: The role the pedestrian answers to.
 PEDESTRIAN_ROLE = EntityRole("pedestrian1")
 
-#: How close to the pass point the ego has to come (m): the width of a lane.
-_PASS_RADIUS_M = DART_OUT_PASS_RADIUS_M
-
 #: How far above the ground a pedestrian's spawn point is (m). CARLA places a
 #: walker by its middle; a point at the road's height puts its feet in a kerb
 #: that stands above the road, and the spawn is refused.
@@ -148,7 +145,7 @@ class PedestrianDartOutScenario(BaseScenario):
         crossing_s = spawn.s + cfg.pedestrian_ahead_m
         beyond_s = crossing_s + cfg.pass_beyond_m
         # Both on the spawn lanelet: a pass point past its end would be
-        # clamped onto the end, nearer the crossing -- within _PASS_RADIUS_M
+        # clamped onto the end, nearer the crossing -- within DART_OUT_PASS_RADIUS_M
         # of it, the run passes before the ego reaches the pedestrian (#2586).
         length = lanelet_length(spawn.lanelet_id)
         if beyond_s > length:
@@ -215,7 +212,10 @@ class PedestrianDartOutScenario(BaseScenario):
         self.register_pass_condition(
             StickyCondition(
                 EntityPositionDistanceCondition(
-                    EGO_ROLE_NAME, beyond, _PASS_RADIUS_M, label="ego_past_crossing"
+                    EGO_ROLE_NAME,
+                    beyond,
+                    DART_OUT_PASS_RADIUS_M,
+                    label="ego_past_crossing",
                 )
             )
         )
