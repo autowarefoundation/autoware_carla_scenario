@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "30.9.36"
+version = "30.9.38"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"

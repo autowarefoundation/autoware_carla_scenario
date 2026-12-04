@@ -57,7 +57,9 @@ class LaneChangeAction(BaseAction):
     :attr:`~autoware_carla_scenario.actions.base.ActionState.RUNNING` until the
     vehicle has actually settled onto the next lane.  That is the signal another
     actor can react to; ``done`` would fire while the car is still straddling
-    the line.
+    the line.  With no such vehicle in the world there is nothing to settle:
+    a run on the default *until* ends, holding the vehicle's lateral domain
+    for its trigger's tick alone, not for the rest of the run (#2898).
 
     The waiting is a :class:`LaneChangeSettledCondition` supplied as the run's
     *until*, so the end of the manoeuvre is written in the same vocabulary as
@@ -103,6 +105,7 @@ class LaneChangeAction(BaseAction):
     _start_after_m: float
     _lane_change_length_m: float
     _settled: LaneChangeSettledCondition
+    _awaits: Optional[BaseCondition]
 
     def __init__(
         self,
@@ -138,11 +141,15 @@ class LaneChangeAction(BaseAction):
                 "lane_change_length_m must be finite and not negative, "
                 f"not {lane_change_length_m!r}"
             )
+        # The default *until*, the vehicle settling, which a run that commands
+        # no lane change drops (:meth:`execute`); a given one is kept.
+        awaits: Optional[BaseCondition] = None
         if until is None:
             settled: BaseCondition = LaneChangeSettledCondition(
                 entity_name, label=f"{label}_settled"
             )
             until = settled
+            awaits = settled
         super().__init__(
             label=label,
             condition=condition,
@@ -160,6 +167,7 @@ class LaneChangeAction(BaseAction):
         self._settled = LaneChangeSettledCondition(
             entity_name, label=f"{label}_settled"
         )
+        self._awaits = awaits
 
     @property
     def needs_tick_loop(self) -> bool:
@@ -196,11 +204,33 @@ class LaneChangeAction(BaseAction):
                 logger.warning(
                     "LaneChangeAction: entity '%s' not found", str(self._entity_name)
                 )
+            if self._awaits is not None:
+                # No lane change to settle: the run ends rather than wait for
+                # ever, and holds the lane for its trigger's tick alone, not
+                # for the rest of the run (#2898).
+                self._until = None
+                self._hold_for_the_trigger_tick()
             return
 
         entity.change_lane(
             world, self._direction, self._start_after_m, self._lane_change_length_m
         )
+
+    def _take_control(self, world: "carla.World", at: float) -> None:
+        """:meth:`BaseAction._take_control`, as a run begins with its *until*
+        back in place: whether the run holds control depends on it."""
+        self._rearm()
+        super()._take_control(world, at)
+
+    def reset(self) -> None:
+        """Back to standby (:meth:`BaseAction.reset`), with the default
+        *until* a run with no entity dropped back in place."""
+        self._rearm()
+        super().reset()
+
+    def _rearm(self) -> None:
+        if self._awaits is not None:
+            self._until = self._awaits
 
     def _stopped(self, world: "carla.World") -> None:
         """Overridden mid-run (:meth:`BaseAction._stop_overridden`), or the
