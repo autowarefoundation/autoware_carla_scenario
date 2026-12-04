@@ -391,20 +391,24 @@ def _scrub_text(text: str) -> str:
     return "".join(out)
 
 
-#: The ``name: `` of a ``name: value`` in a log line (or YAML).
-#: Not started inside a name (after a ``.`` or ``-`` of it): a long dotted
-#: line would otherwise be scanned again from each of its parts (#2939); a
-#: leading ``--`` or ``.`` (``--password: x``) is taken in front of the name,
-#: three at most: an unbounded run made a line of ``+~+~...`` quadratic.
+#: The ``name: `` of a ``name: value`` in a log line (or YAML), with what
+#: leads it (``--password: x``, ``'-password: x'``).  Kept linear (#2939):
+#: a run of leading ``+~.-`` is taken whole only from its start (or from the
+#: quote before it), and a name not started inside one (after its ``.`` or
+#: ``-``); the second branch, with at most three leading characters, takes a
+#: name after another character (``x+password: y``) as the old pattern did.
 _LOG_NAME = re.compile(
-    r"(?<![\w'\".-])[+~.-]{0,3}([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)"
+    r"(?:(?<![\w'\"+~.-])['\"]?[+~.-]*([A-Za-z_][\w.-]*)"
+    r"|(?<![\w'\".-])[+~.-]{0,3}([A-Za-z_][\w.-]*))"
+    r"[ \t]*:[ \t]+(?=\S)"
 )
-#: The ``name=`` of a ``name=value`` in a log line: an override, a keyword
-#: (at most three ``+~-`` in front, which keeps the scan linear, #2939);
+#: The ``name=`` of a ``name=value`` in a log line: an override, a keyword;
 #: with the quote it opens with, if any (``'db.password=a b'``, as
 #: ``shlex.join`` or a list's repr writes an override with a space in it).
+#: Its leading ``+~-`` are taken as :data:`_LOG_NAME`'s are, linearly.
 _LOG_ASSIGN = re.compile(
-    r"(?<![\w'\".\-/@])(['\"]?)[+~-]{0,3}([A-Za-z_][\w.\-/@]*)=(?!=)"
+    r"(?:(?<![\w'\".\-/@+~])(['\"]?)[+~-]*|(?<![\w'\".\-/@])(['\"]?)[+~-]{0,3})"
+    r"([A-Za-z_][\w.\-/@]*)=(?!=)"
 )
 
 
@@ -427,9 +431,9 @@ def _scrub_log_assignments(line: str) -> str:
     out: list[str] = []
     pos = 0
     for assign in _LOG_ASSIGN.finditer(line):
-        if assign.start() < pos or not _key_named_like_a_secret(assign.group(2)):
+        if assign.start() < pos or not _key_named_like_a_secret(assign.group(3)):
             continue
-        quote = assign.group(1)
+        quote = assign.group(1) or assign.group(2)
         if quote:
             closing = line.find(quote, assign.end())
             end = len(line) if closing < 0 else closing
@@ -457,7 +461,7 @@ def _scrub_log_text(text: str) -> str:
     for line in _scrub_text(text).split("\n"):
         line = _scrub_log_assignments(line)
         for match in _LOG_NAME.finditer(line):
-            name = match.group(1)
+            name = match.group(1) or match.group(2)
             if _named_like_a_secret(name) or _named_like_a_secret(
                 name.rsplit(".", 1)[-1]
             ):

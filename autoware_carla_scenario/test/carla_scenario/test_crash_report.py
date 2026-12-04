@@ -2111,6 +2111,10 @@ def test_a_long_dotted_log_line_is_scrubbed_in_linear_time() -> None:
         ("- password: x", "- password: [Filtered]"),
         ("db.password: x", "db.password: [Filtered]"),
         ("x-api-token: y", "x-api-token: [Filtered]"),
+        ("----password: x", "----password: [Filtered]"),
+        ("----password=a b", "----password=[Filtered]"),
+        ("bad line '--password: hunter2'", "bad line '--password: [Filtered]"),
+        ("x+password: y", "x+password: [Filtered]"),
     ],
 )
 def test_a_secret_name_after_a_dash_or_dot_is_filtered(text: str, want: str) -> None:
