@@ -827,9 +827,11 @@ commanded holds them for that tick alone -- so does one that runs on but
 turns out to command nothing past its trigger's tick (a `PlayMotionAction` or
 `SmartPedestrianControllerAction` whose pedestrian is not there, a
 `RoutingAction` whose route is already over, a `LaneChangeAction` whose
-vehicle is not there). An action that fires to command a domain another action
-holds raises `ControlConflictError`, naming both, and commands nothing: the run
-ends in error. So two speed commands to one vehicle
+vehicle is not there, an adversarial action with nothing to carry out: its
+trigger does not hold when its `condition` fires, or there is no path to
+plan). An action that fires to command a domain another action holds raises
+`ControlConflictError`, naming both, and commands nothing: the run ends in
+error. So two speed commands to one vehicle
 in the same tick, or a `SetSpeedAction` while a `WalkStraightAction` that turns
 back is still watching, are errors, while a `LaneChangeAction` beside a running
 `SetSpeedAction` is not.

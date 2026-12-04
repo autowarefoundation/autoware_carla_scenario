@@ -7,6 +7,7 @@ checked ``gate.report`` (#1738), so they pin its output byte for byte.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Optional
 
 import pytest
@@ -22,7 +23,12 @@ from autoware_carla_scenario.gate.evaluate import (
     compare_all,
 )
 from autoware_carla_scenario.gate.record import GateCase, GateRecord
-from autoware_carla_scenario.gate.report import criterion_cell, records_by_scenario
+from autoware_carla_scenario.gate.report import (
+    criterion_cell,
+    path_failures,
+    records_by_scenario,
+    unreadable_markdown,
+)
 
 
 def _rec(
@@ -524,4 +530,26 @@ class TestUnambiguousThresholdRows:
         assert (
             "| max_lateral_spread_m | <= 0.4 | 0.2 | 0.40004 (fail) | regressed |"
             in comparison.to_markdown().replace("**regressed**", "regressed")
+        )
+
+
+class TestUnreadable:
+    def test_nothing_unreadable_lists_nothing(self) -> None:
+        assert path_failures([]) == []
+        assert unreadable_markdown([]) == ""
+
+    def test_an_unreadable_record_is_listed_in_the_json_and_the_markdown(
+        self,
+    ) -> None:
+        failed = [(Path("runs/a/gate.json"), "not JSON")]
+        assert path_failures(failed) == [
+            {"path": "runs/a/gate.json", "reason": "not JSON"}
+        ]
+        assert unreadable_markdown(failed) == (
+            "## Records that could not be read\n"
+            "\n"
+            "1 record(s) could not be read and are not judged "
+            "(scenario-gate exits 2):\n"
+            "\n"
+            "- `runs/a/gate.json`: not JSON"
         )

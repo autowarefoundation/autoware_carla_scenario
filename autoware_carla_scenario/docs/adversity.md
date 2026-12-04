@@ -410,7 +410,9 @@ each other and past `end_s` (#2263). The editor warns of such a zone. The
 warning zone never reaches before `s = 0`, so a zone that starts at 0 or
 before it has none.
 
-`start_s` and `end_s` must be finite, with `end_s` after `start_s`.
+`start_s` and `end_s` must be finite, with `end_s` after `start_s`; a boolean
+is refused for `start_s`, `end_s`, `start_time` and `end_time`, and
+`lanelet_id` must be an integer (not a boolean, a fraction or a string).
 `ConstructionSettings` refuses a number that is not finite, a spacing
 (`spacing`, `warning_zone_spacing`) that is not positive, and a negative
 length, `speed_limit_mph` or `merge_signs`, and a `merge_signs` that is not
