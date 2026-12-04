@@ -1175,7 +1175,7 @@ uv run scenario scenario=intersection_passing/straight \
   ego.initial_speed_kmh=30.0
 
 # Override scenario-specific parameters
-uv run scenario scenario=intersection_passing/straight scenario.timeout_seconds=15.0
+uv run scenario scenario=intersection_passing/straight scenario.timeout_seconds=30.0
 
 # Change Traffic Manager port
 uv run scenario scenario=intersection_passing/straight traffic_manager.port=8200

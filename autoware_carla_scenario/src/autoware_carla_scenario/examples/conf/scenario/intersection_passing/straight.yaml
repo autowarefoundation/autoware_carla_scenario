@@ -12,8 +12,10 @@ scenario:
   turn_direction: straight
   expected_route_lanelet_ids: [460, 265]
   pass_on_last_lanelet: false
-  # 25 m to the stop line, the junction, and onto the lane beyond it.
-  timeout_seconds: 15.0
+  # 25 m to the stop line, the junction, and onto the lane beyond it. The
+  # TrafficManager slows to 15 km/h near a traffic light even on green, so
+  # the run takes about 16 s; 25 s leaves headroom.
+  timeout_seconds: 25.0
   # Below the 5 km/h it starts at: "does not stop", not "never dips at all".
   min_speed_kmh: 3.0
   speed_check_delay_seconds: 0.3
