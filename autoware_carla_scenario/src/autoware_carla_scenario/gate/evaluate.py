@@ -584,9 +584,11 @@ def compare(
     warnings: list[str] = []
     # The parameters either side drew: a baseline recorded before drawn
     # parameters were told apart pairs with a candidate recorded after, in
-    # each side's case coverage as in the cases that changed (#2813, #2890).
+    # the baseline's case coverage as in the cases that changed (#2813,
+    # #2890).  The candidate is judged as it would be alone: a parameter the
+    # baseline drew and the candidate enumerates stays part of its cases.
     drawn = drawn_names([*baseline, *candidate])
-    after = judge(candidate, gate, drawn) if candidate else None
+    after = judge(candidate, gate) if candidate else None
     used = gate if gate is not None else (after.gate if after is not None else None)
     before = judge(baseline, used, drawn) if baseline else None
     if gate is None and after is not None and before is not None:
