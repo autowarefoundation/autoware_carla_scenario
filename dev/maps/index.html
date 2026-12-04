@@ -2753,7 +2753,13 @@ the path of a remote repository (write one as <code>%40</code>:
 <code>https://example.com/o/a%40b@v1</code>).</p>
 <p>A ref must be a name <code>git check-ref-format</code> accepts (a branch, a tag,
 <code>refs/...</code>, <code>HEAD</code>, or a full or abbreviated commit hash), and it may not begin
-with <code>-</code>, which git would read as an option. So no space, control character,
+with <code>-</code>, which git would read as an option. It may not contain <code>@</code> or <code>#</code>
+either, though git allows both: a remote source's URI could not hold them, and
+a page URL whose branch has one, encoded (<code>/tree/a%40b/...</code>, #2930) or not
+(<code>/tree/a@b/...</code>, which would read as <code>@b/...</code>, #2932), is refused rather than
+recorded as another repository or ref. So is an <code>@ref</code> written straight after
+a page URL's own ref (<code>/tree/main@v1</code>): put it after a <code>/</code>
+(<code>/tree/main/@v1</code>, <code>/tree/main/maps/T@v1</code>) or on the repository URL. So no space, control character,
 <code>~</code>, <code>^</code>, <code>:</code>, <code>?</code>, <code>*</code>, <code>[</code>, <code>\</code>, <code>..</code> or <code>@{</code>; no empty, leading or
 trailing <code>/</code>; no trailing <code>.</code>; and no <code>/</code>-separated part that begins with <code>.</code>
 or ends in <code>.lock</code>. A repository may not begin with <code>-</code> either, and an <code>@</code>
@@ -3295,7 +3301,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 03:34:35 UTC"><span class="timeago" datetime="2026-12-03T03:34:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 03:34:35 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 18:36:55 UTC"><span class="timeago" datetime="2026-12-04T18:36:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 18:36:55 UTC">2026-12-04</span>
   </span>
 
     
