@@ -331,7 +331,15 @@ def _coverage_criteria(
             errors.append(f"{path}: the coverage file {record.path} names is missing")
     report = None
     if paths:
-        documents = load_coverage_files(paths)
+        # One file at a time: the loader lets a RecursionError (JSON nested
+        # too deep for the decoder) through, which would end the whole read;
+        # such a file is as unreadable as a corrupt one (#2955).
+        documents = load_coverage_files([])
+        for coverage_path in paths:
+            try:
+                documents.extend(load_coverage_files([coverage_path]))
+            except RecursionError:
+                continue
         read = {p.resolve() for p, _ in documents}
         errors.extend(
             f"{p}: the coverage file cannot be read"

@@ -1046,7 +1046,11 @@ class TestCli:
         path.write_text(path.read_text().replace('"Left turn"', '"\\ud800"'))
         assert main([str(base), str(cand)]) == EXIT_ERROR
 
-    @pytest.mark.parametrize("content", [b"{", b"\xff", b"[1]"])
+    @pytest.mark.parametrize(
+        "content",
+        # The last nested too deep for the decoder (#2955).
+        [b"{", b"\xff", b"[1]", b"[" * 100_000 + b"]" * 100_000],
+    )
     def test_a_corrupt_coverage_file_exits_2(
         self, tmp_path: Path, capsys: Any, content: bytes
     ) -> None:

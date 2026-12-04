@@ -161,7 +161,7 @@ def _slurm_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
     unreadable: Optional[str] = None
     try:
         cases = layout.read_manifest().cases()
-    except (KeyError, OSError, TypeError, ValueError) as exc:
+    except (KeyError, OSError, RecursionError, TypeError, ValueError) as exc:
         unreadable = f"{layout.manifest}: the SLURM manifest cannot be read ({exc})"
         return unrecorded, 0, unreadable
     for case in cases:
@@ -173,14 +173,19 @@ def _slurm_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
             )
             none: list[str] = []
             return none, 0, unreadable
-        record = layout.read_result(index)
+        try:
+            record = layout.read_result(index)
+        except RecursionError:
+            # Nested too deep for the decoder: as unreadable as an outcome
+            # that is not JSON, so the case has none (#2955).
+            record = None
         stale = False
         if record is not None:
             # Typed through a local: Codon 0.19 keeps the Optional otherwise.
             outcome: CaseOutcome = record
             try:
                 stale = stale_reason(layout, index, outcome) is not None
-            except (OSError, TypeError, ValueError) as exc:
+            except (OSError, RecursionError, TypeError, ValueError) as exc:
                 # Named by their directory, not the manifest: the line
                 # says to repair the file it names.
                 records = layout.root / "submissions"
