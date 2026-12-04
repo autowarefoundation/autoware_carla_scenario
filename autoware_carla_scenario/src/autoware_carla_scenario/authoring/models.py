@@ -221,6 +221,25 @@ class _Node(BaseModel):
     )
 
 
+def _refuse_bool(value: Any) -> Any:
+    """Refuse ``true`` / ``false`` for a number, which pydantic reads as 1 / 0.
+
+    The route search refuses them too (``route.model.parse_route_search``).
+    """
+    if isinstance(value, bool):
+        raise ValueError("must be a number, not a boolean")
+    return value
+
+
+def _refuse_bool_items(value: Any) -> Any:
+    """Refuse ``true`` / ``false`` among a list of numbers (ids), as
+    :func:`_refuse_bool` does one (#2914)."""
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _refuse_bool(item)
+    return value
+
+
 def _number_or_expression(value: Any) -> Any:
     """Keep a ``${expr}`` text as written; read any other text as a number.
 
@@ -229,8 +248,10 @@ def _number_or_expression(value: Any) -> Any:
     author wrote it, and :func:`~.parameters.resolve_document` replaces it
     with its number when the scenario is compiled.  ``"30"`` is still the
     number 30, as it was when the field was a plain float; a word that is
-    neither is refused as a float field refuses it.
+    neither is refused as a float field refuses it, and so is a boolean,
+    which pydantic would read as 1 / 0 (#2914).
     """
+    _refuse_bool(value)
     if isinstance(value, str):
         if is_expression(value):
             return value.strip()
@@ -442,6 +463,8 @@ class SValue(_Node):
     value: float = 0.0
     binding: Optional[BindingRef] = None
 
+    _not_a_bool = field_validator("value", mode="before")(_refuse_bool)
+
 
 class LaneletChoice(_Node):
     """How one lanelet-valued slot gets its lanelet.
@@ -539,6 +562,10 @@ class SpawnSpec(LaneletChoice):
     #: the ego, which the run is measured on from the first tick.
     hidden: bool = False
 
+    _not_bools = field_validator("lanelet_id", "t", "heading", mode="before")(
+        _refuse_bool
+    )
+
     @property
     def heading_deg(self) -> float:
         """:attr:`heading` in degrees, as the editor shows it."""
@@ -567,6 +594,8 @@ class GoalSpec(LaneletChoice):
 
     lanelet_id: int = 0
     s: float = 0.0
+
+    _not_bools = field_validator("lanelet_id", "s", mode="before")(_refuse_bool)
 
 
 #: An entity's ``vehicle_type`` that names no blueprint: for a vehicle, the
@@ -637,6 +666,8 @@ class EntitySize(_Node):
 
     length: float = Field(gt=0.0)
     width: float = Field(gt=0.0)
+
+    _not_bools = field_validator("length", "width", mode="before")(_refuse_bool)
 
 
 class Entity(_Node):
@@ -869,6 +900,8 @@ class VertexCondition(_Node):
     vertex: int = Field(ge=1)
     condition: ConditionNode
 
+    _not_a_bool = field_validator("vertex", mode="before")(_refuse_bool)
+
 
 class ActionNode(_Node):
     """Something an actor does, gated by an optional trigger condition.
@@ -1074,6 +1107,9 @@ class SignalGroupRef(_Node):
     _strip_conflicts = field_validator("conflicts_with", mode="before")(
         classmethod(lambda cls, v: _strip_signal_names(v))
     )
+    _ids_not_bools = field_validator("lanelet2_regulatory_element_ids", mode="before")(
+        _refuse_bool_items
+    )
 
 
 class SignalStateRef(_Node):
@@ -1106,6 +1142,9 @@ class SignalStateRef(_Node):
     _lower_state = field_validator("state", mode="before")(
         classmethod(lambda cls, v: _lower_signal_state(v))
     )
+    _id_not_a_bool = field_validator("lanelet2_regulatory_element_id", mode="before")(
+        _refuse_bool
+    )
 
 
 class SignalPhaseRef(_Node):
@@ -1125,6 +1164,8 @@ class SignalPhaseRef(_Node):
     name: str
     duration_seconds: float = 10.0
     states: list[SignalStateRef] = Field(default_factory=list)
+
+    _not_a_bool = field_validator("duration_seconds", mode="before")(_refuse_bool)
 
     _strip_name = field_validator("name", mode="before")(
         classmethod(lambda cls, v: _strip_signal_name(v))
@@ -1164,6 +1205,8 @@ class SignalControllerRef(_Node):
     delay_seconds: float = 0.0
     reference: Optional[str] = None
 
+    _not_a_bool = field_validator("delay_seconds", mode="before")(_refuse_bool)
+
     _strip_names = field_validator("name", "reference", mode="before")(
         classmethod(lambda cls, v: _strip_signal_name(v))
     )
@@ -1201,6 +1244,10 @@ class MapRef(_Node):
     #: storyboard does -- it runs underneath it -- but it is this scenario's to
     #: choose; see :class:`SignalControllerRef`.
     traffic_signal_controllers: list[SignalControllerRef] = Field(default_factory=list)
+
+    _ids_not_bools = field_validator("no_3d_model_lanelet_ids", mode="before")(
+        _refuse_bool_items
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1330,16 +1377,6 @@ def _tristate_from_yaml(value: Any) -> Any:
     return value
 
 
-def _refuse_bool(value: Any) -> Any:
-    """Refuse ``true`` / ``false`` for a number, which pydantic reads as 1 / 0.
-
-    The route search refuses them too (``route.model.parse_route_search``).
-    """
-    if isinstance(value, bool):
-        raise ValueError("must be a number, not a boolean")
-    return value
-
-
 def _require_expression(value: str) -> str:
     """Keep a text that is a ``${expr}``; refuse any other."""
     if not is_expression(value):
@@ -1446,6 +1483,7 @@ class JunctionPath(_Node):
     _yes_no = field_validator("crosses", mode="before")(
         classmethod(lambda cls, v: _tristate_from_yaml(v))
     )
+    _path_not_a_bool = field_validator("path", mode="before")(_refuse_bool)
 
 
 class JunctionSegment(_Node):
@@ -1638,6 +1676,8 @@ class GateCoverageItem(_Node):
     item: str = Field(min_length=1)
     min: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
 
+    _not_a_bool = field_validator("min", mode="before")(_refuse_bool)
+
 
 class GateSpec(_Node):
     """When a logical scenario passes as a whole: its gate.
@@ -1708,6 +1748,17 @@ class GateSpec(_Node):
         if isinstance(value, bool):
             raise ValueError("must be a whole number, not a boolean")
         return value
+
+    # ``min_success_rate: true`` read as 1.0 asked every run to pass (#2914).
+    _shares_not_bools = field_validator(
+        "min_success_rate",
+        "min_case_coverage",
+        "min_scenario_coverage",
+        "min_odd_coverage",
+        "max_lateral_spread_m",
+        "max_speed_spread_mps",
+        mode="before",
+    )(_refuse_bool)
 
     @property
     def judges_consistency(self) -> bool:
@@ -1848,6 +1899,8 @@ class ScenarioDocument(_Node):
     #: defaults only.
     sweep: Optional[DocumentSweep] = None
     ui: UiLayout = Field(default_factory=UiLayout)
+
+    _version_not_a_bool = field_validator("version", mode="before")(_refuse_bool)
 
     @field_validator("id")
     @classmethod
