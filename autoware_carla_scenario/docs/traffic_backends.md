@@ -786,9 +786,10 @@ log says why, once each time the entity becomes mesoscopic. The parts that are t
   through. Nobody overtakes within a road: a vehicle is held a jam spacing
   behind the one `lanes` places ahead of it in the queue, so a faster one
   catches a slower one up and follows it at its speed, and drives on from
-  there once that one leaves the model (#2928). It knows no simulator: a backend builds it from its own roads
-  (`MesoLink`), moves a vehicle in when it becomes mesoscopic and reads where
-  it is to decide when to bring it back.
+  there once that one leaves the model (#2928). It knows no simulator: a
+  backend builds it from its own roads (`MesoLink`), moves a vehicle in when
+  it becomes mesoscopic and reads where it is to decide when to bring it
+  back.
 - `traffic.sumo.mesosim.SumoMesoscopicTraffic` has the same interface over
   SUMO's own mesoscopic simulation: a second SUMO, started with `--mesosim`
   on the same network, whose vehicles are the ones taken out of the
