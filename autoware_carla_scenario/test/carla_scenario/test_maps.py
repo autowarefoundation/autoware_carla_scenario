@@ -669,12 +669,17 @@ class TestMapSource:
             "https://github.com/o/r/tree/a@b/maps/T",
             "https://github.com/o/r/tree/main@v1",
             "https://gitlab.com/g/r/-/tree/a@b/maps/T",
+            "https://github.com/o/r/blob/a@b/maps/T/map.osm",
+            "https://huggingface.co/datasets/o/r/resolve/a@b/maps/T",
+            "https://bitbucket.org/o/r/src/a@b/maps/T",
+            "https://codeberg.org/o/r/src/branch/a@b/maps/T",
+            "git+https://github.com/o/r/tree/main@v1#maps/T",
         ],
     )
     def test_refuses_an_at_inside_a_page_url_s_ref(self, uri: str) -> None:
         """Read as ``@ref``, ``/tree/a@b/maps/T`` named the ref ``b/maps/T``
         at the repository root (#2932)."""
-        with pytest.raises(MapSourceError, match="inside the ref of the page URL"):
+        with pytest.raises(MapSourceError, match="has an '@' inside the ref it names"):
             MapSource.parse(uri)
 
     def test_an_explicit_ref_after_a_page_url_s_path_or_slash_is_kept(self) -> None:
