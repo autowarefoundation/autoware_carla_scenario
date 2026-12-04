@@ -3,8 +3,9 @@
 The parts of :mod:`.evaluate` that read only the checked :mod:`.criteria`
 types and the per-run records (:mod:`.record`): a verdict's and a
 comparison's Markdown, a criterion's cell in a comparison, the criteria and
-the cases compared from a baseline's runs to a candidate's, and the records
-grouped by scenario.  :mod:`.evaluate`'s ``GateVerdict`` and
+the cases compared from a baseline's runs to a candidate's, the records
+grouped by scenario, and the records and outputs that could not be read or
+written, as the JSON and the Markdown list them.  :mod:`.evaluate`'s ``GateVerdict`` and
 ``GateComparison`` hold a pydantic ``GateSpec`` and delegate to these.  See
 ``docs/gate.md``.
 """
@@ -30,8 +31,8 @@ __all__ = [
     "comparison_markdown",
     "criterion_cell",
     "criterion_changes",
+    "path_failures",
     "records_by_scenario",
-    "unreadable_failures",
     "unreadable_markdown",
     "verdict_markdown",
 ]
@@ -286,7 +287,7 @@ def records_by_scenario(
     return groups
 
 
-def unreadable_failures(failed: Sequence[tuple[Path, str]]) -> list[dict[str, str]]:
+def path_failures(failed: Sequence[tuple[Path, str]]) -> list[dict[str, str]]:
     """``(path, why)`` pairs -- the records that could not be read, the
     outputs that could not be written -- as the JSON report lists them."""
     return [{"path": str(path), "reason": reason} for path, reason in failed]

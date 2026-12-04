@@ -91,7 +91,7 @@ from .report import (
     comparison_markdown,
     criterion_changes,
     records_by_scenario,
-    unreadable_failures,
+    path_failures,
     unreadable_markdown,
     verdict_markdown,
 )
@@ -869,8 +869,8 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
         # unaffected: what could not be read or written, and the exit code
         # (2 when the JSON itself cannot be written, which then does not
         # exist).
-        payload["unreadable_records"] = unreadable_failures(unread_records)
-        payload["unwritable_outputs"] = unreadable_failures(unwritable)
+        payload["unreadable_records"] = path_failures(unread_records)
+        payload["unwritable_outputs"] = path_failures(unwritable)
         payload["exit_code"] = code
         _write_output(args.json, json.dumps(payload, indent=2), unwritable)
     for path, reason in unwritable:
