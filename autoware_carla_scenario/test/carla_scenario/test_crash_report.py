@@ -1884,6 +1884,10 @@ def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
     event = {"extra": {"sys.argv": list(argv)}}
     crash_report._scrub_event(event)
     assert event["extra"]["sys.argv"][2] == "db.password=[Filtered]"
+    # The message of a captured log record is scrubbed as the log is.
+    logged = {"extra": {"message": "boom db.password=correct horse battery"}}
+    crash_report._scrub_event(logged)
+    assert logged["extra"]["message"] == "boom db.password=[Filtered]"
 
 
 @pytest.mark.parametrize(
@@ -1899,6 +1903,21 @@ def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
             "case db.password=correct horse battery seed=3",
             "case db.password=[Filtered] seed=3",
         ),
+        # Quoted, as shlex.join or a list's repr writes it: to the quote.
+        (
+            "Submitting: sbatch run 'db.password=correct horse battery' x=1",
+            "Submitting: sbatch run 'db.password=[Filtered]' x=1",
+        ),
+        (
+            "overrides: ['db.password=correct horse battery', 'x=1']",
+            "overrides: ['db.password=[Filtered]', 'x=1']",
+        ),
+        (
+            '{"overrides": ["db.password=correct horse battery"]}',
+            '{"overrides": ["db.password=[Filtered]"]}',
+        ),
+        # A comparison is no assignment.
+        ("assert token==expected failed", "assert token==expected failed"),
     ],
 )
 def test_a_secret_assignment_of_the_log_is_filtered_to_its_line_s_end(

@@ -392,8 +392,10 @@ def _scrub_text(text: str) -> str:
 
 #: The ``name: `` of a ``name: value`` in a log line (or YAML).
 _LOG_NAME = re.compile(r"(?<![\w'\"])([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
-#: The ``name=`` of a ``name=value`` in a log line: an override, a keyword.
-_LOG_ASSIGN = re.compile(r"(?<![\w'\".\-/@])[+~-]*([A-Za-z_][\w.\-/@]*)=")
+#: The ``name=`` of a ``name=value`` in a log line: an override, a keyword;
+#: with the quote it opens with, if any (``'db.password=a b'``, as
+#: ``shlex.join`` or a list's repr writes an override with a space in it).
+_LOG_ASSIGN = re.compile(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)")
 
 
 def _key_named_like_a_secret(key: str) -> bool:
@@ -410,14 +412,20 @@ _NEXT_ASSIGN = re.compile(r"\s[+~-]*[A-Za-z_][\w.\-/@]*=")
 
 def _scrub_log_assignments(line: str) -> str:
     """*line* with the value of every secret-named ``name=`` in it
-    ``[Filtered]`` up to the next `` name=`` or the line's end."""
+    ``[Filtered]`` up to the next `` name=`` or the line's end; or, quoted,
+    up to the closing quote."""
     out: list[str] = []
     pos = 0
     for assign in _LOG_ASSIGN.finditer(line):
-        if assign.start() < pos or not _key_named_like_a_secret(assign.group(1)):
+        if assign.start() < pos or not _key_named_like_a_secret(assign.group(2)):
             continue
-        following = _NEXT_ASSIGN.search(line, assign.end())
-        end = len(line) if following is None else following.start()
+        quote = assign.group(1)
+        if quote:
+            closing = line.find(quote, assign.end())
+            end = len(line) if closing < 0 else closing
+        else:
+            following = _NEXT_ASSIGN.search(line, assign.end())
+            end = len(line) if following is None else following.start()
         out.append(line[pos : assign.end()])
         out.append(_FILTERED)
         pos = end
@@ -581,6 +589,9 @@ def _scrub_event(event: Any) -> None:
         extra["sys.argv"] = [
             _scrub_argument(a) if isinstance(a, str) else a for a in extra["sys.argv"]
         ]
+    if isinstance(extra, dict) and isinstance(extra.get("message"), str):
+        # The message of a captured log record, scrubbed as the log is.
+        extra["message"] = _scrub_log_text(extra["message"])
     _scrub_dict(event.get("user"))
     _scrub_dict(event.get("contexts"))
     crumbs = event.get("breadcrumbs")

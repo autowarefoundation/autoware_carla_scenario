@@ -231,8 +231,11 @@ The rule applies to:
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
   the sent `repro.sh`, written again from that, says to put the values back;
-- the breadcrumbs' messages, and the sent `log.txt`: a `name=value` (whose
-  value runs to the next ` name=` on the line, or its end), a `repr()` pair
+- the breadcrumbs' messages, the message of a captured log record, and the
+  sent `log.txt`: a `name=value` (whose value runs to the next ` name=` on
+  the line, or its end; quoted, as `shlex.join` or a list's `repr()` writes
+  an override with a space, to the closing quote -- a secret that itself
+  holds ` word=` is cut there), a `repr()` pair
   as above, or a `name: value` (whose value runs to the end of the line)
   named like a secret, such as a logged `db.password=...` of a sweep case;
 - `config.yaml`, whose values under a key named like a secret become
