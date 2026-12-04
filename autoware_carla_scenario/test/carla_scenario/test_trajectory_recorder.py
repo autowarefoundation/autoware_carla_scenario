@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -166,6 +167,38 @@ def _lines(path: Path) -> list[dict]:
         _validator().validate(record)
         _draft7_validator().validate(record)
     return records
+
+
+#: The counts the schema's description may spell out.
+_COUNT_WORDS = {
+    f"{tens}-{unit}" if unit else tens: 10 * t + u
+    for t, tens in [(2, "twenty"), (3, "thirty")]
+    for u, unit in enumerate(
+        ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+    )
+}
+
+
+def test_the_schema_s_description_counts_its_records() -> None:
+    # Code generators copy the description into the types (#2883).
+    schema = _validator().schema
+    match = re.search(r"one of ([a-z-]+) records", schema["description"])
+    assert match, schema["description"]
+    assert _COUNT_WORDS.get(match.group(1)) == len(schema["oneOf"]), match.group(0)
+    assert len(schema["discriminator"]["mapping"]) == len(schema["oneOf"])
+
+
+def test_the_schema_s_adversity_kinds_are_every_adversity_kind() -> None:
+    # A run may log any kind NADE samples (#2886).
+    from autoware_carla_scenario.adversity.triggers import AdversityKind
+
+    defs = _validator().schema["$defs"]
+    (record,) = [
+        d
+        for d in defs.values()
+        if d.get("properties", {}).get("type", {}).get("const") == "adversity"
+    ]
+    assert set(record["properties"]["kind"]["enum"]) == {k.value for k in AdversityKind}
 
 
 def test_the_schema_is_a_valid_2020_12_schema() -> None:
@@ -356,6 +389,31 @@ def test_the_rear_axle_is_the_one_a_driver_entity_offered(tmp_path: Path) -> Non
     recorder.close()
     rear_axles = [r for r in _lines(recorder.path) if r["type"] == "rear_axle"]
     assert rear_axles == [{"type": "rear_axle", "id": 1, "offset": -1.4}]
+
+
+def test_an_ego_box_of_a_nan_length_writes_no_rear_axle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CARLA may report a box NaN long: the rear axle is then unknown, and no
+    record says otherwise -- an ``offset: null`` fails the schema and the
+    T4Scene readers (#2887), which take the ego's origin without one."""
+    from autoware_carla_scenario import ego_base_link, t4
+    from autoware_carla_scenario.t4_scene.convert import trajectory_log_to_t4_scene
+
+    monkeypatch.setattr(ego_base_link, "_OFFSET_M", None)
+    monkeypatch.setattr(t4, "_driver_rear_axle", None)
+    monkeypatch.setattr(t4, "_active", None)
+    world = _World()
+    world.actors[1].bounding_box.extent = _vec(float("nan"), 1.07, 0.77)
+    recorder = TrajectoryRecorder(tmp_path / "s.trajectory.jsonl")
+    recorder.start(world)
+    for step in range(3):
+        world.snapshot = [_ActorSnapshot(1, 0.5 * step, 10.0)]
+        recorder.record(world, 0.05 * step)
+        world.frame += 1
+    recorder.close()
+    assert not [r for r in _lines(recorder.path) if r["type"] == "rear_axle"]
+    trajectory_log_to_t4_scene(recorder.path, with_map=False)
 
 
 def test_the_rear_axle_is_the_t4_datasets_driver_override(
