@@ -182,9 +182,13 @@ def enumerate_values(
     """
     combos: list[dict[str, float]] = [{}]
     for key, distribution in enumerated.items():
-        combos = [
-            {**combo, key: value} for combo in combos for value in distribution.values
-        ]
+        grown: list[dict[str, float]] = []
+        for combo in combos:
+            for value in distribution.values:
+                extended = dict(combo)
+                extended[key] = value
+                grown.append(extended)
+        combos = grown
     return combos
 
 
