@@ -2913,6 +2913,30 @@ def test_a_field_reading_a_measured_condition_is_not_drawn(drawn: str) -> None:
             assert cloudiness > 80.0  # the config's 10 mm/h clouds the sky
 
 
+def test_no_effect_follows_from_a_field_a_knob_writes_that_is_no_effect() -> None:
+    """The rain's knob writes CARLA's precipitation, which the cloudiness
+    reads, though the precipitation is no effect here (the sky is the only
+    drawn cause): the case writes no cloudiness, which the sampler would draw
+    from no rain; the runner works it out from the rain the case has (#2895)."""
+    from autoware_carla_scenario.odd.backend import weather_effects
+    from autoware_carla_scenario.weather_rules import resolve_environment
+
+    (cloud,) = [a for a in default_odd().attributes if a.name == _CLOUD]
+    odd = OddDefinition(
+        "sky_and_rain",
+        [cloud, OddAttribute("environment.rain", rain, values=INTENSITY_LEVELS)],
+    )
+
+    assert weather_effects(odd) == []
+    for case in OddSampler(odd, seed=2).sample(10):
+        environment = _environment_of(case.overrides)
+        assert "cloudiness" not in environment
+        assert "precipitation" in environment
+        if environment["cloud_cover"] == "clear" and environment["precipitation"]:
+            # Rain clouds a clear sky: the rules' cloudiness, not one of none.
+            assert resolve_environment(environment)["cloudiness"] > 10.0
+
+
 def test_a_backend_naming_some_input_knobs_keeps_the_built_in_others() -> None:
     """A backend's ``rule_input_knobs`` naming one input leaves the others'
     built-in knobs: the default ODD's other conditions still draw their
