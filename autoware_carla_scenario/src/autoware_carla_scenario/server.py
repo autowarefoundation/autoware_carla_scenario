@@ -1,22 +1,31 @@
-"""CARLA UE5 server lifecycle management."""
+"""Simulator server lifecycle management: CARLA UE5, or mini-carla.
+
+``server.backend`` picks the simulator :class:`CarlaServerManager` launches
+when none answers: ``carla`` (``CarlaUnreal.sh``) or ``mini_carla``, the
+rendering-free traffic simulator released with typesafe_carla (the
+``mini-carla`` extra's executable; docs/mini_carla.md).
+"""
 
 from __future__ import annotations
 
 import atexit
+import importlib.metadata
 import logging
 import os
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
-from typing import ClassVar, List, Optional
+from typing import ClassVar, Dict, List, Optional
 
 import typesafe_carla.carla as carla
 
 from .carla_install_paths import installed_executable
-from .carla_release import client_server_mismatch
+from .carla_release import backend_client_problem, client_server_mismatch
 from .dotenv_file import load_run_dotenv
 
 # The run's own ``.env`` (the nearest one from the working directory up); the
@@ -25,6 +34,76 @@ from .dotenv_file import load_run_dotenv
 load_run_dotenv()
 
 logger = logging.getLogger(__name__)
+
+#: ``server.backend``: CARLA UE5, launched through ``CarlaUnreal.sh``.
+BACKEND_CARLA = "carla"
+#: ``server.backend``: mini-carla, the ``mini-carla`` extra's simulator.
+BACKEND_MINI_CARLA = "mini_carla"
+#: Every ``server.backend``.
+BACKENDS = (BACKEND_CARLA, BACKEND_MINI_CARLA)
+
+#: The variable naming the mini-carla executable to run, as the mini_carla
+#: launcher reads it; unset, the one the wheel installed beside this
+#: interpreter, else the one on ``PATH``.
+MINI_CARLA_BIN_ENV = "MINI_CARLA_BIN"
+_MINI_CARLA_BINARY = "mini-carla"
+
+
+def check_backend(backend: str) -> None:
+    """Refuse a ``server.backend`` that is none of :data:`BACKENDS`."""
+    if backend not in BACKENDS:
+        raise ValueError(
+            f"server.backend must be one of {', '.join(BACKENDS)} (got {backend!r})"
+        )
+
+
+def mini_carla_executable() -> Optional[Path]:
+    """The mini-carla executable: ``MINI_CARLA_BIN``, else the one installed
+    beside this interpreter (the ``mini-carla`` extra's wheel puts it in the
+    environment's ``bin``), else the one on ``PATH``; ``None`` when there is
+    none."""
+    configured = os.environ.get(MINI_CARLA_BIN_ENV, "")
+    if configured:
+        return Path(configured)
+    beside = Path(sys.executable).parent / _MINI_CARLA_BINARY
+    if beside.is_file():
+        return beside
+    found = shutil.which(_MINI_CARLA_BINARY)
+    if found is not None:
+        return Path(found)
+    return None
+
+
+def mini_carla_version_problem() -> Optional[str]:
+    """Say what is wrong with the installed mini-carla, or ``None``.
+
+    mini-carla is released with typesafe-carla under the same version and
+    tested against that client only, so the two distributions must agree.
+    Unchecked when ``MINI_CARLA_BIN`` names the executable (a source build).
+    """
+    if os.environ.get(MINI_CARLA_BIN_ENV, ""):
+        return None
+    try:
+        simulator = importlib.metadata.version("mini-carla")
+    except importlib.metadata.PackageNotFoundError:
+        return (
+            "server.backend=mini_carla, but mini-carla is not installed: install "
+            "the framework's `mini-carla` extra "
+            "(autoware-carla-scenario[mini-carla]), or set "
+            f"{MINI_CARLA_BIN_ENV} to the simulator's executable."
+        )
+    try:
+        client = importlib.metadata.version("typesafe-carla")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    if simulator != client:
+        return (
+            f"mini-carla {simulator} is installed beside typesafe-carla {client}: "
+            "the simulator is released with the client under the same version and "
+            f"tested against that one only. Install mini-carla=={client} (the "
+            "framework's `mini-carla` extra pins both)."
+        )
+    return None
 
 
 def fog_density_scale_args(scale: float) -> List[str]:
@@ -282,9 +361,13 @@ class CarlaServerManager:
     timeout: float
     extra_args: List[str]
     reuse_if_running: bool
+    backend: str
+    mini_carla_maps_dir: Optional[str]
     _process: Optional[subprocess.Popen[bytes]]
     _reused: bool
     _launcher: Optional[Path]
+    _maps: Dict[str, str]
+    _work_dir: Optional[str]
 
     def __init__(
         self,
@@ -293,6 +376,8 @@ class CarlaServerManager:
         timeout: float = 120.0,
         extra_args: Optional[List[str]] = None,
         reuse_if_running: bool = True,
+        backend: str = BACKEND_CARLA,
+        mini_carla_maps_dir: Optional[str] = None,
     ) -> None:
         """Initialize the server manager.
 
@@ -313,7 +398,22 @@ class CarlaServerManager:
                 launching a new process if a CARLA server is already
                 reachable on *host*:*port*.  :meth:`stop` is also a no-op
                 in that case so the externally-managed server is left alive.
+            backend: The simulator launched (:data:`BACKENDS`): ``"carla"``
+                (``CarlaUnreal.sh``, with *extra_args*) or ``"mini_carla"``
+                (the ``mini-carla`` executable, which takes none of them; it
+                serves the maps :meth:`serve_map` names and those in
+                *mini_carla_maps_dir*).
+            mini_carla_maps_dir: With ``backend="mini_carla"``, a directory
+                of ``<Name>.xodr`` maps the simulator offers too.
+
+        Raises:
+            ValueError: If *backend* is none of :data:`BACKENDS`.
         """
+        check_backend(backend)
+        self.backend = backend
+        self.mini_carla_maps_dir = mini_carla_maps_dir
+        self._maps = {}
+        self._work_dir = None
         self.host = _unbracketed_host(host)
         self.port = port
         self.timeout = timeout
@@ -403,44 +503,37 @@ class CarlaServerManager:
                     "choose another server.port."
                 )
 
-        # Refused before anything is launched: a server told to listen
-        # elsewhere would never answer where it is waited for.
-        _check_rpc_port_args(self.extra_args, self.port)
-        exe_path = self.executable()
-        if exe_path is None:
-            raise RuntimeError(
-                f"No CARLA server to use at {_host_port(self.host, self.port)}: "
-                f"'{self.ENV_VAR}' is not set and no CARLA is installed. Start the "
-                "server (on an x86_64 host if this machine is not one, then point "
-                "server.host at it), run `scenario-setup` to download one, or set "
-                f"{self.ENV_VAR} to the path of CarlaUnreal.sh."
-            )
-        if not exe_path.exists():
-            raise RuntimeError(f"CARLA executable not found: {exe_path}")
+        exe_path = self._launcher_path()
         self._launcher = exe_path
-
-        cmd = [str(exe_path)] + self.extra_args
-        # The server listens where the client will look for it.  Spelled
-        # exactly so, even when extra_args names the same port otherwise
-        # (-CARLA-RPC-PORT=, a leading zero): it is the marker the SLURM
-        # cleanup finds this server's processes by (slurm.ports, slurm.scripts).
-        rpc_port_arg = f"{_RPC_PORT_ARG}{self.port}"
-        if rpc_port_arg not in self.extra_args:
-            cmd.append(rpc_port_arg)
-        # Without a display UE crashes opening its window; it renders off-screen then.
-        headless = not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-        if headless and "-RenderOffScreen" not in self.extra_args:
-            cmd.append("-RenderOffScreen")
+        cmd = self._launch_command(exe_path)
         # start_new_session=True puts the watchdog, CarlaUnreal.sh and all its
         # children (the actual UE5 binary) into a new process group so that
         # stop() can kill the entire group with os.killpg(), and the
         # watchdog can do the same if this process dies without stopping it.
-        self._process = subprocess.Popen(  # noqa: S603 - the user's own launcher
-            _dying_with_this_process(cmd),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        log = self._mini_carla_log()
+        if log is not None and self.backend == BACKEND_MINI_CARLA:
+            # mini-carla's own output, which an error quotes (_log_hint).
+            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+            log_path: Path = log
+            # A descriptor rather than a file object: Codon's open() makes
+            # no file object Popen takes.  420 is 0o644, which Codon cannot read.
+            output = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 420)
+            try:
+                self._process = subprocess.Popen(  # noqa: S603 - the extra's simulator
+                    _dying_with_this_process(cmd),
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            finally:
+                os.close(output)
+        else:
+            self._process = subprocess.Popen(  # noqa: S603 - the user's own launcher
+                _dying_with_this_process(cmd),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         self._reused = False
         # Guarantee cleanup even if __exit__ / stop() is never called explicitly
         # (e.g. pytest interrupted by Ctrl-C or an unhandled exception).
@@ -454,6 +547,117 @@ class CarlaServerManager:
             # stop, since a failed __enter__ skips __exit__ (#711).
             self.stop()
             raise
+
+    def serve_map(self, name: str, xodr_path: str) -> None:
+        """Have a mini-carla this manager launches offer *xodr_path* as the
+        map *name* (its short name: ``load_world(name)`` loads it).
+
+        Only for ``backend="mini_carla"``; takes effect at the next launch.
+        """
+        self._maps[name.split("/")[-1]] = xodr_path
+
+    def _mini_carla_maps(self) -> str:
+        """A directory holding the maps mini-carla is to offer, each
+        ``<Name>.xodr`` a link to its file: those :meth:`serve_map` named,
+        over those of :attr:`mini_carla_maps_dir`."""
+        work = self._work_dir
+        if work is None:
+            work = tempfile.mkdtemp(prefix="mini-carla-")
+            self._work_dir = work
+        maps = Path(work) / "maps"
+        if maps.exists():
+            shutil.rmtree(str(maps))
+        maps.mkdir(parents=True)
+        offered: Dict[str, str] = {}
+        extra = self.mini_carla_maps_dir
+        if extra is not None:
+            for entry in sorted(Path(extra).expanduser().glob("*.xodr")):
+                offered[entry.stem] = str(entry.resolve())
+        for name, path in self._maps.items():
+            offered[name] = str(Path(path).expanduser().resolve())
+        for name, target in offered.items():
+            (maps / f"{name}.xodr").symlink_to(target)
+        return str(maps)
+
+    def _mini_carla_log(self) -> Optional[Path]:
+        """Where a mini-carla this manager launched writes its output."""
+        work = self._work_dir
+        if work is None:
+            return None
+        return Path(work) / "mini-carla.log"
+
+    def _launch_command(self, exe_path: Path) -> List[str]:
+        """The command that runs the simulator (:attr:`backend`) from
+        *exe_path*, listening on :attr:`port`."""
+        if self.backend == BACKEND_MINI_CARLA:
+            if self.extra_args:
+                logger.info(
+                    "mini-carla takes no CarlaUnreal.sh arguments; ignoring %s",
+                    " ".join(self.extra_args),
+                )
+            listen = self.host if self.host else "127.0.0.1"
+            if listen == "localhost":
+                listen = "127.0.0.1"
+            return [
+                str(exe_path),
+                "--host",
+                listen,
+                "--port",
+                str(self.port),
+                "--maps-dir",
+                self._mini_carla_maps(),
+            ]
+        cmd = [str(exe_path)] + self.extra_args
+        # The server listens where the client will look for it.  Spelled
+        # exactly so, even when extra_args names the same port otherwise
+        # (-CARLA-RPC-PORT=, a leading zero): it is the marker the SLURM
+        # cleanup finds this server's processes by (slurm.ports, slurm.scripts).
+        rpc_port_arg = f"{_RPC_PORT_ARG}{self.port}"
+        if rpc_port_arg not in self.extra_args:
+            cmd.append(rpc_port_arg)
+        # Without a display UE crashes opening its window; it renders off-screen then.
+        headless = not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        if headless and "-RenderOffScreen" not in self.extra_args:
+            cmd.append("-RenderOffScreen")
+        return cmd
+
+    def _launcher_path(self) -> Path:
+        """The executable :meth:`start` runs for :attr:`backend`.
+
+        Raises:
+            RuntimeError: If there is none, or it does not exist, or (for
+                mini-carla) the client or mini-carla's version cannot work.
+        """
+        if self.backend == BACKEND_MINI_CARLA:
+            problem = backend_client_problem(self.backend)
+            if problem is None:
+                problem = mini_carla_version_problem()
+            if problem is not None:
+                raise RuntimeError(problem)
+            mini = mini_carla_executable()
+            if mini is None or not mini.exists():
+                raise RuntimeError(
+                    "server.backend=mini_carla, but the mini-carla executable is "
+                    "not found: install the framework's `mini-carla` extra, or "
+                    f"set {MINI_CARLA_BIN_ENV} to the simulator's executable."
+                )
+            return mini
+        # Refused before anything is launched: a server told to listen
+        # elsewhere would never answer where it is waited for.
+        _check_rpc_port_args(self.extra_args, self.port)
+        exe_path = self.executable()
+        if exe_path is None:
+            raise RuntimeError(
+                f"No CARLA server to use at {_host_port(self.host, self.port)}: "
+                f"'{self.ENV_VAR}' is not set and no CARLA is installed. Start the "
+                "server (on an x86_64 host if this machine is not one, then point "
+                "server.host at it), run `scenario-setup` to download one, or set "
+                f"{self.ENV_VAR} to the path of CarlaUnreal.sh, or run on "
+                "mini-carla (server.backend=mini_carla)."
+            )
+        if not exe_path.exists():
+            raise RuntimeError(f"CARLA executable not found: {exe_path}")
+        return exe_path
 
     @classmethod
     def executable(cls) -> Optional[Path]:
@@ -478,6 +682,7 @@ class CarlaServerManager:
         disappeared within the grace period.
         """
         if self._reused or self._process is None:
+            self._remove_work_dir()
             return
         # start_new_session makes the watchdog its group's leader, so the
         # group's id is its pid.  os.getpgid() cannot stand in for this: once
@@ -509,6 +714,14 @@ class CarlaServerManager:
                 pass
         self._process = None
         atexit.unregister(self.stop)
+        self._remove_work_dir()
+
+    def _remove_work_dir(self) -> None:
+        """Remove the maps and the log a mini-carla launch wrote, if any."""
+        work = self._work_dir
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+            self._work_dir = None
 
     @property
     def reused(self) -> bool:
@@ -585,7 +798,13 @@ class CarlaServerManager:
         this says which client to select (carla_release). A server that
         does not answer the question is left to fail where it is used: the
         check is about the branch, not about reaching the server.
+
+        With ``backend="mini_carla"`` the client must be the one mini-carla
+        speaks to (:func:`~.carla_release.backend_client_problem`).
         """
+        backend_problem = backend_client_problem(self.backend)
+        if backend_problem is not None:
+            raise RuntimeError(backend_problem)
         try:
             client = carla.Client(self.host, self.port)
             client.set_timeout(10.0)
@@ -600,6 +819,17 @@ class CarlaServerManager:
     def _log_hint(self) -> str:
         """Where the launched CARLA's own log is, as an error points to it
         (its output is not kept: the launcher's goes to ``/dev/null``)."""
+        mini_log = self._mini_carla_log()
+        if mini_log is not None and self.backend == BACKEND_MINI_CARLA:
+            # Quoted, not pointed to: stop() removes the file with the maps.
+            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+            mini_log_path: Path = mini_log
+            try:
+                text = mini_log_path.read_text(errors="replace")
+                tail = text.strip().splitlines()[-20:]
+            except OSError:
+                return ""
+            return "; mini-carla said:\n" + "\n".join(tail) if tail else ""
         launcher = self._launcher
         if launcher is None:
             return ""

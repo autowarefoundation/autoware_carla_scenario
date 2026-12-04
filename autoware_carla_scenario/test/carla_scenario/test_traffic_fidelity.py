@@ -594,6 +594,85 @@ def test_a_vehicle_added_takes_its_place_in_the_queue_by_its_offset() -> None:
     assert model._queues["a"].vehicles == ["q2", "t", "m", "q1", "q0", "z"]
 
 
+def test_a_faster_vehicle_follows_a_slower_one_it_is_queued_behind() -> None:
+    # Held only by its index, "fast" drove past "slow" to 600 m by 20 s and
+    # stood at 992.5 m until "slow" left (#2928).
+    model = MesoscopicTraffic(
+        {"a": MesoLink("a", 1000.0, 1, 30.0), "b": MesoLink("b", 100.0, 1, 30.0)},
+        jam_spacing_m=7.5,
+    )
+    model.add("slow", ["a", "b"], now=0.0, max_speed=10.0)
+    model.add("fast", ["a", "b"], now=0.0)
+    assert model.position("fast", 0.0) == ("a", 0.0)
+    for t in (20.0, 40.0, 99.0):
+        model.step(t)
+        slow = model.position("slow", t)[1]
+        assert slow == pytest.approx(10.0 * t)
+        assert model.position("fast", t) == ("a", pytest.approx(slow - 7.5))
+        assert model.speed("fast", t) == pytest.approx(10.0)
+    # Two lanes: the second vehicle drives beside the first, the third
+    # follows the first.
+    model = MesoscopicTraffic({"a": MesoLink("a", 1000.0, 2, 30.0)}, jam_spacing_m=7.5)
+    model.add("slow", ["a"], now=0.0, max_speed=10.0)
+    model.add("beside", ["a"], now=0.0)
+    model.add("behind", ["a"], now=0.0)
+    assert model.position("beside", 20.0) == ("a", pytest.approx(600.0))
+    assert model.position("behind", 20.0) == ("a", pytest.approx(192.5))
+    assert model.speed("behind", 20.0) == pytest.approx(10.0)
+
+
+def test_a_follower_drives_on_from_where_it_was_held_when_its_leader_goes() -> None:
+    # Left with where it would be driving freely, "fast" jumped 507.5 m to
+    # the road's end when "slow" went back to CARLA, and left the road on the
+    # next step (#2928).
+    model = MesoscopicTraffic(
+        {"a": MesoLink("a", 1000.0, 1, 30.0), "b": MesoLink("b", 100.0, 1, 30.0)},
+        jam_spacing_m=7.5,
+    )
+    model.add("slow", ["a", "b"], now=0.0, max_speed=10.0)
+    model.add("fast", ["a", "b"], now=0.0)
+    model.step(50.0)
+    assert model.position("fast", 50.0) == ("a", pytest.approx(492.5))
+    model.remove("slow")
+    assert model.position("fast", 50.0) == ("a", pytest.approx(492.5))
+    assert model.speed("fast", 50.0) == pytest.approx(30.0)
+    model.step(50.1)
+    assert model.vehicle("fast").link == "a"
+    assert model.vehicle("fast").exit_s == pytest.approx(50.0 + 507.5 / 30.0)
+    assert model.position("fast", 60.0) == ("a", pytest.approx(792.5))
+
+
+def test_a_vehicle_with_no_room_behind_the_one_ahead_stands() -> None:
+    model = MesoscopicTraffic({"a": MesoLink("a", 1000.0, 1, 30.0)})
+    model.add("slow", ["a"], now=0.0, max_speed=10.0)
+    model.add("fast", ["a"], now=0.0)
+    assert model.position("fast", 0.3) == ("a", 0.0)
+    assert model.speed("fast", 0.3) == 0.0
+    assert model.speed("fast", 1.0) == pytest.approx(10.0)
+
+
+def test_a_vehicle_added_to_a_jam_takes_its_place_by_where_the_others_stand() -> None:
+    # Compared with where the others would drive freely -- the road's end,
+    # every one of them -- D went to the back, 17.5 m behind where it was put
+    # and behind a2, which stands 10 m behind it (#2928).  a0 and a1 fill the
+    # road up to 92.5 m less a jam spacing, so D goes in behind them.
+    model = MesoscopicTraffic(
+        {"a": MesoLink("a", 100.0, 1, 10.0), "b": MesoLink("b", 15.0, 1, 10.0)},
+        jam_spacing_m=7.5,
+    )
+    for i in range(2):
+        model.add(f"b{i}", ["b"], now=0.0, offset_m=15.0 - 7.5 * i, speed_cap=0.0)
+    for i in range(3):
+        model.add(f"a{i}", ["a", "b"], now=0.0, offset_m=90.0 - 5.0 * i)
+    model.step(5.0)
+    stand = [model.position(f"a{i}", 5.0)[1] for i in range(3)]
+    assert stand == [pytest.approx(100.0), pytest.approx(92.5), pytest.approx(85.0)]
+    model.add("D", ["a", "b"], now=5.0, offset_m=95.0)
+    assert model._queues["a"].vehicles == ["a0", "a1", "D", "a2"]
+    assert model.position("D", 5.0) == ("a", pytest.approx(85.0))
+    assert model.position("a2", 5.0) == ("a", pytest.approx(77.5))
+
+
 def test_a_red_light_holds_a_vehicle_at_the_end_of_its_road() -> None:
     green = {"value": False}
     model = _model(gate=lambda a, b: green["value"])

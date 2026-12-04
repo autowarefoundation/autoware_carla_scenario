@@ -82,6 +82,20 @@ class ServerConfig:
     host: str = "localhost"
     port: int = 2000
 
+    #: The simulator a run starts when none answers at ``host``:``port``:
+    #: ``carla`` (CARLA UE5, ``CarlaUnreal.sh``) or ``mini_carla``, the
+    #: rendering-free traffic simulator released with typesafe_carla (the
+    #: ``mini-carla`` extra, docs/mini_carla.md).  mini-carla runs the map's
+    #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
+    #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
+    #: and cached), and refuses cameras, LiDARs and the recorder.
+    backend: str = "carla"
+
+    #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the
+    #: simulator offers as maps as well as the run's own; *None*: only the
+    #: run's map and the built-in ``GridTown``.
+    mini_carla_maps_dir: str | None = None
+
     #: Cooldown (seconds) between consecutive scenario runs.  Gives the
     #: CARLA server time to finish cleanup (destroy actors, restore settings)
     #: before the next scenario connects.  0 disables the cooldown.

@@ -363,11 +363,19 @@ class PedestrianEntity(WalkedEntity):
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the pedestrian in the CARLA world.
 
+        A walker this entity still holds is destroyed first, so a spawn called
+        again does not leave it in the world.
+
         Raises:
             ValueError: If the blueprint is not available, or the server has
                 no walker of the ``auto`` kind asked for.
             RuntimeError: If CARLA refused the spawn point.
         """
+        # The handle is about to be replaced: the walker it holds would be
+        # left behind, and destroy() would remove only the new one -- as the
+        # vehicles' spawn() does (#2761, #2927).
+        if self._walker is not None:
+            self.destroy()
         # Chosen once, and kept: a walker brought back later is the same one.
         self._config.walker_type = resolve_walker_type(world, self._config.walker_type)
         blueprint_library = world.get_blueprint_library()
