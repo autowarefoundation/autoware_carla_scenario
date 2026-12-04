@@ -440,11 +440,16 @@ def weather_effects(
             effects.append(
                 OddKnob(f"environment.{setting}", quantity=quantity, limits=limits)
             )
-    clashing = {effect.key for effect in effects if effect.key in taken}
-    if not clashing:
+    # The quantities a knob writes -- an effect's or not (the rain's knob
+    # writes CARLA's precipitation, which the cloudiness reads: #2895) -- and
+    # every one that follows from them.
+    dropped = {
+        quantity
+        for setting, quantity in weather_rules.CARLA_QUANTITIES.items()
+        if f"environment.{setting}" in taken
+    }
+    if not dropped:
         return effects
-    # The quantities a knob writes, and every one that follows from them.
-    dropped = {str(e.quantity) for e in effects if e.key in clashing}
     for quantity in rules.order:
         if set(rules.inputs(quantity)) & dropped:
             dropped.add(quantity)
