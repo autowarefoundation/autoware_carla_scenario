@@ -138,6 +138,37 @@ class TestSpawning:
         placed = world.try_spawn_actor.call_args[0][1]
         assert placed.location.z > 0.0
 
+    def test_a_second_spawn_destroys_the_first_walker(self) -> None:
+        """Spawned again, the walker it held is destroyed first: destroy()
+        removes only the walker it holds (#2927, as #2761 for vehicles)."""
+        world = MagicMock()
+        blueprint = MagicMock()
+        blueprint.has_attribute.return_value = True
+        world.get_blueprint_library.return_value.find.return_value = blueprint
+        first, second = MagicMock(name="first"), MagicMock(name="second")
+        world.try_spawn_actor.side_effect = [first, second]
+
+        entity = PedestrianEntity(
+            PedestrianEntityConfig(
+                role_name="walker1",
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=1.0, y=2.0, z=0.0))
+                ),
+            )
+        )
+        entity.spawn(world)
+        first.destroy.assert_not_called()
+        # Destroyed before the new one is spawned: it may stand on the point.
+        order = MagicMock()
+        order.attach_mock(first.destroy, "destroy_first")
+        order.attach_mock(world.try_spawn_actor, "spawn")
+        entity.spawn(world)
+        first.destroy.assert_called_once()
+        assert [c[0] for c in order.mock_calls][:2] == ["destroy_first", "spawn"]
+        assert entity.actor is second
+        entity.destroy()
+        second.destroy.assert_called_once()
+
     def test_a_spawn_refused_in_the_kerb_is_tried_higher(self) -> None:
         """A walker at the roadside starts inside the kerb unless it is lifted clear."""
         world = MagicMock()

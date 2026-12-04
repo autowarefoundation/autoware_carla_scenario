@@ -363,6 +363,7 @@ def test_sumo_holding_to_sight_never_raises_a_vehicle_above_its_cap() -> None:
     backend = SumoTrafficBackend.__new__(SumoTrafficBackend)
     backend.__dict__.update(
         _max_speeds={},
+        _context=None,
         _traci=SimpleNamespace(
             vehicle=SimpleNamespace(
                 getMaxSpeed=lambda vid: caps[vid],
@@ -376,3 +377,17 @@ def test_sumo_holding_to_sight_never_raises_a_vehicle_above_its_cap() -> None:
     assert caps["bg1"] == pytest.approx(2.0 / 3.6)
     backend._hold_to_sight("bg1", None)
     assert caps["bg1"] == pytest.approx(2.0 / 3.6)
+
+
+def test_a_sumo_drivers_sight_speed_follows_the_runs_seed() -> None:
+    """SUMO's ids are the same in every run, so the driver's quantile is of
+    the run's seed and the id: the same seed, the same speed in fog; another
+    seed, another (#2924)."""
+    from autoware_carla_scenario.traffic.sumo.geometry import _sight_cap
+
+    held = (40.0, 4.5, 1.0)
+    caps = {seed: _sight_cap("bg0", 50.0, held, seed) for seed in range(5)}
+    assert _sight_cap("bg0", 50.0, held, 3) == caps[3]
+    assert len(set(caps.values())) == len(caps)
+    # And of the vehicle: two vehicles of one run differ.
+    assert _sight_cap("bg1", 50.0, held, 0) != caps[0]

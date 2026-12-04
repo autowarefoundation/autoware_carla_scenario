@@ -5310,7 +5310,18 @@ class SumoTrafficBackend(TrafficBackend):
                 meso.set_max_speed(sumo_id, held[0], now)
                 del self._meso_held[sumo_id]
             else:
-                meso.set_max_speed(sumo_id, _sight_cap(sumo_id, seen, held), now)
+                meso.set_max_speed(
+                    sumo_id,
+                    _sight_cap(sumo_id, seen, held, self._run_seed()),
+                    now,
+                )
+
+    def _run_seed(self) -> int:
+        """The run's seed (:class:`~..context.TrafficContext`'s), or its
+        default before the backend is prepared."""
+        if self._context is None:
+            return TrafficContext().random_seed
+        return self._context.random_seed
 
     def _hold_to_sight(self, sumo_id: str, seen: Optional[float]) -> None:
         """Cap *sumo_id*'s maximum speed at the one its driver keeps in
@@ -5331,7 +5342,7 @@ class SumoTrafficBackend(TrafficBackend):
                 vehicle.getDecel(sumo_id),
                 vehicle.getTau(sumo_id),
             )
-        vehicle.setMaxSpeed(sumo_id, _sight_cap(sumo_id, seen, held))
+        vehicle.setMaxSpeed(sumo_id, _sight_cap(sumo_id, seen, held, self._run_seed()))
 
     # ------------------------------------------------------------------
     # Internals: traffic lights

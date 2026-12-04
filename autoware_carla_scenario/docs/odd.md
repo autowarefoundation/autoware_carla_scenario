@@ -1601,8 +1601,8 @@ it at a quantile for a car that brakes and reacts otherwise: the rules'
 value scaled by that car's stopping speed over the default car's, and never
 above that car's stopping speed. A traffic backend holds each of its
 vehicles to it at a quantile of the vehicle's own
-(`visibility.driver_quantile`, from its id: the same in every run, spread
-over the traffic), so some drivers keep close to what they can stop from and
+(`visibility.driver_quantile` of the run's seed and the vehicle: the same for
+the same seed, spread over the traffic), so some drivers keep close to what they can stop from and
 others well below it. `weather_rules.default_rules().sample(conditions)`
 gives every quantity of the conditions at once, each at its median.
 
