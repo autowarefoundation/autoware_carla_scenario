@@ -233,19 +233,14 @@ def _ref_problem(ref: str) -> str:
     and a full or abbreviated commit hash all pass.  On top of them a ref may
     not begin with ``-``, which git would read as an option of the command
     the ref is handed to (#1848), nor contain ``@`` or ``#``, which git
-    allows but :attr:`MapSource.uri` cannot write: read back, the ref is what
-    follows the last ``@`` and the path what follows the first ``#``, so the
-    URI named another repository or ref (#2930).  An empty *ref* -- the default branch -- is
+    allows but :attr:`MapSource.uri` cannot write for a remote repository:
+    read back, the ref is what follows the last ``@`` and the path what
+    follows the first ``#``, so the URI named another repository or ref
+    (#2930).  An empty *ref* -- the default branch -- is
     not checked here; :class:`MapSource` allows it.
     """
     if ref.startswith("-"):
         return "it begins with '-'"
-    for character in "@#":
-        if character in ref:
-            return (
-                f"it contains {character!r}, which a map source URI cannot "
-                "hold in a ref"
-            )
     for character in ref:
         code = ord(character)
         if code < 0x20 or code == 0x7F:
@@ -258,6 +253,12 @@ def _ref_problem(ref: str) -> str:
         return "it contains '..'"
     if "@{" in ref:
         return "it contains '@{'"
+    for character in "@#":
+        if character in ref:
+            return (
+                f"it contains {character!r}, which a map source URI cannot "
+                "hold in a ref"
+            )
     if ref.startswith("/") or ref.endswith("/") or "//" in ref:
         return "it has an empty '/'-separated component"
     if ref.endswith("."):

@@ -58,9 +58,9 @@ the path of a remote repository (write one as `%40`:
 A ref must be a name `git check-ref-format` accepts (a branch, a tag,
 `refs/...`, `HEAD`, or a full or abbreviated commit hash), and it may not begin
 with `-`, which git would read as an option. It may not contain `@` or `#`
-either, though git allows both: a source's URI could not hold them, and a page
-URL whose branch has one (`/tree/a%40b/...`) is refused rather than recorded as
-another repository (#2930). So no space, control character,
+either, though git allows both: a remote source's URI could not hold them, and
+a page URL whose branch has one encoded (`/tree/a%40b/...`) is refused rather
+than recorded as another repository (#2930). So no space, control character,
 `~`, `^`, `:`, `?`, `*`, `[`, `\`, `..` or `@{`; no empty, leading or
 trailing `/`; no trailing `.`; and no `/`-separated part that begins with `.`
 or ends in `.lock`. A repository may not begin with `-` either, and an `@`
