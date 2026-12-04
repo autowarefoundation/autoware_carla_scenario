@@ -244,7 +244,8 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
 
     Returns:
         A negative value (the rear axle is behind the vehicle centre), or ``0.0`` when
-        neither the wheel physics nor the bounding box can be read.
+        neither the wheel physics nor the bounding box can be read, or the box's
+        length is not finite.
     """
     if override is not None:
         return override
@@ -307,13 +308,19 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         )
 
     try:
-        return -0.5 * float(actor.bounding_box.extent.x)
+        offset = -0.5 * float(actor.bounding_box.extent.x)
     except AttributeError:
         return _no_rear_axle_offset()
     except RuntimeError:
         return _no_rear_axle_offset()
     except TypeError:
         return _no_rear_axle_offset()
+    # A box CARLA reports NaN or infinitely long locates no axle, and every
+    # consumer (the T4Scene, the T4 dataset's sensor poses, the base_link) would
+    # refuse or spread it (#2888).
+    if not math.isfinite(offset):
+        return _no_rear_axle_offset()
+    return offset
 
 
 def _wheel_point(wheel: "carla.WheelPhysicsControl") -> "Optional[carla.Location]":
