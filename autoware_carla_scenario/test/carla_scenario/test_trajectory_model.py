@@ -1272,3 +1272,63 @@ def test_the_package_docstring_names_every_submodule() -> None:
     assert names
     missing = [name for name in names if f":mod:`.{name}`" not in package.__doc__]
     assert not missing
+
+
+class TestResolvedTrajectoryLookupsRefuseNaN:
+    """A NaN fell through every comparison and indexed out of the list (#2912)."""
+
+    @staticmethod
+    def _timed(closed: bool = False) -> ResolvedTrajectory:
+        return ResolvedTrajectory(
+            [0.0, 10.0, 10.0],
+            [0.0, 0.0, 10.0],
+            [0.0, 0.0, 0.0],
+            [None, None, None],
+            times=None if closed else [0.0, 1.0, 2.0],
+            closed=closed,
+        )
+
+    @pytest.mark.parametrize(
+        "lookup", ["at_time", "distance_at_time", "at_distance", "time_at_distance"]
+    )
+    def test_a_nan_argument_is_refused(self, lookup: str) -> None:
+        with pytest.raises(ValueError, match="is NaN"):
+            getattr(self._timed(), lookup)(math.nan)
+
+    def test_an_infinite_argument_still_clamps_to_an_end(self) -> None:
+        path = self._timed()
+        assert path.at_distance(math.inf).y == pytest.approx(10.0)
+        assert path.distance_at_time(-math.inf) == 0.0
+        assert path.time_at_distance(math.inf) == 2.0
+
+    def test_an_infinite_distance_on_a_closed_path_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="no end to clamp"):
+            self._timed(closed=True).at_distance(math.inf)
+
+
+def test_a_resolved_trajectory_refuses_decreasing_times() -> None:
+    """Trajectory refuses them; read as given, the entity stood at the start
+    until the first time (#2912)."""
+    with pytest.raises(ValueError, match=r"times decrease at \[1\]"):
+        ResolvedTrajectory(
+            [0.0, 10.0], [0.0, 0.0], [0.0, 0.0], [None, None], times=[1.0, 0.0]
+        )
+
+
+def test_equal_times_are_still_a_pause() -> None:
+    path = ResolvedTrajectory(
+        [0.0, 0.0, 10.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [None, None, None],
+        times=[0.0, 0.0, 1.0],
+    )
+    assert path.at_time(0.5).x == pytest.approx(5.0)
+
+
+def test_a_trajectory_time_is_no_bool() -> None:
+    """A pose field refuses a bool (#2261); so does a vertex time (#2912)."""
+    from autoware_carla_scenario.conditions import TrajectoryTimeCondition
+
+    with pytest.raises(ValueError, match="not a bool"):
+        TrajectoryTimeCondition(True)  # type: ignore[arg-type]

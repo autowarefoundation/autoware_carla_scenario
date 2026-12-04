@@ -39,7 +39,7 @@ class TrajectoryTimeCondition(BaseCondition):
         label: Human-readable identifier.
 
     Raises:
-        ValueError: If *time* is not finite.
+        ValueError: If *time* is a boolean or not finite.
     """
 
     #: Marks the class for :class:`~autoware_carla_scenario.TrajectoryVertex`,
@@ -52,6 +52,11 @@ class TrajectoryTimeCondition(BaseCondition):
 
     def __init__(self, time: float, *, label: str = "trajectory_time") -> None:
         super().__init__(label=label)
+        if isinstance(time, bool):
+            # A pose field refuses one too (#2261): True read as 1.0 (#2912).
+            raise ValueError(
+                "TrajectoryTimeCondition.time must be a number, not a bool"
+            )
         if not math.isfinite(float(time)):
             raise ValueError("TrajectoryTimeCondition.time must be finite")
         self._time = float(time)
