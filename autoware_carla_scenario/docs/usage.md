@@ -1029,8 +1029,9 @@ sweep:
   the VUT's -- derive it: a relation `a == b` would be met by a drawn value
   with probability 0.
 - `defaults` stand in for a key that neither the case nor the config holds
-  (a document parameter's `scenario.params.<name>: null`): `derived`, `tags`,
-  `relations` and a route search's expressions read them. A run does not.
+  (a document parameter's `scenario.params.<name>: null`, or a run's override
+  setting it to null: `key=null`, `~key`): `derived`, `tags`, `relations` and
+  a route search's expressions read them. A run does not.
 - `relations` filter the combinations as they filter any case, a derived key
   and a default being the case's constants.
 - `tags` name conditions; every case carries the tags that hold for it as
@@ -1730,9 +1731,11 @@ compares against -- `min_speed_kmh`, `speed_check_delay_seconds`,
 never fire, or always hold, and the run pass or fail on nothing. Speeds and
 margins that may be 0 -- `npc_initial_speed_kmh`, `npc_speed_kmh`,
 `ego_speed_kmh`, `speed_threshold`, `standstill_speed_mps`,
-`stop_line_tolerance_m`, `stop_line_distance_m`, `pass_beyond_m`,
+`stop_line_tolerance_m`, `stop_line_distance_m`,
 `turn_back_within_m`, `turn_back_ttc_s` and `turn_back_distance_m` -- must be
-finite and not negative, `npc_ahead_m` must be finite, and `stop_zone_min_m` must not be past `stop_zone_max_m`. A
+finite and not negative, `pass_beyond_m` must be at least 3 (the pass radius:
+nearer the crossing the run would pass before the ego reaches the
+pedestrian), `npc_ahead_m` must be finite, and `stop_zone_min_m` must not be past `stop_zone_max_m`. A
 `null` still turns an optional check off.
 
 Each of these numbers must be a number: an int (Hydra reads
@@ -1956,7 +1959,7 @@ which also covers the pedestrian who turns back).
 | `scenario.turn_back_distance_m` | float \| null | null | null | Turn back when a vehicle is at most this far from the pedestrian along the road (m); `null`: not by distance |
 | `scenario.turn_back_within_m` | float | `1.0` | `1.0` | How far onto the road, from the kerb, the pedestrian may be and still turn back (m) |
 | `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint |
-| `scenario.pass_beyond_m` | float | `10.0` | `10.0` | The run passes once the ego is this far past the pedestrian's crossing line, on its own lanelet (m) |
+| `scenario.pass_beyond_m` | float | `10.0` | `10.0` | How far past the pedestrian's crossing line, on the ego's own lanelet, the pass point lies (m): at least 3 |
 | `scenario.timeout_seconds` | float | `25.0` | `25.0` | Maximum scenario duration |
 
 **Behavior:**
