@@ -1559,7 +1559,9 @@ def stop_line_distance_between(
     ``None`` with no lane to read along, or no stop line within
     :data:`AHEAD_RANGE_M`.  The built-in measure reads the ego with this same
     code, so an ego placed where this reads *v* is measured at *v*
-    (:func:`~autoware_carla_scenario.placement.place_at_stop_line_distance`).
+    (:func:`~autoware_carla_scenario.placement.place_at_stop_line_distance`;
+    within 5 cm where *v* falls in the small step this takes at a vertex of
+    the lane, #2931).
     """
     return _stop_line_ahead(_placed(ego, ego_bumpers))
 
