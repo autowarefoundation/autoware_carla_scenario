@@ -391,17 +391,44 @@ def _scrub_text(text: str) -> str:
     return "".join(out)
 
 
-#: The ``name: `` of a ``name: value`` in a log line (or YAML), with what
-#: leads it (``--password: x``, ``'-password: x'``).  Kept linear (#2939):
-#: a run of leading ``+~.-`` is taken whole only from its start (or from the
-#: quote before it), and a name not started inside one (after its ``.`` or
-#: ``-``); the second branch, with at most three leading characters, takes a
-#: name after another character (``x+password: y``) as the old pattern did.
-_LOG_NAME = re.compile(
-    r"(?:(?<![\w'\"+~.-])['\"]?[+~.-]*([A-Za-z_][\w.-]*)"
-    r"|(?<![\w'\".-])[+~.-]{0,3}([A-Za-z_][\w.-]*))"
-    r"[ \t]*:[ \t]+(?=\S)"
-)
+#: The ``name: `` of a ``name: value`` in a log line (or YAML): the whole
+#: run of name characters (and ``+~.-``) before the colon, matched once from
+#: its start -- which keeps the scan linear on a long dotted line (#2939);
+#: :func:`_log_name_is_secret` reads the names inside the run.
+_LOG_NAME = re.compile(r"(?<![\w.+~-])([\w.+~-]+)[ \t]*:[ \t]+(?=\S)")
+_LONGEST_DENYLISTED = max(len(name) for name in _DENYLIST)
+
+
+def _log_name_is_secret(run: str) -> bool:
+    """Whether a name in *run*, a run of ``[\\w.+~-]`` before a colon, is
+    named like a secret, as the name of a ``name: value`` (#2725).
+
+    A name starts at a letter or ``_`` at the run's start, or after a ``+``,
+    ``~``, ``.`` or ``-`` of it, and runs to the colon (``--db.password``
+    holds ``db.password`` and ``password``); it, or its last ``.``-separated
+    part, is checked.  Read in linear time: a part a name holds is held by
+    the longest name too, and only a short name can be one of the exact
+    names of :data:`_DENYLIST`."""
+    tail = re.split(r"[+~]", run)[-1]  # a name holds no + or ~
+    starts = [
+        i
+        for i, char in enumerate(tail)
+        if (char == "_" or ("a" <= char.lower() <= "z"))
+        and (i == 0 or tail[i - 1] in ".-")
+    ]
+    if not starts:
+        return False
+    lowered = tail.lower()
+    if any(part in lowered[starts[0] :] for part in _DENYLIST_PARTS):
+        return True
+    dot = tail.rfind(".")
+    if dot >= starts[0] and _named_like_a_secret(tail[dot + 1 :]):
+        return True
+    return any(
+        lowered[i:] in _DENYLIST for i in starts if len(tail) - i <= _LONGEST_DENYLISTED
+    )
+
+
 #: The ``name=`` of a ``name=value`` in a log line: an override, a keyword;
 #: with the quote it opens with, if any (``'db.password=a b'``, as
 #: ``shlex.join`` or a list's repr writes an override with a space in it).
@@ -461,10 +488,7 @@ def _scrub_log_text(text: str) -> str:
     for line in _scrub_text(text).split("\n"):
         line = _scrub_log_assignments(line)
         for match in _LOG_NAME.finditer(line):
-            name = match.group(1) or match.group(2)
-            if _named_like_a_secret(name) or _named_like_a_secret(
-                name.rsplit(".", 1)[-1]
-            ):
+            if _log_name_is_secret(match.group(1)):
                 line = line[: match.end()] + _FILTERED
                 break
         lines.append(line)
