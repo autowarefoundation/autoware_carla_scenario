@@ -330,9 +330,11 @@ def _unstarted_jobs(path: Path) -> tuple[list[str], list[str]]:
     gate record, no marker (``case_errored.json``, counted by
     :func:`_errored_jobs`) and no result -- a job of a scenario without a
     gate writes a result and no record, and is no concern of the gate.  A
-    record or result older than the job's entry was planned is an earlier
-    sweep's in the same directory, which a rerun killed before the job left
-    (#2922).  And one line per plan that cannot be read, instead."""
+    marker, record or result older than the job's entry was planned is an
+    earlier sweep's in the same directory, which a rerun killed before the
+    job left (#2922); a job holding only such a marker is then listed by
+    :func:`_errored_jobs` too.  And one line per plan that cannot be read,
+    instead."""
     lines: list[str] = []
     unreadable: list[str] = []
     for plan in find_sweep_plans(path):
