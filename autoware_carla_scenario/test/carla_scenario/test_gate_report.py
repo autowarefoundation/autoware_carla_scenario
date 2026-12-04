@@ -8,7 +8,6 @@ checked ``gate.report`` (#1738), so they pin its output byte for byte.
 from __future__ import annotations
 
 from pathlib import Path
-
 from typing import Any, Optional
 
 import pytest
