@@ -58,8 +58,8 @@ class LaneChangeAction(BaseAction):
     vehicle has actually settled onto the next lane.  That is the signal another
     actor can react to; ``done`` would fire while the car is still straddling
     the line.  With no such vehicle in the world there is nothing to settle:
-    the run ends, holding the vehicle's lateral domain for its trigger's tick
-    alone, not for the rest of the run (#2898).
+    a run on the default *until* ends, holding the vehicle's lateral domain
+    for its trigger's tick alone, not for the rest of the run (#2898).
 
     The waiting is a :class:`LaneChangeSettledCondition` supplied as the run's
     *until*, so the end of the manoeuvre is written in the same vocabulary as
