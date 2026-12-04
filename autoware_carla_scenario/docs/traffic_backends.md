@@ -350,7 +350,8 @@ defaults.
       speed it stops from within it (`v * tau + v² / (2 * decel)` = the
       visibility) -- and give each its own speed back when the weather lifts.
     - `sumo`: SUMO's own traffic (ambient and background vehicles), with each
-      vehicle's own `tau` and `decel`. Unset, `true`; `false` ignores the
+      vehicle's own `tau` and `decel`, and each driver's quantile of the run's
+      seed and its SUMO id (another seed, other drivers). Unset, `true`; `false` ignores the
       visibility. See **Visibility** under [The SUMO backend](#the-sumo-backend).
     - `traffic_manager`: every vehicle it drives, with SUMO's default car's
       reaction (1 s) and braking (4.5 m/s²), the TrafficManager having
