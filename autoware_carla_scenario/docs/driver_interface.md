@@ -925,8 +925,10 @@ Two conversions sit between CARLA and the contract, both handled in
     CARLA 0.9.x reports wheel positions in world coordinates and centimetres, so the
     derived offset can land far outside a plausible range. When that happens the value
     falls back to half the bounding box's half-length (`-0.5 * extent.x`, a quarter
-    of the box's length) behind the origin and a warning is logged. Set
-    `driver.rear_axle_offset_m` (e.g. `-1.4`) to pin it explicitly.
+    of the box's length) behind the origin and a warning is logged. A box CARLA
+    reports with a NaN or infinite length places the rear axle at the origin
+    (`0.0`), again with a warning. Set `driver.rear_axle_offset_m` (e.g. `-1.4`) to
+    pin it explicitly.
 
 Observations are submitted with the ego pose in the **local** frame and velocities in
 the **rig** frame; the route is submitted in the rig frame. The plan comes back in the
