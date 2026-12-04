@@ -77,16 +77,14 @@ _NUDGE_M = 0.5
 #: The fewest metres of ``s`` :func:`solve_along` narrows a crossing to.
 _MIN_INTERVAL_M = 1e-7
 #: How many times the tolerance the best point of a narrowed crossing may miss
-#: the target by and still be taken without a look at the step under it
-#: (:func:`_narrow`).
+#: the target by and still be taken (:func:`_narrow`).
 _LOOSE_TOLERANCE_FACTOR = 10.0
-#: How far, in metres, the measure may step across a narrowed crossing and
-#: still be taken as crossing the target there, not jumping over it.  A lane's
-#: heading changes at each vertex of its polyline, moving the front bumper by
-#: a few centimetres: stop_line_distance_m steps by about 4 cm there, and a
-#: target inside such a step was refused (#2931).  The jumps this tells apart
-#: -- another vehicle ahead, a stop line passed -- are metres.
-_MAX_STEP_M = 0.1
+#: The ``max_step`` the placements give :func:`solve_along`, in metres.  A
+#: lane's heading changes at each vertex of its polyline, moving the front
+#: bumper: stop_line_distance_m steps by a few centimetres there, and a
+#: target inside such a step was refused (#2931).  The jumps a placement
+#: must not take -- another vehicle ahead, a stop line passed -- are metres.
+_PLACEMENT_MAX_STEP_M = 0.1
 
 
 def _narrow(
@@ -95,17 +93,19 @@ def _narrow(
     low: float,
     low_value: float,
     high: float,
+    high_value: float,
     tolerance: float,
+    max_step: float,
 ) -> Optional[float]:
     """Bisect ``[low, high]``, across which ``read_at`` crosses *target*.
 
     ``None`` when a point inside reads nothing, or when the bisection ends on
     no point that reads within :data:`_LOOSE_TOLERANCE_FACTOR` times
-    *tolerance* of *target* and the measure steps by more than
-    :data:`_MAX_STEP_M` across the bracket it ends on: it jumps over the
-    target there (the vehicle ahead changes, a stop line is passed) rather
-    than crossing it, and :func:`solve_along` keeps scanning for a real
-    crossing.  Across a smaller step the best point is taken.
+    *tolerance* of *target* and the measure steps by more than *max_step*
+    across the bracket it ends on: it jumps over the target there (the
+    vehicle ahead changes, a stop line is passed) rather than crossing it,
+    and :func:`solve_along` keeps scanning for a real crossing.  Across a
+    smaller step the end nearer the target is taken.
     """
     below = low_value < target
     best = low
@@ -121,16 +121,14 @@ def _narrow(
         if error <= tolerance:
             return mid
         if (value < target) == below:
-            low = mid
+            low, low_value = mid, value
         else:
-            high = mid
+            high, high_value = mid, value
     if best_error <= _LOOSE_TOLERANCE_FACTOR * tolerance:
         return best
-    low_end = read_at(low)
-    high_end = read_at(high)
-    if low_end is None or high_end is None or abs(high_end - low_end) > _MAX_STEP_M:
-        return None
-    return best
+    if abs(high_value - low_value) <= max_step:
+        return best
+    return None
 
 
 def solve_along(
@@ -141,6 +139,7 @@ def solve_along(
     *,
     step: float = SCAN_STEP_M,
     tolerance: float = TOLERANCE,
+    max_step: float = 0.0,
     what: str = "the measure",
 ) -> float:
     """The smallest ``s`` in ``[low, high]`` at which ``read_at(s)`` is *target*.
@@ -153,6 +152,11 @@ def solve_along(
     ``s`` and to cross *target*, not to be monotonic: on a curve the first
     crossing is the one nearest *low*.  A measure that only touches *target*
     between two reads, without crossing it, is not found.
+
+    Where the measure steps over *target* rather than crossing it, it is a
+    jump, and the scan goes on -- unless the step is no larger than
+    *max_step* (in the measure's unit; none by default): then the side of
+    it nearer *target* is taken, which reads up to ``max_step / 2`` off it.
 
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The
@@ -184,7 +188,16 @@ def solve_along(
             if abs(value - target) <= tolerance:
                 return s
             if previous is not None and (previous < target) != (value < target):
-                found = _narrow(read_at, target, previous_s, previous, s, tolerance)
+                found = _narrow(
+                    read_at,
+                    target,
+                    previous_s,
+                    previous,
+                    s,
+                    value,
+                    tolerance,
+                    max_step,
+                )
                 if found is not None:
                     return found
                 if not jumped:
@@ -374,6 +387,7 @@ def place_at_vehicle_ahead_gap(
         gap_m,
         0.0,
         length,
+        max_step=_PLACEMENT_MAX_STEP_M,
         what=f"{VEHICLE_AHEAD_GAP_M} on lanelet {lanelet_id} (length {length:.1f} m)",
     )
     return Lanelet2Pose(lanelet_id=lanelet_id, s=s)
@@ -505,6 +519,7 @@ def place_at_stop_line_distance(
         distance_m,
         low,
         high,
+        max_step=_PLACEMENT_MAX_STEP_M,
         what=(
             f"{STOP_LINE_DISTANCE_M} on the lane through lanelet "
             f"{spawn.lanelet_id} (lanelets {lane})"
