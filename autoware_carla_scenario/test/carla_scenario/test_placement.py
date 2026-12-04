@@ -93,6 +93,54 @@ def test_a_jump_alone_is_no_answer() -> None:
         solve_along(_step, 20.0, 0.0, 15.0)
 
 
+def _vertex(s: float) -> float:
+    # Falls 1 per metre, and steps down 4 cm at s = 5, as stop_line_distance_m
+    # does where a lane's heading changes at a vertex.
+    return 10.0 - s - (0.04 if s > 5.0 else 0.0)
+
+
+def test_a_target_inside_a_few_cm_step_is_taken_at_the_step() -> None:
+    # 4.98 lies inside the step from 5.00 to 4.96: refused as a jump, it made
+    # place_at_stop_line_distance refuse a distance its lane reaches (#2931).
+    s = solve_along(_vertex, 4.98, 0.0, 10.0, max_step=0.1)
+
+    assert s == pytest.approx(5.0, abs=1e-3)
+
+
+def test_a_step_is_a_jump_unless_the_caller_allows_it() -> None:
+    # Unit-agnostic by default: any step over the target is a jump.
+    with pytest.raises(ValueError, match="only where it jumps"):
+        solve_along(_vertex, 4.98, 0.0, 5.2)
+    with pytest.raises(ValueError, match="only where it jumps"):
+        solve_along(
+            lambda s: 10.0 - s - (0.5 if s > 5.0 else 0.0), 4.8, 0.0, 5.2, max_step=0.1
+        )
+
+
+def test_the_fixture_map_s_stop_line_distance_is_placed_across_a_vertex() -> None:
+    """Refused on lanelet 439, where the measure steps 2.017 -> 1.976 m at a
+    vertex of the lane (#2931)."""
+    from pathlib import Path
+
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+    from autoware_carla_scenario.coordinate.poses import Lanelet2Pose
+    from autoware_carla_scenario.coordinate.transform import to_carla_world
+    from autoware_carla_scenario.measures import Bumpers, stop_line_distance_between
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    MapManager._instance = None
+    MapManager().initialize(
+        data / "nishishinjuku_carla.xodr", data / "nishishinjuku.osm"
+    )
+    bumpers = Bumpers(front=2.6, rear=2.2)
+    pose = place_at_stop_line_distance(
+        Lanelet2Pose(lanelet_id=439, s=0.0), 2.0, ego_bumpers=bumpers
+    )
+    at = to_carla_world(pose).to_carla_transform()
+    assert stop_line_distance_between(at, bumpers) == pytest.approx(2.0, abs=0.05)
+
+
 def test_the_solver_says_what_it_can_reach() -> None:
     with pytest.raises(
         ValueError, match=r"the gap cannot read 40: .* reads 0\.00 to 20\.00"
