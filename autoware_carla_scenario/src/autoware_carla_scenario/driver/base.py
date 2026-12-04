@@ -165,6 +165,26 @@ class DriverCameraLens:
             raise ValueError("lens.max_angle must be positive (radians)")
         if len(self.linear_cde) != 3:
             raise ValueError("lens.linear_cde must be [c, d, e]")
+        # c scales the columns: 0 collapses them (the T4 fit divides by it)
+        # and a negative c mirrors them (#2916).
+        if not self.linear_cde[0] > 0.0:
+            raise ValueError(
+                f"lens.linear_cde's c must be positive, got {self.linear_cde[0]}"
+            )
+        # The focal length, the lens' pixels per radian at its centre: the
+        # derivative at 0 of angle_to_pixeldist_poly, its linear coefficient
+        # (0 of a constant one).  Not positive, no ray leaves the centre and
+        # the T4 fit fails with a LAPACK error naming no key (#2916).
+        focal = (
+            self.angle_to_pixeldist_poly[1]
+            if len(self.angle_to_pixeldist_poly) > 1
+            else 0.0
+        )
+        if not focal > 0.0:
+            raise ValueError(
+                "lens.angle_to_pixeldist_poly's linear coefficient (the focal "
+                f"length, pixels per radian at the centre) must be positive, got {focal}"
+            )
         if self.reference_poly not in FTHETA_REFERENCE_POLYS:
             raise ValueError(
                 f"lens.reference_poly must be one of {FTHETA_REFERENCE_POLYS}, "
