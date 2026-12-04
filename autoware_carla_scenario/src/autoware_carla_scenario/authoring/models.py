@@ -231,6 +231,15 @@ def _refuse_bool(value: Any) -> Any:
     return value
 
 
+def _refuse_bool_items(value: Any) -> Any:
+    """Refuse ``true`` / ``false`` among a list of numbers (ids), as
+    :func:`_refuse_bool` does one (#2914)."""
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _refuse_bool(item)
+    return value
+
+
 def _number_or_expression(value: Any) -> Any:
     """Keep a ``${expr}`` text as written; read any other text as a number.
 
@@ -1098,6 +1107,9 @@ class SignalGroupRef(_Node):
     _strip_conflicts = field_validator("conflicts_with", mode="before")(
         classmethod(lambda cls, v: _strip_signal_names(v))
     )
+    _ids_not_bools = field_validator("lanelet2_regulatory_element_ids", mode="before")(
+        _refuse_bool_items
+    )
 
 
 class SignalStateRef(_Node):
@@ -1129,6 +1141,9 @@ class SignalStateRef(_Node):
     )
     _lower_state = field_validator("state", mode="before")(
         classmethod(lambda cls, v: _lower_signal_state(v))
+    )
+    _id_not_a_bool = field_validator("lanelet2_regulatory_element_id", mode="before")(
+        _refuse_bool
     )
 
 
@@ -1229,6 +1244,10 @@ class MapRef(_Node):
     #: storyboard does -- it runs underneath it -- but it is this scenario's to
     #: choose; see :class:`SignalControllerRef`.
     traffic_signal_controllers: list[SignalControllerRef] = Field(default_factory=list)
+
+    _ids_not_bools = field_validator("no_3d_model_lanelet_ids", mode="before")(
+        _refuse_bool_items
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1464,6 +1483,7 @@ class JunctionPath(_Node):
     _yes_no = field_validator("crosses", mode="before")(
         classmethod(lambda cls, v: _tristate_from_yaml(v))
     )
+    _path_not_a_bool = field_validator("path", mode="before")(_refuse_bool)
 
 
 class JunctionSegment(_Node):
@@ -1656,6 +1676,8 @@ class GateCoverageItem(_Node):
     item: str = Field(min_length=1)
     min: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
 
+    _not_a_bool = field_validator("min", mode="before")(_refuse_bool)
+
 
 class GateSpec(_Node):
     """When a logical scenario passes as a whole: its gate.
@@ -1726,6 +1748,17 @@ class GateSpec(_Node):
         if isinstance(value, bool):
             raise ValueError("must be a whole number, not a boolean")
         return value
+
+    # ``min_success_rate: true`` read as 1.0 asked every run to pass (#2914).
+    _shares_not_bools = field_validator(
+        "min_success_rate",
+        "min_case_coverage",
+        "min_scenario_coverage",
+        "min_odd_coverage",
+        "max_lateral_spread_m",
+        "max_speed_spread_mps",
+        mode="before",
+    )(_refuse_bool)
 
     @property
     def judges_consistency(self) -> bool:
@@ -1866,6 +1899,8 @@ class ScenarioDocument(_Node):
     #: defaults only.
     sweep: Optional[DocumentSweep] = None
     ui: UiLayout = Field(default_factory=UiLayout)
+
+    _version_not_a_bool = field_validator("version", mode="before")(_refuse_bool)
 
     @field_validator("id")
     @classmethod

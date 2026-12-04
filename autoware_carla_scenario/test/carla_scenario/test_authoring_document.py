@@ -2007,6 +2007,7 @@ class TestABooleanIsNoNumber:
             ("entities", 0, "spawn", "s", "value"),
             ("entities", 0, "goal", "lanelet_id"),
             ("entities", 0, "goal", "s"),
+            ("version",),
         ],
     )
     def test_a_document_refuses_a_boolean_for_a_number(
@@ -2023,8 +2024,14 @@ class TestABooleanIsNoNumber:
     def test_the_other_number_fields_refuse_one_too(self) -> None:
         from autoware_carla_scenario.authoring.models import (
             EntitySize,
+            GateCoverageItem,
+            GateSpec,
+            JunctionPath,
+            MapRef,
             SignalControllerRef,
+            SignalGroupRef,
             SignalPhaseRef,
+            SignalStateRef,
             VertexCondition,
         )
 
@@ -2036,6 +2043,13 @@ class TestABooleanIsNoNumber:
             lambda: VertexCondition.model_validate(
                 {"vertex": True, "condition": {"type": "elapsed_time"}}
             ),
+            lambda: GateSpec(min_success_rate=True),
+            lambda: GateSpec(max_speed_spread_mps=True),
+            lambda: GateCoverageItem(item="x", min=True),
+            lambda: JunctionPath(approach="same", turn="left", path=True),
+            lambda: SignalStateRef(lanelet2_regulatory_element_id=True),
+            lambda: SignalGroupRef(name="g", lanelet2_regulatory_element_ids=[3, True]),
+            lambda: MapRef(no_3d_model_lanelet_ids=[True]),
         ):
             with pytest.raises(ValueError, match="not a boolean"):
                 build()
