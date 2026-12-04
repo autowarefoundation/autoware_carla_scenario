@@ -6867,7 +6867,7 @@ with the first paragraph of its docstring:</p>
 </tbody>
 </table>
 </details>
-<p>220 functions and methods of those modules are <code>UNCALLED</code>
+<p>219 functions and methods of those modules are <code>UNCALLED</code>
 (73 of them protected helpers, see <em>What is
 compiled</em> below). Most of them build or read values of mixed or unknown
 types: a condition's <code>get_details()</code> or a backend's <code>describe()</code> (a
@@ -6880,7 +6880,7 @@ Codon 0.19 cannot call them with (it fails on a <code>Union</code> in a paramete
 annotation, <code>union already sealed</code>, so the checker drops one). Some are
 compiled through their callers all the same. Each is listed with its reason:</p>
 <details class="note">
-<summary>The 220 UNCALLED functions and methods, and why</summary>
+<summary>The 219 UNCALLED functions and methods, and why</summary>
 <ul>
 <li><code>actions.background_traffic.LaneletRegion.__init__</code>: takes lanelet constraints as <code>Constraints = Union[Sequence[ConstraintSpec], Mapping[str, Any]]</code>: a sequence of Hydra nodes (<code>Mapping[str, Any]</code>) or parsed constraints (<code>ConstraintSpec = Union[Mapping[str, Any], Any]</code>), or a single mapping, which Codon cannot express; LaneletRegion.__init__ parses them (parse_constraints, itself uncalled), and LaneletRegion.lanelet_ids reads the parsed list in the <code>else</code> branch of <code>if TYPE_CHECKING:</code></li>
 <li><code>actions.background_traffic.TrafficSinkAction.__init__</code>: takes lanelet constraints as <code>Constraints = Union[Sequence[ConstraintSpec], Mapping[str, Any]]</code>: a sequence of Hydra nodes (<code>Mapping[str, Any]</code>) or parsed constraints (<code>ConstraintSpec = Union[Mapping[str, Any], Any]</code>), or a single mapping, which Codon cannot express; LaneletRegion.__init__ parses them (parse_constraints, itself uncalled), and LaneletRegion.lanelet_ids reads the parsed list in the <code>else</code> branch of <code>if TYPE_CHECKING:</code></li>
@@ -7065,7 +7065,6 @@ compiled through their callers all the same. Each is listed with its reason:</p>
 <li><code>sweeper.distributions._number</code>: reads a distribution's field from its YAML mapping (<code>spec: Mapping[str, Any]</code> of mixed value types), which Codon cannot express; only the uncalled parse_distribution calls it</li>
 <li><code>sweeper.distributions._values</code>: reads a <code>type: values</code> list as a YAML document or the editor wrote it (<code>raw: Any</code>), which Codon cannot express; only the uncalled parse_distribution calls it</li>
 <li><code>sweeper.distributions.draw_case</code>: takes a mapping of key -&gt; either distribution (<code>Mapping[str, Any]</code>), which Codon cannot express (a union); both distributions' draw() and fnv1a() are checked</li>
-<li><code>sweeper.distributions.enumerate_values</code>: builds each combination as a dict merged with <code>**</code> (<code>{**combo, key: value}</code>), which Codon does not compile; ValuesDistribution itself, and its low and high, are checked</li>
 <li><code>sweeper.distributions.is_distribution</code>: reads a <code>sweep.constraints</code> entry as a YAML document or the editor wrote it (<code>Sequence[Any]</code> of mappings of mixed value types), which Codon cannot express</li>
 <li><code>sweeper.distributions.parse_distribution</code>: reads a YAML mapping of values of any type (<code>Any</code>: numbers, strings, booleans, lists, mappings or None), which Codon cannot express</li>
 <li><code>sweeper.isolation._raise_interrupted</code>: a signal handler, whose frame is CPython's frame object (<code>_frame: Any</code>), which Codon has no type for; _run_in_child installs it with signal.signal(), whose shim calls it as CPython calls a handler, so its body is compiled through that</li>
