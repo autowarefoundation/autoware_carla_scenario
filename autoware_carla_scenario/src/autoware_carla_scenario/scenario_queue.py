@@ -17,7 +17,9 @@ from .maps.pack import MapPack
 from .odd import OddCase, OddDefinition, resolve_odd
 from .rerun import RerunConverter
 from .run_outputs import RECORDING_SUFFIX, remove_run_outputs
+from .number_settings import finite_number_setting
 from .run_timeout import check_run_timeout
+from .seed import check_whole_number
 from .t4 import T4Recorder
 from .t4_scene import T4SceneExporter
 from .scenario_base import BaseScenario
@@ -302,7 +304,8 @@ class ScenarioQueue:
 
         Raises:
             ValueError: *cooldown_max_retries* or *reload_every* is negative,
-                *reload_every* is no whole number (a bool included),
+                or no whole number (a bool included), *cooldown_seconds* is
+                negative or not a finite number,
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
@@ -311,6 +314,23 @@ class ScenarioQueue:
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).
         check_run_timeout(timeout_seconds, key="timeout_seconds")
+        # And the cooldown: an infinite one made every retry an OverflowError,
+        # and 1.5 retries a TypeError, inside run_all() (#2936).
+        cooldown_seconds = finite_number_setting("cooldown_seconds", cooldown_seconds)
+        if cooldown_seconds < 0:
+            raise ValueError(
+                f"ScenarioQueue: cooldown_seconds must be >= 0, got {cooldown_seconds}."
+            )
+        cooldown_max_retries = check_whole_number(
+            "cooldown_max_retries", cooldown_max_retries
+        )
+        if cooldown_max_retries < 0:
+            # A zero-attempt loop would record every scenario as errored
+            # (or raise) without ever running it.
+            raise ValueError(
+                "ScenarioQueue: cooldown_max_retries must be >= 0, "
+                f"got {cooldown_max_retries}."
+            )
         # Refused before the server is made too, not once start() has
         # launched CARLA and connected a runner to it (#2584): a CARLA town,
         # whose OpenDRIVE is derived, has no xodr_path to install.
@@ -355,13 +375,6 @@ class ScenarioQueue:
         self._timeout_seconds = timeout_seconds
         self._output_dir = output_dir
         self._cooldown_seconds = cooldown_seconds
-        if cooldown_max_retries < 0:
-            # A zero-attempt loop would record every scenario as errored
-            # (or raise) without ever running it.
-            raise ValueError(
-                "ScenarioQueue: cooldown_max_retries must be >= 0, "
-                f"got {cooldown_max_retries}."
-            )
         self._cooldown_max_retries = cooldown_max_retries
         # Refused now, before CARLA starts, rather than when the runner is made.
         check_world_reset(world_reset, reload_every)
@@ -420,7 +433,10 @@ class ScenarioQueue:
                 output directory (:meth:`ScenarioRunner.run_scenario`).
 
         Raises:
-            ValueError: *timeout_seconds* is not positive and finite; the
+            ValueError: *timeout_seconds* is not positive and finite, or
+                *scenario* is queued already -- its timeout, case and stem
+                are kept by the object, so a second add merged them into the
+                first's, and both runs wrote under one stem (#2936); the
                 scenario is not added.
             Exception: Whatever preparing its backends raised, after the queue
                 started (``InsufficientResourcesError``, ``BackendError``);
@@ -428,6 +444,11 @@ class ScenarioQueue:
         """
         if timeout_seconds is not None:
             check_run_timeout(timeout_seconds, key="timeout_seconds")
+        if any(queued is scenario for queued in self._scenarios):
+            raise ValueError(
+                f"ScenarioQueue: {type(scenario).__name__} object is queued "
+                "already; queue a new instance for another run."
+            )
         if self._backends is not None and self._runner is not None:
             # Added after the queue started (a SLURM task's cases join one at
             # a time): what it needs starts now, before it runs -- and before
