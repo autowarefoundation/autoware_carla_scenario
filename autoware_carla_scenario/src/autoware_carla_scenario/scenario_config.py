@@ -86,8 +86,9 @@ class ServerConfig:
     #: ``carla`` (CARLA UE5, ``CarlaUnreal.sh``) or ``mini_carla``, the
     #: rendering-free traffic simulator released with typesafe_carla (the
     #: ``mini-carla`` extra, docs/mini_carla.md).  mini-carla runs the map's
-    #: OpenDRIVE (``map.xodr_path``, or the one read for a CARLA town and
-    #: cached), and refuses cameras, LiDARs and the recorder.
+    #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
+    #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
+    #: and cached), and refuses cameras, LiDARs and the recorder.
     backend: str = "carla"
 
     #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the

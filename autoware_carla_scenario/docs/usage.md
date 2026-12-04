@@ -1350,7 +1350,7 @@ Defines the default config group composition:
 |-----------|------|---------|-------------|
 | `server.host` | str | `localhost` | CARLA server hostname; a non-blank string. CARLA is launched only for a local host ([installation.md](installation.md#carla-simulator)); at any other the server must already be listening |
 | `server.port` | int | `2000` | CARLA server port |
-| `server.backend` | str | `carla` | The simulator a run starts when none answers at `server.host`:`server.port`: `carla` (CARLA UE5) or `mini_carla`, the rendering-free simulator of the `mini-carla` extra, which runs the map's OpenDRIVE (`server=mini_carla` selects it too; [mini_carla.md](mini_carla.md)) |
+| `server.backend` | str | `carla` | The simulator a run starts when none answers at `server.host`:`server.port`: `carla` (CARLA UE5) or `mini_carla`, the rendering-free simulator of the `mini-carla` extra, which runs the map's OpenDRIVE: the content pack's, the map directory's or `map.xodr_path` (`server=mini_carla` selects it too; [mini_carla.md](mini_carla.md)) |
 | `server.mini_carla_maps_dir` | str | `null` | With `backend: mini_carla`, a directory of more `<Name>.xodr` maps the simulator offers; `null`: the run's map and `GridTown` only |
 | `server.cooldown_seconds` | float | `2.0` | Wait time (seconds) between consecutive scenario runs; a finite number, `0` or more (`0`: none; `null`: the default) |
 | `server.cooldown_max_retries` | int | `0` | Maximum retries of a run that raised (not of one that ran and failed); a whole number, `0` or more (`2.0` is 2; `1.9` or `true` is refused) |

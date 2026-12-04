@@ -64,15 +64,21 @@ and the server manager refuses another client with that advice.
 mini-carla runs the map's OpenDRIVE. The run serves it under `map.name`, so
 `load_world(map.name)` loads it as on CARLA:
 
-- `map.xodr_path` (or the `.xodr` a `map.directory` / `map.source` ships),
-  whether or not `map.overwrite_xodr` is set: nothing is installed into a
-  CARLA installation;
+- the OpenDRIVE a content pack carries (`map.pack`,
+  [content_packs.md](content_packs.md)): the one its CARLA map was cooked
+  from. The pack is fetched and verified as for CARLA, and its Lanelet2 map
+  read, but it is not mounted anywhere: mini-carla runs the OpenDRIVE alone;
+- the `.xodr` a `map.directory` or a `map.source` repository ships;
+- `map.xodr_path`, which wins over the others, whether or not
+  `map.overwrite_xodr` is set: nothing is installed into a CARLA
+  installation;
 - for a CARLA town without one, the OpenDRIVE read from a CARLA server once
   and cached (`maps.md`): run the map on CARLA once, or give its `.xodr`;
 - `map.name: GridTown`, mini-carla's built-in town (3x3 junctions, traffic
   lights, sidewalks, hills).
 
-A map without an OpenDRIVE, and `map.pack` (a CARLA content pack), are
+So a map config written for CARLA runs on mini-carla unchanged. One with no
+OpenDRIVE anywhere (a pack that carries none, a CARLA town never read) is
 refused before anything starts.
 
 ## What it does not do

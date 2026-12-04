@@ -16,6 +16,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from typing import cast
 
 import pytest
 from omegaconf import OmegaConf
@@ -30,6 +31,7 @@ from autoware_carla_scenario.carla_release import (
 )
 from autoware_carla_scenario.examples import run
 from autoware_carla_scenario.examples.run import client_environment
+from autoware_carla_scenario.maps.pack import MapPack
 from autoware_carla_scenario.scenario_queue import _mini_carla_xodr
 from autoware_carla_scenario.server import (
     BACKEND_CARLA,
@@ -42,6 +44,17 @@ from autoware_carla_scenario.server import (
 _PACKAGE = Path(__file__).resolve().parents[2]
 _REPO = _PACKAGE.parent
 _XODR = _REPO / "data" / "nishishinjuku_carla.xodr"
+
+
+class _FakePack:
+    """A stand-in for a MapPack: mini-carla never mounts it."""
+
+    def deploy(self, *args: object, **kwargs: object) -> None:
+        raise AssertionError("a content pack was mounted on mini-carla")
+
+
+#: A MapPack as far as the queue is concerned.
+_PACK = cast(MapPack, _FakePack())
 
 
 def _pins(text: str, name: str) -> set[str]:
@@ -273,6 +286,20 @@ def test_a_map_without_opendrive_is_refused(tmp_path: Path) -> None:
         )
 
 
+def test_a_content_packs_opendrive_is_served(tmp_path: Path) -> None:
+    # resolve_map_paths() gives the OpenDRIVE a pack carries as xodr_path.
+    pack_xodr = tmp_path / "NishishinjukuMap.xodr"
+    assert (
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "NishishinjukuMap", pack_xodr, None, _PACK)
+        == pack_xodr
+    )
+
+
+def test_a_content_pack_without_opendrive_is_refused() -> None:
+    with pytest.raises(ValueError, match="content pack .* carries none"):
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "PackMap", None, None, _PACK)
+
+
 def test_carla_serves_nothing(tmp_path: Path) -> None:
     assert (
         _mini_carla_xodr(BACKEND_CARLA, "Map", tmp_path / "x.xodr", None, None) is None
@@ -334,11 +361,23 @@ def test_the_manager_refuses_the_wrong_client(monkeypatch: pytest.MonkeyPatch) -
 _ON_MINI_CARLA = textwrap.dedent(
     """
     import sys
+    from pathlib import Path
+
     import typesafe_carla.carla as carla
-    from autoware_carla_scenario.server import CarlaServerManager
     from mini_carla import free_port
 
-    xodr, = sys.argv[1:]
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+    from autoware_carla_scenario.server import CarlaServerManager
+
+
+    class Pack:
+        # The OpenDRIVE of a content pack reaches the queue as xodr_path
+        # (resolve_map_paths); the pack itself is not mounted on mini-carla.
+        def deploy(self, *args, **kwargs):
+            raise AssertionError("a content pack was mounted on mini-carla")
+
+
+    xodr, out = sys.argv[1:]
     manager = CarlaServerManager(port=free_port(), backend="mini_carla", timeout=30)
     manager.serve_map("NishishinjukuMap", xodr)
     with manager:
@@ -348,8 +387,24 @@ _ON_MINI_CARLA = textwrap.dedent(
         world = client.load_world("NishishinjukuMap")
         assert world.get_map().name.endswith("NishishinjukuMap"), world.get_map().name
         assert len(world.get_map().get_spawn_points()) > 0
-        print("OK", manager.port)
     assert not manager.is_alive()
+
+    port = free_port()
+    queue = ScenarioQueue(
+        host="127.0.0.1",
+        port=port,
+        tm_port=free_port(),
+        xodr_path=Path(xodr),
+        overwrite_xodr=True,
+        map_name="NishishinjukuMap",
+        map_pack=Pack(),
+        output_dir=Path(out),
+        server_backend="mini_carla",
+    )
+    with queue:
+        world = queue._runner._world
+        assert world.get_map().name.endswith("NishishinjukuMap"), world.get_map().name
+    print("OK")
     """
 )
 
@@ -359,7 +414,7 @@ def test_a_launched_mini_carla_serves_the_map(tmp_path: Path) -> None:
     script = tmp_path / "on_mini_carla.py"
     script.write_text(_ON_MINI_CARLA)
     done = subprocess.run(
-        [sys.executable, str(script), str(_XODR)],
+        [sys.executable, str(script), str(_XODR), str(tmp_path / "out")],
         env=env,
         capture_output=True,
         text=True,
