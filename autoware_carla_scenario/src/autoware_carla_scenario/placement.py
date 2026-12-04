@@ -77,9 +77,16 @@ _NUDGE_M = 0.5
 #: The fewest metres of ``s`` :func:`solve_along` narrows a crossing to.
 _MIN_INTERVAL_M = 1e-7
 #: How many times the tolerance the best point of a narrowed crossing may miss
-#: the target by and still be taken: one that misses by more sat on a jump of
-#: the measure, not on a crossing (:func:`_narrow`).
+#: the target by and still be taken without a look at the step under it
+#: (:func:`_narrow`).
 _LOOSE_TOLERANCE_FACTOR = 10.0
+#: How far, in metres, the measure may step across a narrowed crossing and
+#: still be taken as crossing the target there, not jumping over it.  A lane's
+#: heading changes at each vertex of its polyline, moving the front bumper by
+#: a few centimetres: stop_line_distance_m steps by about 4 cm there, and a
+#: target inside such a step was refused (#2931).  The jumps this tells apart
+#: -- another vehicle ahead, a stop line passed -- are metres.
+_MAX_STEP_M = 0.1
 
 
 def _narrow(
@@ -94,9 +101,11 @@ def _narrow(
 
     ``None`` when a point inside reads nothing, or when the bisection ends on
     no point that reads within :data:`_LOOSE_TOLERANCE_FACTOR` times
-    *tolerance* of *target*: the measure jumps over the target there (the
-    vehicle ahead changes, a stop line is passed) rather than crossing it,
-    and :func:`solve_along` keeps scanning for a real crossing.
+    *tolerance* of *target* and the measure steps by more than
+    :data:`_MAX_STEP_M` across the bracket it ends on: it jumps over the
+    target there (the vehicle ahead changes, a stop line is passed) rather
+    than crossing it, and :func:`solve_along` keeps scanning for a real
+    crossing.  Across a smaller step the best point is taken.
     """
     below = low_value < target
     best = low
@@ -115,7 +124,11 @@ def _narrow(
             low = mid
         else:
             high = mid
-    if best_error > _LOOSE_TOLERANCE_FACTOR * tolerance:
+    if best_error <= _LOOSE_TOLERANCE_FACTOR * tolerance:
+        return best
+    low_end = read_at(low)
+    high_end = read_at(high)
+    if low_end is None or high_end is None or abs(high_end - low_end) > _MAX_STEP_M:
         return None
     return best
 

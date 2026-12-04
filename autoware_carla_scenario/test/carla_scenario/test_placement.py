@@ -93,6 +93,25 @@ def test_a_jump_alone_is_no_answer() -> None:
         solve_along(_step, 20.0, 0.0, 15.0)
 
 
+def _vertex(s: float) -> float:
+    # Falls 1 per metre, and steps down 4 cm at s = 5, as stop_line_distance_m
+    # does where a lane's heading changes at a vertex.
+    return 10.0 - s - (0.04 if s > 5.0 else 0.0)
+
+
+def test_a_target_inside_a_few_cm_step_is_taken_at_the_step() -> None:
+    # 4.98 lies inside the step from 5.00 to 4.96: refused as a jump, it made
+    # place_at_stop_line_distance refuse a distance its lane reaches (#2931).
+    s = solve_along(_vertex, 4.98, 0.0, 10.0)
+
+    assert s == pytest.approx(5.0, abs=1e-3)
+
+
+def test_a_step_of_more_than_a_few_cm_is_still_a_jump() -> None:
+    with pytest.raises(ValueError, match="only where it jumps"):
+        solve_along(lambda s: 10.0 - s - (0.5 if s > 5.0 else 0.0), 4.8, 0.0, 5.2)
+
+
 def test_the_solver_says_what_it_can_reach() -> None:
     with pytest.raises(
         ValueError, match=r"the gap cannot read 40: .* reads 0\.00 to 20\.00"
