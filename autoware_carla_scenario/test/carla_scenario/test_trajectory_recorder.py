@@ -188,6 +188,19 @@ def test_the_schema_s_description_counts_its_records() -> None:
     assert len(schema["discriminator"]["mapping"]) == len(schema["oneOf"])
 
 
+def test_the_schema_s_adversity_kinds_are_every_adversity_kind() -> None:
+    # A run may log any kind NADE samples (#2886).
+    from autoware_carla_scenario.adversity.triggers import AdversityKind
+
+    defs = _validator().schema["$defs"]
+    (record,) = [
+        d
+        for d in defs.values()
+        if d.get("properties", {}).get("type", {}).get("const") == "adversity"
+    ]
+    assert set(record["properties"]["kind"]["enum"]) == {k.value for k in AdversityKind}
+
+
 def test_the_schema_is_a_valid_2020_12_schema() -> None:
     jsonschema.Draft202012Validator.check_schema(_validator().schema)
     assert _validator().schema["x-schema-version"] == SCHEMA_VERSION
