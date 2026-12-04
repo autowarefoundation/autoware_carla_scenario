@@ -378,7 +378,11 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   too: before the job's first attempt the sweeper removes the run outputs
   (result, gate record, coverage file, ...) the earlier sweep left in its job
   directory, so each job is judged on its new run alone, not counted twice
-  ([Lanelet Constraint Sweeping](usage.md#lanelet-constraint-sweeping)).
+  ([Lanelet Constraint Sweeping](usage.md#lanelet-constraint-sweeping)). A
+  job the rerun planned but never reached (it was killed first) still holds
+  the earlier sweep's outputs: each plan entry records when it was planned,
+  and a record or result older than that does not count, so the job counts as
+  never run.
   Only in a directory that no other job of the sweep maps to: in one several
   jobs share (one `hydra.sweep.subdir` for all) nothing is removed, so the
   runs of the jobs the rerun skips stay -- and so does the earlier run of a
