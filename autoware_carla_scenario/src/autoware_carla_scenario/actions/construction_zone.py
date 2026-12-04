@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import math
+import operator
 from typing import TYPE_CHECKING, Optional
 
 import lanelet2.core
@@ -105,8 +106,9 @@ class ConstructionZoneAction(_BackendAction):
             it and the action's number (``<label>#<k>/...``).
 
     Raises:
-        ValueError: a boolean *lanelet_id*, *start_s*, *end_s*,
-            *start_time* or *end_time*, a non-finite *start_s* or *end_s*,
+        ValueError: a *lanelet_id* that is not an integer (a boolean, a
+            fraction, a string), a boolean *start_s*, *end_s*, *start_time*
+            or *end_time*, a non-finite *start_s* or *end_s*,
             *end_s* not after *start_s*, a negative or non-finite
             *start_time*, or an *end_time* not after it.
     """
@@ -146,8 +148,15 @@ class ConstructionZoneAction(_BackendAction):
     ) -> None:
         # A boolean is no lanelet, distance or time, though Python counts it
         # as 0 or 1 (#2899).
-        if isinstance(lanelet_id, bool):
-            raise ValueError(f"{label}: lanelet_id must be an integer")
+        # operator.index() refuses a fraction and a string, and takes a numpy
+        # integer, as a traffic light's ids are read (#2273).
+        lanelet = 0
+        try:
+            if isinstance(lanelet_id, bool):
+                raise TypeError("a boolean is not an id")
+            lanelet = operator.index(lanelet_id)
+        except TypeError:
+            raise ValueError(f"{label}: lanelet_id must be an integer") from None
         for name, value in (
             ("start_s", start_s),
             ("end_s", end_s),
@@ -171,7 +180,7 @@ class ConstructionZoneAction(_BackendAction):
         super().__init__(
             label, condition=condition, timing=timing, once=True, until=end
         )
-        self._lanelet_id = int(lanelet_id)
+        self._lanelet_id = lanelet
         self._start_s = float(start_s)
         self._end_s = float(end_s)
         self._settings = settings

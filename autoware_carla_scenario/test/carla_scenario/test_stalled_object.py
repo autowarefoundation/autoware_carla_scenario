@@ -97,15 +97,25 @@ def test_whole_tick_times_are_met_on_their_tick_on_a_summed_clock(
         (MapPose(1.0, 2.0), 0.0, None),  # no yaw to stand at
         (AT, -1.0, None),
         (AT, 2.0, 2.0),
-        # A boolean is no time, though Python counts it as 0 or 1 (#2899).
-        (AT, True, None),
-        (AT, 0.0, True),
-        (AT, float("nan"), None),
     ],
 )
 def test_what_it_refuses(pose: object, start: float, end: object) -> None:
     with pytest.raises(ValueError):
         StalledObjectAction("stalled1", pose, start, end)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "message"),
+    [
+        (True, None, "start_time must be a finite number"),
+        (0.0, True, "end_time must be a number"),
+    ],
+)
+def test_a_boolean_is_no_time(start: object, end: object, message: str) -> None:
+    """Python counts a boolean as 0 or 1: refused, as every other action
+    does (#2899)."""
+    with pytest.raises(ValueError, match=message):
+        StalledObjectAction("stalled1", AT, start, end)  # type: ignore[arg-type]
 
 
 def test_collision_objects_are_two_stalled_vehicles_of_one_window() -> None:

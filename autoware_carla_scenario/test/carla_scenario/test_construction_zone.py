@@ -824,6 +824,8 @@ def test_refuses_a_start_time_that_is_not_finite(start_time: float) -> None:
     "arguments",
     [
         {"lanelet_id": True},
+        {"lanelet_id": 7.9},
+        {"lanelet_id": "7"},
         {"start_s": False},
         {"end_s": True},
         {"start_time": False},
@@ -841,5 +843,5 @@ def test_a_zone_refuses_a_boolean_for_a_number(arguments: dict[str, Any]) -> Non
         "end_time": None,
         **arguments,
     }
-    with pytest.raises(ValueError, match="must be"):
+    with pytest.raises(ValueError, match=r"must be (an integer|a number)"):
         ConstructionZoneAction(**given)
