@@ -91,6 +91,8 @@ from .report import (
     comparison_markdown,
     criterion_changes,
     records_by_scenario,
+    unreadable_failures,
+    unreadable_markdown,
     verdict_markdown,
 )
 
@@ -733,27 +735,6 @@ def _write_output(path: Path, text: str, failed: list[tuple[Path, str]]) -> None
         failed.append((path, str(exc.strerror or exc)))
 
 
-def _failures(failed: Sequence[tuple[Path, str]]) -> list[dict[str, str]]:
-    """``(path, why)`` pairs as the JSON report lists them."""
-    return [{"path": str(path), "reason": reason} for path, reason in failed]
-
-
-def _unreadable_markdown(failed: Sequence[tuple[Path, str]]) -> str:
-    """The records that could not be read, as the report's Markdown lists
-    them; empty without any."""
-    if not failed:
-        return ""
-    lines = [
-        "## Records that could not be read",
-        "",
-        f"{len(failed)} record(s) could not be read and are not judged "
-        "(scenario-gate exits 2):",
-        "",
-    ]
-    lines += [f"- `{path}`: {reason}" for path, reason in failed]
-    return "\n".join(lines)
-
-
 def main(
     argv: Optional[Sequence[str]] = None, prog: Optional[str] = "scenario-gate"
 ) -> int:
@@ -859,7 +840,7 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
         print("scenario-gate: no gate record to judge", file=sys.stderr)
         return EXIT_ERROR
     sections = [title]
-    unreadable_section = _unreadable_markdown(unread_records)
+    unreadable_section = unreadable_markdown(unread_records)
     if unreadable_section:
         sections.append(unreadable_section)
     sections += [r.to_markdown() for r in reports]
@@ -888,8 +869,8 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
         # unaffected: what could not be read or written, and the exit code
         # (2 when the JSON itself cannot be written, which then does not
         # exist).
-        payload["unreadable_records"] = _failures(unread_records)
-        payload["unwritable_outputs"] = _failures(unwritable)
+        payload["unreadable_records"] = unreadable_failures(unread_records)
+        payload["unwritable_outputs"] = unreadable_failures(unwritable)
         payload["exit_code"] = code
         _write_output(args.json, json.dumps(payload, indent=2), unwritable)
     for path, reason in unwritable:

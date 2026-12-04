@@ -12,6 +12,7 @@ grouped by scenario.  :mod:`.evaluate`'s ``GateVerdict`` and
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Optional
 
 from .criteria import (
@@ -30,6 +31,8 @@ __all__ = [
     "criterion_cell",
     "criterion_changes",
     "records_by_scenario",
+    "unreadable_failures",
+    "unreadable_markdown",
     "verdict_markdown",
 ]
 
@@ -281,3 +284,25 @@ def records_by_scenario(
                 groups[record.scenario] = []
             groups[record.scenario].append(record)
     return groups
+
+
+def unreadable_failures(failed: Sequence[tuple[Path, str]]) -> list[dict[str, str]]:
+    """``(path, why)`` pairs -- the records that could not be read, the
+    outputs that could not be written -- as the JSON report lists them."""
+    return [{"path": str(path), "reason": reason} for path, reason in failed]
+
+
+def unreadable_markdown(failed: Sequence[tuple[Path, str]]) -> str:
+    """The records that could not be read, as the report's Markdown lists
+    them; empty without any."""
+    if not failed:
+        return ""
+    lines = [
+        "## Records that could not be read",
+        "",
+        f"{len(failed)} record(s) could not be read and are not judged "
+        "(scenario-gate exits 2):",
+        "",
+    ]
+    lines += [f"- `{path}`: {reason}" for path, reason in failed]
+    return "\n".join(lines)
