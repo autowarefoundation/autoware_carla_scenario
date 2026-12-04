@@ -230,8 +230,9 @@ class DeclarativeScenario(BaseScenario):
         if self._config.timeout_seconds is not None:
             # Refused now, before anything spawns, as the CLI refuses it:
             # True was a 1 s limit, and 0 or NaN failed only at the end of
-            # setup() (#2936).
-            self._config.timeout_seconds = check_run_timeout(
+            # setup() (#2936).  Checked only: the caller's config is not
+            # written to (#2841).
+            check_run_timeout(
                 self._config.timeout_seconds, key="scenario.timeout_seconds"
             )
         # A copy: the overrides below write into the document, and the

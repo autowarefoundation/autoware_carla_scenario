@@ -324,6 +324,13 @@ class ScenarioQueue:
         cooldown_max_retries = check_whole_number(
             "cooldown_max_retries", cooldown_max_retries
         )
+        if cooldown_max_retries < 0:
+            # A zero-attempt loop would record every scenario as errored
+            # (or raise) without ever running it.
+            raise ValueError(
+                "ScenarioQueue: cooldown_max_retries must be >= 0, "
+                f"got {cooldown_max_retries}."
+            )
         # Refused before the server is made too, not once start() has
         # launched CARLA and connected a runner to it (#2584): a CARLA town,
         # whose OpenDRIVE is derived, has no xodr_path to install.
@@ -368,13 +375,6 @@ class ScenarioQueue:
         self._timeout_seconds = timeout_seconds
         self._output_dir = output_dir
         self._cooldown_seconds = cooldown_seconds
-        if cooldown_max_retries < 0:
-            # A zero-attempt loop would record every scenario as errored
-            # (or raise) without ever running it.
-            raise ValueError(
-                "ScenarioQueue: cooldown_max_retries must be >= 0, "
-                f"got {cooldown_max_retries}."
-            )
         self._cooldown_max_retries = cooldown_max_retries
         # Refused now, before CARLA starts, rather than when the runner is made.
         check_world_reset(world_reset, reload_every)
