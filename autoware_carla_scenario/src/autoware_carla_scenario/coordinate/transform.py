@@ -63,7 +63,8 @@ _SEAM_TOLERANCE = 1e-3
 
 #: How many lanelets nearest in plan view are weighed against the pose's
 #: elevation, to tell stacked lanelets apart; where all of them are within
-#: _STACKED_REACH_M of the nearest, every lanelet within it is (#2909).
+#: _STACKED_REACH_M of the nearest, every lanelet within that reach is read
+#: (#2909).
 _STACKED_CANDIDATES = 8
 
 #: How much farther (m) in plan view than the nearest lanelet or road a
@@ -159,9 +160,9 @@ def project_onto_road(pose: CarlaWorldPose, road_id: str) -> OpenDrivePose:
         An :class:`OpenDrivePose` with ``road_id`` set to *road_id*.
 
     Raises:
-        ValueError: If the pose's x, y or yaw is not finite (#2835, #2909), or the road
-            has fewer than two reference-line samples and no ``<geometry>``
-            to place it by.
+        ValueError: If the pose's x, y or yaw is not finite (#2835,
+            #2909), or the road has fewer than two reference-line samples
+            and no ``<geometry>`` to place it by.
     """
     _require_finite_xy_yaw(pose, f"the CARLA pose projected onto road {road_id!r}")
     mm = MapManager.get_instance()
@@ -1056,8 +1057,10 @@ def _carla_to_opendrive_bruteforce(
     the nearest one's are read only after those on its level (#2678).
 
     Raises:
-        ValueError: If the pose's x, y or yaw is not finite (#2835, #2909): every road
-            was as far from it, and the first one read was returned.
+        ValueError: If the pose's x, y or yaw is not finite: at a
+            non-finite x or y every road was as far from it, and the first
+            one read was returned (#2835); a non-finite yaw came back as a
+            NaN heading (#2909).
     """
     _require_finite_xy_yaw(pose, "the CARLA pose converted to OpenDRIVE")
     # CARLA world coords share the same origin as XODR; just flip y back.
@@ -1235,8 +1238,10 @@ def _carla_to_lanelet2(pose: CarlaWorldPose) -> Lanelet2Pose:
     """Convert a CARLA world pose to the nearest Lanelet2 Frenet pose.
 
     Raises:
-        ValueError: If the pose's x, y or yaw is not finite (#2835, #2909): it was read on
-            a real lanelet, at a NaN ``s`` and ``t``.
+        ValueError: If the pose's x, y or yaw is not finite: at a
+            non-finite x or y it was read on a real lanelet, at a NaN ``s``
+            and ``t`` (#2835); a non-finite yaw came back as a NaN heading
+            (#2909).
     """
     _require_finite_xy_yaw(pose, "the CARLA pose converted to Lanelet2")
     mm = MapManager.get_instance()
