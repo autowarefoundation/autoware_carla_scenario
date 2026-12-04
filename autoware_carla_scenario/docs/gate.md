@@ -150,8 +150,9 @@ those written after. When any record of the runs judged together (a
 scenario's runs, or a comparison's baseline and candidate both) names
 drawn parameters, a record with no `drawn_parameters` keys by its
 `parameters` without those names: an old baseline's sample of a cell is the
-case a new candidate's sample of it is, so `scenario-gate --baseline` still
-sees a case that newly fails, and old and new runs mixed count a cell once.
+case a new candidate's sample of it is, so a comparison (`scenario-gate
+BASELINE CANDIDATE`) still sees a case that newly fails, and both its
+sides' case coverage counts each cell once, and old and new runs mixed count a cell once.
 
 A run that
 was not expanded counts the matches it searched itself (those the ego cannot

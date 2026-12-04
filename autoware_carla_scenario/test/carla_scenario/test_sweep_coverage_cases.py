@@ -167,6 +167,31 @@ def test_an_old_baseline_pairs_with_a_new_candidate() -> None:
     assert not any("did not run" in w for w in comparison.warnings)
 
 
+def test_an_old_baseline_s_case_coverage_pairs_with_a_new_candidate() -> None:
+    from autoware_carla_scenario.authoring.models import GateSpec
+    from autoware_carla_scenario.gate.evaluate import compare
+
+    # The same cells on both sides, three samples each: the baseline,
+    # recorded before drawn parameters were told apart, covers what the
+    # candidate does -- no regression (#2890).
+    gate = GateSpec(min_case_coverage=0.8)
+    baseline = [
+        _run(f"gap={g} v={v}", "", True, count=4) for v in (10, 20) for g in (1, 2, 3)
+    ]
+    candidate = [
+        _run(f"v={v}", f"gap={g}", True, count=4) for v in (10, 20) for g in (1, 2, 3)
+    ]
+    comparison = compare(baseline, candidate, gate)
+    (coverage,) = [c for c in comparison.criteria if c.name == "min_case_coverage"]
+    assert coverage.baseline is not None and coverage.candidate is not None
+    assert (
+        coverage.baseline.detail
+        == coverage.candidate.detail
+        == ("2 of 4 case(s) on 1 map(s)")
+    )
+    assert coverage.change == "same" and not comparison.regressed
+
+
 def test_old_and_new_records_mixed_count_a_cell_once() -> None:
     records = [
         _run("gap=5.5 v=10", "", True),
