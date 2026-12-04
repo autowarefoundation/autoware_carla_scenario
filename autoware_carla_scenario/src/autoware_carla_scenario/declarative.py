@@ -54,6 +54,7 @@ from .entity.vehicle_entity import (
 )
 from .gate.probe import GateProbe
 from .number_settings import finite_number_setting
+from .run_timeout import check_run_timeout
 from .scenario_base import BaseScenario, EgoConfig
 from .value_text import shown
 
@@ -209,8 +210,9 @@ class DeclarativeScenario(BaseScenario):
 
     Raises:
         ValueError: If neither *document* nor a readable ``document_path`` is
-            given, or an override is malformed (an ego spawn override among
-            them, :meth:`_apply_spawn_overrides`).
+            given, an override is malformed (an ego spawn override among
+            them, :meth:`_apply_spawn_overrides`), or ``config.timeout_seconds``
+            is not positive and finite.
     """
 
     def __init__(
@@ -225,6 +227,13 @@ class DeclarativeScenario(BaseScenario):
             ego_config, spawn_pose=spawn_pose, ground_projection=ground_projection
         )
         self._config = config or DeclarativeScenarioConfig()
+        if self._config.timeout_seconds is not None:
+            # Refused now, before anything spawns, as the CLI refuses it:
+            # True was a 1 s limit, and 0 or NaN failed only at the end of
+            # setup() (#2936).
+            self._config.timeout_seconds = check_run_timeout(
+                self._config.timeout_seconds, key="scenario.timeout_seconds"
+            )
         # A copy: the overrides below write into the document, and the
         # caller's object must not carry one case's overrides into the next
         # (#2841).

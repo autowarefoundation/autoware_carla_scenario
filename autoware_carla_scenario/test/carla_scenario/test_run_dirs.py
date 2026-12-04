@@ -24,6 +24,9 @@ _NOW = datetime(2026, 3, 13, 12, 0, 0)
         ("++hydra.mode=MULTIRUN", True),
         ("hydra.mode='MULTIRUN'", True),
         ('hydra.mode="MULTIRUN"', True),
+        # Hydra trims the value (#2936).
+        ("hydra.mode= MULTIRUN", True),
+        ("hydra.mode=MULTIRUN ", True),
         ("hydra.mode='multirun'", False),
         ("hydra.mode='MULTIRUN", False),
         ("hydra.mode=MULTIRUN'", False),
