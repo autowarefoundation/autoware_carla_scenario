@@ -249,8 +249,14 @@ def drawn_names(records: Iterable[GateRecord]) -> set[str]:
     return names
 
 
-def _case_coverage(records: Sequence[GateRecord]) -> tuple[Optional[float], str]:
+def _case_coverage(
+    records: Sequence[GateRecord], drawn: Optional[set[str]] = None
+) -> tuple[Optional[float], str]:
     """The share of the cases that ran, over every map the runs were on.
+
+    A case is keyed without the parameters *drawn* names (:func:`drawn_names`
+    of *records* when it is ``None``): a comparison passes those of both its
+    sides, which an old baseline pairs with a new candidate by (#2890).
 
     Unknown (``None``, which fails the criterion) when any record has no case
     count (``case_count`` of 0 or less: its run told nothing), whatever the
@@ -260,7 +266,8 @@ def _case_coverage(records: Sequence[GateRecord]) -> tuple[Optional[float], str]
     counts: dict[str, int] = {}
     unknown_maps: set[str] = set()
     run: dict[str, set[tuple[str, tuple[int, ...], tuple[int, ...]]]] = {}
-    drawn = drawn_names(records)
+    if drawn is None:
+        drawn = drawn_names(records)
     for record in records:
         case = record.case
         if case.case_count <= 0:
