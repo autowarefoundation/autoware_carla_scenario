@@ -1704,6 +1704,22 @@ def test_a_string_formatting_after_non_ascii_text_or_a_bom_is_found(
     assert [f.code for f in findings] == ["str-format"]
 
 
+def test_a_doubtful_formatting_after_non_ascii_text_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    # mypy reports "abc" % d at byte 51; the valid "%s %s" % (1, 2) starts at
+    # character 50 of the same line, and must not be taken for it (#2949).
+    module = tmp_path / "mixed_mod.py"
+    module.write_text(
+        "def f(d: dict[str, int]) -> object:\n"
+        '    r = (["\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9'
+        '\u00e9\u00e9\u00e9\u00e9", "abc" % d], "%s %s" % (1, 2))\n'
+        "    return r\n",
+        encoding="utf-8",
+    )
+    assert run_none_check([module]) == []
+
+
 @pytest.mark.parametrize(
     ("code", "message", "expected"),
     [

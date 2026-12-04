@@ -754,22 +754,15 @@ def _too_many_fail(path: str, line: int, column: int | None) -> bool:
         tree = ast.parse(source)
     except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
         return False
-    # Lines end at \n alone, as the tokenizer counts them: splitlines() also
-    # breaks at \f, \v, \x1c-\x1e, \x85, U+2028 and U+2029, and shifts every
-    # later line against mypy's numbers (#2519, #2949).
-    lines = source.split("\n")
     for node in ast.walk(tree):
         if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod)):
             continue
         right = node.right
-        if right.lineno != line or line > len(lines):
-            continue
-        # mypy 2 reports the UTF-8 byte offset (col_offset) plus one, older
-        # mypy the characters before the operand plus one: they differ only
-        # with non-ASCII text earlier on the line (#2949).
-        prefix = lines[line - 1].encode("utf-8")[: right.col_offset]
-        characters = len(prefix.decode("utf-8", errors="replace"))
-        if column not in (right.col_offset + 1, characters + 1):
+        # mypy numbers lines as ast does and reports the operand's UTF-8 byte
+        # offset (col_offset) plus one. Re-splitting the source with
+        # splitlines() shifted lines after a \f or U+2028, and a character
+        # count matched another operand after non-ASCII text (#2949).
+        if right.lineno != line or column != right.col_offset + 1:
             continue
         if isinstance(right, ast.Tuple):
             return bool(right.elts) and not any(
