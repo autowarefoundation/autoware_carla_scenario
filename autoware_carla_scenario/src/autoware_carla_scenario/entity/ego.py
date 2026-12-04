@@ -243,7 +243,9 @@ class EgoVehicle(BackendDriven):
     # ------------------------------------------------------------------
 
     def on_scenario_start(self, world: "carla.World") -> None:
-        """Called once after the warm-up ticks and initial speeds are applied.
+        """Called once after the warm-up ticks and the init phase, before the
+        initial speeds are applied: they are handed over beforehand
+        (:meth:`set_initial_speeds`), and the actor still stands still (#2927).
 
         Args:
             world: The CARLA world instance.
