@@ -28,7 +28,11 @@ JSON object raised ``AttributeError`` out of ``scenario-gate``; it cannot be
 read (``not a JSON array of objects``), as ``batch_resume`` refuses it
 (#2231).  And a marker beside a gate record older than the marker's attempt
 (its ``since``, else its own modification time) counts: the record is an
-earlier run's in the same directory (#2416).
+earlier run's in the same directory (#2416).  The random sweeps are
+planned before their jobs write their outputs, as the sweeper plans them: a
+planned job's record or result older than its entry is an earlier sweep's
+(#2922), which the oracle, written before entries recorded when they were
+planned, counted.
 """
 
 from __future__ import annotations
@@ -619,9 +623,9 @@ def _random_tree(rng: random.Random, root: Path) -> None:
     for s in range(rng.randrange(0, 3)):
         sweep = root / f"sweep{s}"
         jobs = [sweep / str(j) for j in range(rng.choice([1, 2, 6, 8]))]
-        for job in jobs:
-            if rng.random() < 0.7:
-                _write_job(rng, job)
+        # Planned before the jobs write their outputs, as the sweeper plans
+        # them: an output older than its entry is an earlier sweep's (#2922).
+        ran = [job for job in jobs if rng.random() < 0.7]
         planned = rng.random()
         if planned < 0.5:
             outside = [root.parent / f"elsewhere-{root.name}"]
@@ -635,6 +639,8 @@ def _random_tree(rng: random.Random, root: Path) -> None:
             (sweep / SWEEP_PLAN).write_text(
                 rng.choice(["{}", "[]", '{"jobs": [1]}', "x"]), encoding="utf-8"
             )
+        for job in ran:
+            _write_job(rng, job)
     if rng.random() < 0.1:
         (root / "loose").write_text("", encoding="utf-8")
 
@@ -1156,3 +1162,72 @@ def test_a_batch_whose_submission_records_cannot_tell_staleness_is_unreadable(
         f"{layout.root / 'submissions'}: the batch's SLURM submission records "
         "cannot be read ("
     )
+
+
+def test_a_replanned_job_holding_an_earlier_sweeps_outputs_never_ran(
+    tmp_path: Path,
+) -> None:
+    """A sweep planned again into the same directory and killed after its
+    first job: the other jobs still hold the earlier sweep's record and
+    result, older than their new plan entry, and never ran (#2922)."""
+    from autoware_carla_scenario.gate.sweep_plan import read_sweep_plan_since
+
+    sweep = tmp_path / "sweep"
+    plan = sweep / SWEEP_PLAN
+    jobs = [(sweep / str(i), [f"x={i}"]) for i in range(3)]
+    names = (f"S{GATE_RECORD_SUFFIX}", "S_result.json")
+    write_sweep_plan(sweep, jobs)
+    # Each entry records when it was planned: no later than the plan file.
+    first = [t for _j, _o, t in read_sweep_plan_since(plan)]
+    assert all(t is not None and t <= plan.stat().st_mtime for t in first)
+    for job, _ in jobs:
+        job.mkdir(parents=True)
+        for name in names:
+            (job / name).write_text("{}")
+    assert unrecorded._unstarted_jobs(sweep) == ([], [])
+    write_sweep_plan(sweep, jobs)
+    since = [t for _j, _o, t in read_sweep_plan_since(plan)][0]
+    assert since is not None
+    # An earlier sweep killed between job 2's record and removing its
+    # marker left both: the marker is older than the entry too.
+    (sweep / "2" / CASE_ERRORED).write_text("{}")
+    # The earlier sweep's outputs predate the new entries; job 0 runs again.
+    for job, _ in jobs:
+        for name in names:
+            os.utime(job / name, (since - 10, since - 10))
+    os.utime(sweep / "2" / CASE_ERRORED, (since - 10, since - 10))
+    for name in names:
+        os.utime(sweep / "0" / name, (since + 1, since + 1))
+    lines, unreadable = unrecorded._unstarted_jobs(sweep)
+    assert unreadable == []
+    assert len(lines) == 1 and "2 of 3 planned job(s)" in lines[0], lines
+    assert "(1, 2)" in lines[0]
+
+
+def test_a_kept_entry_keeps_when_it_was_planned(tmp_path: Path) -> None:
+    """An entry a rerun does not plan again keeps its own time; one written
+    before entries recorded it reads as None and any output counts (#2922)."""
+    from autoware_carla_scenario.gate.sweep_plan import read_sweep_plan_since
+
+    sweep = tmp_path / "sweep"
+    write_sweep_plan(sweep, [(sweep / "0", []), (sweep / "1", [])])
+    plan = sweep / SWEEP_PLAN
+    old = 1_000_000.0
+    data = json.loads(plan.read_text())
+    for entry in data["jobs"]:
+        entry["since"] = old
+    plan.write_text(json.dumps(data))
+    write_sweep_plan(sweep, [(sweep / "1", ["x=1"])])
+    times = [t for _j, _o, t in read_sweep_plan_since(plan)]
+    assert times[0] == old and times[1] is not None and times[1] > old
+    # A plan of before #2922: no "since", so any output counts, as before.
+    data = json.loads(plan.read_text())
+    for entry in data["jobs"]:
+        entry.pop("since")
+    plan.write_text(json.dumps(data))
+    assert [t for _j, _o, t in read_sweep_plan_since(plan)] == [None, None]
+    for job in ("0", "1"):
+        (sweep / job).mkdir(exist_ok=True)
+        (sweep / job / "S_result.json").write_text("{}")
+        os.utime(sweep / job / "S_result.json", (1, 1))
+    assert unrecorded._unstarted_jobs(sweep) == ([], [])

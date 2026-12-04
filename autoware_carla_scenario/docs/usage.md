@@ -694,10 +694,16 @@ case's job directory and overrides. `scenario-gate` counts a planned case
 that left no gate record, no marker and no result as one that never ran, so
 a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. A sweep
 run again into the same directory (with `--resume-from` too) merges its plan
-into the one there, keeping the cases it skips. The viewer lists the job
-directories and ignores the plan. Hydra's basic sweeper creates each job
-directory only as it reaches the case and writes no plan: a basic sweep
-killed mid-run leaves no trace of the cases it never reached
+into the one there, keeping the cases it skips. Each entry records when it
+was planned, and a marker, record or result older than that is an earlier
+sweep's: a case the rerun never reached counts as never run (#2922). The
+time is the plan file's, on the file system's clock; a clock stepping back,
+or a file system whose clients set the times (NFS with skew, Lustre), can
+only make a case that ran count as never run, which refuses the set. The
+viewer lists the job directories and ignores the plan. Hydra's basic
+sweeper creates each job directory only as it reaches the case and writes
+no plan: a basic sweep killed mid-run leaves no trace of the cases it never
+reached
 ([Gate](gate.md#cases-that-raised-no-record-so-the-set-is-refused)).
 
 A case that timed out or crashed had no chance to stop the CARLA server it
