@@ -392,15 +392,52 @@ def _scrub_text(text: str) -> str:
 
 #: The ``name: `` of a ``name: value`` in a log line (or YAML).
 _LOG_NAME = re.compile(r"(?<![\w'\"])([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
+#: The ``name=`` of a ``name=value`` in a log line: an override, a keyword.
+_LOG_ASSIGN = re.compile(r"(?<![\w'\".\-/@])[+~-]*([A-Za-z_][\w.\-/@]*)=")
+
+
+def _key_named_like_a_secret(key: str) -> bool:
+    """Whether the override key *key*, or a ``.``- or ``/``-separated part
+    of it, is named like a secret (``db.password``)."""
+    return _named_like_a_secret(key) or any(
+        _named_like_a_secret(part) for part in re.split(r"[./]", key)
+    )
+
+
+#: Where the next override of a logged line of them starts: `` name=``.
+_NEXT_ASSIGN = re.compile(r"\s[+~-]*[A-Za-z_][\w.\-/@]*=")
+
+
+def _scrub_log_assignments(line: str) -> str:
+    """*line* with the value of every secret-named ``name=`` in it
+    ``[Filtered]`` up to the next `` name=`` or the line's end."""
+    out: list[str] = []
+    pos = 0
+    for assign in _LOG_ASSIGN.finditer(line):
+        if assign.start() < pos or not _key_named_like_a_secret(assign.group(1)):
+            continue
+        following = _NEXT_ASSIGN.search(line, assign.end())
+        end = len(line) if following is None else following.start()
+        out.append(line[pos : assign.end()])
+        out.append(_FILTERED)
+        pos = end
+    if not out:
+        return line
+    out.append(line[pos:])
+    return "".join(out)
 
 
 def _scrub_log_text(text: str) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
     ``name: value``, whose value runs to the end of the line -- what a run
-    that logs its overrides or config would otherwise send (#2725)."""
+    that logs its overrides or config would otherwise send (#2725).  A
+    secret-named ``name=value`` runs to the next `` name=`` on the line, or
+    its end: Hydra takes an unquoted value with spaces or commas in it, of
+    which :func:`_scrub_text` filtered only the first word (#2937)."""
     lines = []
     for line in _scrub_text(text).split("\n"):
+        line = _scrub_log_assignments(line)
         for match in _LOG_NAME.finditer(line):
             name = match.group(1)
             if _named_like_a_secret(name) or _named_like_a_secret(
@@ -424,13 +461,17 @@ def _scrub_argument(text: str) -> str:
     like a secret ``[Filtered]``: ``db.password=[Filtered]``,
     ``+api_token=[Filtered]`` (#2725)."""
     match = _ARGUMENT.match(text)
-    if match is not None:
-        key = match.group(2)
-        if _named_like_a_secret(key) or any(
-            _named_like_a_secret(part) for part in re.split(r"[./]", key)
-        ):
-            return match.group(0) + _FILTERED
+    if match is not None and _key_named_like_a_secret(match.group(2)):
+        return match.group(0) + _FILTERED
     return _scrub_text(text)
+
+
+def _scrubbed_arguments(values: Any) -> Any:
+    """*values*, a list of arguments or overrides, each through
+    :func:`_scrub_argument`; anything else as it is."""
+    if isinstance(values, list):
+        return [_scrub_argument(v) if isinstance(v, str) else v for v in values]
+    return values
 
 
 def _scrubbed_context(context: Mapping[str, Any]) -> dict[str, Any]:
@@ -533,6 +574,13 @@ def _scrub_event(event: Any) -> None:
         for part in ("headers", "cookies", "data"):
             _scrub_dict(request.get(part))
     _scrub_dict(event.get("extra"))
+    extra = event.get("extra")
+    if isinstance(extra, dict) and isinstance(extra.get("sys.argv"), list):
+        # Each argument whole, as context.json sends it: the dict scrub
+        # filtered only the first word of `db.password=correct horse` (#2937).
+        extra["sys.argv"] = [
+            _scrub_argument(a) if isinstance(a, str) else a for a in extra["sys.argv"]
+        ]
     _scrub_dict(event.get("user"))
     _scrub_dict(event.get("contexts"))
     crumbs = event.get("breadcrumbs")
@@ -839,8 +887,9 @@ class _NativeReport:
     directory: Path
     log: IO[str]
     #: Whether arming it made the directory that holds it: only then is that
-    #: removed with it, never one the user named
-    #: (:data:`CRASH_REPORT_DIR_ENV`) nor one another process made (#2616).
+    #: removed with it -- a :data:`CRASH_REPORT_DIR_ENV` that did not exist
+    #: included -- never one that was there already, whether the user's or
+    #: one another process made (#2616).
     made_parent: bool = False
     pid: int = field(default_factory=os.getpid)
 
@@ -1401,8 +1450,12 @@ def capture(exc: BaseException, *, message: str | None = None) -> Path | None:
                 "run",
                 {
                     "output_dir": str(ctx.output_dir) if ctx.output_dir else None,
-                    "overrides": _redacted(ctx.overrides),
-                    "repro": redacted_url(shlex.join(reporter.repro_command())),
+                    # Each argument whole, as context.json sends them (#2937).
+                    "overrides": _scrubbed_arguments(_redacted(ctx.overrides)),
+                    "repro": shlex.join(
+                        _scrub_argument(redacted_url(a))
+                        for a in reporter.repro_command()
+                    ),
                 },
             )
             if message:

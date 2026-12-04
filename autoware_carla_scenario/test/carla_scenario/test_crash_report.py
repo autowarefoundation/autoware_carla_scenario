@@ -1865,6 +1865,48 @@ def test_an_unclosed_quoted_value_does_not_eat_the_next_pair() -> None:
     )
 
 
+def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hydra takes `db.password=correct horse battery` unquoted: the event's
+    run context and sys.argv sent `[Filtered] horse battery` (#2937)."""
+    argv = ["scenario", "scenario=cut_in/left", "db.password=correct horse battery"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with _installed(tmp_path, monkeypatch, argv):
+        with crash_report.run_context(
+            tmp_path / "run", overrides=argv[1:], config_yaml="a: 1\n"
+        ):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    sent = (report / "event.json").read_text()
+    assert "horse" not in sent and "battery" not in sent
+    assert "db.password=[Filtered]" in sent
+    event = {"extra": {"sys.argv": list(argv)}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"][2] == "db.password=[Filtered]"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        (
+            "overrides db.password=correct horse battery",
+            "overrides db.password=[Filtered]",
+        ),
+        ("+api_token=abc,def", "+api_token=[Filtered]"),
+        ("user=bob\npassword=a b\nnext=1", "user=bob\npassword=[Filtered]\nnext=1"),
+        (
+            "case db.password=correct horse battery seed=3",
+            "case db.password=[Filtered] seed=3",
+        ),
+    ],
+)
+def test_a_secret_assignment_of_the_log_is_filtered_to_its_line_s_end(
+    text: str, want: str
+) -> None:
+    assert crash_report._scrub_log_text(text) == want
+
+
 def test_a_config_that_is_no_mapping_has_its_secret_lines_filtered() -> None:
     text = "- password: leak\n- author: kept\n"
     assert crash_report._scrubbed_config_yaml(text) == (
