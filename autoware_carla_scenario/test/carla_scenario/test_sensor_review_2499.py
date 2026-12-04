@@ -225,3 +225,26 @@ def test_a_camera_off_the_tick_is_warned_of_once_not_refused(
     assert "20 fps (30 fps set" in messages[0]
     assert "not a whole number" in messages[1]
     assert "15 fps on average" in messages[1]
+
+
+def test_a_mount_written_as_a_whole_number_draws_the_same_noise() -> None:
+    """The weather-noise stream of a LiDAR with no id is its mount's, however
+    the mount's numbers are written: ``2`` is ``2.0``, ``-0.0`` is ``0.0``
+    (#2917)."""
+    from autoware_carla_scenario.sensor.carla_lidar import (
+        CarlaLidarSensorConfig,
+        _mount_key,
+        _stream_of,
+    )
+
+    # A mount written in floats keeps the key, and the stream, it had.
+    assert _mount_key(CarlaLidarSensorConfig()) == "0.0,0.0,2.0,0.0,0.0,0.0"
+    default = _stream_of(_mount_key(CarlaLidarSensorConfig(position_z=2.0, yaw=0.0)))
+    assert (
+        _stream_of(_mount_key(CarlaLidarSensorConfig(position_z=2, yaw=0))) == default
+    )
+    assert (
+        _stream_of(_mount_key(CarlaLidarSensorConfig(position_z=2.0, yaw=-0.0)))
+        == default
+    )
+    assert _stream_of(_mount_key(CarlaLidarSensorConfig(position_z=2.5))) != default
