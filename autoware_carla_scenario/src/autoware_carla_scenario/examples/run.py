@@ -39,6 +39,7 @@ import dataclasses
 import json
 import logging
 import math
+import importlib.util
 import os
 import signal
 import sys
@@ -157,7 +158,16 @@ from autoware_carla_scenario.scenario_hash import (
     scenario_hash,
 )
 from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
-from autoware_carla_scenario.server import fog_density_scale_args
+from autoware_carla_scenario.carla_release import (
+    CARLA_LIB_ENV,
+    CARLA_REF_ENV,
+    client_ref_for_backend,
+)
+from autoware_carla_scenario.server import (
+    BACKEND_CARLA,
+    BACKENDS,
+    fog_density_scale_args,
+)
 from autoware_carla_scenario.t4 import T4Recorder, T4Settings, T4UnavailableError
 from autoware_carla_scenario.t4_scene import T4SceneExporter
 from autoware_carla_scenario.typecheck import ScenarioTypeError
@@ -1589,6 +1599,8 @@ def run_scenario_with_queue(
     backends: BackendPool | None = None,
     file_stem: str | None = None,
     map_pack: MapPack | None = None,
+    server_backend: str = "carla",
+    mini_carla_maps_dir: str | None = None,
 ) -> ScenarioResult:
     """Run a single pre-built scenario using :class:`ScenarioQueue`.
 
@@ -1608,7 +1620,9 @@ def run_scenario_with_queue(
     class, numbered past the runs already in *output_dir*
     (:meth:`ScenarioQueue.add`).
     *map_pack* is the content pack *map_name* is mounted from
-    (:func:`build_map_pack`).
+    (:func:`build_map_pack`).  *server_backend* and *mini_carla_maps_dir* are
+    the simulator the queue launches (``server.backend``,
+    :func:`server_backend`; docs/mini_carla.md).
 
     This is the extracted orchestration logic that was previously embedded
     inside :func:`run_scenario`.  Downstream projects can use this to execute
@@ -1647,6 +1661,8 @@ def run_scenario_with_queue(
         t4scene=t4scene,
         backends=backends,
         map_pack=map_pack,
+        server_backend=server_backend,
+        mini_carla_maps_dir=mini_carla_maps_dir,
     )
     queue.add(scenario, case=case, file_stem=file_stem)
     with queue:
@@ -1755,6 +1771,40 @@ def _fog_density_scale(cfg: DictConfig) -> float | None:
             a LiDAR a NaN would reach the server's command line.
     """
     return _server_number(cfg, "fog_density_scale", None, positive=True)
+
+
+def server_backend(cfg: DictConfig) -> str:
+    """``server.backend``, checked: ``carla`` (absent or null too) or
+    ``mini_carla`` (docs/mini_carla.md).
+
+    Raises:
+        ValueError: naming the key, for any other value.
+    """
+    value = (cfg.get("server") or {}).get("backend")
+    if value is None:
+        return BACKEND_CARLA
+    if not isinstance(value, str) or value not in BACKENDS:
+        raise ValueError(
+            f"server.backend must be one of {', '.join(BACKENDS)} (got {shown(value)})"
+        )
+    return value
+
+
+def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
+    """``server.mini_carla_maps_dir``: a directory, or *None* (absent, null
+    or blank).
+
+    Raises:
+        ValueError: naming the key, when it is not a string.
+    """
+    value = (cfg.get("server") or {}).get("mini_carla_maps_dir")
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(
+            f"server.mini_carla_maps_dir must be a directory (got {shown(value)})"
+        )
+    return value.strip() or None
 
 
 def server_extra_args(cfg: DictConfig) -> list[str]:
@@ -2718,6 +2768,8 @@ def _batch_queue(
         t4scene=build_t4scene_exporter(first_cfg),
         backends=build_backend_pool(first_cfg),
         map_pack=build_map_pack(first_cfg, map_paths),
+        server_backend=server_backend(first_cfg),
+        mini_carla_maps_dir=_mini_carla_maps_dir(first_cfg),
         # The tasks of a SLURM batch write into one directory, each counting
         # its stacks from 0: a case's stem tells their logs apart (#2247).
         stack_logs_by_stem=True,
@@ -2816,6 +2868,8 @@ def _check_batch_queue_settings(cfg: DictConfig) -> None:
     world_reset_settings(cfg)
     # server.fog_density_scale, checked whether or not a LiDAR reads it.
     server_extra_args(cfg)
+    server_backend(cfg)
+    _mini_carla_maps_dir(cfg)
     build_traffic_backend(cfg)
     launcher = build_autoware_launcher(cfg)
     # The bridge settings with a launcher, and those of every
@@ -4839,6 +4893,8 @@ def _run_scenario(
         backends=build_backend_pool(cfg),
         file_stem=file_stem,
         map_pack=build_map_pack(cfg, map_paths),
+        server_backend=server_backend(cfg),
+        mini_carla_maps_dir=_mini_carla_maps_dir(cfg),
     )
 
     status = "PASSED" if result.passed else "FAILED"
@@ -5157,6 +5213,107 @@ def _interrupt_on_sigterm() -> Iterator[None]:
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
+#: ``sys.argv`` as :func:`main` was called with it.
+_process_argv: list[str] = []
+
+#: Set in the environment of a ``scenario`` started again with the client its
+#: ``server.backend`` needs, so that it is not started a third time.
+_BACKEND_CLIENT_ENV = "AUTOWARE_CARLA_SCENARIO_BACKEND_CLIENT"
+
+
+def _installed_library(path: str) -> bool:
+    """Whether *path* is one of the LibCarla libraries the installed
+    typesafe_carla ships (``typesafe_carla/_native``), rather than a build of
+    the user's own."""
+    spec = importlib.util.find_spec("typesafe_carla")
+    if spec is None or spec.origin is None:
+        return False
+    native = (Path(spec.origin).parent / "_native").resolve()
+    return Path(path).resolve().is_relative_to(native)
+
+
+def client_environment(ref: str) -> dict[str, str]:
+    """This process's environment, with the client *ref* selected
+    (``TYPESAFE_CARLA_CARLA_REF``) for a process started from it.
+
+    ``TYPESAFE_CARLA_LIB`` is taken out when it names a library of the
+    installed typesafe_carla: importing ``typesafe_carla.carla`` sets it to
+    the one it loaded, which would win over *ref*.  One of the user's own
+    builds is kept.
+    """
+    env = dict(os.environ)
+    env[CARLA_REF_ENV] = ref
+    library = env.get(CARLA_LIB_ENV)
+    if library is not None and _installed_library(library):
+        del env[CARLA_LIB_ENV]
+    return env
+
+
+def _configured_backend(scenario: str | None, overrides: list[str]) -> str:
+    """``server.backend`` of *scenario* (the default one when ``None``)
+    composed with the command line's *overrides*; when they do not compose,
+    the one they set (``server.backend=`` or ``server=``), else ``carla``
+    (the run reports what is wrong itself)."""
+    plain = _plain_overrides(overrides)
+    try:
+        GlobalHydra.instance().clear()
+        with initialize_config_dir(config_dir=str(_CONF_DIR), version_base=None):
+            cfg = compose(
+                config_name="config",
+                overrides=(
+                    [f"scenario={scenario}", *plain] if scenario is not None else plain
+                ),
+            )
+        return server_backend(cfg)
+    except Exception:  # noqa: BLE001 -- the run reports it
+        # A sweep's overrides (seed=1,2) do not compose: what the command
+        # line says itself, then.
+        logger.debug("Cannot read server.backend", exc_info=True)
+        for arg in reversed(plain):
+            name, _, value = arg.lstrip("+").partition("=")
+            if name in ("server.backend", "server") and value in BACKENDS:
+                return value
+        return BACKEND_CARLA
+    finally:
+        GlobalHydra.instance().clear()
+
+
+def _select_backend_client(scenario: str | None, overrides: list[str]) -> None:
+    """Start this process again with the CARLA client *scenario*'s
+    ``server.backend`` needs, when another is loaded.
+
+    typesafe_carla loads its LibCarla when it is first imported, by
+    ``TYPESAFE_CARLA_CARLA_REF`` (carla_release), and this module has
+    imported it already; mini-carla speaks ue58-dev's RPC, which the
+    framework's default client (1.0) cannot.  So a run on mini-carla execs
+    this command line again with that client selected, before it has
+    started anything.  Only for the process's own ``main()`` (not one an
+    embedding program calls with an argv of its own), and once: a process
+    started again that still has another client goes on, and the server
+    manager says what to set.
+    """
+    wanted = client_ref_for_backend(_configured_backend(scenario, overrides))
+    if wanted is None or os.environ.get(CARLA_REF_ENV, "").strip() == wanted:
+        return
+    if os.environ.get(_BACKEND_CLIENT_ENV):
+        return
+    original = list(getattr(sys, "orig_argv", []))
+    tail = _process_argv[1:]
+    if not original or (tail and original[-len(tail) :] != tail):
+        return
+    logger.info(
+        "server.backend needs the %s client: starting again with %s=%s",
+        wanted,
+        CARLA_REF_ENV,
+        wanted,
+    )
+    env = client_environment(wanted)
+    env[_BACKEND_CLIENT_ENV] = "1"
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execve(sys.executable, original, env)
+
+
 #: How :func:`main` hands ``--resume-from`` to the sweeper
 #: (``LaneletConstraintSweeper`` reads it).
 RESUME_FROM_ENV = "SWEEP_RESUME_FROM"
@@ -5240,6 +5397,9 @@ def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
     )
+    # The command line this process was started with, to start it again
+    # with the client server.backend needs (_select_backend_client).
+    _process_argv[:] = sys.argv
     try:
         with (
             crash_report.reporting(list(sys.argv), ignore=_REFUSALS),
@@ -5424,6 +5584,12 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
             for arg in sys.argv
         ]
         scenario_value = names[0]
+    if not no_job:
+        # Before anything is started or reserved: it may exec this process.
+        first = scenario_value
+        if first is not None and _is_glob_pattern(first):
+            first = _resolve_scenario_glob(first)[0]
+        _select_backend_client(first, remaining)
     if (
         scenario_value is not None
         and (_is_glob_pattern(scenario_value) or remote)

@@ -2,6 +2,13 @@
 server:
   host: localhost
   port: 2000
+  # The simulator the run starts when none answers at host:port: carla
+  # (CARLA UE5) or mini_carla (the rendering-free simulator of the mini-carla
+  # extra, which runs the map's OpenDRIVE; docs/mini_carla.md).
+  backend: carla
+  # With mini_carla: a directory of <Name>.xodr maps it offers besides the
+  # run's own; null: the run's map and GridTown only.
+  mini_carla_maps_dir: null
   cooldown_seconds: 2.0
   cooldown_max_retries: 0
   # Upper bound (Hz) on how fast the run ticks the world; null: as fast as the

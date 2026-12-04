@@ -21,7 +21,13 @@ from .run_timeout import check_run_timeout
 from .t4 import T4Recorder
 from .t4_scene import T4SceneExporter
 from .scenario_base import BaseScenario
-from .server import CarlaServerManager, _unbracketed_host
+from .server import (
+    BACKEND_CARLA,
+    BACKEND_MINI_CARLA,
+    CarlaServerManager,
+    _unbracketed_host,
+    check_backend,
+)
 from .traffic.base import TrafficBackend
 from .world_reset import RESET_RELOAD, check_world_reset
 
@@ -34,6 +40,43 @@ else:
     from tqdm import tqdm
 
 logger = logging.getLogger(__name__)
+
+
+def _mini_carla_xodr(
+    backend: str,
+    map_name: Optional[str],
+    xodr_path: Optional[Path],
+    opendrive_path: Optional[Path],
+    map_pack: Optional[MapPack],
+) -> Optional[Path]:
+    """The OpenDRIVE mini-carla is to serve as *map_name*, or ``None`` (not
+    mini-carla, no map, or its own ``GridTown``).
+
+    Raises:
+        ValueError: For mini-carla with a content pack, or a map it has no
+            OpenDRIVE for.
+    """
+    if backend != BACKEND_MINI_CARLA:
+        return None
+    if map_pack is not None:
+        raise ValueError(
+            "server.backend=mini_carla cannot mount a CARLA content pack "
+            "(map.pack): give the map's OpenDRIVE (map.xodr_path) instead"
+        )
+    if map_name is None:
+        return None
+    if xodr_path is not None:
+        return xodr_path
+    if opendrive_path is not None and opendrive_path.is_file():
+        return opendrive_path
+    if map_name.split("/")[-1] == "GridTown":
+        return None
+    raise ValueError(
+        f"server.backend=mini_carla runs the map's OpenDRIVE, and there is none "
+        f"for {map_name}: set map.xodr_path (or a map.directory / map.source "
+        "that ships an .xodr), or read the town's OpenDRIVE from a CARLA "
+        "server once, which caches it (docs/mini_carla.md)"
+    )
 
 
 class ScenarioQueue:
@@ -148,6 +191,8 @@ class ScenarioQueue:
         backends: Optional["BackendPreparer"] = None,
         map_pack: Optional[MapPack] = None,
         stack_logs_by_stem: bool = False,
+        server_backend: str = BACKEND_CARLA,
+        mini_carla_maps_dir: Optional[str] = None,
     ) -> None:
         """Create a scenario queue.
 
@@ -260,6 +305,16 @@ class ScenarioQueue:
                 have) rather than after the launcher's count and the
                 scenario's name.  A batch's queue and a SLURM task's, whose
                 processes write into one output directory, set it (#2247).
+            server_backend: The simulator the queue's own server launches
+                (``server.backend``): ``"carla"`` or ``"mini_carla"``
+                (docs/mini_carla.md).  With mini-carla the map's OpenDRIVE
+                (*xodr_path*, else an *opendrive_path* already written) is
+                served as *map_name* rather than installed into CARLA, so
+                *overwrite_xodr* changes nothing; a map without one (other
+                than mini-carla's own ``GridTown``) and a *map_pack* are
+                refused.
+            mini_carla_maps_dir: With mini-carla, a directory of more
+                ``<Name>.xodr`` maps it offers.
 
         Raises:
             ValueError: *cooldown_max_retries* or *reload_every* is negative,
@@ -267,7 +322,8 @@ class ScenarioQueue:
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
-                *map_name*.
+                *map_name*, or *server_backend* is unknown, or is mini-carla
+                with a *map_pack* or a map it has no OpenDRIVE for.
         """
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).
@@ -282,6 +338,10 @@ class ScenarioQueue:
                 "map_name. Leave overwrite_xodr off to load the map by name "
                 "and keep the OpenDRIVE CARLA ships."
             )
+        check_backend(server_backend)
+        mini_carla_xodr = _mini_carla_xodr(
+            server_backend, map_name, xodr_path, opendrive_path, map_pack
+        )
         if server is not None:
             self._server = server
             self._owns_server = False
@@ -290,8 +350,15 @@ class ScenarioQueue:
                 host=host,
                 port=port,
                 extra_args=server_extra_args,
+                backend=server_backend,
+                mini_carla_maps_dir=mini_carla_maps_dir,
             )
             self._owns_server = True
+        if mini_carla_xodr is not None and map_name is not None:
+            self._server.serve_map(map_name, str(mini_carla_xodr))
+        if server_backend == BACKEND_MINI_CARLA:
+            # Served as the map rather than installed into a CARLA (above).
+            overwrite_xodr = False
 
         self._xodr_path = xodr_path
         self._overwrite_xodr = overwrite_xodr

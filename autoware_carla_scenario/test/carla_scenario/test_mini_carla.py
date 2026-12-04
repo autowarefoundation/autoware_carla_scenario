@@ -1,0 +1,370 @@
+"""mini-carla as the simulator (``server.backend: mini_carla``, docs/mini_carla.md).
+
+The pins of typesafe-carla and mini-carla agree (they are released together
+and tested against each other only), the backend setting is read and checked,
+the queue serves the map's OpenDRIVE to mini-carla rather than installing it
+into CARLA, the CLI starts itself again with the ue58-dev client, and a
+mini-carla the server manager launches loads the served map.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import os
+import re
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+from omegaconf import OmegaConf
+
+from autoware_carla_scenario import server
+from autoware_carla_scenario.carla_release import (
+    CARLA_LIB_ENV,
+    CARLA_REF_ENV,
+    MINI_CARLA_CLIENT_REF,
+    backend_client_problem,
+    client_ref_for_backend,
+)
+from autoware_carla_scenario.examples import run
+from autoware_carla_scenario.examples.run import client_environment
+from autoware_carla_scenario.scenario_queue import _mini_carla_xodr
+from autoware_carla_scenario.server import (
+    BACKEND_CARLA,
+    BACKEND_MINI_CARLA,
+    CarlaServerManager,
+    mini_carla_executable,
+    mini_carla_version_problem,
+)
+
+_PACKAGE = Path(__file__).resolve().parents[2]
+_REPO = _PACKAGE.parent
+_XODR = _REPO / "data" / "nishishinjuku_carla.xodr"
+
+
+def _pins(text: str, name: str) -> set[str]:
+    return set(re.findall(rf'"{re.escape(name)}==([^;"]+)', text))
+
+
+# --- versions ---------------------------------------------------------------
+
+
+def test_typesafe_carla_and_mini_carla_are_pinned_to_one_version() -> None:
+    package = (_PACKAGE / "pyproject.toml").read_text(encoding="utf-8")
+    workspace = (_REPO / "pyproject.toml").read_text(encoding="utf-8")
+    client = _pins(package, "typesafe-carla")
+    simulator = _pins(package, "mini-carla") | _pins(workspace, "mini-carla")
+    assert len(client) == 1, client
+    assert simulator == client
+
+
+def test_the_lock_holds_both_at_the_pinned_version() -> None:
+    lock = (_REPO / "uv.lock").read_text(encoding="utf-8")
+    (pinned,) = _pins((_PACKAGE / "pyproject.toml").read_text(), "typesafe-carla")
+    for name in ("typesafe-carla", "mini-carla"):
+        found = re.search(rf'name = "{name}"\nversion = "([^"]+)"', lock)
+        assert found is not None, name
+        assert found.group(1) == pinned, name
+
+
+def test_the_installed_versions_agree() -> None:
+    assert importlib.metadata.version("mini-carla") == importlib.metadata.version(
+        "typesafe-carla"
+    )
+    assert mini_carla_version_problem() is None
+
+
+def test_a_mini_carla_of_another_version_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(server.MINI_CARLA_BIN_ENV, raising=False)
+    versions = {"mini-carla": "0.9.1", "typesafe-carla": "0.9.2"}
+    monkeypatch.setattr(importlib.metadata, "version", versions.__getitem__)
+    problem = mini_carla_version_problem()
+    assert problem is not None
+    assert "mini-carla 0.9.1" in problem and "mini-carla==0.9.2" in problem
+
+
+def test_a_missing_mini_carla_names_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(server.MINI_CARLA_BIN_ENV, raising=False)
+
+    def version(name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    problem = mini_carla_version_problem()
+    assert problem is not None and "mini-carla` extra" in problem
+
+
+def test_an_explicit_executable_is_not_version_checked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    binary = tmp_path / "mini-carla"
+    monkeypatch.setenv(server.MINI_CARLA_BIN_ENV, str(binary))
+    assert mini_carla_version_problem() is None
+    assert mini_carla_executable() == binary
+
+
+def test_the_installed_executable_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(server.MINI_CARLA_BIN_ENV, raising=False)
+    found = mini_carla_executable()
+    assert found is not None and found.name == "mini-carla" and found.is_file()
+
+
+# --- the setting ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("server_cfg", "expected"),
+    [
+        ({}, BACKEND_CARLA),
+        ({"backend": None}, BACKEND_CARLA),
+        ({"backend": "carla"}, BACKEND_CARLA),
+        ({"backend": "mini_carla"}, BACKEND_MINI_CARLA),
+    ],
+)
+def test_the_backend_setting(server_cfg: dict[str, object], expected: str) -> None:
+    assert run.server_backend(OmegaConf.create({"server": server_cfg})) == expected
+
+
+@pytest.mark.parametrize("value", ["mini-carla", "CARLA", 1, True])
+def test_an_unknown_backend_is_refused(value: object) -> None:
+    cfg = OmegaConf.create({"server": {"backend": value}})
+    with pytest.raises(ValueError, match="server.backend must be one of"):
+        run.server_backend(cfg)
+
+
+def test_the_manager_refuses_an_unknown_backend() -> None:
+    with pytest.raises(ValueError, match="server.backend"):
+        CarlaServerManager(backend="unreal")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, None), ("  ", None), ("/maps", "/maps")],
+)
+def test_the_maps_dir_setting(value: object, expected: str | None) -> None:
+    cfg = OmegaConf.create({"server": {"mini_carla_maps_dir": value}})
+    assert run._mini_carla_maps_dir(cfg) == expected
+
+
+def test_server_group_selects_mini_carla() -> None:
+    assert run._configured_backend("cut_in/left", ["server=mini_carla"]) == (
+        BACKEND_MINI_CARLA
+    )
+    assert run._configured_backend("cut_in/left", []) == BACKEND_CARLA
+    assert (
+        run._configured_backend("cut_in/left", ["server.backend=mini_carla"])
+        == BACKEND_MINI_CARLA
+    )
+
+
+def test_a_sweep_that_does_not_compose_reads_the_command_line() -> None:
+    # seed=1,2 is a sweep: compose() refuses it.
+    assert (
+        run._configured_backend(
+            "cut_in/left", ["seed=1,2", "server.backend=mini_carla"]
+        )
+        == BACKEND_MINI_CARLA
+    )
+
+
+# --- the client -------------------------------------------------------------
+
+
+def test_mini_carla_needs_the_ue58_dev_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert client_ref_for_backend(BACKEND_MINI_CARLA) == MINI_CARLA_CLIENT_REF
+    assert client_ref_for_backend(BACKEND_CARLA) is None
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    problem = backend_client_problem(BACKEND_MINI_CARLA)
+    assert problem is not None and f"{CARLA_REF_ENV}=ue58-dev" in problem
+    assert backend_client_problem(BACKEND_CARLA) is None
+    monkeypatch.setenv(CARLA_REF_ENV, MINI_CARLA_CLIENT_REF)
+    assert backend_client_problem(BACKEND_MINI_CARLA) is None
+
+
+def test_the_client_environment_forgets_the_loaded_library(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Importing typesafe_carla.carla sets TYPESAFE_CARLA_LIB to the library
+    # of its installation it loaded: a process started with it would load
+    # that one again, whatever TYPESAFE_CARLA_CARLA_REF says.
+    import typesafe_carla
+
+    shipped = (
+        Path(typesafe_carla.__file__).parent / "_native" / "libtypesafe_carla_ffi.so"
+    )
+    monkeypatch.setenv(CARLA_LIB_ENV, str(shipped))
+    env = client_environment("ue58-dev")
+    assert env[CARLA_REF_ENV] == "ue58-dev"
+    assert CARLA_LIB_ENV not in env
+    # A build of the user's own is theirs to keep.
+    own = tmp_path / "libtypesafe_carla_ffi.so"
+    monkeypatch.setenv(CARLA_LIB_ENV, str(own))
+    assert client_environment("ue58-dev")[CARLA_LIB_ENV] == str(own)
+
+
+def test_the_cli_is_not_started_again_from_another_programs_main(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # main() called with an argv of its own (a test, an embedding program)
+    # is not the process's command line: nothing is exec'd.
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    monkeypatch.delenv(run._BACKEND_CLIENT_ENV, raising=False)
+    monkeypatch.setattr(run, "_process_argv", ["scenario", "server=mini_carla"])
+    monkeypatch.setattr(sys, "orig_argv", ["python", "-m", "pytest"])
+
+    def execve(*args: object) -> None:
+        raise AssertionError(f"exec'd {args}")
+
+    monkeypatch.setattr(os, "execve", execve)
+    run._select_backend_client("cut_in/left", ["server=mini_carla"])
+
+
+def test_the_cli_starts_again_with_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    monkeypatch.delenv(run._BACKEND_CLIENT_ENV, raising=False)
+    argv = ["scenario", "scenario=cut_in/left", "server=mini_carla"]
+    monkeypatch.setattr(run, "_process_argv", argv)
+    monkeypatch.setattr(
+        sys, "orig_argv", ["/venv/bin/python3", "/venv/bin/scenario", *argv[1:]]
+    )
+    calls: list[tuple[str, list[str], dict[str, str]]] = []
+    monkeypatch.setattr(os, "execve", lambda *args: calls.append(args))
+    run._select_backend_client("cut_in/left", ["server=mini_carla"])
+    ((executable, exec_argv, env),) = calls
+    assert executable == sys.executable
+    assert exec_argv == sys.orig_argv
+    assert env[CARLA_REF_ENV] == MINI_CARLA_CLIENT_REF
+    assert env[run._BACKEND_CLIENT_ENV] == "1"
+    # Once only: a process started again goes on.
+    monkeypatch.setenv(run._BACKEND_CLIENT_ENV, "1")
+    run._select_backend_client("cut_in/left", ["server=mini_carla"])
+    assert len(calls) == 1
+
+
+# --- the map ----------------------------------------------------------------
+
+
+def test_the_xodr_path_is_served(tmp_path: Path) -> None:
+    xodr = tmp_path / "Map.xodr"
+    assert _mini_carla_xodr(BACKEND_MINI_CARLA, "Map", xodr, None, None) == xodr
+
+
+def test_a_cached_opendrive_is_served(tmp_path: Path) -> None:
+    cached = tmp_path / "Town10HD_Opt.xodr"
+    cached.write_text("<OpenDRIVE/>")
+    assert (
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "Town10HD_Opt", None, cached, None)
+        == cached
+    )
+
+
+def test_grid_town_needs_no_opendrive() -> None:
+    assert _mini_carla_xodr(BACKEND_MINI_CARLA, "GridTown", None, None, None) is None
+
+
+def test_a_map_without_opendrive_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="no OpenDRIVE|there is none"):
+        _mini_carla_xodr(
+            BACKEND_MINI_CARLA, "Town10HD_Opt", None, tmp_path / "missing.xodr", None
+        )
+
+
+def test_carla_serves_nothing(tmp_path: Path) -> None:
+    assert (
+        _mini_carla_xodr(BACKEND_CARLA, "Map", tmp_path / "x.xodr", None, None) is None
+    )
+
+
+def test_the_queue_serves_the_map_instead_of_installing_it() -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    queue = ScenarioQueue(
+        xodr_path=_XODR,
+        overwrite_xodr=True,
+        map_name="NishishinjukuMap",
+        server_backend=BACKEND_MINI_CARLA,
+    )
+    assert queue._server.backend == BACKEND_MINI_CARLA
+    assert queue._server._maps == {"NishishinjukuMap": str(_XODR)}
+    assert queue._overwrite_xodr is False
+
+
+def test_the_served_maps_directory(tmp_path: Path) -> None:
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    (extra / "Other.xodr").write_text("<OpenDRIVE/>")
+    manager = CarlaServerManager(
+        backend=BACKEND_MINI_CARLA, mini_carla_maps_dir=str(extra)
+    )
+    manager.serve_map("/Game/Carla/Maps/NishishinjukuMap", str(_XODR))
+    maps = Path(manager._mini_carla_maps())
+    try:
+        assert sorted(p.name for p in maps.iterdir()) == [
+            "NishishinjukuMap.xodr",
+            "Other.xodr",
+        ]
+        assert (maps / "NishishinjukuMap.xodr").resolve() == _XODR.resolve()
+        command = manager._launch_command(Path("/bin/mini-carla"))
+        assert command[:5] == [
+            "/bin/mini-carla",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "2000",
+        ]
+        assert command[-2:] == ["--maps-dir", str(maps)]
+    finally:
+        manager.stop()
+    assert not maps.exists()
+
+
+def test_the_manager_refuses_the_wrong_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA, port=1)
+    with pytest.raises(RuntimeError, match="ue58-dev"):
+        manager._launcher_path()
+
+
+# --- on the simulator -------------------------------------------------------
+
+_ON_MINI_CARLA = textwrap.dedent(
+    """
+    import sys
+    import typesafe_carla.carla as carla
+    from autoware_carla_scenario.server import CarlaServerManager
+    from mini_carla import free_port
+
+    xodr, = sys.argv[1:]
+    manager = CarlaServerManager(port=free_port(), backend="mini_carla", timeout=30)
+    manager.serve_map("NishishinjukuMap", xodr)
+    with manager:
+        assert not manager.reused
+        client = carla.Client(manager.host, manager.port)
+        client.set_timeout(20.0)
+        world = client.load_world("NishishinjukuMap")
+        assert world.get_map().name.endswith("NishishinjukuMap"), world.get_map().name
+        assert len(world.get_map().get_spawn_points()) > 0
+        print("OK", manager.port)
+    assert not manager.is_alive()
+    """
+)
+
+
+def test_a_launched_mini_carla_serves_the_map(tmp_path: Path) -> None:
+    env = client_environment(MINI_CARLA_CLIENT_REF)
+    script = tmp_path / "on_mini_carla.py"
+    script.write_text(_ON_MINI_CARLA)
+    done = subprocess.run(
+        [sys.executable, str(script), str(_XODR)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "OK" in done.stdout
