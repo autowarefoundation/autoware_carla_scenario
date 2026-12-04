@@ -230,6 +230,33 @@ def test_the_maps_sweep_only_lanelets_are_not_part_of_it() -> None:
     )
 
 
+def test_what_a_run_only_records_of_its_case_is_not_part_of_it() -> None:
+    """How many cases a sweep expanded to, the case's tags and which of its
+    parameters were drawn are logged and recorded, not simulated (#2951)."""
+    route = {"match_index": 2, "case_count": 12, "drawn_params": []}
+    scenario = {"name": "cut_in", "params": {"speed": 30}, "route": route}
+    base = _config(scenario={**scenario, "case_tags": []})
+    for changes in (
+        {"route": {**route, "case_count": 18}},
+        {"route": {**route, "drawn_params": ["speed"]}},
+        {"route": {"match_index": 2}},
+        {"case_tags": ["night"]},
+    ):
+        changed = _config(scenario={**scenario, "case_tags": [], **changes})
+        assert scenario_hash(changed, CLASS) == scenario_hash(base, CLASS), changes
+    # What the case runs still tells it apart.
+    for changes in (
+        {"route": {**route, "match_index": 3}},
+        {"params": {"speed": 40}},
+    ):
+        changed = _config(scenario={**scenario, "case_tags": [], **changes})
+        assert scenario_hash(changed, CLASS) != scenario_hash(base, CLASS), changes
+    # Only the scenario's: a `case_count` elsewhere is what it is.
+    assert scenario_hash(
+        _config(ego={"spawn_lanelet_id": 242, "case_count": 1}), CLASS
+    ) != scenario_hash(_config(ego={"spawn_lanelet_id": 242, "case_count": 2}), CLASS)
+
+
 def test_where_the_traffic_backend_keeps_its_files_is_not_part_of_it() -> None:
     """A SLURM node with a network cache of its own, another SUMO executable
     or SUMO's floating car data recorded is one scenario (#2620); the
