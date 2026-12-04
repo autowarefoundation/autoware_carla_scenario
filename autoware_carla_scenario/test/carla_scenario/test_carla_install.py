@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import errno
 import fcntl
 import io
@@ -1404,6 +1405,14 @@ def test_a_nightly_by_date_is_the_last_one_built_that_day(
     nightlies: list[str], day: str
 ) -> None:
     assert carla_install.nightly_url(day) == f"{_DEV}20261124_{_NEW[:8]}.tar.gz"
+
+
+@pytest.mark.parametrize("name", ["2024123", "1234512", "2026-1-24", "202611240"])
+def test_only_a_date_of_the_documented_shape_is_a_day(name: str) -> None:
+    """A seven-digit commit is no date, though strptime() reads one (#2943)."""
+    assert carla_install._maybe_day(name) is None
+    assert carla_install._maybe_day("20241203") == datetime.date(2024, 12, 3)
+    assert carla_install._maybe_day("2024-12-03") == datetime.date(2024, 12, 3)
 
 
 def test_a_nightly_by_commit(nightlies: list[str]) -> None:
