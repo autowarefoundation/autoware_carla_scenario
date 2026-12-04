@@ -23,6 +23,11 @@ loaded by then)::
 
     TYPESAFE_CARLA_CARLA_REF=ue58-dev scenario ...  # CARLA's nightly (scenario-setup --nightly)
     TYPESAFE_CARLA_CARLA_REF=ue5-dev scenario ...   # a CARLA 0.10 / ue5-dev server
+
+mini-carla (``server.backend: mini_carla``, docs/mini_carla.md) speaks
+ue58-dev's RPC, whose world snapshots the 1.0 client cannot read: a run on it
+needs :data:`MINI_CARLA_CLIENT_REF`, which ``scenario`` selects itself
+(:func:`client_ref_for_backend`).
 """
 
 from __future__ import annotations
@@ -34,6 +39,9 @@ __all__ = [
     "CARLA_REF_ENV",
     "CARLA_RELEASE",
     "DEFAULT_CARLA_REF",
+    "MINI_CARLA_CLIENT_REF",
+    "backend_client_problem",
+    "client_ref_for_backend",
     "client_server_mismatch",
     "default_max_steer_angle_deg",
     "default_steer_exponent",
@@ -50,9 +58,22 @@ CARLA_RELEASE = "1.0"
 CARLA_REF_ENV = "TYPESAFE_CARLA_CARLA_REF"
 """The variable typesafe_carla picks its LibCarla (CARLA branch) by."""
 
+CARLA_LIB_ENV = "TYPESAFE_CARLA_LIB"
+"""The variable naming the LibCarla shim typesafe_carla loads.  Importing
+``typesafe_carla.carla`` sets it to the library of its installation it
+loaded, so a process started from this one with another :data:`CARLA_REF_ENV`
+would load the same library again unless it is taken out
+(``examples.run.client_environment``)."""
+
 DEFAULT_CARLA_REF = "1.0"
 """The LibCarla the framework's client uses unless :data:`CARLA_REF_ENV` says
 otherwise: the CARLA 1.0 release's."""
+
+MINI_CARLA_CLIENT_REF = "ue58-dev"
+"""The LibCarla a run on mini-carla needs: the simulator speaks ue58-dev's
+RPC, whose world snapshot leaves the static actors out (typesafe_carla 0.9's
+``World.get_static_actors``); the 1.0 client, cut before that change, waits for
+a world it cannot read and times out."""
 
 #: The client to name for each server family, in :func:`client_server_mismatch`.
 _REF_FOR_FAMILY = {
@@ -72,6 +93,33 @@ def select_default_client() -> None:
     """
     if not os.environ.get(CARLA_REF_ENV, "").strip():
         os.environ[CARLA_REF_ENV] = DEFAULT_CARLA_REF
+
+
+def client_ref_for_backend(backend: str) -> Optional[str]:
+    """The client (:data:`CARLA_REF_ENV`) the simulator *backend* needs, or
+    ``None`` for the one the environment selects (CARLA's)."""
+    if backend == "mini_carla":
+        return MINI_CARLA_CLIENT_REF
+    return None
+
+
+def backend_client_problem(backend: str) -> Optional[str]:
+    """Say what is wrong when the client selected cannot speak to *backend*.
+
+    ``None`` when it can: any client for CARLA (the version check on the
+    server reached says more), :data:`MINI_CARLA_CLIENT_REF` for mini-carla.
+    """
+    wanted = client_ref_for_backend(backend)
+    selected = os.environ.get(CARLA_REF_ENV, "").strip()
+    if wanted is None or selected == wanted:
+        return None
+    return (
+        f"server.backend={backend} speaks LibCarla {wanted}'s RPC, but the client "
+        f"selected is {CARLA_REF_ENV}={selected or 'ue5-dev'}: it would time out "
+        f"waiting for the simulator's world. `scenario` selects it itself; "
+        f"elsewhere set {CARLA_REF_ENV}={wanted} in the environment before "
+        "anything imports typesafe_carla."
+    )
 
 
 def version_family(version: str) -> str:
