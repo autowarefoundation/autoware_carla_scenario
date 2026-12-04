@@ -37,7 +37,7 @@ from .errored import (
     written_since,
 )
 from .record import GATE_RECORD_SUFFIX
-from .sweep_plan import find_sweep_plans, read_sweep_plan
+from .sweep_plan import find_sweep_plans, read_sweep_plan, read_sweep_plan_times
 
 __all__ = [
     "BATCH_RESULTS",
@@ -307,27 +307,38 @@ def _has_gate_record_since(marker: Path) -> bool:
     return _has_file_since(marker.parent, GATE_RECORD_SUFFIX, since)
 
 
+def _ran_since(job: Path, since: Optional[float]) -> bool:
+    """Whether the job directory *job* holds a gate record or a result
+    written no earlier than *since* (any, without it)."""
+    if since is None:
+        return _has_gate_record(job) or _has_result(job)
+    return _has_file_since(job, GATE_RECORD_SUFFIX, since) or _has_file_since(
+        job, _RESULT_SUFFIX, since
+    )
+
+
 def _unstarted_jobs(path: Path) -> tuple[list[str], list[str]]:
     """One line per sweep under *path* whose plan (``sweep_plan.json``,
     :mod:`.sweep_plan`) lists jobs that never ran: their directory holds no
     gate record, no marker (``case_errored.json``, counted by
     :func:`_errored_jobs`) and no result -- a job of a scenario without a
-    gate writes a result and no record, and is no concern of the gate.  And
-    one line per plan that cannot be read, instead."""
+    gate writes a result and no record, and is no concern of the gate.  A
+    record or result older than the job's entry was planned is an earlier
+    sweep's in the same directory, which a rerun killed before the job left
+    (#2922).  And one line per plan that cannot be read, instead."""
     lines: list[str] = []
     unreadable: list[str] = []
     for plan in find_sweep_plans(path):
         try:
             jobs = read_sweep_plan(plan)
+            times = read_sweep_plan_times(plan)
         except (OSError, ValueError) as exc:
             unreadable.append(f"{plan}: the sweep plan cannot be read ({exc})")
             continue
         names: list[str] = []
-        for job, _overrides in jobs:
+        for (job, _overrides), since in zip(jobs, times):
             if job.is_dir() and (
-                (job / CASE_ERRORED).is_file()
-                or _has_gate_record(job)
-                or _has_result(job)
+                (job / CASE_ERRORED).is_file() or _ran_since(job, since)
             ):
                 continue
             try:

@@ -14,7 +14,11 @@ A sweep planned again into the same directory (``hydra.sweep.dir=`` naming
 it again, as a ``--resume-from`` rerun does to finish an interrupted sweep)
 merges its plan into the one there: a job it runs again is replaced, and the
 jobs of the earlier plan it does not run (those a resume skips) are kept,
-since their outputs are still there to be judged.
+since their outputs are still there to be judged.  Each entry records when
+it was planned (``"since"``, the plan file's modification time when it was
+written): the outputs an earlier sweep left in the directory of a job that
+the rerun planned but never reached are older than that, and do not count
+as the job's run (#2922).
 
 Each job's directory is written relative to the plan's when it lies under
 it, so a sweep directory moved or copied whole keeps its plan.  The name
@@ -34,7 +38,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ..atomic_file import write_text_atomically
 
@@ -48,6 +52,7 @@ __all__ = [
     "PlannedJob",
     "find_sweep_plans",
     "read_sweep_plan",
+    "read_sweep_plan_times",
     "write_sweep_plan",
 ]
 
@@ -121,30 +126,18 @@ def write_sweep_plan(sweep_dir: Path, jobs: list[PlannedJob]) -> Path:
     """
     sweep_dir.mkdir(parents=True, exist_ok=True)
     path = sweep_dir / SWEEP_PLAN
-    # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
-    # member and an entry at a time: the plan's values are of mixed types,
-    # which one dict of them all could not be in Codon (docs/typecheck.md),
-    # as gate.errored's write_case_errored() writes its marker.  Each entry
-    # is laid out as the object it is, then indented to where it sits.
+    # A directory given twice keeps its first place and its last overrides,
+    # as a dict keyed by it would.
     keys: list[str] = []
-    entries: list[str] = []
+    planned: list[list[str]] = []
     for job_dir, overrides in jobs:
         key = _entry_dir(sweep_dir, job_dir)
         listed = [str(o) for o in overrides]
-        entry = (
-            "{\n"
-            + _member(json.dumps({"dir": key}, indent=2, ensure_ascii=False))
-            + ",\n"
-            + _member(json.dumps({"overrides": listed}, indent=2, ensure_ascii=False))
-            + "\n}"
-        )
-        # A directory given twice keeps its first place and its last
-        # overrides, as a dict keyed by it would.
         if key in keys:
-            entries[keys.index(key)] = entry
+            planned[keys.index(key)] = listed
         else:
             keys.append(key)
-            entries.append(entry)
+            planned.append(listed)
     kept: list[str] = []
     if path.is_file():
         try:
@@ -154,6 +147,40 @@ def write_sweep_plan(sweep_dir: Path, jobs: list[PlannedJob]) -> Path:
         for job in earlier:
             if str(job["dir"]) not in keys:
                 kept.append(json.dumps(job, indent=2, ensure_ascii=False))
+    # Written twice: once to learn when (the file system's clock, which the
+    # job's outputs are stamped by), then with that time as each new entry's
+    # "since" -- no later than any output the job writes (#2922).
+    _write_plan(path, kept, keys, planned, None)
+    _write_plan(path, kept, keys, planned, path.stat().st_mtime)
+    return path
+
+
+def _write_plan(
+    path: Path,
+    kept: list[str],
+    keys: list[str],
+    planned: list[list[str]],
+    since: Optional[float],
+) -> None:
+    """Write the plan at *path*: the entries *kept* (laid out) and one per
+    directory of *keys* with its overrides of *planned*, planned *since*
+    (no ``"since"`` when ``None``)."""
+    # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
+    # member and an entry at a time: the plan's values are of mixed types,
+    # which one dict of them all could not be in Codon (docs/typecheck.md),
+    # as gate.errored's write_case_errored() writes its marker.  Each entry
+    # is laid out as the object it is, then indented to where it sits.
+    entries: list[str] = []
+    for key, listed in zip(keys, planned):
+        members = [
+            _member(json.dumps({"dir": key}, indent=2, ensure_ascii=False)),
+            _member(json.dumps({"overrides": listed}, indent=2, ensure_ascii=False)),
+        ]
+        if since is not None:
+            members.append(
+                _member(json.dumps({"since": since}, indent=2, ensure_ascii=False))
+            )
+        entries.append("{\n" + ",\n".join(members) + "\n}")
     items = [_indented(entry, "    ") for entry in kept + entries]
     jobs_member = '  "jobs": []'
     if items:
@@ -162,7 +189,6 @@ def write_sweep_plan(sweep_dir: Path, jobs: list[PlannedJob]) -> Path:
         json.dumps({"schema": SWEEP_PLAN_SCHEMA}, indent=2, ensure_ascii=False)
     )
     write_text_atomically(path, "{\n" + schema_member + ",\n" + jobs_member + "\n}")
-    return path
 
 
 def read_sweep_plan(path: Path) -> list[PlannedJob]:
@@ -180,6 +206,34 @@ def read_sweep_plan(path: Path) -> list[PlannedJob]:
         listed = [str(o) for o in overrides] if isinstance(overrides, list) else []
         jobs.append((path.parent / str(entry["dir"]), listed))
     return jobs
+
+
+def read_sweep_plan_times(path: Path) -> list[Optional[float]]:
+    """When each job of the plan at *path* was planned (its ``"since"``), in
+    :func:`read_sweep_plan`'s order; ``None`` for an entry without one (a
+    plan written before entries recorded it, #2922), whose job any output
+    counts for, as before.
+
+    Raises:
+        OSError: When it cannot be read.
+        ValueError: When it is not a plan (:func:`_read_entries`).
+    """
+    times: list[Optional[float]] = []
+    for entry in _read_entries(path):
+        since = entry.get("since")
+        # A JSON number other than a bool, as gate.errored's marker_since()
+        # reads a marker's: a hand-written one may be whole, or too long for
+        # a float.
+        planned: Optional[float] = None
+        if not isinstance(since, bool) and (
+            isinstance(since, int) or isinstance(since, float)
+        ):
+            try:
+                planned = float(since)
+            except OverflowError:
+                planned = None
+        times.append(planned)
+    return times
 
 
 def find_sweep_plans(path: Path) -> list[Path]:
