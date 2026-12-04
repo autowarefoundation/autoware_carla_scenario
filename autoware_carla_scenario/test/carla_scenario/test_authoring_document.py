@@ -1984,3 +1984,61 @@ class TestSignalGroupValidation:
         expected = {"controller": "crossing", "signal_phase": "go"}
         assert compiled.actions[-1].params == expected
         assert compiled.pass_conditions[0].params == expected
+
+
+class TestABooleanIsNoNumber:
+    """YAML ``true`` / ``false`` in a number field was read as 1 / 0: ego
+    spawned on lanelet 1, the run timed out after 1 s (#2914)."""
+
+    @staticmethod
+    def _starter() -> dict[str, Any]:
+        from autoware_carla_scenario.authoring.starter import new_document
+
+        return yaml.safe_load(dump_document_yaml(new_document()))
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            ("timeout_seconds",),
+            ("entities", 0, "initial_speed_kmh"),
+            ("entities", 0, "spawn", "lanelet_id"),
+            ("entities", 0, "spawn", "t"),
+            ("entities", 0, "spawn", "heading"),
+            ("entities", 0, "spawn", "s", "value"),
+            ("entities", 0, "goal", "lanelet_id"),
+            ("entities", 0, "goal", "s"),
+        ],
+    )
+    def test_a_document_refuses_a_boolean_for_a_number(
+        self, path: tuple[Any, ...]
+    ) -> None:
+        raw = self._starter()
+        node: Any = raw
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = True
+        with pytest.raises(ValueError, match="not a boolean"):
+            ScenarioDocument.model_validate(raw)
+
+    def test_the_other_number_fields_refuse_one_too(self) -> None:
+        from autoware_carla_scenario.authoring.models import (
+            EntitySize,
+            SignalControllerRef,
+            SignalPhaseRef,
+            VertexCondition,
+        )
+
+        for build in (
+            lambda: EntitySize(length=True, width=2.0),
+            lambda: EntitySize(length=4.0, width=False),
+            lambda: SignalPhaseRef(name="p", duration_seconds=True),
+            lambda: SignalControllerRef(name="c", delay_seconds=True),
+            lambda: VertexCondition.model_validate(
+                {"vertex": True, "condition": {"type": "elapsed_time"}}
+            ),
+        ):
+            with pytest.raises(ValueError, match="not a boolean"):
+                build()
+
+    def test_the_starter_still_loads(self) -> None:
+        assert ScenarioDocument.model_validate(self._starter()).timeout_seconds == 30.0

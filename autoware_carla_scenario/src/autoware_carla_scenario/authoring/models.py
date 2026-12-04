@@ -221,6 +221,16 @@ class _Node(BaseModel):
     )
 
 
+def _refuse_bool(value: Any) -> Any:
+    """Refuse ``true`` / ``false`` for a number, which pydantic reads as 1 / 0.
+
+    The route search refuses them too (``route.model.parse_route_search``).
+    """
+    if isinstance(value, bool):
+        raise ValueError("must be a number, not a boolean")
+    return value
+
+
 def _number_or_expression(value: Any) -> Any:
     """Keep a ``${expr}`` text as written; read any other text as a number.
 
@@ -229,8 +239,10 @@ def _number_or_expression(value: Any) -> Any:
     author wrote it, and :func:`~.parameters.resolve_document` replaces it
     with its number when the scenario is compiled.  ``"30"`` is still the
     number 30, as it was when the field was a plain float; a word that is
-    neither is refused as a float field refuses it.
+    neither is refused as a float field refuses it, and so is a boolean,
+    which pydantic would read as 1 / 0 (#2914).
     """
+    _refuse_bool(value)
     if isinstance(value, str):
         if is_expression(value):
             return value.strip()
@@ -442,6 +454,8 @@ class SValue(_Node):
     value: float = 0.0
     binding: Optional[BindingRef] = None
 
+    _not_a_bool = field_validator("value", mode="before")(_refuse_bool)
+
 
 class LaneletChoice(_Node):
     """How one lanelet-valued slot gets its lanelet.
@@ -539,6 +553,10 @@ class SpawnSpec(LaneletChoice):
     #: the ego, which the run is measured on from the first tick.
     hidden: bool = False
 
+    _not_bools = field_validator("lanelet_id", "t", "heading", mode="before")(
+        _refuse_bool
+    )
+
     @property
     def heading_deg(self) -> float:
         """:attr:`heading` in degrees, as the editor shows it."""
@@ -567,6 +585,8 @@ class GoalSpec(LaneletChoice):
 
     lanelet_id: int = 0
     s: float = 0.0
+
+    _not_bools = field_validator("lanelet_id", "s", mode="before")(_refuse_bool)
 
 
 #: An entity's ``vehicle_type`` that names no blueprint: for a vehicle, the
@@ -637,6 +657,8 @@ class EntitySize(_Node):
 
     length: float = Field(gt=0.0)
     width: float = Field(gt=0.0)
+
+    _not_bools = field_validator("length", "width", mode="before")(_refuse_bool)
 
 
 class Entity(_Node):
@@ -868,6 +890,8 @@ class VertexCondition(_Node):
 
     vertex: int = Field(ge=1)
     condition: ConditionNode
+
+    _not_a_bool = field_validator("vertex", mode="before")(_refuse_bool)
 
 
 class ActionNode(_Node):
@@ -1126,6 +1150,8 @@ class SignalPhaseRef(_Node):
     duration_seconds: float = 10.0
     states: list[SignalStateRef] = Field(default_factory=list)
 
+    _not_a_bool = field_validator("duration_seconds", mode="before")(_refuse_bool)
+
     _strip_name = field_validator("name", mode="before")(
         classmethod(lambda cls, v: _strip_signal_name(v))
     )
@@ -1163,6 +1189,8 @@ class SignalControllerRef(_Node):
     phases: list[SignalPhaseRef] = Field(default_factory=list)
     delay_seconds: float = 0.0
     reference: Optional[str] = None
+
+    _not_a_bool = field_validator("delay_seconds", mode="before")(_refuse_bool)
 
     _strip_names = field_validator("name", "reference", mode="before")(
         classmethod(lambda cls, v: _strip_signal_name(v))
@@ -1327,16 +1355,6 @@ def _tristate_from_yaml(value: Any) -> Any:
         return "yes" if value else "no"
     if isinstance(value, str) and value != "any":
         return _YAML11_TRISTATES.get(value.lower(), value)
-    return value
-
-
-def _refuse_bool(value: Any) -> Any:
-    """Refuse ``true`` / ``false`` for a number, which pydantic reads as 1 / 0.
-
-    The route search refuses them too (``route.model.parse_route_search``).
-    """
-    if isinstance(value, bool):
-        raise ValueError("must be a number, not a boolean")
     return value
 
 
