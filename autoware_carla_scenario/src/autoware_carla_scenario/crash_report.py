@@ -394,12 +394,18 @@ def _scrub_text(text: str) -> str:
 #: The ``name: `` of a ``name: value`` in a log line (or YAML).
 #: Not started inside a name (after a ``.`` or ``-`` of it): a long dotted
 #: line would otherwise be scanned again from each of its parts (#2939); a
-#: leading ``--`` or ``.`` (``--password: x``) is taken in front of the name.
-_LOG_NAME = re.compile(r"(?<![\w'\".-])[+~.-]*([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
-#: The ``name=`` of a ``name=value`` in a log line: an override, a keyword;
+#: leading ``--`` or ``.`` (``--password: x``) is taken in front of the name,
+#: three at most: an unbounded run made a line of ``+~+~...`` quadratic.
+_LOG_NAME = re.compile(
+    r"(?<![\w'\".-])[+~.-]{0,3}([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)"
+)
+#: The ``name=`` of a ``name=value`` in a log line: an override, a keyword
+#: (at most three ``+~-`` in front, which keeps the scan linear, #2939);
 #: with the quote it opens with, if any (``'db.password=a b'``, as
 #: ``shlex.join`` or a list's repr writes an override with a space in it).
-_LOG_ASSIGN = re.compile(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)")
+_LOG_ASSIGN = re.compile(
+    r"(?<![\w'\".\-/@])(['\"]?)[+~-]{0,3}([A-Za-z_][\w.\-/@]*)=(?!=)"
+)
 
 
 def _key_named_like_a_secret(key: str) -> bool:

@@ -2089,7 +2089,12 @@ def test_a_long_dotted_log_line_is_scrubbed_in_linear_time() -> None:
     """_LOG_NAME no longer starts a match inside a dotted name (#2939)."""
     import time
 
-    for line in ("a." * 40000, "a-" * 40000, "a." * 40000 + "password=leak"):
+    for line in (
+        "a." * 40000,
+        "a-" * 40000,
+        "+~" * 40000,
+        "a." * 40000 + "password=leak",
+    ):
         start = time.monotonic()
         scrubbed = crash_report._scrub_log_text(line)
         assert time.monotonic() - start < 2.0
