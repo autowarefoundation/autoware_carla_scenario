@@ -105,9 +105,10 @@ class ConstructionZoneAction(_BackendAction):
             it and the action's number (``<label>#<k>/...``).
 
     Raises:
-        ValueError: a non-finite *start_s* or *end_s*, *end_s* not after
-            *start_s*, a negative or non-finite *start_time*, or an
-            *end_time* not after it.
+        ValueError: a boolean *lanelet_id*, *start_s*, *end_s*,
+            *start_time* or *end_time*, a non-finite *start_s* or *end_s*,
+            *end_s* not after *start_s*, a negative or non-finite
+            *start_time*, or an *end_time* not after it.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -143,6 +144,19 @@ class ConstructionZoneAction(_BackendAction):
         timing: TickTiming = TickTiming.PRE_TICK,
         label: str = "construction_zone",
     ) -> None:
+        # A boolean is no lanelet, distance or time, though Python counts it
+        # as 0 or 1 (#2899).
+        if isinstance(lanelet_id, bool):
+            raise ValueError(f"{label}: lanelet_id must be an integer")
+        for name, value in (
+            ("start_s", start_s),
+            ("end_s", end_s),
+            ("start_time", start_time),
+        ):
+            if isinstance(value, bool):
+                raise ValueError(f"{label}: {name} must be a number")
+        if end_time is not None and isinstance(end_time, bool):
+            raise ValueError(f"{label}: end_time must be a number")
         # An infinite zone would be laid out for ever (#1479).
         if not math.isfinite(start_s) or not math.isfinite(end_s):
             raise ValueError(f"{label}: start_s and end_s must be finite")

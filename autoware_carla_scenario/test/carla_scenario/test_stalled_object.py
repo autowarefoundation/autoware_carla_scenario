@@ -97,6 +97,10 @@ def test_whole_tick_times_are_met_on_their_tick_on_a_summed_clock(
         (MapPose(1.0, 2.0), 0.0, None),  # no yaw to stand at
         (AT, -1.0, None),
         (AT, 2.0, 2.0),
+        # A boolean is no time, though Python counts it as 0 or 1 (#2899).
+        (AT, True, None),
+        (AT, 0.0, True),
+        (AT, float("nan"), None),
     ],
 )
 def test_what_it_refuses(pose: object, start: float, end: object) -> None:
