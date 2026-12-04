@@ -5278,7 +5278,7 @@ lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
 376 of the package's 517
-modules (73%; about 132,700 of
+modules (73%; about 132,800 of
 224,000 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
@@ -6914,8 +6914,8 @@ with the first paragraph of its docstring:</p>
 </tbody>
 </table>
 </details>
-<p>219 functions and methods of those modules are <code>UNCALLED</code>
-(73 of them protected helpers, see <em>What is
+<p>220 functions and methods of those modules are <code>UNCALLED</code>
+(74 of them protected helpers, see <em>What is
 compiled</em> below). Most of them build or read values of mixed or unknown
 types: a condition's <code>get_details()</code> or a backend's <code>describe()</code> (a
 <code>dict[str, Any]</code>), what reads a Hydra config node or a parsed YAML or JSON
@@ -6927,7 +6927,7 @@ Codon 0.19 cannot call them with (it fails on a <code>Union</code> in a paramete
 annotation, <code>union already sealed</code>, so the checker drops one). Some are
 compiled through their callers all the same. Each is listed with its reason:</p>
 <details class="note">
-<summary>The 219 UNCALLED functions and methods, and why</summary>
+<summary>The 220 UNCALLED functions and methods, and why</summary>
 <ul>
 <li><code>actions.background_traffic.LaneletRegion.__init__</code>: takes lanelet constraints as <code>Constraints = Union[Sequence[ConstraintSpec], Mapping[str, Any]]</code>: a sequence of Hydra nodes (<code>Mapping[str, Any]</code>) or parsed constraints (<code>ConstraintSpec = Union[Mapping[str, Any], Any]</code>), or a single mapping, which Codon cannot express; LaneletRegion.__init__ parses them (parse_constraints, itself uncalled), and LaneletRegion.lanelet_ids reads the parsed list in the <code>else</code> branch of <code>if TYPE_CHECKING:</code></li>
 <li><code>actions.background_traffic.TrafficSinkAction.__init__</code>: takes lanelet constraints as <code>Constraints = Union[Sequence[ConstraintSpec], Mapping[str, Any]]</code>: a sequence of Hydra nodes (<code>Mapping[str, Any]</code>) or parsed constraints (<code>ConstraintSpec = Union[Mapping[str, Any], Any]</code>), or a single mapping, which Codon cannot express; LaneletRegion.__init__ parses them (parse_constraints, itself uncalled), and LaneletRegion.lanelet_ids reads the parsed list in the <code>else</code> branch of <code>if TYPE_CHECKING:</code></li>
@@ -7063,6 +7063,7 @@ compiled through their callers all the same. Each is listed with its reason:</p>
 <li><code>run_timeout.run_timeout_seconds</code>: takes the run's config (<code>Mapping[str, Any]</code>: a Hydra node of mixed value types), which Codon cannot express; the check it applies is check_run_timeout's</li>
 <li><code>scenario_base.BaseScenario.register_cover</code>: builds a CoverItem of values of any type (<code>expression: Callable[[carla.World], Any]</code>, <code>values: Iterable[Any]</code>, <code>ignore: Callable[[Any], bool]</code>, <code>event: SamplingEvent | BaseCondition</code>), which Codon cannot express; coverage.items is not checked</li>
 <li><code>scenario_hash._canonical</code>: walks a run's config of any shape (<code>Any</code>: mappings, lists and scalars of mixed types at any depth) and returns its copy as <code>Any</code>, which Codon cannot express; only the uncalled scenario_hash calls it</li>
+<li><code>scenario_hash._drop</code>: removes a setting from a section of a run's config of any shape (<code>Any</code>: a mapping of mixed value types at any depth), which Codon cannot express; only the uncalled scenario_hash calls it</li>
 <li><code>scenario_hash.scenario_hash</code>: takes a run's config of any shape (<code>Mapping[str, Any]</code>, a mapping of mixed value types at any depth), which Codon cannot express; only the excluded examples.run calls it</li>
 <li><code>scenario_queue.ScenarioQueue.as_fixture</code>: builds a pytest fixture (pytest, imported inside it), a generator function returned as a <code>Callable[[], Generator[ScenarioQueue, None, None]]</code></li>
 <li><code>scenario_runner._build_condition_status</code>: builds a ConditionStatus, which holds the condition's details (<code>dict[str, Any]</code>), which Codon cannot express; only _collect_condition_statuses, itself uncalled, calls it</li>
