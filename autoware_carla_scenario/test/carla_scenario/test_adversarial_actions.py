@@ -216,6 +216,23 @@ def test_a_given_condition_fires_it_and_the_trigger_is_asked_then(
     assert "'npc1' cannot brake check now" in caplog.text
 
 
+def test_a_run_that_does_nothing_holds_the_movement_for_its_tick_alone() -> None:
+    """The trigger does not hold when the given condition fires: nothing is
+    done, so the entity's movement is free on the next tick for another
+    action to take (#2897)."""
+    from autoware_carla_scenario.actions.base import control_holder
+    from autoware_carla_scenario.actions.set_speed import SetSpeedAction
+    from autoware_carla_scenario.control_domain import ControlDomain
+
+    alone = _world(_actor(1, "npc1", -40.0, INNER, 10.0), frame=9)
+    action = AdversarialBrakeAction("npc1", ANY, AlwaysTrueCondition())
+    action.tick(alone, 0.0)
+    for domain in (ControlDomain.LONGITUDINAL, ControlDomain.LATERAL):
+        assert control_holder("npc1", domain, 0.0) is not None
+        assert control_holder("npc1", domain, 0.1) is None
+    SetSpeedAction("npc1", 10.0).tick(alone, 0.1)  # no ControlConflictError
+
+
 def test_a_command_with_no_path_to_plan_does_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
