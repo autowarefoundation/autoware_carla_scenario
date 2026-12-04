@@ -103,9 +103,10 @@ def sight_speed_at(
 
 
 def driver_quantile(key: str) -> float:
-    """A quantile, 0-1, of the driver *key* names (a vehicle's id): the same
-    for the same key in every run, and spread evenly over keys, so traffic
-    keeps speeds of its own (:func:`sight_speed_at`) and a run repeats."""
+    """A quantile, 0-1, of the driver *key* names (the run's seed and a
+    vehicle): the same for the same key in every run, and spread evenly over
+    keys, so traffic keeps speeds of its own (:func:`sight_speed_at`) and a
+    run repeats."""
     # FNV-1a, 32 bits, then murmur3's finalizer so that keys a character
     # apart ("1", "2") land far apart: no hash() (salted per process) and no
     # zlib (which Codon lacks).

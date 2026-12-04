@@ -147,13 +147,20 @@ def sumo_xy_to_carla(
     return x - net_offset[0], -(y - net_offset[1])
 
 
-def _sight_cap(sumo_id: str, seen: float, held: tuple[float, float, float]) -> float:
+def _sight_cap(
+    sumo_id: str, seen: float, held: tuple[float, float, float], seed: int
+) -> float:
     """The maximum speed (m/s) *sumo_id*'s driver keeps in *seen* metres,
     from *held*: its own maximum speed, deceleration and tau -- the weather
     rules' ``sight_speed`` at the driver's own quantile, scaled to the
-    vehicle's braking and reaction."""
+    vehicle's braking and reaction.
+
+    The quantile is of the run's *seed* and the vehicle, as the Traffic
+    Manager's drivers' are: SUMO's ids (``bg0``, ``ambient.3``) are the same
+    in every run, so of the id alone the n-th vehicle kept the same speed in
+    fog whatever the seed (#2924)."""
     own, decel, tau = held
-    limit = sight_speed_at(seen, driver_quantile(sumo_id), decel, tau)
+    limit = sight_speed_at(seen, driver_quantile(f"{seed}:sight:{sumo_id}"), decel, tau)
     # Never to a standstill: a car in thick fog still creeps on.  Nor above
     # its own: a background vehicle capped below the creep keeps its cap
     # (#967).

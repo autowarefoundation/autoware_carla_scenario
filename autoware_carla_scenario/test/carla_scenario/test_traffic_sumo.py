@@ -3125,7 +3125,7 @@ def test_sumo_traffic_drives_no_faster_than_its_drivers_see(
         def kept(sumo_id: str) -> float:
             return sight_speed_at(
                 20.0,
-                driver_quantile(sumo_id),
+                driver_quantile(f"{backend._context.random_seed}:sight:{sumo_id}"),
                 tc.vehicle.getDecel(sumo_id),
                 tc.vehicle.getTau(sumo_id),
             )
@@ -3243,7 +3243,15 @@ def test_sumo_drives_its_vehicles_with_the_traffic_parameters(
         set_world_visibility(13, 20.0)
         backend.tick(world, 0.1)
         assert tc.vehicle.getMaxSpeed(handle) == pytest.approx(
-            max(sight_speed_at(20.0, driver_quantile(handle), 3.0, taus[0]), 1.0)
+            max(
+                sight_speed_at(
+                    20.0,
+                    driver_quantile(f"{backend._context.random_seed}:sight:{handle}"),
+                    3.0,
+                    taus[0],
+                ),
+                1.0,
+            )
         )
     finally:
         backend.close()
