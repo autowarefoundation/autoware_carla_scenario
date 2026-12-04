@@ -1685,6 +1685,26 @@ def test_a_string_formatting_after_a_line_separator_splitlines_breaks_at_is_foun
 
 
 @pytest.mark.parametrize(
+    "source",
+    [
+        b'x = "\xc3\xa9%d\xc3\xa9" % (1, 2)\n',
+        b'y = "\xe3\x81\x82" + "%d" % (1, 2)\n',
+        b'\xef\xbb\xbfimport os\nx = "%d" % (1, 2)\n',
+        b'x = "\f%d\xe2\x80\xa8" % (1, 2)\n',
+    ],
+)
+def test_a_string_formatting_after_non_ascii_text_or_a_bom_is_found(
+    tmp_path: Path, source: bytes
+) -> None:
+    # mypy counts the column in UTF-8 bytes, and ast.parse refuses a BOM
+    # left in the text (#2949).
+    module = tmp_path / "text_mod.py"
+    module.write_bytes(source)
+    findings = run_none_check([module])
+    assert [f.code for f in findings] == ["str-format"]
+
+
+@pytest.mark.parametrize(
     ("code", "message", "expected"),
     [
         (

@@ -749,7 +749,8 @@ def _too_many_fail(path: str, line: int, column: int | None) -> bool:
     if column is None:
         return False
     try:
-        source = Path(path).read_text(encoding="utf-8")
+        # utf-8-sig: ast.parse refuses the U+FEFF a BOM leaves at the start.
+        source = Path(path).read_text(encoding="utf-8-sig")
         tree = ast.parse(source)
     except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
         return False
@@ -763,8 +764,12 @@ def _too_many_fail(path: str, line: int, column: int | None) -> bool:
         right = node.right
         if right.lineno != line or line > len(lines):
             continue
+        # mypy 2 reports the UTF-8 byte offset (col_offset) plus one, older
+        # mypy the characters before the operand plus one: they differ only
+        # with non-ASCII text earlier on the line (#2949).
         prefix = lines[line - 1].encode("utf-8")[: right.col_offset]
-        if len(prefix.decode("utf-8", errors="replace")) + 1 != column:
+        characters = len(prefix.decode("utf-8", errors="replace"))
+        if column not in (right.col_offset + 1, characters + 1):
             continue
         if isinstance(right, ast.Tuple):
             return bool(right.elts) and not any(
