@@ -2961,7 +2961,9 @@ def _adjacent_lane(
 def _same_direction(waypoint: "carla.Waypoint", other: "carla.Waypoint") -> bool:
     """Whether *other*, a lane beside *waypoint*, runs the same way: OpenDRIVE
     numbers the lanes of one direction with one sign, and the TrafficManager
-    links only those (a lane change into an oncoming lane it never makes)."""
+    links only those (``InMemoryMap::FindAndLinkLaneChange`` takes a lane change
+    only where the two lane ids' product is positive): a lane change into an
+    oncoming lane it never makes."""
     return int(waypoint.lane_id) * int(other.lane_id) > 0
 
 
