@@ -2703,7 +2703,11 @@ re-exports it), the fields of a control and of `sweep.odd_sample` and the keys
 a sweep sets (`odd.control_fields`, #1733; `odd.controls` and `odd.sampler`
 re-export them), what `scenario-odd route` reads off its command line and the
 metres per bucket it prints (`odd.route_text`, #2135; not `odd.cli`, which
-expands the scenario configs' globs and re-exports it), which sections of a
+expands the scenario configs' globs and re-exports it), the text refusing
+the run's arguments that set what a case drawn from the ODD sets
+(`sweeper.overridden`; not `sweeper.expand`, which finds those arguments and
+what draws each key with omegaconf, Hydra and openodd, and re-exports it),
+which sections of a
 run's config a scenario's digest reads and which of their settings it leaves
 out as endpoints, map paths, the map's sweep-only settings or the traffic
 backend's machine-local options
