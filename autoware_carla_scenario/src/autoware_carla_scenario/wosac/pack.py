@@ -141,17 +141,20 @@ def _whole(value: Any) -> bool:
 
 
 def _numbers(value: Any, count: int) -> bool:
-    """Whether *value* is a list of *count* values ``float()`` reads: not an
-    integer too large for a float, which it raises an OverflowError for
-    (#2965)."""
+    """Whether *value* is a list of *count* finite values ``float()``
+    reads: not an integer too large for a float, which it raises an
+    OverflowError for (#2965), nor an infinity or a NaN (JSON's ``1e400``,
+    ``Infinity``, ``NaN``), which no pose or offset is (#2968)."""
     if not isinstance(value, list) or len(value) != count:
         return False
     for item in value:
         if isinstance(item, bool):
             return False
         try:
-            float(item)
+            number = float(item)
         except (TypeError, ValueError, OverflowError):
+            return False
+        if not math.isfinite(number):
             return False
     return True
 
@@ -258,7 +261,16 @@ def _check_scenario_runs(
             distance = math.dist(pose[:3], start[:3])
             # Wrapped here, not with kinematics.normalize_angle_rad: the
             # kinematics package imports the CARLA client, which pack must not.
-            turn = abs(math.remainder(pose[3] - start[3], math.tau))
+            # Each wrapped first: the difference of two headings near the
+            # largest float overflows to an infinity, which remainder()
+            # refuses (#2968).
+            turn = abs(
+                math.remainder(
+                    math.remainder(pose[3], math.tau)
+                    - math.remainder(start[3], math.tau),
+                    math.tau,
+                )
+            )
             if distance > position_tolerance_m or turn > heading_tolerance_rad:
                 raise ValueError(
                     f"scenario {scenario_id!r}: object {object_id} starts its "

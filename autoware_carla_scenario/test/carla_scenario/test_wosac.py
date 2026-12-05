@@ -1291,6 +1291,12 @@ def test_headings_either_side_of_pi_are_close() -> None:
         }
 
     check_runs([(run(math.pi - 0.01, 0), "a"), (run(-math.pi + 0.01, 1), "b")])
+    # Near the largest float, the difference of two headings overflows to
+    # an infinity; each is wrapped first, so they are compared, not a
+    # "math domain error" (#2968).
+    with pytest.raises(ValueError, match="rad away"):
+        check_runs([(run(1e308, 0), "a"), (run(-1e308, 1), "b")])
+    check_runs([(run(1e308, 0), "a"), (run(1e308, 1), "b")])
 
 
 def test_runs_in_different_frames_are_refused(tmp_path: Path) -> None:
@@ -1440,6 +1446,12 @@ _MALFORMED_SIDECARS = [
         r"agents\[0\]\.current",
     ),
     ({"offset": [10**400, 0, 0]}, "offset must be a list of 3 numbers"),
+    # Not finite: JSON's 1e400 and Infinity read as infinities (#2968).
+    (
+        {"agents": [{"object_id": 1, "current": [0, 0, 0, float("inf")]}]},
+        r"agents\[0\]\.current",
+    ),
+    ({"offset": [float("nan"), 0, 0]}, "offset must be a list of 3 numbers"),
 ]
 
 
