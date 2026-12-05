@@ -78,7 +78,8 @@ _STANDARD = NormalDist()
 _FLOAT_MAX = 1.7976931348623157e308
 
 #: A power of two that keeps ``std * deviations`` finite for any finite std:
-#: a quantile drawn stays within 40 standard deviations (``p >= 1e-300``).
+#: the quantile a draw takes stays within about 37 standard deviations below
+#: the mean and 8.2 above (``p`` is kept in ``[1e-300, 1 - 1e-16]``).
 _SCALE = 2.0**-10
 
 
@@ -180,9 +181,10 @@ class NormalDistribution:
             value = (
                 self.mean * _SCALE + sign * (self.std * _SCALE) * deviations
             ) / _SCALE
-        # Rounding at a bound may step a hair outside it; and a huge std
-        # overflows ``value`` to an infinity, which no parameter takes: a clamp
-        # of last resort, which piles those draws at the largest finite float.
+        # Rounding at a bound may step a hair outside it; and a draw whose true
+        # value is beyond the float range is still an infinity, which no
+        # parameter takes: a clamp of last resort, which piles those draws at
+        # the largest finite float.
         return min(max(value, self.low, -_FLOAT_MAX), self.high, _FLOAT_MAX)
 
 
