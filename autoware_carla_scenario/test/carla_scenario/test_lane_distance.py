@@ -76,8 +76,8 @@ def _road_direction(s: float, *, road: str = ROAD) -> tuple[float, float]:
     """Return the road's own unit direction at arc length *s*.
 
     A vehicle's velocity has to be built from the tangent **at its own
-    position**.  On a sharp bend that matters a great deal: road 192 turns
-    about 110 degrees between ``s = 1.5`` and ``s = 21.5``, so borrowing one end's
+    position**.  On a sharp bend that matters a great deal: road 192's
+    tangents at ``s = 1.5`` and ``s = 21.5`` are about 110 degrees apart, so borrowing one end's
     tangent for a car at the other end describes a car driving across the road
     rather than along it -- and then a test proves nothing about the thing it
     names.
@@ -922,7 +922,8 @@ class TestEveryWayOnIsWalked:
     """A fork offers more than one road, and all of them must be reachable.
 
     Regression: the graph held one road per ``(road, end)`` and kept whichever
-    the file listed first, which left 422 branches of this fixture unreachable.
+    the file listed first, which left about one in four of the ways on this
+    fixture unreachable.
     A vehicle straight ahead was measured and one through the junction was not,
     an asymmetry no scenario author could see or control.
     """
