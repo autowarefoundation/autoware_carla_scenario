@@ -214,6 +214,37 @@ def test_an_expression_with_no_value_is_refused(text: str, message: str) -> None
         evaluate_expression(text, {"v": 36.0})
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "+" * 3000 + "1",  # ast parses it; walking it recursed too deep
+        "not " * 3000 + "1",
+        "1" + " + 1" * 3000,
+        "-" * 20000 + "1",  # too deep for ast.parse itself (MemoryError)
+    ],
+    ids=["unary-plus", "not", "long-sum", "unary-minus"],
+)
+def test_an_expression_nested_too_deep_is_refused(text: str) -> None:
+    # Not a bare RecursionError or MemoryError, which the validator and the
+    # editor do not catch.
+    with pytest.raises(ExpressionError, match="nested too deep"):
+        parse_expression(text)
+    with pytest.raises(ExpressionError, match="nested too deep"):
+        evaluate_expression(text, {})
+
+
+def test_a_document_expression_nested_too_deep_is_an_issue() -> None:
+    text = "1" + " + 1" * 3000
+
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["actions"][1]["params"]["speed_ms"] = "${" + text + "}"
+
+    errors = _issues(_with(mutate))
+    assert any(
+        path == "actions[1].speed_ms" and "nested too deep" in m for path, m in errors
+    )
+
+
 def test_pi_is_a_constant_not_a_parameter() -> None:
     assert parse_expression("2 * pi * r").names == frozenset({"r"})
     assert evaluate_expression("pi", {}) == pytest.approx(math.pi)
