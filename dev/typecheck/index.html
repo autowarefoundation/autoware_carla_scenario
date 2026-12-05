@@ -5277,8 +5277,8 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-377 of the package's 518
-modules (73%; about 133,000 of
+378 of the package's 519
+modules (73%; about 133,300 of
 224,500 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
@@ -5401,7 +5401,7 @@ tooling around a run that need nothing Codon lacks. A checked package's
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 377 CHECKED modules</summary>
+<summary>The 378 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5977,6 +5977,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>coverage.item_names</code></td>
 <td>The names a versioned measure's cover items are written under, and what a merged item's name splits into.</td>
+</tr>
+<tr>
+<td><code>crash_report_scrub</code></td>
+<td>Filtering secrets out of the text a crash report keeps: the value of every pair named like a secret in a <code>repr()</code> text, a log line (its <code>name=value</code> and <code>name: value</code>) and a command-line argument (#2725).</td>
 </tr>
 <tr>
 <td><code>crash_report_settings</code></td>
@@ -7221,7 +7225,7 @@ the first:</p>
 <li><code>coverage.collector</code>: derives openodd's collector (a Rust extension); imports <code>types.SimpleNamespace</code>, which Codon has nothing for; the names a versioned measure's cover items are written under are the checked coverage.item_names's</li>
 <li><code>coverage.items</code>: re-exports openodd's cover items (a Rust extension)</li>
 <li><code>coverage.report</code>: re-exports openodd's coverage merge and report (a Rust extension)</li>
-<li><code>crash_report</code>: imports sentry_sdk and faulthandler, which are neither checked nor modelled; subclasses a log handler and sentry_sdk's transport, and walks an exception's <code>__cause__</code> and <code>__context__</code>, which Codon cannot express; reads its settings off the environment into <code>dict[str, Any]</code> of mixed value types and builds them with <code>dataclasses.replace(..., **values)</code> (<code>read_settings()</code>); the command and script that run a crashed case again (<code>repro_command()</code>, <code>repro_script()</code>) are the checked crash_report_settings's (#2364), the reporter passing its argv, overrides, directory and kept environment, and so are what of that environment repro.sh exports and the case's overrides with the map's source pinned (<code>repro_environment()</code>, <code>pin_map_source()</code>, #2460); the settings, their environment variables and parsers, the size cut, a file's safe name and the environment variables a report keeps (<code>Settings</code>, <code>ITEMS</code>, the <code>*_ENV</code> names, <code>_parse_items()</code>, <code>_parse_size()</code>, <code>_parse_count()</code>, <code>_truncate()</code>, <code>_safe_name()</code>, <code>_ENV_PATTERNS</code>) are the checked crash_report_settings's (#2354), which it re-exports</li>
+<li><code>crash_report</code>: imports sentry_sdk and faulthandler, which are neither checked nor modelled; subclasses a log handler and sentry_sdk's transport, and walks an exception's <code>__cause__</code> and <code>__context__</code>, which Codon cannot express; reads its settings off the environment into <code>dict[str, Any]</code> of mixed value types and builds them with <code>dataclasses.replace(..., **values)</code> (<code>read_settings()</code>); the command and script that run a crashed case again (<code>repro_command()</code>, <code>repro_script()</code>) are the checked crash_report_settings's (#2364), the reporter passing its argv, overrides, directory and kept environment, and so are what of that environment repro.sh exports and the case's overrides with the map's source pinned (<code>repro_environment()</code>, <code>pin_map_source()</code>, #2460); the settings, their environment variables and parsers, the size cut, a file's safe name and the environment variables a report keeps (<code>Settings</code>, <code>ITEMS</code>, the <code>*_ENV</code> names, <code>_parse_items()</code>, <code>_parse_size()</code>, <code>_parse_count()</code>, <code>_truncate()</code>, <code>_safe_name()</code>, <code>_ENV_PATTERNS</code>) are the checked crash_report_settings's (#2354), which it re-exports; and the filtering of secrets out of a <code>repr()</code> text, a log line and an argument (<code>_scrub_text()</code>, <code>_scrub_log_text()</code>, <code>_scrub_argument()</code>, <code>_log_assignments()</code> and the denylist they read) is the checked crash_report_scrub's, which it re-exports</li>
 <li><code>declarative</code>: imports authoring.builders, authoring.compiler, authoring.models (pydantic) and authoring.persistence (yaml), which are not checked and have no model</li>
 <li><code>driver.autoware_lateral</code>: imports scipy (interpolate.CubicSpline, optimize.least_squares, special.expit), which Codon cannot compile, and yaml inside a function, and reads the parameter files into values of any type (<code>Dict[str, Any]</code>, <code>_ros_parameters()</code>), which Codon cannot express; holds the TSO's optional temporal-consistency weights and the MPC's diagnostics as <code>Dict[str, float]</code> built with <code>**</code>; the chain's settings, <code>driver.lateral</code>'s config and the controllers and optimizers it names (<code>LateralChainConfig</code>, <code>LATERAL_CONTROLLERS</code>, <code>TRAJECTORY_OPTIMIZERS</code>), the MPC's, its stop handling's and the TSO's parameters (<code>MpcParams</code>, <code>MpcStopParams</code>, <code>TsoParams</code>), the weights the MPC takes at a curvature (<code>_weights()</code>) and its short-segment test (<code>_short_segment()</code>) are the checked driver.autoware_lateral_config's, which it re-exports</li>
 <li><code>driver.egodriver_client</code>: imports grpc, google.protobuf, numpy.typing (<code>NDArray</code>), which Codon's numpy lacks, and carla_driver_interface's contract, policies, server, service, driver, inprocess and protocol, which its model (geometry only) does not declare</li>
