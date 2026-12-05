@@ -1854,7 +1854,7 @@ def test_tick_multiple_refuses_a_value_that_is_not_finite(seconds: float) -> Non
         tick_multiple(seconds, "t4scene.step_s")
 
 
-@pytest.mark.parametrize("seconds", [1e308, -1e308])
+@pytest.mark.parametrize("seconds", [1e308, -1e308, 9e306])
 def test_tick_multiple_refuses_a_value_whose_tick_count_is_not_finite(
     seconds: float,
 ) -> None:
