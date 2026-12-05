@@ -6,7 +6,7 @@ built with it never fires: a fail condition then never fails the run.
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Any, Callable
 
 import pytest
 
@@ -148,10 +148,10 @@ def test_temporary_stop_refuses_a_parameter_that_is_not_finite(
     parameter: str, number: float
 ) -> None:
     od = OpenDrivePose(road_id="1", lane_id=-1, s=50.0)
+    # Any: a dict[str, float] would also be spread over reference_point.
+    numbers: dict[str, Any] = {parameter: number}
     with pytest.raises(ValueError, match=f"{parameter} must be .* and finite"):
-        TemporaryStopCondition(
-            "ego", stop_positions=[od], label="t", **{parameter: number}
-        )
+        TemporaryStopCondition("ego", stop_positions=[od], label="t", **numbers)
 
 
 @pytest.mark.parametrize("distance", NOT_FINITE)

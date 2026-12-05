@@ -86,12 +86,21 @@ class TemporaryStopCondition(CompositionCondition):
         speed_threshold: Maximum speed (m/s) considered as stopped.
         stop_duration: Minimum consecutive seconds the entity must remain
             stopped at the position.
+        reference_point: Which point of the entity has to be within the
+            margin, one of
+            :data:`~.entity_lane_position.REFERENCE_POINTS`: ``"origin"`` (the
+            actor's location, the default) or ``"front_bumper"`` (the front of
+            its bounding box, ahead of it along its heading).  A vehicle stops
+            with its front bumper short of a stop line, its origin half a car
+            further back: CARLA's Traffic Manager halts on entering a stop
+            sign's trigger box, which ends 1.5 m before the sign.
 
     Raises:
         ValueError: If *stop_positions* is empty, *s_margin* is not positive,
-            *speed_threshold* is negative, or *stop_duration* is not positive
+            *speed_threshold* is negative, *stop_duration* is not positive
             and finite (NaN fails every comparison, so a NaN duration would
-            never fire).
+            never fire), or *reference_point* is not one of
+            :data:`~.entity_lane_position.REFERENCE_POINTS`.
     """
 
     def __init__(
@@ -102,6 +111,7 @@ class TemporaryStopCondition(CompositionCondition):
         speed_threshold: float = STANDSTILL_SPEED_MPS,
         stop_duration: float = 1.0,
         *,
+        reference_point: str = "origin",
         label: str,
     ) -> None:
         if not stop_positions:
@@ -129,6 +139,8 @@ class TemporaryStopCondition(CompositionCondition):
                 position_conds = self._build_position_conditions(
                     entity_name, to_opendrive(pose), s_margin, label=label
                 )
+            for position in position_conds:
+                position._use_reference_point(reference_point)
             if len(position_conds) == 1:
                 position_cond: BaseCondition = position_conds[0]
             else:
