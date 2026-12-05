@@ -81,6 +81,36 @@ def test_a_draw_over_the_widest_finite_range_stays_finite() -> None:
         assert math.isfinite(_value(case, "ego.initial_speed_kmh"))
 
 
+def test_a_normal_bound_far_from_a_huge_mean_is_still_a_bound() -> None:
+    # low - mean (or high - mean) overflows to an infinity for finite bounds:
+    # the bound was taken for no bound, or both for one point at infinity.
+    def z(bound: float, mean: float, std: float) -> float:
+        return bound / std - mean / std
+
+    normal = NormalDist()
+    # The low bound read as -inf: mass about 0.691, draws clipped to low.
+    spread = NormalDistribution(mean=1e308, std=1e308, low=-1e308, high=1.5e308)
+    assert spread.mass() == pytest.approx(
+        normal.cdf(z(1.5e308, 1e308, 1e308)) - normal.cdf(z(-1e308, 1e308, 1e308))
+    )
+    rng = random.Random(0)
+    values = [spread.draw(rng) for _ in range(2000)]
+    assert all(-1e308 < v <= 1.5e308 for v in values)
+    # Both bounds read as +inf: mass 0, refused as too far into the tail.
+    spec = {"type": "normal", "mean": -1e308, "std": 1e308}
+    tail = parse_distribution(_DIST, [{**spec, "low": 1e308, "high": 1.5e308}])
+    assert tail.mass() == pytest.approx(
+        normal.cdf(z(1.5e308, -1e308, 1e308)) - normal.cdf(z(1e308, -1e308, 1e308))
+    )
+    sweep = {
+        "constraints": {_DIST: [{**spec, "low": 1e308, "high": 1.5e308}]},
+        "samples": 200,
+    }
+    drawn = [_value(case, _DIST) for case in expand_sweep(sweep, None, seed=1)]
+    assert len(drawn) == 200
+    assert all(1e308 < v < 1.5e308 for v in drawn)
+
+
 def test_normal_draws_have_its_mean_and_std() -> None:
     rng = random.Random(1)
     values = [NormalDistribution(mean=40.0, std=5.0).draw(rng) for _ in range(20000)]
