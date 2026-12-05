@@ -2127,12 +2127,13 @@ def test_log_assignments_finds_what_the_pattern_finds() -> None:
     """Every ``name=`` the pattern found, at the same place, with the same
     quote and name, in lines of the characters that decide them (``\\w``
     among them a Unicode one, and a Kelvin sign, which ``lower()`` makes an
-    ASCII ``k``)."""
+    ASCII ``k``, a superscript two, which is one, and a combining accent,
+    which is not)."""
     import random
     import re
 
     pattern = re.compile(_OLD_LOG_ASSIGN)
-    alphabet = list("+~-=_aZk.'\"/@ 9\u00e9\u212a\u0130\t,:x")
+    alphabet = list("+~-=_aZk.'\"/@ 9\u00e9\u212a\u0130\u00b2\u0301\t,:x")
     rng = random.Random(2948)
     for _ in range(20000):
         line = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))

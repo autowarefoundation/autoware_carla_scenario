@@ -95,10 +95,10 @@ import logging
 import os
 import platform
 import re
-import string
 import shlex
 import shutil
 import socket
+import string
 import sys
 import threading
 import time
