@@ -13,12 +13,13 @@ turned to and from the document by :func:`sweep_rows` and
 
 from __future__ import annotations
 
-import math
-import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Optional
 
 from ..authoring.registry import FieldSpec, SelectOption
+from .sweep_cells import number_text as _number_text
+from .sweep_cells import parse_values as _parse_values
+from .sweep_cells import unique_key as _unique_key
 
 if TYPE_CHECKING:
     from ..authoring.models import DocumentSweep, ScenarioDocument
@@ -141,10 +142,6 @@ def parameter_rows(document: "ScenarioDocument") -> list[dict[str, Any]]:
     return [p.model_dump(mode="json") for p in document.parameters]
 
 
-def _number_text(value: float) -> str:
-    return str(int(value)) if float(value).is_integer() else repr(float(value))
-
-
 def sweep_rows(document: "ScenarioDocument") -> dict[str, list[dict[str, Any]]]:
     """The sweep's records, by form name: the document's sweep as the
     inspector shows it."""
@@ -188,41 +185,13 @@ def sweep_rows(document: "ScenarioDocument") -> dict[str, list[dict[str, Any]]]:
 
 
 def _values(text: Any, row: int) -> list[float]:
-    """A row's comma-separated values as numbers.
+    """A row's comma-separated values as numbers
+    (:func:`~.sweep_cells.parse_values` of the cell's text).
 
     Raises:
         ValueError: Naming the row, for a value that is no finite number.
     """
-    values: list[float] = []
-    for cell in re.split(r"[\s,]+", str(text or "").strip()):
-        if not cell:
-            continue
-        try:
-            number = float(cell)
-        except ValueError:
-            raise ValueError(f"Values row {row}: {cell!r} is not a number") from None
-        if not math.isfinite(number):
-            raise ValueError(f"Values row {row}: {cell!r} is not a finite number")
-        values.append(number)
-    return values
-
-
-def _unique_key(
-    seen: dict[str, int], key: str, row: int, table: str, noun: str
-) -> None:
-    """Record that row *row* of the *table* rows names *key*; refuse a
-    second row naming it (a blank one too), which would replace the first
-    in the sweep's mapping without a word (#2877)."""
-    first = seen.get(key)
-    if first is not None:
-        named = f"the {noun} {key!r}" if key else f"no {noun}"
-        hint = (
-            f"name the {noun} of each row (a row added names none until then)"
-            if not key
-            else f"give each row its own {noun}"
-        )
-        raise ValueError(f"{table} rows {first} and {row} both name {named}: {hint}")
-    seen[key] = row
+    return _parse_values(str(text or ""), row)
 
 
 def sweep_from_rows(
