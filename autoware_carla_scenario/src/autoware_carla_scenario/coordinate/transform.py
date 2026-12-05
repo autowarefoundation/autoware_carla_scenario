@@ -827,8 +827,8 @@ def _opendrive_to_carla(pose: OpenDrivePose) -> CarlaWorldPose:
         arc_lengths = _road_arc_lengths(mm.road_network, pose.road_id)
         # The road's own length, which s runs to, or the samples' (what
         # np.interp holds the end values beyond, and the farthest s
-        # to_opendrive reads), whichever is longer: the two differ by up to
-        # 0.2 m on the fixture map.
+        # to_opendrive reads), whichever is longer: the two differ by up to a
+        # centimetre or two on the fixture map.
         length = max(_xml_length(road), float(arc_lengths[-1]))
         if not -_S_TOLERANCE_M <= pose.s <= length + _S_TOLERANCE_M:
             _warn_clamped_road_s(pose.road_id, float(pose.s), length)
