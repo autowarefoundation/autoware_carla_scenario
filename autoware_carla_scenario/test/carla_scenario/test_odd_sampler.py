@@ -3273,3 +3273,21 @@ def test_weights_too_long_to_show_are_named(weights: dict, match: str) -> None:
     # repr() and str() raised a bare ValueError building the message (#2972).
     with pytest.raises(ValueError, match=match):
         weights_from_config(weights, None)
+
+
+def test_a_share_nested_too_deep_to_show_is_named() -> None:
+    # repr() of it in the message raised a RecursionError (#2972).
+    share: list = [1]
+    for _ in range(20000):
+        share = [share]
+    with pytest.raises(ValueError, match="got a list nested too deep to show"):
+        weights_from_config({"road": share}, None)
+
+
+def test_the_weights_keys_are_their_text() -> None:
+    # As str() writes them, a date's included (#2972).
+    import datetime
+
+    raw: dict[Any, Any] = {datetime.date(2024, 1, 1): 1, 5: 0.5}
+    weights = weights_from_config(raw, None)
+    assert weights == {"2024-01-01": 1.0, "5": 0.5}

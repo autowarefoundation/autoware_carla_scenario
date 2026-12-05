@@ -407,20 +407,24 @@ _huge = huge_integer
 
 def _shown(value: Any) -> str:
     """``repr(value)`` for an error message, or, for an integer too long for
-    ``repr()`` (:func:`_huge`) or a value holding one, a description of it."""
+    ``repr()`` (:func:`_huge`) or a value holding one, a description of it;
+    or for a value nested too deep for ``repr()`` (YAML aliases nest a list
+    without nesting the document, #2970)."""
     try:
         return repr(value)
     except ValueError:
         if isinstance(value, int):
             return _huge(value)
         return f"a {type(value).__name__} holding an integer too long to show"
+    except RecursionError:
+        return f"a {type(value).__name__} nested too deep to show"
 
 
 def _described(value: Any) -> str:
     """*value* with its type, for an error message: ``the int 66``."""
     try:
         return f"the {type(value).__name__} {value!r}"
-    except ValueError:
+    except (ValueError, RecursionError):
         return _shown(value)
 
 

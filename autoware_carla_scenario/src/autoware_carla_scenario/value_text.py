@@ -19,13 +19,16 @@ __all__ = ["huge_integer", "shown"]
 def shown(value: Any) -> str:
     """``repr(value)`` for an error message, or, for an integer too long for
     ``repr()`` or a value holding one, a description of it
-    (``an integer of about 10**5000``)."""
+    (``an integer of about 10**5000``), or for a value nested too deep for
+    ``repr()`` (YAML aliases nest a list without nesting the document)."""
     try:
         return repr(value)
     except ValueError:
         if isinstance(value, int):
             return huge_integer(value)
         return f"a {type(value).__name__} holding an integer too long to show"
+    except RecursionError:
+        return f"a {type(value).__name__} nested too deep to show"
 
 
 def huge_integer(value: int) -> str:

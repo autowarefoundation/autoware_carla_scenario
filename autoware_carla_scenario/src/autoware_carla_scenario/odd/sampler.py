@@ -346,8 +346,12 @@ def weights_from_config(
     weights: dict[str, float] = {}
     for module, share in raw.items():
         # shown(): neither a module nor a share is written with str() or
-        # repr(), which raise for an integer too long to write (#2972).
-        name = module if isinstance(module, str) else shown(module)
+        # repr() alone, which raise for an integer too long to write, or a
+        # value nested too deep (#2972).
+        try:
+            name = str(module)
+        except (ValueError, RecursionError):
+            name = shown(module)
         if isinstance(share, bool) or not isinstance(share, (int, float)):
             raise ValueError(
                 f"sweep.odd_sample.weights: the share of {name} must be a number, "

@@ -231,3 +231,13 @@ def test_a_configuration_nested_too_deep_is_refused(tmp_path: Path) -> None:
     path.write_text("a: " + "[" * 3000 + "]" * 3000 + "\n", encoding="utf-8")
     with pytest.raises(HilsConfigError, match="nested too deep"):
         load_config(path)
+
+
+def test_a_value_nested_too_deep_to_show_is_refused() -> None:
+    # repr() of it in the message raised a RecursionError (#2970): YAML
+    # aliases nest a list so without nesting the document, which loads.
+    clock: list = [1]
+    for _ in range(20000):
+        clock = [clock]
+    with pytest.raises(HilsConfigError, match="nested too deep to show"):
+        parse_config({"clock": clock}, Path("."))
