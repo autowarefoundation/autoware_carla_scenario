@@ -43,7 +43,7 @@ from autoware_carla_scenario.slurm.manifest import (
 )
 from autoware_carla_scenario.slurm.queue import ACTIVE_STATES
 
-from .test_slurm_records import _returns_or_stops, _written_back
+from .test_slurm_records import _written_back
 
 # -- The corpus -------------------------------------------------------------------
 
@@ -732,9 +732,9 @@ def test_a_status_nested_deep_is_read_as_json_loads_reads_it(
     depth: int,
 ) -> None:
     """A status nested deeper than ``json``'s encoder written in Python lays
-    out is read wherever ``json.loads()`` reads it, and raises what it raises
-    where it does not: a RecursionError, which reading it as a ``dict`` let
-    through too."""
+    out is read wherever ``json.loads()`` reads it, and is a status that
+    cannot be read (``None``) where it does not, as one that is not JSON is
+    (#2958)."""
     from autoware_carla_scenario.ui import slurm_launch
 
     content = _status(**{key: _nested(depth)}).encode()
@@ -743,29 +743,14 @@ def test_a_status_nested_deep_is_read_as_json_loads_reads_it(
     monkeypatch.setattr(slurm_launch, "squeue_states", lambda job: {})
     try:
         old = json.loads(content.decode("utf-8"))
-    except RecursionError:
-        for read in (
-            lambda: layout.read_task(0, 0),
-            lambda: cli._status(layout),
-            lambda: slurm_launch.batch_status(layout.batch_dir),
-            lambda: collect_mod._missing_message(layout, 1, "t"),
-        ):
-            with pytest.raises(RecursionError):
-                read()
-        return
-    try:
         _written_back(old)
     except RecursionError:
-        # Read by json.loads(), too deep for the C encoder to write back
-        # (Python 3.14.10): the record's reader stops on that.
-        with pytest.raises(RecursionError):
-            layout.read_task(0, 0)
-        for read in (
-            lambda: cli._status(layout),
-            lambda: slurm_launch.batch_status(layout.batch_dir),
-            lambda: collect_mod._missing_message(layout, 1, "t"),
-        ):
-            _returns_or_stops(read)
+        # Too deep for json.loads() to read, or for the C encoder to write
+        # back (Python 3.14.10): a status that cannot be read (#2958).
+        assert layout.read_task(0, 0) is None
+        cli._status(layout)
+        slurm_launch.batch_status(layout.batch_dir)
+        collect_mod._missing_message(layout, 1, "t")
         return
     status = layout.read_task(0, 0)
     assert status is not None

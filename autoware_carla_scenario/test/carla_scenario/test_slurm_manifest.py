@@ -374,13 +374,14 @@ def test_read_result_and_read_task_read_the_object_as_json_holds_it(
         assert record["extra"] == {"k": None}
 
 
-def test_read_result_raises_for_a_document_nested_too_deeply(tmp_path: Path) -> None:
+def test_read_result_of_a_document_nested_too_deeply(tmp_path: Path) -> None:
+    # Too deep to read, so there is no record, as for one that is not JSON
+    # (#2963).
     layout = _layout(tmp_path)
     layout.result(0).parent.mkdir(parents=True)
     depth = 200_000
     layout.result(0).write_text('{"a": ' + "[" * depth + "]" * depth + "}")
-    with pytest.raises(RecursionError):
-        layout.read_result(0)
+    assert layout.read_result(0) is None
 
 
 def test_read_result_of_an_integer_too_long_to_read(tmp_path: Path) -> None:
