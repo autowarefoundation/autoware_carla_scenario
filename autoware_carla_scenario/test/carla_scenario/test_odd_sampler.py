@@ -1896,6 +1896,24 @@ def test_unknown_string_fields_keep_their_order() -> None:
         search_from_config(raw, odd=_weather_odd())
 
 
+def test_unknown_fields_sorted_does_compare_keep_its_order() -> None:
+    """Names ``sorted()`` can compare (all integers) are listed in its order,
+    as before #2974: ``[9, 10]``, not ``[10, 9]``."""
+    from autoware_carla_scenario.odd.sampler import search_from_config
+
+    raw: dict[Any, Any] = {"flaky": {10: 1, 9: 1}}
+    with pytest.raises(ValueError, match=r"flaky: unknown fields \[9, 10\]"):
+        search_from_config(raw, odd=_weather_odd())
+
+
+def test_a_huge_count_is_refused_through_the_sweep() -> None:
+    """A count openodd's sampler cannot take is refused naming
+    ``sweep.odd_sample.count``, not a bare ``OverflowError`` (#2974)."""
+    config = OmegaConf.create({"sweep": {"odd_sample": {"count": 10**400}}})
+    with pytest.raises(ValueError, match=r"sweep\.odd_sample\.count must be at most"):
+        expand_config(config, [])
+
+
 def test_a_key_too_long_to_show_is_named_through_the_sweep() -> None:
     """A YAML key that reads as an integer too long for ``str()`` (an explicit
     hex key) is named by the sweep's ODD sample, not a bare ``ValueError``
@@ -1961,6 +1979,16 @@ def test_a_key_too_long_to_show_is_named_through_the_sweep() -> None:
         ({"tire_friction": [16**5000]}, r"tire_friction must be true or false"),
         ({"visibility": [16**5000]}, r"visibility must be true or false"),
         ({"seed": [16**5000]}, r"seed must be a whole number"),
+        (
+            {"knobs": {"a": {"key": "x", "range": [0, 2**1100]}}},
+            r"knobs\.a\.range: expected \[low, high\] with ends a float can hold",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "limits": [None, 2**1100]}}},
+            r"knobs\.a\.limits: expected \[low, high\] with ends a float can hold",
+        ),
+        ({"count": 2**64}, r"sweep\.odd_sample\.count must be at most"),
+        ({"count": 10**400}, r"sweep\.odd_sample\.count must be at most"),
     ],
 )
 def test_a_setting_too_long_to_show_is_named(raw: dict[Any, Any], message: str) -> None:

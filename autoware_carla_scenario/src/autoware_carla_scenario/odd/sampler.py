@@ -71,6 +71,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -120,6 +121,7 @@ __all__ = [
     "knobs_from_mapping",
     "check_sample_settings",
     "case_settings",
+    "key_name",
     "QUANTILE_DRAWS",
     "sample_count",
     "sample_coverage_paths",
@@ -475,6 +477,12 @@ def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
         raise ValueError(
             f"sweep.odd_sample.count must be a whole number of at least 1, got {shown(value)}"
         )
+    if count > sys.maxsize:
+        # openodd's sampler takes the count as a machine integer: a bare
+        # OverflowError from expand_config() (#2974).
+        raise ValueError(
+            f"sweep.odd_sample.count must be at most {sys.maxsize}, got {shown(value)}"
+        )
     return count
 
 
@@ -592,15 +600,20 @@ def sample_strategy(raw: Mapping[str, Any]) -> Optional[str]:
 def _field_list(fields: set[Any]) -> str:
     """The unknown fields of a ``sweep.odd_sample`` mapping as an error
     message lists them: ``['a', 'b']``, as ``sorted()`` of the names would
-    show it, the names that are no string after them, ordered by how each is
-    shown, so that a YAML key that is no
+    show it -- or, when ``sorted()`` cannot compare them, the strings in its
+    order and the others after them, ordered by how each is shown -- so that a YAML key that is no
     string (``5:``, a date) neither makes ``sorted()`` raise a bare
     ``TypeError`` nor, an integer too long for ``repr()``, a bare
     ``ValueError`` (#2974)."""
-    ordered = sorted(
-        fields,
-        key=lambda field: ((0, field) if isinstance(field, str) else (1, shown(field))),
-    )
+    try:
+        ordered = sorted(fields)
+    except TypeError:
+        ordered = sorted(
+            fields,
+            key=lambda field: (
+                (0, field) if isinstance(field, str) else (1, shown(field))
+            ),
+        )
     return "[" + ", ".join(shown(field) for field in ordered) + "]"
 
 

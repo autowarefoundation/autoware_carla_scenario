@@ -121,6 +121,11 @@ def _pair(
             path,
             f"expected [low, high] (numbers{', null for an open end' if open_ends else ''}), got {shown(value)}",
         )
+    if not all(v is None or not isinstance(v, int) or _finite(v) for v in value):
+        # openodd reads each end with float(): a bare OverflowError (#2974).
+        return ControlDiagnostic(
+            path, f"expected [low, high] with ends a float can hold, got {shown(value)}"
+        )
     low = -math.inf if value[0] is None else value[0]
     high = math.inf if value[1] is None else value[1]
     # Not ``low > high``: a NaN end compares false either way, and openodd
