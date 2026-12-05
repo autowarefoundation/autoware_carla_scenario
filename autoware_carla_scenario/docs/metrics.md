@@ -452,12 +452,12 @@ its name (`load_map_by_overwriting_xodr`) gets workers of its own (#2774).
 roadgen validates the map before it writes it and has no option to
 skip that: a map it refuses fails the run with "roadgen could not convert ...
 to CommonRoad". The nishishinjuku fixture map (`data/nishishinjuku_carla.xodr`)
-is one (#2065): roadgen reports 457 issues on it, nearly all of them in the
-OpenDRIVE itself -- road links one way only, lane links and junction
-connections joining lanes that do not meet (as far as 66 m apart, where a
-junction names a connecting road that does not touch its incoming road), and
-reference lines of linked roads up to 6.6 m apart -- and 7 lanes whose ends
-are 2 to 6 cm narrower or wider than their boundaries. Until the converter
+is one (#2065): roadgen reports 81 issues on it, nearly all of them in the
+OpenDRIVE itself -- 32 junction connections joining lanes that do not meet
+(as far as 66 m apart, where a junction names a connecting road that does not
+touch its incoming road), 4 road links one way only, and 3 pairs of linked
+roads whose ends are up to 1.3 cm apart -- and 6 lanes whose ends are 2 to
+6 cm narrower or wider than their boundaries. Until the converter
 writes a map roadgen accepts, no CommonRoad metric can be judged on it. A worker evaluates each frame moved to the ego and turned so the lane
 under it runs along +x: CriMe projects speeds onto a lane with the cosine of
 the lane's own heading, which is the speed along the lane only there. CriMe

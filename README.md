@@ -85,9 +85,8 @@ Run a scenario against the bundled nishishinjuku map. Its OpenDRIVE file,
 `data/nishishinjuku_carla.xodr`, is committed next to the Lanelet2 one; it was
 generated with the `convert` CLI of
 [autoware_lanelet2_to_opendrive](https://github.com/autowarefoundation/autoware_lanelet2_to_opendrive)
-v2.63.0 (`map=nishishinjuku target=carla`), which this repository does not
-install, and its geoReference's `+k_0=` written `+k=`, the scale factor's name
-LibCarla's geoReference parser reads:
+v2.63.2 (`map=nishishinjuku target=carla`), which this repository does not
+install:
 
 ```bash
 uv run scenario scenario=intersection_passing/straight map=nishishinjuku
