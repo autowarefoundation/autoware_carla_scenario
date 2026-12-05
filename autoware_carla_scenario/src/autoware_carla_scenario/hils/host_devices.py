@@ -199,7 +199,14 @@ def host_devices(devices: Iterable[Tuple[str, str]]) -> HostSetup:
                     f"{where}: v4l2loopback creates /dev/videoN devices, not "
                     f"{url.netloc + url.path!r}"
                 )
-            number = int(match.group(1))
+            try:
+                number = int(match.group(1))
+            except ValueError:
+                # More digits than Python turns from text (#2970).
+                raise HostSetupError(
+                    f"{where}: /dev/video{match.group(1)[:20]}...: no device "
+                    "number is that long"
+                ) from None
             if number in cameras:
                 raise HostSetupError(
                     f"{where}: /dev/video{number} is already "

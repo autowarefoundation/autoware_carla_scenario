@@ -195,3 +195,22 @@ def test_the_signal_check_is_the_sensor_specs() -> None:
         HilsConfigError, match=r"^x: unknown signal 'nope'; signals: time, frame, "
     ):
         config._signal("nope", "x")
+
+
+def test_an_rpm_too_large_for_a_float_is_refused() -> None:
+    # float() raised an OverflowError out of the codec's rpm check (#2970).
+    document = _device(
+        codec="lidar:vlp16",
+        sensor={"blueprint": "sensor.lidar.ray_cast", "attributes": {}},
+        options={"rpm": 10**400},
+    )
+    with pytest.raises(HilsConfigError, match=r"devices\.can\.options\.rpm"):
+        parse_config(document, Path("."))
+
+
+def test_a_configuration_nested_too_deep_is_refused(tmp_path: Path) -> None:
+    # PyYAML's composer recursed past the limit: a RecursionError (#2970).
+    path = tmp_path / "deep.yaml"
+    path.write_text("a: " + "[" * 3000 + "]" * 3000 + "\n", encoding="utf-8")
+    with pytest.raises(HilsConfigError, match="nested too deep"):
+        load_config(path)

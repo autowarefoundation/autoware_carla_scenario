@@ -3241,3 +3241,20 @@ def test_a_case_encoded_without_quantities_decodes_with_none() -> None:
     old = base64.urlsafe_b64encode(json.dumps(raw).encode()).decode().rstrip("=")
 
     assert decode_case(old)[0].quantities == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        ("9" * 400, "the share of road is too large"),
+        ("[" * 3000 + "]" * 3000, "cannot read"),
+    ],
+    ids=["too-large-for-a-float", "nested-too-deep"],
+)
+def test_a_weights_file_it_cannot_read_is_a_value_error(
+    tmp_path: Path, value: str, match: str
+) -> None:
+    # An OverflowError or a RecursionError escaped (#2972).
+    (tmp_path / "shares.yaml").write_text(f"road: {value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        weights_from_config("shares.yaml", tmp_path)

@@ -879,6 +879,16 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
     )
 
 
+def _close_to(value: float, target: float) -> bool:
+    """Whether the number *value* is *target*, to a relative 1e-9; not when
+    it is an integer too large for a float, which ``float()`` raises an
+    OverflowError for."""
+    try:
+        return math.isclose(float(value), target, rel_tol=1e-9)
+    except OverflowError:
+        return False
+
+
 def _codec_rpm(options: Dict[str, Any], sensor: SensorSpec, where: str) -> None:
     """Give a LiDAR device's codec the sensor's ``rpm``
     (:func:`~.sensor_spec.lidar_rpm`), or refuse one given that is not it:
@@ -894,7 +904,8 @@ def _codec_rpm(options: Dict[str, Any], sensor: SensorSpec, where: str) -> None:
     if (
         isinstance(given, bool)
         or not isinstance(given, (int, float))
-        or not math.isclose(float(given), rpm, rel_tol=1e-9)
+        # An integer too large for a float is no rpm either (#2970).
+        or not _close_to(given, rpm)
     ):
         raise HilsConfigError(
             f"{where}.options.rpm: the codec turns at the sensor's "
@@ -1045,6 +1056,10 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
         # PyYAML's int constructor: an integer of more digits than Python
         # turns from text (sys.get_int_max_str_digits()).
         raise HilsConfigError(f"{path}: {exc}") from exc
+    except RecursionError as exc:
+        # PyYAML's composer and _refuse_yaml11_scalars() recurse once a
+        # level (#2970).
+        raise HilsConfigError(f"{path}: nested too deep to read") from exc
     finally:
         loader.dispose()
     return parse_config(document, path.resolve().parent)
