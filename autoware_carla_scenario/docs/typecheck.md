@@ -2647,7 +2647,10 @@ example scenarios and their configs, the SLURM launcher's job scripts (and
 how one is written, #2124), where
 a batch's files are and which submissions it holds (`slurm.scripts`, #1648),
 and its calls of SLURM's command-line tools (`sbatch`, `squeue`, `scancel`,
-`scontrol`, `sinfo`: `slurm.queue`, #1634), the naming rules of
+`scontrol`, `sinfo`: `slurm.queue`, #1634), the coding agents
+`scenario-agent` starts, the prompt that invokes a skill and the command that
+starts an agent (`agent.launch`; not installing the skills or handing the
+process over, `agent.cli`, which re-exports them), the naming rules of
 `scenario-new` (`scaffold.names`, #1654) and those of the Scenario Editor's
 export, which ids it refuses and the framework pin's lines in
 the package's README (`authoring.package_names`, #1695; the rule against the
