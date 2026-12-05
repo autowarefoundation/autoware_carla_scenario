@@ -3241,3 +3241,56 @@ def test_a_case_encoded_without_quantities_decodes_with_none() -> None:
     old = base64.urlsafe_b64encode(json.dumps(raw).encode()).decode().rstrip("=")
 
     assert decode_case(old)[0].quantities == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        ("9" * 400, "the share of road is an integer too large"),
+        ("0x" + "f" * 5000, "the share of road is an integer too large"),
+        ("[" * 3000 + "]" * 3000, "cannot read"),
+    ],
+    ids=["too-large-for-a-float", "too-long-to-show", "nested-too-deep"],
+)
+def test_a_weights_file_it_cannot_read_is_a_value_error(
+    tmp_path: Path, value: str, match: str
+) -> None:
+    # An OverflowError or a RecursionError escaped (#2972).
+    (tmp_path / "shares.yaml").write_text(f"road: {value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        weights_from_config("shares.yaml", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("weights", "match"),
+    [
+        ({"road": [16**5000]}, "the share of road must be a number, got a list"),
+        ({16**5000: "x"}, "the share of an integer of about 10"),
+    ],
+    ids=["share", "module"],
+)
+def test_weights_too_long_to_show_are_named(weights: dict, match: str) -> None:
+    # repr() and str() raised a bare ValueError building the message (#2972).
+    with pytest.raises(ValueError, match=match):
+        weights_from_config(weights, None)
+
+
+def test_a_share_nested_too_deep_to_show_is_named() -> None:
+    # repr() of it in the message raised a RecursionError (#2972) -- where
+    # it recurses that deep: Python 3.14 on arm64 writes it all.
+    share: list = [1]
+    for _ in range(20000):
+        share = [share]
+    with pytest.raises(
+        ValueError, match=r"got (a list nested too deep to show|\[\[\[)"
+    ):
+        weights_from_config({"road": share}, None)
+
+
+def test_the_weights_keys_are_their_text() -> None:
+    # As str() writes them, a date's included (#2972).
+    import datetime
+
+    raw: dict[Any, Any] = {datetime.date(2024, 1, 1): 1, 5: 0.5}
+    weights = weights_from_config(raw, None)
+    assert weights == {"2024-01-01": 1.0, "5": 0.5}

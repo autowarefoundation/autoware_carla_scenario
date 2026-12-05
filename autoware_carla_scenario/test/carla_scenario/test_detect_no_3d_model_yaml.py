@@ -923,3 +923,30 @@ def test_the_tool_still_hands_out_the_moved_names() -> None:
     assert tool.NO_3D_MODEL_KEY is yaml_text.NO_3D_MODEL_KEY
     assert tool._format_value is yaml_text.format_value
     assert tool._insert_after_line is yaml_text.insert_after_line
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["9" * 5000, "[" * 3000 + "]" * 3000],
+    ids=["integer-too-long", "nested-too-deep"],
+)
+def test_refuses_a_document_it_cannot_read(value: str) -> None:
+    # A bare ValueError or a RecursionError escaped (#2971).
+    text = f"map:\n  extra: {value}\n  no_3d_model_lanelet_ids: []\n"
+    with pytest.raises(YamlUpdateError, match="not valid YAML"):
+        update_no_3d_model_lanelet_ids_text(text, _IDS)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["9" * 5000, "[" * 3000 + "]" * 3000],
+    ids=["integer-too-long", "nested-too-deep"],
+)
+def test_the_map_section_of_a_document_it_cannot_read_is_refused(
+    tmp_path: Path, value: str
+) -> None:
+    # A bare ValueError or a RecursionError escaped (#2971).
+    path = tmp_path / "map.yaml"
+    path.write_text(f"map:\n  extra: {value}\n", encoding="utf-8")
+    with pytest.raises(tool.MapConfigError, match="not valid YAML"):
+        tool._map_section(path)

@@ -453,3 +453,10 @@ def test_host_setup_re_exports_the_checked_devices() -> None:
         _config(devices)
     )
     assert host_devices.host_devices(iter([])) == HostSetup()
+
+
+def test_a_video_device_number_too_long_to_read_is_refused() -> None:
+    # int() raised a bare ValueError past sys.get_int_max_str_digits() (#2970).
+    config = _config([("camera", "v4l2:///dev/video" + "1" * 5000)])
+    with pytest.raises(HostSetupError, match="no device number is that long"):
+        host_setup_module.host_setup(config)
