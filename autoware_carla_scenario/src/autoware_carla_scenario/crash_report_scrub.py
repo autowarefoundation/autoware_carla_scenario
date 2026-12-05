@@ -40,7 +40,7 @@ _DENYLIST = frozenset(
 #: purpose, the safe choice, so are ``tokens``, ``token_count``,
 #: ``max_tokens``, ``secretary`` and ``password_file``.  Not ``key``, ``sid``
 #: or ``auth``, which are filtered only as the whole name: ``lane_key``,
-#: ``inside`` and ``author`` are no secrets (:func:`_locals_option`).
+#: ``inside`` and ``author`` are no secrets (:func:`~autoware_carla_scenario.crash_report._locals_option`).
 _DENYLIST_PARTS = ("token", "password", "passwd", "secret", "credential")
 
 #: A name and what binds a value to it in a ``repr()`` text: a dict's
@@ -280,7 +280,7 @@ def _scrub_log_text(text: str) -> str:
     secret-named ``name=value`` runs to the next `` name=`` on the line, or
     its end: Hydra takes an unquoted value with spaces or commas in it, of
     which :func:`_scrub_text` filtered only the first word (#2937)."""
-    lines = []
+    lines: list[str] = []
     for line in _scrub_text(text).split("\n"):
         line = _scrub_log_assignments(line)
         for match in _LOG_NAME.finditer(line):
