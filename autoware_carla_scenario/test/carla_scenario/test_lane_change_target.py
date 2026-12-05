@@ -306,10 +306,10 @@ class TestLaneOfALaneletIsReadInLanelet2:
 class TestNoLaneBesideOnTheRoad:
     """Beside an OpenDRIVE position, a lane the road does not have (#2639).
 
-    Road 652 has lane 1 only: ``left`` stepped to lane 2, ``right`` to -1,
+    Road 722 has lane 1 only: ``left`` stepped to lane 2, ``right`` to -1,
     neither on the road, and the condition could never hold -- a "lane change
     completed" never fired and a "change refused" passed whatever happened.
-    (At s = 10: up to about s = 4 it shares its first metres with road 643.)
+    (At s = 10: up to about s = 4 it shares its first metres with road 713.)
     """
 
     @pytest.mark.parametrize("lane", ["left", "right"])
@@ -319,7 +319,7 @@ class TestNoLaneBesideOnTheRoad:
         from autoware_carla_scenario.conditions import EntityLaneOfCondition
         from autoware_carla_scenario.coordinate import OpenDrivePose
 
-        position = OpenDrivePose(road_id="652", lane_id=1, s=10.0)
+        position = OpenDrivePose(road_id="722", lane_id=1, s=10.0)
         with pytest.raises(ValueError, match="Lanelet2Pose"):
             EntityLaneOfCondition("ego", position, lane, label="x")
 
@@ -331,9 +331,9 @@ class TestNoLaneBesideOnTheRoad:
             to_opendrive,
         )
 
-        position = to_carla_world(OpenDrivePose(road_id="652", lane_id=1, s=10.0))
+        position = to_carla_world(OpenDrivePose(road_id="722", lane_id=1, s=10.0))
         address = to_opendrive(position)
-        assert (address.road_id, address.lane_id) == ("652", 1)
+        assert (address.road_id, address.lane_id) == ("722", 1)
         with pytest.raises(ValueError, match="Lanelet2Pose"):
             EntityLaneOfCondition("ego", position, "left", label="x")
 
@@ -341,7 +341,7 @@ class TestNoLaneBesideOnTheRoad:
         from autoware_carla_scenario.conditions import EntityLaneOfCondition
         from autoware_carla_scenario.coordinate import OpenDrivePose
 
-        position = OpenDrivePose(road_id="652", lane_id=1, s=10.0)
+        position = OpenDrivePose(road_id="722", lane_id=1, s=10.0)
         for lane in ("same", "any"):
             EntityLaneOfCondition("ego", position, lane, label="x")
 

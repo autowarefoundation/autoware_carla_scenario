@@ -288,7 +288,7 @@ class TestWhenThereIsNoAnswer:
         says so -- see :class:`TestThroughAJunction`.
         """
         here = _at(10.0)
-        elsewhere = _at(10.0, road="613")
+        elsewhere = _at(10.0, road="683")
         assert math.hypot(here.x - elsewhere.x, here.y - elsewhere.y) < 20.0
 
         assert lane_separation(here, elsewhere) is None
@@ -691,10 +691,10 @@ class TestRefusedCombinations:
 # ---------------------------------------------------------------------------
 
 #: A chain of three roads the fixture joins end to end, and their lengths.
-#: The middle one is 16 m long, which is the point: an OpenDRIVE map is cut
+#: The middle one is 23 m long, which is the point: an OpenDRIVE map is cut
 #: into roads far shorter than a following distance, so a leader 20 m ahead is
 #: routinely on the next road rather than this one.
-CHAIN = ("32", "34", "36")
+CHAIN = ("141", "143", "142")
 
 
 def _chain_lengths() -> "tuple[float, float, float]":
@@ -801,22 +801,22 @@ class TestAcrossConnectedRoads:
 # ---------------------------------------------------------------------------
 
 #: An ordinary road, and the connecting road inside a junction it leads onto.
-#: `127` leaves by its `end` into `354`, which belongs to junction `1000`.
-APPROACH, CONNECTING, JUNCTION_OF_CONNECTING = "127", "354", "1000"
+#: `127` leaves by its `end` into `424`, which belongs to junction `1000`.
+APPROACH, CONNECTING, JUNCTION_OF_CONNECTING = "127", "424", "1000"
 
-#: A road whose `start` two roads claim: one ordinary continuation and one
-#: connecting road.  Which of them a single-edge graph kept was the order they
-#: happened to appear in the file.
-FORK = "34"
-FORK_STRAIGHT_ON = "32"
-FORK_INTO_JUNCTION = "318"
+#: A road whose `end` two roads claim: two connecting roads of the junction it
+#: leads into, one per way out.  Which of them a single-edge graph kept was the
+#: order they happened to appear in the file.
+FORK = "100"
+FORK_ONE_WAY = "553"
+FORK_OTHER_WAY = "554"
 
 
 class TestThroughAJunction:
     """A junction is measured, and every measurement says whether it crossed one.
 
     A connecting road is an ordinary ``<road>`` carrying ``junction="<id>"`` --
-    391 of this fixture's 693 -- and it names its incoming and outgoing roads as
+    505 of this fixture's 810 -- and it names its incoming and outgoing roads as
     roads, so a chain reaches it like any other.  Refusing there would refuse
     the measurement inside an intersection, which is one a scenario legitimately
     wants.
@@ -904,12 +904,8 @@ class TestEveryWayOnIsWalked:
     def test_both_branches_of_a_fork_are_reachable(
         self, loaded_map: MapManager
     ) -> None:
-        """Asked of the walk directly, because one branch has no geometry.
-
-        Road 318 is a 1 cm connecting road whose reference line is empty, so no
-        CARLA pose can be placed on it -- a converter matter, and beside the
-        point here.  Whether the walk *reaches* a road is the walk's own
-        property, and that is what the single-edge graph got wrong.
+        """Asked of the walk directly: whether the walk *reaches* a road is the
+        walk's own property, and that is what the single-edge graph got wrong.
         """
 
         def reaches(target: str) -> bool:
@@ -924,13 +920,13 @@ class TestEveryWayOnIsWalked:
                 is not None
             )
 
-        assert reaches(FORK_STRAIGHT_ON)
-        assert reaches(FORK_INTO_JUNCTION)
+        assert reaches(FORK_ONE_WAY)
+        assert reaches(FORK_OTHER_WAY)
 
     def test_a_node_with_two_ways_on_keeps_both(self, loaded_map: MapManager) -> None:
-        ways = lane_distance._link_graph()[(FORK, "start")]
+        ways = lane_distance._link_graph()[(FORK, "end")]
 
-        assert {road for road, _ in ways} >= {FORK_STRAIGHT_ON, FORK_INTO_JUNCTION}
+        assert {road for road, _ in ways} >= {FORK_ONE_WAY, FORK_OTHER_WAY}
 
 
 class TestTheShortestChainAnswers:
