@@ -242,8 +242,9 @@ def parse_expression(text: str) -> Expression:
     """Parse *text* (an expression without its ``${ }``).
 
     Raises:
-        ExpressionError: When it is empty, does not parse, or holds a form an
-            expression may not (see the module docstring).
+        ExpressionError: When it is empty, does not parse, is nested too
+            deep to walk, or holds a form an expression may not (see the
+            module docstring).
     """
     return _parse_source(str(text).strip())
 
@@ -256,13 +257,23 @@ def _parse_source(source: str) -> Expression:
     so the cached one is shared; a refusal is not cached."""
     if not source:
         raise ExpressionError("an empty expression, ${}")
+    names: set[str] = set()
     try:
         tree = ast.parse(source, mode="eval").body
+        _check(tree, source, names)
     except SyntaxError as exc:
         raise ExpressionError(f"{source!r} does not parse: {exc.msg}") from None
-    names: set[str] = set()
-    _check(tree, source, names)
+    except (RecursionError, MemoryError):
+        # ast.parse() raises MemoryError for a source nested deeper than its
+        # parser's stack (``------1``), and RecursionError building or
+        # walking a deep tree (``++++1``, a sum of thousands of terms;
+        # Python 3.11 refuses while building it, the others while walking).
+        raise ExpressionError(_too_deep(source)) from None
     return Expression(source, tree, frozenset(names))
+
+
+def _too_deep(text: str) -> str:
+    return f"{text!r} is nested too deep"
 
 
 def _number(value: Any) -> float:
@@ -327,8 +338,8 @@ def evaluate_expression(
     """The number *expression* is at *values* (parameter name -> number).
 
     Raises:
-        ExpressionError: When it does not parse, names a name *values* does
-            not hold, divides by zero, or is not finite.
+        ExpressionError: When it does not parse, is nested too deep, names a
+            name *values* does not hold, divides by zero, or is not finite.
     """
     parsed = (
         expression
@@ -337,6 +348,9 @@ def evaluate_expression(
     )
     try:
         value = _number(_evaluate(parsed.tree, values, parsed.text))
+    except RecursionError:
+        # Checked when parsed, but evaluated from a deeper stack.
+        raise ExpressionError(_too_deep(parsed.text)) from None
     except (OverflowError, ValueError) as exc:
         if isinstance(exc, ExpressionError):
             raise
