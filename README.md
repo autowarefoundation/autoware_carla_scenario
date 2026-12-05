@@ -48,6 +48,17 @@ The last command launches CARLA, serves the policy in its own process and runs t
 scenario. [`docs/quickstart.md`](autoware_carla_scenario/docs/quickstart.md) walks
 through it, your own policy included.
 
+Without CARLA (no GPU, no download): `server=mini_carla` runs the scenario on
+[mini-carla](https://pypi.org/project/mini-carla/), the rendering-free traffic
+simulator released with typesafe_carla, on the map's OpenDRIVE
+([`docs/mini_carla.md`](autoware_carla_scenario/docs/mini_carla.md)):
+
+```bash
+uv add "autoware-carla-scenario[mini-carla]"
+uv run scenario scenario=cut_in/left map=nishishinjuku server=mini_carla \
+  ego.vehicle_type=vehicle.lincoln.mkz scenario.npc_vehicle_type=vehicle.lincoln.mkz
+```
+
 ### Working on this repository
 
 Python 3.10 to 3.14. Every dependency installs from a wheel or from git — no apt
@@ -72,8 +83,11 @@ longer used.
 
 Run a scenario against the bundled nishishinjuku map. Its OpenDRIVE file,
 `data/nishishinjuku_carla.xodr`, is committed next to the Lanelet2 one; it was
-generated once with the converter's `convert` CLI, which this repository does
-not install:
+generated with the `convert` CLI of
+[autoware_lanelet2_to_opendrive](https://github.com/autowarefoundation/autoware_lanelet2_to_opendrive)
+v2.63.0 (`map=nishishinjuku target=carla`), which this repository does not
+install, and its geoReference's `+k_0=` written `+k=`, the scale factor's name
+LibCarla's geoReference parser reads:
 
 ```bash
 uv run scenario scenario=intersection_passing/straight map=nishishinjuku

@@ -1064,7 +1064,10 @@ npc_pose = place_at_vehicle_ahead_gap(
 with) for the NPC at each `s` of its lanelet, as a `Lanelet2Pose` spawns
 there -- on the centreline, heading along it -- and narrows the first
 crossing of *v* down by bisection (`solve_along`, a 1-D root find that takes
-any `s -> measure` function, for a measure of a scenario's own). It solves
+any `s -> measure` function, for a measure of a scenario's own; its
+`max_step` takes the near side of a step over *v* no larger than that, which
+the placements set to 0.1 m for the few centimetres a measure steps at a
+vertex of the lane, #2931). It solves
 on the NPC's own lanelet and projects the NPC onto the ego's lane, so it does
 not matter where the lanelets beside each other start or how long they are.
 A gap the lanelet cannot reach -- too short, turning away, or out of the
@@ -1601,8 +1604,8 @@ it at a quantile for a car that brakes and reacts otherwise: the rules'
 value scaled by that car's stopping speed over the default car's, and never
 above that car's stopping speed. A traffic backend holds each of its
 vehicles to it at a quantile of the vehicle's own
-(`visibility.driver_quantile`, from its id: the same in every run, spread
-over the traffic), so some drivers keep close to what they can stop from and
+(`visibility.driver_quantile` of the run's seed and the vehicle: the same for
+the same seed, spread over the traffic), so some drivers keep close to what they can stop from and
 others well below it. `weather_rules.default_rules().sample(conditions)`
 gives every quantity of the conditions at once, each at its median.
 

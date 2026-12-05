@@ -46,7 +46,7 @@ OSM_PATH = _CONVERTER_TEST_DATA / "nishishinjuku.osm"
 
 #: A road long enough to put two vehicles far apart on, and curved enough that
 #: the along-road distance and the straight line are not the same number.
-ROAD = "144"
+ROAD = "138"
 
 
 @pytest.fixture(scope="module")
@@ -76,8 +76,8 @@ def _road_direction(s: float, *, road: str = ROAD) -> tuple[float, float]:
     """Return the road's own unit direction at arc length *s*.
 
     A vehicle's velocity has to be built from the tangent **at its own
-    position**.  On a sharp bend that matters a great deal: road 147 turns
-    137.7 degrees between ``s = 5`` and ``s = 25``, so borrowing one end's
+    position**.  On a sharp bend that matters a great deal: road 192 turns
+    132.0 degrees between ``s = 1.5`` and ``s = 21.5``, so borrowing one end's
     tangent for a car at the other end describes a car driving across the road
     rather than along it -- and then a test proves nothing about the thing it
     names.
@@ -288,7 +288,7 @@ class TestWhenThereIsNoAnswer:
         says so -- see :class:`TestThroughAJunction`.
         """
         here = _at(10.0)
-        elsewhere = _at(10.0, road="598")
+        elsewhere = _at(10.0, road="613")
         assert math.hypot(here.x - elsewhere.x, here.y - elsewhere.y) < 20.0
 
         assert lane_separation(here, elsewhere) is None
@@ -326,11 +326,11 @@ class TestWhenThereIsNoAnswer:
 # ---------------------------------------------------------------------------
 
 #: A tight bend in the fixture map, and what makes it worth naming: a leader
-#: 20 m ahead **along the lane** from ``s = 5`` reads 0.30 m in the entity
+#: 20 m ahead **along the lane** from ``s = 1.5`` reads 0.10 m in the entity
 #: frame, because at that curvature the chord to it is very nearly square to
 #: the direction of travel.  Same geometry, same threshold, opposite answers.
-BEND = "147"
-BEND_START = 5.0
+BEND = "192"
+BEND_START = 1.5
 BEND_GAP = 20.0
 
 
@@ -388,7 +388,7 @@ class TestTheConditionsInLaneFrame:
 
         The leader is 20 m up the lane, which at 10 m/s is a headway of about
         2.0 s -- a perfectly safe following distance.  The entity frame
-        measures the chord to it as 0.30 m and calls that 0.03 s, so a "closer
+        measures the chord to it as 0.10 m and calls that 0.01 s, so a "closer
         than 1 s" tailgating rule fires on a vehicle that is nowhere near
         tailgating.
         """
@@ -551,7 +551,7 @@ class TestTheConditionsInLaneFrame:
         """A stop line on a bend, which is where the frame changes the answer.
 
         The place is 20 m up the lane at 10 m/s, so about 2 s away along the
-        road.  The entity frame reads about **47 s**: the chord to the stop
+        road.  The entity frame reads about **170 s**: the chord to the stop
         line is very nearly square to the direction of travel on this bend, so
         the component of the speed along it nearly vanishes and the quotient
         blows up.  A "TTC to the stop line under 4 s" rule therefore never
@@ -801,15 +801,15 @@ class TestAcrossConnectedRoads:
 # ---------------------------------------------------------------------------
 
 #: An ordinary road, and the connecting road inside a junction it leads onto.
-#: `124` leaves by its `end` into `351`, which belongs to junction `1000`.
-APPROACH, CONNECTING, JUNCTION_OF_CONNECTING = "124", "351", "1000"
+#: `127` leaves by its `end` into `354`, which belongs to junction `1000`.
+APPROACH, CONNECTING, JUNCTION_OF_CONNECTING = "127", "354", "1000"
 
 #: A road whose `start` two roads claim: one ordinary continuation and one
 #: connecting road.  Which of them a single-edge graph kept was the order they
 #: happened to appear in the file.
 FORK = "34"
 FORK_STRAIGHT_ON = "32"
-FORK_INTO_JUNCTION = "317"
+FORK_INTO_JUNCTION = "318"
 
 
 class TestThroughAJunction:
@@ -906,7 +906,7 @@ class TestEveryWayOnIsWalked:
     ) -> None:
         """Asked of the walk directly, because one branch has no geometry.
 
-        Road 317 is a 1 cm connecting road whose reference line is empty, so no
+        Road 318 is a 1 cm connecting road whose reference line is empty, so no
         CARLA pose can be placed on it -- a converter matter, and beside the
         point here.  Whether the walk *reaches* a road is the walk's own
         property, and that is what the single-edge graph got wrong.
@@ -1056,7 +1056,7 @@ class TestRoadLengthIsTheSampledLines:
     def test_it_is_the_reference_lines_arc_length(self, loaded_map: MapManager) -> None:
         from autoware_carla_scenario.coordinate.transform import _road_arc_lengths
 
-        for road in ("82", "144", "582"):
+        for road in ("85", "138", "594"):
             expected = float(_road_arc_lengths(loaded_map.road_network, road)[-1])
             assert lane_distance._road_length(road) == pytest.approx(expected)
 

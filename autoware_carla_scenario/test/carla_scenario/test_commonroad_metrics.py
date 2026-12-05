@@ -303,7 +303,7 @@ def test_the_map_cache_is_keyed_on_the_sanitized_map(
     strict=True,
     raises=ValueError,
     reason=(
-        "#2065: roadgen refuses the fixture map: 520 validation issues, "
+        "#2065: roadgen refuses the fixture map: 457 validation issues, "
         "most of them lane links and junction connections in the OpenDRIVE "
         "that join lanes which do not meet"
     ),
@@ -2812,6 +2812,45 @@ def test_a_worker_that_exits_without_answering_reports_its_status(
             ):
                 worker.evaluate([CRIME_TTC_S], {}, [], timeout=timeout)
         finally:
+            worker.close()
+
+
+_EXITS_AFTER_INIT = textwrap.dedent(
+    """
+    import json, sys
+
+    json.loads(sys.stdin.readline())
+    sys.stdout.write(json.dumps({"ok": True, "measures": ["crime_ttc_s"]}) + "\\n")
+    sys.stdout.flush()
+    sys.exit(6)
+    """
+)
+
+
+def test_a_worker_gone_before_a_request_is_written_reports_its_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker that exits between the check that it runs and the write of
+    the request breaks the pipe; that is still reported with its exit
+    status, not as a broken pipe (#2938)."""
+    script = tmp_path / "worker.py"
+    script.write_text(_EXITS_AFTER_INIT)
+    for timeout in (None, 5.0):
+        worker = cr_worker.CommonRoadWorker(
+            [sys.executable, str(script)], tmp_path / "map.xml", timeout=30
+        )
+        try:
+            process = worker._process
+            assert process.wait(timeout=30) == 6
+            # As seen by the check made before it exited.
+            monkeypatch.setattr(process, "poll", lambda: None)
+            with pytest.raises(
+                cr_worker.CommonRoadWorkerError,
+                match=r"exited \(6\) without answering",
+            ):
+                worker.evaluate([CRIME_TTC_S], {}, [], timeout=timeout)
+        finally:
+            monkeypatch.undo()
             worker.close()
 
 

@@ -2658,7 +2658,10 @@ trajectory's vertex times (`authoring.span_checks`, #2386; not
 `authoring.validator`, which reads the document for them), the whole
 numbers the Scenario Editor's forms post, a list field's ids and a record
 list's row count (`editor.form_values`, #2135; not the parsing of a form
-against a field's spec, `editor.forms`, which re-exports them), where the viewer keeps its
+against a field's spec, `editor.forms`, which re-exports them), the
+directories the Scenario Editor may read a map from and the checks each map
+file goes through (`editor.map_roots`; not the preview, `editor.map_preview`,
+which re-exports them), where the viewer keeps its
 recordings and its copy of Rerun's web viewer, and which web viewer it picks
 (`ui.web_viewer_paths`, #1672), and how it puts them in place on disk
 (`ui.recording_files`, #2124), what the viewer reads off a request and links

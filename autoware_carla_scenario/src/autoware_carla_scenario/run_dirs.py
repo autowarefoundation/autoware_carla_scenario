@@ -65,7 +65,8 @@ def is_multirun_mode_override(arg: str) -> bool:
     same value to Hydra's override parser, so it counts too.
     """
     name, sep, value = arg.lstrip("+").partition("=")
-    return bool(sep) and name == "hydra.mode" and value in _MULTIRUN_VALUES
+    # Hydra trims the value (`hydra.mode= MULTIRUN` is MULTIRUN, #2936).
+    return bool(sep) and name == "hydra.mode" and value.strip() in _MULTIRUN_VALUES
 
 
 def multirun_requested_in_argv(argv: list[str]) -> bool:

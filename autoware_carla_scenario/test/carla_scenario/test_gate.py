@@ -1038,6 +1038,42 @@ class TestCli:
         assert "b_gate.json" in capsys.readouterr().err
         assert json.loads(verdict.read_text())["verdicts"][0]["runs"] == 1
 
+    @pytest.mark.parametrize("to_markdown", [True, False])
+    def test_a_report_naming_a_file_that_is_not_utf_8_exits_2(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        to_markdown: bool,
+    ) -> None:
+        """An unreadable record whose name is not UTF-8 is named in the
+        report with a lone surrogate, which the Markdown file and a strict
+        stdout write as a backslash escape rather than fail on (#2956)."""
+        import io
+        import sys
+
+        _write(tmp_path, "a", _record())
+        name = os.fsdecode(b"caf\xe9_gate.json")
+        (tmp_path / name).write_text("{not json")
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="strict")
+        monkeypatch.setattr(sys, "stdout", stdout)
+        # stderr as Python opens it: with backslashreplace.
+        stderr = io.TextIOWrapper(
+            io.BytesIO(), encoding="utf-8", errors="backslashreplace"
+        )
+        monkeypatch.setattr(sys, "stderr", stderr)
+        markdown = tmp_path / "r.md"
+        argv = [str(tmp_path)] + (["--markdown", str(markdown)] if to_markdown else [])
+        assert main(argv) == EXIT_ERROR
+        stdout.flush()
+        written = (
+            markdown.read_text(encoding="utf-8")
+            if to_markdown
+            else stdout.buffer.getvalue().decode("utf-8")  # type: ignore[attr-defined]
+        )
+        assert "caf\\udce9_gate.json" in written
+        stderr.flush()
+        assert b"cannot write" not in stderr.buffer.getvalue()  # type: ignore[attr-defined]
+
     def test_a_lone_surrogate_in_two_sets_exits_2(self, tmp_path: Path) -> None:
         base, cand = tmp_path / "base", tmp_path / "cand"
         _write(base, "a", _record())
@@ -1046,7 +1082,12 @@ class TestCli:
         path.write_text(path.read_text().replace('"Left turn"', '"\\ud800"'))
         assert main([str(base), str(cand)]) == EXIT_ERROR
 
-    @pytest.mark.parametrize("content", [b"{", b"\xff", b"[1]"])
+    @pytest.mark.parametrize(
+        "content",
+        # The last nested too deep for the decoder (#2955).
+        [b"{", b"\xff", b"[1]", b"[" * 100_000 + b"]" * 100_000],
+        ids=["unclosed", "not-utf-8", "not-an-object", "nested-too-deep"],
+    )
     def test_a_corrupt_coverage_file_exits_2(
         self, tmp_path: Path, capsys: Any, content: bytes
     ) -> None:

@@ -28,7 +28,7 @@ from autoware_carla_scenario.maps.opencrg import (
 _DATA = Path(__file__).resolve().parents[3] / "data"
 
 #: A road of the fixture map, 83.7 m long.
-_ROAD = "80"
+_ROAD = "83"
 
 
 def _crg_text(
@@ -287,17 +287,17 @@ class TestMapArea:
 
 @pytest.fixture(scope="module")
 def surfaced_map(tmp_path_factory: pytest.TempPathFactory) -> Iterator[MapManager]:
-    """The fixture map, its road 80 given a CRG grid with a hump and a groove."""
+    """The fixture map, its road 83 given a CRG grid with a hump and a groove."""
     folder = tmp_path_factory.mktemp("surfaced")
-    (folder / "road_80.crg").write_text(
+    (folder / "road_83.crg").write_text(
         _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
     )
     text = (_DATA / "nishishinjuku_carla.xodr").read_text()
-    start = re.search(r'<road [^>]*id="80"[^>]*>', text)
+    start = re.search(r'<road [^>]*id="83"[^>]*>', text)
     assert start is not None
     end = text.index("</road>", start.end())
     surface = (
-        '<surface><CRG file="road_80.crg" sStart="15" sEnd="45" '
+        '<surface><CRG file="road_83.crg" sStart="15" sEnd="45" '
         'orientation="same" mode="attached" purpose="elevation"/></surface>'
     )
     (folder / "map.xodr").write_text(text[:end] + surface + text[end:])
@@ -318,7 +318,7 @@ def run_map(surfaced_map: MapManager) -> Iterator[MapManager]:
 
 
 def _ego_on_road(s: float, lift: float = 0.0) -> MagicMock:
-    """A 4 m by 2 m vehicle on road 80's reference line at *s*, along it, or
+    """A 4 m by 2 m vehicle on road 83's reference line at *s*, along it, or
     *lift* m above it -- on a road over it."""
     pose = to_carla_world(OpenDrivePose(_ROAD, 0, s, 0.0))
     actor = MagicMock()
@@ -355,7 +355,7 @@ class TestOnTheMap:
         # road bends a little, so the plan distance is within a few cm of it.
         assert condition.closest_m == pytest.approx(7.975, abs=0.1)
         details = condition.get_details()
-        assert details["closest"] == "raised 0.060 m on road 80"
+        assert details["closest"] == "raised 0.060 m on road 83"
         assert "closest_surface" not in details
         assert details["area"] == "raised road surface (0.01 m and more)"
 
@@ -385,7 +385,7 @@ class TestOnTheMap:
         self, run_map: MapManager
     ) -> None:
         """6 m over the hump, its box 0.8 m below its origin: the hump, 6 cm
-        up on road 80, is some 5.1 m below the box (#2314)."""
+        up on road 83, is some 5.1 m below the box (#2314)."""
         over = _world(_ego_on_road(22.0, lift=6.0))
         found: dict[str, Optional[float]] = {}
         for levels in ("measure", "ignore", "plan"):
@@ -407,15 +407,15 @@ class TestOnTheMap:
         self, tmp_path: Path
     ) -> None:
         """Said as the condition's problem, not raised out of setup() (#2598)."""
-        (tmp_path / "road_80.crg").write_text(
+        (tmp_path / "road_83.crg").write_text(
             _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
         )
         text = (_DATA / "nishishinjuku_carla.xodr").read_text()
-        start = re.search(r'<road [^>]*id="80"[^>]*>', text)
+        start = re.search(r'<road [^>]*id="83"[^>]*>', text)
         assert start is not None
         end = text.index("</road>", start.end())
         surface = (
-            '<surface><CRG file="road_80.crg" sStart="15" sEnd="10m" '
+            '<surface><CRG file="road_83.crg" sStart="15" sEnd="10m" '
             'orientation="same" mode="attached" purpose="elevation"/></surface>'
         )
         (tmp_path / "map.xodr").write_text(text[:end] + surface + text[end:])
@@ -432,7 +432,7 @@ class TestOnTheMap:
             )
             assert condition.problem == (
                 "no raised road surface (0.01 m and more) on the map "
-                '(road 80: road_80.crg: sEnd="10m" is not a number)'
+                '(road 83: road_83.crg: sEnd="10m" is not a number)'
             )
         finally:
             MapManager._instance = saved
@@ -483,6 +483,6 @@ def test_a_grid_with_a_non_finite_outline_is_passed_over(
             value=1.0,
             label="near the hump",
         )
-    assert "an OpenCRG grid on road 80 is passed over" in caplog.text
+    assert "an OpenCRG grid on road 83 is passed over" in caplog.text
     assert "a coordinate has to be finite" in caplog.text
     assert condition.problem.startswith("no ")

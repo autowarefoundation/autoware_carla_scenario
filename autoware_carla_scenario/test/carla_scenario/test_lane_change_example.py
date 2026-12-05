@@ -91,7 +91,7 @@ def test_an_unknown_value_is_refused(config: dict[str, Any], message: str) -> No
 # The target lane, in the Lanelet2 frame (#1081)
 # ---------------------------------------------------------------------------
 
-#: Road 62 of the fixture: part of lanelet 136's centreline reads as the
+#: Road 65 of the fixture: part of lanelet 136's centreline reads as the
 #: OpenDRIVE lane on its right.
 SPAWN = 136
 
@@ -176,7 +176,7 @@ def _set_up(direction: str, expect: str) -> Any:
     )
     scenario.set_client(MagicMock(), 8000)
     # The OpenDRIVE pose the spawn reads as, as _setup_ego_spawn() returns it
-    # (road 62): a target derived from it fired on the spawn lanelet (#1081).
+    # (road 65): a target derived from it fired on the spawn lanelet (#1081).
     spawn = to_opendrive(to_carla_world(Lanelet2Pose(lanelet_id=SPAWN, s=5.0)))
     with unittest.mock.patch.object(scenario, "_setup_ego_spawn", return_value=spawn):
         scenario.setup()

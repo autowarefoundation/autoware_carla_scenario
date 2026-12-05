@@ -75,7 +75,8 @@ a pair in the ``repr()`` text the SDK writes for what it does not walk, and
 such a key of ``config.yaml`` -- written and sent alike -- and, in the sent
 ``context.json`` and ``repro.sh`` only, such an argument or override
 (``db.password=``, ``+api_token=``; :func:`_scrubbed_context`), and in the
-breadcrumbs' messages and the sent ``log.txt``, such a ``name=value`` or
+breadcrumbs' messages, the exceptions' messages and the sent ``log.txt``
+and ``traceback.txt``, such a ``name=value`` or
 ``name: value`` (:func:`_scrub_log_text`): the files written keep them, to run the case again (:func:`_scrub_dict`,
 :func:`_scrub_text`, :func:`_scrubbed_config_yaml`, :func:`_locals_option`,
 #2725).
@@ -146,6 +147,28 @@ from .crash_report_settings import (
     repro_environment,
     repro_script,
 )
+from .crash_report_scrub import _ARGUMENT as _ARGUMENT
+from .crash_report_scrub import _DENYLIST as _DENYLIST
+from .crash_report_scrub import _DENYLIST_PARTS as _DENYLIST_PARTS
+from .crash_report_scrub import _FILTERED as _FILTERED
+from .crash_report_scrub import _is_word as _is_word
+from .crash_report_scrub import _key_named_like_a_secret as _key_named_like_a_secret
+from .crash_report_scrub import _log_assignments as _log_assignments
+from .crash_report_scrub import _LOG_NAME as _LOG_NAME
+from .crash_report_scrub import _LOG_NAME_FIRST as _LOG_NAME_FIRST
+from .crash_report_scrub import _log_name_is_secret as _log_name_is_secret
+from .crash_report_scrub import _LOG_NAME_NOT_AFTER as _LOG_NAME_NOT_AFTER
+from .crash_report_scrub import _LOG_NAME_PUNCTUATION as _LOG_NAME_PUNCTUATION
+from .crash_report_scrub import _LONGEST_DENYLISTED as _LONGEST_DENYLISTED
+from .crash_report_scrub import _name_is_secret as _name_is_secret
+from .crash_report_scrub import _NEXT_ASSIGN as _NEXT_ASSIGN
+from .crash_report_scrub import _OPENING as _OPENING
+from .crash_report_scrub import _REPR_NAME as _REPR_NAME
+from .crash_report_scrub import _scrub_argument as _scrub_argument
+from .crash_report_scrub import _scrub_log_assignments as _scrub_log_assignments
+from .crash_report_scrub import _scrub_log_text as _scrub_log_text
+from .crash_report_scrub import _scrub_text as _scrub_text
+from .crash_report_scrub import _value_end as _value_end
 from .maps.source import redacted_url
 from .slurm.settings import snapshot_environment
 
@@ -265,172 +288,25 @@ def _redacted(value: Any) -> Any:
     return value
 
 
-# sentry-sdk 2.x's ``sentry_sdk.scrubber.DEFAULT_DENYLIST`` and
-# ``DEFAULT_PII_DENYLIST`` (user identity being off), as 2.75 has them; kept
-# here because 3.x has no ``sentry_sdk.scrubber`` at all (#2616).  A key is
-# filtered when its lowercased name is one of these exactly (#2725 adds
-# ``access_key``; ``secret_key`` and the like hold ``secret`` already), or
-# holds one of :data:`_DENYLIST_PARTS` anywhere.
-_DENYLIST = frozenset(
-    name.lower()
-    for name in (
-        "password", "passwd", "secret", "api_key", "apikey", "auth",
-        "credentials", "mysql_pwd", "privatekey", "private_key", "token",
-        "session", "csrftoken", "sessionid", "x_csrftoken", "x_forwarded_for",
-        "set_cookie", "cookie", "authorization", "proxy-authorization",
-        "x_api_key", "aiohttp_session", "connect.sid", "csrf_token", "csrf",
-        "_csrf", "_csrf_token", "PHPSESSID", "_session", "symfony",
-        "user_session", "_xsrf", "XSRF-TOKEN",
-        "x_real_ip", "ip_address", "remote_addr",
-        "access_key",
-    )
-)  # fmt: skip
-
-#: What a key's lowercased name holds anywhere to be filtered
-#: (``github_token``, ``db_password``, ``client_secret``), as the environment
-#: a report keeps leaves out ``*TOKEN*``, ``*PASSWORD*``, ... (#2725).  On
-#: purpose, the safe choice, so are ``tokens``, ``token_count``,
-#: ``max_tokens``, ``secretary`` and ``password_file``.  Not ``key``, ``sid``
-#: or ``auth``, which are filtered only as the whole name: ``lane_key``,
-#: ``inside`` and ``author`` are no secrets (:func:`_locals_option`).
-_DENYLIST_PARTS = ("token", "password", "passwd", "secret", "credential")
-
 #: How deep :func:`_scrub_dict` goes into nested dicts and lists: deeper than
 #: the SDK serializes a local (``MAX_DATABAG_DEPTH``, 5), below which it
 #: writes a value's ``repr()`` -- what :func:`_scrub_text` filters.
 _SCRUB_DEPTH = 10
 
-#: A name and what binds a value to it in a ``repr()`` text: a dict's
-#: ``'name': `` or ``"name": `` (group 2), or a dataclass's or a call's
-#: ``name=`` (group 3; not ``==``).
-_REPR_NAME = re.compile(
-    r"""(['"])([A-Za-z_][\w.-]*)\1[ \t]*:[ \t]*|\b([A-Za-z_]\w*)=(?!=)"""
-)
-_OPENING = {"{": "}", "[": "]", "(": ")"}
-_FILTERED = "[Filtered]"
-
 
 def _named_like_a_secret(key: object) -> bool:
-    """Whether a dict key *key* is named like a secret: its lowercased name
-    is one of :data:`_DENYLIST`, or holds one of :data:`_DENYLIST_PARTS`."""
-    if not isinstance(key, str):
-        return False
-    name = key.lower()
-    return name in _DENYLIST or any(part in name for part in _DENYLIST_PARTS)
+    """Whether a dict key *key* is named like a secret: a string whose
+    lowercased name is one of :data:`_DENYLIST`, or holds one of
+    :data:`_DENYLIST_PARTS` (:func:`_name_is_secret`)."""
+    return isinstance(key, str) and _name_is_secret(key)
 
 
-def _value_end(text: str, start: int) -> int:
-    """Where the value that starts at *start* of a ``repr()`` text ends: a
-    quoted string at its closing quote; anything else -- a number, ``None``,
-    ``Inner(a='b')``, ``{...}``, ``[...]`` -- at the next ``,``, closing
-    bracket, quote or white space outside the brackets it opens (the quotes
-    inside those skipped)."""
-    n = len(text)
-    if start < n and text[start] in "'\"":
-        quote = text[start]
-        i = start + 1
-        while i < n:
-            if text[i] == "\\":
-                i += 1
-            elif text[i] == quote and (i + 1 == n or text[i + 1] in ",}]) \t\n"):
-                return i + 1
-            i += 1
-        # Unclosed (a quote in it, or cut short by the SDK): to the next
-        # ``, `` rather than eat the pairs after it.
-        boundary = text.find(", ", start)
-        return n if boundary < 0 else boundary
-    depth = 0
-    quote = ""
-    i = start
-    while i < n:
-        c = text[i]
-        if quote:
-            if c == "\\":
-                i += 1
-            elif c == quote:
-                quote = ""
-        elif depth > 0 and c in "'\"":
-            quote = c
-        elif c in _OPENING:
-            depth += 1
-        elif c in "}])":
-            if depth == 0:
-                return i
-            depth -= 1
-        elif depth == 0 and (c in ",'\"" or c.isspace()):
-            return i
-        i += 1
-    return n
-
-
-def _scrub_text(text: str) -> str:
-    """*text* with the value of every pair named like a secret
-    (:func:`_named_like_a_secret`) in it ``[Filtered]``: a dict's
-    ``'password': '...'`` (any quotes, any value) and a dataclass's or a
-    call's ``token='...'`` or ``token=...``.  The SDK writes a value deeper
-    than it serializes, or of a type it does not walk (a dataclass, a
-    pydantic model, a ``Namespace``), as its ``repr()`` (#2725)."""
-    if "=" not in text and ":" not in text:
-        return text
-    out: list[str] = []
-    pos = 0
-    for match in _REPR_NAME.finditer(text):
-        if match.start() < pos:
-            continue  # inside a value filtered already
-        name = match.group(2) or match.group(3)
-        if not _named_like_a_secret(name):
-            continue
-        end = _value_end(text, match.end())
-        out.append(text[pos : match.end()])
-        out.append(_FILTERED)
-        pos = end
-    if not out:
-        return text
-    out.append(text[pos:])
-    return "".join(out)
-
-
-#: The ``name: `` of a ``name: value`` in a log line (or YAML).
-_LOG_NAME = re.compile(r"(?<![\w'\"])([A-Za-z_][\w.-]*)[ \t]*:[ \t]+(?=\S)")
-
-
-def _scrub_log_text(text: str) -> str:
-    """*text*, log lines, with every secret-named pair filtered: a
-    ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
-    ``name: value``, whose value runs to the end of the line -- what a run
-    that logs its overrides or config would otherwise send (#2725)."""
-    lines = []
-    for line in _scrub_text(text).split("\n"):
-        for match in _LOG_NAME.finditer(line):
-            name = match.group(1)
-            if _named_like_a_secret(name) or _named_like_a_secret(
-                name.rsplit(".", 1)[-1]
-            ):
-                line = line[: match.end()] + _FILTERED
-                break
-        lines.append(line)
-    return "\n".join(lines)
-
-
-#: A command-line argument that sets a value: Hydra's ``key=value``,
-#: ``+key=``, ``++key=``, ``~key=``, or a ``--flag=value``; the key may be
-#: dotted (``db.password``).
-_ARGUMENT = re.compile(r"^([+~-]*)([A-Za-z_][\w.\-/@]*)=")
-
-
-def _scrub_argument(text: str) -> str:
-    """*text*, an argument or override (or a command line of them), with the
-    value of every one whose key, or a ``.``-separated part of it, is named
-    like a secret ``[Filtered]``: ``db.password=[Filtered]``,
-    ``+api_token=[Filtered]`` (#2725)."""
-    match = _ARGUMENT.match(text)
-    if match is not None:
-        key = match.group(2)
-        if _named_like_a_secret(key) or any(
-            _named_like_a_secret(part) for part in re.split(r"[./]", key)
-        ):
-            return match.group(0) + _FILTERED
-    return _scrub_text(text)
+def _scrubbed_arguments(values: Any) -> Any:
+    """*values*, a list of arguments or overrides, each through
+    :func:`_scrub_argument`; anything else as it is."""
+    if isinstance(values, list):
+        return [_scrub_argument(v) if isinstance(v, str) else v for v in values]
+    return values
 
 
 def _scrubbed_context(context: Mapping[str, Any]) -> dict[str, Any]:
@@ -533,6 +409,16 @@ def _scrub_event(event: Any) -> None:
         for part in ("headers", "cookies", "data"):
             _scrub_dict(request.get(part))
     _scrub_dict(event.get("extra"))
+    extra = event.get("extra")
+    if isinstance(extra, dict) and isinstance(extra.get("sys.argv"), list):
+        # Each argument whole, as context.json sends it: the dict scrub
+        # filtered only the first word of `db.password=correct horse` (#2937).
+        extra["sys.argv"] = [
+            _scrub_argument(a) if isinstance(a, str) else a for a in extra["sys.argv"]
+        ]
+    if isinstance(extra, dict) and isinstance(extra.get("message"), str):
+        # The message of a captured log record, scrubbed as the log is.
+        extra["message"] = _scrub_log_text(extra["message"])
     _scrub_dict(event.get("user"))
     _scrub_dict(event.get("contexts"))
     crumbs = event.get("breadcrumbs")
@@ -550,6 +436,9 @@ def _scrub_event(event: Any) -> None:
         for value in values or ():
             if isinstance(value, dict):
                 _scrub_frames(value.get("stacktrace"))
+                # The exception's message, as traceback.txt's (#2939).
+                if isinstance(value.get("value"), str):
+                    value["value"] = _scrub_log_text(value["value"])
     _scrub_frames(event.get("stacktrace"))
     for span in event.get("spans") or ():
         if isinstance(span, dict):
@@ -734,8 +623,9 @@ class _LocalTransport(Transport):
 def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
     """*envelope* with only what :attr:`Settings.send_items` sends, and
     ``context.json`` and ``repro.sh`` with every secret-named argument's value
-    ``[Filtered]`` (:func:`_scrubbed_context`), and ``log.txt`` with every
-    secret-named pair's (:func:`_scrub_log_text`, #2725)."""
+    ``[Filtered]`` (:func:`_scrubbed_context`), and ``log.txt`` and
+    ``traceback.txt`` with every secret-named pair's (:func:`_scrub_log_text`,
+    #2725, #2939)."""
     left_out = settings.items - settings.send_items
     sent = Envelope(headers=dict(envelope.headers))
     context: dict[str, Any] | None = None
@@ -759,8 +649,9 @@ def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
         data = item.get_bytes()
         if name == "context.json" and context is not None:
             data = json.dumps(context, indent=2).encode()
-        elif name == "log.txt":
-            # The file written keeps every line whole (#2725).
+        elif name in ("log.txt", "traceback.txt"):
+            # The file written keeps every line whole (#2725); an exception's
+            # message can quote a secret-named override too (#2939).
             data = _scrub_log_text(data.decode("utf-8", "replace")).encode()
         elif name == "repro.sh":
             if context is None:
@@ -839,8 +730,9 @@ class _NativeReport:
     directory: Path
     log: IO[str]
     #: Whether arming it made the directory that holds it: only then is that
-    #: removed with it, never one the user named
-    #: (:data:`CRASH_REPORT_DIR_ENV`) nor one another process made (#2616).
+    #: removed with it -- a :data:`CRASH_REPORT_DIR_ENV` that did not exist
+    #: included -- never one that was there already, whether the user's or
+    #: one another process made (#2616).
     made_parent: bool = False
     pid: int = field(default_factory=os.getpid)
 
@@ -1401,8 +1293,12 @@ def capture(exc: BaseException, *, message: str | None = None) -> Path | None:
                 "run",
                 {
                     "output_dir": str(ctx.output_dir) if ctx.output_dir else None,
-                    "overrides": _redacted(ctx.overrides),
-                    "repro": redacted_url(shlex.join(reporter.repro_command())),
+                    # Each argument whole, as context.json sends them (#2937).
+                    "overrides": _scrubbed_arguments(_redacted(ctx.overrides)),
+                    "repro": shlex.join(
+                        _scrub_argument(redacted_url(a))
+                        for a in reporter.repro_command()
+                    ),
                 },
             )
             if message:

@@ -38,7 +38,7 @@ XODR_PATH = _DATA / "nishishinjuku_carla.xodr"
 OSM_PATH = _DATA / "nishishinjuku.osm"
 
 #: The fixture road the pedestrian crosses, and where along it.
-ROAD = "173"
+ROAD = "170"
 CROSSING_S = 60.0
 #: The road's edge (the kerb), as an offset from its reference line (m).
 KERB_T = -3.0
@@ -615,7 +615,7 @@ def test_a_vehicle_parked_under_the_map_is_no_threat(loaded_map: MapManager) -> 
 def test_the_band_carla_s_point_query_misses_is_on_the_road_not_the_kerb(
     right_m: float,
 ) -> None:
-    """#2077: on the fixture map, road 98 lane 2 at s = 50, CARLA's point
+    """#2077: on the fixture map, road 101 lane 2 at s = 50, CARLA's point
     query finds no lane 1.45 to 1.65 m right of the lane's centre, next to
     the lane beside it (#1997).  The pedestrian reads that band as
     OffRoadFractionCondition does -- on the road -- so it is not taken for
@@ -624,7 +624,7 @@ def test_the_band_carla_s_point_query_misses_is_on_the_road_not_the_kerb(
     waypoint = next(
         w
         for w in carla_map.generate_waypoints(5.0)
-        if w.road_id == 98 and w.lane_id == 2 and abs(w.s - 50.0) < 0.01
+        if w.road_id == 101 and w.lane_id == 2 and abs(w.s - 50.0) < 0.01
     )
     t = waypoint.transform
     yaw = math.radians(t.rotation.yaw)

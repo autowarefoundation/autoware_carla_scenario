@@ -40,6 +40,8 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from .scenario_glob import config_files
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -425,13 +427,12 @@ def _sync_config_index() -> None:
 
 
 def _config_paths(directory: Path) -> frozenset[str]:
-    """Return the config paths *directory* provides, relative and POSIX."""
+    """Return the config paths *directory* provides, relative and POSIX:
+    those below a symlinked directory too, which Hydra composes (#2952)."""
     if not directory.is_dir():
         return frozenset()
     return frozenset(
-        config.relative_to(directory).as_posix()
-        for config in directory.rglob("*.yaml")
-        if config.is_file()
+        config.relative_to(directory).as_posix() for config in config_files(directory)
     )
 
 

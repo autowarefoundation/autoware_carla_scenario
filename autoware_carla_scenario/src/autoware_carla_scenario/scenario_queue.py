@@ -17,11 +17,19 @@ from .maps.pack import MapPack
 from .odd import OddCase, OddDefinition, resolve_odd
 from .rerun import RerunConverter
 from .run_outputs import RECORDING_SUFFIX, remove_run_outputs
+from .number_settings import finite_number_setting
 from .run_timeout import check_run_timeout
+from .seed import check_whole_number
 from .t4 import T4Recorder
 from .t4_scene import T4SceneExporter
 from .scenario_base import BaseScenario
-from .server import CarlaServerManager, _unbracketed_host
+from .server import (
+    BACKEND_CARLA,
+    BACKEND_MINI_CARLA,
+    CarlaServerManager,
+    _unbracketed_host,
+    check_backend,
+)
 from .traffic.base import TrafficBackend
 from .world_reset import RESET_RELOAD, check_world_reset
 
@@ -34,6 +42,28 @@ else:
     from tqdm import tqdm
 
 logger = logging.getLogger(__name__)
+
+
+def _mini_carla_xodr(
+    backend: str,
+    map_name: Optional[str],
+    xodr_path: Optional[Path],
+    map_pack: Optional[MapPack],
+) -> Optional[Path]:
+    """The OpenDRIVE mini-carla is to serve as *map_name*, or ``None``.
+
+    mini-carla finds most maps by name itself: its ``GridTown``, CARLA's
+    towns (it downloads their OpenDRIVE) and the maps of the content packs
+    mounted on it (*map_pack* is deployed as on CARLA).  A map given only as
+    an ``.xodr`` -- ``map.xodr_path``, or the one a ``map.directory`` or
+    ``map.source`` ships -- is served under *map_name* instead, as CARLA has
+    it installed (``map.overwrite_xodr``).
+    """
+    if backend != BACKEND_MINI_CARLA or map_pack is not None:
+        return None
+    if map_name is None or xodr_path is None:
+        return None
+    return xodr_path
 
 
 class ScenarioQueue:
@@ -148,6 +178,8 @@ class ScenarioQueue:
         backends: Optional["BackendPreparer"] = None,
         map_pack: Optional[MapPack] = None,
         stack_logs_by_stem: bool = False,
+        server_backend: str = BACKEND_CARLA,
+        mini_carla_maps_dir: Optional[str] = None,
     ) -> None:
         """Create a scenario queue.
 
@@ -260,18 +292,45 @@ class ScenarioQueue:
                 have) rather than after the launcher's count and the
                 scenario's name.  A batch's queue and a SLURM task's, whose
                 processes write into one output directory, set it (#2247).
+            server_backend: The simulator the queue's own server launches
+                (``server.backend``): ``"carla"`` or ``"mini_carla"``
+                (docs/mini_carla.md).  mini-carla loads a CARLA town, its
+                ``GridTown`` or a *map_pack*'s map (deployed as on CARLA) by
+                name; a map given as *xodr_path* alone is served as
+                *map_name* rather than installed into CARLA, so
+                *overwrite_xodr* changes nothing.
+            mini_carla_maps_dir: With mini-carla, a directory of more
+                ``<Name>.xodr`` maps it offers.
 
         Raises:
             ValueError: *cooldown_max_retries* or *reload_every* is negative,
-                *reload_every* is no whole number (a bool included),
+                or no whole number (a bool included), *cooldown_seconds* is
+                negative or not a finite number,
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
-                *map_name*.
+                *map_name*, or *server_backend* is unknown.
         """
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).
         check_run_timeout(timeout_seconds, key="timeout_seconds")
+        # And the cooldown: an infinite one made every retry an OverflowError,
+        # and 1.5 retries a TypeError, inside run_all() (#2936).
+        cooldown_seconds = finite_number_setting("cooldown_seconds", cooldown_seconds)
+        if cooldown_seconds < 0:
+            raise ValueError(
+                f"ScenarioQueue: cooldown_seconds must be >= 0, got {cooldown_seconds}."
+            )
+        cooldown_max_retries = check_whole_number(
+            "cooldown_max_retries", cooldown_max_retries
+        )
+        if cooldown_max_retries < 0:
+            # A zero-attempt loop would record every scenario as errored
+            # (or raise) without ever running it.
+            raise ValueError(
+                "ScenarioQueue: cooldown_max_retries must be >= 0, "
+                f"got {cooldown_max_retries}."
+            )
         # Refused before the server is made too, not once start() has
         # launched CARLA and connected a runner to it (#2584): a CARLA town,
         # whose OpenDRIVE is derived, has no xodr_path to install.
@@ -282,6 +341,10 @@ class ScenarioQueue:
                 "map_name. Leave overwrite_xodr off to load the map by name "
                 "and keep the OpenDRIVE CARLA ships."
             )
+        check_backend(server_backend)
+        mini_carla_xodr = _mini_carla_xodr(
+            server_backend, map_name, xodr_path, map_pack
+        )
         if server is not None:
             self._server = server
             self._owns_server = False
@@ -290,8 +353,15 @@ class ScenarioQueue:
                 host=host,
                 port=port,
                 extra_args=server_extra_args,
+                backend=server_backend,
+                mini_carla_maps_dir=mini_carla_maps_dir,
             )
             self._owns_server = True
+        if mini_carla_xodr is not None and map_name is not None:
+            self._server.serve_map(map_name, str(mini_carla_xodr))
+        if server_backend == BACKEND_MINI_CARLA:
+            # Served as the map rather than installed into a CARLA (above).
+            overwrite_xodr = False
 
         self._xodr_path = xodr_path
         self._overwrite_xodr = overwrite_xodr
@@ -305,13 +375,6 @@ class ScenarioQueue:
         self._timeout_seconds = timeout_seconds
         self._output_dir = output_dir
         self._cooldown_seconds = cooldown_seconds
-        if cooldown_max_retries < 0:
-            # A zero-attempt loop would record every scenario as errored
-            # (or raise) without ever running it.
-            raise ValueError(
-                "ScenarioQueue: cooldown_max_retries must be >= 0, "
-                f"got {cooldown_max_retries}."
-            )
         self._cooldown_max_retries = cooldown_max_retries
         # Refused now, before CARLA starts, rather than when the runner is made.
         check_world_reset(world_reset, reload_every)
@@ -370,7 +433,10 @@ class ScenarioQueue:
                 output directory (:meth:`ScenarioRunner.run_scenario`).
 
         Raises:
-            ValueError: *timeout_seconds* is not positive and finite; the
+            ValueError: *timeout_seconds* is not positive and finite, or
+                *scenario* is queued already -- its timeout, case and stem
+                are kept by the object, so a second add merged them into the
+                first's, and both runs wrote under one stem (#2936); the
                 scenario is not added.
             Exception: Whatever preparing its backends raised, after the queue
                 started (``InsufficientResourcesError``, ``BackendError``);
@@ -378,6 +444,11 @@ class ScenarioQueue:
         """
         if timeout_seconds is not None:
             check_run_timeout(timeout_seconds, key="timeout_seconds")
+        if any(queued is scenario for queued in self._scenarios):
+            raise ValueError(
+                f"ScenarioQueue: {type(scenario).__name__} object is queued "
+                "already; queue a new instance for another run."
+            )
         if self._backends is not None and self._runner is not None:
             # Added after the queue started (a SLURM task's cases join one at
             # a time): what it needs starts now, before it runs -- and before

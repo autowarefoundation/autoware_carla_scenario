@@ -400,7 +400,9 @@ def update_no_3d_model_lanelet_ids_text(text: str, lanelet_ids: Sequence[int]) -
     try:
         original = yaml.safe_load(text)
         root = yaml.compose(text, Loader=yaml.SafeLoader)
-    except yaml.YAMLError as exc:
+    # ValueError: an integer of more digits than Python turns from text;
+    # RecursionError: a document nested too deep (#2971).
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise YamlUpdateError(f"not valid YAML: {exc}") from exc
     if not isinstance(original, dict) or not isinstance(root, yaml.MappingNode):
         raise YamlUpdateError("expected a YAML mapping at the top level")
@@ -535,7 +537,13 @@ def _map_section(yaml_path: Path) -> DictConfig:
         raw = OmegaConf.load(yaml_path)
     except (OSError, UnicodeDecodeError) as exc:
         raise MapConfigError(f"{yaml_path}: cannot read: {_one_line(exc)}") from exc
-    except (yaml.YAMLError, OmegaConfBaseException) as exc:
+    except RecursionError as exc:
+        # A document nested too deep (#2971); OmegaConf's message spells out
+        # the whole key, some tens of thousands of characters.
+        raise MapConfigError(f"{yaml_path}: not valid YAML: nested too deep") from exc
+    # ValueError: an integer of more digits than Python turns from text
+    # (#2971).
+    except (yaml.YAMLError, OmegaConfBaseException, ValueError) as exc:
         raise MapConfigError(f"{yaml_path}: not valid YAML: {_one_line(exc)}") from exc
     if not isinstance(raw, DictConfig):
         raise MapConfigError(f"{yaml_path}: expected a YAML mapping, got a sequence")

@@ -1852,6 +1852,160 @@ def test_an_unknown_flaky_field_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({5: 1, "zz": 2}, r"sweep\.odd_sample: unknown fields \['zz', 5\]"),
+        (
+            {16**5000: 1},
+            r"sweep\.odd_sample: unknown fields \[an integer of about 10\*\*6020\]",
+        ),
+        (
+            {"flaky": {5: 1, "zz": 1}},
+            r"sweep\.odd_sample\.flaky: unknown fields \['zz', 5\]",
+        ),
+        (
+            {"flaky": {16**5000: 1}},
+            r"sweep\.odd_sample\.flaky: unknown fields "
+            r"\[an integer of about 10\*\*6020\]",
+        ),
+    ],
+)
+def test_unknown_fields_that_are_no_strings_are_named(
+    raw: dict[Any, Any], message: str
+) -> None:
+    """A key that is no string (YAML's ``5:``, or an integer too long for
+    ``repr()``) is named among the unknown fields, not a bare ``TypeError``
+    from sorting it with the strings or a ``ValueError`` from showing it
+    (#2974)."""
+    from autoware_carla_scenario.odd.sampler import search_from_config
+
+    with pytest.raises(ValueError, match=message):
+        search_from_config(raw, odd=_weather_odd())
+    if "flaky" in raw:
+        with pytest.raises(ValueError, match=message):
+            check_sample_settings(raw)
+
+
+def test_unknown_string_fields_keep_their_order() -> None:
+    """The names that are strings are listed as ``sorted()`` lists them, as
+    before #2974, the others after them."""
+    from autoware_carla_scenario.odd.sampler import search_from_config
+
+    raw: dict[Any, Any] = {"it's": 1, 5: 1, "a": 1}
+    with pytest.raises(ValueError, match=r"\['a', \"it's\", 5\]"):
+        search_from_config(raw, odd=_weather_odd())
+
+
+def test_unknown_fields_sorted_does_compare_keep_its_order() -> None:
+    """Names ``sorted()`` can compare (all integers) are listed in its order,
+    as before #2974: ``[9, 10]``, not ``[10, 9]``."""
+    from autoware_carla_scenario.odd.sampler import search_from_config
+
+    raw: dict[Any, Any] = {"flaky": {10: 1, 9: 1}}
+    with pytest.raises(ValueError, match=r"flaky: unknown fields \[9, 10\]"):
+        search_from_config(raw, odd=_weather_odd())
+
+
+def test_a_huge_count_is_refused_through_the_sweep() -> None:
+    """A count openodd's sampler cannot take is refused naming
+    ``sweep.odd_sample.count``, not a bare ``OverflowError`` (#2974)."""
+    config = OmegaConf.create({"sweep": {"odd_sample": {"count": 10**400}}})
+    with pytest.raises(ValueError, match=r"sweep\.odd_sample\.count must be at most"):
+        expand_config(config, [])
+
+
+def test_a_key_too_long_to_show_is_named_through_the_sweep() -> None:
+    """A YAML key that reads as an integer too long for ``str()`` (an explicit
+    hex key) is named by the sweep's ODD sample, not a bare ``ValueError``
+    from naming its keys (#2974)."""
+    from autoware_carla_scenario.sweeper.expand import _with_odd_samples
+
+    config = OmegaConf.create(
+        "sweep:\n  odd_sample:\n    ? 0x" + "f" * 5000 + "\n    : 1\n"
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"sweep\.odd_sample: unknown fields .*an integer of about 10\*\*6020",
+    ):
+        _with_odd_samples([[]], config.sweep.odd_sample, None)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"odd": 16**5000}, r"sweep\.odd_sample\.odd: expected"),
+        ({"strategy": 16**5000}, r"sweep\.odd_sample\.strategy: expected"),
+        ({"knobs": 16**5000}, r"sweep\.odd_sample\.knobs: expected"),
+        ({"coverage_from": 16**5000}, r"sweep\.odd_sample\.coverage_from: expected"),
+        ({"knobs": {16**5000: {}}}, r"knobs\.an integer of about 10\*\*6020\.key"),
+        ({"knobs": {"a": 16**5000}}, r"knobs\.a: expected a key or a mapping"),
+        ({"knobs": {"a": {"key": 16**5000}}}, r"knobs\.a\.key: expected a config key"),
+        (
+            {"knobs": {"a": {"key": "x", "target": 16**5000}}},
+            r"knobs\.a\.target: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "integer": 16**5000}}},
+            r"knobs\.a\.integer: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "quantity": 16**5000}}},
+            r"knobs\.a\.quantity: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "values": 16**5000}}},
+            r"knobs\.a\.values: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "range": [16**5000, 0]}}},
+            r"knobs\.a\.range: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "range": [16**5000, "a"]}}},
+            r"knobs\.a\.range: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "scale": 16**5000}}},
+            r"knobs\.a\.scale: expected a finite",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "offset": 16**5000}}},
+            r"knobs\.a\.offset: expected a finite",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", 16**5000: 1}}},
+            r"knobs\.a\.an integer of about 10\*\*6020: unknown field",
+        ),
+        ({"tire_friction": [16**5000]}, r"tire_friction must be true or false"),
+        ({"visibility": [16**5000]}, r"visibility must be true or false"),
+        ({"seed": [16**5000]}, r"seed must be a whole number"),
+        (
+            {"knobs": {"a": {"key": "x", "range": [0, 2**1100]}}},
+            r"knobs\.a\.range: expected \[low, high\] with ends a float can hold",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "limits": [None, 2**1100]}}},
+            r"knobs\.a\.limits: expected \[low, high\] with ends a float can hold",
+        ),
+        ({"count": 2**64}, r"sweep\.odd_sample\.count must be at most"),
+        ({"count": 10**400}, r"sweep\.odd_sample\.count must be at most"),
+    ],
+)
+def test_a_setting_too_long_to_show_is_named(raw: dict[Any, Any], message: str) -> None:
+    """An integer too long for ``repr()`` given as a ``sweep.odd_sample``
+    setting, or as a knob's name, is described, not a bare ``ValueError``
+    from showing it (#2974)."""
+    with pytest.raises(ValueError, match=message):
+        check_sample_settings(raw)
+
+
+def test_a_knob_named_by_an_integer_too_long_to_show_is_read() -> None:
+    """openodd names a knob ``str(name)``: one named by an integer too long for
+    it is read under its description, not a bare ``ValueError`` (#2974)."""
+    check_sample_settings({"knobs": {16**5000: {"key": "x"}}})
+
+
+@pytest.mark.parametrize(
     "flaky", [True, {}, {"scenario": "cut_in/left"}, "true", " On ", 1]
 )
 def test_sampler_from_config_refuses_any_flaky_search(flaky: Any) -> None:
@@ -3241,3 +3395,56 @@ def test_a_case_encoded_without_quantities_decodes_with_none() -> None:
     old = base64.urlsafe_b64encode(json.dumps(raw).encode()).decode().rstrip("=")
 
     assert decode_case(old)[0].quantities == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        ("9" * 400, "the share of road is an integer too large"),
+        ("0x" + "f" * 5000, "the share of road is an integer too large"),
+        ("[" * 3000 + "]" * 3000, "cannot read"),
+    ],
+    ids=["too-large-for-a-float", "too-long-to-show", "nested-too-deep"],
+)
+def test_a_weights_file_it_cannot_read_is_a_value_error(
+    tmp_path: Path, value: str, match: str
+) -> None:
+    # An OverflowError or a RecursionError escaped (#2972).
+    (tmp_path / "shares.yaml").write_text(f"road: {value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        weights_from_config("shares.yaml", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("weights", "match"),
+    [
+        ({"road": [16**5000]}, "the share of road must be a number, got a list"),
+        ({16**5000: "x"}, "the share of an integer of about 10"),
+    ],
+    ids=["share", "module"],
+)
+def test_weights_too_long_to_show_are_named(weights: dict, match: str) -> None:
+    # repr() and str() raised a bare ValueError building the message (#2972).
+    with pytest.raises(ValueError, match=match):
+        weights_from_config(weights, None)
+
+
+def test_a_share_nested_too_deep_to_show_is_named() -> None:
+    # repr() of it in the message raised a RecursionError (#2972) -- where
+    # it recurses that deep: Python 3.14 on arm64 writes it all.
+    share: list = [1]
+    for _ in range(20000):
+        share = [share]
+    with pytest.raises(
+        ValueError, match=r"got (a list nested too deep to show|\[\[\[)"
+    ):
+        weights_from_config({"road": share}, None)
+
+
+def test_the_weights_keys_are_their_text() -> None:
+    # As str() writes them, a date's included (#2972).
+    import datetime
+
+    raw: dict[Any, Any] = {datetime.date(2024, 1, 1): 1, 5: 0.5}
+    weights = weights_from_config(raw, None)
+    assert weights == {"2024-01-01": 1.0, "5": 0.5}

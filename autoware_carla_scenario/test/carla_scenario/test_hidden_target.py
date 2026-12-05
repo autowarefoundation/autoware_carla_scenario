@@ -52,7 +52,7 @@ _DATA = Path(__file__).resolve().parents[3] / "data"
 XODR_PATH = _DATA / "nishishinjuku_carla.xodr"
 OSM_PATH = _DATA / "nishishinjuku.osm"
 #: A road with room for two vehicles 20 m apart (test_lane_distance.py).
-ROAD = "144"
+ROAD = "138"
 
 
 def _actor(

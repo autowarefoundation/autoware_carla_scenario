@@ -40,6 +40,13 @@ concrete case's picks are already resolved into its config, so
 ``detect-no-3d-model`` adding or reordering an id in a map's config changes
 nothing simulated, and leaves the hash as it was (#2676).
 
+Nor is :data:`SCENARIO_RECORD_SETTINGS` -- ``scenario.case_tags``,
+``scenario.route.case_count`` and ``scenario.route.drawn_params`` -- which a
+declarative run only logs and records beside its gate case: an expansion
+rewrites ``case_count`` (how many cases it found) into every case, so a
+sweep's grid grown by a value leaves its cases' hashes as they were, and
+the drawn parameters' values are digested in ``scenario.params`` (#2951).
+
 Nor are where the traffic backend keeps its files and how it is watched or
 recorded: of ``traffic.options``, :data:`TRAFFIC_LOCAL_OPTIONS` --
 ``cache_dir`` (where converted SUMO networks are cached on this machine),
@@ -80,6 +87,7 @@ from typing import Any
 __all__ = [
     "MAP_SWEEP_SETTINGS",
     "OTHER_SECTIONS",
+    "SCENARIO_RECORD_SETTINGS",
     "SCENARIO_SECTIONS",
     "SCENARIO_SETTINGS",
     "TRAFFIC_LOCAL_OPTIONS",
@@ -146,6 +154,17 @@ TRAFFIC_LOCAL_OPTIONS: tuple[str, ...] = ("cache_dir", "binary", "fcd_output")
 #: digest (#2676).
 MAP_SWEEP_SETTINGS: tuple[str, ...] = ("no_3d_model_lanelet_ids",)
 
+#: The ``scenario`` settings a run only logs and records beside its gate
+#: case, as key paths below ``scenario``: the case's tags, how many cases
+#: its expansion found, and which of ``scenario.params`` it drew.  Nothing
+#: simulated reads them.  Left out of the digest whatever the scenario's
+#: class, so a scenario's config gives these keys no other meaning (#2951).
+SCENARIO_RECORD_SETTINGS: tuple[tuple[str, ...], ...] = (
+    ("case_tags",),
+    ("route", "case_count"),
+    ("route", "drawn_params"),
+)
+
 #: Settings named so say where a run connects, not what it simulates.
 _ENDPOINTS = frozenset(("host", "address", "port"))
 
@@ -164,6 +183,15 @@ def _is_map_path(key: str) -> bool:
     ``*_path`` or ``*_dir``) rather than which map it is."""
     name = key.lower()
     return name in ("path", "directory") or name.endswith(("_path", "_dir"))
+
+
+def _drop(section: Any, path: tuple[str, ...]) -> None:
+    """Remove the setting at key *path* from the mapping *section* (a copy
+    :func:`_canonical` made), where it is there."""
+    for key in path[:-1]:
+        section = section.get(key) if isinstance(section, dict) else None
+    if isinstance(section, dict):
+        section.pop(path[-1], None)
 
 
 def _canonical(value: Any) -> Any:
@@ -189,6 +217,7 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
             :data:`SCENARIO_SECTIONS` are read, without their endpoint
             settings, the ``map`` section's paths and
             :data:`MAP_SWEEP_SETTINGS`, the
+            :data:`SCENARIO_RECORD_SETTINGS` of ``scenario``, the
             :data:`TRAFFIC_LOCAL_OPTIONS` of ``traffic.options``, and the
             :data:`SCENARIO_SETTINGS` set in it; ``seed`` is not one of them.
             A number is digested by its value: ``15`` and ``15.0`` are one,
@@ -210,6 +239,8 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
             for key, item in map_section.items()
             if not _is_map_path(key) and key not in MAP_SWEEP_SETTINGS
         }
+    for path in SCENARIO_RECORD_SETTINGS:
+        _drop(sections.get("scenario"), path)
     traffic = sections.get("traffic")
     if isinstance(traffic, dict):
         options = traffic.get("options")

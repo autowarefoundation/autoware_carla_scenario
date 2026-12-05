@@ -69,6 +69,19 @@ def _scenario(document=None, config=None) -> DeclarativeScenario:
     )
 
 
+@pytest.mark.parametrize("seconds", [True, 0, -5.0, float("nan"), "abc"])
+def test_a_config_timeout_is_refused_when_the_scenario_is_built(seconds: Any) -> None:
+    # True was a 1 s limit, 0 or NaN failed only at the end of setup(), and
+    # 'abc' raised naming no key (#2936).
+    with pytest.raises(ValueError, match="scenario.timeout_seconds"):
+        _scenario(config=DeclarativeScenarioConfig(timeout_seconds=seconds))
+
+
+def test_a_config_timeout_is_kept_as_a_float() -> None:
+    scenario = _scenario(config=DeclarativeScenarioConfig(timeout_seconds=30))
+    assert scenario.timeout_seconds == 30.0
+
+
 class TestTheEgoGoal:
     """A document names where the ego is going; the ego config carries it."""
 

@@ -266,6 +266,37 @@ class TestScenarioQueueUnit:
         assert len(queue) == 0
         assert queue._timeouts == {}
 
+    def test_a_scenario_queued_twice_is_refused(self) -> None:
+        # Its timeout, case and stem are kept by the object: a second add
+        # merged them into the first's, and both runs wrote under one stem
+        # (#2936).
+        queue = ScenarioQueue()
+        scenario = _NullScenario(_make_ego_config())
+        queue.add(scenario, timeout_seconds=10.0, file_stem="case_a")
+        with pytest.raises(ValueError, match="queued already"):
+            queue.add(scenario, timeout_seconds=20.0, file_stem="case_b")
+        assert len(queue) == 1
+        assert queue._stems == {id(scenario): "case_a"}
+        assert queue._timeouts == {id(scenario): 10.0}
+
+    @pytest.mark.parametrize(
+        ("options", "match"),
+        [
+            ({"cooldown_max_retries": 1.5}, "cooldown_max_retries must be a whole"),
+            ({"cooldown_max_retries": True}, "cooldown_max_retries must be a whole"),
+            ({"cooldown_seconds": float("inf")}, "cooldown_seconds must be finite"),
+            ({"cooldown_seconds": float("nan")}, "cooldown_seconds must be finite"),
+            ({"cooldown_seconds": True}, "cooldown_seconds"),
+            ({"cooldown_seconds": -1.0}, "cooldown_seconds must be >= 0"),
+        ],
+    )
+    def test_a_cooldown_run_all_cannot_use_is_refused(
+        self, options: dict, match: str
+    ) -> None:
+        # Taken, they failed inside run_all(), after CARLA started (#2936).
+        with pytest.raises(ValueError, match=match):
+            ScenarioQueue(**options)
+
     def test_empty_queue_len_is_zero(self) -> None:
         queue = ScenarioQueue()
         assert len(queue) == 0

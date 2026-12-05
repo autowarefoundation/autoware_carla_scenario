@@ -76,6 +76,12 @@ TURN_WAYPOINT_STEP_M: float = 2.0
 #: is what the branches are compared by, and it is only stable once the road
 #: has straightened out.
 TURN_POST_JUNCTION_DISTANCE_M: float = 20.0
+#: How far a turn route's first point must be from every other way through
+#: the junction, in metres: half a lane.  The TrafficManager takes each point
+#: of a path as its nearest waypoint, and where the branches leave the same
+#: lane end they lie on top of each other, so a point there can take it the
+#: other way (:func:`_clear_of_other_branches`).
+TURN_BRANCH_SEPARATION_M: float = 1.5
 #: Metres between the points of a route :meth:`TrafficManagerBackend.follow_route`
 #: sets as a vehicle's path.
 ROUTE_POINT_STEP_M: float = 5.0
@@ -1214,6 +1220,13 @@ class TrafficManagerBackend(TrafficBackend):
             # Codon does not narrow an Optional (docs/typecheck.md).
             origin: "carla.Waypoint" = here
             neighbour = _adjacent_lane(origin, direction)
+            if neighbour is not None:
+                beside: "carla.Waypoint" = neighbour
+                if not _same_direction(origin, beside):
+                    # An oncoming lane, which the TrafficManager never changes
+                    # into: an offset measured from it would swing the vehicle
+                    # into the oncoming traffic (#2902).
+                    neighbour = None
         entity._lane_change_target = None
         entity._lane_change_waypoint = neighbour
         entity._lane_change_ahead = None
@@ -2951,6 +2964,15 @@ def _adjacent_lane(
     return neighbour
 
 
+def _same_direction(waypoint: "carla.Waypoint", other: "carla.Waypoint") -> bool:
+    """Whether *other*, a lane beside *waypoint*, runs the same way: OpenDRIVE
+    numbers the lanes of one direction with one sign, and the TrafficManager
+    links only those (``InMemoryMap::FindAndLinkLaneChange`` takes a lane change
+    only where the two lane ids' product is positive): a lane change into an
+    oncoming lane it never makes."""
+    return int(waypoint.lane_id) * int(other.lane_id) > 0
+
+
 def _lane_change_allowed(
     waypoint: "carla.Waypoint", direction: LaneChangeDirection
 ) -> bool:
@@ -3138,7 +3160,68 @@ def compute_turn_route(
     if best is None:
         return []
 
-    return [wp.transform.location for wp in best]
+    path = _clear_of_other_branches(best, branches, TURN_BRANCH_SEPARATION_M)
+    return [wp.transform.location for wp in path]
+
+
+def _clear_of_other_branches(
+    best: List["carla.Waypoint"],
+    branches: List[List["carla.Waypoint"]],
+    separation: float,
+) -> List["carla.Waypoint"]:
+    """*best* from its first point that is *separation* metres or more from
+    every other branch (or, failing that, from the junction's exit).
+
+    The TrafficManager follows a path by taking each point as its nearest
+    waypoint and, at a fork, the branch that leads nearest to the next point
+    it has not reached.  The branches leave the same lane end together, so a
+    point at the start of the junction is as near the straight branch as the
+    turning one, and the vehicle can go straight on.
+    """
+    others = [
+        branch
+        for branch in branches
+        if branch
+        and (branch[0].road_id, branch[0].lane_id) != (best[0].road_id, best[0].lane_id)
+    ]
+    for i in range(len(best)):
+        wp = best[i]
+        if not wp.is_junction:
+            return best[i:]
+        location = wp.transform.location
+        clear = True
+        for other in others:
+            if _distance_to_polyline(location, other) < separation:
+                clear = False
+                break
+        if clear:
+            return best[i:]
+    return best
+
+
+def _distance_to_polyline(
+    location: "carla.Location", polyline: List["carla.Waypoint"]
+) -> float:
+    """How far *location* is from the polyline through *polyline*'s
+    waypoints, across the ground, m."""
+    best = math.inf
+    for i in range(len(polyline)):
+        a = polyline[i].transform.location
+        if i + 1 == len(polyline):
+            best = min(best, _ground_distance(location, a))
+            break
+        b = polyline[i + 1].transform.location
+        dx = b.x - a.x
+        dy = b.y - a.y
+        length_sq = dx * dx + dy * dy
+        t = 0.0
+        if length_sq > 0.0:
+            t = ((location.x - a.x) * dx + (location.y - a.y) * dy) / length_sq
+            t = max(0.0, min(1.0, t))
+        best = min(
+            best, math.hypot(location.x - (a.x + t * dx), location.y - (a.y + t * dy))
+        )
+    return best
 
 
 def _walk_to_junction(

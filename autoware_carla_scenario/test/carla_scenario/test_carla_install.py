@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import errno
 import fcntl
 import io
@@ -1404,6 +1405,39 @@ def test_a_nightly_by_date_is_the_last_one_built_that_day(
     nightlies: list[str], day: str
 ) -> None:
     assert carla_install.nightly_url(day) == f"{_DEV}20261124_{_NEW[:8]}.tar.gz"
+
+
+@pytest.mark.parametrize(
+    ("name", "day"),
+    [
+        ("20241203", datetime.date(2024, 12, 3)),
+        ("2024-12-03", datetime.date(2024, 12, 3)),
+        ("2024123", None),
+        ("1234512", None),
+        ("2026-1-24", None),
+        ("202611240", None),
+    ],
+)
+def test_only_a_date_of_the_documented_shape_is_a_day(
+    name: str, day: Optional[datetime.date]
+) -> None:
+    """A seven-digit commit is no date, though strptime() reads one (#2943)."""
+    assert carla_install._maybe_day(name) == day
+
+
+def test_a_seven_digit_nightly_commit_is_looked_up_as_a_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+
+    def commit(ref: str) -> tuple[str, datetime.date]:
+        asked.append(ref)
+        return "2024123" + "a" * 33, datetime.date(2026, 11, 20)
+
+    monkeypatch.setattr(carla_install, "_commit", commit)
+    monkeypatch.setattr(carla_install, "_exists", lambda url: True)
+    assert carla_install.nightly_url("2024123") == f"{_DEV}20261120_2024123a.tar.gz"
+    assert asked == ["2024123"]
 
 
 def test_a_nightly_by_commit(nightlies: list[str]) -> None:

@@ -350,8 +350,9 @@ defaults.
       speed it stops from within it (`v * tau + v² / (2 * decel)` = the
       visibility) -- and give each its own speed back when the weather lifts.
     - `sumo`: SUMO's own traffic (ambient and background vehicles), with each
-      vehicle's own `tau` and `decel`. Unset, `true`; `false` ignores the
-      visibility. See **Visibility** under [The SUMO backend](#the-sumo-backend).
+      vehicle's own `tau` and `decel`, and each driver's quantile of the
+      run's seed and its SUMO id (another seed, other drivers). Unset,
+      `true`; `false` ignores the visibility. See **Visibility** under [The SUMO backend](#the-sumo-backend).
     - `traffic_manager`: every vehicle it drives, with SUMO's default car's
       reaction (1 s) and braking (4.5 m/s²), the TrafficManager having
       neither, held as a percentage under its road's speed limit (never
@@ -783,9 +784,13 @@ log says why, once each time the entity becomes mesoscopic. The parts that are t
   mesoscopic model, cut down: a road lets a vehicle out once it has driven the
   road's length, first in first out, one per headway per lane, when the road
   ahead has room and the junction (an optional gate, a red light) lets it
-  through. It knows no simulator: a backend builds it from its own roads
-  (`MesoLink`), moves a vehicle in when it becomes mesoscopic and reads where
-  it is to decide when to bring it back.
+  through. Nobody overtakes within a road: a vehicle is held a jam spacing
+  behind the one `lanes` places ahead of it in the queue, so a faster one
+  catches a slower one up and follows it at its speed, and drives on from
+  there once that one leaves the model (#2928). It knows no simulator: a
+  backend builds it from its own roads (`MesoLink`), moves a vehicle in when
+  it becomes mesoscopic and reads where it is to decide when to bring it
+  back.
 - `traffic.sumo.mesosim.SumoMesoscopicTraffic` has the same interface over
   SUMO's own mesoscopic simulation: a second SUMO, started with `--mesosim`
   on the same network, whose vehicles are the ones taken out of the
@@ -1632,8 +1637,8 @@ was, so a mid-run fog change does not slow the traffic without one), and the
 backend holds each of SUMO's own vehicles (ambient and background)
 to the speed its driver keeps in that distance: the weather rules'
 `sight_speed` ([Weather rules](odd.md#weather-rules)), which reads the
-visibility, at the driver's own quantile (`visibility.driver_quantile`, from
-the vehicle's id), scaled to the vehicle's own `tau` (reaction time) and
+visibility, at the driver's own quantile (`visibility.driver_quantile` of the
+run's seed and the vehicle's SUMO id, #2924), scaled to the vehicle's own `tau` (reaction time) and
 `decel` (braking; `traffic.vehicles.reaction_time_s` and `decel` when set),
 and never above the speed it stops from within the visibility, `v * tau + v² /
 (2 * decel)` -- a default car in 50 m of fog drives at about 46-62 km/h, at

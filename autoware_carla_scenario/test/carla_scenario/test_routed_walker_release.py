@@ -8,6 +8,7 @@ walker to the first route's target and ``entity.walking`` stayed true.
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator, Optional
@@ -139,9 +140,9 @@ def _map() -> Iterator[None]:
 
 
 def _points(*s_values: float) -> list[Any]:
-    """Points on the walkway beside road 173, at each *s*."""
+    """Points on the walkway beside road 170, at each *s*."""
     return [
-        to_carla_world(OpenDrivePose(road_id="173", lane_id=-1, s=s, t=-4.0))
+        to_carla_world(OpenDrivePose(road_id="170", lane_id=-1, s=s, t=-4.0))
         for s in s_values
     ]
 
@@ -382,3 +383,70 @@ def test_a_new_walk_releases_the_controller_of_the_one_before(
     assert released == [9, 9]
     walk = entity.walk_path
     assert walk is not None and walk.length == pytest.approx(10.0)
+
+
+@pytest.mark.parametrize(("family", "most"), [("1", 10.0), ("0.10", 2.0)])
+def test_a_timed_walk_is_paced_up_to_the_servers_walker_limit(
+    scene: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    family: str,
+    most: float,
+) -> None:
+    """A walk timed faster than 2 m/s is paced up to what the server walks a
+    walker at -- 10 m/s on CARLA 1.0 -- not a fixed 2 m/s (#2905)."""
+    from autoware_carla_scenario import carla_release
+    from autoware_carla_scenario.actions._route_pacing import RoutePacer
+    from autoware_carla_scenario.conditions import TrajectoryTimeCondition
+    from autoware_carla_scenario.trajectory.model import TrajectoryTiming
+
+    monkeypatch.setattr(carla_release, "server_family", lambda: family)
+    limits: list[float] = []
+    speed = RoutePacer.speed
+
+    def spy(self: RoutePacer, *args: Any, **kwargs: Any) -> float:
+        bound = inspect.signature(speed).bind(self, *args, **kwargs)
+        limits.append(bound.arguments["limit"])
+        return speed(self, *args, **kwargs)
+
+    monkeypatch.setattr(RoutePacer, "speed", spy)
+    points = _east()
+    # 12 m due in 2 s: 6 m/s.
+    timed = Trajectory(
+        "fast",
+        [
+            TrajectoryVertex(
+                CarlaWorldPose(p.x, p.y, p.z, yaw=0.0),
+                advance=TrajectoryTimeCondition(i * 0.5),
+            )
+            for i, p in enumerate(points)
+        ],
+    )
+    route = RoutingAction(
+        "w1",
+        trajectory=timed,
+        time_reference=TrajectoryTiming(),
+        until=_Never(label="never"),
+        label="fast",
+    )
+    _run(route, scene.world, 5)
+    assert limits
+    assert set(limits) == {most}
+
+
+@pytest.mark.parametrize("factor", [True, False, -0.1, 1.5])
+def test_a_cross_factor_that_is_no_probability_is_refused(factor: Any) -> None:
+    """A boolean is no probability: ``True`` passed the 0..1 check and was
+    read as 1.0, always crossing away from crossings (#2905)."""
+    with pytest.raises(ValueError, match="cross_factor is a probability"):
+        RoutingAction(
+            "w1",
+            trajectory=Trajectory(
+                "east",
+                [
+                    TrajectoryVertex(CarlaWorldPose(0.0, 0.0, 0.0)),
+                    TrajectoryVertex(CarlaWorldPose(10.0, 0.0, 0.0)),
+                ],
+            ),
+            cross_factor=factor,
+            label="east",
+        )

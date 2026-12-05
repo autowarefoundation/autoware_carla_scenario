@@ -758,6 +758,47 @@ def test_a_lens_number_that_is_no_number_is_refused(key: str) -> None:
         DriverCameraLens(**lens)
 
 
+#: How a lens whose focal length is not positive is refused (#2916).
+_FOCAL = r"^lens\.angle_to_pixeldist_poly's linear coefficient \(the focal length.* must be positive, "
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        (
+            "linear_cde",
+            [0.0, 0.0, 0.0],
+            r"^lens\.linear_cde's c must be positive, got 0\.0$",
+        ),
+        (
+            "linear_cde",
+            [-1.0, 0.0, 0.0],
+            r"^lens\.linear_cde's c must be positive, got -1\.0$",
+        ),
+        ("angle_to_pixeldist_poly", [0.0, 0.0, 500.0], _FOCAL + r"got 0\.0$"),
+        ("angle_to_pixeldist_poly", [0.0, -500.0], _FOCAL + r"got -500\.0$"),
+        ("angle_to_pixeldist_poly", [500.0], _FOCAL + r"got 0\.0$"),
+    ],
+)
+def test_a_singular_lens_is_refused(key: str, value: list[float], message: str) -> None:
+    """A lens whose columns collapse or mirror (``c`` not positive), or whose
+    focal length is not positive, is refused naming the key (#2916), not
+    left to the T4 fit's divide by zero or LAPACK error."""
+    from autoware_carla_scenario.driver.base import DriverCameraLens
+
+    lens: dict[str, Any] = {
+        "principal_point": [480.0, 302.0],
+        "pixeldist_to_angle_poly": [0.0, 0.002],
+        "angle_to_pixeldist_poly": [0.0, 500.0],
+        "max_angle": 1.5,
+        "linear_cde": [1.0, 0.0, 0.0],
+    }
+    DriverCameraLens.from_mapping(lens)
+    lens[key] = value
+    with pytest.raises(ValueError, match=message):
+        DriverCameraLens.from_mapping(lens)
+
+
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
 @pytest.mark.parametrize(
     "key",

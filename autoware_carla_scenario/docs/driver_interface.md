@@ -298,9 +298,9 @@ driver:
 | `model` | `ftheta`, NVIDIA's F-theta model: the only one |
 | `principal_point` | `[x, y]` in pixels (the centre of the top-left pixel is (0, 0)) |
 | `pixeldist_to_angle_poly` | Radius from the principal point (pixels) to the angle from the optical axis (radians); coefficients from the constant term up |
-| `angle_to_pixeldist_poly` | Its inverse, the angle to the radius |
+| `angle_to_pixeldist_poly` | Its inverse, the angle to the radius; its linear coefficient, the focal length (pixels per radian at the centre), must be positive |
 | `max_angle` | The largest angle the lens sees (radians) |
-| `linear_cde` | `[c, d, e]`: `[[c, d], [e, 1]]` maps the radial offset to pixels |
+| `linear_cde` | `[c, d, e]`: `[[c, d], [e, 1]]` maps the radial offset to pixels; `c` must be positive |
 | `reference_poly` | Which polynomial defines the lens: `pixeldist_to_angle` (default) or `angle_to_pixeldist` |
 
 The policy is sent the lens as alpasim's `FthetaCameraParam`, in place of the

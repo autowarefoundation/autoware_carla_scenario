@@ -898,9 +898,9 @@ def _waypoint_at(carla_map: Any, road_id: int, lane_id: int, s: float) -> Any:
 
 
 def test_the_band_carla_s_point_query_misses_is_on_the_road(fixture_map: Any) -> None:
-    """Road 98 lane 2 at s = 50: CARLA's point query finds no lane 1.45 to
+    """Road 101 lane 2 at s = 50: CARLA's point query finds no lane 1.45 to
     1.65 m right of its centre, next to the lane beside it."""
-    waypoint = _waypoint_at(fixture_map, 98, 2, 50.0)
+    waypoint = _waypoint_at(fixture_map, 101, 2, 50.0)
     frames = _across(waypoint, [0.0, 0.5, 1.0, 1.6, 2.2, 3.25])
     series = evaluate_metrics(
         frames, fixture_map, [OFFROAD, MIN_DISTANCE_TO_LANE_BOUNDARY_M, WRONG_LANE]
@@ -915,8 +915,8 @@ def test_the_band_carla_s_point_query_misses_is_on_the_road(fixture_map: Any) ->
 
 
 def test_beyond_the_road_s_outer_edge_is_still_off(fixture_map: Any) -> None:
-    # Road 246's lane 1 at s = 15: no lane of any type is to its right.
-    outer = _waypoint_at(fixture_map, 246, 1, 15.0)
+    # Road 257's lane 1 at s = 15: no lane of any type is to its right.
+    outer = _waypoint_at(fixture_map, 257, 1, 15.0)
     assert outer.get_right_lane() is None
     half = outer.lane_width / 2.0
     # The ego's right side 0.3 m, 1 m and 3 m past the outer lane's edge, and
@@ -982,7 +982,7 @@ def _along_lane(carla_map: Any, road_id: int, lane_id: int) -> list[Any]:
     return path
 
 
-@pytest.mark.parametrize("road_id", [429, 561, 626, 640, 656])
+@pytest.mark.parametrize("road_id", [436, 573, 641, 655, 673])
 def test_along_a_junction_s_connector_is_the_right_way(
     fixture_map: Any, road_id: int
 ) -> None:
@@ -1004,7 +1004,7 @@ def test_along_a_junction_s_connector_is_the_right_way(
     assert 1.0 not in series[WRONG_LANE].values
 
 
-@pytest.mark.parametrize("road_id", [561, 626, 640, 656])
+@pytest.mark.parametrize("road_id", [573, 641, 655, 673])
 def test_along_a_junction_s_connector_is_inside_its_lane(
     fixture_map: Any, road_id: int
 ) -> None:
@@ -1044,9 +1044,9 @@ def test_along_a_junction_s_connector_is_inside_its_lane(
 
 
 def test_across_a_junction_lane_has_no_lane_boundary(fixture_map: Any) -> None:
-    """The ego across connector 561, where no lane under its centre runs
+    """The ego across connector 573, where no lane under its centre runs
     within 45 degrees of its axis, follows no lane to be measured against."""
-    waypoint = min(_along_lane(fixture_map, 561, 1), key=lambda w: abs(w.s - 9.0))
+    waypoint = min(_along_lane(fixture_map, 573, 1), key=lambda w: abs(w.s - 9.0))
     location = waypoint.transform.location
     frames = [
         _ego_frame(
@@ -1066,21 +1066,14 @@ def test_across_a_junction_lane_has_no_lane_boundary(fixture_map: Any) -> None:
 
 
 def test_turned_off_its_junction_lane_is_still_measured(fixture_map: Any) -> None:
-    """The ego turned 40 degrees off connector 486 where it starts, over
-    connector 487, which turns about 50 degrees from its axis: its own lane
+    """The ego turned 40 degrees off connector 495 where it starts, over
+    connector 496, which turns about 50 degrees from its axis: its own lane
     runs within 45 degrees of it, and it is measured against that, not read
-    as following no lane, however little closer than 487 its lane runs."""
-    waypoint = min(_along_lane(fixture_map, 486, 1), key=lambda w: abs(w.s))
-    location = waypoint.transform.location
-    frames = [
-        _ego_frame(
-            0,
-            location.x,
-            location.y,
-            location.z,
-            waypoint.transform.rotation.yaw + 40.0,
-        )
-    ]
+    as following no lane, however little closer than 496 its lane runs."""
+    waypoint = min(_along_lane(fixture_map, 495, 1), key=lambda w: abs(w.s))
+    # 0.2 m into its lane: on its centre, the box's front corner is on the
+    # road's outer edge, where a centimetre puts it off the road.
+    frames = _across(waypoint, [-0.2], yaw=40.0)
     series = evaluate_metrics(
         frames, fixture_map, [MIN_DISTANCE_TO_LANE_BOUNDARY_M, OFFROAD]
     )
@@ -1092,7 +1085,7 @@ def test_turned_off_its_junction_lane_is_still_measured(fixture_map: Any) -> Non
 
 
 def test_against_a_road_s_lane_is_still_the_wrong_way(fixture_map: Any) -> None:
-    waypoint = _waypoint_at(fixture_map, 98, 2, 50.0)
+    waypoint = _waypoint_at(fixture_map, 101, 2, 50.0)
     series = evaluate_metrics(
         _across(waypoint, [0.0], yaw=180.0), fixture_map, [WRONG_LANE]
     )

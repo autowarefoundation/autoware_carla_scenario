@@ -223,21 +223,30 @@ The rule applies to:
   `argparse.Namespace`): in that `repr()`, the value of `'password': ...` or
   `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
   the text kept;
-- the event's contexts (the run's overrides, such as `db.password=...`);
+- the event's contexts (the run's overrides, such as `db.password=...`) and
+  its `sys.argv`, each argument whole as `context.json` below: an unquoted
+  `db.password=correct horse battery`, which Hydra takes, is no longer sent
+  as `[Filtered] horse battery` (#2937);
 - the sent `context.json` and `repro.sh`: an argument or override whose key,
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
   the sent `repro.sh`, written again from that, says to put the values back;
-- the breadcrumbs' messages, and the sent `log.txt`: a `name=value`, a
-  `repr()` pair as above, or a `name: value` (whose value runs to the end of
-  the line) named like a secret, such as a logged `db.password=...` of a
-  sweep case;
+- the breadcrumbs' messages, the message of a captured log record, the
+  event's exception messages, and the sent `log.txt` and `traceback.txt`
+  (an exception's message can quote an override; a traceback line naming an
+  exception class like a secret, `TokenError: ...`, is cut there too): a
+  `name=value` (whose value runs to the next ` name=` on
+  the line, or its end; quoted, as `shlex.join` or a list's `repr()` writes
+  an override with a space, to the closing quote -- a secret that itself
+  holds ` word=` is cut there), a `repr()` pair
+  as above, or a `name: value` (whose value runs to the end of the line)
+  named like a secret, such as a logged `db.password=...` of a sweep case;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` (a config that holds none is written as composed).
 
 It filters the event once, before it is written, so `event.json` and the
 sent event are filtered alike, and `config.yaml` is the same file written
-and sent. The `log.txt`, `context.json` and `repro.sh` written to disk, including those
+and sent. The `log.txt`, `traceback.txt`, `context.json` and `repro.sh` written to disk, including those
 of a native-crash report (which is never sent), keep the arguments as given,
 so they can run the case again.
 

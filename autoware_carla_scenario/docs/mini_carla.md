@@ -1,0 +1,106 @@
+# mini-carla as the Simulator
+
+A run can start [mini-carla](https://pypi.org/project/mini-carla/) instead of
+CARLA UE5: a CARLA-compatible traffic simulator without rendering, written in
+Rust and released with typesafe_carla (its `simulator/`). Actors are bounding
+boxes that move kinematically on the OpenDRIVE road surface, so a scenario
+that needs no camera or LiDAR runs in seconds, on any Linux x86_64 or aarch64
+machine, without a GPU or a CARLA installation.
+
+## Selecting it
+
+Install the `mini-carla` extra, then pick the backend in the config:
+
+```bash
+uv pip install "autoware-carla-scenario[mini-carla]"
+```
+
+```bash
+uv run scenario scenario=cut_in/left map=nishishinjuku server=mini_carla
+```
+
+`server=mini_carla` is the local server settings (`server/localhost.yaml`)
+with `server.backend: mini_carla`; `server.backend=mini_carla` on the command
+line, or in a scenario's YAML, does the same:
+
+```yaml
+server:
+  backend: mini_carla       # carla (default) | mini_carla
+  mini_carla_maps_dir: null # more <Name>.xodr maps it offers
+```
+
+Like a CARLA server, a simulator that already answers at
+`server.host`:`server.port` is reused; otherwise the run starts mini-carla
+there and stops it when it ends (a batch keeps one for all its cases).
+
+## Versions
+
+mini-carla is released with typesafe-carla under the same version and tested
+against that client only. The framework pins both to one release (the
+dependency and the `mini-carla` extra), and a run refuses a mini-carla whose
+version differs from the installed typesafe-carla's. Bump them together.
+
+`MINI_CARLA_BIN` names another executable (a source build, `cargo build
+--release` in typesafe_carla's `simulator/`); the version is then not
+checked.
+
+## The client
+
+mini-carla speaks LibCarla **ue58-dev**'s RPC, whose world snapshot the CARLA
+1.0 client (the framework's default) cannot read. `scenario` reads
+`server.backend` before it starts anything and, for mini-carla, starts itself
+again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded when
+typesafe_carla is first imported). A program that drives the framework itself,
+or a pytest suite, sets the variable before anything imports typesafe_carla:
+
+```bash
+TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run pytest ...
+```
+
+and the server manager refuses another client with that advice.
+
+## Maps
+
+mini-carla runs a map's OpenDRIVE, so a map config written for CARLA runs on
+it unchanged:
+
+- a **CARLA town** (`map.name: Town10HD_Opt`, ...): mini-carla downloads the
+  town's OpenDRIVE from CARLA's content repository the first time it loads it,
+  checks it against its SHA-256 and caches it (`~/.cache/mini-carla`,
+  `MINI_CARLA_CACHE_DIR`). Fetch the towns ahead of time, e.g. for an offline
+  machine, with `mini-carla --fetch-carla-maps Town10HD_Opt` and run with
+  `MINI_CARLA_OFFLINE=1`;
+- a **content pack** (`map.pack`, [content_packs.md](content_packs.md)): the
+  pack is fetched, verified and deployed as for CARLA, and mini-carla mounts it
+  through the same content pack API (`mount_content_pack`), then loads the
+  map's OpenDRIVE that the pack's `carla-pack.json` names. A pack map without
+  one cannot be loaded;
+- a map given as an **`.xodr`** -- `map.xodr_path`, or the one a
+  `map.directory` or a `map.source` repository ships: served under `map.name`,
+  so `load_world(map.name)` loads it as on CARLA, whether or not
+  `map.overwrite_xodr` is set (nothing is installed into a CARLA
+  installation);
+- `map.name: GridTown`, mini-carla's built-in town (3x3 junctions, traffic
+  lights, sidewalks, hills).
+
+`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. See
+mini-carla's own
+[Maps](https://github.com/hakuturu583/typesafe_carla/blob/main/simulator/README.md#maps)
+for the details.
+
+## What it does not do
+
+- Cameras, LiDARs, radars, depth and semantic images: refused at spawn time.
+  A driver policy with sensors, `t4.enabled` and carla_canvas need CARLA.
+- The recorder: the run logs that there is no replay log and goes on.
+- Its blueprint library is CARLA 0.9/0.10's: `vehicle.mini.cooper`, the
+  framework's default ego, is missing (`vehicle.mini.cooper_s` and
+  `vehicle.lincoln.mkz` are there), so set `ego.vehicle_type` and the
+  scenario's NPC types to one it has.
+- No physics engine: vehicles follow a kinematic bicycle model, so dynamics
+  (tire grip, collisions' impulses) are approximate. Use it to iterate on a
+  scenario's logic and sweeps, and CARLA for the verdicts that depend on
+  vehicle dynamics or perception.
+
+The Traffic Manager runs in the client, so `traffic.backend=traffic_manager`
+works as on CARLA.

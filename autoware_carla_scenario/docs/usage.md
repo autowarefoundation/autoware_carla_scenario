@@ -694,10 +694,16 @@ case's job directory and overrides. `scenario-gate` counts a planned case
 that left no gate record, no marker and no result as one that never ran, so
 a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. A sweep
 run again into the same directory (with `--resume-from` too) merges its plan
-into the one there, keeping the cases it skips. The viewer lists the job
-directories and ignores the plan. Hydra's basic sweeper creates each job
-directory only as it reaches the case and writes no plan: a basic sweep
-killed mid-run leaves no trace of the cases it never reached
+into the one there, keeping the cases it skips. Each entry records when it
+was planned, and a marker, record or result older than that is an earlier
+sweep's: a case the rerun never reached counts as never run (#2922). The
+time is the plan file's, on the file system's clock; a clock stepping back,
+or a file system whose clients set the times (NFS with skew, Lustre), can
+only make a case that ran count as never run, which refuses the set. The
+viewer lists the job directories and ignores the plan. Hydra's basic
+sweeper creates each job directory only as it reaches the case and writes
+no plan: a basic sweep killed mid-run leaves no trace of the cases it never
+reached
 ([Gate](gate.md#cases-that-raised-no-record-so-the-set-is-refused)).
 
 A case that timed out or crashed had no chance to stop the CARLA server it
@@ -1042,6 +1048,12 @@ sweep:
   `scenario-expand scenario=ccrs ++sweep.case_tags_filter=[standard]`.
 - An override of the run may not set a key the grid sets (refused, naming
   it); filter the grid instead.
+- Nor may the cases: a grid key a `sweep.bindings` entry or a route match
+  also sets is refused, and so is a `derived` term that reads one (the
+  lanelet target, a binding's key, a route's `ego.spawn_*`, `ego.goal_*` or
+  `scenario.route.*`): the grid is laid
+  out before those cases, so the term would read the config's value, not the
+  case's. `sweep.relations` and `sweep.tags` read the case's own values.
 
 Refused before anything is expanded, naming the key: an empty or non-number
 `values` list or a repeated value (two values that round alike to 1e-9 too,
@@ -1163,7 +1175,7 @@ uv run scenario scenario=intersection_passing/straight \
   ego.initial_speed_kmh=30.0
 
 # Override scenario-specific parameters
-uv run scenario scenario=intersection_passing/straight scenario.timeout_seconds=15.0
+uv run scenario scenario=intersection_passing/straight scenario.timeout_seconds=30.0
 
 # Change Traffic Manager port
 uv run scenario scenario=intersection_passing/straight traffic_manager.port=8200
@@ -1350,6 +1362,8 @@ Defines the default config group composition:
 |-----------|------|---------|-------------|
 | `server.host` | str | `localhost` | CARLA server hostname; a non-blank string. CARLA is launched only for a local host ([installation.md](installation.md#carla-simulator)); at any other the server must already be listening |
 | `server.port` | int | `2000` | CARLA server port |
+| `server.backend` | str | `carla` | The simulator a run starts when none answers at `server.host`:`server.port`: `carla` (CARLA UE5) or `mini_carla`, the rendering-free simulator of the `mini-carla` extra, which runs the map's OpenDRIVE: a CARLA town's (downloaded), a content pack's (the pack is mounted on it), the map directory's or `map.xodr_path` (`server=mini_carla` selects it too; [mini_carla.md](mini_carla.md)) |
+| `server.mini_carla_maps_dir` | str | `null` | With `backend: mini_carla`, a directory of more `<Name>.xodr` maps the simulator offers by name, besides the run's map, `GridTown`, CARLA's towns and mounted packs' maps |
 | `server.cooldown_seconds` | float | `2.0` | Wait time (seconds) between consecutive scenario runs; a finite number, `0` or more (`0`: none; `null`: the default) |
 | `server.cooldown_max_retries` | int | `0` | Maximum retries of a run that raised (not of one that ran and failed); a whole number, `0` or more (`2.0` is 2; `1.9` or `true` is refused) |
 | `server.max_tick_rate_hz` | float | `null` | Upper bound (Hz) on how fast the run ticks the world, or `null` for as fast as the server allows; a finite number above `0` (`20` is real time at the 0.05 s step, which `ego.entity=ros2` wants: [ROS 2](ros2.md#timing)) |
@@ -1856,7 +1870,7 @@ Tests that the ego vehicle correctly stops at a red light and proceeds after gre
 | `scenario.timeout_after_green_seconds` | float \| null | null | null | The timeout counted from the green instead: `light_switch_delay_seconds` plus this, in place of `timeout_seconds`, overrides included. Must be above 0.5 s (`GREEN_DEPARTURE_CHECK_SECONDS`). `null` uses `timeout_seconds` |
 | `scenario.stop_line_distance_m` | float \| null | null | null | Moves the ego along its lane so that its front bumper starts this many metres before the stop line ahead. `null` leaves the spawn pose as it is |
 | `scenario.stop_zone_min_m` | float | `0.0` | `0.0` | Near end of the stop zone: metres before the stop line, as the `stop_line_distance_m` measure reads it |
-| `scenario.stop_zone_max_m` | float | `3.0` | `3.0` | Far end of the stop zone; standing still farther back until the green fails the run |
+| `scenario.stop_zone_max_m` | float | `5.0` | `5.0` | Far end of the stop zone; standing still farther back until the green fails the run |
 | `scenario.stop_line_tolerance_m` | float | `0.0` | `0.0` | How far the front bumper may pass the stop line on red before the run fails for running the red; that far past counts as at the line for the stop zone |
 | `scenario.standstill_seconds` | float | `0.5` | `0.5` | How long the ego has to stand still in the stop zone, before the green, for it to count as stopped there (latched once it has) |
 | `scenario.standstill_speed_mps` | float | `0.1` | `0.1` | Speed (m/s) at or below which the ego stands still |

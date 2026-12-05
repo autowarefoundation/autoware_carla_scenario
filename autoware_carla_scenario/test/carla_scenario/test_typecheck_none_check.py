@@ -1669,6 +1669,57 @@ def test_a_valid_or_doubtful_string_formatting_is_left_alone(tmp_path: Path) -> 
     assert {f.kind for f in findings} == {"str-format"}
 
 
+@pytest.mark.parametrize("separator", ["\f", "\v", "\x85", "\u2028", "\u2029"])
+def test_a_string_formatting_after_a_line_separator_splitlines_breaks_at_is_found(
+    tmp_path: Path, separator: str
+) -> None:
+    # str.splitlines() breaks at these, the tokenizer does not (#2949).
+    module = tmp_path / "sep_mod.py"
+    module.write_text(
+        f"import os\n# a{separator}b\n\ndef f() -> None:\n    y = 1\n"
+        '    x = "%d" % (1, 2)\n',
+        encoding="utf-8",
+    )
+    findings = run_none_check([module])
+    assert [(f.line, f.code) for f in findings] == [(6, "str-format")]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        b'x = "\xc3\xa9%d\xc3\xa9" % (1, 2)\n',
+        b'y = "\xe3\x81\x82" + "%d" % (1, 2)\n',
+        b'\xef\xbb\xbfimport os\nx = "%d" % (1, 2)\n',
+        b'x = "\f%d\xe2\x80\xa8" % (1, 2)\n',
+    ],
+)
+def test_a_string_formatting_after_non_ascii_text_or_a_bom_is_found(
+    tmp_path: Path, source: bytes
+) -> None:
+    # mypy counts the column in UTF-8 bytes, and ast.parse refuses a BOM
+    # left in the text (#2949).
+    module = tmp_path / "text_mod.py"
+    module.write_bytes(source)
+    findings = run_none_check([module])
+    assert [f.code for f in findings] == ["str-format"]
+
+
+def test_a_doubtful_formatting_after_non_ascii_text_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    # mypy reports "abc" % d at byte 51; the valid "%s %s" % (1, 2) starts at
+    # character 50 of the same line, and must not be taken for it (#2949).
+    module = tmp_path / "mixed_mod.py"
+    module.write_text(
+        "def f(d: dict[str, int]) -> object:\n"
+        '    r = (["\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9'
+        '\u00e9\u00e9\u00e9\u00e9", "abc" % d], "%s %s" % (1, 2))\n'
+        "    return r\n",
+        encoding="utf-8",
+    )
+    assert run_none_check([module]) == []
+
+
 @pytest.mark.parametrize(
     ("code", "message", "expected"),
     [

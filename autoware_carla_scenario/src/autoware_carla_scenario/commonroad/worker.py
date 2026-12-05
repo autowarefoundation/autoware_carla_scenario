@@ -217,11 +217,20 @@ class CommonRoadWorker:
                 # The write is under it too: a worker that stops reading
                 # blocks a request longer than the pipe's buffer (#2774).
                 deadline = None if timeout is None else time.monotonic() + timeout
+                pipe_broken = False
                 with self._write_lock:
                     try:
                         sent = self._write_all(
                             process.stdin, encoded.encode("utf-8"), deadline
                         )
+                    except BrokenPipeError:
+                        # The worker exited (or closed its input) after the
+                        # check above, before it read the request: reported
+                        # below as an output that ended, with its exit
+                        # status (#2938).
+                        self._close_if_closing(process.stdin)
+                        sent = True
+                        pipe_broken = True
                     except (OSError, ValueError):
                         self._close_if_closing(process.stdin)
                         raise
@@ -238,7 +247,14 @@ class CommonRoadWorker:
                     )
                 with self._read_lock:
                     try:
-                        line = self._read_line(process.stdout, deadline)
+                        # A worker whose input broke was sent no whole
+                        # request: what it wrote is no answer, so its output
+                        # is not read.
+                        line = (
+                            ""
+                            if pipe_broken
+                            else self._read_line(process.stdout, deadline)
+                        )
                     except (OSError, ValueError):
                         self._close_if_closing(process.stdout)
                         raise

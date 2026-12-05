@@ -1865,6 +1865,67 @@ def test_an_unclosed_quoted_value_does_not_eat_the_next_pair() -> None:
     )
 
 
+def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hydra takes `db.password=correct horse battery` unquoted: the event's
+    run context and sys.argv sent `[Filtered] horse battery` (#2937)."""
+    argv = ["scenario", "scenario=cut_in/left", "db.password=correct horse battery"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with _installed(tmp_path, monkeypatch, argv):
+        with crash_report.run_context(
+            tmp_path / "run", overrides=argv[1:], config_yaml="a: 1\n"
+        ):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    sent = (report / "event.json").read_text()
+    assert "horse" not in sent and "battery" not in sent
+    assert "db.password=[Filtered]" in sent
+    event = {"extra": {"sys.argv": list(argv)}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"][2] == "db.password=[Filtered]"
+    # The message of a captured log record is scrubbed as the log is.
+    logged = {"extra": {"message": "boom db.password=correct horse battery"}}
+    crash_report._scrub_event(logged)
+    assert logged["extra"]["message"] == "boom db.password=[Filtered]"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        (
+            "overrides db.password=correct horse battery",
+            "overrides db.password=[Filtered]",
+        ),
+        ("+api_token=abc,def", "+api_token=[Filtered]"),
+        ("user=bob\npassword=a b\nnext=1", "user=bob\npassword=[Filtered]\nnext=1"),
+        (
+            "case db.password=correct horse battery seed=3",
+            "case db.password=[Filtered] seed=3",
+        ),
+        # Quoted, as shlex.join or a list's repr writes it: to the quote.
+        (
+            "Submitting: sbatch run 'db.password=correct horse battery' x=1",
+            "Submitting: sbatch run 'db.password=[Filtered]' x=1",
+        ),
+        (
+            "overrides: ['db.password=correct horse battery', 'x=1']",
+            "overrides: ['db.password=[Filtered]', 'x=1']",
+        ),
+        (
+            '{"overrides": ["db.password=correct horse battery"]}',
+            '{"overrides": ["db.password=[Filtered]"]}',
+        ),
+        # A comparison is no assignment.
+        ("assert token==expected failed", "assert token==expected failed"),
+    ],
+)
+def test_a_secret_assignment_of_the_log_is_filtered_to_its_line_s_end(
+    text: str, want: str
+) -> None:
+    assert crash_report._scrub_log_text(text) == want
+
+
 def test_a_config_that_is_no_mapping_has_its_secret_lines_filtered() -> None:
     text = "- password: leak\n- author: kept\n"
     assert crash_report._scrubbed_config_yaml(text) == (
@@ -1990,3 +2051,136 @@ def test_a_case_whose_config_selects_slurm_is_run_again_here() -> None:
         "scenario=s",
         "launcher=local",
     ]
+
+
+def test_a_secret_quoted_by_an_exception_is_sent_filtered_and_written_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exception's message can quote an override: the sent traceback.txt
+    and the event's exception value filter it, the written traceback.txt
+    keeps it (#2939)."""
+    from sentry_sdk.transport import Transport
+
+    sent: list[Any] = []
+
+    class Recorder(Transport):
+        def capture_envelope(self, envelope: Any) -> None:
+            sent.append(envelope)
+
+    with _installed(tmp_path, monkeypatch):
+        sentry_sdk.get_client().transport.upstream = Recorder()  # type: ignore[union-attr]
+        report = crash_report.capture(_caught("bad db.password=HUNTER5 here"))
+    assert report is not None
+    assert "db.password=HUNTER5" in (report / "traceback.txt").read_text()
+    (envelope,) = sent
+    for item in envelope.items:
+        assert b"HUNTER5" not in item.get_bytes(), item.headers
+    files = {
+        item.headers["filename"]: item.get_bytes().decode()
+        for item in envelope.items
+        if item.type == "attachment"
+    }
+    assert "bad db.password=[Filtered]" in files["traceback.txt"]
+    (value,) = envelope.get_event()["exception"]["values"]
+    assert value["value"] == "bad db.password=[Filtered]"
+
+
+def test_a_long_dotted_log_line_is_scrubbed_in_linear_time() -> None:
+    """_LOG_NAME no longer starts a match inside a dotted name (#2939)."""
+    import time
+
+    for line in (
+        "a." * 40000,
+        "a-" * 40000,
+        "a." * 40000 + "password=leak",
+    ):
+        start = time.monotonic()
+        scrubbed = crash_report._scrub_log_text(line)
+        assert time.monotonic() - start < 2.0
+        assert "leak" not in scrubbed
+
+
+def test_a_log_line_of_signs_is_scrubbed_in_linear_time() -> None:
+    """A run of ``+`` and ``~`` no longer starts a match after each of its
+    signs, each scanning the rest of the run (#2948)."""
+    import time
+
+    for line in (
+        "+~" * 40000,
+        "~+" * 40000,
+        "+~-" * 30000,
+        "+~" * 40000 + "a",
+        "+~" * 40000 + "password=leak",
+        "x " + "+~" * 40000 + "db.password=leak",
+    ):
+        start = time.monotonic()
+        scrubbed = crash_report._scrub_log_text(line)
+        assert time.monotonic() - start < 2.0
+        assert "leak" not in scrubbed
+
+
+#: The pattern _log_assignments() reads as, in linear time (#2948).
+_OLD_LOG_ASSIGN = r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)"
+
+
+def test_log_assignments_finds_what_the_pattern_finds() -> None:
+    """Every ``name=`` the pattern found, at the same place, with the same
+    quote and name, in lines of the characters that decide them (``\\w``
+    among them a Unicode one, and a Kelvin sign, which ``lower()`` makes an
+    ASCII ``k``, a superscript two, which is one, and a combining accent,
+    which is not)."""
+    import random
+    import re
+
+    pattern = re.compile(_OLD_LOG_ASSIGN)
+    alphabet = list("+~-=_aZk.'\"/@ 9\u00e9\u212a\u0130\u00b2\u0301\t,:x")
+    rng = random.Random(2948)
+    for _ in range(20000):
+        line = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
+        want = [
+            (m.start(), m.end(), m.group(1), m.group(2)) for m in pattern.finditer(line)
+        ]
+        assert crash_report._log_assignments(line) == want, line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "a~----db.password=leak",
+        "+~db.password=leak",
+        "x ++db.password=leak",
+        "'--db.password=le ak'",
+        'run "~token=leak"',
+    ],
+)
+def test_a_signed_secret_name_in_a_log_line_is_filtered(line: str) -> None:
+    assert "leak" not in crash_report._scrub_log_text(line)
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("--password: x", "--password: [Filtered]"),
+        ("key=val --password: x", "key=val --password: [Filtered]"),
+        ("--db.password: x", "--db.password: [Filtered]"),
+        (".password: x", ".password: [Filtered]"),
+        ("- password: x", "- password: [Filtered]"),
+        ("db.password: x", "db.password: [Filtered]"),
+        ("x-api-token: y", "x-api-token: [Filtered]"),
+        ("----password: x", "----password: [Filtered]"),
+        ("----password=a b", "----password=[Filtered]"),
+        ("bad line '--password: hunter2'", "bad line '--password: [Filtered]"),
+        ("x+password: y", "x+password: [Filtered]"),
+        ("b'db.password: x'", "b'db.password: [Filtered]"),
+        ("x'--password: x", "x'--password: [Filtered]"),
+        ("x 1.password: x", "x 1.password: [Filtered]"),
+        ("2fa-token: x", "2fa-token: [Filtered]"),
+        ("a+----password: x", "a+----password: [Filtered]"),
+        ("a.session: x", "a.session: [Filtered]"),
+        ("author: kept", "author: kept"),
+        ("max_tokens+x: kept", "max_tokens+x: kept"),
+        ("\u0130-auth: x", "\u0130-auth: [Filtered]"),
+    ],
+)
+def test_a_secret_name_after_a_dash_or_dot_is_filtered(text: str, want: str) -> None:
+    assert crash_report._scrub_log_text(text) == want

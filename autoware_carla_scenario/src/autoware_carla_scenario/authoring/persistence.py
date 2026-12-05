@@ -168,6 +168,30 @@ class DocumentDumper(_SafeDumper):  # type: ignore[misc,valid-type]
 DocumentDumper.add_implicit_resolver(_INT_TAG, _INT_PATTERN, list("-+0123456789"))
 
 
+#: How deep a document read by :func:`load_yaml` may nest its mappings and
+#: sequences.  PyYAML's C composer recurses on the C stack without a limit,
+#: and crashes the process (a segmentation fault) some ten thousand levels
+#: down on the main thread, and below this limit on a thread with less than
+#: some 400 KiB of stack (glibc gives a thread 8 MiB); no document nests
+#: more than a few dozen.
+MAX_YAML_NESTING = 1000
+
+
+def _nests_too_deep(text: str) -> bool:
+    """Whether the YAML *text* nests deeper than :data:`MAX_YAML_NESTING`,
+    told from the parser's events, which do not recurse, before the composer
+    that does reads it (#2957)."""
+    depth = 0
+    for event in yaml.parse(text, Loader=DocumentLoader):
+        if isinstance(event, (yaml.SequenceStartEvent, yaml.MappingStartEvent)):
+            depth += 1
+            if depth > MAX_YAML_NESTING:
+                return True
+        elif isinstance(event, (yaml.SequenceEndEvent, yaml.MappingEndEvent)):
+            depth -= 1
+    return False
+
+
 def load_yaml(text: str) -> Any:
     """Return the YAML *text* as Python data, read as a document is read.
 
@@ -178,15 +202,21 @@ def load_yaml(text: str) -> Any:
         yaml.YAMLError: If *text* is not YAML, repeats a key in a mapping
             (#2771), or holds a value Python cannot build: an integer longer
             than ``sys.get_int_max_str_digits()`` allows, a date that is no
-            date, nesting deeper than the recursion limit.  The constructors
+            date, nesting deeper than the recursion limit, or than
+            :data:`MAX_YAML_NESTING` (#2957).  The constructors
             raise ``ValueError`` (or ``RecursionError``) for those, which
             every caller here -- the editor's forms, the draft store -- would
             otherwise let escape as a 500 (#1963).
     """
     try:
-        return yaml.load(text, Loader=DocumentLoader)  # noqa: S506 - a SafeLoader
+        too_deep = _nests_too_deep(text)
+        if not too_deep:
+            return yaml.load(text, Loader=DocumentLoader)  # noqa: S506 - a SafeLoader
     except (ValueError, RecursionError) as exc:
         raise yaml.YAMLError(f"cannot be read: {exc}") from exc
+    raise yaml.YAMLError(
+        f"cannot be read: it nests deeper than {MAX_YAML_NESTING} levels"
+    )
 
 
 logger = logging.getLogger(__name__)
