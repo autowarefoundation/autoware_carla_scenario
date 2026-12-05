@@ -1854,6 +1854,22 @@ def test_tick_multiple_refuses_a_value_that_is_not_finite(seconds: float) -> Non
         tick_multiple(seconds, "t4scene.step_s")
 
 
+@pytest.mark.parametrize("seconds", [1e308, -1e308, 9e306])
+def test_tick_multiple_refuses_a_value_whose_tick_count_is_not_finite(
+    seconds: float,
+) -> None:
+    """A finite value so large that its count of ticks overflows to infinity
+    is refused as infinity is, not with round()'s OverflowError."""
+    from autoware_carla_scenario.constants import tick_multiple
+
+    with pytest.raises(
+        ValueError,
+        match=rf"^t4scene\.step_s={re.escape(str(seconds))} is not a positive "
+        r"multiple of the 0\.05 s tick$",
+    ):
+        tick_multiple(seconds, "t4scene.step_s")
+
+
 @pytest.mark.parametrize("override", ["inf", "nan"])
 def test_the_run_check_refuses_a_step_that_is_not_finite(override: str) -> None:
     """#1384: refused as a RunConfigError naming the key, as a lanelet sweep and
@@ -1958,7 +1974,7 @@ def test_cli_refuses_a_distance_that_is_not_positive_and_finite(
     assert not (tmp_path / f"Run{SCENE_SUFFIX}").exists()
 
 
-@pytest.mark.parametrize("override", ["0", "-0.1", "0.07", "nan", "inf"])
+@pytest.mark.parametrize("override", ["0", "-0.1", "0.07", "nan", "inf", "1e308"])
 def test_cli_refuses_a_step_that_is_not_a_multiple_of_the_tick(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], override: str
 ) -> None:
