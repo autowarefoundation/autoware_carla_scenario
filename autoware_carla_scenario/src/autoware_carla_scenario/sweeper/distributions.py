@@ -107,7 +107,8 @@ class NormalDistribution:
 
     With ``low`` and/or ``high`` it is truncated to ``[low, high]``: drawn from
     the normal's own shape inside the bounds, never clipped to them.  An
-    infinite bound is no bound.
+    infinite bound is no bound.  Only a draw too large for a float (a ``std``
+    near the float maximum) is clamped, to the largest finite float.
     """
 
     mean: float
@@ -154,7 +155,8 @@ class NormalDistribution:
         p = min(max(rng.uniform(lo, hi), 1e-300), 1.0 - 1e-16)
         value = self.mean + sign * self.std * _STANDARD.inv_cdf(p)
         # Rounding at a bound may step a hair outside it; and a huge std
-        # overflows ``value`` to an infinity, which no parameter takes.
+        # overflows ``value`` to an infinity, which no parameter takes: a clamp
+        # of last resort, which piles those draws at the largest finite float.
         return min(max(value, self.low, -_FLOAT_MAX), self.high, _FLOAT_MAX)
 
 
