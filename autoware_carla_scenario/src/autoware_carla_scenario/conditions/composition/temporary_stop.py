@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 import numpy as np
 
@@ -26,7 +26,10 @@ from ...entity_role import EntityRole
 from ..or_condition import OrCondition
 from ..persistent import PersistentCondition
 from .base import CompositionCondition
-from .entity_lane_position import EntityLanePositionCondition
+from .entity_lane_position import (
+    EntityLanePositionCondition,
+    refuse_unknown_reference_point,
+)
 from .speed import STANDSTILL_SPEED_MPS, SpeedCondition
 
 if TYPE_CHECKING:
@@ -103,6 +106,9 @@ class TemporaryStopCondition(CompositionCondition):
             :data:`~.entity_lane_position.REFERENCE_POINTS`.
     """
 
+    # Declared for the static check (docs/typecheck.md).
+    _reference_point: str
+
     def __init__(
         self,
         entity_name: Union[EntityRole, str],
@@ -122,6 +128,8 @@ class TemporaryStopCondition(CompositionCondition):
             raise ValueError("speed_threshold must be non-negative and finite")
         if not math.isfinite(stop_duration) or stop_duration <= 0:
             raise ValueError("stop_duration must be positive and finite")
+        # Up front, once: building the stretches below queries the map.
+        refuse_unknown_reference_point(reference_point)
 
         # list[BaseCondition], not list[PersistentCondition]: OrCondition takes
         # a list of BaseCondition, and Codon does not upcast a list.
@@ -139,8 +147,9 @@ class TemporaryStopCondition(CompositionCondition):
                 position_conds = self._build_position_conditions(
                     entity_name, to_opendrive(pose), s_margin, label=label
                 )
+            # Assigned, not _use_reference_point(): it was checked above.
             for position in position_conds:
-                position._use_reference_point(reference_point)
+                position._reference_point = reference_point
             if len(position_conds) == 1:
                 position_cond: BaseCondition = position_conds[0]
             else:
@@ -168,6 +177,12 @@ class TemporaryStopCondition(CompositionCondition):
             child = OrCondition(persistent_conditions)
 
         super().__init__(child=child, entity_name=entity_name, label=label)
+        self._reference_point = reference_point
+
+    def get_details(self) -> dict[str, Any]:
+        details = super().get_details()
+        details["reference_point"] = self._reference_point
+        return details
 
     # ------------------------------------------------------------------
     # Margin / road-boundary helpers

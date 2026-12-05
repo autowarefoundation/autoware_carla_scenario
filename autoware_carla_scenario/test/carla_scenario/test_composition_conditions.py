@@ -5,6 +5,7 @@ StandstillCondition is tested in test_conditions.py.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Generator
 from pathlib import Path
@@ -434,9 +435,70 @@ class TestTemporaryStopCondition:
                 label="test_temp_stop",
             )
 
+    def test_refuses_an_unknown_reference_point_before_building_a_stretch(
+        self, without_a_map: None
+    ) -> None:
+        """The point is refused up front, before any stretch is built or the
+        map is asked, whatever frame the positions are in (#2988)."""
+        module = "autoware_carla_scenario.conditions.composition.temporary_stop"
+        untouched = AssertionError("a stretch was built")
+        positions: list[Lanelet2Pose | OpenDrivePose | CarlaWorldPose] = [
+            Lanelet2Pose(lanelet_id=100, s=10.0, t=0.0),
+            OpenDrivePose(road_id="1", lane_id=-1, s=50.0),
+            CarlaWorldPose(x=10.0, y=20.0, z=0.0),
+        ]
+        with (
+            patch(f"{module}.to_opendrive", side_effect=untouched),
+            patch.object(
+                TemporaryStopCondition,
+                "_build_lanelet_conditions",
+                side_effect=untouched,
+            ),
+            patch.object(
+                TemporaryStopCondition,
+                "_build_position_conditions",
+                side_effect=untouched,
+            ),
+            patch.object(
+                TemporaryStopCondition, "_find_linked_roads", side_effect=untouched
+            ),
+            pytest.raises(
+                ValueError,
+                match=r"reference_point must be one of .*, got 'rear_bumper'",
+            ),
+        ):
+            TemporaryStopCondition(
+                "ego",
+                stop_positions=positions,
+                reference_point="rear_bumper",
+                label="test_temp_stop",
+            )
+
+    @pytest.mark.parametrize("point", ["origin", "front_bumper"])
+    def test_details_report_the_reference_point(self, point: str) -> None:
+        od = OpenDrivePose(road_id="1", lane_id=-1, s=50.0)
+        cond = TemporaryStopCondition(
+            "ego", stop_positions=[od], reference_point=point, label="test_temp_stop"
+        )
+        details = cond.get_details()
+        assert details["reference_point"] == point
+        assert details["entity_name"] == "ego"
+        assert "child" in details
+
+    def test_details_report_the_origin_by_default(self) -> None:
+        od = OpenDrivePose(road_id="1", lane_id=-1, s=50.0)
+        cond = TemporaryStopCondition(
+            "ego", stop_positions=[od], label="test_temp_stop"
+        )
+        assert cond.to_summary_dict()["reference_point"] == "origin"
+
 
 def _reference_points_of(condition: BaseCondition) -> list[str]:
-    """The points of the entity each position condition of a tree matches."""
+    """The points of the entity each position condition of a tree matches.
+
+    Read below the top of the tree: a :class:`TemporaryStopCondition` reports
+    its own ``reference_point`` too, which is no position condition's.
+    """
 
     def walk(node: object) -> Generator[str, None, None]:
         if isinstance(node, dict):
@@ -448,7 +510,7 @@ def _reference_points_of(condition: BaseCondition) -> list[str]:
             for item in node:
                 yield from walk(item)
 
-    return list(walk(condition.to_summary_dict()))
+    return list(walk(condition.to_summary_dict()["child"]))
 
 
 class TestEntityLanePositionReferencePoint:
@@ -507,6 +569,90 @@ class TestEntityLanePositionReferencePoint:
             EntityLanePositionCondition.anywhere_on_road(
                 "ego", "1", reference_point="centre", label="at"
             )
+
+    _MODULE = "autoware_carla_scenario.conditions.composition.entity_lane_position"
+
+    @pytest.mark.parametrize(
+        ("point", "subject", "logged"),
+        [
+            ("origin", "Entity 'ego'", "'ego'"),
+            ("front_bumper", "front bumper of Entity 'ego'", "front bumper of 'ego'"),
+        ],
+    )
+    def test_messages_name_the_point_on_a_road(
+        self,
+        point: str,
+        subject: str,
+        logged: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The origin's messages read as they always have; any other point's
+        say which point was judged (#2988)."""
+        cond = EntityLanePositionCondition(
+            "ego",
+            OpenDrivePose(road_id="1", lane_id=-1, s=0.0),
+            reference_point=point,
+            label="at",
+        )
+        with (
+            patch(f"{self._MODULE}._on_a_driving_lane", return_value=True),
+            patch(
+                f"{self._MODULE}.to_opendrive",
+                return_value=OpenDrivePose(road_id="1", lane_id=-1, s=4.0, t=0.5),
+            ),
+            caplog.at_level(logging.INFO, logger=self._MODULE),
+        ):
+            result = cond.check(self._world(0.0, 0.3, 2.2), elapsed=1.0)
+        assert result is not None and result.passed
+        assert result.message == (
+            f"{subject} is on road '1' lane -1 (s=4.00, t=0.50) at 1.00s"
+        )
+        assert [r.getMessage() for r in caplog.records] == [
+            "EntityLanePositionCondition: MATCHED — "
+            f"{logged} on road='1' lane -1 (s=4.00, t=0.50)"
+        ]
+
+    @pytest.mark.parametrize(
+        ("point", "subject", "logged"),
+        [
+            ("origin", "Entity 'ego'", "'ego'"),
+            ("front_bumper", "front bumper of Entity 'ego'", "front bumper of 'ego'"),
+        ],
+    )
+    def test_messages_name_the_point_on_a_lanelet(
+        self,
+        point: str,
+        subject: str,
+        logged: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        with patch(
+            f"{self._MODULE}.to_opendrive",
+            return_value=OpenDrivePose(road_id="1", lane_id=-1, s=0.0),
+        ):
+            cond = EntityLanePositionCondition(
+                "ego",
+                Lanelet2Pose(lanelet_id=183, s=0.0, t=0.0),
+                reference_point=point,
+                label="at",
+            )
+        with (
+            patch(f"{self._MODULE}.on_lanelet", return_value=True),
+            patch(
+                f"{self._MODULE}.project_onto_lanelet",
+                return_value=Lanelet2Pose(lanelet_id=183, s=7.25, t=-0.5),
+            ),
+            caplog.at_level(logging.INFO, logger=self._MODULE),
+        ):
+            result = cond.check(self._world(0.0, 0.3, 2.2), elapsed=2.0)
+        assert result is not None and result.passed
+        assert result.message == (
+            f"{subject} is on lanelet 183 (s=7.25, t=-0.50) at 2.00s"
+        )
+        assert [r.getMessage() for r in caplog.records] == [
+            "EntityLanePositionCondition: MATCHED — "
+            f"{logged} on lanelet 183 (s=7.25, t=-0.50)"
+        ]
 
 
 # ---------------------------------------------------------------------------
