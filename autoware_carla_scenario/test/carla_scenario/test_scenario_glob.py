@@ -512,3 +512,49 @@ def test_the_scenario_list_takes_no_hidden_file_and_no_dangling_link(
     # The config registry finds every name the scan lists.
     for name in scenario_names([litter_conf]):
         assert f"scenario/{name}.yaml" in registry._config_paths(litter_conf)
+
+
+@pytest.fixture
+def linked_conf(tmp_path: Path) -> Path:
+    """A config directory whose scenario/ links in a shared scenario set
+    (``shared``, a symlink to a directory elsewhere) beside one of its own,
+    and whose set links back to scenario/ itself (a loop)."""
+    shared = tmp_path / "shared_set"
+    (shared / "deep").mkdir(parents=True)
+    (shared / "cut_in.yaml").write_text("{}\n")
+    (shared / "deep" / "merge.yaml").write_text("{}\n")
+    scenario = tmp_path / "conf" / "scenario"
+    (scenario / "lane_change").mkdir(parents=True)
+    (scenario / "lane_change" / "left.yaml").write_text("{}\n")
+    (scenario / "shared").symlink_to(shared, target_is_directory=True)
+    (scenario / "lane_change" / "up").symlink_to(scenario, target_is_directory=True)
+    return tmp_path / "conf"
+
+
+_LINKED = ["lane_change/left", "shared/cut_in", "shared/deep/merge"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("**", _LINKED),
+        ("**/*", _LINKED),
+        ("**/cut_in", ["shared/cut_in"]),
+        ("shared/**", ["shared/cut_in", "shared/deep/merge"]),
+        ("*/*", ["lane_change/left", "shared/cut_in"]),
+    ],
+)
+def test_a_glob_walks_a_symlinked_directory(
+    linked_conf: Path, pattern: str, expected: list[str]
+) -> None:
+    """#2952: `**` skipped a scenario set linked into scenario/, which `*`
+    and its name found, and the link back to scenario/ is not walked again."""
+    assert resolve_scenario_glob(pattern, [linked_conf]) == expected
+
+
+def test_the_scenario_list_walks_a_symlinked_directory(linked_conf: Path) -> None:
+    """The viewer's Run list and the config registry find the linked set as
+    Hydra composes it (#2952)."""
+    assert scenario_names([linked_conf]) == _LINKED
+    paths = registry._config_paths(linked_conf)
+    assert paths == {f"scenario/{name}.yaml" for name in _LINKED}
