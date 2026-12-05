@@ -90,6 +90,12 @@ from .relations import (
     parse_relations,
 )
 
+# A route sweep's case count and the parameters drawn for each case are the
+# checked route_counts's (#2813); DRAWN_PARAMS_KEY stays importable from here.
+from .route_counts import DRAWN_PARAMS_KEY as DRAWN_PARAMS_KEY
+from .route_counts import with_route_counts as _route_counts
+from .route_counts import without_case_count as _without_case_count
+
 if TYPE_CHECKING:
     from ..odd.sampler import OddDraws
 
@@ -488,24 +494,6 @@ def _route_cases(
     return [[*case, count] for case in cases]
 
 
-#: The key a route case names the parameters drawn for it with: those its
-#: gate case does not key by (docs/gate.md, "Case coverage").
-DRAWN_PARAMS_KEY = "scenario.route.drawn_params"
-
-
-def _route_case_of(
-    case: Sequence[str], index_of: Mapping[tuple[str, ...], int], lengths: set[int]
-) -> int | None:
-    """The index of the route case *case* was made from (each case of a
-    route sweep starts with the overrides of its route case, *index_of*'s
-    keys, of one of *lengths*), or ``None``."""
-    for length in lengths:
-        found = index_of.get(tuple(case[:length]))
-        if found is not None:
-            return found
-    return None
-
-
 def _with_route_counts(
     cases: list[list[str]],
     route_cases: Sequence[Sequence[str]],
@@ -514,56 +502,13 @@ def _with_route_counts(
     grid_keys: set[str],
 ) -> list[list[str]]:
     """*cases*, each with ``scenario.route.case_count`` rewritten to the
-    number of *route_cases* (the grid's combinations times their matches)
-    that ``sweep.relations`` keep, and the document parameters drawn for it
-    named (:data:`DRAWN_PARAMS_KEY`).
-
-    A route case the relations dropped -- an N/A cell of the grid -- is not
-    a case of the logical scenario, and a gate's case coverage must not
-    count it against the runs (#2813): one is dropped when the relations
-    judged cases of it (*judged*: one per route case, or the cases drawn
-    from the ODD on it) and kept none (*held*).  A route case the ODD drew
-    no case on still counts, as it does without relations.  The count is
-    per route case, not per sample drawn for it.
-
-    A parameter a case sets (``scenario.params.<name>``) that is not one of
-    *grid_keys* (enumerated or derived) was drawn for it: a distribution's
-    sample or the ODD's.  Its run records it beside its gate case, not as
-    part of the case, so the samples of one grid cell on one match are one
-    case, as ``case_count`` counts them (#2813).  A case with none drawn
-    names none, as before."""
+    number of *route_cases* that ``sweep.relations`` keep, and the document
+    parameters drawn for it named (:data:`DRAWN_PARAMS_KEY`): the checked
+    :func:`.route_counts.with_route_counts`, with the key document
+    parameters are under (#2813)."""
     from ..authoring.parameters import PARAMS_KEY  # noqa: PLC0415 -- pure
 
-    index_of = {tuple(case): i for i, case in enumerate(route_cases)}
-    lengths = {len(case) for case in route_cases}
-    dropped = {_route_case_of(case, index_of, lengths) for case in judged} - {
-        _route_case_of(case, index_of, lengths) for case in held
-    }
-    dropped.discard(None)
-    count = f"scenario.route.case_count={len(route_cases) - len(dropped)}"
-    prefix = f"{PARAMS_KEY}."
-    out: list[list[str]] = []
-    for case in cases:
-        drawn = sorted(
-            {
-                key[len(prefix) :]
-                for key in (_override_key(o) for o in case)
-                if key.startswith(prefix) and key not in grid_keys
-            }
-        )
-        # In place: a case's overrides keep their order.
-        rewritten = [
-            count if _override_key(o) == "scenario.route.case_count" else o
-            for o in case
-        ]
-        if drawn:
-            rewritten.append(f"++{DRAWN_PARAMS_KEY}=[{','.join(drawn)}]")
-        out.append(rewritten)
-    return out
-
-
-def _without_case_count(case: Sequence[str]) -> list[str]:
-    return [o for o in case if _override_key(o) != "scenario.route.case_count"]
+    return _route_counts(cases, route_cases, judged, held, grid_keys, PARAMS_KEY)
 
 
 def _with_case_tags(
