@@ -18,10 +18,17 @@ class Origin:
 from lanelet2.projection import Projector
 
 
-# load(filename, projector): the map in the file, read through the projector
-# (any of lanelet2's or Autoware's: lanelet2.projection.codon). Raises
-# RuntimeError for a file it cannot parse.
-def load(filename: str, projector: Projector) -> LaneletMap:
+# load(filename, projector, parser=None): the map in the file, read through the
+# projector (any of lanelet2's or Autoware's: lanelet2.projection.codon) and,
+# where one is named, by that parser rather than the stock OSM one --
+# "autoware_osm_handler" takes each node from its local_x/local_y tags
+# (coordinate.projection.AUTOWARE_PARSER). Raises RuntimeError for a file it
+# cannot parse, and the argument error of simple-lanelet2 for a parser name no
+# handler is registered under. The model takes the name as a plain str, as the
+# binding does; `parser=None` is the stock parser.
+def load(
+    filename: str, projector: Projector, parser: Optional[str] = None
+) -> LaneletMap:
     raise NotImplementedError()
 
 

@@ -618,10 +618,14 @@ def test_mercator_reverses_a_point_and_a_map_is_written_through_it(
         core.LineString3d(core.getId(), [core.Point3d(core.getId(), 0.0, 0.0)]),
         core.LineString3d(core.getId(), [core.Point3d(core.getId(), 0.0, 1.0)]),
     )
-    lanelet.centerline = core.LineString3d(
-        core.getId(), [core.Point3d(core.getId(), 0.0, 0.5)]
-    )
     broken.add(lanelet)
+    # A bound replaced after the lanelet is in the map is a member the map
+    # does not hold, which the writer reports.  (An explicit centerline set
+    # before add() no longer is: simple-lanelet2 1.4 adds it with the
+    # lanelet.)
+    lanelet.leftBound = core.LineString3d(
+        core.getId(), [core.Point3d(core.getId(), 0.0, 2.0)]
+    )
     errors = lanelet2.io.writeRobust(str(tmp_path / "broken.osm"), broken, projector)
     assert isinstance(errors, list) and errors
     assert all(isinstance(e, str) for e in errors)
