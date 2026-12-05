@@ -177,6 +177,22 @@ def test_a_document_nested_too_deep_is_refused_not_a_crash(text: str) -> None:
         load_yaml(text)
 
 
-def test_a_document_as_deep_as_allowed_is_read() -> None:
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [("[", "]"), ("{a: ", "}")],
+    ids=["sequences", "mappings"],
+)
+def test_a_document_as_deep_as_allowed_is_read(opening: str, closing: str) -> None:
     depth = persistence.MAX_YAML_NESTING
-    assert load_yaml("[" * depth + "]" * depth) is not None
+    assert load_yaml(opening * depth + "1" * (opening == "{a: ") + closing * depth)
+    with pytest.raises(yaml.YAMLError, match="nests deeper than"):
+        load_yaml(
+            opening * (depth + 1) + "1" * (opening == "{a: ") + closing * (depth + 1)
+        )
+
+
+def test_a_value_python_cannot_encode_is_a_yaml_error() -> None:
+    """The nesting check reads the text as the loader does, so what it
+    cannot read is the loader's YAMLError too (#1963)."""
+    with pytest.raises(yaml.YAMLError):
+        load_yaml("a: \ud800\n")

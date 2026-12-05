@@ -171,7 +171,9 @@ DocumentDumper.add_implicit_resolver(_INT_TAG, _INT_PATTERN, list("-+0123456789"
 #: How deep a document read by :func:`load_yaml` may nest its mappings and
 #: sequences.  PyYAML's C composer recurses on the C stack without a limit,
 #: and crashes the process (a segmentation fault) some ten thousand levels
-#: down, earlier in a thread; no document nests more than a few dozen.
+#: down on the main thread, and below this limit on a thread with less than
+#: some 400 KiB of stack (glibc gives a thread 8 MiB); no document nests
+#: more than a few dozen.
 MAX_YAML_NESTING = 1000
 
 
@@ -206,14 +208,15 @@ def load_yaml(text: str) -> Any:
             every caller here -- the editor's forms, the draft store -- would
             otherwise let escape as a 500 (#1963).
     """
-    if _nests_too_deep(text):
-        raise yaml.YAMLError(
-            f"cannot be read: it nests deeper than {MAX_YAML_NESTING} levels"
-        )
     try:
-        return yaml.load(text, Loader=DocumentLoader)  # noqa: S506 - a SafeLoader
+        too_deep = _nests_too_deep(text)
+        if not too_deep:
+            return yaml.load(text, Loader=DocumentLoader)  # noqa: S506 - a SafeLoader
     except (ValueError, RecursionError) as exc:
         raise yaml.YAMLError(f"cannot be read: {exc}") from exc
+    raise yaml.YAMLError(
+        f"cannot be read: it nests deeper than {MAX_YAML_NESTING} levels"
+    )
 
 
 logger = logging.getLogger(__name__)
