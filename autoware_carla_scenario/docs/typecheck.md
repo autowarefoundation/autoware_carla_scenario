@@ -2712,8 +2712,13 @@ run's config a scenario's digest reads and which of their settings it leaves
 out as endpoints, map paths, the map's sweep-only settings or the traffic
 backend's machine-local options
 (`scenario_hash`; not the digest itself, which walks a config of any shape and
-is left uncalled), and the parts of the
-tooling around a run that need nothing Codon lacks. A checked package's
+is left uncalled), what a WOSAC submission's rollouts are checked for once
+they are read into plain values -- one initial state within the tolerances,
+one scenario hash and a seed of its own per run, the rollouts' count, the
+agents common to them and their trajectories' rows -- and the names and
+shares of its shards (`wosac.rollout_checks`; not `wosac.pack`, which reads
+the runs' sidecars and builds the protobuf messages, and re-exports it), and
+the parts of the tooling around a run that need nothing Codon lacks. A checked package's
 `__init__` re-exports what is not checked through models of it (see *A class
 a checked package only re-exports* below). Each checked module is listed here
 with the first paragraph of its docstring:

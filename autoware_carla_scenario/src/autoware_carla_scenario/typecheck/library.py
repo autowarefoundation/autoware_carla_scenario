@@ -435,6 +435,7 @@ CHECKED: tuple[str, ...] = (
     "autoware_carla_scenario.world_reset",
     "autoware_carla_scenario.wosac._proto",
     "autoware_carla_scenario.wosac.ids",
+    "autoware_carla_scenario.wosac.rollout_checks",
 )
 
 #: The reason of a method that builds a dict of mixed value types.
@@ -911,7 +912,7 @@ EXCLUDED: dict[str, str] = {
     "autoware_carla_scenario.wosac._proto.sim_agents_submission_pb2": "imports google.protobuf",
     "autoware_carla_scenario.wosac._proto.vector_pb2": "imports google.protobuf",
     "autoware_carla_scenario.wosac.convert": "reads trajectory logs with t4_scene.convert, which is not checked (JSON-lines records of mixed value types, `dict[str, Any]`, which Codon cannot express), with its presence check and box poses (`_Log.present()`, `box_poses()`), writes them with orjson and builds protobuf messages (wosac._proto); the suffixes it writes are the checked run_outputs's, and the blueprints of a cyclist the checked constants's (`CARLA_BICYCLE_BLUEPRINTS`), and the ids and counts it takes the checked wosac.ids's (`object_id_of()`, `scenario_id_of()`, `checked_count()`)",
-    "autoware_carla_scenario.wosac.pack": "imports tarfile and google.protobuf (`json_format`, `message.DecodeError`), and builds protobuf messages (wosac._proto); takes the submission's metadata as `Mapping[str, Any]`, which Codon cannot express; the counts it takes are the checked wosac.ids's (`checked_count()`)",
+    "autoware_carla_scenario.wosac.pack": "imports tarfile and google.protobuf (`json_format`, `message.DecodeError`), and builds protobuf messages (wosac._proto); takes the submission's metadata as `Mapping[str, Any]`, which Codon cannot express; the counts it takes are the checked wosac.ids's (`checked_count()`), and what it decides of the plain values it reads off a run's sidecar or a rollout's trajectories -- the tolerances and the initial state an agent starts from (`check_tolerance()`, `check_initial_state()`, `POSITION_TOLERANCE_M`, `HEADING_TOLERANCE_RAD`), one scenario hash and a seed of its own per run (`RunIdentities`), a scenario's rollout count, the agents common to its rollouts and its trajectories' rows (`check_rollout_count()`, `common_object_ids()`, `trajectory_rows()`, `same_rows()`) and the shards' names and shares (`shard_name()`, `shard_bounds()`, `SHARD_PREFIX`) -- are the checked wosac.rollout_checks', which it re-exports",
 }
 
 #: Model modules (``codon/autoware_carla_scenario/<name>.codon``) the library

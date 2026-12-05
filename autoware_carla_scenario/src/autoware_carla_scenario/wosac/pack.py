@@ -30,7 +30,6 @@ import math
 import os
 import tarfile
 import uuid
-from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
@@ -44,6 +43,24 @@ from ..seed import check_whole_number
 from ..t4_scene.grid import files_under
 from ._proto import sim_agents_submission_pb2 as pb
 from .ids import checked_count
+
+# What is decided of plain values -- the tolerances and the initial state,
+# the hashes and seeds, the rollouts' count, agents and rows, the shards --
+# lives in the checked rollout_checks (docs/typecheck.md).
+from .rollout_checks import HEADING_TOLERANCE_RAD as HEADING_TOLERANCE_RAD
+from .rollout_checks import POSITION_TOLERANCE_M as POSITION_TOLERANCE_M
+from .rollout_checks import SHARD_PREFIX as SHARD_PREFIX
+from .rollout_checks import RunIdentities as RunIdentities
+from .rollout_checks import check_initial_state as check_initial_state
+from .rollout_checks import check_rollout_count as check_rollout_count
+from .rollout_checks import check_tolerance as check_tolerance
+from .rollout_checks import common_object_ids as common_object_ids
+from .rollout_checks import same_rows as same_rows
+from .rollout_checks import shard_bounds as shard_bounds
+from .rollout_checks import shard_name as shard_name
+from .rollout_checks import trajectory_rows as trajectory_rows
+from .rollout_checks import _OPTIONAL as _OPTIONAL
+from .rollout_checks import _REQUIRED as _REQUIRED
 
 __all__ = [
     "SHARD_PREFIX",
@@ -63,22 +80,8 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: The shards' names: ``submission.binproto-{index:05d}-of-{count:05d}``, as
-#: WOSAC's submission tutorial writes them.
-SHARD_PREFIX = "submission.binproto"
 #: The archive of the shards the challenge's server takes.
 TARBALL_NAME = "submission.tar.gz"
-
-#: How far apart an agent may be, and how differently headed, on the current
-#: row of two rollouts of one scenario (:func:`check_runs`): its history is
-#: simulated too, and a stack that is not deterministic drifts a little.
-POSITION_TOLERANCE_M = 0.5
-HEADING_TOLERANCE_RAD = 0.1
-
-#: The fields of a ``SimulatedTrajectory`` that hold a value per row: these
-#: always, and the optional ones none or as many.
-_REQUIRED = ("center_x", "center_y", "center_z", "heading")
-_OPTIONAL = ("width", "length", "height", "valid")
 
 
 def rollout_files(paths: list[Path]) -> list[Path]:
@@ -202,33 +205,16 @@ def _check_scenario_runs(
     heading_tolerance_rad: float,
 ) -> None:
     """The runs of one scenario, checked as rollouts of it (:func:`check_runs`)."""
-    first_hash: Optional[tuple[str, str]] = None
-    seeds: dict[int, str] = {}
-    unknown: list[str] = []
+    identities = RunIdentities(scenario_id)
     for run, source in runs:
         digest = run.get("scenario_hash")
         seed = run.get("seed")
-        if digest is None or seed is None:
-            unknown.append(source)
-        if digest is not None:
-            if first_hash is None:
-                first_hash = (str(digest), source)
-            elif str(digest) != first_hash[0]:
-                raise ValueError(
-                    f"scenario {scenario_id!r}: {first_hash[1]} and {source} ran "
-                    f"different scenarios (scenario_hash {first_hash[0][:12]}... "
-                    f"and {str(digest)[:12]}...), which are not rollouts of one: "
-                    "give them different scenario ids"
-                )
+        identities.add_hash(
+            None if digest is None else str(digest), seed is not None, source
+        )
         if seed is not None:
-            seed = int(seed)
-            if seed in seeds:
-                raise ValueError(
-                    f"scenario {scenario_id!r}: {seeds[seed]} and {source} both "
-                    f"ran seed {seed}, so they are one rollout run twice: give "
-                    "every rollout its own seed"
-                )
-            seeds[seed] = source
+            identities.add_seed(int(seed), source)
+    unknown = identities.unknown
     if unknown:
         logger.warning(
             "scenario %r: cannot tell that %s ran the scenario with a seed of "
@@ -254,33 +240,15 @@ def _check_scenario_runs(
     # The initial state: every agent where the first run has it.
     poses = _current_poses(reference)
     for run, source in runs[1:]:
-        for object_id, pose in _current_poses(run).items():
-            start = poses.get(object_id)
-            if start is None:
-                continue
-            distance = math.dist(pose[:3], start[:3])
-            # Wrapped here, not with kinematics.normalize_angle_rad: the
-            # kinematics package imports the CARLA client, which pack must not.
-            # Each wrapped first: the difference of two headings near the
-            # largest float overflows to an infinity, which remainder()
-            # refuses (#2968).
-            turn = abs(
-                math.remainder(
-                    math.remainder(pose[3], math.tau)
-                    - math.remainder(start[3], math.tau),
-                    math.tau,
-                )
-            )
-            if distance > position_tolerance_m or turn > heading_tolerance_rad:
-                raise ValueError(
-                    f"scenario {scenario_id!r}: object {object_id} starts its "
-                    f"future {distance:.3f} m and {turn:.3f} rad away in "
-                    f"{source} from where it does in {reference_source} (at "
-                    f"most {position_tolerance_m:g} m and "
-                    f"{heading_tolerance_rad:g} rad), so they do not share an "
-                    "initial state: is something placed at random before the "
-                    "current row?"
-                )
+        check_initial_state(
+            scenario_id,
+            poses,
+            reference_source,
+            _current_poses(run),
+            source,
+            position_tolerance_m,
+            heading_tolerance_rad,
+        )
 
 
 #: What every run of a scenario has to share with the first
@@ -298,15 +266,15 @@ def _grid_value(run: Mapping[str, Any], field: str) -> Any:
     return value
 
 
-def _current_poses(run: Mapping[str, Any]) -> dict[int, tuple[float, ...]]:
+def _current_poses(run: Mapping[str, Any]) -> dict[int, list[float]]:
     """Each agent's pose on the current row of *run*, by object id, in its
     frame (which every run of a scenario shares, :data:`_GRID_FIELDS`)."""
-    poses: dict[int, tuple[float, ...]] = {}
+    poses: dict[int, list[float]] = {}
     for agent in run.get("agents") or ():
         current = agent.get("current")
         if current is None:
             continue
-        poses[int(agent["object_id"])] = tuple(float(v) for v in current)
+        poses[int(agent["object_id"])] = [float(v) for v in current]
     return poses
 
 
@@ -348,14 +316,12 @@ def check_runs(
             one seed, two differ in frame, offset, step or current row, or an
             agent starts two of them apart.
     """
+    # Both converted before either is checked, as a bad heading tolerance is
+    # refused by float() first.
     position_tolerance_m = float(position_tolerance_m)
     heading_tolerance_rad = float(heading_tolerance_rad)
-    for name, value in (
-        ("position_tolerance_m", position_tolerance_m),
-        ("heading_tolerance_rad", heading_tolerance_rad),
-    ):
-        if not math.isfinite(value) or value < 0:
-            raise ValueError(f"{name} must be a finite number >= 0, not {value!r}")
+    check_tolerance("position_tolerance_m", position_tolerance_m)
+    check_tolerance("heading_tolerance_rad", heading_tolerance_rad)
     scenarios: dict[str, list[tuple[Mapping[str, Any], str]]] = {}
     missing: list[str] = []
     for run, source in runs:
@@ -406,15 +372,8 @@ def read_submission(paths: Iterable[Path | str]) -> pb.SimAgentsChallengeSubmiss
 def _check_trajectory(trajectory: pb.SimulatedTrajectory, where: str) -> int:
     """The rows of *trajectory*, whose every per-row field holds that many
     values or none (the optional ones)."""
-    rows = len(trajectory.center_x)
-    for name in _REQUIRED + _OPTIONAL:
-        values = getattr(trajectory, name)
-        if (name in _REQUIRED or len(values)) and len(values) != rows:
-            raise ValueError(
-                f"{where}: object {trajectory.object_id} has {len(values)} "
-                f"{name} values and {rows} center_x values"
-            )
-    return rows
+    lengths = {name: len(getattr(trajectory, name)) for name in _REQUIRED + _OPTIONAL}
+    return trajectory_rows(trajectory.object_id, lengths, where)
 
 
 def _merge_one(
@@ -425,37 +384,22 @@ def _merge_one(
 ) -> pb.ScenarioRollouts:
     """The rollouts *scenes* of one scenario as one ``ScenarioRollouts``,
     checked (:func:`merge_rollouts`)."""
-    if num_rollouts is not None and len(scenes) != num_rollouts:
-        raise ValueError(
-            f"scenario {scenario_id!r} has {len(scenes)} rollouts, not "
-            f"{num_rollouts}: " + ", ".join(source for _, source in scenes)
-        )
-    id_sets: list[set[int]] = []
-    for scene, source in scenes:
-        ids = [trajectory.object_id for trajectory in scene.simulated_trajectories]
-        duplicated = sorted(i for i, n in Counter(ids).items() if n > 1)
-        if duplicated:
-            raise ValueError(f"{source}: object ids {duplicated} appear twice")
-        id_sets.append(set(ids))
-    common = set.intersection(*id_sets)
-    union = set.union(*id_sets)
-    if common != union:
-        if not common_agents:
-            first = id_sets[0]
-            other = next(n for n, ids in enumerate(id_sets) if ids != first)
-            raise ValueError(
-                f"scenario {scenario_id!r}: {scenes[0][1]} and {scenes[other][1]} "
-                f"do not simulate the same agents (only in the first: "
-                f"{sorted(first - id_sets[other])}, only in the second: "
-                f"{sorted(id_sets[other] - first)}); keep the agents common to "
-                "every rollout, or give the scenarios different ids"
-            )
-        if not common:
-            raise ValueError(f"scenario {scenario_id!r}: no agent is in every rollout")
+    sources = [source for _, source in scenes]
+    check_rollout_count(scenario_id, num_rollouts, sources)
+    common, left_out = common_object_ids(
+        scenario_id,
+        [
+            [trajectory.object_id for trajectory in scene.simulated_trajectories]
+            for scene, _ in scenes
+        ],
+        sources,
+        common_agents,
+    )
+    if left_out:
         logger.warning(
             "scenario %r: leaving out object ids %s, which are not in every rollout",
             scenario_id,
-            sorted(union - common),
+            left_out,
         )
     merged = pb.ScenarioRollouts(scenario_id=scenario_id)
     rows: Optional[int] = None
@@ -467,15 +411,7 @@ def _merge_one(
             if trajectory.object_id not in common:
                 continue
             length = _check_trajectory(trajectory, source)
-            if rows is None:
-                rows = length
-            elif length != rows:
-                raise ValueError(
-                    f"scenario {scenario_id!r}: {source} has object "
-                    f"{trajectory.object_id} {length} rows long, where an "
-                    f"earlier one is {rows}: every trajectory of a scenario "
-                    "has to be as long"
-                )
+            rows = same_rows(scenario_id, source, trajectory.object_id, length, rows)
             out.simulated_trajectories.append(trajectory)
     return merged
 
@@ -570,11 +506,6 @@ def build_submission(
     return submission
 
 
-def shard_name(index: int, count: int) -> str:
-    """The file name of shard *index* (from 0) of *count*."""
-    return f"{SHARD_PREFIX}-{index:05d}-of-{count:05d}"
-
-
 def _shard_chunks(head: bytes, scenarios: Sequence[Any]) -> Iterator[bytes]:
     """A shard's bytes: the metadata's *head*, then each of *scenarios* as a
     submission of its own, which concatenate into one message."""
@@ -640,8 +571,7 @@ def write_submission(
     paths: list[Path] = []
     try:
         for index in range(shards):
-            start = index * count // shards
-            stop = (index + 1) * count // shards
+            start, stop = shard_bounds(index, count, shards)
             path = directory / shard_name(index, shards)
             # In one rename: a run killed mid-shard leaves no truncated shard,
             # which would parse as a submission short of scenarios.
