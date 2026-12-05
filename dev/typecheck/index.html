@@ -5277,9 +5277,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-381 of the package's 522
-modules (73%; about 134,000 of
-225,000 lines) are <code>CHECKED</code>: the kinematics, the
+382 of the package's 523
+modules (73%; about 134,200 of
+225,100 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5344,9 +5344,11 @@ export, which ids it refuses and the framework pin's lines in
 the package's README (<code>authoring.package_names</code>, #1695; the rule against the
 framework's own name is <code>scaffold.names</code>', which both apply), the checks
 of its validator that read no pydantic model: a route-progress target off the
-route (<code>authoring.route_progress_checks</code>) and an action's spans and a
-trajectory's vertex times (<code>authoring.span_checks</code>, #2386; not
-<code>authoring.validator</code>, which reads the document for them), the arithmetic
+route (<code>authoring.route_progress_checks</code>), an action's spans and a
+trajectory's vertex times (<code>authoring.span_checks</code>, #2386), and the actions
+whose triggers wait on each other in a cycle and those a stored layout draws
+level with or ahead of what they wait on (<code>authoring.trigger_order</code>, #2771;
+not <code>authoring.validator</code>, which reads the document for them), the arithmetic
 of a document's <code>${...}</code> expressions, what their operators and functions
 refuse and how a number is written into a text (<code>authoring.expression_math</code>;
 not parsing an expression with <code>ast</code> or substituting it into values of any
@@ -5414,7 +5416,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 381 CHECKED modules</summary>
+<summary>The 382 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5666,6 +5668,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>authoring.span_checks</code></td>
 <td>The checks of an action's spans: along its lane, in time and over its path.</td>
+</tr>
+<tr>
+<td><code>authoring.trigger_order</code></td>
+<td>The order a document's triggers set its actions in: cycles and steps.</td>
 </tr>
 <tr>
 <td><code>authoring.uv_tool</code></td>
@@ -7235,7 +7241,7 @@ the first:</p>
 <li><code>authoring.persistence</code>: imports yaml, and authoring.models (pydantic), which is not checked and has no model</li>
 <li><code>authoring.registry</code>: FieldSpec.default is Any and holds str, int, float, bool, list or None across the spec table, which Codon has no type for; rule_symbol takes object, and searchable_lanelet_fields a union of spec classes; the spec table is built when the module is imported (249 FieldSpec calls), so no UNCALLED entry can leave the Any-typed defaults out, and typing FieldSpec.default would change what the editor, validator and codegen read</li>
 <li><code>authoring.starter</code>: reaches pydantic models through authoring.models</li>
-<li><code>authoring.validator</code>: imports authoring.models (pydantic) and authoring.hydra_config (yaml, and pydantic through authoring.models), which are not checked and have no model; the id rules it reports are the checked authoring.package_names'; the checks of the signal table (a signal group's name, members and conflicts, a controller's name, phases, states and start delay, the references between controllers and <code>PERMISSIVE_SIGNAL_STATES</code>) are the checked authoring.signal_checks' (<code>check_signal_table()</code>, #2364), over plain copies of the document's models, and a field's numeric bounds, their message and the means of a Traffic/Vehicle Parameters card (<code>within_bounds()</code>, <code>bounds_text()</code>, <code>traffic_mean_bounds()</code>) the checked authoring.field_bounds' (#2364); which bound of the route an anchor is pinned to and the warning of a route-progress target off the route (<code>route_bound()</code>, <code>route_progress_warning()</code>) are the checked authoring.route_progress_checks', and a construction zone's and a stalled object's spans, a highway zone's length against its tapers and buffer and a trajectory's vertex times (<code>check_spans()</code>, <code>check_highway_zone_length()</code>, <code>check_vertex_times()</code>) the checked authoring.span_checks' (#2386); what stays reads the pydantic document: it builds those copies and turns the findings back into issues (_check_signal_controllers(), _check_spans(), _check_vertex_times(), _check_route_progress_bounds()), reads a card's numbers, a route's segment kinds and <code>FOREVER_S</code> for them (_node_number(), _route_bound(), _stalled_forever_s()), checks the actions and conditions naming a controller and a phase (_check_signal_uses(), signal_controller_nodes()) and reads a field's bounds off its spec (_check_bounds())</li>
+<li><code>authoring.validator</code>: imports authoring.models (pydantic) and authoring.hydra_config (yaml, and pydantic through authoring.models), which are not checked and have no model; the id rules it reports are the checked authoring.package_names'; the checks of the signal table (a signal group's name, members and conflicts, a controller's name, phases, states and start delay, the references between controllers and <code>PERMISSIVE_SIGNAL_STATES</code>) are the checked authoring.signal_checks' (<code>check_signal_table()</code>, #2364), over plain copies of the document's models, and a field's numeric bounds, their message and the means of a Traffic/Vehicle Parameters card (<code>within_bounds()</code>, <code>bounds_text()</code>, <code>traffic_mean_bounds()</code>) the checked authoring.field_bounds' (#2364); which bound of the route an anchor is pinned to and the warning of a route-progress target off the route (<code>route_bound()</code>, <code>route_progress_warning()</code>) are the checked authoring.route_progress_checks', and a construction zone's and a stalled object's spans, a highway zone's length against its tapers and buffer and a trajectory's vertex times (<code>check_spans()</code>, <code>check_highway_zone_length()</code>, <code>check_vertex_times()</code>) the checked authoring.span_checks' (#2386); the cycles of actions whose triggers wait on each other, their messages, and the actions a stored layout draws level with or ahead of what they wait on (<code>trigger_cycle_findings()</code>, <code>cycle_sets()</code>, <code>cycle_path()</code>, <code>step_order_warnings()</code>, #2771) are the checked authoring.trigger_order's; what stays reads the pydantic document: it builds those copies and turns the findings back into issues (_check_signal_controllers(), _check_spans(), _check_vertex_times(), _check_route_progress_bounds(), _check_trigger_cycles(), _check_step_order()), walks the triggers' condition trees for the actions they refer to and those that never fire (_blocked()), reads a card's numbers, a route's segment kinds and <code>FOREVER_S</code> for them (_node_number(), _route_bound(), _stalled_forever_s()), checks the actions and conditions naming a controller and a phase (_check_signal_uses(), signal_controller_nodes()) and reads a field's bounds off its spec (_check_bounds())</li>
 <li><code>authoring.wheelhouse</code>: imports jinja2, packaging.specifiers (which the packaging model does not declare), tomllib, tomli and, at module level, <code>ThreadPoolExecutor</code> from concurrent.futures; its requirements pinning is checked as authoring.requirements_pin</li>
 <li><code>autoware_bridge._proto.autoware_bridge_pb2</code>: imports google.protobuf</li>
 <li><code>autoware_bridge._proto.autoware_bridge_pb2_grpc</code>: imports grpc</li>
@@ -9534,7 +9540,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 14:09:23 UTC"><span class="timeago" datetime="2026-12-05T14:09:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 14:09:23 UTC">2026-12-05</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 15:38:37 UTC"><span class="timeago" datetime="2026-12-05T15:38:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 15:38:37 UTC">2026-12-05</span>
   </span>
 
     
