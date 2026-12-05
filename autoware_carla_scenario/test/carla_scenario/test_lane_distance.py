@@ -77,7 +77,7 @@ def _road_direction(s: float, *, road: str = ROAD) -> tuple[float, float]:
 
     A vehicle's velocity has to be built from the tangent **at its own
     position**.  On a sharp bend that matters a great deal: road 192 turns
-    132.0 degrees between ``s = 1.5`` and ``s = 21.5``, so borrowing one end's
+    about 110 degrees between ``s = 1.5`` and ``s = 21.5``, so borrowing one end's
     tangent for a car at the other end describes a car driving across the road
     rather than along it -- and then a test proves nothing about the thing it
     names.
@@ -712,8 +712,8 @@ def _chain_lengths() -> "tuple[float, float, float]":
 class TestAcrossConnectedRoads:
     """The case measuring within one road answers ``None`` to.
 
-    Not an edge case: on this fixture the median road is 33 m and three
-    quarters are under 50 m, so this is where most following scenarios live.
+    Not an edge case: on this fixture the median road is about 30 m and
+    three quarters are under 50 m, so this is where most following scenarios live.
     """
 
     def test_the_next_road_along_is_measured_not_refused(

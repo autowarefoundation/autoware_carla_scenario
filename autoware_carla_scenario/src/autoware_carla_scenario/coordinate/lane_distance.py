@@ -25,9 +25,9 @@ same one.
 
 Following the chain is not a refinement, it is the difference between the
 measurement working and not.  An OpenDRIVE map is cut into short roads -- on
-this project's own fixture the median road is 33 m and three quarters are
-under 50 m -- so a leader at an ordinary following distance is usually on the
-*next* road, not the one behind it.  Measuring within a single road would
+this project's own fixture the median road is about 30 m and three quarters
+are under 50 m -- so a leader at an ordinary following distance is usually on
+the *next* road, not the one behind it.  Measuring within a single road would
 answer "no measurement" to most of the following scenarios this coordinate
 system exists for, which is exactly the silent never-fires it exists to
 remove.  The links are read off the OpenDRIVE map itself, so
@@ -36,10 +36,10 @@ this needs no routing graph.
 A **junction** is measured too, and said so.  Its connecting roads are ordinary
 roads carrying ``junction="<id>"``, and they name their incoming and outgoing
 roads as roads, so the chain reaches them like any other -- two entities on one
-connecting road need no walk at all, and 240 links of this project's fixture
-lead from an ordinary road into one.  What a junction genuinely cannot settle is
-*which* way out a vehicle will take: several roads leave it, and that is a route
-rather than a geometric fact.
+connecting road need no walk at all, and nearly every connecting road of this
+project's fixture is entered from an ordinary road that way.  What a junction
+genuinely cannot settle is *which* way out a vehicle will take: several roads
+leave it, and that is a route rather than a geometric fact.
 
 So the ambiguity is reported rather than hidden.  Where several chains reach the
 target the **shortest** answers -- by distance, not by which link the file
@@ -472,9 +472,9 @@ def _link_graph() -> "dict[tuple[str, str], list[tuple[str, str]]]":
     ``"end"`` -- and the value is **all** the roads entered from it, each with
     the end it is entered at.  More than one is the normal case at a junction
     and at a merge, which is why this is a list rather than one road: keeping
-    only the first left 422 branches of this project's own fixture unreachable,
-    and which one survived was the order the roads happened to appear in the
-    file.
+    only the first left about one in four of the ways on in this project's
+    own fixture unreachable, and which one survived was the order the roads
+    happened to appear in the file.
 
     Built in one pass and cached, for two reasons:
 
@@ -494,9 +494,9 @@ def _link_graph() -> "dict[tuple[str, str], list[tuple[str, str]]]":
     nothing here.  That is not what keeps a junction out of a measurement:
     a junction's connecting roads name their incoming and outgoing roads as
     *roads* in their own ``link``, so reading every link both ways reaches them
-    -- 240 edges of this fixture lead from an ordinary road into a connecting
-    road.  Crossing one is therefore something the walk can do and reports
-    having done, rather than something it cannot; see
+    -- nearly every connecting road of this fixture is entered from an
+    ordinary road.  Crossing one is therefore something the walk can do and
+    reports having done, rather than something it cannot; see
     :attr:`_Reach.through_junction`.
 
     The map's own statement comes first, so a map that spells out both
@@ -599,7 +599,7 @@ def _reach(source: OpenDrivePose, target: OpenDrivePose) -> Optional[_Reach]:
     The same road needs no walk.  Otherwise the chains leaving both ends of the
     source's road are followed, because a leader on the next road along is the
     ordinary case rather than the exotic one: an OpenDRIVE map is cut into
-    short roads -- a median of 33 m on this project's own fixture, three
+    short roads -- a median of about 30 m on this project's own fixture, three
     quarters of them under 50 m -- so a vehicle at a comfortable following
     distance is usually *not* on the road behind it.  Measuring only within one
     road would answer ``None`` to most of the following scenarios this
