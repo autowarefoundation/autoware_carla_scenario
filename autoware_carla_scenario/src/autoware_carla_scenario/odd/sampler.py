@@ -276,7 +276,7 @@ def controls_from_mapping(
     if raw is None:
         return {}
     if not isinstance(raw, Mapping):
-        raise ValueError(f"{key}: expected a mapping of name -> knob, got {raw!r}")
+        raise ValueError(f"{key}: expected a mapping of name -> knob, got {shown(raw)}")
     # Checked here, with each field's path, before openodd reads them: it
     # takes `integer: "false"` as true and `values: false` as none, and
     # raises a bare TypeError on `scale: null` (#2226).  An unknown target,
@@ -292,7 +292,9 @@ def controls_from_mapping(
         # A field given null is one not given: its default (#2226).  The
         # target is the knob's own business no further: a setting (also when
         # not given or null, #2171) and a measure are both written as given.
-        plain[name] = (
+        # openodd names a knob str(name): a bare ValueError for an integer
+        # too long for it (#2974).
+        plain[key_name(name)] = (
             {k: v for k, v in spec.items() if v is not None and k != "target"}
             if isinstance(spec, Mapping)
             else spec
@@ -429,9 +431,9 @@ def whole_number_setting(
         return None
     number = _whole_number(key, value)
     if number is None:  # A blank string, which no whole number is.
-        raise ValueError(f"{key} must be a whole number, got {value!r}")
+        raise ValueError(f"{key} must be a whole number, got {shown(value)}")
     if minimum is not None and number < minimum:
-        raise ValueError(f"{key} must be >= {minimum}, got {value!r}")
+        raise ValueError(f"{key} must be >= {minimum}, got {shown(value)}")
     return number
 
 
@@ -471,7 +473,7 @@ def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
         count = None  # Refused below, with the bound.
     if count is None or count < 1:
         raise ValueError(
-            f"sweep.odd_sample.count must be a whole number of at least 1, got {value!r}"
+            f"sweep.odd_sample.count must be a whole number of at least 1, got {shown(value)}"
         )
     return count
 
@@ -523,7 +525,7 @@ def sample_coverage_paths(raw: Mapping[str, Any]) -> list[Union[str, Path]]:
     ):
         raise ValueError(
             "sweep.odd_sample.coverage_from: expected a path or a list of "
-            f"paths, got {value!r}"
+            f"paths, got {shown(value)}"
         )
     return items
 
@@ -545,7 +547,7 @@ def sample_odd(
         return value
     if not isinstance(value, (str, Path)) or not str(value).strip():
         raise ValueError(
-            f"sweep.odd_sample.odd: expected the name or path of an ODD, got {value!r}"
+            f"sweep.odd_sample.odd: expected the name or path of an ODD, got {shown(value)}"
         )
     return value
 
@@ -563,7 +565,7 @@ def sample_knobs(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         return {}
     if not isinstance(value, Mapping):
         raise ValueError(
-            f"sweep.odd_sample.knobs: expected a mapping of name -> knob, got {value!r}"
+            f"sweep.odd_sample.knobs: expected a mapping of name -> knob, got {shown(value)}"
         )
     return value
 
@@ -582,7 +584,7 @@ def sample_strategy(raw: Mapping[str, Any]) -> Optional[str]:
         return None
     if not isinstance(value, str) or not value.strip():
         raise ValueError(
-            f"sweep.odd_sample.strategy: expected the name of a strategy, got {value!r}"
+            f"sweep.odd_sample.strategy: expected the name of a strategy, got {shown(value)}"
         )
     return value
 
@@ -590,11 +592,27 @@ def sample_strategy(raw: Mapping[str, Any]) -> Optional[str]:
 def _field_list(fields: set[Any]) -> str:
     """The unknown fields of a ``sweep.odd_sample`` mapping as an error
     message lists them: ``['a', 'b']``, as ``sorted()`` of the names would
-    show it, but ordered by how each is shown, so that a YAML key that is no
+    show it, the names that are no string after them, ordered by how each is
+    shown, so that a YAML key that is no
     string (``5:``, a date) neither makes ``sorted()`` raise a bare
     ``TypeError`` nor, an integer too long for ``repr()``, a bare
     ``ValueError`` (#2974)."""
-    return "[" + ", ".join(sorted(shown(field) for field in fields)) + "]"
+    ordered = sorted(
+        fields,
+        key=lambda field: ((0, field) if isinstance(field, str) else (1, shown(field))),
+    )
+    return "[" + ", ".join(shown(field) for field in ordered) + "]"
+
+
+def key_name(key: Any) -> str:
+    """The name a config's mapping key goes by: ``str(key)`` (``5`` for
+    YAML's ``5:``, ``2020-01-01`` for a date), or, for an integer too long for
+    ``str()``, how :func:`~autoware_carla_scenario.value_text.shown` describes
+    it, not a bare ``ValueError`` (#2974)."""
+    try:
+        return str(key)
+    except ValueError:
+        return shown(key)
 
 
 def sample_flaky(raw: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
@@ -666,7 +684,7 @@ def check_sample_settings(raw: Mapping[str, Any]) -> None:
         if not str(weights).strip():
             raise ValueError(
                 "sweep.odd_sample.weights: expected module -> share, or a YAML "
-                f"file of them, got {weights!r}"
+                f"file of them, got {shown(weights)}"
             )
     else:
         # Inline (or of no type it takes): checked now, as it will be read

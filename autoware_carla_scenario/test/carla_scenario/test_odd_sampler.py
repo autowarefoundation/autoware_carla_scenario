@@ -1865,7 +1865,8 @@ def test_an_unknown_flaky_field_is_refused() -> None:
         ),
         (
             {"flaky": {16**5000: 1}},
-            r"sweep\.odd_sample\.flaky: unknown fields \[an integer of about",
+            r"sweep\.odd_sample\.flaky: unknown fields "
+            r"\[an integer of about 10\*\*6020\]",
         ),
     ],
 )
@@ -1883,6 +1884,56 @@ def test_unknown_fields_that_are_no_strings_are_named(
     if "flaky" in raw:
         with pytest.raises(ValueError, match=message):
             check_sample_settings(raw)
+
+
+def test_unknown_string_fields_keep_their_order() -> None:
+    """The names that are strings are listed as ``sorted()`` lists them, as
+    before #2974, the others after them."""
+    from autoware_carla_scenario.odd.sampler import search_from_config
+
+    raw: dict[Any, Any] = {"it's": 1, 5: 1, "a": 1}
+    with pytest.raises(ValueError, match=r"\['a', \"it's\", 5\]"):
+        search_from_config(raw, odd=_weather_odd())
+
+
+def test_a_key_too_long_to_show_is_named_through_the_sweep() -> None:
+    """A YAML key that reads as an integer too long for ``str()`` (an explicit
+    hex key) is named by the sweep's ODD sample, not a bare ``ValueError``
+    from naming its keys (#2974)."""
+    from autoware_carla_scenario.sweeper.expand import _with_odd_samples
+
+    config = OmegaConf.create(
+        "sweep:\n  odd_sample:\n    ? 0x" + "f" * 5000 + "\n    : 1\n"
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"sweep\.odd_sample: unknown fields .*an integer of about 10\*\*6020",
+    ):
+        _with_odd_samples([[]], config.sweep.odd_sample, None)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"odd": 16**5000}, r"sweep\.odd_sample\.odd: expected"),
+        ({"strategy": 16**5000}, r"sweep\.odd_sample\.strategy: expected"),
+        ({"knobs": 16**5000}, r"sweep\.odd_sample\.knobs: expected"),
+        ({"coverage_from": 16**5000}, r"sweep\.odd_sample\.coverage_from: expected"),
+        ({"knobs": {16**5000: {}}}, r"knobs\.an integer of about 10\*\*6020\.key"),
+    ],
+)
+def test_a_setting_too_long_to_show_is_named(raw: dict[Any, Any], message: str) -> None:
+    """An integer too long for ``repr()`` given as a ``sweep.odd_sample``
+    setting, or as a knob's name, is described, not a bare ``ValueError``
+    from showing it (#2974)."""
+    with pytest.raises(ValueError, match=message):
+        check_sample_settings(raw)
+
+
+def test_a_knob_named_by_an_integer_too_long_to_show_is_read() -> None:
+    """openodd names a knob ``str(name)``: one named by an integer too long for
+    it is read under its description, not a bare ``ValueError`` (#2974)."""
+    check_sample_settings({"knobs": {16**5000: {"key": "x"}}})
 
 
 @pytest.mark.parametrize(

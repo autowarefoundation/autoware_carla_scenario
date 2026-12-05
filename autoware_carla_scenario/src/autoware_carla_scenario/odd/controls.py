@@ -22,6 +22,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ..measures import BUILT_IN_MEASURES
+from ..value_text import shown
 from .control_diagnostics import ControlDiagnostic, format_diagnostics
 from .control_fields import CONTROL_FIELDS, CONTROL_TARGETS, MAPPING_FIELDS
 
@@ -234,7 +235,12 @@ def control_errors(raw: Mapping[Any, Any], key: str) -> list[ControlDiagnostic]:
     """
     out: list[ControlDiagnostic] = []
     for name, spec in raw.items():
-        found = _check_control(str(name), spec, None, None, f"{key}.{name}")
+        # str() raises a bare ValueError on an integer too long for it (#2974).
+        try:
+            label = str(name)
+        except ValueError:
+            label = shown(name)
+        found = _check_control(label, spec, None, None, f"{key}.{label}")
         out.extend(d for d in found if d.severity == "error")
     return out
 
