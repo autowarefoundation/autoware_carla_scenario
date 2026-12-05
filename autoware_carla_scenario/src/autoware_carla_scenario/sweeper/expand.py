@@ -1096,13 +1096,14 @@ def _with_odd_samples(
         ODD_CASE_KEY,
         QUANTILE_DRAWS,
         encode_case,
+        key_name,
         sample_draws,
         sample_knobs,
         sample_odd,
         search_from_config,
     )
 
-    raw = {str(k): v for k, v in odd_sample.items()}
+    raw = {key_name(k): v for k, v in odd_sample.items()}
     parsed_arguments = _parsed_overrides(arguments)
     for name, key, _quantity, fixed in QUANTILE_DRAWS:
         # Read strictly first (check_sample_settings()): "ture" is refused

@@ -20,7 +20,7 @@ switches (``send_ground_truth``, ``send_renderer_data``,
 
 from __future__ import annotations
 
-from .value_text import huge_integer
+from .value_text import huge_integer, shown
 
 __all__ = ["FALSE_TEXT", "TRUE_TEXT", "check_flag"]
 
@@ -63,4 +63,4 @@ def check_flag(key: str, value: bool) -> bool:
         except ValueError:
             text = huge_integer(value)
         raise ValueError(f"{key} must be true or false, got {text}")
-    raise ValueError(f"{key} must be true or false, got {value!r}")
+    raise ValueError(f"{key} must be true or false, got {shown(value)}")
