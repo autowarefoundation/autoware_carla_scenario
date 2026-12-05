@@ -1684,7 +1684,14 @@ def _check_elapsed_equal(
     if duration is None or duration <= 0:
         return
     tick = FIXED_DELTA_SECONDS
-    nearest = max(1, round(duration / tick)) * tick
+    # A finite duration above about 9e306 (the float maximum times the tick)
+    # overflows to infinity when divided by the tick, and round() of that
+    # raises OverflowError.  Floats that large are far coarser than a tick,
+    # so there is no tick to name beside it.
+    quotient = duration / tick
+    if not math.isfinite(quotient):
+        return
+    nearest = max(1, round(quotient)) * tick
     gap = abs(nearest - duration)
     allowed = (0.0 if tolerance is None else tolerance) + 1e-9
     if gap <= allowed:

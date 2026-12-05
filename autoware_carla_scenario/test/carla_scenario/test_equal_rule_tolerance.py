@@ -181,6 +181,15 @@ def test_an_elapsed_time_below_the_first_tick_names_no_tick_below_it() -> None:
     assert "0.05 s" in message and "other tick" not in message
 
 
+@pytest.mark.parametrize("duration", [1e307, 1e308, 1.7976931348623157e308])
+def test_an_elapsed_time_too_large_to_count_in_ticks_validates(
+    duration: float,
+) -> None:
+    """A finite duration above about 9e306 overflows to infinity when divided
+    by the tick: the check must not raise OverflowError on it."""
+    assert _elapsed_warnings(duration) == []
+
+
 def test_a_negative_elapsed_time_tolerance_is_an_error() -> None:
     report = validate_document(_document(_elapsed(tolerance=-0.1)))
     assert any(i.path.endswith(".tolerance") for i in report.errors)
