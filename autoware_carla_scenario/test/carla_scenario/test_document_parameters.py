@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import copy
 import math
+import sys
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import pytest
@@ -212,6 +214,59 @@ def test_an_expression_refuses_what_it_does_not_take(text: str, message: str) ->
 def test_an_expression_with_no_value_is_refused(text: str, message: str) -> None:
     with pytest.raises(ExpressionError, match=message):
         evaluate_expression(text, {"v": 36.0})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "+" * 3000 + "1",  # ast parses it; walking it recursed too deep
+        "not " * 3000 + "1",
+        "1" + " + 1" * 3000,
+        "-" * 20000 + "1",  # too deep for ast.parse itself (MemoryError)
+    ],
+    ids=["unary-plus", "not", "long-sum", "unary-minus"],
+)
+def test_an_expression_nested_too_deep_is_refused(text: str) -> None:
+    # Not a bare RecursionError or MemoryError, which the validator and the
+    # editor do not catch.
+    with pytest.raises(ExpressionError, match="nested too deep"):
+        parse_expression(text)
+    with pytest.raises(ExpressionError, match="nested too deep"):
+        evaluate_expression(text, {})
+
+
+def test_an_expression_parsed_shallow_but_evaluated_deep_is_refused() -> None:
+    # Parsed with room to spare, then evaluated where the stack is nearly
+    # used up: evaluate_expression() refuses it rather than raising a bare
+    # RecursionError.
+    parsed = parse_expression("+" * 300 + "1")
+    limit = sys.getrecursionlimit()
+
+    def depth() -> int:
+        frame: FrameType | None = sys._getframe()
+        n = 0
+        while frame is not None:
+            frame, n = frame.f_back, n + 1
+        return n
+
+    sys.setrecursionlimit(depth() + 100)
+    try:
+        with pytest.raises(ExpressionError, match="nested too deep"):
+            evaluate_expression(parsed, {})
+    finally:
+        sys.setrecursionlimit(limit)
+
+
+def test_a_document_expression_nested_too_deep_is_an_issue() -> None:
+    text = "1" + " + 1" * 3000
+
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["actions"][1]["params"]["speed_ms"] = "${" + text + "}"
+
+    errors = _issues(_with(mutate))
+    assert any(
+        path == "actions[1].speed_ms" and "nested too deep" in m for path, m in errors
+    )
 
 
 def test_pi_is_a_constant_not_a_parameter() -> None:
