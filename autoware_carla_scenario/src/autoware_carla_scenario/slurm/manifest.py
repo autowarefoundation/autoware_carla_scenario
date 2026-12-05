@@ -197,8 +197,9 @@ def read_submission_record(path: Path) -> SubmissionRecord | None:
     """The submission record *path*, or ``None`` when there is none to read.
 
     A record that cannot be read as one -- empty, not JSON, JSON nested too
-    deep to read, or JSON that is not an object (outside corruption, or an ``O_CREAT | O_EXCL`` submitter
-    that died mid-write, :func:`_create_exclusive`) -- is ``None`` with a
+    deep to read, or JSON that is not an object (outside corruption, or an
+    ``O_CREAT | O_EXCL`` submitter that died mid-write,
+    :func:`_create_exclusive`) -- is ``None`` with a
     warning naming the file (#1356).  A missing one (removed since it was
     listed: its sbatch failed) is ``None`` without one.
     """
@@ -1372,7 +1373,8 @@ class BatchLayout(BatchPaths):
         """Submission *index*'s record, or ``None`` when it holds JSON that
         is not an object; raises what reading it as JSON raises
         (:class:`FileNotFoundError` when it is missing, another
-        :class:`OSError`, a :class:`ValueError` for what is not JSON).
+        :class:`OSError`, a :class:`ValueError` for what is not JSON, a
+        :class:`RecursionError` for JSON nested too deep to read).
 
         Parsed here, as :func:`read_submission_record` parses it.  One that
         is not the batch's own (:meth:`~.scripts.BatchPaths.own`) is missing."""

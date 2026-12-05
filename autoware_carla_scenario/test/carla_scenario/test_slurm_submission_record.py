@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -1110,6 +1111,16 @@ def test_a_record_nested_deep_is_read_as_json_loads_reads_it(
         assert "nests too deep to read" in caplog.text
         assert str(layout.submission(0)) in caplog.text
         collect_mod._missing_message(layout, 1, "t")
+        # The resubmit guard reads it as one that is not JSON: in flight
+        # while it is young, ignored once it is not.
+        path = layout.submission(0)
+        os.utime(path, (clock.now - 1, clock.now - 1))
+        assert slurm_status.active_jobs(layout)[3] == [0]
+        assert cli._busy(layout) is not None
+        old = clock.now - 2 * SBATCH_IN_FLIGHT_SECONDS
+        os.utime(path, (old, old))
+        assert slurm_status.active_jobs(layout)[3] == []
+        assert cli._busy(layout) is None
         return
     record = layout.submission_record(0)
     assert record is not None
