@@ -1686,8 +1686,9 @@ def _check_elapsed_equal(
     tick = FIXED_DELTA_SECONDS
     # A finite duration above about 9e306 (the float maximum times the tick)
     # overflows to infinity when divided by the tick, and round() of that
-    # raises OverflowError.  Floats that large are far coarser than a tick,
-    # so there is no tick to name beside it.
+    # raises OverflowError.  Such a duration is accepted at run time (the
+    # condition just never fires before the timeout), so there is nothing to
+    # report, as for any other duration longer than the run.
     quotient = duration / tick
     if not math.isfinite(quotient):
         return
