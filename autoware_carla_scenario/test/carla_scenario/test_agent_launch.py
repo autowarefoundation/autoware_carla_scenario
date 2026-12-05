@@ -102,7 +102,7 @@ def test_cli_re_exports_the_same_objects() -> None:
 # The differential check
 # ---------------------------------------------------------------------------
 
-_PIECES = [" ", "\t", "\n", "　", "\xa0", "​", "a", "Z", "/", "$", "é", "-"]
+_PIECES = [" ", "\t", "\n", "\u3000", "\xa0", "\u200b", "a", "Z", "/", "$", "é", "-"]
 
 
 def _text(rng: random.Random) -> str:
