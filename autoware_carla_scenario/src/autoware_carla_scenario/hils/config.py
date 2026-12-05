@@ -405,12 +405,56 @@ def _text(value: Any, where: str, *, number: bool = False) -> str:
 _huge = huge_integer
 
 
+#: The longest ``repr()`` of a value an error message shows: a list YAML
+#: aliases nest (``[&a0 [1], &a1 [*a0], ...]``) is a few hundred kilobytes of
+#: document whose ``repr()`` grows as the square of its depth, or, doubling
+#: (``&b1 [*b0, *b0]``), exponentially, which took ``repr()`` a minute or
+#: more (#2973).
+_SHOWN_LIMIT = 10_000
+
+
+def _repr_fits(value: Any, limit: int = _SHOWN_LIMIT) -> bool:
+    """Whether ``repr(value)`` of a parsed YAML value is about *limit*
+    characters or fewer, found walking it no further than that: each list,
+    tuple, set or mapping counts its brackets and separators, each other value
+    its ``repr()``.  A loop, not a recursion, so a value nested too deep for
+    ``repr()`` is walked too.
+
+    Raises:
+        ValueError: From ``repr()`` of an integer too long for it.
+    """
+    left = limit
+    stack: List[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (list, tuple, set, frozenset)):
+            left -= 2 + 2 * len(item)
+            if left < 0:
+                return False
+            stack.extend(item)
+        elif isinstance(item, dict):
+            left -= 2 + 4 * len(item)
+            if left < 0:
+                return False
+            for key, member in item.items():
+                stack.append(key)
+                stack.append(member)
+        else:
+            left -= len(repr(item))
+            if left < 0:
+                return False
+    return True
+
+
 def _shown(value: Any) -> str:
     """``repr(value)`` for an error message, or, for an integer too long for
     ``repr()`` (:func:`_huge`) or a value holding one, a description of it;
     or for a value nested too deep for ``repr()`` (YAML aliases nest a list
-    without nesting the document, #2970)."""
+    without nesting the document, #2970), or whose ``repr()`` would be longer
+    than an error message shows (:data:`_SHOWN_LIMIT`, #2973)."""
     try:
+        if not _repr_fits(value):
+            return f"a {type(value).__name__} too large to show"
         return repr(value)
     except ValueError:
         if isinstance(value, int):
@@ -421,11 +465,14 @@ def _shown(value: Any) -> str:
 
 
 def _described(value: Any) -> str:
-    """*value* with its type, for an error message: ``the int 66``."""
+    """*value* with its type, for an error message: ``the int 66``; or, a
+    value :func:`_shown` describes instead, its description."""
     try:
-        return f"the {type(value).__name__} {value!r}"
+        if _repr_fits(value):
+            return f"the {type(value).__name__} {value!r}"
     except (ValueError, RecursionError):
-        return _shown(value)
+        pass
+    return _shown(value)
 
 
 def _label(key: Any) -> str:

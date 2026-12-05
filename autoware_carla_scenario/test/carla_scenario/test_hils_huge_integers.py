@@ -236,11 +236,67 @@ def test_a_configuration_nested_too_deep_is_refused(tmp_path: Path) -> None:
 def test_a_value_nested_too_deep_to_show_is_refused() -> None:
     # repr() of it in the message raised a RecursionError (#2970): YAML
     # aliases nest a list so without nesting the document, which loads.
-    # Where repr() recurses that deep: Python 3.14 on arm64 writes it all.
+    # 2000 deep: a repr() short enough to show (#2973), but deeper than
+    # repr() recurses on Python 3.10 and 3.11 (their limit is the recursion
+    # limit, 1000); later ones show it.
+    clock: list = [1]
+    for _ in range(2000):
+        clock = [clock]
+    with pytest.raises(
+        HilsConfigError,
+        match=r"got (a list nested too deep to show|the list \[\[\[)",
+    ):
+        parse_config({"clock": clock}, Path("."))
+
+
+def test_a_value_too_deep_and_too_long_to_show_is_refused() -> None:
+    # 20000 deep, its repr() would be 40000 characters: too large to show
+    # before it is too deep (#2973).
     clock: list = [1]
     for _ in range(20000):
         clock = [clock]
+    with pytest.raises(HilsConfigError, match="a list too large to show"):
+        parse_config({"clock": clock}, Path("."))
+
+
+def _aliased(depth: int, width: int) -> list[Any]:
+    """The value YAML aliases build without nesting the document: a list of
+    *depth* lists, each holding the one before *width* times
+    (``[&a0 [1], &a1 [*a0], ...]`` for 1, ``&b1 [*b0, *b0]`` for 2)."""
+    items: list[Any] = []
+    item: list[Any] = [1]
+    for _ in range(depth):
+        items.append(item)
+        item = [item] * width
+    return items
+
+
+@pytest.mark.parametrize(("depth", "width"), [(3000, 1), (60, 2)])
+def test_a_value_aliases_make_too_long_to_show_is_refused_shortly(
+    depth: int, width: int
+) -> None:
+    """repr() of a list YAML aliases build grows as the square of its depth
+    or exponentially: the message showed it all, a minute or more of work and
+    megabytes of message, or never finished (#2973).  It is described."""
+    clock = _aliased(depth, width)
+    with pytest.raises(HilsConfigError, match="a list too large to show") as caught:
+        parse_config({"clock": clock}, Path("."))
+    assert len(str(caught.value)) < 1000
+
+
+def test_a_value_aliases_make_is_refused_shortly_when_loaded(tmp_path: Path) -> None:
+    """The same through ``load_config()`` of the YAML (#2973)."""
+    items = ["&a0 [1]"] + [f"&a{i} [*a{i - 1}]" for i in range(1, 3000)]
+    path = tmp_path / "aliases.yaml"
+    path.write_text("clock: [" + ", ".join(items) + "]\n", encoding="utf-8")
+    with pytest.raises(HilsConfigError, match="a list too large to show"):
+        load_config(path)
+
+
+def test_a_value_short_enough_is_shown_as_before() -> None:
+    """A value whose repr() fits is shown as repr() writes it."""
+    clock = [[1, "a"], {"b": 2.5}]
     with pytest.raises(
-        HilsConfigError, match=r"got (a list nested too deep to show|the list \[\[\[)"
+        HilsConfigError, match=r"the list \[\[1, 'a'\], \{'b': 2\.5\}\]"
     ):
         parse_config({"clock": clock}, Path("."))
