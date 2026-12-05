@@ -2709,6 +2709,10 @@ expands the scenario configs' globs and re-exports it), the text refusing
 the run's arguments that set what a case drawn from the ODD sets
 (`sweeper.overridden`; not `sweeper.expand`, which finds those arguments and
 what draws each key with omegaconf, Hydra and openodd, and re-exports it),
+how many cases a route sweep's logical scenario has -- the route cases the
+relations keep -- and the document parameters drawn for each case
+(`sweeper.route_counts`, #2813; `sweeper.expand`, which lays the cases out,
+uses it),
 which sections of a
 run's config a scenario's digest reads and which of their settings it leaves
 out as endpoints, map paths, the map's sweep-only settings or the traffic
