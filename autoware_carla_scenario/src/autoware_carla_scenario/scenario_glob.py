@@ -3,8 +3,9 @@
 The one resolver behind the ``scenario`` CLI's glob
 (``examples.run._resolve_scenario_glob``) and the viewer's launcher
 (``ui.app._resolve_scenario_names``), so a pattern runs the same scenarios
-from either.  The pattern is matched with :meth:`pathlib.Path.glob` as
-``scenario/{pattern}.yaml`` under each config directory: ``*`` stays within
+from either.  The pattern is matched as :meth:`pathlib.Path.glob` reads it,
+``scenario/{pattern}.yaml`` under each config directory, against the files
+:func:`config_files` finds there: ``*`` stays within
 one path component, and a ``**`` component crosses them (zero or more
 directories).  A trailing ``**`` means everything below it: it is read as
 ``**/*``, so ``lane_change/**`` and ``**`` match every config below
@@ -28,15 +29,24 @@ dangling symlink, and nothing hidden -- no path component below
 (``.#default.yaml``), a macOS ``._default.yaml`` or a ``.git/`` directory
 is no scenario, and composing it would fail the whole batch (#2481).
 
-Free of heavy imports (only :mod:`pathlib`), so the viewer can resolve a
+A symlinked directory below ``scenario/`` is walked like any other, by
+``**`` and by the viewer's list as by a ``*`` component, so a scenario set
+shared into a config directory by a link is found whichever way it is named;
+a link back to a directory above it is not walked again (#2952).
+
+Free of heavy imports (only :mod:`os`, :mod:`fnmatch` and :mod:`pathlib`),
+so the viewer can resolve a
 pattern without importing CARLA through ``examples.run``.
 """
 
 from __future__ import annotations
 
+import os
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 __all__ = [
+    "config_files",
     "is_scenario_glob",
     "resolve_scenario_glob",
     "scenario_dirs",
@@ -97,6 +107,59 @@ def _glob_pattern(pattern: str) -> str:
     return "/".join(parts)
 
 
+def config_files(directory: Path) -> list[Path]:
+    """Every ``*.yaml`` file below *directory*, at any depth, as paths under
+    it, in walk order.
+
+    Symlinked directories are walked like any other (:meth:`pathlib.Path.rglob`
+    and a ``**`` component skip them on every Python); one whose real path is
+    that of a directory above it -- a link loop -- is not walked again (#2952).
+    Only files: not a directory named ``*.yaml``, not a dangling symlink.
+    """
+    found: list[Path] = []
+    real_of: dict[str, str] = {}
+    top = str(directory)
+    for dirpath, dirnames, filenames in os.walk(top, followlinks=True):
+        real = os.path.realpath(dirpath)
+        real_of[dirpath] = real
+        parent = os.path.dirname(dirpath)
+        looped = False
+        while dirpath != top and parent in real_of:
+            if real_of[parent] == real:
+                looped = True
+                break
+            if parent == top:
+                break
+            parent = os.path.dirname(parent)
+        if looped:
+            dirnames.clear()
+            continue
+        for filename in filenames:
+            path = os.path.join(dirpath, filename)
+            if filename.endswith(".yaml") and os.path.isfile(path):
+                found.append(Path(path))
+    return found
+
+
+def _matches(parts: list[str], pattern: list[str]) -> bool:
+    """Whether the path components *parts* match the glob components
+    *pattern* as :meth:`pathlib.Path.glob` matches them: each component with
+    :func:`fnmatch.fnmatchcase`, and a ``**`` component zero or more whole
+    components."""
+    if not pattern:
+        return not parts
+    if pattern[0] == "**":
+        for skip in range(len(parts) + 1):
+            if _matches(parts[skip:], pattern[1:]):
+                return True
+        return False
+    return (
+        len(parts) > 0
+        and fnmatchcase(parts[0], pattern[0])
+        and _matches(parts[1:], pattern[1:])
+    )
+
+
 def _config_name(match: Path, scenario_dir: Path) -> str | None:
     """The config name of *match* under *scenario_dir*, or ``None`` for what
     is no scenario config: not a file (a directory named ``*.yaml``, a
@@ -126,10 +189,20 @@ def resolve_scenario_glob(pattern: str, conf_dirs: list[Path]) -> list[str]:
             (``/lane_change/*``), ends with ``/`` (``lane_change/**/``) or
             has a ``..`` component (``../*``).
     """
-    glob = _glob_pattern(pattern)
+    glob = f"{_glob_pattern(pattern)}.yaml".split("/")
+    # As pathlib reads it: an empty or a "." component is none, and a run
+    # of "**" is one (each would try every split of the path again).
+    components: list[str] = []
+    for part in glob:
+        if part in ("", ".") or (part == "**" and components[-1:] == ["**"]):
+            continue
+        components.append(part)
     names: set[str] = set()
     for scenario_dir in scenario_dirs(conf_dirs):
-        for match in scenario_dir.glob(f"{glob}.yaml"):
+        for match in config_files(scenario_dir):
+            parts = list(match.relative_to(scenario_dir).parts)
+            if not _matches(parts, components):
+                continue
             name = _config_name(match, scenario_dir)
             if name is not None:
                 names.add(name)
@@ -148,7 +221,7 @@ def scenario_names(conf_dirs: list[Path]) -> list[str]:
         scenario_dir = conf_dir / "scenario"
         if not scenario_dir.is_dir():
             continue
-        for p in scenario_dir.rglob("*.yaml"):
+        for p in config_files(scenario_dir):
             name = _config_name(p, scenario_dir)
             if name is not None:
                 names.add(name)
