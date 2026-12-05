@@ -236,8 +236,11 @@ def test_a_configuration_nested_too_deep_is_refused(tmp_path: Path) -> None:
 def test_a_value_nested_too_deep_to_show_is_refused() -> None:
     # repr() of it in the message raised a RecursionError (#2970): YAML
     # aliases nest a list so without nesting the document, which loads.
+    # Where repr() recurses that deep: Python 3.14 on arm64 writes it all.
     clock: list = [1]
     for _ in range(20000):
         clock = [clock]
-    with pytest.raises(HilsConfigError, match="nested too deep to show"):
+    with pytest.raises(
+        HilsConfigError, match=r"got (a list nested too deep to show|the list \[\[\[)"
+    ):
         parse_config({"clock": clock}, Path("."))

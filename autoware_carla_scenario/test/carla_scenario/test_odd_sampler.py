@@ -3276,11 +3276,14 @@ def test_weights_too_long_to_show_are_named(weights: dict, match: str) -> None:
 
 
 def test_a_share_nested_too_deep_to_show_is_named() -> None:
-    # repr() of it in the message raised a RecursionError (#2972).
+    # repr() of it in the message raised a RecursionError (#2972) -- where
+    # it recurses that deep: Python 3.14 on arm64 writes it all.
     share: list = [1]
     for _ in range(20000):
         share = [share]
-    with pytest.raises(ValueError, match="got a list nested too deep to show"):
+    with pytest.raises(
+        ValueError, match=r"got (a list nested too deep to show|\[\[\[)"
+    ):
         weights_from_config({"road": share}, None)
 
 
