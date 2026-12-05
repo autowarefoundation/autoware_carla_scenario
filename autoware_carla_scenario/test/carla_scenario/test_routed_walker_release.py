@@ -140,9 +140,9 @@ def _map() -> Iterator[None]:
 
 
 def _points(*s_values: float) -> list[Any]:
-    """Points on the walkway beside road 173, at each *s*."""
+    """Points on the walkway beside road 170, at each *s*."""
     return [
-        to_carla_world(OpenDrivePose(road_id="173", lane_id=-1, s=s, t=-4.0))
+        to_carla_world(OpenDrivePose(road_id="170", lane_id=-1, s=s, t=-4.0))
         for s in s_values
     ]
 

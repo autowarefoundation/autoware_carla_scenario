@@ -148,7 +148,7 @@ class TestNishishinjuku:
         assert {road_traffic_rule(road_id) for road_id in roads} == {"LHT"}
 
     def test_lanelet_183s_neighbours(self, loaded_map: None) -> None:
-        """The issue's example: lanelet 183 is road 80 lane 2, 182 left, 184 right."""
+        """The issue's example: lanelet 183 is road 83 lane 2, 182 left, 184 right."""
         from autoware_carla_scenario.conditions import EntityLaneOfCondition
         from autoware_carla_scenario.coordinate import Lanelet2Pose
 
@@ -158,9 +158,9 @@ class TestNishishinjuku:
             ).get_details()
             for lane in ("same", "left", "right")
         }
-        assert (lanes["same"]["road_id"], lanes["same"]["lane_id"]) == ("80", 2)
-        assert (lanes["left"]["road_id"], lanes["left"]["lane_id"]) == ("80", 3)
-        assert (lanes["right"]["road_id"], lanes["right"]["lane_id"]) == ("80", 1)
+        assert (lanes["same"]["road_id"], lanes["same"]["lane_id"]) == ("83", 2)
+        assert (lanes["left"]["road_id"], lanes["left"]["lane_id"]) == ("83", 3)
+        assert (lanes["right"]["road_id"], lanes["right"]["lane_id"]) == ("83", 1)
 
     def test_every_neighbour_on_the_same_road_is_the_lane_beside(
         self, loaded_map: None
@@ -275,7 +275,7 @@ class TestLaneOfALaneletIsReadInLanelet2:
         assert condition.get_details()["lanelet_ids"][0] == 38
 
     def test_staying_on_the_lanelet_does_not_fire(self, loaded_map: None) -> None:
-        """Part of 136's centreline reads as road 62's lane beside it."""
+        """Part of 136's centreline reads as road 65's lane beside it."""
         condition = self._lane_of(136, 24.0, "right")
         assert not _fires_along(condition, 136)
         assert _fires_along(condition, 137)
@@ -306,9 +306,10 @@ class TestLaneOfALaneletIsReadInLanelet2:
 class TestNoLaneBesideOnTheRoad:
     """Beside an OpenDRIVE position, a lane the road does not have (#2639).
 
-    Road 637 has lane 1 only: ``left`` stepped to lane 2, ``right`` to -1,
+    Road 652 has lane 1 only: ``left`` stepped to lane 2, ``right`` to -1,
     neither on the road, and the condition could never hold -- a "lane change
     completed" never fired and a "change refused" passed whatever happened.
+    (At s = 10: up to about s = 4 it shares its first metres with road 643.)
     """
 
     @pytest.mark.parametrize("lane", ["left", "right"])
@@ -318,7 +319,7 @@ class TestNoLaneBesideOnTheRoad:
         from autoware_carla_scenario.conditions import EntityLaneOfCondition
         from autoware_carla_scenario.coordinate import OpenDrivePose
 
-        position = OpenDrivePose(road_id="637", lane_id=1, s=2.0)
+        position = OpenDrivePose(road_id="652", lane_id=1, s=10.0)
         with pytest.raises(ValueError, match="Lanelet2Pose"):
             EntityLaneOfCondition("ego", position, lane, label="x")
 
@@ -330,9 +331,9 @@ class TestNoLaneBesideOnTheRoad:
             to_opendrive,
         )
 
-        position = to_carla_world(OpenDrivePose(road_id="637", lane_id=1, s=2.0))
+        position = to_carla_world(OpenDrivePose(road_id="652", lane_id=1, s=10.0))
         address = to_opendrive(position)
-        assert (address.road_id, address.lane_id) == ("637", 1)
+        assert (address.road_id, address.lane_id) == ("652", 1)
         with pytest.raises(ValueError, match="Lanelet2Pose"):
             EntityLaneOfCondition("ego", position, "left", label="x")
 
@@ -340,16 +341,16 @@ class TestNoLaneBesideOnTheRoad:
         from autoware_carla_scenario.conditions import EntityLaneOfCondition
         from autoware_carla_scenario.coordinate import OpenDrivePose
 
-        position = OpenDrivePose(road_id="637", lane_id=1, s=2.0)
+        position = OpenDrivePose(road_id="652", lane_id=1, s=10.0)
         for lane in ("same", "any"):
             EntityLaneOfCondition("ego", position, lane, label="x")
 
     def test_a_lane_the_road_has_builds(self, loaded_map: None) -> None:
-        """Road 80 has lanes 1 to 3: beside lane 2 are 3 and 1."""
+        """Road 83 has lanes 1 to 3: beside lane 2 are 3 and 1."""
         from autoware_carla_scenario.conditions import EntityLaneOfCondition
         from autoware_carla_scenario.coordinate import OpenDrivePose
 
-        position = OpenDrivePose(road_id="80", lane_id=2, s=5.0)
+        position = OpenDrivePose(road_id="83", lane_id=2, s=5.0)
         lanes = {
             lane: EntityLaneOfCondition("ego", position, lane, label="x").get_details()[
                 "lane_id"

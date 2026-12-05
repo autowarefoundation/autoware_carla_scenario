@@ -126,6 +126,19 @@ def test_a_bad_line_in_the_middle_is_skipped(tmp_path: Path) -> None:
     assert results.case_metrics(bad) == results.case_metrics(plain)
 
 
+def test_a_line_nested_too_deep_is_skipped(tmp_path: Path) -> None:
+    """A tick too deep for ``json.loads()`` is skipped like any line that
+    is not JSON, rather than failing every page that reads the metrics
+    (#2966)."""
+    plain = tmp_path / "Plain.trajectory.jsonl"
+    _trajectory(plain, stop_short_of=3.0)
+    lines = plain.read_text(encoding="utf-8").splitlines()
+    lines[40:40] = ['{"type": "tick", "x": ' + "[" * 200_000 + "]" * 200_000 + "}"]
+    deep = tmp_path / "Deep.trajectory.jsonl"
+    deep.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert results.case_metrics(deep) == results.case_metrics(plain)
+
+
 def test_an_unreadable_log_has_no_metrics(tmp_path: Path) -> None:
     """Only a log that cannot be read at all gives no metrics, and that is
     not kept."""
