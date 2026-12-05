@@ -2670,7 +2670,11 @@ not parsing an expression with `ast` or substituting it into values of any
 type, `authoring.parameters`, which re-exports it), the whole
 numbers the Scenario Editor's forms post, a list field's ids and a record
 list's row count (`editor.form_values`, #2135; not the parsing of a form
-against a field's spec, `editor.forms`, which re-exports them), the
+against a field's spec, `editor.forms`, which re-exports them), the numbers
+of a Values row of the Scenario Editor's sweep tables, how a number is shown
+in one and the key each row of a table must name alone
+(`editor.sweep_cells`, #2877; not turning the inspector's records into a
+document's sweep, `editor.parameter_fields`, which re-exports them), the
 directories the Scenario Editor may read a map from and the checks each map
 file goes through (`editor.map_roots`; not the preview, `editor.map_preview`,
 which re-exports them), where the viewer keeps its
