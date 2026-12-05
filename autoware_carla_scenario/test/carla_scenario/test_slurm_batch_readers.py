@@ -117,7 +117,8 @@ def _old_active_jobs(
             submission = layout.read_submission(index)
         except FileNotFoundError:
             continue  # removed since: its sbatch failed
-        except (OSError, ValueError):
+        # A record nested too deep is unreadable too (#2958).
+        except (OSError, ValueError, RecursionError):
             submission = None
         if submission is None:
             try:

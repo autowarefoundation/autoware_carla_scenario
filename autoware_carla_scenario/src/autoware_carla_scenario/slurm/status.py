@@ -75,7 +75,7 @@ def active_jobs(
             submission = layout.read_submission(index)
         except FileNotFoundError:
             continue  # removed since: its sbatch failed
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             submission = None
         if submission is None:
             try:
