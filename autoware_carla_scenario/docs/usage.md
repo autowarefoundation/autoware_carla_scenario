@@ -1897,7 +1897,7 @@ Tests that the ego vehicle stops at a stop line for a minimum duration, then res
 
 | Parameter | Type | Default | Shipped | Description |
 |-----------|------|---------|---------|-------------|
-| `scenario.s_margin` | float | `5.0` | `5.0` | Arc-length margin around stop position (meters); past the end of the stop's lanelet or OpenDRIVE road it spills onto the lanelets or roads before and after it, a junction's connecting roads included |
+| `scenario.s_margin` | float | `5.0` | `5.0` | Arc-length margin around stop position (meters), for the ego's front bumper; past the end of the stop's lanelet or OpenDRIVE road it spills onto the lanelets or roads before and after it, a junction's connecting roads included |
 | `scenario.speed_threshold` | float | `0.1` | `0.1` | Max speed considered as "stopped" (m/s) |
 | `scenario.stop_duration` | float | `1.0` | `0.3` | Minimum consecutive seconds to remain stopped |
 | `scenario.restart_speed_kmh` | float | `3.0` | `3.0` | Speed threshold for restart detection (km/h) |
@@ -1907,7 +1907,7 @@ Tests that the ego vehicle stops at a stop line for a minimum duration, then res
 - Sets all traffic lights to GREEN
 - Reads the stop lines off the map (none is configured): the spawn lanelet's own, or else those of the first step of its successors, up to three steps on, that has any; setup fails if there is none
 - Registers a latched TemporaryStopCondition over those stop lines
-- Pass condition: ego stays within `s_margin` of a stop line at speed below `speed_threshold` for at least `stop_duration` seconds, then accelerates above `restart_speed_kmh`
+- Pass condition: the ego's front bumper stays within `s_margin` of a stop line (`reference_point="front_bumper"`: a vehicle stops with its front short of the line, its origin half a car behind) at speed below `speed_threshold` for at least `stop_duration` seconds, then accelerates above `restart_speed_kmh`
 
 #### Cut-in
 

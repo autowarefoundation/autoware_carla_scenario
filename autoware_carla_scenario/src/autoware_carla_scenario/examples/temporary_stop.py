@@ -21,9 +21,9 @@ Each is projected onto the lanelet that owns it, as a
 The pass condition is a stop *followed by* a restart, both at once:
 
 * a latched (:class:`~autoware_carla_scenario.StickyCondition`)
-  :class:`~autoware_carla_scenario.TemporaryStopCondition`: the ego has been
-  within ``s_margin`` metres of one of the stop lines, along the lanelet that
-  owns it (carried onto the lanelets before and after it as far as the margin
+  :class:`~autoware_carla_scenario.TemporaryStopCondition`: the ego's front
+  bumper has been within ``s_margin`` metres of one of the stop lines, along
+  the lanelet that owns it (carried onto the lanelets before and after it as far as the margin
   reaches), below ``speed_threshold`` m/s for at least ``stop_duration``
   seconds; **and**
 * a :class:`~autoware_carla_scenario.SpeedCondition`: the ego is now moving at
@@ -84,8 +84,8 @@ class TemporaryStopScenario(BaseScenario):
        (:func:`get_stop_line_poses_with_following`, ``depth=3``), raising
        :class:`ValueError` if there are none.
     4. Registers the pass condition: a :class:`StickyCondition`-latched
-       :class:`TemporaryStopCondition` -- within ``s_margin`` m of a stop line
-       along its lanelet, below ``speed_threshold`` m/s for ``stop_duration`` s -- AND a
+       :class:`TemporaryStopCondition` -- the ego's front bumper within
+       ``s_margin`` m of a stop line along its lanelet, below ``speed_threshold`` m/s for ``stop_duration`` s -- AND a
        :class:`SpeedCondition` at ``restart_speed_kmh`` km/h or more. A stop
        alone does not pass; the ego has to restart after it.
     5. Registers a :class:`TimeoutCondition` of ``timeout_seconds`` as the
@@ -155,6 +155,10 @@ class TemporaryStopScenario(BaseScenario):
                 s_margin=cfg.s_margin,
                 speed_threshold=cfg.speed_threshold,
                 stop_duration=cfg.stop_duration,
+                # A vehicle stops with its front bumper short of the line, its
+                # origin half a car behind (CARLA's Traffic Manager halts on
+                # entering the stop sign's trigger box).
+                reference_point="front_bumper",
                 label="temporary_stop",
             )
         )

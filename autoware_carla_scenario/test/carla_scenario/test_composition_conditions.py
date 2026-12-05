@@ -400,6 +400,114 @@ class TestTemporaryStopCondition:
 
         assert _road_ids_of(cond) == ["1"]
 
+    def test_reference_point_reaches_every_stretch(self) -> None:
+        """Each stretch, the roads the margin spills onto included, matches the
+        point asked for."""
+        od = OpenDrivePose(road_id="1", lane_id=-1, s=2.0)
+        with patch.object(
+            TemporaryStopCondition, "_find_linked_roads", return_value=[("2", "end")]
+        ):
+            cond = TemporaryStopCondition(
+                "ego",
+                stop_positions=[od],
+                reference_point="front_bumper",
+                label="test_temp_stop",
+            )
+        points = _reference_points_of(cond)
+        assert len(points) == 2
+        assert set(points) == {"front_bumper"}
+
+    def test_reference_point_defaults_to_the_origin(self) -> None:
+        od = OpenDrivePose(road_id="1", lane_id=-1, s=50.0)
+        cond = TemporaryStopCondition(
+            "ego", stop_positions=[od], label="test_temp_stop"
+        )
+        assert _reference_points_of(cond) == ["origin"]
+
+    def test_refuses_an_unknown_reference_point(self) -> None:
+        od = OpenDrivePose(road_id="1", lane_id=-1, s=50.0)
+        with pytest.raises(ValueError, match="reference_point must be one of"):
+            TemporaryStopCondition(
+                "ego",
+                stop_positions=[od],
+                reference_point="rear_bumper",
+                label="test_temp_stop",
+            )
+
+
+def _reference_points_of(condition: BaseCondition) -> list[str]:
+    """The points of the entity each position condition of a tree matches."""
+
+    def walk(node: object) -> Generator[str, None, None]:
+        if isinstance(node, dict):
+            if "reference_point" in node:
+                yield str(node["reference_point"])
+            for value in node.values():
+                yield from walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                yield from walk(item)
+
+    return list(walk(condition.to_summary_dict()))
+
+
+class TestEntityLanePositionReferencePoint:
+    """``reference_point="front_bumper"`` reads the point ahead of the actor's
+    origin by the front of its bounding box, along its heading."""
+
+    @staticmethod
+    def _world(yaw: float, box_x: float, extent_x: float) -> MagicMock:
+        world = _make_world_with_actor("ego", 10.0, 20.0, 1.0)
+        actor = world.get_actors.return_value[0]
+        actor.get_transform.return_value.rotation.yaw = yaw
+        actor.bounding_box.location.x = box_x
+        actor.bounding_box.extent.x = extent_x
+        return world
+
+    @pytest.mark.parametrize(
+        ("point", "yaw", "expected"),
+        [
+            ("origin", 0.0, (10.0, 20.0)),
+            ("front_bumper", 0.0, (12.5, 20.0)),
+            # CARLA's yaw turns clockwise seen from above, y pointing south.
+            ("front_bumper", 90.0, (10.0, 22.5)),
+            ("front_bumper", 180.0, (7.5, 20.0)),
+        ],
+    )
+    def test_reads_the_point_asked_for(
+        self, point: str, yaw: float, expected: tuple[float, float]
+    ) -> None:
+        cond = EntityLanePositionCondition(
+            "ego",
+            OpenDrivePose(road_id="1", lane_id=-1, s=0.0),
+            reference_point=point,
+            label="at",
+        )
+        seen: list[CarlaWorldPose] = []
+
+        def to_od(pose: CarlaWorldPose) -> OpenDrivePose:
+            seen.append(pose)
+            return OpenDrivePose(road_id="1", lane_id=-1, s=0.0)
+
+        module = "autoware_carla_scenario.conditions.composition.entity_lane_position"
+        with (
+            patch(f"{module}._on_a_driving_lane", return_value=True),
+            patch(f"{module}.to_opendrive", side_effect=to_od),
+        ):
+            result = cond.check(self._world(yaw, 0.3, 2.2), elapsed=0.0)
+        assert result is not None and result.passed
+        assert (seen[0].x, seen[0].y) == (
+            pytest.approx(expected[0]),
+            pytest.approx(expected[1]),
+        )
+        assert seen[0].z == pytest.approx(1.0)
+
+    def test_refuses_an_unknown_reference_point(self) -> None:
+        with pytest.raises(ValueError, match="reference_point must be one of"):
+            EntityLanePositionCondition.anywhere_on_road(
+                "ego", "1", reference_point="centre", label="at"
+            )
+
 
 # ---------------------------------------------------------------------------
 # TestEntityLanePositionAddress – a lanelet names a lane, not a road
