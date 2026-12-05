@@ -3259,3 +3259,17 @@ def test_a_weights_file_it_cannot_read_is_a_value_error(
     (tmp_path / "shares.yaml").write_text(f"road: {value}\n", encoding="utf-8")
     with pytest.raises(ValueError, match=match):
         weights_from_config("shares.yaml", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("weights", "match"),
+    [
+        ({"road": [16**5000]}, "the share of road must be a number, got a list"),
+        ({16**5000: "x"}, "the share of an integer of about 10"),
+    ],
+    ids=["share", "module"],
+)
+def test_weights_too_long_to_show_are_named(weights: dict, match: str) -> None:
+    # repr() and str() raised a bare ValueError building the message (#2972).
+    with pytest.raises(ValueError, match=match):
+        weights_from_config(weights, None)

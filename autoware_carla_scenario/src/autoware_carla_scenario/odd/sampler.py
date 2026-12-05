@@ -345,19 +345,23 @@ def weights_from_config(
         )
     weights: dict[str, float] = {}
     for module, share in raw.items():
+        # shown(): neither a module nor a share is written with str() or
+        # repr(), which raise for an integer too long to write (#2972).
+        name = module if isinstance(module, str) else shown(module)
         if isinstance(share, bool) or not isinstance(share, (int, float)):
             raise ValueError(
-                f"sweep.odd_sample.weights: the share of {module} must be a number, "
-                f"got {share!r}"
+                f"sweep.odd_sample.weights: the share of {name} must be a number, "
+                f"got {shown(share)}"
             )
         try:
-            weights[str(module)] = float(share)
+            number = float(share)
         except OverflowError:
             # An integer too large for a float (#2972).
             raise ValueError(
-                f"sweep.odd_sample.weights: the share of {module} is an integer "
+                f"sweep.odd_sample.weights: the share of {name} is an integer "
                 "too large for a number"
             ) from None
+        weights[name] = number
     return weights
 
 
