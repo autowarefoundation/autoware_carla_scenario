@@ -45,10 +45,23 @@ from __future__ import annotations
 import ast
 import functools
 import math
-import operator
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Optional, cast
+
+from .expression_math import (
+    _ARITY,
+    _arity_text,
+    _inverse,
+    _round,
+    _sqrt,
+    binary_value,
+    compare_numbers,
+    divides_by_zero,
+    finite_value,
+)
+from .expression_math import ExpressionError as ExpressionError
+from .expression_math import format_number as format_number
 
 if TYPE_CHECKING:
     from .models import ScenarioDocument
@@ -95,39 +108,6 @@ _PLACEHOLDER = re.compile(r"\$\{([^{}]*)\}")
 _HYDRA_KEY = re.compile(r"^\s*[A-Za-z_][\w-]*(\.[\w-]+)+\s*$")
 _HYDRA_RESOLVER = re.compile(r"^\s*[A-Za-z_][\w.-]*\s*:")
 
-#: The largest exponent ``**`` takes: ``10 ** 10 ** 10`` must not hang the
-#: editor, which validates on every keystroke.
-_MAX_EXPONENT = 1000.0
-
-
-class ExpressionError(ValueError):
-    """An expression that does not parse, names something it may not, or has
-    no finite value at the values it is evaluated at."""
-
-
-def _sqrt(value: float) -> float:
-    if value < 0:
-        raise ExpressionError(f"sqrt of a negative number ({format_number(value)})")
-    return math.sqrt(value)
-
-
-def _round(value: float, digits: float = 0) -> float:
-    return float(round(value, int(digits)))
-
-
-def _inverse(name: str, function: Callable[[float], float]) -> Callable[[float], float]:
-    """*function* (``asin``, ``acos``), refusing a value outside [-1, 1]."""
-
-    def inverse(value: float) -> float:
-        if not -1.0 <= value <= 1.0:
-            raise ExpressionError(
-                f"{name} of a number outside -1..1 ({format_number(value)})"
-            )
-        return function(value)
-
-    return inverse
-
-
 #: The functions an expression may call, by name.
 EXPRESSION_FUNCTIONS: dict[str, Callable[..., float]] = {
     "abs": lambda value: float(abs(value)),
@@ -153,42 +133,25 @@ EXPRESSION_FUNCTIONS: dict[str, Callable[..., float]] = {
 #: The constants an expression may name, by name.  A parameter may not be
 #: named so.
 EXPRESSION_CONSTANTS: dict[str, float] = {"pi": math.pi}
-#: How many arguments each takes: ``(least, most)``, ``None`` for any.
-_ARITY: dict[str, tuple[int, Optional[int]]] = {
-    "abs": (1, 1),
-    "min": (1, None),
-    "max": (1, None),
-    "sqrt": (1, 1),
-    "round": (1, 2),
-    "floor": (1, 1),
-    "ceil": (1, 1),
-    "sin": (1, 1),
-    "cos": (1, 1),
-    "tan": (1, 1),
-    "asin": (1, 1),
-    "acos": (1, 1),
-    "atan": (1, 1),
-    "atan2": (2, 2),
-    "hypot": (2, 2),
-    "radians": (1, 1),
-    "degrees": (1, 1),
+#: The symbol of each binary operator an expression takes, as
+#: :func:`~.expression_math.binary_value` reads it.
+_BINARY: dict[type, str] = {
+    ast.Add: "+",
+    ast.Sub: "-",
+    ast.Mult: "*",
+    ast.Div: "/",
+    ast.Mod: "%",
+    ast.Pow: "**",
 }
-
-_BINARY: dict[type, Callable[[float, float], float]] = {
-    ast.Add: operator.add,
-    ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
-    ast.Div: operator.truediv,
-    ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
-}
-_COMPARE: dict[type, Callable[[float, float], bool]] = {
-    ast.Lt: operator.lt,
-    ast.LtE: operator.le,
-    ast.Gt: operator.gt,
-    ast.GtE: operator.ge,
-    ast.Eq: operator.eq,
-    ast.NotEq: operator.ne,
+#: The symbol of each comparison an expression takes, as
+#: :func:`~.expression_math.compare_numbers` reads it.
+_COMPARE: dict[type, str] = {
+    ast.Lt: "<",
+    ast.LtE: "<=",
+    ast.Gt: ">",
+    ast.GtE: ">=",
+    ast.Eq: "==",
+    ast.NotEq: "!=",
 }
 
 
@@ -275,14 +238,6 @@ def _check(node: ast.AST, text: str, names: set[str]) -> None:
     raise _refuse(node, text, "not something an expression takes")
 
 
-def _arity_text(least: int, most: Optional[int]) -> str:
-    if most is None:
-        return f"at least {least} argument(s)"
-    if least == most:
-        return f"{least} argument(s)"
-    return f"{least} to {most} arguments"
-
-
 def parse_expression(text: str) -> Expression:
     """Parse *text* (an expression without its ``${ }``).
 
@@ -332,23 +287,12 @@ def _evaluate(node: ast.AST, values: Mapping[str, float], text: str) -> Any:
     if isinstance(node, ast.BinOp):
         left = _number(_evaluate(node.left, values, text))
         right = _number(_evaluate(node.right, values, text))
-        if isinstance(node.op, (ast.Div, ast.Mod)) and right == 0:
+        symbol = _BINARY[type(node.op)]
+        if divides_by_zero(symbol, right):
             raise ExpressionError(
                 f"{text!r} divides by zero ({ast.unparse(node.right)} is 0)"
             )
-        if isinstance(node.op, ast.Pow):
-            if abs(right) > _MAX_EXPONENT:
-                raise ExpressionError(f"{text!r}: the exponent {right:g} is too large")
-            if left == 0 and right < 0:
-                raise ExpressionError(f"{text!r} divides by zero (0 ** {right:g})")
-            if left < 0 and not right.is_integer():
-                raise ExpressionError(
-                    f"{text!r}: a negative number to a fractional power"
-                )
-        try:
-            return _BINARY[type(node.op)](left, right)
-        except OverflowError:
-            raise ExpressionError(f"{text!r} overflows") from None
+        return binary_value(symbol, left, right, text)
     if isinstance(node, ast.BoolOp):
         result: Any = None
         for value_node in node.values:
@@ -362,7 +306,7 @@ def _evaluate(node: ast.AST, values: Mapping[str, float], text: str) -> Any:
         left = _number(_evaluate(node.left, values, text))
         for op, comparator in zip(node.ops, node.comparators):
             right = _number(_evaluate(comparator, values, text))
-            if not _COMPARE[type(op)](left, right):
+            if not compare_numbers(_COMPARE[type(op)], left, right):
                 return False
             left = right
         return True
@@ -397,19 +341,7 @@ def evaluate_expression(
         if isinstance(exc, ExpressionError):
             raise
         raise ExpressionError(f"{parsed.text!r}: {exc}") from None
-    if not math.isfinite(value):
-        raise ExpressionError(f"{parsed.text!r} is not finite ({value})")
-    return value
-
-
-def format_number(value: float) -> str:
-    """*value* as a ``${...}`` inside a text is replaced by: 12 significant
-    digits, a whole number without a decimal point (``3``, ``-0.45``,
-    ``1.5e-07``), so an integer field reads it as one."""
-    text = format(float(value), ".12g")
-    if text == "-0":
-        return "0"
-    return text
+    return finite_value(value, parsed.text)
 
 
 def _as_value(value: float) -> "int | float":

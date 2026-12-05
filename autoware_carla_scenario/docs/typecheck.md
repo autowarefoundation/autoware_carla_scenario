@@ -2655,7 +2655,11 @@ framework's own name is `scaffold.names`', which both apply), the checks
 of its validator that read no pydantic model: a route-progress target off the
 route (`authoring.route_progress_checks`) and an action's spans and a
 trajectory's vertex times (`authoring.span_checks`, #2386; not
-`authoring.validator`, which reads the document for them), the whole
+`authoring.validator`, which reads the document for them), the arithmetic
+of a document's `${...}` expressions, what their operators and functions
+refuse and how a number is written into a text (`authoring.expression_math`;
+not parsing an expression with `ast` or substituting it into values of any
+type, `authoring.parameters`, which re-exports it), the whole
 numbers the Scenario Editor's forms post, a list field's ids and a record
 list's row count (`editor.form_values`, #2135; not the parsing of a form
 against a field's spec, `editor.forms`, which re-exports them), the
