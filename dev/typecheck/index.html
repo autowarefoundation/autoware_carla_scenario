@@ -5277,7 +5277,7 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-384 of the package's 525
+385 of the package's 526
 modules (73%; about 134,500 of
 225,200 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
@@ -5338,7 +5338,10 @@ example scenarios and their configs, the SLURM launcher's job scripts (and
 how one is written, #2124), where
 a batch's files are and which submissions it holds (<code>slurm.scripts</code>, #1648),
 and its calls of SLURM's command-line tools (<code>sbatch</code>, <code>squeue</code>, <code>scancel</code>,
-<code>scontrol</code>, <code>sinfo</code>: <code>slurm.queue</code>, #1634), the naming rules of
+<code>scontrol</code>, <code>sinfo</code>: <code>slurm.queue</code>, #1634), the coding agents
+<code>scenario-agent</code> starts, the prompt that invokes a skill and the command that
+starts an agent (<code>agent.launch</code>; not installing the skills or handing the
+process over, <code>agent.cli</code>, which re-exports them), the naming rules of
 <code>scenario-new</code> (<code>scaffold.names</code>, #1654) and those of the Scenario Editor's
 export, which ids it refuses and the framework pin's lines in
 the package's README (<code>authoring.package_names</code>, #1695; the rule against the
@@ -5423,7 +5426,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 384 CHECKED modules</summary>
+<summary>The 385 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5639,6 +5642,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>agent</code></td>
 <td>Scenario-writing skills for coding agents, and <code>scenario-agent</code>.</td>
+</tr>
+<tr>
+<td><code>agent.launch</code></td>
+<td>How <code>scenario-agent</code> starts a coding agent: the agents, the prompt, the command.</td>
 </tr>
 <tr>
 <td><code>atomic_file</code></td>
@@ -7243,7 +7250,7 @@ the first:</p>
 <ul>
 <li><code>autoware_carla_scenario</code>: loads its public names lazily with importlib (a PEP 562 <code>__getattr__</code> returning <code>object</code>), and Codon reads its <code>TYPE_CHECKING</code> re-exports as imports of every subpackage, two of which are neither checked nor modelled: pytest_fixtures (pytest) and registry (omegaconf)</li>
 <li><code>actions.smart_pedestrian</code>: imports pedestrian.motion_client (grpc), pedestrian.ardy, prepare.declare (<code>need_prepare()</code>) and prepare.pool (<code>running_backend()</code>), which are neither checked nor modelled; applies <code>@need_prepare(ArdyBackend)</code> to its class, a class decorator the check does not support, and hands a class as a value (<code>running_backend(ArdyBackend)</code>), which Codon cannot hold; reads a keyframes file with json.loads and uses its values untyped</li>
-<li><code>agent.cli</code>: imports agent_skill_installer (inside its functions) and yaml, and hands the process to the agent with <code>os.execv()</code>, which are not checked or declared; reads <code>parse_args()</code>'s Namespace by attribute (<code>args.skill</code>), which Codon cannot type</li>
+<li><code>agent.cli</code>: imports agent_skill_installer (inside its functions) and yaml, and hands the process to the agent with <code>os.execv()</code>, which are not checked or declared; reads <code>parse_args()</code>'s Namespace by attribute (<code>args.skill</code>), which Codon cannot type; the agents it starts (<code>Agent</code>, <code>AGENTS</code>), the prompt that invokes a skill (<code>first_prompt()</code>) and the command that starts an agent (<code>launch_command()</code>) are the checked agent.launch's, which it re-exports</li>
 <li><code>authoring</code>: re-exports authoring.models (pydantic), authoring.compiler, authoring.hydra_config, authoring.starter and authoring.validator (pydantic, through authoring.models), authoring.persistence (yaml), authoring.package_export and authoring.wheelhouse (jinja2, packaging.specifiers) and authoring.registry (<code>Any</code> field defaults), none of which is checked or modelled</li>
 <li><code>authoring._builders_generated</code>: its builders take authoring.compiler's CompiledCondition, CompiledAction and BuildContext, which reach pydantic models through authoring.models</li>
 <li><code>authoring.builders</code>: dispatches to builders by name through vars() and globals() as Callable[..., Any]; its parameters reach pydantic models through authoring.compiler, and it imports authoring._builders_generated and authoring.models (pydantic) inside functions, which are not checked</li>
@@ -9555,7 +9562,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 19:08:54 UTC"><span class="timeago" datetime="2026-12-05T19:08:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 19:08:54 UTC">2026-12-05</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 20:51:49 UTC"><span class="timeago" datetime="2026-12-05T20:51:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 20:51:49 UTC">2026-12-05</span>
   </span>
 
     
