@@ -196,8 +196,8 @@ def read_json(path: Path) -> Any:
 def read_submission_record(path: Path) -> SubmissionRecord | None:
     """The submission record *path*, or ``None`` when there is none to read.
 
-    A record that cannot be read as one -- empty, not JSON, or JSON that is
-    not an object (outside corruption, or an ``O_CREAT | O_EXCL`` submitter
+    A record that cannot be read as one -- empty, not JSON, JSON nested too
+    deep to read, or JSON that is not an object (outside corruption, or an ``O_CREAT | O_EXCL`` submitter
     that died mid-write, :func:`_create_exclusive`) -- is ``None`` with a
     warning naming the file (#1356).  A missing one (removed since it was
     listed: its sbatch failed) is ``None`` without one.
@@ -212,6 +212,13 @@ def read_submission_record(path: Path) -> SubmissionRecord | None:
     except (OSError, ValueError) as exc:
         logger.warning(
             "Ignoring %s: it cannot be read as a submission record (%s)", path, exc
+        )
+        return None
+    except RecursionError:
+        logger.warning(
+            "Ignoring %s: it cannot be read as a submission record "
+            "(it nests too deep to read)",
+            path,
         )
         return None
     if members is None:
@@ -1405,14 +1412,15 @@ class BatchLayout(BatchPaths):
     def read_task(self, submission: int, task: int) -> TaskStatus | None:
         """Task *task* of submission *submission*'s status, or ``None`` when
         there is none to read: missing, cannot be read, not JSON (not UTF-8
-        among them), or JSON that is not an object (#1630), or not the
-        batch's own (:meth:`~.scripts.BatchPaths.own`)."""
+        among them), JSON nested too deep to read, or JSON that is not an
+        object (#1630), or not the batch's own
+        (:meth:`~.scripts.BatchPaths.own`)."""
         path = self.task(submission, task)
         if not path.is_file() or not self.own(path):
             return None
         try:
             members = parse_object(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         if members is None:
             return None
