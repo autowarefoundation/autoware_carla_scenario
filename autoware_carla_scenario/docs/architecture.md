@@ -624,7 +624,7 @@ classDiagram
 >   cornering is not counted as approach.
 >
 > `LANE` follows the **chain of connected roads** between the two, which it has
-> to: an OpenDRIVE map is cut into short roads — a median of 33 m on the
+> to: an OpenDRIVE map is cut into short roads — a median of about 30 m on the
 > converter's own fixture — so a leader at an ordinary following distance is
 > usually on the next road, not the one behind it. Measuring within one road
 > would answer "no measurement" to most following scenarios.
