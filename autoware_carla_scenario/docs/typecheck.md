@@ -2711,8 +2711,8 @@ the run's arguments that set what a case drawn from the ODD sets
 what draws each key with omegaconf, Hydra and openodd, and re-exports it),
 how many cases a route sweep's logical scenario has -- the route cases the
 relations keep -- and the document parameters drawn for each case
-(`sweeper.route_counts`, #2813; `sweeper.expand`, which lays the cases out,
-uses it),
+(`sweeper.route_counts`, #2813, not `sweeper.expand`, which lays the cases
+out with omegaconf and re-exports it),
 which sections of a
 run's config a scenario's digest reads and which of their settings it leaves
 out as endpoints, map paths, the map's sweep-only settings or the traffic

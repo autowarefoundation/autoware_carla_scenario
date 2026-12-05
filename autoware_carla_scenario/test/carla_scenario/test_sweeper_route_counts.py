@@ -19,7 +19,7 @@ from autoware_carla_scenario.sweeper.route_counts import (
     without_case_count,
 )
 
-# -- What sweeper.expand computed before the split, verbatim -----------------
+# -- What sweeper.expand computed before the split (PARAMS_KEY inlined) --------
 
 _MASTER_DRAWN_PARAMS_KEY = "scenario.route.drawn_params"
 

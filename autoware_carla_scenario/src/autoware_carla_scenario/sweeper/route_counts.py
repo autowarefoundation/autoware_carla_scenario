@@ -120,5 +120,5 @@ def with_route_counts(
 
 
 def without_case_count(case: Sequence[str]) -> List[str]:
-    """*case*'s overrides but the one setting ``scenario.route.case_count``."""
+    """*case*'s overrides but the ones setting ``scenario.route.case_count``."""
     return [o for o in case if override_key(o) != CASE_COUNT_KEY]
