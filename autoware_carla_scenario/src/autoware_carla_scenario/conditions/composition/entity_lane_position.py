@@ -40,6 +40,15 @@ _VALID_FIELDS = {"s", "t"}
 REFERENCE_POINTS = ("origin", "front_bumper")
 
 
+def refuse_unknown_reference_point(reference_point: str) -> None:
+    """Raise :class:`ValueError` unless *reference_point* is in :data:`REFERENCE_POINTS`."""
+    if reference_point not in REFERENCE_POINTS:
+        raise ValueError(
+            f"reference_point must be one of {REFERENCE_POINTS},"
+            f" got {reference_point!r}"
+        )
+
+
 class EntityLanePositionCondition(CompositionCondition):
     """Pass condition that triggers when a named entity is on a specified lane.
 
@@ -208,12 +217,18 @@ class EntityLanePositionCondition(CompositionCondition):
 
     def _use_reference_point(self, reference_point: str) -> None:
         """Match *reference_point* of the entity (:data:`REFERENCE_POINTS`)."""
-        if reference_point not in REFERENCE_POINTS:
-            raise ValueError(
-                f"reference_point must be one of {REFERENCE_POINTS},"
-                f" got {reference_point!r}"
-            )
+        refuse_unknown_reference_point(reference_point)
         self._reference_point = reference_point
+
+    def _point_judged(self) -> str:
+        """The point the messages say was judged, as a prefix of the entity.
+
+        Nothing for the origin, so its messages read as they always have;
+        ``"front bumper of "`` for the front bumper.
+        """
+        if self._reference_point == "origin":
+            return ""
+        return self._reference_point.replace("_", " ") + " of "
 
     def get_details(self) -> dict[str, Any]:
         details = super().get_details()
@@ -334,12 +349,14 @@ class EntityLanePositionCondition(CompositionCondition):
 
         lane_desc = "(any lane)" if self._lane_id is None else f"lane {self._lane_id}"
         msg = (
-            f"Entity '{self._entity_name}' is on road '{self._road_id}'"
+            f"{self._point_judged()}Entity '{self._entity_name}'"
+            f" is on road '{self._road_id}'"
             f" {lane_desc} (s={od_pose.s:.2f}, t={od_pose.t:.2f}) at {elapsed:.2f}s"
         )
         logger.info(
-            "EntityLanePositionCondition: MATCHED — '%s' on road='%s' %s"
+            "EntityLanePositionCondition: MATCHED — %s'%s' on road='%s' %s"
             " (s=%.2f, t=%.2f)",
+            self._point_judged(),
             self._entity_name,
             self._road_id,
             lane_desc,
@@ -403,11 +420,14 @@ class EntityLanePositionCondition(CompositionCondition):
                 return None
 
         msg = (
-            f"Entity '{self._entity_name}' is on lanelet {lanelet_id}"
+            f"{self._point_judged()}Entity '{self._entity_name}'"
+            f" is on lanelet {lanelet_id}"
             f" (s={ll2_pose.s:.2f}, t={ll2_pose.t:.2f}) at {elapsed:.2f}s"
         )
         logger.info(
-            "EntityLanePositionCondition: MATCHED — '%s' on lanelet %d (s=%.2f, t=%.2f)",
+            "EntityLanePositionCondition: MATCHED — %s'%s' on lanelet %d"
+            " (s=%.2f, t=%.2f)",
+            self._point_judged(),
             self._entity_name,
             lanelet_id,
             ll2_pose.s,

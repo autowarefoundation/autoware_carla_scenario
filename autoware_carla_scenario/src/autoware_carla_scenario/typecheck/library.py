@@ -621,6 +621,7 @@ UNCALLED: dict[str, str] = {
     "autoware_carla_scenario.conditions.composition.relative_speed.RelativeSpeedCondition.get_details": _DETAILS,
     "autoware_carla_scenario.conditions.composition.speed.SpeedCondition.get_details": _DETAILS,
     "autoware_carla_scenario.conditions.composition.standstill.StandstillCondition.get_details": _DETAILS,
+    "autoware_carla_scenario.conditions.composition.temporary_stop.TemporaryStopCondition.get_details": _DETAILS,
     "autoware_carla_scenario.conditions.composition.time_headway.TimeHeadwayCondition.get_details": _DETAILS,
     "autoware_carla_scenario.conditions.composition.time_to_collision.TimeToCollisionCondition.get_details": _DETAILS,
     "autoware_carla_scenario.conditions.composition.turn_indicator.TurnIndicatorCondition.get_details": _DETAILS,
