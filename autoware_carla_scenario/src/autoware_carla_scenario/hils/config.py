@@ -405,23 +405,74 @@ def _text(value: Any, where: str, *, number: bool = False) -> str:
 _huge = huge_integer
 
 
+#: The longest ``repr()`` of a value an error message shows: a list YAML
+#: aliases nest (``[&a0 [1], &a1 [*a0], ...]``) is a few hundred kilobytes of
+#: document whose ``repr()`` grows as the square of its depth, or, doubling
+#: (``&b1 [*b0, *b0]``), exponentially, which took ``repr()`` a minute or
+#: more (#2973).
+_SHOWN_LIMIT = 10_000
+
+
+def _repr_fits(value: Any, limit: int = _SHOWN_LIMIT) -> bool:
+    """Whether ``repr(value)`` of a parsed YAML value is about *limit*
+    characters or fewer, found walking it no further than that: each list,
+    tuple, set or mapping counts its brackets and separators, each other value
+    its ``repr()``.  A loop, not a recursion, so a value nested too deep for
+    ``repr()`` is walked too.
+
+    Raises:
+        ValueError: From ``repr()`` of an integer too long for it.
+    """
+    left = limit
+    stack: List[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (list, tuple, set, frozenset)):
+            left -= 2 + 2 * len(item)
+            if left < 0:
+                return False
+            stack.extend(item)
+        elif isinstance(item, dict):
+            left -= 2 + 4 * len(item)
+            if left < 0:
+                return False
+            for key, member in item.items():
+                stack.append(key)
+                stack.append(member)
+        else:
+            left -= len(repr(item))
+            if left < 0:
+                return False
+    return True
+
+
 def _shown(value: Any) -> str:
     """``repr(value)`` for an error message, or, for an integer too long for
-    ``repr()`` (:func:`_huge`) or a value holding one, a description of it."""
+    ``repr()`` (:func:`_huge`) or a value holding one, a description of it;
+    or for a value nested too deep for ``repr()`` (YAML aliases nest a list
+    without nesting the document, #2970), or whose ``repr()`` would be longer
+    than an error message shows (:data:`_SHOWN_LIMIT`, #2973)."""
     try:
+        if not _repr_fits(value):
+            return f"a {type(value).__name__} too large to show"
         return repr(value)
     except ValueError:
         if isinstance(value, int):
             return _huge(value)
         return f"a {type(value).__name__} holding an integer too long to show"
+    except RecursionError:
+        return f"a {type(value).__name__} nested too deep to show"
 
 
 def _described(value: Any) -> str:
-    """*value* with its type, for an error message: ``the int 66``."""
+    """*value* with its type, for an error message: ``the int 66``; or, a
+    value :func:`_shown` describes instead, its description."""
     try:
-        return f"the {type(value).__name__} {value!r}"
-    except ValueError:
-        return _shown(value)
+        if _repr_fits(value):
+            return f"the {type(value).__name__} {value!r}"
+    except (ValueError, RecursionError):
+        pass
+    return _shown(value)
 
 
 def _label(key: Any) -> str:
@@ -879,6 +930,16 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
     )
 
 
+def _close_to(value: float, target: float) -> bool:
+    """Whether the number *value* is *target*, to a relative 1e-9; not when
+    it is an integer too large for a float, which ``float()`` raises an
+    OverflowError for."""
+    try:
+        return math.isclose(float(value), target, rel_tol=1e-9)
+    except OverflowError:
+        return False
+
+
 def _codec_rpm(options: Dict[str, Any], sensor: SensorSpec, where: str) -> None:
     """Give a LiDAR device's codec the sensor's ``rpm``
     (:func:`~.sensor_spec.lidar_rpm`), or refuse one given that is not it:
@@ -894,12 +955,13 @@ def _codec_rpm(options: Dict[str, Any], sensor: SensorSpec, where: str) -> None:
     if (
         isinstance(given, bool)
         or not isinstance(given, (int, float))
-        or not math.isclose(float(given), rpm, rel_tol=1e-9)
+        # An integer too large for a float is no rpm either (#2970).
+        or not _close_to(given, rpm)
     ):
         raise HilsConfigError(
             f"{where}.options.rpm: the codec turns at the sensor's "
             f"rotation_frequency ({rpm / 60.0:g} Hz), {rpm:g} revolutions a "
-            f"minute, got {given!r}; leave rpm out to take it from "
+            f"minute, got {_shown(given)}; leave rpm out to take it from "
             "rotation_frequency"
         )
 
@@ -1045,6 +1107,10 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
         # PyYAML's int constructor: an integer of more digits than Python
         # turns from text (sys.get_int_max_str_digits()).
         raise HilsConfigError(f"{path}: {exc}") from exc
+    except RecursionError as exc:
+        # PyYAML's composer and _refuse_yaml11_scalars() recurse once a
+        # level (#2970).
+        raise HilsConfigError(f"{path}: nested too deep to read") from exc
     finally:
         loader.dispose()
     return parse_config(document, path.resolve().parent)

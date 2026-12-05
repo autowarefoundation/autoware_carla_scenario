@@ -581,7 +581,7 @@ def _search_number(name: str, value: Any) -> Optional[int]:
         return None
     number = _whole_number(name, value)
     if number is None:  # A blank string, which no whole number is.
-        raise ValueError(f"{name} must be a whole number, got {value!r}")
+        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
     return number
 
 
@@ -626,7 +626,7 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
     if _blank(value):
         return None
     if isinstance(value, bool):
-        raise ValueError(f"{name} must be a whole number, got {value!r}")
+        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
     if isinstance(value, int):
         return value
     if TYPE_CHECKING:
@@ -638,7 +638,7 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         # numpy's bool_ (or a 0-d bool array), which float() takes as 0 or
         # 1 (#1902); and an array of one element, which the numpy on Python
         # 3.10 (2.2) still converts (#1904).
-        raise ValueError(f"{name} must be a whole number, got {value!r}")
+        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
     if isinstance(value, str):
         try:
             return int(value.strip())
@@ -647,12 +647,12 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
     try:
         number = float(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must be a whole number, got {value!r}") from exc
+        raise ValueError(f"{name} must be a whole number, got {shown(value)}") from exc
     except OverflowError:
         # A number too big for a float, but no int (Fraction(10**400)) (#1652).
         raise ValueError(f"{name} must be a whole number, got {shown(value)}") from None
     if not math.isfinite(number) or not number.is_integer():
-        raise ValueError(f"{name} must be a whole number, got {value!r}")
+        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
     return int(number)
 
 
