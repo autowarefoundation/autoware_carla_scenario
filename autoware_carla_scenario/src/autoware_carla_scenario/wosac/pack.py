@@ -316,12 +316,12 @@ def check_runs(
             one seed, two differ in frame, offset, step or current row, or an
             agent starts two of them apart.
     """
-    position_tolerance_m = check_tolerance(
-        "position_tolerance_m", float(position_tolerance_m)
-    )
-    heading_tolerance_rad = check_tolerance(
-        "heading_tolerance_rad", float(heading_tolerance_rad)
-    )
+    # Both converted before either is checked, as a bad heading tolerance is
+    # refused by float() first.
+    position_tolerance_m = float(position_tolerance_m)
+    heading_tolerance_rad = float(heading_tolerance_rad)
+    check_tolerance("position_tolerance_m", position_tolerance_m)
+    check_tolerance("heading_tolerance_rad", heading_tolerance_rad)
     scenarios: dict[str, list[tuple[Mapping[str, Any], str]]] = {}
     missing: list[str] = []
     for run, source in runs:

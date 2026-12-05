@@ -28,7 +28,6 @@ __all__ = [
     "check_rollout_count",
     "check_tolerance",
     "common_object_ids",
-    "heading_turn",
     "same_rows",
     "shard_bounds",
     "shard_name",
@@ -74,22 +73,6 @@ def check_tolerance(name: str, value: float) -> float:
     return value
 
 
-def heading_turn(heading: float, start: float) -> float:
-    """How far *heading* is turned from *start*, in radians, from 0 to pi.
-
-    Each is wrapped first: the difference of two headings near the largest
-    float overflows to an infinity, which ``math.remainder()`` refuses
-    (#2968).  Wrapped here, not with ``kinematics.normalize_angle_rad``: the
-    kinematics package imports the CARLA client, which :mod:`.pack` must not.
-    """
-    return abs(
-        math.remainder(
-            math.remainder(heading, math.tau) - math.remainder(start, math.tau),
-            math.tau,
-        )
-    )
-
-
 def check_initial_state(
     scenario_id: str,
     reference: Dict[int, List[float]],
@@ -113,7 +96,15 @@ def check_initial_state(
             continue
         start = reference[object_id]
         distance = math.dist(pose[:3], start[:3])
-        turn = heading_turn(pose[3], start[3])
+        # Each heading wrapped first: the difference of two headings near the
+        # largest float overflows to an infinity, which remainder() refuses
+        # (#2968).  pose[3] is wrapped before start[3] is read, as it always
+        # was.  Wrapped here, not with kinematics.normalize_angle_rad: the
+        # kinematics package imports the CARLA client, which pack must not.
+        heading = math.remainder(pose[3], math.tau)
+        turn = abs(
+            math.remainder(heading - math.remainder(start[3], math.tau), math.tau)
+        )
         if distance > position_tolerance_m or turn > heading_tolerance_rad:
             raise ValueError(
                 f"scenario {scenario_id!r}: object {object_id} starts its "
