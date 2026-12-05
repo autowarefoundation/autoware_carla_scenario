@@ -265,8 +265,9 @@ def _parse_source(source: str) -> Expression:
         raise ExpressionError(f"{source!r} does not parse: {exc.msg}") from None
     except (RecursionError, MemoryError):
         # ast.parse() raises MemoryError for a source nested deeper than its
-        # parser's stack (``------1``), and walking a tree it did build
-        # (``++++1``, a sum of thousands of terms) recurses once a level.
+        # parser's stack (``------1``), and RecursionError building or
+        # walking a deep tree (``++++1``, a sum of thousands of terms;
+        # Python 3.11 refuses while building it, the others while walking).
         raise ExpressionError(_too_deep(source)) from None
     return Expression(source, tree, frozenset(names))
 
@@ -337,8 +338,8 @@ def evaluate_expression(
     """The number *expression* is at *values* (parameter name -> number).
 
     Raises:
-        ExpressionError: When it does not parse, names a name *values* does
-            not hold, divides by zero, or is not finite.
+        ExpressionError: When it does not parse, is nested too deep, names a
+            name *values* does not hold, divides by zero, or is not finite.
     """
     parsed = (
         expression

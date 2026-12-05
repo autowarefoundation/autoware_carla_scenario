@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import copy
 import math
+import sys
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import pytest
@@ -231,6 +233,28 @@ def test_an_expression_nested_too_deep_is_refused(text: str) -> None:
         parse_expression(text)
     with pytest.raises(ExpressionError, match="nested too deep"):
         evaluate_expression(text, {})
+
+
+def test_an_expression_parsed_shallow_but_evaluated_deep_is_refused() -> None:
+    # Parsed with room to spare, then evaluated where the stack is nearly
+    # used up: evaluate_expression() refuses it rather than raising a bare
+    # RecursionError.
+    parsed = parse_expression("+" * 300 + "1")
+    limit = sys.getrecursionlimit()
+
+    def depth() -> int:
+        frame: FrameType | None = sys._getframe()
+        n = 0
+        while frame is not None:
+            frame, n = frame.f_back, n + 1
+        return n
+
+    sys.setrecursionlimit(depth() + 100)
+    try:
+        with pytest.raises(ExpressionError, match="nested too deep"):
+            evaluate_expression(parsed, {})
+    finally:
+        sys.setrecursionlimit(limit)
 
 
 def test_a_document_expression_nested_too_deep_is_an_issue() -> None:
