@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 import yaml
 
+from autoware_carla_scenario.authoring import persistence
 from autoware_carla_scenario.authoring.models import ScenarioDocument
 from autoware_carla_scenario.authoring.persistence import (
     DraftStore,
@@ -158,3 +159,24 @@ class TestYaml12Integers:
         document = new_document()
         text = dump_document_yaml(document)
         assert ScenarioDocument.model_validate(load_yaml(text)) == document
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[" * 100_000 + "]" * 100_000,
+        "- " * 100_000 + "x",
+        "{a: " * 50_000 + "1" + "}" * 50_000,
+    ],
+    ids=["flow-sequences", "block-sequences", "flow-mappings"],
+)
+def test_a_document_nested_too_deep_is_refused_not_a_crash(text: str) -> None:
+    """PyYAML's C composer recurses without a limit and crashes the process
+    on such a document; it is refused as unreadable instead (#2957)."""
+    with pytest.raises(yaml.YAMLError, match="nests deeper than"):
+        load_yaml(text)
+
+
+def test_a_document_as_deep_as_allowed_is_read() -> None:
+    depth = persistence.MAX_YAML_NESTING
+    assert load_yaml("[" * depth + "]" * depth) is not None
