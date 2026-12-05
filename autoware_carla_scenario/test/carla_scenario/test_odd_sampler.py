@@ -1852,6 +1852,40 @@ def test_an_unknown_flaky_field_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({5: 1, "zz": 2}, r"sweep\.odd_sample: unknown fields \['zz', 5\]"),
+        (
+            {16**5000: 1},
+            r"sweep\.odd_sample: unknown fields \[an integer of about 10\*\*6020\]",
+        ),
+        (
+            {"flaky": {5: 1, "zz": 1}},
+            r"sweep\.odd_sample\.flaky: unknown fields \['zz', 5\]",
+        ),
+        (
+            {"flaky": {16**5000: 1}},
+            r"sweep\.odd_sample\.flaky: unknown fields \[an integer of about",
+        ),
+    ],
+)
+def test_unknown_fields_that_are_no_strings_are_named(
+    raw: dict[Any, Any], message: str
+) -> None:
+    """A key that is no string (YAML's ``5:``, or an integer too long for
+    ``repr()``) is named among the unknown fields, not a bare ``TypeError``
+    from sorting it with the strings or a ``ValueError`` from showing it
+    (#2974)."""
+    from autoware_carla_scenario.odd.sampler import search_from_config
+
+    with pytest.raises(ValueError, match=message):
+        search_from_config(raw, odd=_weather_odd())
+    if "flaky" in raw:
+        with pytest.raises(ValueError, match=message):
+            check_sample_settings(raw)
+
+
+@pytest.mark.parametrize(
     "flaky", [True, {}, {"scenario": "cut_in/left"}, "true", " On ", 1]
 )
 def test_sampler_from_config_refuses_any_flaky_search(flaky: Any) -> None:

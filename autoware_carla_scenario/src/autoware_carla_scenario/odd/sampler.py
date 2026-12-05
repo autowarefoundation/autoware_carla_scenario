@@ -587,6 +587,16 @@ def sample_strategy(raw: Mapping[str, Any]) -> Optional[str]:
     return value
 
 
+def _field_list(fields: set[Any]) -> str:
+    """The unknown fields of a ``sweep.odd_sample`` mapping as an error
+    message lists them: ``['a', 'b']``, as ``sorted()`` of the names would
+    show it, but ordered by how each is shown, so that a YAML key that is no
+    string (``5:``, a date) neither makes ``sorted()`` raise a bare
+    ``TypeError`` nor, an integer too long for ``repr()``, a bare
+    ``ValueError`` (#2974)."""
+    return "[" + ", ".join(sorted(shown(field) for field in fields)) + "]"
+
+
 def sample_flaky(raw: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
     """A ``sweep.odd_sample`` mapping's ``flaky``: the options of the flaky
     search it asks for (:data:`FLAKY_FIELDS`), ``{}`` for the defaults, or
@@ -614,7 +624,7 @@ def sample_flaky(raw: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
         unknown = set(value) - FLAKY_FIELDS
         if unknown:
             raise ValueError(
-                f"sweep.odd_sample.flaky: unknown fields {sorted(unknown)}"
+                f"sweep.odd_sample.flaky: unknown fields {_field_list(unknown)}"
             )
         return value
     try:
@@ -718,7 +728,7 @@ def search_from_config(
 
     unknown = set(raw) - SAMPLE_FIELDS
     if unknown:
-        raise ValueError(f"sweep.odd_sample: unknown fields {sorted(unknown)}")
+        raise ValueError(f"sweep.odd_sample: unknown fields {_field_list(unknown)}")
     # Before the ODD is resolved or any coverage read.
     check_sample_settings(raw)
     seed = sample_seed(raw)
