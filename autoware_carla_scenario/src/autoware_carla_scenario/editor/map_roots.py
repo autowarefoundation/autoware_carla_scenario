@@ -76,7 +76,7 @@ def _inside_map_roots(path: Path) -> Optional[Path]:
     else ``None`` (logged).
 
     The containment check every map file the editor reads goes through: the
-    drawn map (:func:`lanelet2_source`) and every parse (:func:`_load`, and
+    drawn map (:func:`~.map_preview.lanelet2_source`) and every parse (:func:`~.map_preview._load`, and
     the OpenDRIVE an area reads its road surface from), so a map refused for
     drawing is not parsed for a preview either (#2412).  A relative path is
     the working directory's, as the document's paths are written.
