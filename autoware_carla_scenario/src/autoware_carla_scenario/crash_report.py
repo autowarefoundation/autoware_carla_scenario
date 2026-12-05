@@ -98,7 +98,6 @@ import re
 import shlex
 import shutil
 import socket
-import string
 import sys
 import threading
 import time
@@ -148,6 +147,28 @@ from .crash_report_settings import (
     repro_environment,
     repro_script,
 )
+from .crash_report_scrub import _ARGUMENT as _ARGUMENT
+from .crash_report_scrub import _DENYLIST as _DENYLIST
+from .crash_report_scrub import _DENYLIST_PARTS as _DENYLIST_PARTS
+from .crash_report_scrub import _FILTERED as _FILTERED
+from .crash_report_scrub import _is_word as _is_word
+from .crash_report_scrub import _key_named_like_a_secret as _key_named_like_a_secret
+from .crash_report_scrub import _log_assignments as _log_assignments
+from .crash_report_scrub import _LOG_NAME as _LOG_NAME
+from .crash_report_scrub import _LOG_NAME_FIRST as _LOG_NAME_FIRST
+from .crash_report_scrub import _log_name_is_secret as _log_name_is_secret
+from .crash_report_scrub import _LOG_NAME_NOT_AFTER as _LOG_NAME_NOT_AFTER
+from .crash_report_scrub import _LOG_NAME_PUNCTUATION as _LOG_NAME_PUNCTUATION
+from .crash_report_scrub import _LONGEST_DENYLISTED as _LONGEST_DENYLISTED
+from .crash_report_scrub import _name_is_secret as _name_is_secret
+from .crash_report_scrub import _NEXT_ASSIGN as _NEXT_ASSIGN
+from .crash_report_scrub import _OPENING as _OPENING
+from .crash_report_scrub import _REPR_NAME as _REPR_NAME
+from .crash_report_scrub import _scrub_argument as _scrub_argument
+from .crash_report_scrub import _scrub_log_assignments as _scrub_log_assignments
+from .crash_report_scrub import _scrub_log_text as _scrub_log_text
+from .crash_report_scrub import _scrub_text as _scrub_text
+from .crash_report_scrub import _value_end as _value_end
 from .maps.source import redacted_url
 from .slurm.settings import snapshot_environment
 
@@ -267,306 +288,17 @@ def _redacted(value: Any) -> Any:
     return value
 
 
-# sentry-sdk 2.x's ``sentry_sdk.scrubber.DEFAULT_DENYLIST`` and
-# ``DEFAULT_PII_DENYLIST`` (user identity being off), as 2.75 has them; kept
-# here because 3.x has no ``sentry_sdk.scrubber`` at all (#2616).  A key is
-# filtered when its lowercased name is one of these exactly (#2725 adds
-# ``access_key``; ``secret_key`` and the like hold ``secret`` already), or
-# holds one of :data:`_DENYLIST_PARTS` anywhere.
-_DENYLIST = frozenset(
-    name.lower()
-    for name in (
-        "password", "passwd", "secret", "api_key", "apikey", "auth",
-        "credentials", "mysql_pwd", "privatekey", "private_key", "token",
-        "session", "csrftoken", "sessionid", "x_csrftoken", "x_forwarded_for",
-        "set_cookie", "cookie", "authorization", "proxy-authorization",
-        "x_api_key", "aiohttp_session", "connect.sid", "csrf_token", "csrf",
-        "_csrf", "_csrf_token", "PHPSESSID", "_session", "symfony",
-        "user_session", "_xsrf", "XSRF-TOKEN",
-        "x_real_ip", "ip_address", "remote_addr",
-        "access_key",
-    )
-)  # fmt: skip
-
-#: What a key's lowercased name holds anywhere to be filtered
-#: (``github_token``, ``db_password``, ``client_secret``), as the environment
-#: a report keeps leaves out ``*TOKEN*``, ``*PASSWORD*``, ... (#2725).  On
-#: purpose, the safe choice, so are ``tokens``, ``token_count``,
-#: ``max_tokens``, ``secretary`` and ``password_file``.  Not ``key``, ``sid``
-#: or ``auth``, which are filtered only as the whole name: ``lane_key``,
-#: ``inside`` and ``author`` are no secrets (:func:`_locals_option`).
-_DENYLIST_PARTS = ("token", "password", "passwd", "secret", "credential")
-
 #: How deep :func:`_scrub_dict` goes into nested dicts and lists: deeper than
 #: the SDK serializes a local (``MAX_DATABAG_DEPTH``, 5), below which it
 #: writes a value's ``repr()`` -- what :func:`_scrub_text` filters.
 _SCRUB_DEPTH = 10
 
-#: A name and what binds a value to it in a ``repr()`` text: a dict's
-#: ``'name': `` or ``"name": `` (group 2), or a dataclass's or a call's
-#: ``name=`` (group 3; not ``==``).
-_REPR_NAME = re.compile(
-    r"""(['"])([A-Za-z_][\w.-]*)\1[ \t]*:[ \t]*|\b([A-Za-z_]\w*)=(?!=)"""
-)
-_OPENING = {"{": "}", "[": "]", "(": ")"}
-_FILTERED = "[Filtered]"
-
 
 def _named_like_a_secret(key: object) -> bool:
-    """Whether a dict key *key* is named like a secret: its lowercased name
-    is one of :data:`_DENYLIST`, or holds one of :data:`_DENYLIST_PARTS`."""
-    if not isinstance(key, str):
-        return False
-    name = key.lower()
-    return name in _DENYLIST or any(part in name for part in _DENYLIST_PARTS)
-
-
-def _value_end(text: str, start: int) -> int:
-    """Where the value that starts at *start* of a ``repr()`` text ends: a
-    quoted string at its closing quote; anything else -- a number, ``None``,
-    ``Inner(a='b')``, ``{...}``, ``[...]`` -- at the next ``,``, closing
-    bracket, quote or white space outside the brackets it opens (the quotes
-    inside those skipped)."""
-    n = len(text)
-    if start < n and text[start] in "'\"":
-        quote = text[start]
-        i = start + 1
-        while i < n:
-            if text[i] == "\\":
-                i += 1
-            elif text[i] == quote and (i + 1 == n or text[i + 1] in ",}]) \t\n"):
-                return i + 1
-            i += 1
-        # Unclosed (a quote in it, or cut short by the SDK): to the next
-        # ``, `` rather than eat the pairs after it.
-        boundary = text.find(", ", start)
-        return n if boundary < 0 else boundary
-    depth = 0
-    quote = ""
-    i = start
-    while i < n:
-        c = text[i]
-        if quote:
-            if c == "\\":
-                i += 1
-            elif c == quote:
-                quote = ""
-        elif depth > 0 and c in "'\"":
-            quote = c
-        elif c in _OPENING:
-            depth += 1
-        elif c in "}])":
-            if depth == 0:
-                return i
-            depth -= 1
-        elif depth == 0 and (c in ",'\"" or c.isspace()):
-            return i
-        i += 1
-    return n
-
-
-def _scrub_text(text: str) -> str:
-    """*text* with the value of every pair named like a secret
-    (:func:`_named_like_a_secret`) in it ``[Filtered]``: a dict's
-    ``'password': '...'`` (any quotes, any value) and a dataclass's or a
-    call's ``token='...'`` or ``token=...``.  The SDK writes a value deeper
-    than it serializes, or of a type it does not walk (a dataclass, a
-    pydantic model, a ``Namespace``), as its ``repr()`` (#2725)."""
-    if "=" not in text and ":" not in text:
-        return text
-    out: list[str] = []
-    pos = 0
-    for match in _REPR_NAME.finditer(text):
-        if match.start() < pos:
-            continue  # inside a value filtered already
-        name = match.group(2) or match.group(3)
-        if not _named_like_a_secret(name):
-            continue
-        end = _value_end(text, match.end())
-        out.append(text[pos : match.end()])
-        out.append(_FILTERED)
-        pos = end
-    if not out:
-        return text
-    out.append(text[pos:])
-    return "".join(out)
-
-
-#: The ``name: `` of a ``name: value`` in a log line (or YAML): the whole
-#: run of name characters (and ``+~.-``) before the colon, matched once from
-#: its start -- which keeps the scan linear on a long dotted line (#2939);
-#: :func:`_log_name_is_secret` reads the names inside the run.
-_LOG_NAME = re.compile(r"(?<![\w.+~-])([\w.+~-]+)[ \t]*:[ \t]+(?=\S)")
-_LONGEST_DENYLISTED = max(len(name) for name in _DENYLIST)
-
-
-def _log_name_is_secret(run: str) -> bool:
-    """Whether a name in *run*, a run of ``[\\w.+~-]`` before a colon, is
-    named like a secret, as the name of a ``name: value`` (#2725).
-
-    A name starts at a letter or ``_`` at the run's start, or after a ``+``,
-    ``~``, ``.`` or ``-`` of it, and runs to the colon (``--db.password``
-    holds ``db.password`` and ``password``); it, or its last ``.``-separated
-    part, is checked.  Read in linear time: a part a name holds is held by
-    the longest name too, and only a short name can be one of the exact
-    names of :data:`_DENYLIST`."""
-    tail = re.split(r"[+~]", run)[-1]  # a name holds no + or ~
-    starts = [
-        i
-        for i, char in enumerate(tail)
-        if (char == "_" or (char.isascii() and char.isalpha()))
-        and (i == 0 or tail[i - 1] in ".-")
-    ]
-    if not starts:
-        return False
-    longest = tail[starts[0] :].lower()
-    if any(part in longest for part in _DENYLIST_PARTS):
-        return True
-    dot = tail.rfind(".")
-    if dot >= starts[0] and _named_like_a_secret(tail[dot + 1 :]):
-        return True
-    # Each lowered by itself: lower() can lengthen a character (U+0130).
-    return any(
-        tail[i:].lower() in _DENYLIST
-        for i in starts
-        if len(tail) - i <= _LONGEST_DENYLISTED
-    )
-
-
-#: The characters a ``name=`` of a log line starts with (``[A-Za-z_]``,
-#: :func:`_log_assignments`).
-_LOG_NAME_FIRST = frozenset(string.ascii_letters + "_")
-
-#: The characters a ``name=`` of a log line, after its first, is made of
-#: (``[\w.\-/@]``, :func:`_log_assignments`).
-_LOG_NAME_PUNCTUATION = frozenset(".-/@")
-
-#: The characters a ``name=`` of a log line does not follow
-#: (``[\w'".\-/@]``, :func:`_log_assignments`).
-_LOG_NAME_NOT_AFTER = frozenset("'\".-/@")
-
-
-def _is_word(char: str) -> bool:
-    """Whether *char* is a ``\\w`` of :mod:`re` (a Unicode one)."""
-    return char.isalnum() or char == "_"
-
-
-def _log_assignments(line: str) -> list[tuple[int, int, str, str]]:
-    r"""The ``name=`` of every ``name=value`` in the log line *line*: an
-    override, a keyword, as ``(start, end, quote, name)``, with the quote it
-    opens with, if any (``'db.password=a b'``, as ``shlex.join`` or a list's
-    repr writes an override with a space in it), and the ``+``, ``~`` and
-    ``-`` it starts with (``++db.password=``, ``--token=``) between the two.
-
-    What ``re.finditer(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)",
-    line)`` finds, in linear time: that pattern let a match start after each
-    ``+`` or ``~`` of a run of them and scanned the rest of the run from each
-    one, minutes for a line of ``+~`` (#2948).  Each run is measured once
-    here, from the line's end."""
-    size = len(line)
-    # past_signs[i]: where the run of + ~ - from i ends; past_name[i]: where
-    # the run of name characters from i ends.
-    past_signs = [size] * (size + 1)
-    past_name = [size] * (size + 1)
-    for i in range(size - 1, -1, -1):
-        char = line[i]
-        past_signs[i] = past_signs[i + 1] if char in "+~-" else i
-        named = _is_word(char) or char in _LOG_NAME_PUNCTUATION
-        past_name[i] = past_name[i + 1] if named else i
-    found: list[tuple[int, int, str, str]] = []
-    start = 0
-    while start < size:
-        if start > 0:
-            before = line[start - 1]
-            if _is_word(before) or before in _LOG_NAME_NOT_AFTER:
-                start += 1
-                continue
-        quote = line[start] if line[start] in "'\"" else ""
-        name = past_signs[start + len(quote)]
-        if name < size and line[name] in _LOG_NAME_FIRST:
-            equals = past_name[name]
-            if (
-                equals < size
-                and line[equals] == "="
-                and line[equals + 1 : equals + 2] != "="
-            ):
-                found.append((start, equals + 1, quote, line[name:equals]))
-                start = equals + 1
-                continue
-        start += 1
-    return found
-
-
-def _key_named_like_a_secret(key: str) -> bool:
-    """Whether the override key *key*, or a ``.``- or ``/``-separated part
-    of it, is named like a secret (``db.password``)."""
-    return _named_like_a_secret(key) or any(
-        _named_like_a_secret(part) for part in re.split(r"[./]", key)
-    )
-
-
-#: Where the next override of a logged line of them starts: `` name=``.
-_NEXT_ASSIGN = re.compile(r"\s[+~-]*[A-Za-z_][\w.\-/@]*=")
-
-
-def _scrub_log_assignments(line: str) -> str:
-    """*line* with the value of every secret-named ``name=`` in it
-    ``[Filtered]`` up to the next `` name=`` or the line's end; or, quoted,
-    up to the closing quote."""
-    out: list[str] = []
-    pos = 0
-    for start, name_end, quote, name in _log_assignments(line):
-        if start < pos or not _key_named_like_a_secret(name):
-            continue
-        if quote:
-            closing = line.find(quote, name_end)
-            end = len(line) if closing < 0 else closing
-        else:
-            following = _NEXT_ASSIGN.search(line, name_end)
-            end = len(line) if following is None else following.start()
-        out.append(line[pos:name_end])
-        out.append(_FILTERED)
-        pos = end
-    if not out:
-        return line
-    out.append(line[pos:])
-    return "".join(out)
-
-
-def _scrub_log_text(text: str) -> str:
-    """*text*, log lines, with every secret-named pair filtered: a
-    ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
-    ``name: value``, whose value runs to the end of the line -- what a run
-    that logs its overrides or config would otherwise send (#2725).  A
-    secret-named ``name=value`` runs to the next `` name=`` on the line, or
-    its end: Hydra takes an unquoted value with spaces or commas in it, of
-    which :func:`_scrub_text` filtered only the first word (#2937)."""
-    lines = []
-    for line in _scrub_text(text).split("\n"):
-        line = _scrub_log_assignments(line)
-        for match in _LOG_NAME.finditer(line):
-            if _log_name_is_secret(match.group(1)):
-                line = line[: match.end()] + _FILTERED
-                break
-        lines.append(line)
-    return "\n".join(lines)
-
-
-#: A command-line argument that sets a value: Hydra's ``key=value``,
-#: ``+key=``, ``++key=``, ``~key=``, or a ``--flag=value``; the key may be
-#: dotted (``db.password``).
-_ARGUMENT = re.compile(r"^([+~-]*)([A-Za-z_][\w.\-/@]*)=")
-
-
-def _scrub_argument(text: str) -> str:
-    """*text*, an argument or override (or a command line of them), with the
-    value of every one whose key, or a ``.``-separated part of it, is named
-    like a secret ``[Filtered]``: ``db.password=[Filtered]``,
-    ``+api_token=[Filtered]`` (#2725)."""
-    match = _ARGUMENT.match(text)
-    if match is not None and _key_named_like_a_secret(match.group(2)):
-        return match.group(0) + _FILTERED
-    return _scrub_text(text)
+    """Whether a dict key *key* is named like a secret: a string whose
+    lowercased name is one of :data:`_DENYLIST`, or holds one of
+    :data:`_DENYLIST_PARTS` (:func:`_name_is_secret`)."""
+    return isinstance(key, str) and _name_is_secret(key)
 
 
 def _scrubbed_arguments(values: Any) -> Any:
