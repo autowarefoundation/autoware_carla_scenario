@@ -71,10 +71,12 @@ def tick_multiple(seconds: float, key: str) -> int:
         f"{FIXED_DELTA_SECONDS} s tick"
     )
     # Before round(): it raises OverflowError for infinity and ValueError
-    # without the key for NaN.
-    if not math.isfinite(seconds):
+    # without the key for NaN.  The quotient, not *seconds*: a finite value
+    # near the float maximum (1e308) is infinitely many ticks.
+    quotient = seconds / FIXED_DELTA_SECONDS
+    if not math.isfinite(quotient):
         raise error
-    ticks = int(round(seconds / FIXED_DELTA_SECONDS))
+    ticks = int(round(quotient))
     if ticks < 1 or abs(ticks * FIXED_DELTA_SECONDS - seconds) > 1e-9:
         raise error
     return ticks
