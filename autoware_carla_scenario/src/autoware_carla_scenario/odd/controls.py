@@ -61,6 +61,26 @@ def config_keys(node: Any, prefix: str = "") -> list[str]:
     return keys
 
 
+def _name(key: Any) -> str:
+    """``str(key)`` for a field's path, or, for an integer too long for
+    ``str()``, how :func:`~autoware_carla_scenario.value_text.shown`
+    describes it, not a bare ``ValueError`` (#2974)."""
+    try:
+        return str(key)
+    except ValueError:
+        return shown(key)
+
+
+def _finite(value: Any) -> bool:
+    """Whether a number is finite: an integer too large for a float, which
+    ``math.isfinite()`` raises a bare ``OverflowError`` on, is not one a
+    scale or offset can be (#2974)."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _hint(word: str, known: Sequence[str]) -> str:
     close = difflib.get_close_matches(word, list(known), n=1, cutoff=0.75)
     return f" (did you mean {close[0]!r}?)" if close else ""
@@ -99,7 +119,7 @@ def _pair(
     if not ends_ok:
         return ControlDiagnostic(
             path,
-            f"expected [low, high] (numbers{', null for an open end' if open_ends else ''}), got {value!r}",
+            f"expected [low, high] (numbers{', null for an open end' if open_ends else ''}), got {shown(value)}",
         )
     low = -math.inf if value[0] is None else value[0]
     high = math.inf if value[1] is None else value[1]
@@ -107,7 +127,7 @@ def _pair(
     # refuses it when the knob is built (#2134).
     if not low <= high:
         return ControlDiagnostic(
-            path, f"expected [low, high] with low <= high, got {list(value)!r}"
+            path, f"expected [low, high] with low <= high, got {shown(list(value))}"
         )
     return None
 
@@ -124,13 +144,16 @@ def _check_control(
     if isinstance(spec, str):
         spec = {"key": spec}
     if not isinstance(spec, Mapping):
-        return [ControlDiagnostic(base, f"expected a key or a mapping, got {spec!r}")]
+        return [
+            ControlDiagnostic(base, f"expected a key or a mapping, got {shown(spec)}")
+        ]
     out: list[ControlDiagnostic] = []
     for name in spec:
         if name not in _FIELDS:
             out.append(
                 ControlDiagnostic(
-                    f"{base}.{name}", f"unknown field{_hint(str(name), _FIELDS)}"
+                    f"{base}.{_name(name)}",
+                    f"unknown field{_hint(_name(name), _FIELDS)}",
                 )
             )
     # A field given null is one not given: its default (#2226), as a null
@@ -142,14 +165,16 @@ def _check_control(
         key = spec["key"]
         if not isinstance(key, str) or not key:
             out.append(
-                ControlDiagnostic(f"{base}.key", f"expected a config key, got {key!r}")
+                ControlDiagnostic(
+                    f"{base}.key", f"expected a config key, got {shown(key)}"
+                )
             )
         elif cfg is not None:
             if not _key_exists(cfg, key):
                 out.append(
                     ControlDiagnostic(
                         f"{base}.key",
-                        f"{key!r} is not a key of the config{_hint(key, keys or ())}",
+                        f"{shown(key)} is not a key of the config{_hint(key, keys or ())}",
                     )
                 )
     target = spec.get("target")
@@ -159,7 +184,7 @@ def _check_control(
         out.append(
             ControlDiagnostic(
                 f"{base}.target",
-                f"expected one of {list(_CONTROL_TARGETS)}, got {target!r}",
+                f"expected one of {list(_CONTROL_TARGETS)}, got {shown(target)}",
             )
         )
     elif target == "measure":
@@ -183,15 +208,16 @@ def _check_control(
         if name in spec and not _is_number(spec[name]):
             out.append(
                 ControlDiagnostic(
-                    f"{base}.{name}", f"expected a number, got {spec[name]!r}"
+                    f"{base}.{name}", f"expected a number, got {shown(spec[name])}"
                 )
             )
-        elif name in spec and not math.isfinite(spec[name]):
+        elif name in spec and not _finite(spec[name]):
             # A NaN or infinite scale or offset maps every draw outside the
             # ODD, which the sampler would only report as no case found.
             out.append(
                 ControlDiagnostic(
-                    f"{base}.{name}", f"expected a finite number, got {spec[name]!r}"
+                    f"{base}.{name}",
+                    f"expected a finite number, got {shown(spec[name])}",
                 )
             )
     if _is_number(spec.get("scale")) and spec["scale"] == 0:
@@ -202,13 +228,14 @@ def _check_control(
         out.append(
             ControlDiagnostic(
                 f"{base}.quantity",
-                f"expected the name of a quantity of the rules, got {spec['quantity']!r}",
+                f"expected the name of a quantity of the rules, got {shown(spec['quantity'])}",
             )
         )
     if "integer" in spec and not isinstance(spec["integer"], bool):
         out.append(
             ControlDiagnostic(
-                f"{base}.integer", f"expected true or false, got {spec['integer']!r}"
+                f"{base}.integer",
+                f"expected true or false, got {shown(spec['integer'])}",
             )
         )
     if "values" in spec:
@@ -216,7 +243,7 @@ def _check_control(
             out.append(
                 ControlDiagnostic(
                     f"{base}.values",
-                    f"expected a mapping of bucket label -> value, got {spec['values']!r}",
+                    f"expected a mapping of bucket label -> value, got {shown(spec['values'])}",
                 )
             )
     return out
@@ -235,11 +262,7 @@ def control_errors(raw: Mapping[Any, Any], key: str) -> list[ControlDiagnostic]:
     """
     out: list[ControlDiagnostic] = []
     for name, spec in raw.items():
-        # str() raises a bare ValueError on an integer too long for it (#2974).
-        try:
-            label = str(name)
-        except ValueError:
-            label = shown(name)
+        label = _name(name)
         found = _check_control(label, spec, None, None, f"{key}.{label}")
         out.extend(d for d in found if d.severity == "error")
     return out
@@ -258,7 +281,7 @@ def validate_controls(controls: Any, cfg: Any = None) -> list[ControlDiagnostic]
         return [
             ControlDiagnostic(
                 "controls",
-                f"expected a mapping of measure -> control, got {controls!r}",
+                f"expected a mapping of measure -> control, got {shown(controls)}",
             )
         ]
     keys: Optional[list[str]] = None

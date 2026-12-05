@@ -1920,6 +1920,47 @@ def test_a_key_too_long_to_show_is_named_through_the_sweep() -> None:
         ({"knobs": 16**5000}, r"sweep\.odd_sample\.knobs: expected"),
         ({"coverage_from": 16**5000}, r"sweep\.odd_sample\.coverage_from: expected"),
         ({"knobs": {16**5000: {}}}, r"knobs\.an integer of about 10\*\*6020\.key"),
+        ({"knobs": {"a": 16**5000}}, r"knobs\.a: expected a key or a mapping"),
+        ({"knobs": {"a": {"key": 16**5000}}}, r"knobs\.a\.key: expected a config key"),
+        (
+            {"knobs": {"a": {"key": "x", "target": 16**5000}}},
+            r"knobs\.a\.target: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "integer": 16**5000}}},
+            r"knobs\.a\.integer: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "quantity": 16**5000}}},
+            r"knobs\.a\.quantity: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "values": 16**5000}}},
+            r"knobs\.a\.values: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "range": [16**5000, 0]}}},
+            r"knobs\.a\.range: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "range": [16**5000, "a"]}}},
+            r"knobs\.a\.range: expected",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "scale": 16**5000}}},
+            r"knobs\.a\.scale: expected a finite",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", "offset": 16**5000}}},
+            r"knobs\.a\.offset: expected a finite",
+        ),
+        (
+            {"knobs": {"a": {"key": "x", 16**5000: 1}}},
+            r"knobs\.a\.an integer of about 10\*\*6020: unknown field",
+        ),
+        ({"tire_friction": [16**5000]}, r"tire_friction must be true or false"),
+        ({"visibility": [16**5000]}, r"visibility must be true or false"),
+        ({"seed": [16**5000]}, r"seed must be a whole number"),
     ],
 )
 def test_a_setting_too_long_to_show_is_named(raw: dict[Any, Any], message: str) -> None:
