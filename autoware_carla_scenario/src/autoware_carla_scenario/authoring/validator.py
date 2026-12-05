@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import math
 import re
-from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
@@ -57,6 +56,7 @@ from ._builders_generated import (
     POST_RUN_CONDITIONS,
 )
 from .span_checks import check_spans, check_vertex_times
+from .trigger_order import step_order_warnings, trigger_cycle_findings
 from .parameters import (
     EXPRESSION_CONSTANTS,
     EXPRESSION_FUNCTIONS,
@@ -2209,6 +2209,9 @@ def _check_step_order(out: _Collector, document: ScenarioDocument) -> None:
     :func:`export_package` both validate without normalising the layout first,
     so an error here would stop a perfectly good scenario from being exported
     for saying nothing about where to draw it.
+
+    The checked :func:`~.trigger_order.step_order_warnings`', over the columns,
+    titles and dependencies read off the document.
     """
     stated = {
         action.id: document.ui.nodes[action.id].column_hint
@@ -2216,20 +2219,9 @@ def _check_step_order(out: _Collector, document: ScenarioDocument) -> None:
         if action.id in document.ui.nodes
     }
     titles = {a.id: a.title or a.type for a in document.actions}
-    for action_id, needs in document.action_dependencies().items():
-        if action_id not in stated:
-            continue
-        for need in sorted(needs):
-            if need not in stated or stated[action_id] > stated[need]:
-                continue
-            out.warn(
-                f"ui.nodes.{action_id}.column_hint",
-                f"{titles[action_id]!r} waits on {titles[need]!r} but is drawn "
-                f"in step {stated[action_id] + 1}, not after step "
-                f"{stated[need] + 1}. Nothing inside a step is ordered; the "
-                f"canvas repairs this on the next save.",
-                action_id,
-            )
+    dependencies = document.action_dependencies()
+    for where, message, action_id in step_order_warnings(stated, titles, dependencies):
+        out.warn(where, message, action_id)
 
 
 def _blocked(node: ConditionNode, stuck: set[str]) -> bool:
@@ -2259,61 +2251,6 @@ def _blocked(node: ConditionNode, stuck: set[str]) -> bool:
     return any(_blocked(child, stuck) for child in node.children)
 
 
-def _cycle_sets(edges: dict[str, set[str]], order: dict[str, int]) -> list[set[str]]:
-    """The strongly connected sets of two or more nodes of *edges*, in *order*.
-
-    The documents are small (tens of actions), so each node's reach is simply
-    searched rather than run through Tarjan's algorithm.
-    """
-    reach: dict[str, set[str]] = {}
-    for start in edges:
-        seen: set[str] = set()
-        queue = deque(edges[start])
-        while queue:
-            node = queue.popleft()
-            if node not in seen:
-                seen.add(node)
-                queue.extend(edges.get(node, ()))
-        reach[start] = seen
-
-    found: list[set[str]] = []
-    covered: set[str] = set()
-    for start in sorted(edges, key=lambda a: order[a]):
-        if start in covered or start not in reach[start]:
-            continue
-        members = {n for n in reach[start] if start in reach.get(n, ())}
-        covered |= members
-        found.append(members)
-    return found
-
-
-def _path(
-    source: str,
-    target: str,
-    edges: dict[str, set[str]],
-    members: set[str],
-    order: dict[str, int],
-) -> list[str]:
-    """The shortest path of one edge or more from *source* to *target* within
-    *members*, both ends included: a cycle when they are the same node."""
-    parents: dict[str, str] = {}
-    queue = deque([source])
-    while queue:
-        node = queue.popleft()
-        for succ in sorted(edges.get(node, ()), key=lambda a: order[a]):
-            if succ not in members:
-                continue
-            if succ == target:
-                path = [node]
-                while path[-1] != source:
-                    path.append(parents[path[-1]])
-                return [*reversed(path), target]
-            if succ not in parents:
-                parents[succ] = node
-                queue.append(succ)
-    return [source, target]  # pragma: no cover -- both are on one cycle
-
-
 def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
     """Report actions whose triggers wait on each other in a cycle (#2771).
 
@@ -2335,6 +2272,10 @@ def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
     Only triggers are walked, as :meth:`~.models.ScenarioDocument.action_dependencies`
     walks them: a waypoint condition holds its entity at a vertex once its
     action has fired, so it never keeps an action from firing.
+
+    The cycles, and their messages, are the checked
+    :func:`~.trigger_order.trigger_cycle_findings`', over the references and
+    the stuck actions read off the document here.
     """
     order: dict[str, int] = {}
     for index, action in enumerate(document.actions):
@@ -2361,42 +2302,13 @@ def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
         if not firing:
             break
         stuck -= firing
-    stuck_edges = {a: edges[a] & stuck for a in stuck}
-
-    def names(members: set[str]) -> str:
-        return ", ".join(repr(a) for a in sorted(members, key=lambda a: order[a]))
-
-    deadlocked: list[set[str]] = []
-    for members in _cycle_sets(stuck_edges, order):
-        deadlocked.append(members)
-        first = min(members, key=lambda a: order[a])
-        cycle = _path(first, first, stuck_edges, members, order)
-        out.error(
-            f"actions[{order[first]}].trigger",
-            f"Triggers wait on each other in a cycle: {' -> '.join(cycle)}. "
-            f"Each of {names(members)} needs another of them to fire first, so "
-            "none of them ever fires. Make one of them wait on something "
-            "outside the cycle.",
-            first,
-        )
-    for members in _cycle_sets(edges, order):
-        if members in deadlocked:
-            continue
-        # Not all of them are stuck, or the stuck ones alone would form this
-        # same set: start the cycle shown at one that can fire.
-        source = min(members - stuck, key=lambda a: order[a])
-        target = min(edges[source] & members, key=lambda a: order[a])
-        cycle = [source, *_path(target, source, edges, members, order)]
-        out.warn(
-            f"actions[{order[source]}].trigger",
-            f"Triggers refer to each other in a cycle: {' -> '.join(cycle)}. "
-            "Not every link is needed -- one sits under an Any with another "
-            "way to hold, or a Not that holds while its child is pending, or "
-            f"waits for Standby -- so the cycle need not keep {names(members)} "
-            "from firing, but none of them can be drawn after everything it "
-            "waits on.",
-            source,
-        )
+    for severity, where, message, action_id in trigger_cycle_findings(
+        edges, stuck, order
+    ):
+        if severity == "error":
+            out.error(where, message, action_id)
+        else:
+            out.warn(where, message, action_id)
 
 
 def _check_hidden_spawns(out: _Collector, document: ScenarioDocument) -> None:
