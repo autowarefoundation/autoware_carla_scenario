@@ -50,7 +50,7 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, TextIO
 
 from ..authoring.models import GateSpec
 from .criteria import (
@@ -736,11 +736,28 @@ def _load(path: Path, failed: list[tuple[Path, str]]) -> list[GateRecord]:
 
 def _write_output(path: Path, text: str, failed: list[tuple[Path, str]]) -> None:
     """Write ``text`` to ``path``; on failure, append ``(path, why)`` to
-    ``failed``."""
+    ``failed``.  A file name that is not UTF-8, which a report names (an
+    unreadable record's), holds a lone surrogate no UTF-8 file can: it is
+    written as a backslash escape, as stderr writes it (#2956)."""
     try:
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", errors="backslashreplace")
     except OSError as exc:
         failed.append((path, str(exc.strerror or exc)))
+
+
+def _printable(text: str, stream: TextIO) -> str:
+    """*text* as *stream* can write it: what its encoding has no bytes for (a
+    lone surrogate of a file name that is not UTF-8, #2956) as a backslash
+    escape, as stderr writes it, rather than a UnicodeEncodeError.  A stream
+    that writes a surrogate back as the byte it came from (surrogateescape:
+    the C locale, UTF-8 mode) is left to, so a file name prints as it is."""
+    if getattr(stream, "errors", None) == "surrogateescape":
+        return text
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    try:
+        return text.encode(encoding, "backslashreplace").decode(encoding)
+    except LookupError:
+        return text
 
 
 def main(
@@ -860,7 +877,7 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
     if args.markdown is not None:
         _write_output(args.markdown, markdown + "\n", unwritable)
     else:
-        print(markdown)
+        print(_printable(markdown, sys.stdout))
     # What the judging could not read (a run's coverage file), as the records
     # main could not read: reported, and the exit code says so.
     unread = [e for r in reports for e in r.errors]
