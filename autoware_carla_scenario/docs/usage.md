@@ -1870,7 +1870,7 @@ Tests that the ego vehicle correctly stops at a red light and proceeds after gre
 | `scenario.timeout_after_green_seconds` | float \| null | null | null | The timeout counted from the green instead: `light_switch_delay_seconds` plus this, in place of `timeout_seconds`, overrides included. Must be above 0.5 s (`GREEN_DEPARTURE_CHECK_SECONDS`). `null` uses `timeout_seconds` |
 | `scenario.stop_line_distance_m` | float \| null | null | null | Moves the ego along its lane so that its front bumper starts this many metres before the stop line ahead. `null` leaves the spawn pose as it is |
 | `scenario.stop_zone_min_m` | float | `0.0` | `0.0` | Near end of the stop zone: metres before the stop line, as the `stop_line_distance_m` measure reads it |
-| `scenario.stop_zone_max_m` | float | `3.0` | `3.0` | Far end of the stop zone; standing still farther back until the green fails the run |
+| `scenario.stop_zone_max_m` | float | `5.0` | `5.0` | Far end of the stop zone; standing still farther back until the green fails the run |
 | `scenario.stop_line_tolerance_m` | float | `0.0` | `0.0` | How far the front bumper may pass the stop line on red before the run fails for running the red; that far past counts as at the line for the stop zone |
 | `scenario.standstill_seconds` | float | `0.5` | `0.5` | How long the ego has to stand still in the stop zone, before the green, for it to count as stopped there (latched once it has) |
 | `scenario.standstill_speed_mps` | float | `0.1` | `0.1` | Speed (m/s) at or below which the ego stands still |

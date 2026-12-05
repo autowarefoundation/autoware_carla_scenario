@@ -391,8 +391,13 @@ class TrafficLightComplianceConfig:
     #: back until the green fails the run.
     stop_zone_min_m: float = 0.0
 
-    #: The far end of the stop zone (``stop_zone_min_m``).
-    stop_zone_max_m: float = 3.0
+    #: The far end of the stop zone (``stop_zone_min_m``): 5 m takes in
+    #: where CARLA's Traffic Manager stops.  It brakes once the ego's box
+    #: meets the light's trigger box, which ue58-dev puts 4.5 m to 1.5 m
+    #: before the stop line, so the front bumper comes to rest about 3.6 m
+    #: before it (CARLA 1.0 and ue5-dev put the box on the line of a
+    #: left-hand-traffic road).
+    stop_zone_max_m: float = 5.0
 
     #: How far (metres) the front bumper may pass the stop line while the
     #: light is red before the run fails for running the red.  Up to this far
