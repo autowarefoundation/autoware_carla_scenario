@@ -74,6 +74,9 @@ __all__ = [
 #: The standard normal distribution.
 _STANDARD = NormalDist()
 
+#: The largest finite float (``sys.float_info.max``).
+_FLOAT_MAX = 1.7976931348623157e308
+
 
 @dataclass(frozen=True)
 class UniformDistribution:
@@ -83,8 +86,14 @@ class UniformDistribution:
     high: float
 
     def draw(self, rng: random.Random) -> float:
-        """A value of the distribution, from *rng*."""
-        return rng.uniform(self.low, self.high)
+        """A value of the distribution, from *rng*: ``random.uniform()``'s,
+        unless ``high - low`` overflows a float (``low: -1e308, high: 1e308``),
+        where that would be ``inf`` or ``nan``, outside the bounds."""
+        r = rng.random()
+        width = self.high - self.low
+        if math.isfinite(width):
+            return self.low + width * r
+        return self.low * (1.0 - r) + self.high * r
 
     def truncated(self, low: float, high: float) -> UniformDistribution:
         """The distribution inside ``[low, high]`` (``low < high``, both within
@@ -98,7 +107,8 @@ class NormalDistribution:
 
     With ``low`` and/or ``high`` it is truncated to ``[low, high]``: drawn from
     the normal's own shape inside the bounds, never clipped to them.  An
-    infinite bound is no bound.
+    infinite bound is no bound.  Only a draw too large for a float (a ``std``
+    near the float maximum) is clamped, to the largest finite float.
     """
 
     mean: float
@@ -144,8 +154,10 @@ class NormalDistribution:
         # return 0.0, and a far bound can put lo or hi at 0 or 1.
         p = min(max(rng.uniform(lo, hi), 1e-300), 1.0 - 1e-16)
         value = self.mean + sign * self.std * _STANDARD.inv_cdf(p)
-        # Rounding at a bound may step a hair outside it.
-        return min(max(value, self.low), self.high)
+        # Rounding at a bound may step a hair outside it; and a huge std
+        # overflows ``value`` to an infinity, which no parameter takes: a clamp
+        # of last resort, which piles those draws at the largest finite float.
+        return min(max(value, self.low, -_FLOAT_MAX), self.high, _FLOAT_MAX)
 
 
 @dataclass(frozen=True)

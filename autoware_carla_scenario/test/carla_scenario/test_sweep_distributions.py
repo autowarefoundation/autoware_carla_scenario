@@ -58,6 +58,29 @@ def test_uniform_draws_stay_in_range_and_spread_over_it() -> None:
     assert {int((v - 0.5) / 0.5) for v in values} == {0, 1, 2, 3, 4}
 
 
+def test_a_draw_over_the_widest_finite_range_stays_finite() -> None:
+    # high - low overflows to inf: random.uniform() drew inf (or nan),
+    # outside [low, high], and the sweep wrote `key=inf` into the case.
+    rng = random.Random(0)
+    wide = UniformDistribution(low=-1e308, high=1e308)
+    values = [wide.draw(rng) for _ in range(1000)]
+    assert all(-1e308 <= v <= 1e308 for v in values)
+    assert min(values) < -1e307 and max(values) > 1e307
+    # mean + std * z overflows for a huge std: the draw stays a float.
+    huge = NormalDistribution(mean=0.0, std=1e308)
+    assert all(math.isfinite(huge.draw(rng)) for _ in range(1000))
+    sweep = {
+        "constraints": {
+            _DIST: [{"type": "uniform", "low": -1e308, "high": 1e308}],
+            "ego.initial_speed_kmh": [{"type": "normal", "mean": 0, "std": 1e308}],
+        },
+        "samples": 50,
+    }
+    for case in expand_sweep(sweep, None, seed=1):
+        assert math.isfinite(_value(case, _DIST))
+        assert math.isfinite(_value(case, "ego.initial_speed_kmh"))
+
+
 def test_normal_draws_have_its_mean_and_std() -> None:
     rng = random.Random(1)
     values = [NormalDistribution(mean=40.0, std=5.0).draw(rng) for _ in range(20000)]
