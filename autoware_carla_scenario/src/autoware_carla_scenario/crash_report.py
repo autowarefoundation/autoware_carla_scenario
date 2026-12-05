@@ -98,6 +98,7 @@ import re
 import shlex
 import shutil
 import socket
+import string
 import sys
 import threading
 import time
@@ -432,10 +433,68 @@ def _log_name_is_secret(run: str) -> bool:
     )
 
 
-#: The ``name=`` of a ``name=value`` in a log line: an override, a keyword;
-#: with the quote it opens with, if any (``'db.password=a b'``, as
-#: ``shlex.join`` or a list's repr writes an override with a space in it).
-_LOG_ASSIGN = re.compile(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)")
+#: The characters a ``name=`` of a log line starts with (``[A-Za-z_]``,
+#: :func:`_log_assignments`).
+_LOG_NAME_FIRST = frozenset(string.ascii_letters + "_")
+
+#: The characters a ``name=`` of a log line, after its first, is made of
+#: (``[\w.\-/@]``, :func:`_log_assignments`).
+_LOG_NAME_PUNCTUATION = frozenset(".-/@")
+
+#: The characters a ``name=`` of a log line does not follow
+#: (``[\w'".\-/@]``, :func:`_log_assignments`).
+_LOG_NAME_NOT_AFTER = frozenset("'\".-/@")
+
+
+def _is_word(char: str) -> bool:
+    """Whether *char* is a ``\\w`` of :mod:`re` (a Unicode one)."""
+    return char.isalnum() or char == "_"
+
+
+def _log_assignments(line: str) -> list[tuple[int, int, str, str]]:
+    r"""The ``name=`` of every ``name=value`` in the log line *line*: an
+    override, a keyword, as ``(start, end, quote, name)``, with the quote it
+    opens with, if any (``'db.password=a b'``, as ``shlex.join`` or a list's
+    repr writes an override with a space in it), and the ``+``, ``~`` and
+    ``-`` it starts with (``++db.password=``, ``--token=``) between the two.
+
+    What ``re.finditer(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)",
+    line)`` finds, in linear time: that pattern let a match start after each
+    ``+`` or ``~`` of a run of them and scanned the rest of the run from each
+    one, minutes for a line of ``+~`` (#2948).  Each run is measured once
+    here, from the line's end."""
+    size = len(line)
+    # past_signs[i]: where the run of + ~ - from i ends; past_name[i]: where
+    # the run of name characters from i ends.
+    past_signs = [size] * (size + 1)
+    past_name = [size] * (size + 1)
+    for i in range(size - 1, -1, -1):
+        char = line[i]
+        past_signs[i] = past_signs[i + 1] if char in "+~-" else i
+        named = _is_word(char) or char in _LOG_NAME_PUNCTUATION
+        past_name[i] = past_name[i + 1] if named else i
+    found: list[tuple[int, int, str, str]] = []
+    start = 0
+    while start < size:
+        if start > 0:
+            before = line[start - 1]
+            if _is_word(before) or before in _LOG_NAME_NOT_AFTER:
+                start += 1
+                continue
+        quote = line[start] if line[start] in "'\"" else ""
+        name = past_signs[start + len(quote)]
+        if name < size and line[name] in _LOG_NAME_FIRST:
+            equals = past_name[name]
+            if (
+                equals < size
+                and line[equals] == "="
+                and line[equals + 1 : equals + 2] != "="
+            ):
+                found.append((start, equals + 1, quote, line[name:equals]))
+                start = equals + 1
+                continue
+        start += 1
+    return found
 
 
 def _key_named_like_a_secret(key: str) -> bool:
@@ -456,17 +515,16 @@ def _scrub_log_assignments(line: str) -> str:
     up to the closing quote."""
     out: list[str] = []
     pos = 0
-    for assign in _LOG_ASSIGN.finditer(line):
-        if assign.start() < pos or not _key_named_like_a_secret(assign.group(2)):
+    for start, name_end, quote, name in _log_assignments(line):
+        if start < pos or not _key_named_like_a_secret(name):
             continue
-        quote = assign.group(1)
         if quote:
-            closing = line.find(quote, assign.end())
+            closing = line.find(quote, name_end)
             end = len(line) if closing < 0 else closing
         else:
-            following = _NEXT_ASSIGN.search(line, assign.end())
+            following = _NEXT_ASSIGN.search(line, name_end)
             end = len(line) if following is None else following.start()
-        out.append(line[pos : assign.end()])
+        out.append(line[pos:name_end])
         out.append(_FILTERED)
         pos = end
     if not out:
