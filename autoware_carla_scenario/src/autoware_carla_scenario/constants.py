@@ -57,7 +57,8 @@ def tick_multiple(seconds: float, key: str) -> int:
     goes through this one check, so a value between two ticks is refused when
     the config is read instead of being rounded to the next tick at run time.
     A value within 1e-9 s of a multiple counts as one (0.15 is not exact in
-    binary).  NaN and infinity are refused the same way, naming *key*.
+    binary).  NaN, infinity and a value too large to count in ticks are
+    refused the same way, naming *key*.
 
     Args:
         seconds: The interval.
@@ -71,10 +72,13 @@ def tick_multiple(seconds: float, key: str) -> int:
         f"{FIXED_DELTA_SECONDS} s tick"
     )
     # Before round(): it raises OverflowError for infinity and ValueError
-    # without the key for NaN.
-    if not math.isfinite(seconds):
+    # without the key for NaN.  The quotient, not *seconds*: a finite value
+    # above about 9e306 (the float maximum times the tick) overflows to infinity
+    # when divided by the tick.
+    quotient = seconds / FIXED_DELTA_SECONDS
+    if not math.isfinite(quotient):
         raise error
-    ticks = int(round(seconds / FIXED_DELTA_SECONDS))
+    ticks = int(round(quotient))
     if ticks < 1 or abs(ticks * FIXED_DELTA_SECONDS - seconds) > 1e-9:
         raise error
     return ticks
