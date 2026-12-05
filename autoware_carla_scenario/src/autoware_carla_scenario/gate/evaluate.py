@@ -740,7 +740,11 @@ def _write_output(path: Path, text: str, failed: list[tuple[Path, str]]) -> None
 def _printable(text: str, stream: TextIO) -> str:
     """*text* as *stream* can write it: what its encoding has no bytes for (a
     lone surrogate of a file name that is not UTF-8, #2956) as a backslash
-    escape, as stderr writes it, rather than a UnicodeEncodeError."""
+    escape, as stderr writes it, rather than a UnicodeEncodeError.  A stream
+    that writes a surrogate back as the byte it came from (surrogateescape:
+    the C locale, UTF-8 mode) is left to, so a file name prints as it is."""
+    if getattr(stream, "errors", None) == "surrogateescape":
+        return text
     encoding = getattr(stream, "encoding", None) or "utf-8"
     try:
         return text.encode(encoding, "backslashreplace").decode(encoding)
