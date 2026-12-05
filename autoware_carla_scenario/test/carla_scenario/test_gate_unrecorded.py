@@ -134,7 +134,9 @@ def _old_slurm_unrecorded(directory: Path) -> tuple[list[str], int] | str:
     try:
         manifest = layout.read_manifest()
         cases = list(manifest["cases"])
-    except (KeyError, OSError, TypeError, ValueError) as exc:
+    # RecursionError: nested too deep for the decoder, as unreadable as a
+    # manifest that is not JSON (#2955).
+    except (KeyError, OSError, RecursionError, TypeError, ValueError) as exc:
         return f"{layout.manifest}: the SLURM manifest cannot be read ({exc})"
     unrecorded: list[str] = []
     for case in cases:
@@ -142,7 +144,10 @@ def _old_slurm_unrecorded(directory: Path) -> tuple[list[str], int] | str:
             index = int(case["index"])
         except (KeyError, TypeError, ValueError):
             return f"{layout.manifest}: a case without an index ({case!r})"
-        record = layout.read_result(index)
+        try:
+            record = layout.read_result(index)
+        except RecursionError:
+            record = None  # as an outcome that is not JSON (#2955)
         if (
             record is not None
             and recorded_verdict(record) is not None
@@ -1231,3 +1236,23 @@ def test_a_kept_entry_keeps_when_it_was_planned(tmp_path: Path) -> None:
         (sweep / job / "S_result.json").write_text("{}")
         os.utime(sweep / job / "S_result.json", (1, 1))
     assert unrecorded._unstarted_jobs(sweep) == ([], [])
+
+
+def test_a_slurm_manifest_or_outcome_nested_too_deep_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    """Nested too deep for the decoder, a manifest cannot be read and an
+    outcome is none, as when either is not JSON, rather than ending the
+    gate with a traceback and the exit status of a failed gate (#2955)."""
+    deep = "[" * 100_000 + "]" * 100_000
+    layout = BatchLayout(tmp_path / "batch")
+    layout.root.mkdir(parents=True)
+    case = {"index": 0, "label": "a#1", "scenario": "a", "stem": "a"}
+    layout.manifest.write_text(json.dumps({"version": 1, "cases": [case]}))
+    layout.result(0).parent.mkdir(parents=True, exist_ok=True)
+    layout.result(0).write_text(deep, encoding="utf-8")
+    assert unrecorded._slurm_cases(layout.batch_dir) == (["a#1"], 1, None)
+    layout.manifest.write_text(deep, encoding="utf-8")
+    names, total, why = unrecorded._slurm_cases(layout.batch_dir)
+    assert (names, total) == ([], 0)
+    assert why is not None and "the SLURM manifest cannot be read" in why
