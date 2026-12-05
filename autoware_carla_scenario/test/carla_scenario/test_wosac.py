@@ -1434,6 +1434,12 @@ _MALFORMED_SIDECARS = [
     ({"seed": "one"}, "seed must be a whole number"),
     ({"seed": 1.5}, "seed must be a whole number"),
     ({"agents": [{"object_id": 2.5}]}, r"agents\[0\]\.object_id"),
+    # An integer too large for a float (#2965).
+    (
+        {"agents": [{"object_id": 1, "current": [10**400, 0, 0, 0]}]},
+        r"agents\[0\]\.current",
+    ),
+    ({"offset": [10**400, 0, 0]}, "offset must be a list of 3 numbers"),
 ]
 
 
@@ -1445,6 +1451,16 @@ def test_read_run_refuses_a_sidecar_check_runs_cannot_read(
     sidecar = tmp_path / "Run.wosac.json"
     sidecar.write_text(json.dumps(run))
     with pytest.raises(ValueError, match=message) as refused:
+        read_run(tmp_path / "Run.wosac.pb")
+    assert str(refused.value).startswith(f"{sidecar}: ")
+
+
+def test_read_run_refuses_a_sidecar_nested_too_deep(tmp_path: Path) -> None:
+    # Too deep for json.loads(): not JSON, not a RecursionError (#2965).
+    _export(tmp_path, "Run", 3)
+    sidecar = tmp_path / "Run.wosac.json"
+    sidecar.write_text("[" * 200_000 + "]" * 200_000)
+    with pytest.raises(ValueError, match="not JSON") as refused:
         read_run(tmp_path / "Run.wosac.pb")
     assert str(refused.value).startswith(f"{sidecar}: ")
 

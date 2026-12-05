@@ -117,7 +117,8 @@ def read_run(path: Path | str) -> Optional[dict[str, Any]]:
         return None
     try:
         run = json.loads(sidecar.read_text())
-    except ValueError as error:
+    # RecursionError: nested too deep for json.loads() (#2965).
+    except (ValueError, RecursionError) as error:
         raise ValueError(f"{sidecar}: not JSON ({error})") from None
     if not isinstance(run, dict):
         raise ValueError(f"{sidecar}: not a JSON object")
@@ -140,7 +141,9 @@ def _whole(value: Any) -> bool:
 
 
 def _numbers(value: Any, count: int) -> bool:
-    """Whether *value* is a list of *count* values ``float()`` reads."""
+    """Whether *value* is a list of *count* values ``float()`` reads: not an
+    integer too large for a float, which it raises an OverflowError for
+    (#2965)."""
     if not isinstance(value, list) or len(value) != count:
         return False
     for item in value:
@@ -148,7 +151,7 @@ def _numbers(value: Any, count: int) -> bool:
             return False
         try:
             float(item)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return False
     return True
 
