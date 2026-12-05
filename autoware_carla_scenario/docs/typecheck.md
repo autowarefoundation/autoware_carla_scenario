@@ -2657,7 +2657,10 @@ route (`authoring.route_progress_checks`), an action's spans and a
 trajectory's vertex times (`authoring.span_checks`, #2386), and the actions
 whose triggers wait on each other in a cycle and those a stored layout draws
 level with or ahead of what they wait on (`authoring.trigger_order`, #2771;
-not `authoring.validator`, which reads the document for them), the arithmetic
+not `authoring.validator`, which reads the document for them), the blueprint
+each kind of entity defaults to, the kind an entity performs actions as and
+the colours an entity may name (`authoring.entity_kinds`; not the pydantic
+models of `authoring.models`, which re-exports them), the arithmetic
 of a document's `${...}` expressions, what their operators and functions
 refuse and how a number is written into a text (`authoring.expression_math`;
 not parsing an expression with `ast` or substituting it into values of any
