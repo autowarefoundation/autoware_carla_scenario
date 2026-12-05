@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -56,7 +57,7 @@ from autoware_carla_scenario.slurm.settings import SlurmSettings
 
 from . import test_slurm_batch_readers, test_slurm_follow
 from .test_slurm_batch_readers import old_reading
-from .test_slurm_records import _returns_or_stops, _written_back
+from .test_slurm_records import _written_back
 
 _LOGGER = "autoware_carla_scenario.slurm.manifest"
 
@@ -1091,9 +1092,10 @@ def test_a_record_nested_deep_is_read_as_json_loads_reads_it(
     depth: int,
 ) -> None:
     """A record nested deeper than ``json``'s encoder written in Python lays
-    out is read wherever ``json.loads()`` reads it, and raises what it raises
-    where it does not: a RecursionError, which reading it as a ``dict`` let
-    through too."""
+    out is read wherever ``json.loads()`` reads it.  One nested too deep for
+    ``json.loads()`` to read, or for the C encoder to write back (Python
+    3.14.10), is a record that cannot be read: ``None``, with a warning
+    naming it, as a record that is not JSON is (#2958)."""
     if key == "chunks-element":
         text = _record("timed-out", chunks=f"[[1, {_nested(depth)}], [2]]")
     else:
@@ -1101,21 +1103,24 @@ def test_a_record_nested_deep_is_read_as_json_loads_reads_it(
     layout = _batch(tmp_path, text.encode())
     try:
         old = json.loads(text)
-    except RecursionError:
-        with pytest.raises(RecursionError):
-            layout.submission_record(0)
-        with pytest.raises(RecursionError):
-            collect_mod._missing_message(layout, 1, "t")
-        return
-    try:
         _written_back(old)
     except RecursionError:
-        # Read by json.loads(), too deep for the C encoder to write back
-        # (Python 3.14.10): the record's reader stops on that.
-        with pytest.raises(RecursionError):
-            layout.submission_record(0)
-        for read in (lambda: collect_mod._missing_message(layout, 1, "t"),):
-            _returns_or_stops(read)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert layout.submission_record(0) is None
+        assert "nests too deep to read" in caplog.text
+        assert str(layout.submission(0)) in caplog.text
+        collect_mod._missing_message(layout, 1, "t")
+        # The resubmit guard reads it as one that is not JSON: in flight
+        # while it is young, ignored once it is not.
+        path = layout.submission(0)
+        os.utime(path, (clock.now - 1, clock.now - 1))
+        assert slurm_status.active_jobs(layout)[3] == [0]
+        assert cli._busy(layout) is not None
+        old = clock.now - 2 * SBATCH_IN_FLIGHT_SECONDS
+        os.utime(path, (old, old))
+        assert slurm_status.active_jobs(layout)[3] == []
+        assert cli._busy(layout) is None
         return
     record = layout.submission_record(0)
     assert record is not None
