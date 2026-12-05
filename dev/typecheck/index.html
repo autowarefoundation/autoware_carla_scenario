@@ -5277,8 +5277,8 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-385 of the package's 526
-modules (73%; about 134,500 of
+386 of the package's 527
+modules (73%; about 134,600 of
 225,300 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
@@ -5361,7 +5361,11 @@ not parsing an expression with <code>ast</code> or substituting it into values o
 type, <code>authoring.parameters</code>, which re-exports it), the whole
 numbers the Scenario Editor's forms post, a list field's ids and a record
 list's row count (<code>editor.form_values</code>, #2135; not the parsing of a form
-against a field's spec, <code>editor.forms</code>, which re-exports them), the
+against a field's spec, <code>editor.forms</code>, which re-exports them), the numbers
+of a Values row of the Scenario Editor's sweep tables, how a number is shown
+in one and the key each row of a table must name alone
+(<code>editor.sweep_cells</code>, #2877; not turning the inspector's records into a
+document's sweep, <code>editor.parameter_fields</code>, which re-exports them), the
 directories the Scenario Editor may read a map from and the checks each map
 file goes through (<code>editor.map_roots</code>; not the preview, <code>editor.map_preview</code>,
 which re-exports them), where the viewer keeps its
@@ -5426,7 +5430,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 385 CHECKED modules</summary>
+<summary>The 386 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6086,6 +6090,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>editor.revisions</code></td>
 <td>Whether an inspector form is current: the editor's revision check.</td>
+</tr>
+<tr>
+<td><code>editor.sweep_cells</code></td>
+<td>The cells of the inspector's sweep tables: a Values row's numbers, how a number is shown in one, and the key each row of a table must name alone.</td>
 </tr>
 <tr>
 <td><code>ego_base_link</code></td>
@@ -7289,7 +7297,7 @@ the first:</p>
 <li><code>editor.app</code>: imports fastapi and web_guard (fastapi), and authoring.models (pydantic), authoring.hydra_config, authoring.persistence, authoring._builders_generated and editor.service (pydantic, through authoring.models), authoring.registry, trajectory.authoring and editor.forms, and, inside create_app(), editor.routes (fastapi), which are neither checked nor modelled</li>
 <li><code>editor.forms</code>: imports trajectory.authoring, authoring.hydra_config (yaml, pydantic) and authoring.registry, which are not checked, and authoring.registry has no model; parses form values typed Any against a FieldSpec (parse_int_list(), parse_value(), parse_params(), parse_records() and _apply_row_op() stay here, and the bools through authoring.registry's read_bool()); the whole numbers it parses, a list field's items and a record list's row count, are the checked editor.form_values's (_parse_list_int(), the split at _LIST_SEPARATORS and the _MAX_RECORDS bound, #2135)</li>
 <li><code>editor.map_preview</code>: imports authoring.models (pydantic) and authoring.hydra_config (yaml, and pydantic through authoring.models), which are not checked and have no model; the directories a map may be read from and the checks each map file goes through (the sandbox, <code>_is_file()</code>, <code>_file_stamp()</code>) are the checked editor.map_roots', which it re-exports</li>
-<li><code>editor.parameter_fields</code>: imports authoring.registry (<code>Any</code> field defaults), which is not checked and has no model, and, inside sweep_from_rows(), authoring.models (pydantic); turns the inspector's records into a document's sweep and back as <code>dict[str, Any]</code> of mixed value types, which Codon cannot express</li>
+<li><code>editor.parameter_fields</code>: imports authoring.registry (<code>Any</code> field defaults), which is not checked and has no model, and, inside sweep_from_rows(), authoring.models (pydantic); turns the inspector's records into a document's sweep and back as <code>dict[str, Any]</code> of mixed value types, which Codon cannot express; the numbers of a Values row (<code>parse_values()</code>, which _values() hands the cell's text), how a number is shown in one (<code>number_text()</code>) and the key each row of a table must name alone (<code>unique_key()</code>, #2877) are the checked editor.sweep_cells's, which it re-exports</li>
 <li><code>editor.routes</code>: imports fastapi, starlette (<code>starlette.types</code>), pydantic (<code>ValidationError</code>) and web_guard (fastapi), which is not checked; whether a row-addressed form still points at its row (<code>row_is_shown()</code>) is the checked editor.revisions's</li>
 <li><code>editor.scenario_map</code>: imports authoring.models (pydantic), authoring.hydra_config (yaml, and pydantic through authoring.models) and editor.map_preview, which are not checked and have no model</li>
 <li><code>editor.service</code>: imports yaml, zipfile, stat and weakref (<code>WeakValueDictionary</code>), which Codon has nothing for, and <code>contextlib.contextmanager</code>; reaches pydantic models through authoring.models; takes form fields as <code>Mapping[str, Any]</code>, which Codon cannot express; the gate fields the inspector edits and how they are shown are the checked editor.gate_fields's, the name a new row gets and the id a new entity gets (<code>_unique_entity_id()</code>, over the ids in use, #2364) the checked editor.naming's, and whether a form's revision is current (<code>form_revision()</code>, <code>is_current()</code>) and who wrote a draft's latest saves (<code>WriterHistory</code>) the checked editor.revisions's; its number fields' parsing and messages (<code>float_field()</code>, <code>int_field()</code>, which _as_float() and as_int() turn into an EditorError) are the checked editor.form_values's (#2386)</li>
@@ -9562,7 +9570,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 20:51:49 UTC"><span class="timeago" datetime="2026-12-05T20:51:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 20:51:49 UTC">2026-12-05</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 22:43:15 UTC"><span class="timeago" datetime="2026-12-05T22:43:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 22:43:15 UTC">2026-12-05</span>
   </span>
 
     
