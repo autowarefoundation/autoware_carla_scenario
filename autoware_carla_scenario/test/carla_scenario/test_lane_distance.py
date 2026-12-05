@@ -697,6 +697,12 @@ class TestRefusedCombinations:
 CHAIN = ("141", "143", "142")
 
 
+#: An ordinary road and a connecting road linked from one side only: road 127
+#: names junction 1000 as its successor, and only 424, a connecting road of
+#: that junction, names the other as a road (127, at its end).
+ONE_SIDED = ("127", "424")
+
+
 def _chain_lengths() -> "tuple[float, float, float]":
     lengths = tuple(lane_distance._road_length(road) for road in CHAIN)
     assert all(length is not None for length in lengths), CHAIN
@@ -740,19 +746,39 @@ class TestAcrossConnectedRoads:
         Worth pinning rather than assuming: a road-to-road link is usually
         written from one side only, because OpenDRIVE has a road adjoining a
         junction name the junction rather than the road beyond it.  On this
-        fixture 367 of 490 road-to-road successors have no matching road
-        predecessor, so a walk that trusted each road's own ``predecessor``
-        would measure one way and refuse the other.
+        fixture about four in five road-to-road successors have no matching
+        road predecessor, so a walk that trusted each road's own
+        ``predecessor`` would measure one way and refuse the other.
+
+        Both kinds of link are read: :data:`ONE_SIDED`, which only the
+        connecting road writes, and the chain, which the fixture links from
+        both sides.
         """
+        road, connecting = ONE_SIDED
+        roads = loaded_map.road_network.road_ids_to_object
+        # The pair still has to be the case this test is about.
+        road_link = roads[road].road_xml.find("link/successor")
+        connecting_link = roads[connecting].road_xml.find("link/predecessor")
+        assert road_link is not None and connecting_link is not None
+        assert road_link.attrib["elementType"] == "junction"
+        assert road_link.attrib["elementId"] == roads[connecting].road_xml.get(
+            "junction"
+        )
+        assert connecting_link.attrib["elementType"] == "road"
+        assert connecting_link.attrib["elementId"] == road
+
         first, middle, _ = CHAIN
         first_length, _, _ = _chain_lengths()
-        behind = _at(first_length - 5.0, road=first)
-        ahead = _at(7.0, road=middle)
-
-        there = lane_separation(behind, ahead)
-        back = lane_separation(ahead, behind)
-        assert there is not None and back is not None
-        assert there == pytest.approx(back)
+        road_length = lane_distance._road_length(road)
+        assert road_length is not None
+        for behind, ahead in (
+            (_at(road_length - 5.0, road=road), _at(4.0, road=connecting)),
+            (_at(first_length - 5.0, road=first), _at(7.0, road=middle)),
+        ):
+            there = lane_separation(behind, ahead)
+            back = lane_separation(ahead, behind)
+            assert there is not None and back is not None
+            assert there == pytest.approx(back)
 
     def test_a_gap_over_the_join_keeps_its_sign(self, loaded_map: MapManager) -> None:
         first, middle, _ = CHAIN

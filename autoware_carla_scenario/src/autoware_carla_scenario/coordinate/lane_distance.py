@@ -482,9 +482,9 @@ def _link_graph() -> "dict[tuple[str, str], list[tuple[str, str]]]":
       written from one side only: OpenDRIVE has a road adjoining a junction
       name the *junction*, not the connecting road on the far side, so B
       commonly says "predecessor: junction 7" where A says "successor: B".
-      On this project's fixture 367 of 490 road-to-road successors have no
-      matching road predecessor, and most of that is this idiom rather than
-      anything wrong.  A walk that trusted each road's own ``predecessor``
+      On this project's fixture about four in five road-to-road successors
+      have no matching road predecessor, and most of that is this idiom
+      rather than anything wrong.  A walk that trusted each road's own ``predecessor``
       would measure A to B and then refuse B to A, and a separation that
       depends on which vehicle is asked is not a separation.
     * A condition is evaluated every tick, and the graph does not change
