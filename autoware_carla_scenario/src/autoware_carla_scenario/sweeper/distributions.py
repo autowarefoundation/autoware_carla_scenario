@@ -77,6 +77,25 @@ _STANDARD = NormalDist()
 #: The largest finite float (``sys.float_info.max``).
 _FLOAT_MAX = 1.7976931348623157e308
 
+#: A power of two that keeps ``std * deviations`` finite for any finite std:
+#: the quantile a draw takes stays within about 37 standard deviations below
+#: the mean and 8.2 above (``p`` is kept in ``[1e-300, 1 - 1e-16]``).
+_SCALE = 2.0**-10
+
+
+def _deviations(bound: float, mean: float, std: float) -> float:
+    """``(bound - mean) / std``: *bound* in standard deviations from *mean*.
+
+    Where ``bound - mean`` overflows a float though both are finite (``low:
+    -1e308`` under ``mean: 1e308``), that would be an infinity, a finite bound
+    taken for no bound; divided first, it stays finite.  The same value as the
+    plain expression wherever that difference is finite, or *bound* infinite
+    (no bound)."""
+    difference = bound - mean
+    if math.isfinite(difference) or math.isinf(bound):
+        return difference / std
+    return bound / std - mean / std
+
 
 @dataclass(frozen=True)
 class UniformDistribution:
@@ -124,8 +143,8 @@ class NormalDistribution:
         few values: ``[8, 9]`` standard deviations up would draw a handful
         of distinct values (#2813).  Mirrored, the same tail is the CDF
         itself, near 0, where a float keeps its precision."""
-        low = (self.low - self.mean) / self.std
-        high = (self.high - self.mean) / self.std
+        low = _deviations(self.low, self.mean, self.std)
+        high = _deviations(self.high, self.mean, self.std)
         if low > 0.0:
             return -1.0, -high, -low
         return 1.0, low, high
@@ -153,10 +172,19 @@ class NormalDistribution:
         # Kept inside (0, 1), which the quantile function needs: random() can
         # return 0.0, and a far bound can put lo or hi at 0 or 1.
         p = min(max(rng.uniform(lo, hi), 1e-300), 1.0 - 1e-16)
-        value = self.mean + sign * self.std * _STANDARD.inv_cdf(p)
-        # Rounding at a bound may step a hair outside it; and a huge std
-        # overflows ``value`` to an infinity, which no parameter takes: a clamp
-        # of last resort, which piles those draws at the largest finite float.
+        deviations = _STANDARD.inv_cdf(p)
+        value = self.mean + sign * self.std * deviations
+        if not math.isfinite(value):
+            # std * deviations overflowed though the value it lands on may
+            # not (a bound 2 std under a mean of 1e308): scaled down by a
+            # power of two, exactly, and back up.
+            value = (
+                self.mean * _SCALE + sign * (self.std * _SCALE) * deviations
+            ) / _SCALE
+        # Rounding at a bound may step a hair outside it; and a draw whose true
+        # value is beyond the float range is still an infinity, which no
+        # parameter takes: a clamp of last resort, which piles those draws at
+        # the largest finite float.
         return min(max(value, self.low, -_FLOAT_MAX), self.high, _FLOAT_MAX)
 
 
