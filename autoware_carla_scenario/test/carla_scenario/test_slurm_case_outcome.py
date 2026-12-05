@@ -44,7 +44,7 @@ from autoware_carla_scenario.slurm.manifest import (
 from autoware_carla_scenario.slurm.settings import SlurmSettings
 
 from .test_gate_unrecorded import slurm_unrecorded
-from .test_slurm_records import _returns_or_stops, _written_back
+from .test_slurm_records import _written_back
 
 # -- The oracles: how the outcome was read as a dict -----------------------------
 
@@ -883,11 +883,8 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
     """Nested deeper than ``json``'s encoder written in Python lays out (a
     thousand levels), an outcome is read wherever ``json.loads()`` reads it
     (some ten thousand levels on Python 3.12, a thousand on 3.10, which
-    counts the calls on the stack with them), and raises what it raises
-    where it does not: a RecursionError, which reading the outcome as a
-    ``dict`` let through too -- but for the viewer's session reader, which
-    skips it as unreadable (#2543), and the gate's SLURM scan, which counts
-    the case as one with no outcome (#2955)."""
+    counts the calls on the stack with them), and is an outcome that cannot
+    be read where it does not, as one that is not JSON is (#2963)."""
     from autoware_carla_scenario.ui import slurm_launch
     from autoware_carla_scenario.ui.cases import _slurm_entries
 
@@ -895,39 +892,18 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
     layout = _batch(tmp_path, content)
     try:
         old = json.loads(content.decode("utf-8"))
-    except RecursionError:
-        with pytest.raises(RecursionError):
-            layout.read_result(1)
-        for stopping in (
-            lambda: cli._status(layout),
-            lambda: unfinished_cases(layout),
-            lambda: slurm_launch.batch_status(layout.batch_dir),
-        ):
-            with pytest.raises(RecursionError):
-                stopping()
-        # The gate counts the case as one with no outcome, rather than
-        # failing with a traceback, an exit status of its own (#2955).
-        assert not isinstance(slurm_unrecorded(layout.batch_dir), str)
-        # The viewer's session reader skips a document too deep to read,
-        # as any unreadable one, rather than failing the page (#2543).
-        entries = _slurm_entries(layout.batch_dir)
-        assert entries is None or entries[1].get("passed") is not True
-        return
-    try:
         _written_back(old)
     except RecursionError:
-        # Read by json.loads(), too deep for the C encoder to write back
-        # (Python 3.14.10): the record's reader stops on that.
-        with pytest.raises(RecursionError):
-            layout.read_result(1)
-        for read in (
-            lambda: cli._status(layout),
-            lambda: unfinished_cases(layout),
-            lambda: slurm_unrecorded(layout.batch_dir),
-            lambda: slurm_launch.batch_status(layout.batch_dir),
-            lambda: _slurm_entries(layout.batch_dir),
-        ):
-            _returns_or_stops(read)
+        # Too deep for json.loads() to read, or for the C encoder to write
+        # back (Python 3.14.10): an outcome that cannot be read, which every
+        # reader takes for none, as one that is not JSON (#2963).
+        assert layout.read_result(1) is None
+        cli._status(layout)
+        unfinished_cases(layout)
+        assert not isinstance(slurm_unrecorded(layout.batch_dir), str)
+        slurm_launch.batch_status(layout.batch_dir)
+        entries = _slurm_entries(layout.batch_dir)
+        assert entries is None or entries[1].get("passed") is not True
         return
     record = layout.read_result(1)
     assert record is not None

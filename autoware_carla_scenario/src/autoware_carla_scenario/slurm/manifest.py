@@ -1397,15 +1397,15 @@ class BatchLayout(BatchPaths):
 
     def read_result(self, case: int) -> CaseOutcome | None:
         """Case *case*'s outcome, or ``None`` when there is none to read:
-        missing, cannot be read, not JSON (not UTF-8 among them), or JSON
-        that is not an object (#1630), or not the batch's own
-        (:meth:`~.scripts.BatchPaths.own`)."""
+        missing, cannot be read, not JSON (not UTF-8 among them), JSON nested
+        too deep to read (#2963), or JSON that is not an object (#1630), or
+        not the batch's own (:meth:`~.scripts.BatchPaths.own`)."""
         path = self.result(case)
         if not path.is_file() or not self.own(path):
             return None
         try:
             members = parse_object(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         if members is None:
             return None
