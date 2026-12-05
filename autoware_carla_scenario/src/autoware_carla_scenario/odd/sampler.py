@@ -273,7 +273,8 @@ def controls_from_mapping(
             control that maps the value, an ``integer`` that is no boolean, an
             empty ``quantity``, ``values`` that are no mapping, a ``scale`` or
             ``offset`` that is no number, a ``range`` or ``limits`` that is no
-            pair; or what :func:`knobs_from_mapping` refuses.
+            pair or has an end a float cannot hold; or what
+            :func:`knobs_from_mapping` refuses.
     """
     if raw is None:
         return {}
@@ -464,7 +465,8 @@ def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
 
     Raises:
         ValueError: naming ``sweep.odd_sample.count``, when it is not a whole
-            number of at least 1.
+            number of at least 1, or is above ``sys.maxsize`` (which openodd's
+            sampler cannot take).
     """
     value = raw.get("count")
     if value is None:
