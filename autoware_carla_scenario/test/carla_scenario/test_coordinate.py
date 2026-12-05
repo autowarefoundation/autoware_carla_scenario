@@ -628,6 +628,91 @@ class TestLocalProjection:
         )
         assert [point.id for point in lanelet_map.pointLayer.search(box)] == [4]
 
+    @classmethod
+    def _placeholder_latlon_map(cls, tmp_path: Path) -> Path:
+        """A Local map whose lat/lon say nothing: every node at (0, 0).
+
+        Autoware's format allows it -- a Local map has to state lat and lon so
+        the parser does not crash, and their values may be anything -- and it
+        is what a map converted from a simulator's roads carries.
+        """
+        import lanelet2.core
+
+        class _Null:
+            @staticmethod
+            def reverse(_point: "lanelet2.core.BasicPoint3d"):
+                return lanelet2.core.GPSPoint(0.0, 0.0, 0.0)
+
+        return cls._write_map(tmp_path, _Null())
+
+    def test_a_map_whose_lat_lon_say_nothing_keeps_its_lanes_pointing_forward(
+        self, tmp_path, caplog
+    ):
+        """What #285 left: the tags decide where a node is, not which way a lane runs.
+
+        A stock load settles that on the lat/lon, while the map is built, and
+        moving the nodes afterwards cannot undo it. With every node at the same
+        place, the left bound came back as the right one and the lane ran
+        backwards.
+        """
+        map_path = self._placeholder_latlon_map(tmp_path)
+        with caplog.at_level("WARNING"):
+            lanelet_map, _projector, name = load_lanelet2(map_path, self._origin())
+        assert name == LOCAL_XY
+        # The frame is still the tags': that much worked before this too.
+        assert max(self._offsets(lanelet_map).values()) < 1e-6
+        # And the map still says its readings disagree, which is how it knew.
+        assert "disagree" in caplog.text
+
+        lanelet = lanelet_map.laneletLayer[100]
+        left = [(point.x, point.y) for point in lanelet.leftBound]
+        right = [(point.x, point.y) for point in lanelet.rightBound]
+        assert left == [(0.0, 3.5), (200.0, 3.5)], "the left bound, left and forward"
+        assert right == [(0.0, 0.0), (200.0, 0.0)]
+        centre = [(point.x, point.y) for point in lanelet.centerline]
+        assert centre[0][0] < centre[-1][0], "the centreline runs with the lane"
+
+    def test_a_map_whose_readings_agree_is_read_once(self, tmp_path, monkeypatch):
+        """The second read is for the maps that need it, not for every map."""
+        import lanelet2.io
+
+        from autoware_carla_scenario.coordinate import projection
+
+        reads: list[object] = []
+        original = lanelet2.io.load
+
+        def counted(path, projector, *args, **kwargs):
+            reads.append(kwargs.get("parser"))
+            return original(path, projector, *args, **kwargs)
+
+        monkeypatch.setattr(projection.lanelet2.io, "load", counted)
+
+        # An official CARLA town: its lat/lon came from the tags through UTM.
+        load_lanelet2(
+            self._tangent_plane_map(tmp_path, projector="UtmProjector"),
+            self._origin(),
+        )
+        assert reads == [None]
+
+    def test_a_map_whose_readings_disagree_is_read_through_the_autoware_parser(
+        self, tmp_path, monkeypatch
+    ):
+        import lanelet2.io
+
+        from autoware_carla_scenario.coordinate import projection
+
+        reads: list[object] = []
+        original = lanelet2.io.load
+
+        def counted(path, projector, *args, **kwargs):
+            reads.append(kwargs.get("parser"))
+            return original(path, projector, *args, **kwargs)
+
+        monkeypatch.setattr(projection.lanelet2.io, "load", counted)
+
+        load_lanelet2(self._tangent_plane_map(tmp_path), self._origin())
+        assert reads == [None, projection.AUTOWARE_PARSER]
+
     def test_a_map_that_is_not_local_ignores_its_local_tags(self, tmp_path):
         map_path = self._tangent_plane_map(
             tmp_path, descriptor="projector_type: TransverseMercator\n"

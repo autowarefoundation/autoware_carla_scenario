@@ -81,8 +81,22 @@ DEFAULT_PROJECTOR = "mgrs"
 LOCAL_XY = "local_xy"
 
 #: Farther apart than this (m), a ``local_xy`` map's local tags and lat/lon
-#: are warned about: a tool that reads the other one places the map elsewhere.
+#: are warned about: a tool that reads the other one places the map elsewhere,
+#: and the map is read again through :data:`AUTOWARE_PARSER`.
 LOCAL_READINGS_TOLERANCE = 0.01
+
+#: Lanelet2's Autoware parser: it takes every node from its ``local_x`` /
+#: ``local_y`` while the map is built, and orients each lanelet on what it took.
+#:
+#: Moving the nodes after a stock load cannot do the second part.  Which bound
+#: of a lanelet is its left one is settled while the map is built, from the
+#: geometry it was built on; a map whose lat/lon say something else -- which
+#: ``projector_type: Local`` allows, and Autoware's format says plainly -- has
+#: that settled on geometry about to be thrown away, and comes back with its
+#: lanes running backwards.  So a map whose two readings disagree is read again
+#: through this parser.  Needs simple-lanelet2 1.4, the release whose
+#: ``lanelet2.io.load`` can name one.
+AUTOWARE_PARSER = "autoware_osm_handler"
 
 
 def _projector_info(lanelet2_path: Path) -> dict[str, Any]:
@@ -479,22 +493,45 @@ def resolve_projector(
     return make_projector(name, origin), name
 
 
+def _worst_local_offset(lanelet_map: lanelet2.core.LaneletMap) -> float:
+    """How far the furthest point sits from its own ``local_x``/``local_y``.
+
+    Zero for a map with no local tags at all, and for one read through
+    :data:`AUTOWARE_PARSER`, which put every point on them.
+    """
+    worst = 0.0
+    for point in lanelet_map.pointLayer:
+        attributes = point.attributes
+        if "local_x" not in attributes or "local_y" not in attributes:
+            continue
+        worst = max(
+            worst,
+            math.hypot(
+                point.x - float(attributes["local_x"]),
+                point.y - float(attributes["local_y"]),
+            ),
+        )
+    return worst
+
+
 def _read_local_tags(
-    lanelet_map: lanelet2.core.LaneletMap, lanelet2_path: Path
+    lanelet_map: lanelet2.core.LaneletMap, lanelet2_path: Path, worst: float = 0.0
 ) -> lanelet2.core.LaneletMap:
-    """Return *lanelet_map*, read from lat/lon, with its points at their local tags.
+    """Return *lanelet_map* with its points at their local tags.
 
     Every point carrying ``local_x``/``local_y`` moves there (``local_z`` too,
-    when it has one); one without them keeps its lat/lon reading.  How far the
-    two readings disagree is logged, as a warning beyond
-    :data:`LOCAL_READINGS_TOLERANCE`.
+    when it has one); one without them keeps its lat/lon reading.  *worst* is
+    how far the two readings were found to disagree before anything moved
+    (:func:`_worst_local_offset` of the stock reading), and is logged as a
+    warning beyond :data:`LOCAL_READINGS_TOLERANCE`: the map it is given may
+    already have been read through :data:`AUTOWARE_PARSER`, where nothing is
+    left to measure.
 
     The map is rebuilt from its primitives once they move, so no spatial index
     built from where they were is left to answer a search.
     """
     tagged = 0
     untagged = 0
-    worst = 0.0
     for point in lanelet_map.pointLayer:
         attributes = point.attributes
         if "local_x" not in attributes or "local_y" not in attributes:
@@ -503,7 +540,6 @@ def _read_local_tags(
         tagged += 1
         x = float(attributes["local_x"])
         y = float(attributes["local_y"])
-        worst = max(worst, math.hypot(point.x - x, point.y - y))
         point.x = x
         point.y = y
         if "local_z" in attributes:
@@ -566,5 +602,14 @@ def load_lanelet2(
     path = Path(lanelet2_path)
     projector, name = resolve_projector(path, origin, projector_type)
     lanelet_map = lanelet2.io.load(str(path), projector)
-    read = _read_local_tags(lanelet_map, path) if name == LOCAL_XY else lanelet_map
-    return read, projector, name
+    if name != LOCAL_XY:
+        return lanelet_map, projector, name
+    worst = _worst_local_offset(lanelet_map)
+    if worst > LOCAL_READINGS_TOLERANCE:
+        # The lat/lon the lanelets were oriented on are not this map's frame.
+        # Only the parser can orient them on the frame, and only while it
+        # builds the map, so the map is built again -- which costs a second
+        # read of a map that is wrong without it, and nothing for one whose
+        # readings agree (every official CARLA town).
+        lanelet_map = lanelet2.io.load(str(path), projector, parser=AUTOWARE_PARSER)
+    return _read_local_tags(lanelet_map, path, worst), projector, name
