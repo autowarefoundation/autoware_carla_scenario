@@ -259,6 +259,8 @@ def case_metrics(trajectory: Path) -> dict[str, float]:
                     AttributeError,
                     # A number too large for an int or a float (#1964).
                     OverflowError,
+                    # A line nested too deep for json.loads() (#2966).
+                    RecursionError,
                 ):
                     continue
     except OSError:

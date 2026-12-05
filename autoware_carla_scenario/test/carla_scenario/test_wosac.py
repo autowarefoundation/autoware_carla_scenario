@@ -1291,6 +1291,12 @@ def test_headings_either_side_of_pi_are_close() -> None:
         }
 
     check_runs([(run(math.pi - 0.01, 0), "a"), (run(-math.pi + 0.01, 1), "b")])
+    # Near the largest float, the difference of two headings overflows to
+    # an infinity; each is wrapped first, so they are compared, not a
+    # "math domain error" (#2968).
+    with pytest.raises(ValueError, match="rad away"):
+        check_runs([(run(1e308, 0), "a"), (run(-1e308, 1), "b")])
+    check_runs([(run(1e308, 0), "a"), (run(1e308, 1), "b")])
 
 
 def test_runs_in_different_frames_are_refused(tmp_path: Path) -> None:
@@ -1434,6 +1440,18 @@ _MALFORMED_SIDECARS = [
     ({"seed": "one"}, "seed must be a whole number"),
     ({"seed": 1.5}, "seed must be a whole number"),
     ({"agents": [{"object_id": 2.5}]}, r"agents\[0\]\.object_id"),
+    # An integer too large for a float (#2965).
+    (
+        {"agents": [{"object_id": 1, "current": [10**400, 0, 0, 0]}]},
+        r"agents\[0\]\.current",
+    ),
+    ({"offset": [10**400, 0, 0]}, "offset must be a list of 3 numbers"),
+    # Not finite: JSON's 1e400 and Infinity read as infinities (#2968).
+    (
+        {"agents": [{"object_id": 1, "current": [0, 0, 0, float("inf")]}]},
+        r"agents\[0\]\.current",
+    ),
+    ({"offset": [float("nan"), 0, 0]}, "offset must be a list of 3 numbers"),
 ]
 
 
@@ -1445,6 +1463,16 @@ def test_read_run_refuses_a_sidecar_check_runs_cannot_read(
     sidecar = tmp_path / "Run.wosac.json"
     sidecar.write_text(json.dumps(run))
     with pytest.raises(ValueError, match=message) as refused:
+        read_run(tmp_path / "Run.wosac.pb")
+    assert str(refused.value).startswith(f"{sidecar}: ")
+
+
+def test_read_run_refuses_a_sidecar_nested_too_deep(tmp_path: Path) -> None:
+    # Too deep for json.loads(): not JSON, not a RecursionError (#2965).
+    _export(tmp_path, "Run", 3)
+    sidecar = tmp_path / "Run.wosac.json"
+    sidecar.write_text("[" * 200_000 + "]" * 200_000)
+    with pytest.raises(ValueError, match="not JSON") as refused:
         read_run(tmp_path / "Run.wosac.pb")
     assert str(refused.value).startswith(f"{sidecar}: ")
 
