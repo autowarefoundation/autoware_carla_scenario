@@ -208,6 +208,23 @@ def test_an_rpm_too_large_for_a_float_is_refused() -> None:
         parse_config(document, Path("."))
 
 
+def test_an_rpm_too_long_to_show_is_refused(tmp_path: Path) -> None:
+    # Hexadecimal, PyYAML reads an integer of any length; repr() of it in
+    # the message raised a bare ValueError (#2970).
+    path = tmp_path / "rpm.yaml"
+    path.write_text(
+        "devices:\n"
+        "  can:\n"
+        "    url: mem://x\n"
+        "    codec: lidar:vlp16\n"
+        "    sensor: {blueprint: sensor.lidar.ray_cast, attributes: {}}\n"
+        "    options: {rpm: 0x" + "f" * 5000 + "}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(HilsConfigError, match="rpm.*an integer of about"):
+        load_config(path)
+
+
 def test_a_configuration_nested_too_deep_is_refused(tmp_path: Path) -> None:
     # PyYAML's composer recursed past the limit: a RecursionError (#2970).
     path = tmp_path / "deep.yaml"

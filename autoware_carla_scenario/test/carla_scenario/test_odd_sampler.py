@@ -3246,10 +3246,11 @@ def test_a_case_encoded_without_quantities_decodes_with_none() -> None:
 @pytest.mark.parametrize(
     ("value", "match"),
     [
-        ("9" * 400, "the share of road is too large"),
+        ("9" * 400, "the share of road is an integer too large"),
+        ("0x" + "f" * 5000, "the share of road is an integer too large"),
         ("[" * 3000 + "]" * 3000, "cannot read"),
     ],
-    ids=["too-large-for-a-float", "nested-too-deep"],
+    ids=["too-large-for-a-float", "too-long-to-show", "nested-too-deep"],
 )
 def test_a_weights_file_it_cannot_read_is_a_value_error(
     tmp_path: Path, value: str, match: str

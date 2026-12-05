@@ -355,8 +355,8 @@ def weights_from_config(
         except OverflowError:
             # An integer too large for a float (#2972).
             raise ValueError(
-                f"sweep.odd_sample.weights: the share of {module} is too large, "
-                f"got an integer of {len(str(share))} digits"
+                f"sweep.odd_sample.weights: the share of {module} is an integer "
+                "too large for a number"
             ) from None
     return weights
 

@@ -910,7 +910,7 @@ def _codec_rpm(options: Dict[str, Any], sensor: SensorSpec, where: str) -> None:
         raise HilsConfigError(
             f"{where}.options.rpm: the codec turns at the sensor's "
             f"rotation_frequency ({rpm / 60.0:g} Hz), {rpm:g} revolutions a "
-            f"minute, got {given!r}; leave rpm out to take it from "
+            f"minute, got {_shown(given)}; leave rpm out to take it from "
             "rotation_frequency"
         )
 
