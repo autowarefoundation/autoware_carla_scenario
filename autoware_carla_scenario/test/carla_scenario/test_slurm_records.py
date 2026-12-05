@@ -528,17 +528,6 @@ def _written_back(data: Any) -> None:
             json.dumps(value, ensure_ascii=False)
 
 
-def _returns_or_stops(call: Any) -> None:
-    """Call *call*, a reader of a record :func:`_written_back` refused: one
-    that writes the deep member back stops on the encoder's
-    :class:`RecursionError`, one that leaves it unread returns; neither
-    raises anything else."""
-    try:
-        call()
-    except RecursionError:
-        pass
-
-
 def _too_deep_to_load() -> int:
     """A depth of array ``json.loads()`` does not read here, doubling from
     the deepest the search of :func:`_loads_limit` covers (3.14.10 reads far

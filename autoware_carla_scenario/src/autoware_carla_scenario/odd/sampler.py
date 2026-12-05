@@ -334,7 +334,8 @@ def weights_from_config(
         # docstring promises (#1703).
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, yaml.YAMLError) as e:
+        # RecursionError: a file nested too deep (#2972).
+        except (OSError, ValueError, yaml.YAMLError, RecursionError) as e:
             reason = " ".join(str(e).split()) or type(e).__name__
             raise ValueError(
                 f"sweep.odd_sample.weights: cannot read {path}: {reason}"
@@ -349,12 +350,27 @@ def weights_from_config(
         )
     weights: dict[str, float] = {}
     for module, share in raw.items():
+        # shown(): neither a module nor a share is written with str() or
+        # repr() alone, which raise for an integer too long to write, or a
+        # value nested too deep (#2972).
+        try:
+            name = str(module)
+        except (ValueError, RecursionError):
+            name = shown(module)
         if isinstance(share, bool) or not isinstance(share, (int, float)):
             raise ValueError(
-                f"sweep.odd_sample.weights: the share of {module} must be a number, "
-                f"got {share!r}"
+                f"sweep.odd_sample.weights: the share of {name} must be a number, "
+                f"got {shown(share)}"
             )
-        weights[str(module)] = float(share)
+        try:
+            number = float(share)
+        except OverflowError:
+            # An integer too large for a float (#2972).
+            raise ValueError(
+                f"sweep.odd_sample.weights: the share of {name} is an integer "
+                "too large for a number"
+            ) from None
+        weights[name] = number
     return weights
 
 

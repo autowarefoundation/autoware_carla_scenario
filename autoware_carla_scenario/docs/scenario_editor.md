@@ -428,7 +428,7 @@ need different fields:
 | | Address | Reads as |
 | --- | --- | --- |
 | **Position (Lanelet2)** | a lanelet | `NPC1 -> Lanelet 183 \| Position \| inside` |
-| **Position (OpenDRIVE)** | a road, optionally a lane | `NPC1 -> Road 80 \| Position \| lane 2 \| inside` |
+| **Position (OpenDRIVE)** | a road, optionally a lane | `NPC1 -> Road 83 \| Position \| lane 2 \| inside` |
 
 Either can be narrowed to **a stretch of that lane** with `s from` / `s to` and
 `t from` / `t to`. The runtime has always accepted these comparisons; the editor

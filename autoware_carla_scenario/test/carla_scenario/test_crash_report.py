@@ -2100,6 +2100,63 @@ def test_a_long_dotted_log_line_is_scrubbed_in_linear_time() -> None:
         assert "leak" not in scrubbed
 
 
+def test_a_log_line_of_signs_is_scrubbed_in_linear_time() -> None:
+    """A run of ``+`` and ``~`` no longer starts a match after each of its
+    signs, each scanning the rest of the run (#2948)."""
+    import time
+
+    for line in (
+        "+~" * 40000,
+        "~+" * 40000,
+        "+~-" * 30000,
+        "+~" * 40000 + "a",
+        "+~" * 40000 + "password=leak",
+        "x " + "+~" * 40000 + "db.password=leak",
+    ):
+        start = time.monotonic()
+        scrubbed = crash_report._scrub_log_text(line)
+        assert time.monotonic() - start < 2.0
+        assert "leak" not in scrubbed
+
+
+#: The pattern _log_assignments() reads as, in linear time (#2948).
+_OLD_LOG_ASSIGN = r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)"
+
+
+def test_log_assignments_finds_what_the_pattern_finds() -> None:
+    """Every ``name=`` the pattern found, at the same place, with the same
+    quote and name, in lines of the characters that decide them (``\\w``
+    among them a Unicode one, and a Kelvin sign, which ``lower()`` makes an
+    ASCII ``k``, a superscript two, which is one, and a combining accent,
+    which is not)."""
+    import random
+    import re
+
+    pattern = re.compile(_OLD_LOG_ASSIGN)
+    alphabet = list("+~-=_aZk.'\"/@ 9\u00e9\u212a\u0130\u00b2\u0301\t,:x")
+    rng = random.Random(2948)
+    for _ in range(20000):
+        line = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
+        want = [
+            (m.start(), m.end(), m.group(1), m.group(2)) for m in pattern.finditer(line)
+        ]
+        assert crash_report._log_assignments(line) == want, line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "a~----db.password=leak",
+        "+~db.password=leak",
+        "x ++db.password=leak",
+        "'--db.password=le ak'",
+        'run "~token=leak"',
+    ],
+)
+def test_a_signed_secret_name_in_a_log_line_is_filtered(line: str) -> None:
+    assert "leak" not in crash_report._scrub_log_text(line)
+
+
 @pytest.mark.parametrize(
     ("text", "want"),
     [

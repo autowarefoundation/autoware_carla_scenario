@@ -64,7 +64,7 @@ class EntityLanePositionCondition(CompositionCondition):
     :func:`~autoware_carla_scenario.coordinate.transform.to_opendrive`.  Doing
     it here rather than in each caller is deliberate: an OpenDRIVE road is *not*
     a lane, and a caller that resolved only the road turned "the entity is on
-    lanelet 183" into "the entity is anywhere on road 80" -- which is also true
+    lanelet 183" into "the entity is anywhere on road 83" -- which is also true
     while it sits in the neighbouring lane 184, so a cut-in scenario passed
     without the cut-in.
 

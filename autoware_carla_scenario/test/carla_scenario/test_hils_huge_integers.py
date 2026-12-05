@@ -195,3 +195,52 @@ def test_the_signal_check_is_the_sensor_specs() -> None:
         HilsConfigError, match=r"^x: unknown signal 'nope'; signals: time, frame, "
     ):
         config._signal("nope", "x")
+
+
+def test_an_rpm_too_large_for_a_float_is_refused() -> None:
+    # float() raised an OverflowError out of the codec's rpm check (#2970).
+    document = _device(
+        codec="lidar:vlp16",
+        sensor={"blueprint": "sensor.lidar.ray_cast", "attributes": {}},
+        options={"rpm": 10**400},
+    )
+    with pytest.raises(HilsConfigError, match=r"devices\.can\.options\.rpm"):
+        parse_config(document, Path("."))
+
+
+def test_an_rpm_too_long_to_show_is_refused(tmp_path: Path) -> None:
+    # Hexadecimal, PyYAML reads an integer of any length; repr() of it in
+    # the message raised a bare ValueError (#2970).
+    path = tmp_path / "rpm.yaml"
+    path.write_text(
+        "devices:\n"
+        "  can:\n"
+        "    url: mem://x\n"
+        "    codec: lidar:vlp16\n"
+        "    sensor: {blueprint: sensor.lidar.ray_cast, attributes: {}}\n"
+        "    options: {rpm: 0x" + "f" * 5000 + "}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(HilsConfigError, match="rpm.*an integer of about"):
+        load_config(path)
+
+
+def test_a_configuration_nested_too_deep_is_refused(tmp_path: Path) -> None:
+    # PyYAML's composer recursed past the limit: a RecursionError (#2970).
+    path = tmp_path / "deep.yaml"
+    path.write_text("a: " + "[" * 3000 + "]" * 3000 + "\n", encoding="utf-8")
+    with pytest.raises(HilsConfigError, match="nested too deep"):
+        load_config(path)
+
+
+def test_a_value_nested_too_deep_to_show_is_refused() -> None:
+    # repr() of it in the message raised a RecursionError (#2970): YAML
+    # aliases nest a list so without nesting the document, which loads.
+    # Where repr() recurses that deep: Python 3.14 on arm64 writes it all.
+    clock: list = [1]
+    for _ in range(20000):
+        clock = [clock]
+    with pytest.raises(
+        HilsConfigError, match=r"got (a list nested too deep to show|the list \[\[\[)"
+    ):
+        parse_config({"clock": clock}, Path("."))
