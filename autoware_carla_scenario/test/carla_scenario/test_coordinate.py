@@ -1750,9 +1750,9 @@ class TestTheHeadingAtTheEndOfALine:
 
 
 #: A junction connecting road of the fixture too short for pyxodr to sample
-#: (no reference-line points; 0.032 m), and where its <geometry> starts.
-_UNSAMPLED_ROAD = "307"
-_UNSAMPLED_START = (166.6618680200906, 207.47808388972916, 0.37569924704821944)
+#: (no reference-line points; 0.037 m), and where its <geometry> starts.
+_UNSAMPLED_ROAD = "377"
+_UNSAMPLED_START = (166.6618680200906, 207.47808388972916, -1.3846834207574172)
 
 
 class TestRoadsTooShortToSample:
@@ -1767,7 +1767,7 @@ class TestRoadsTooShortToSample:
         assert math.isfinite(placed.z)
 
     def test_a_road_sampled_at_one_point_too(self, map_manager) -> None:
-        placed = to_carla_world(OpenDrivePose("305", 1, s=0.05))
+        placed = to_carla_world(OpenDrivePose("375", 1, s=0.05))
         assert math.isfinite(placed.x) and math.isfinite(placed.y)
 
     def test_project_onto_road_inverts_it(self, map_manager) -> None:

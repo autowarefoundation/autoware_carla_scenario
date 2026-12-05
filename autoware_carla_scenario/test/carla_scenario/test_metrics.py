@@ -982,7 +982,7 @@ def _along_lane(carla_map: Any, road_id: int, lane_id: int) -> list[Any]:
     return path
 
 
-@pytest.mark.parametrize("road_id", [436, 573, 641, 655, 673])
+@pytest.mark.parametrize("road_id", [506, 643, 711, 725, 743])
 def test_along_a_junction_s_connector_is_the_right_way(
     fixture_map: Any, road_id: int
 ) -> None:
@@ -1004,7 +1004,7 @@ def test_along_a_junction_s_connector_is_the_right_way(
     assert 1.0 not in series[WRONG_LANE].values
 
 
-@pytest.mark.parametrize("road_id", [573, 641, 655, 673])
+@pytest.mark.parametrize("road_id", [643, 711, 725, 743])
 def test_along_a_junction_s_connector_is_inside_its_lane(
     fixture_map: Any, road_id: int
 ) -> None:
@@ -1044,9 +1044,9 @@ def test_along_a_junction_s_connector_is_inside_its_lane(
 
 
 def test_across_a_junction_lane_has_no_lane_boundary(fixture_map: Any) -> None:
-    """The ego across connector 573, where no lane under its centre runs
+    """The ego across connector 643, where no lane under its centre runs
     within 45 degrees of its axis, follows no lane to be measured against."""
-    waypoint = min(_along_lane(fixture_map, 573, 1), key=lambda w: abs(w.s - 9.0))
+    waypoint = min(_along_lane(fixture_map, 643, 1), key=lambda w: abs(w.s - 9.0))
     location = waypoint.transform.location
     frames = [
         _ego_frame(
@@ -1066,11 +1066,11 @@ def test_across_a_junction_lane_has_no_lane_boundary(fixture_map: Any) -> None:
 
 
 def test_turned_off_its_junction_lane_is_still_measured(fixture_map: Any) -> None:
-    """The ego turned 40 degrees off connector 495 where it starts, over
-    connector 496, which turns about 50 degrees from its axis: its own lane
+    """The ego turned 40 degrees off connector 565 where it starts, over
+    connector 566, which turns about 50 degrees from its axis: its own lane
     runs within 45 degrees of it, and it is measured against that, not read
-    as following no lane, however little closer than 496 its lane runs."""
-    waypoint = min(_along_lane(fixture_map, 495, 1), key=lambda w: abs(w.s))
+    as following no lane, however little closer than 566 its lane runs."""
+    waypoint = min(_along_lane(fixture_map, 565, 1), key=lambda w: abs(w.s))
     # 0.2 m into its lane: on its centre, the box's front corner is on the
     # road's outer edge, where a centimetre puts it off the road.
     frames = _across(waypoint, [-0.2], yaw=40.0)
