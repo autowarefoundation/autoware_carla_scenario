@@ -886,7 +886,8 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
     counts the calls on the stack with them), and raises what it raises
     where it does not: a RecursionError, which reading the outcome as a
     ``dict`` let through too -- but for the viewer's session reader, which
-    skips it as unreadable (#2543)."""
+    skips it as unreadable (#2543), and the gate's SLURM scan, which counts
+    the case as one with no outcome (#2955)."""
     from autoware_carla_scenario.ui import slurm_launch
     from autoware_carla_scenario.ui.cases import _slurm_entries
 
@@ -900,11 +901,13 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
         for stopping in (
             lambda: cli._status(layout),
             lambda: unfinished_cases(layout),
-            lambda: slurm_unrecorded(layout.batch_dir),
             lambda: slurm_launch.batch_status(layout.batch_dir),
         ):
             with pytest.raises(RecursionError):
                 stopping()
+        # The gate counts the case as one with no outcome, rather than
+        # failing with a traceback, an exit status of its own (#2955).
+        assert not isinstance(slurm_unrecorded(layout.batch_dir), str)
         # The viewer's session reader skips a document too deep to read,
         # as any unreadable one, rather than failing the page (#2543).
         entries = _slurm_entries(layout.batch_dir)

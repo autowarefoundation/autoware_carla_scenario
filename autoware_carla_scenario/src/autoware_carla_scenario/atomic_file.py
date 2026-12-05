@@ -40,16 +40,25 @@ __all__ = [
 ]
 
 
+#: How many characters of a file's name its scratch file's name takes: at
+#: most 4 bytes each in UTF-8 (and 1 for a byte surrogateescape decoded), so
+#: the scratch name stays within the 255 bytes a file name may have.
+_SCRATCH_NAME_CHARS = 50
+
+
 def _scratch(path: str) -> str:
     """A new, empty scratch file beside *path* (resolved), unique whichever
     thread, process or host writes (``O_EXCL``, and a random name); its name
     starts with a dot and ends in ``.tmp``, so a glob for the file's own
     pattern does not find it.  It is created with the mode ``0o666``, less
     the umask, what ``write_text`` gives a new file, not ``mkstemp``'s
-    ``0o600``."""
+    ``0o600``.  Of the file's own name it takes the first
+    :data:`_SCRATCH_NAME_CHARS` characters: the rest of the scratch name is
+    38 bytes, so a name ``write_text`` takes (up to 255 bytes) does not make
+    one the system refuses as too long (#2953)."""
     name = os.path.join(
         os.path.dirname(path),
-        f".{os.path.basename(path)}.{uuid.uuid4().hex}.tmp",
+        f".{os.path.basename(path)[:_SCRATCH_NAME_CHARS]}.{uuid.uuid4().hex}.tmp",
     )
     # 0o666: Codon has no octal literal.
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 438)
