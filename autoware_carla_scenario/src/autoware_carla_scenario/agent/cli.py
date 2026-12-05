@@ -26,12 +26,16 @@ import os
 import shutil
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
+
+from .launch import AGENTS as AGENTS
+from .launch import Agent as Agent
+from .launch import first_prompt as first_prompt
+from .launch import launch_command as launch_command
 
 if TYPE_CHECKING:
     from agent_skill_installer import SkillProject
@@ -43,28 +47,6 @@ IMPORT_NAME = "autoware_carla_scenario"
 SKILLS_PATH = "agent/skills"
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 DEFAULT_SKILL = "write-scenario"
-
-
-@dataclass(frozen=True)
-class Agent:
-    """A coding agent the skills can be installed into and started."""
-
-    # Both agent-skill-installer's agent name and the command that starts the
-    # agent's interactive session.
-    name: str
-    # How a prompt invokes a skill: ``/name`` in Claude Code, ``$name`` in Codex.
-    skill_sigil: str
-    # Where to get the agent when its command is missing.
-    install_hint: str
-
-
-AGENTS: dict[str, Agent] = {
-    agent.name: agent
-    for agent in (
-        Agent("claude", "/", "https://code.claude.com/docs/en/setup"),
-        Agent("codex", "$", "https://github.com/openai/codex"),
-    )
-}
 
 
 def available_skills() -> list[str]:
@@ -168,23 +150,6 @@ def find_repository_root(start: Path) -> Path | None:
         if (directory / ".git").exists() or (directory / ".sl").exists():
             return directory
     return None
-
-
-def first_prompt(agent: Agent, skill: str, request: Sequence[str]) -> str | None:
-    """Return the prompt that invokes ``skill`` on ``request``, if there is one.
-
-    With no request, the agent starts without a prompt: the skills are
-    installed and the user picks one from the session.
-    """
-    text = " ".join(request).strip()
-    if not text:
-        return None
-    return f"{agent.skill_sigil}{skill} {text}"
-
-
-def launch_command(agent: Agent, prompt: str | None) -> list[str]:
-    """Return the command that starts ``agent``'s interactive session."""
-    return [agent.name] if prompt is None else [agent.name, prompt]
 
 
 def build_parser() -> argparse.ArgumentParser:
