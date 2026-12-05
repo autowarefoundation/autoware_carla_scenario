@@ -303,7 +303,7 @@ def test_the_map_cache_is_keyed_on_the_sanitized_map(
     strict=True,
     raises=ValueError,
     reason=(
-        "#2065: roadgen refuses the fixture map: 520 validation issues, "
+        "#2065: roadgen refuses the fixture map: 457 validation issues, "
         "most of them lane links and junction connections in the OpenDRIVE "
         "that join lanes which do not meet"
     ),

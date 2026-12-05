@@ -292,7 +292,7 @@ def test_angles_are_degrees() -> None:
 
 
 def test_the_band_carla_s_point_query_misses_is_on_the_road() -> None:
-    """#1997: on the fixture map, road 98 lane 2 at s = 50, CARLA's point
+    """#1997: on the fixture map, road 101 lane 2 at s = 50, CARLA's point
     query finds no lane 1.45 to 1.65 m right of the lane's centre, next to
     the lane beside it.  Points there are on the road."""
     from pathlib import Path
@@ -302,7 +302,7 @@ def test_the_band_carla_s_point_query_misses_is_on_the_road() -> None:
     waypoint = next(
         w
         for w in carla_map.generate_waypoints(5.0)
-        if w.road_id == 98 and w.lane_id == 2 and abs(w.s - 50.0) < 0.01
+        if w.road_id == 101 and w.lane_id == 2 and abs(w.s - 50.0) < 0.01
     )
     t = waypoint.transform
     yaw = math.radians(t.rotation.yaw)

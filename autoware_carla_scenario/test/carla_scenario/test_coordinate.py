@@ -1340,8 +1340,10 @@ class TestCrossSystem:
         the coordinate-level fact behind that; that the conditions carry the
         lane through is pinned in ``test_composition_conditions.py``.
         """
-        address = to_opendrive(Lanelet2Pose(lanelet_id=183, s=0.0))
-        neighbour = to_opendrive(Lanelet2Pose(lanelet_id=184, s=0.0))
+        # s = 1 rather than 0: both lanelets start on the seam where roads 81
+        # and 82 end and road 83 begins.
+        address = to_opendrive(Lanelet2Pose(lanelet_id=183, s=1.0))
+        neighbour = to_opendrive(Lanelet2Pose(lanelet_id=184, s=1.0))
 
         assert address.road_id == neighbour.road_id
         assert address.lane_id != neighbour.lane_id
@@ -1663,9 +1665,9 @@ class TestTheHeadingAtTheEndOfALine:
 
 
 #: A junction connecting road of the fixture too short for pyxodr to sample
-#: (no reference-line points; 0.029 m), and where its <geometry> starts.
-_UNSAMPLED_ROAD = "345"
-_UNSAMPLED_START = (153.46350020698446, 236.1883000463058, 1.7064233457399152)
+#: (no reference-line points; 0.032 m), and where its <geometry> starts.
+_UNSAMPLED_ROAD = "307"
+_UNSAMPLED_START = (166.6618680200906, 207.47808388972916, 0.37569924704821944)
 
 
 class TestRoadsTooShortToSample:
@@ -1680,7 +1682,7 @@ class TestRoadsTooShortToSample:
         assert math.isfinite(placed.z)
 
     def test_a_road_sampled_at_one_point_too(self, map_manager) -> None:
-        placed = to_carla_world(OpenDrivePose("348", 1, s=0.05))
+        placed = to_carla_world(OpenDrivePose("305", 1, s=0.05))
         assert math.isfinite(placed.x) and math.isfinite(placed.y)
 
     def test_project_onto_road_inverts_it(self, map_manager) -> None:
@@ -1774,7 +1776,7 @@ class TestDescriptorOriginAgainstGeoReference:
         with caplog.at_level("WARNING"):
             offset, _placed, road = self._read(self._map(tmp_path / "same", 0.0))
         assert offset == (0.0, 0.0)
-        assert road == "82"
+        assert road == "85"
         assert self._warnings(caplog) == []
 
     def test_a_mismatched_origin_is_placed_by_the_geo_reference(self, tmp_path, caplog):
@@ -1788,7 +1790,7 @@ class TestDescriptorOriginAgainstGeoReference:
         assert (placed.x, placed.y, placed.yaw) == pytest.approx(
             (agreeing.x, agreeing.y, agreeing.yaw), abs=1e-6
         )
-        assert road == "82"
+        assert road == "85"
         # UTM at any origin is one grid, translated: the offset is exact, so
         # nothing is left to warn about.
         assert self._warnings(caplog) == []
@@ -1817,8 +1819,9 @@ class TestDescriptorOriginAgainstGeoReference:
             offset, _placed, road = self._read(
                 self._map(tmp_path / "north", self.NORTH, "MGRS")
             )
-        assert offset == pytest.approx((81655.0, 50137.0), abs=1e-6)
-        assert road == "82"
+        # The converter's MGRS offset, (81655.73, 50137.43) in grid 54SUE.
+        assert offset == pytest.approx((81655.73, 50137.43), abs=1e-3)
+        assert road == "85"
         assert self._warnings(caplog) == []
 
     def test_the_z_offset_cache_key(self):
@@ -1945,16 +1948,17 @@ class TestOpenDriveProjectsOntoTheReferenceLine:
     """
 
     def test_a_point_between_two_vertices(self, map_manager):
-        arcs = transform._road_arc_lengths(map_manager.road_network, "82")
+        arcs = transform._road_arc_lengths(map_manager.road_network, "85")
         middle = len(arcs) // 2
         s = float(arcs[middle] + arcs[middle + 1]) / 2.0
-        placed = to_carla_world(OpenDrivePose("82", -1, s=s, t=-1.5))
+        # Inside road 85 (lane 1): its right side, t < 0, is road 77's lane.
+        placed = to_carla_world(OpenDrivePose("85", 1, s=s, t=1.5))
         for read in (
-            transform.project_onto_road(placed, "82"),
+            transform.project_onto_road(placed, "85"),
             transform._carla_to_opendrive_bruteforce(placed, map_manager),
         ):
-            assert read.road_id == "82"
-            assert (read.s, read.t) == pytest.approx((s, -1.5), abs=1e-9)
+            assert read.road_id == "85"
+            assert (read.s, read.t) == pytest.approx((s, 1.5), abs=1e-9)
 
     def test_every_road_s_outer_lane_centre_round_trips(self, map_manager):
         import numpy as np
