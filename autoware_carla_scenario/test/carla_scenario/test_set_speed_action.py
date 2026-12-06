@@ -965,6 +965,37 @@ class TestAnImmediateRelativeChangeHoldsControlAsAnAbsoluteOneDoes:
         with pytest.raises(ControlConflictError):
             second.tick(world, 0.1)
 
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{"target_speed_kmh": 20.0}, {"relative_to": "ego"}],
+        ids=["absolute", "relative"],
+    )
+    def test_one_of_no_vehicle_ends_and_frees_its_speed(self, kwargs: dict) -> None:
+        """A vehicle despawned before the card fires: nothing to command, so
+        the run ends rather than wait for ever holding its speed, and a later
+        speed card on it is not in conflict."""
+        from autoware_carla_scenario.conditions.elapsed_time import (
+            ElapsedTimeCondition,
+        )
+
+        world = _FakeWorld(_reference(20.0))
+        first = SetSpeedAction("gone", **kwargs)
+        second = SetSpeedAction(
+            "gone", 30.0, condition=ElapsedTimeCondition(0.15, label="t")
+        )
+        states = []
+        for tick in range(3):
+            first.tick(world, tick * 0.1)
+            second.tick(world, tick * 0.1)  # no ControlConflictError
+            states.append(first.state)
+
+        assert states == [
+            ActionState.START_TRANSITION,
+            ActionState.COMPLETE,
+            ActionState.COMPLETE,
+        ]
+        assert second.state is ActionState.START_TRANSITION
+
     def test_reissue_true_holds_it_for_the_run(
         self, vehicle: _RecordingVehicle
     ) -> None:

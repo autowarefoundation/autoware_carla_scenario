@@ -137,9 +137,12 @@ class SetSpeedAction(BaseAction):
     is measured from a move -- and then completes as an absolute immediate
     change does (#2658).  While it waits it keeps the vehicle's longitudinal
     control, so another speed action on the vehicle that does not
-    *overrides* conflicts with it meanwhile.  Registered for initialization
-    it gets one try in that phase, as an absolute immediate change does:
-    commanded if the reference has a speed then, else nothing.
+    *overrides* conflicts with it meanwhile.  A vehicle that is not there
+    (despawned) is not waited for: the run ends, holding its control for the
+    trigger's tick alone, as an absolute immediate change does.  Registered
+    for initialization it gets one try in that phase, as an absolute
+    immediate change does: commanded if the reference has a speed then, else
+    nothing.
     With an explicit *reissue* it does not wait: ``reissue=False`` gets one
     try, and ``reissue=True`` is sent again for its run as an absolute
     immediate change is, whether or not the reference had a speed.
@@ -462,6 +465,14 @@ class SetSpeedAction(BaseAction):
                 logger.warning(
                     "SetSpeedAction: entity '%s' not found", str(self._entity_name)
                 )
+            if self._awaits is not None:
+                # No vehicle to command: an immediate relative change ends as
+                # an absolute one does, rather than wait for ever holding the
+                # vehicle's speed (a later speed card on it would conflict),
+                # as a lane change of no vehicle does (#2898).
+                self._until = None
+                if self._lifecycle is not ActionState.RUNNING:
+                    self._hold_for_the_trigger_tick()
             return
 
         found = self._target_kmh(world)
