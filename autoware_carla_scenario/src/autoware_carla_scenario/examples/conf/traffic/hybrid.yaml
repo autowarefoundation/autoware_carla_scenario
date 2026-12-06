@@ -31,7 +31,9 @@ traffic:
       # The model far traffic runs in: sumo (a second SUMO with --mesosim, in
       # segments of segment_length_m, at junctions run by SUMO's own signal
       # programs) or queue (the in-process model, headway_s and
-      # jam_spacing_m its capacity, holding nobody at a junction).
+      # jam_spacing_m its capacity, holding nobody at a junction), or any
+      # engine a package registers (docs/traffic_backends.md, "Mesoscopic
+      # engines"); sumo is only the default.
       engine: sumo
       segment_length_m: 20.0
       headway_s: 1.5

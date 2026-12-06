@@ -801,6 +801,58 @@ log says why, once each time the entity becomes mesoscopic. The parts that are t
   on the same network, whose vehicles are the ones taken out of the
   microscopic one. It is what the `sumo` backend's far traffic runs in by
   default (`mesoscopic.engine: sumo`, [below](#the-sumo-backend)).
+- `traffic.mesoscopic_engines` is the registry of the models far traffic may
+  run in, by name: `sumo` and `queue` are built in, and `sumo` is only the
+  one selected by default. See [Mesoscopic engines](#mesoscopic-engines).
+
+### Mesoscopic engines
+
+`traffic.options.mesoscopic.engine` names the model far traffic runs in,
+under every backend that simulates it mesoscopically (`sumo` and `hybrid`).
+It takes any registered engine: `sumo` (the default), `queue`, or one a
+package adds. An engine is a factory taking a `MesoscopicEngineRequest` --
+the run's `MesoscopicConfig`, the roads (`MesoLink`s by id), SUMO's network,
+the step length and seed, and what the backend offers: the run's signal
+states and a junction gate (the `sumo` backend's), its vehicle type files,
+the SUMO executable for an engine that runs one -- and returning a
+`MesoscopicModel`, the queue model's interface, which the backends move a
+vehicle in and out of the same way whichever engine holds it:
+
+```python
+from autoware_carla_scenario.traffic.mesoscopic_engines import (
+    MesoscopicEngineRequest,
+    MesoscopicModel,
+    register_mesoscopic_engine,
+)
+
+
+def build(request: MesoscopicEngineRequest) -> MesoscopicModel:
+    return MyMesoscopicModel(request.links, step_length=request.step_length)
+
+
+def register_mesoscopic_engine_plugin() -> None:
+    # needs_sumo=True: the backend looks SUMO's executable up and passes it
+    # as request.binary; otherwise SUMO need not be installed.
+    register_mesoscopic_engine("my_engine", build)
+```
+
+```toml
+[project.entry-points."autoware_carla_scenario.mesoscopic_engines"]
+my_engine = "my_package:register_mesoscopic_engine_plugin"
+```
+
+```bash
+uv run scenario ... traffic=sumo traffic.options.mesoscopic.enabled=true \
+    traffic.options.mesoscopic.engine=my_engine
+```
+
+A name no engine is registered under is refused when the options are read
+(with `enabled: true`; otherwise when the model is built), listing those that
+are (`traffic.options.mesoscopic.engine must be one of
+sumo, queue (got 'vissim')`). Registering a name again replaces it, a
+built-in one included (logged as a warning when an entry point does); an
+engine that fails to start with an `OSError` or a `RuntimeError` is reported
+as a `TrafficBackendError` naming it.
 
 **Two backends simulate far traffic mesoscopically**: `sumo`, with
 `traffic.options.mesoscopic.enabled=true` ([below](#the-sumo-backend)), and
@@ -1209,7 +1261,10 @@ own signal programs, since CARLA's lights are matched to SUMO's only by the
 (`headway_s`, `jam_spacing_m`), which holds nobody at a junction here, having
 no signals to read; it needs sumolib and SUMO's network of the map
 (`net_path`, or the world's OpenDRIVE converted with roadgen and `netconvert`),
-but not the `sumo` binary, which only `engine: sumo` looks up. Either binary
+but not the `sumo` binary, which only `engine: sumo` (or a registered engine
+that says it runs SUMO, [Mesoscopic engines](#mesoscopic-engines)) looks up.
+Any other registered engine is built the same way, without the signals.
+Either binary
 is the one in `$SUMO_HOME` or the `eclipse-sumo` package, else the one on
 `PATH`.
 
@@ -1721,7 +1776,9 @@ uv run scenario ... traffic=sumo traffic.options.mesoscopic.enabled=true \
     traffic.options.mesoscopic.micro_radius_m=150
 ```
 
-The mesoscopic model is chosen with `engine`:
+The mesoscopic model is chosen with `engine`: `sumo` is only the one
+selected by default, and a package may register more
+([Mesoscopic engines](#mesoscopic-engines)):
 
 | `engine` | The far traffic runs in |
 | --- | --- |
@@ -1736,7 +1793,7 @@ uv run scenario ... traffic=sumo traffic.options.mesoscopic.enabled=true \
 
 | Option | Default | |
 | --- | --- | --- |
-| `engine` | `sumo` | the mesoscopic model, above |
+| `engine` | `sumo` | the mesoscopic model, above: any registered engine |
 | `micro_radius_m` | `200` | a mesoscopic vehicle this close to a focus point comes back |
 | `meso_radius_m` | `1.25 × micro_radius_m` | a microscopic one further than this from all of them leaves |
 | `update_interval_s` | `1.0` | simulated seconds between two decisions; the mesoscopic model steps every tick |
