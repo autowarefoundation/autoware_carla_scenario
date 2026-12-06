@@ -5277,8 +5277,8 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-386 of the package's 527
-modules (73%; about 134,600 of
+387 of the package's 528
+modules (73%; about 134,700 of
 225,300 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
@@ -5354,7 +5354,10 @@ level with or ahead of what they wait on (<code>authoring.trigger_order</code>, 
 not <code>authoring.validator</code>, which reads the document for them), the blueprint
 each kind of entity defaults to, the kind an entity performs actions as and
 the colours an entity may name (<code>authoring.entity_kinds</code>; not the pydantic
-models of <code>authoring.models</code>, which re-exports them), the arithmetic
+models of <code>authoring.models</code>, which re-exports them), whether the lines the
+builder generator renders fit the formatter's width, and the error it raises
+(<code>authoring.codegen_lines</code>; not reading the constructors' signatures,
+<code>authoring.codegen</code>, which re-exports them), the arithmetic
 of a document's <code>${...}</code> expressions, what their operators and functions
 refuse and how a number is written into a text (<code>authoring.expression_math</code>;
 not parsing an expression with <code>ast</code> or substituting it into values of any
@@ -5430,7 +5433,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 386 CHECKED modules</summary>
+<summary>The 387 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5654,6 +5657,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>atomic_file</code></td>
 <td>Writing a file that others read while it is rewritten: in one rename.</td>
+</tr>
+<tr>
+<td><code>authoring.codegen_lines</code></td>
+<td>Whether the builder generator's rendered lines fit the formatter's width.</td>
 </tr>
 <tr>
 <td><code>authoring.entity_kinds</code></td>
@@ -7262,7 +7269,7 @@ the first:</p>
 <li><code>authoring</code>: re-exports authoring.models (pydantic), authoring.compiler, authoring.hydra_config, authoring.starter and authoring.validator (pydantic, through authoring.models), authoring.persistence (yaml), authoring.package_export and authoring.wheelhouse (jinja2, packaging.specifiers) and authoring.registry (<code>Any</code> field defaults), none of which is checked or modelled</li>
 <li><code>authoring._builders_generated</code>: its builders take authoring.compiler's CompiledCondition, CompiledAction and BuildContext, which reach pydantic models through authoring.models</li>
 <li><code>authoring.builders</code>: dispatches to builders by name through vars() and globals() as Callable[..., Any]; its parameters reach pydantic models through authoring.compiler, and it imports authoring._builders_generated and authoring.models (pydantic) inside functions, which are not checked</li>
-<li><code>authoring.codegen</code>: imports importlib, inspect, difflib, and templating (jinja2) and authoring.registry (<code>Any</code> field defaults), which are not checked; reads <code>parse_args()</code>'s Namespace by attribute (<code>args.append</code>), which Codon cannot type</li>
+<li><code>authoring.codegen</code>: imports importlib, inspect, difflib, and templating (jinja2) and authoring.registry (<code>Any</code> field defaults), which are not checked; reads <code>parse_args()</code>'s Namespace by attribute (<code>args.append</code>), which Codon cannot type; the error it raises (<code>GenerationError</code>) and whether its rendered lines fit the formatter's width (<code>LINE_LENGTH</code>, <code>_check_arguments_fit()</code>, <code>_raise_line()</code>) are the checked authoring.codegen_lines's, which it re-exports</li>
 <li><code>authoring.compiler</code>: reaches pydantic models through authoring.models</li>
 <li><code>authoring.hydra_config</code>: reaches pydantic models through authoring.models; imports yaml, authoring.persistence (yaml) and, inside scenario_map_refusal(), _map_group_file() and map_groups_named(), the registry (omegaconf, importlib), which are neither checked nor modelled, and, inside _shown() and _same_source(), the checked maps.source; builds config trees as <code>dict[str, Any]</code> of mixed value types (<code>ROUTE_CONFIG_DEFAULTS</code>, build_scenario_config()), which Codon cannot express</li>
 <li><code>authoring.models</code>: imports pydantic; the blueprint each entity kind defaults to (<code>DEFAULT_MODELS</code>, <code>AUTO_MODEL</code>, <code>PEDESTRIAN_AUTO_MODELS</code>), the kind an entity performs actions as (<code>actor_kind()</code>) and the colours an entity may name and the blueprint attribute each stands for (<code>NAMED_COLORS</code>, <code>COLOR_KINDS</code>, <code>color_attribute()</code>) are the checked authoring.entity_kinds', which it re-exports</li>
@@ -9570,7 +9577,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 22:43:15 UTC"><span class="timeago" datetime="2026-12-05T22:43:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 22:43:15 UTC">2026-12-05</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 00:15:28 UTC"><span class="timeago" datetime="2026-12-06T00:15:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 00:15:28 UTC">2026-12-06</span>
   </span>
 
     
