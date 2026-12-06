@@ -63,6 +63,7 @@ CHECKED: tuple[str, ...] = (
     "autoware_carla_scenario.actions._path_crossing",
     "autoware_carla_scenario.actions._road_threat",
     "autoware_carla_scenario.actions._route_pacing",
+    "autoware_carla_scenario.actions._smart_pedestrian_frames",
     "autoware_carla_scenario.actions._speed_profile",
     "autoware_carla_scenario.actions._trajectory_run",
     "autoware_carla_scenario.actions.adversarial",
@@ -785,7 +786,7 @@ UNCALLED: dict[str, str] = {
 #: Every other module, with the reason it is not compiled.
 EXCLUDED: dict[str, str] = {
     "autoware_carla_scenario": "loads its public names lazily with importlib (a PEP 562 `__getattr__` returning `object`), and Codon reads its `TYPE_CHECKING` re-exports as imports of every subpackage, two of which are neither checked nor modelled: pytest_fixtures (pytest) and registry (omegaconf)",
-    "autoware_carla_scenario.actions.smart_pedestrian": "imports pedestrian.motion_client (grpc), pedestrian.ardy, prepare.declare (`need_prepare()`) and prepare.pool (`running_backend()`), which are neither checked nor modelled; applies `@need_prepare(ArdyBackend)` to its class, a class decorator the check does not support, and hands a class as a value (`running_backend(ArdyBackend)`), which Codon cannot hold; reads a keyframes file with json.loads and uses its values untyped",
+    "autoware_carla_scenario.actions.smart_pedestrian": "imports pedestrian.motion_client (grpc), pedestrian.ardy, prepare.declare (`need_prepare()`) and prepare.pool (`running_backend()`), which are neither checked nor modelled; applies `@need_prepare(ArdyBackend)` to its class, a class decorator the check does not support, and hands a class as a value (`running_backend(ArdyBackend)`), which Codon cannot hold; reads a keyframes file with json.loads and uses its values untyped; a keyframe's pose in the contract frame (`_Keyframe`), the frames its waypoints are reached on (`_timed_waypoints()`) and the frame number a time falls on (`_frame_at()`, `_MAX_FRAME`) are the checked actions._smart_pedestrian_frames', which it re-exports",
     "autoware_carla_scenario.agent.cli": "imports agent_skill_installer (inside its functions) and yaml, and hands the process to the agent with `os.execv()`, which are not checked or declared; reads `parse_args()`'s Namespace by attribute (`args.skill`), which Codon cannot type; the agents it starts (`Agent`, `AGENTS`), the prompt that invokes a skill (`first_prompt()`) and the command that starts an agent (`launch_command()`) are the checked agent.launch's, which it re-exports",
     "autoware_carla_scenario.authoring": "re-exports authoring.models (pydantic), authoring.compiler, authoring.hydra_config, authoring.starter and authoring.validator (pydantic, through authoring.models), authoring.persistence (yaml), authoring.package_export and authoring.wheelhouse (jinja2, packaging.specifiers) and authoring.registry (`Any` field defaults), none of which is checked or modelled",
     "autoware_carla_scenario.authoring._builders_generated": "its builders take authoring.compiler's CompiledCondition, CompiledAction and BuildContext, which reach pydantic models through authoring.models",
