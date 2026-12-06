@@ -575,7 +575,12 @@ class Evaluator:
         config.update(ego_id=ego_id, sce=scenario)
         signed = _signed_crime_measures()
         shared = _shared_frame() if self.settings.share_frame else nullcontext()
-        with _unwrapped_lane_headings(), shared:
+        with (
+            _unwrapped_lane_headings(),
+            _projection_errors_as_value_errors(),
+            _straightest_reference_paths(),
+            shared,
+        ):
             for key in wanted:
                 name = CRIME_MEASURES[key]
                 try:
@@ -771,11 +776,10 @@ class _ReachFrame:
     @classmethod
     def of(cls, scenario: Any, ego: Actor, id_base: int) -> _ReachFrame:
         from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
-        from commonroad_crime.utility.general import generate_reference_path
 
         network = scenario.lanelet_network
         lanelet_ids = network.find_lanelet_by_position([np.array([ego.x, ego.y])])[0]
-        reference = generate_reference_path(_best_lanelet(network, lanelet_ids, ego.yaw), network)
+        reference = _reference_path(_best_lanelet(network, lanelet_ids, ego.yaw), network)
         clcs = CurvilinearCoordinateSystem(reference, 25.0, 0.1)
         ego_id = id_base + ego.id
         others = scenario.__class__(scenario.dt, scenario.scenario_id)
@@ -864,6 +868,90 @@ def _unwrapped_lane_headings() -> Iterator[None]:
         solver.get_orientation_point = original
 
 
+def _reference_path(lanelet_id: int, network: Any, flag_resampling: bool = True) -> Any:
+    """The reference path along lanelet *lanelet_id*: CriMe's
+    ``generate_reference_path``, but run on through the predecessors and
+    successors that continue the lane straightest.
+
+    CriMe extends the lanelet through up to two predecessors and two
+    successors, always the first one listed, whichever way it turns.  Where
+    that one turns in (a junction's connecting lanelet), the path bends
+    through it, and where such a lanelet also hooks at its end (a converted
+    map's lane can, where its road's reference line bends sharply), the
+    curvilinear frame's projection domain shrinks to a metre or two either
+    side of the whole path: too narrow for the bumper points CriMe projects,
+    and every measure on the lane failed.  Of the neighbours each step, the
+    one whose chord runs most the way of the lanelet it continues is taken
+    (:func:`_best_lanelet`).
+    """
+    from commonroad_clcs.util import chaikins_corner_cutting, resample_polyline
+
+    def chord_heading(lanelet: Any) -> float:
+        dx, dy = lanelet.center_vertices[-1] - lanelet.center_vertices[0]
+        return math.atan2(dy, dx)
+
+    start = network.find_lanelet_by_id(lanelet_id)
+    path = start.center_vertices
+    lanelet = start
+    for _ in range(2):
+        if not lanelet.predecessor:
+            break
+        heading = chord_heading(lanelet)
+        lanelet = network.find_lanelet_by_id(_best_lanelet(network, lanelet.predecessor, heading))
+        path = np.concatenate((lanelet.center_vertices, path))
+    lanelet = start
+    for _ in range(2):
+        if not lanelet.successor:
+            break
+        heading = chord_heading(lanelet)
+        lanelet = network.find_lanelet_by_id(_best_lanelet(network, lanelet.successor, heading))
+        path = np.concatenate((path, lanelet.center_vertices))
+    if flag_resampling:
+        path = np.array(chaikins_corner_cutting(path))
+        path = resample_polyline(path)
+    return path
+
+
+@contextmanager
+def _straightest_reference_paths() -> Iterator[None]:
+    """Let CriMe build its frames along :func:`_reference_path`, so the
+    measures read the same frame whether or not they share one
+    (:func:`_shared_frame` builds it there itself)."""
+    import commonroad_crime.utility.general as general
+
+    original = general.generate_reference_path
+    general.generate_reference_path = _reference_path
+    try:
+        yield
+    finally:
+        general.generate_reference_path = original
+
+
+@contextmanager
+def _projection_errors_as_value_errors() -> Iterator[None]:
+    """Make the curvilinear frame's projection error a ``ValueError`` while
+    CriMe measures.
+
+    CriMe reads a road user its frame cannot project as one far away (HW,
+    THW and TTC read inf) by catching ``ValueError``, which the curvilinear
+    frames it was written against raised.  commonroad-clcs raises its own
+    ``CartesianProjectionDomainError``, derived from ``Exception`` alone, so
+    the measure failed instead.  The worker answers one request at a time,
+    so the class's bases are swapped for the measures and put back after.
+    """
+    from commonroad_clcs.pycrccosy import CartesianProjectionDomainError
+
+    bases = CartesianProjectionDomainError.__bases__
+    if issubclass(CartesianProjectionDomainError, ValueError):
+        yield
+        return
+    CartesianProjectionDomainError.__bases__ = (ValueError,)
+    try:
+        yield
+    finally:
+        CartesianProjectionDomainError.__bases__ = bases
+
+
 @contextmanager
 def _shared_frame() -> Iterator[None]:
     """Let CriMe's measures share one frame's scenario instead of copying it.
@@ -882,7 +970,6 @@ def _shared_frame() -> Iterator[None]:
     import commonroad_crime.data_structure.base as base
     import commonroad_crime.utility.solver as solver
     from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
-    from commonroad_crime.utility.general import generate_reference_path
 
     frames: dict[tuple[int, int], Any] = {}
 
@@ -898,7 +985,7 @@ def _shared_frame() -> Iterator[None]:
         )
         key = (id(self.sce), lanelet_id)
         if key not in frames:
-            path = generate_reference_path(lanelet_id, self.sce.lanelet_network)
+            path = _reference_path(lanelet_id, self.sce.lanelet_network)
             frames[key] = CurvilinearCoordinateSystem(path)
         self.configuration.update(CLCS=frames[key])
 
@@ -1540,17 +1627,22 @@ def _best_lanelet(network: Any, lanelet_ids: Iterable[int], yaw: float) -> int:
 
 def _without_dangling(lanelet: Any, kept: set[int]) -> Any:
     """*lanelet* with its links to lanelets not *kept* dropped, so a network of
-    the kept ones refers to nothing it lacks."""
+    the kept ones refers to nothing it lacks.
+
+    A dropped neighbour's direction flag goes back to the ``None`` of a
+    lanelet built without that neighbour. commonroad-io's setter for it takes
+    only a bool, so the flag is reset on the attribute behind it.
+    """
 
     copied = copy.deepcopy(lanelet)
     copied.predecessor = [i for i in lanelet.predecessor if i in kept]
     copied.successor = [i for i in lanelet.successor if i in kept]
     if lanelet.adj_left is not None and lanelet.adj_left not in kept:
         copied.adj_left = None
-        copied.adj_left_same_direction = None
+        copied._adj_left_same_direction = None
     if lanelet.adj_right is not None and lanelet.adj_right not in kept:
         copied.adj_right = None
-        copied.adj_right_same_direction = None
+        copied._adj_right_same_direction = None
     return copied
 
 
