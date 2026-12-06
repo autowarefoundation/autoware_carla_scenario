@@ -639,7 +639,8 @@ on the target, each in its own body frame (x forward from its origin, y to
 its left, metres; numbers or `${expr}`) -- finding where on their paths the
 ego's point lies on the target's, each heading its path's tangent there --
 a car that is driven (by its traffic backend, a policy, `follow` mode)
-short of it by its slip angle on a curve, as its rear axle runs inside. A
+from its rear axle, which trails its origin along the path, to its origin:
+short of a curve's tangent, as its rear axle runs inside. A
 turning test then needs no map-fitted conflict point.
 
 A Euro NCAP CCCscp-style test: the target car waits on the crossing road,
