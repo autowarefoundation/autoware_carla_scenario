@@ -2248,6 +2248,14 @@ class ScenarioRunner:
                 # start, so the brakes that held everything still come off before
                 # anything is handed to TrafficManager or given a speed.
                 self._release_vehicles(world)
+                # ... and are let come off: a vehicle's inputs follow its control
+                # at Chaos's rates (a full brake falls at 10/s, the handbrake at
+                # 12/s), so a brake let go of on the tick a speed is given still
+                # bled 0.9 km/h off a 10 km/h start, which the run then spent
+                # seconds making up.  Before the backend drives anything.
+                for _ in range(_brake_release_ticks(world)):
+                    self._pace_tick()
+                    world.tick()
 
                 # Traffic last, and only now: the world has been ticking through
                 # the wait above, and a car the backend was already driving would
@@ -2857,3 +2865,26 @@ class ScenarioRunner:
             logger.info("[%s] Result JSON written to: %s", scenario_name, json_path)
 
         return result
+
+
+#: How long (s) a held vehicle's brakes take to come off once let go of:
+#: Chaos's brake input falls at 10/s, its handbrake at 12/s.
+BRAKE_RELEASE_S: float = 0.1
+
+
+def _brake_release_ticks(world: "carla.World") -> int:
+    """The ticks of *world* the held brakes take to come off
+    (:data:`BRAKE_RELEASE_S`, whole ticks, at least one)."""
+    from .constants import tick_seconds  # noqa: PLC0415
+
+    # A world whose tick cannot be read (a stand-in) ticks the default.
+    # One except per exception: Codon takes no tuple (docs/typecheck.md).
+    try:
+        dt = tick_seconds(world)
+    except AttributeError:
+        dt = FIXED_DELTA_SECONDS
+    except RuntimeError:
+        dt = FIXED_DELTA_SECONDS
+    if not dt > 0.0:
+        return 1
+    return max(1, int(math.ceil(BRAKE_RELEASE_S / dt - 1e-9)))
