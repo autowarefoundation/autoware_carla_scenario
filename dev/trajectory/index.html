@@ -3355,7 +3355,14 @@ scene (the partner's path is found as for <code>PATHS_CROSS</code>), the action 
 <code>partner_ref(s_p) == actor_ref(s_a)</code>: each body posed on its path at path
 distance <code>s</code>, heading the path's tangent there (smooth along a polyline:
 each vertex's tangent the bisector of its segments, blended between them),
-its reference point placed in that frame. The two reference curves are
+its reference point placed in that frame. A vehicle that is driven rather
+than placed on its path (any run but a <code>POSITION</code> one: its traffic backend,
+a policy, <code>FOLLOW</code> mode) heads from its rear axle, <code>r</code> behind its origin
+(<code>rear_axle_offset</code>), to its origin, the axle trailing the origin along the
+path as a trailer does its hitch (a tractrix): short of a curve's tangent by
+its slip angle, about <code>atan(r * curvature)</code>, and still turning in out of the
+curve. It is posed so: on a junction's 8 m corner a turning car's front is
+half a metre off a tangent-headed one's, 20 % of its width. The two reference curves are
 sampled every 0.5 m and crossed as polylines, the first crossing along the
 partner's path (ahead of both) refined by Newton's method on the exact
 poses; reference points that never meet are met where they come closest,
@@ -3854,7 +3861,7 @@ the same projector.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 18:46:59 UTC"><span class="timeago" datetime="2026-12-06T18:46:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 18:46:59 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 19:01:20 UTC"><span class="timeago" datetime="2026-12-06T19:01:20+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 19:01:20 UTC">2026-12-06</span>
   </span>
 
     
