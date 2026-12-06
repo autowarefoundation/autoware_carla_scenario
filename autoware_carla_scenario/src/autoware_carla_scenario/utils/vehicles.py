@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Collection, List, Tuple
+import math
+from typing import TYPE_CHECKING, Collection, List, Optional, Tuple
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -19,6 +20,7 @@ __all__ = [
     "set_siren_lights",
     "set_vehicle_lights",
     "vehicle_light_bits",
+    "wheel_unit_scale",
     "with_light",
     "with_siren_lights",
     "with_vehicle_lights",
@@ -46,6 +48,67 @@ CARLA_TORQUE_CURVE_LEAD: Tuple[Tuple[float, float], ...] = (
     (0.0, 500.0),
     (5000.0, 500.0),
 )
+
+#: The scales a wheel's reported position is tried at, in turn, to bring it
+#: into metres: CARLA 1.0's world metres, then the world centimetres of CARLA
+#: 0.9.x and mini_carla.
+WHEEL_UNIT_SCALES: Tuple[float, float] = (1.0, 0.01)
+#: How far (m) ahead of or behind its actor's origin a wheel may sit, and how
+#: far above or below it: a wheel read in the wrong unit lands tens of metres
+#: (or kilometres) off the car on at least one axis.
+MAX_WHEEL_FORWARD_M: float = 5.0
+MAX_WHEEL_HEIGHT_M: float = 3.0
+#: The half width (m) a wheel's lateral bound is taken from (twice it) when
+#: the actor's box gives none.
+DEFAULT_HALF_WIDTH_M: float = 1.25
+
+
+def wheel_unit_scale(
+    points: List[Tuple[float, float, float]],
+    origin: Tuple[float, float, float],
+    yaw_deg: float,
+    half_width_m: float,
+) -> Optional[float]:
+    """The scale that brings the wheel *points* CARLA reports (world
+    coordinates, in an unknown unit) into metres, or ``None`` when none does.
+
+    Each of :data:`WHEEL_UNIT_SCALES` is tried in turn (metres, then
+    centimetres), and the first is taken under which every point lies where a
+    wheel can, in the frame of the actor at *origin* (world metres) heading
+    *yaw_deg*: within :data:`MAX_WHEEL_FORWARD_M` ahead or behind, within
+    twice *half_width_m* (the box's ``extent.y``; :data:`DEFAULT_HALF_WIDTH_M`
+    when it is not a positive number) to either side, and within
+    :data:`MAX_WHEEL_HEIGHT_M` above or below.  Checking the whole position of
+    every wheel, not only their mean forward offset, keeps a centimetre
+    reading from passing as metres where the car's position along its heading
+    is about 1.5 m from the world origin (#3043): there its wheels, read as
+    metres, still land a plausible distance ahead or behind, but not beside it
+    or at its height.
+    """
+    half_width = DEFAULT_HALF_WIDTH_M
+    if math.isfinite(half_width_m) and half_width_m > 0.0:
+        half_width = half_width_m
+    yaw = math.radians(yaw_deg)
+    cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
+    for scale in WHEEL_UNIT_SCALES:
+        plausible = len(points) > 0
+        for point in points:
+            dx = point[0] * scale - origin[0]
+            dy = point[1] * scale - origin[1]
+            dz = point[2] * scale - origin[2]
+            # CARLA's frame is left-handed: forward is (cos, sin), right is
+            # (-sin, cos).  NaN compares false and so is never plausible.
+            forward = dx * cos_yaw + dy * sin_yaw
+            lateral = dy * cos_yaw - dx * sin_yaw
+            if not (
+                abs(forward) <= MAX_WHEEL_FORWARD_M
+                and abs(lateral) <= 2.0 * half_width
+                and abs(dz) <= MAX_WHEEL_HEIGHT_M
+            ):
+                plausible = False
+        if plausible:
+            return scale
+    return None
 
 
 def is_emergency_vehicle_type(type_id: str, special_type: str) -> bool:
