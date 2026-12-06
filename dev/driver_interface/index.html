@@ -3629,11 +3629,13 @@ the same numbers here.</p>
 <code>driver.lidars</code> entry mounts a <code>sensor.lidar.ray_cast</code> (mount in CARLA's convention, like
 a camera) that sweeps once per policy step (<code>policy_timestep_s</code>), and each policy step
 sends that sweep, already converted into the rig frame. The LiDAR turns once a tick
-(20 Hz), so a sweep is one revolution, taken within its tick, and holds
-<code>points_per_second × 0.05</code> points -- 60000 at the default 1200000 -- however long the
-policy step: copying a 10 Hz sensor's <code>points_per_second</code> gives half its points a
-revolution, so double it to keep its angular density. The LiDAR's
-<code>CarlaLidarSensor attached</code> log line gives the points a sweep (#2499). The sweep may come from an
+(20 Hz), so a sweep is one revolution, taken within its tick, and casts
+<code>channels × round(points_per_second × 0.05 / channels)</code> points (CARLA rounds each
+laser's count half away from zero) -- 60032 at the default 64 channels and 1200000 --
+however long the policy step: copying a 10 Hz sensor's <code>points_per_second</code> gives half
+its points a revolution, so double it to keep its angular density. The LiDAR's
+<code>CarlaLidarSensor attached</code> log line gives the points a sweep, with that rounding
+(#2499). The sweep may come from an
 earlier simulation tick of the step than the one the step is sent on; it is stamped
 with the tick it was taken on, not the tick it is sent on. A sweep that does not arrive
 within a second is left out rather than replaced by an older one. CARLA first sweeps
@@ -4040,7 +4042,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 07:08:53 UTC"><span class="timeago" datetime="2026-12-06T07:08:53+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 07:08:53 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 18:53:04 UTC"><span class="timeago" datetime="2026-12-06T18:53:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 18:53:04 UTC">2026-12-06</span>
   </span>
 
     
