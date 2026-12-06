@@ -10,6 +10,7 @@ standard library.
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ElementTree
 
 __all__ = ["sanitize_opendrive"]
 
@@ -24,7 +25,14 @@ def sanitize_opendrive(text: str) -> str:
     ``<cornerRoad>``) without a ``height``.  Every ``<userData>`` is
     removed, with a ``code`` or without; the rest are given the attribute
     they lack, or ``type="none"``.
+
+    The converter's maps (autoware_lanelet2_to_opendrive) chain connecting
+    roads inside a junction and list each under the road before the
+    junction, as CARLA's parser needs; roadgen refuses a connection whose
+    incoming road does not touch its connecting road, which they are not
+    (:func:`_join_chained_connections`).
     """
+    text = _join_chained_connections(text)
     text = re.sub(r"<userData\b[^>]*/>|<userData\b.*?</userData>", "", text, flags=re.S)
     # Tag and attribute names are anchored: ``<object\b`` is not
     # ``<objects>``, and ``\stype=`` is not ``subtype=`` (#1300).  ``[^>]``
@@ -39,3 +47,98 @@ def sanitize_opendrive(text: str) -> str:
     return re.sub(
         r"<cornerRoad(?=\s)(?![^>]*\sheight=)", '<cornerRoad height="0"', text
     )
+
+
+def _join_chained_connections(text: str) -> str:
+    """*text* with each chained connecting road coming in from the one
+    before it (#2065).
+
+    A connecting road that carries on from another connecting road of its
+    junction -- the road its connected end links to -- is listed by the
+    converter under the road before the junction, as far as 66 m back,
+    because CARLA's parser refuses a connecting road as an ``incomingRoad``
+    (autoware_lanelet2_to_opendrive#500).  roadgen refuses the connection,
+    as it does the link to the road before when that road links on to
+    another connecting road (a road has one successor): the connection is
+    given the road before as its incoming road, its lane links that road's
+    lanes the connecting road's lanes continue, and the one-way link is
+    dropped, the connection carrying it.
+
+    Text that is not a document with such a connection is given back as it
+    is, not re-serialized: the CommonRoad map is cached by the text.
+    """
+    if "<connection" not in text:
+        return text
+    try:
+        root = ElementTree.fromstring(text)
+    except Exception:  # not a document: a fragment is sanitized as it is
+        return text
+    roads = {str(road.get("id")): road for road in root.findall("road")}
+    changed = False
+    for junction in root.findall("junction"):
+        junction_id = junction.get("id")
+        for connection in junction.findall("connection"):
+            road = roads.get(str(connection.get("connectingRoad")))
+            if road is None:
+                continue
+            at_start = connection.get("contactPoint") != "end"
+            end = "predecessor" if at_start else "successor"
+            before = _linked_road(road, end, roads)
+            if before is None or before.get("junction") != junction_id:
+                continue
+            if connection.get("incomingRoad") == before.get("id"):
+                continue
+            connection.set("incomingRoad", str(before.get("id")))
+            sections = road.findall("lanes/laneSection")
+            section = sections[0] if at_start else sections[-1]
+            for lane_link in connection.findall("laneLink"):
+                from_lane = _linked_lane(section, str(lane_link.get("to")), end)
+                if from_lane is not None:
+                    lane_link.set("from", from_lane)
+            changed = True
+    for road in roads.values():
+        if road.get("junction") in (None, "-1"):
+            continue
+        link = road.find("link")
+        if link is None:
+            continue
+        for end in ("predecessor", "successor"):
+            linked = link.find(end)
+            other = _linked_road(road, end, roads)
+            if linked is None or other is None:
+                continue
+            if other.get("junction") != road.get("junction"):
+                continue
+            back_end = (
+                "successor" if linked.get("contactPoint") == "end" else "predecessor"
+            )
+            back = other.find(f"link/{back_end}")
+            if back is not None and back.get("elementId") == road.get("id"):
+                continue
+            link.remove(linked)
+            changed = True
+    if not changed:
+        return text
+    return ElementTree.tostring(root, encoding="unicode")
+
+
+def _linked_road(
+    road: ElementTree.Element, end: str, roads: dict[str, ElementTree.Element]
+) -> ElementTree.Element | None:
+    """The road *road*'s *end* (``predecessor`` or ``successor``) links to, if
+    a road."""
+    linked = road.find(f"link/{end}")
+    if linked is None or linked.get("elementType") != "road":
+        return None
+    return roads.get(str(linked.get("elementId")))
+
+
+def _linked_lane(section: ElementTree.Element, lane_id: str, end: str) -> str | None:
+    """The id of the lane lane *lane_id* of *section* links to at *end*."""
+    for side in ("left", "center", "right"):
+        for lane in section.findall(f"{side}/lane"):
+            if lane.get("id") != lane_id:
+                continue
+            linked = lane.find(f"link/{end}")
+            return None if linked is None else linked.get("id")
+    return None

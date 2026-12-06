@@ -303,9 +303,9 @@ def test_the_map_cache_is_keyed_on_the_sanitized_map(
     strict=True,
     raises=ValueError,
     reason=(
-        "#2065: roadgen refuses the fixture map: 81 validation issues, "
-        "most of them junction connections in the OpenDRIVE "
-        "that join lanes which do not meet"
+        "#2065: roadgen refuses the fixture map: 31 validation issues, "
+        "the converter's geometry: junction connections and linked roads "
+        "that miss each other by 2 mm to 2 m, and lanes off their boundaries"
     ),
 )
 def test_the_fixture_map_is_converted(tmp_path: Path) -> None:

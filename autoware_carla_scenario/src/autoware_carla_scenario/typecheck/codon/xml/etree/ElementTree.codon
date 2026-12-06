@@ -7,7 +7,10 @@
 #   an attribute, clear());
 # - what t4_scene.osm rewrites the OSM file Lanelet2 wrote with: fromstring()
 #   of the document, an element's attrib, find() and findall() of a path,
-#   set() of an attribute, SubElement() and tostring().
+#   set() of an attribute, SubElement() and tostring();
+# - what utils.opendrive joins a map's chained connecting roads with:
+#   fromstring(), find(), findall(), get(), set(), remove() of a subelement
+#   and tostring().
 #
 # The check reads bytes as str (Codon 0.19 has no bytes), so fromstring()
 # takes a str and tostring() returns one, whatever its encoding. A path is
@@ -33,7 +36,8 @@ def _keyword_only(extra, where: Literal[str]):
 # default is declared. set(key, value, /) sets one (a str, positional only in
 # CPython); clear() drops its attributes, text and children. find(path) is
 # the first matching subelement, or None; findall(path) all of them, in
-# document order. Their `namespaces` is not declared.
+# document order. Their `namespaces` is not declared. remove(subelement)
+# removes a direct subelement (ValueError in CPython if it is not one).
 class Element:
     tag: str
     attrib: Dict[str, str]
@@ -57,6 +61,9 @@ class Element:
 
     def findall(self, path: str) -> List[Element]:
         return List[Element]()
+
+    def remove(self, subelement: Element) -> None:
+        pass
 
     def clear(self) -> None:
         pass

@@ -80,3 +80,147 @@ def test_no_object_in_the_fixture_map_keeps_type_minus_one() -> None:
     assert not [o for o in objects if re.search(r'\stype="-1"', o)]
     # Only ``type`` changes: every ``subtype`` survives as it was.
     assert out.count('subtype="-1"') == text.count('subtype="-1"')
+
+
+# ---------------------------------------------------------------------------
+# Chained connecting roads (#2065)
+# ---------------------------------------------------------------------------
+
+#: Road 10 runs into junction 1, where connecting road 20 carries on into
+#: connecting roads 21 and 22, side by side. Road 20 names 21 as its successor
+#: (a road has one), 21 and 22 both name 20 as their predecessor, and the
+#: junction lists all three under road 10, as the converter writes them for
+#: CARLA, whose parser refuses a connecting road as an ``incomingRoad``.
+_CHAINED = """<?xml version="1.0" encoding="UTF-8"?>
+<OpenDRIVE>
+  <road id="10" junction="-1" length="10">
+    <link><successor elementType="junction" elementId="1"/></link>
+    <lanes><laneSection s="0"><left>
+      <lane id="1" type="driving"/><lane id="2" type="driving"/>
+    </left></laneSection></lanes>
+  </road>
+  <road id="20" junction="1" length="5">
+    <link>
+      <predecessor elementType="road" elementId="10" contactPoint="end"/>
+      <successor elementType="road" elementId="21" contactPoint="start"/>
+    </link>
+    <lanes><laneSection s="0"><left>
+      <lane id="1" type="driving"><link><predecessor id="2"/></link></lane>
+    </left></laneSection></lanes>
+  </road>
+  <road id="21" junction="1" length="5">
+    <link><predecessor elementType="road" elementId="20" contactPoint="end"/></link>
+    <lanes><laneSection s="0"><left>
+      <lane id="1" type="driving"><link><predecessor id="1"/></link></lane>
+    </left></laneSection></lanes>
+  </road>
+  <road id="22" junction="1" length="5">
+    <link><predecessor elementType="road" elementId="20" contactPoint="end"/></link>
+    <lanes><laneSection s="0"><left>
+      <lane id="1" type="driving"><link><predecessor id="1"/></link></lane>
+    </left></laneSection></lanes>
+  </road>
+  <junction id="1">
+    <connection id="0" incomingRoad="10" connectingRoad="20" contactPoint="start">
+      <laneLink from="2" to="1"/>
+    </connection>
+    <connection id="1" incomingRoad="10" connectingRoad="21" contactPoint="start">
+      <laneLink from="2" to="1"/>
+    </connection>
+    <connection id="2" incomingRoad="10" connectingRoad="22" contactPoint="start">
+      <laneLink from="2" to="1"/>
+    </connection>
+  </junction>
+</OpenDRIVE>
+"""
+
+
+def _connections(text: str) -> dict[str, tuple[str | None, list[tuple[str, str]]]]:
+    import xml.etree.ElementTree as ElementTree
+
+    root = ElementTree.fromstring(text)
+    return {
+        str(c.get("connectingRoad")): (
+            c.get("incomingRoad"),
+            [(str(ll.get("from")), str(ll.get("to"))) for ll in c.findall("laneLink")],
+        )
+        for c in root.findall("junction/connection")
+    }
+
+
+def _predecessor(text: str, road_id: str) -> str | None:
+    import xml.etree.ElementTree as ElementTree
+
+    root = ElementTree.fromstring(text)
+    road = root.find(f"road[@id='{road_id}']")
+    assert road is not None
+    link = road.find("link/predecessor")
+    return None if link is None else link.get("elementId")
+
+
+def test_a_chained_connecting_road_comes_in_from_the_one_before_it() -> None:
+    """roadgen refuses a connection whose incoming road does not touch the
+    connecting road; the one a chained connecting road starts at is the
+    connecting road before it, so that is its incoming road, and its lane
+    link comes from that road's lane its own lane continues."""
+    connections = _connections(sanitize_opendrive(_CHAINED))
+
+    assert connections["20"] == ("10", [("2", "1")])
+    assert connections["21"] == ("20", [("1", "1")])
+    assert connections["22"] == ("20", [("1", "1")])
+
+
+def test_a_link_the_road_before_does_not_return_is_left_to_the_junction() -> None:
+    """Road 20 names one successor, 21, so 22's predecessor link is one way,
+    which roadgen refuses; the junction's connection carries it instead."""
+    sanitized = sanitize_opendrive(_CHAINED)
+
+    assert _predecessor(sanitized, "21") == "20"
+    assert _predecessor(sanitized, "22") is None
+
+
+def test_a_map_without_chained_connecting_roads_is_left_as_it_is() -> None:
+    """Not re-serialized either: the CommonRoad cache is keyed by the text."""
+    unchained = _CHAINED.replace(
+        '<connection id="1" incomingRoad="10" connectingRoad="21" contactPoint="start">\n'
+        '      <laneLink from="2" to="1"/>\n    </connection>\n',
+        "",
+    ).replace(
+        '<connection id="2" incomingRoad="10" connectingRoad="22" contactPoint="start">\n'
+        '      <laneLink from="2" to="1"/>\n    </connection>\n',
+        "",
+    )
+    unchained = re.sub(r'<road id="2[12]".*?</road>\n', "", unchained, flags=re.S)
+    unchained = unchained.replace(
+        '\n      <successor elementType="road" elementId="21" contactPoint="start"/>',
+        "",
+    )
+
+    assert sanitize_opendrive(unchained) == unchained
+
+
+def test_no_connection_of_the_fixture_map_skips_a_connecting_road() -> None:
+    """A connecting road that carries on from another connecting road of its
+    junction comes in from that road, not from the road before the junction
+    (as far as 66 m back on this map)."""
+    import xml.etree.ElementTree as ElementTree
+
+    root = ElementTree.fromstring(sanitize_opendrive(_XODR.read_text(encoding="utf-8")))
+    roads = {road.get("id"): road for road in root.findall("road")}
+    for junction in root.findall("junction"):
+        for connection in junction.findall("connection"):
+            road = roads[connection.get("connectingRoad")]
+            end = (
+                "predecessor"
+                if connection.get("contactPoint") == "start"
+                else "successor"
+            )
+            linked = road.find(f"link/{end}")
+            if linked is None or linked.get("elementType") != "road":
+                continue
+            if roads[linked.get("elementId")].get("junction") != junction.get("id"):
+                continue
+            assert connection.get("incomingRoad") == linked.get("elementId"), (
+                junction.get("id"),
+                connection.attrib,
+            )
