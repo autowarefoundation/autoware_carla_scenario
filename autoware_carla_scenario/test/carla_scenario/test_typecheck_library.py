@@ -5969,6 +5969,8 @@ def first(path: str) -> Optional[str]:
 
 
 def defaulted(element: ET.Element) -> str:
+    for child in element.findall("link"):
+        element.remove(child)
     named = element.get("name", "unnamed")
     absent = element.get("absent", None)
     if named is None or absent is not None:
@@ -5998,6 +6000,8 @@ def test_the_element_tree_shim_takes_what_traffic_sumo_network_calls(
         ('element.get("name", "unnamed")', 'element.get("name", "unnamed", 1)'),
         ('element.get("name", "unnamed")', 'element.get("name", fallback="x")'),
         ("element.clear()", "element.clear(1)"),
+        ("element.remove(child)", "element.remove()"),
+        ("element.remove(child)", 'element.remove("link")'),
         ("element.tag ==", "element.tags =="),
         ("ElementTree.iterparse(", "ElementTree.iterparsed("),
         (
@@ -6011,6 +6015,8 @@ def test_the_element_tree_shim_takes_what_traffic_sumo_network_calls(
         "get-three-arguments",
         "get-unknown-keyword",
         "clear-arguments",
+        "remove-no-subelement",
+        "remove-a-str",
         "unknown-attribute",
         "unknown-function",
         "not-in-the-package",
@@ -6043,7 +6049,15 @@ def test_the_element_tree_shim_declares_only_cpythons_names_and_parameters() -> 
     methods = {
         n.name: n for n in classes["Element"].body if isinstance(n, ast.FunctionDef)
     }
-    assert set(methods) == {"__init__", "get", "set", "find", "findall", "clear"}
+    assert set(methods) == {
+        "__init__",
+        "get",
+        "set",
+        "find",
+        "findall",
+        "remove",
+        "clear",
+    }
     attributes = {
         n.target.id
         for n in classes["Element"].body
@@ -6061,6 +6075,7 @@ def test_the_element_tree_shim_declares_only_cpythons_names_and_parameters() -> 
         (methods["find"], ET.Element.find),
         (methods["findall"], ET.Element.findall),
         (methods["clear"], ET.Element.clear),
+        (methods["remove"], ET.Element.remove),
     ):
         names = [a.arg for a in declared.args.args if a.arg != "self"]
         cpython = [p for p in inspect.signature(python).parameters if p != "self"]
