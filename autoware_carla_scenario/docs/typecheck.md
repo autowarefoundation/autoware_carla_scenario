@@ -2652,7 +2652,11 @@ and its calls of SLURM's command-line tools (`sbatch`, `squeue`, `scancel`,
 `scontrol`, `sinfo`: `slurm.queue`, #1634), the coding agents
 `scenario-agent` starts, the prompt that invokes a skill and the command that
 starts an agent (`agent.launch`; not installing the skills or handing the
-process over, `agent.cli`, which re-exports them), the naming rules of
+process over, `agent.cli`, which re-exports them), a smart pedestrian's
+keyframe poses in the contract frame, the frames its waypoints are reached on
+and the frame number a time falls on (`actions._smart_pedestrian_frames`; not
+reading the keyframes file or speaking to the motion generator over grpc,
+`actions.smart_pedestrian`, which re-exports them), the naming rules of
 `scenario-new` (`scaffold.names`, #1654) and those of the Scenario Editor's
 export, which ids it refuses and the framework pin's lines in
 the package's README (`authoring.package_names`, #1695; the rule against the

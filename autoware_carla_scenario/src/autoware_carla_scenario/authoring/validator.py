@@ -1220,9 +1220,11 @@ def _check_advance_conditions(
 
 
 def _vertex_times(node: ActionNode) -> dict[int, Any]:
-    """Vertex (from 1) -> the time its ``trajectory_time`` condition states."""
+    """Vertex (from 1) -> the time its ``trajectory_time`` condition states:
+    a blank one its spec default, 0 s, which the compiler builds from it
+    (:func:`_value`, #2281)."""
     return {
-        gate.vertex: gate.condition.params.get("time")
+        gate.vertex: _value(gate.condition, "time")
         for gate in node.advance_conditions
         if gate.condition.type == "trajectory_time"
     }
