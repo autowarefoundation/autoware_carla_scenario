@@ -119,7 +119,11 @@ from ...entity_role import canonical_role_name
 from ...coordinate.map_manager import run_carla_map
 from ...utils.clearance import HIDDEN_BELOW_M, actor_box_centre
 from ...utils.traffic_light import traffic_light_state_name
-from ...utils.vehicles import apply_physics_control, is_emergency_vehicle_type
+from ...utils.vehicles import (
+    apply_physics_control,
+    is_emergency_vehicle_type,
+    wheel_unit_scale,
+)
 from ...visibility import world_visibility
 from ...seed import SUMO_PARAMETERS_STREAM, SUMO_ROUTES_STREAM, derived_seed
 from ...world_reset import episode_of
@@ -3721,17 +3725,30 @@ class SumoTrafficBackend(TrafficBackend):
             tf = actor.get_transform()
             fwd = tf.get_forward_vector()
 
-            def ahead(w: Any) -> float:
-                # `location` on CARLA 0.10, `position` before; world centimetres.
-                p: Any = getattr(w, "location", None) or getattr(w, "position")
-                return (p.x / 100.0 - tf.location.x) * fwd.x + (
-                    p.y / 100.0 - tf.location.y
+            # `location` on CARLA 1.0 and 0.10, `position` before; world
+            # coordinates, in metres (CARLA 1.0) or centimetres (CARLA 0.9.x,
+            # mini_carla), whichever puts every wheel where a wheel can be.
+            points = [
+                getattr(w, "location", None) or getattr(w, "position")
+                for w in (wheels[0], wheels[1], wheels[2], wheels[3])
+            ]
+            scale = wheel_unit_scale(
+                [(float(p.x), float(p.y), float(p.z)) for p in points],
+                (tf.location.x, tf.location.y, tf.location.z),
+                tf.rotation.yaw,
+                float(actor.bounding_box.extent.y),
+            )
+
+            def ahead(p: Any, scale: float) -> float:
+                return (p.x * scale - tf.location.x) * fwd.x + (
+                    p.y * scale - tf.location.y
                 ) * fwd.y
 
-            front = (ahead(wheels[0]) + ahead(wheels[1])) / 2.0
-            rear = (ahead(wheels[2]) + ahead(wheels[3])) / 2.0
-            if 1.0 < front - rear < length:
-                wheel_base, rear_offset = front - rear, rear
+            if scale is not None:
+                front = (ahead(points[0], scale) + ahead(points[1], scale)) / 2.0
+                rear = (ahead(points[2], scale) + ahead(points[3], scale)) / 2.0
+                if 1.0 < front - rear < length:
+                    wheel_base, rear_offset = front - rear, rear
             max_steer = float(wheels[0].max_steer_angle) or max_steer
             # CARLA 0.10 ships a corrupt speed-based steering curve that cuts the
             # steering angle at driving speeds (the Autoware interface flattens
