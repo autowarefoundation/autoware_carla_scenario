@@ -2663,7 +2663,10 @@ level with or ahead of what they wait on (`authoring.trigger_order`, #2771;
 not `authoring.validator`, which reads the document for them), the blueprint
 each kind of entity defaults to, the kind an entity performs actions as and
 the colours an entity may name (`authoring.entity_kinds`; not the pydantic
-models of `authoring.models`, which re-exports them), the arithmetic
+models of `authoring.models`, which re-exports them), whether the lines the
+builder generator renders fit the formatter's width, and the error it raises
+(`authoring.codegen_lines`; not reading the constructors' signatures,
+`authoring.codegen`, which re-exports them), the arithmetic
 of a document's `${...}` expressions, what their operators and functions
 refuse and how a number is written into a text (`authoring.expression_math`;
 not parsing an expression with `ast` or substituting it into values of any
