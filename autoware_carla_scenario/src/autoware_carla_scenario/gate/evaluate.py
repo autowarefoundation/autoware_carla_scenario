@@ -205,15 +205,39 @@ def _gate_key(gate: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _repeated_cover_items(gate: GateSpec) -> list[str]:
+    """The cover items *gate* names more than once in ``coverage_items``,
+    sorted.
+
+    :class:`GateSpec` alone does not refuse them (the validator does), yet
+    judged, the entries of one item make criteria of one name
+    (``coverage_items[<item>]``), and a comparison, which keys criteria by
+    name, keeps only one of them, so a regressed one went unreported.
+    """
+    items = [entry.item for entry in gate.coverage_items]
+    return sorted({item for item in items if items.count(item) > 1})
+
+
+def _repeated_message(twice: Sequence[str]) -> str:
+    """Why a gate naming the cover items *twice* more than once is refused."""
+    return (
+        f"the gate names cover item(s) {', '.join(repr(item) for item in twice)} "
+        "twice in coverage_items; keep one entry each"
+    )
+
+
 def load_gate_records(paths: Iterable[Path]) -> tuple[list[GateRecord], list[str]]:
     """The records in *paths*, and why any file could not be read.
 
     A record whose gate is not a valid :class:`GateSpec` (a field it does not
     have, a value of the wrong type or out of range) cannot be read either:
     it is reported here, naming its file, rather than failing the judging of
-    every record later.  It is refused even when a document's gate
-    (``--document``) replaces the gates the records state: a record whose
-    gate is malformed is corrupt, and judging it would hide that.
+    every record later.  So is one whose gate names a cover item twice in
+    ``coverage_items`` (as the validator refuses it): its two criteria would
+    share one name, and a comparison would report only one of them.  It is
+    refused even when a document's gate (``--document``) replaces the gates
+    the records state: a record whose gate is malformed is corrupt, and
+    judging it would hide that.
     """
     records, failed = _read_gate_records(paths)
     return records, [f"{path}: {reason}" for path, reason in failed]
@@ -237,9 +261,13 @@ def _read_gate_records(
             failed.append((path, reason))
             continue
         try:
-            GateSpec.model_validate(record.gate)
+            gate = GateSpec.model_validate(record.gate)
         except ValueError as exc:  # pydantic's ValidationError is a ValueError
             failed.append((path, f"not a valid gate ({exc})"))
+            continue
+        twice = _repeated_cover_items(gate)
+        if twice:
+            failed.append((path, f"not a valid gate ({_repeated_message(twice)})"))
             continue
         records.append(record)
     return records, failed
@@ -771,8 +799,9 @@ def main(
     SLURM manifest or sweep plan among the runs too, :func:`batch_read_errors`, whatever
     ``--allow-unrecorded`` says), a batch or sweep among the runs lists cases
     that left no record (:func:`unrecorded_cases`; unless
-    ``--allow-unrecorded``), ``--scenario`` is not ``--document``'s id, or
-    an output (``--markdown``, ``--json``) cannot be written.  The JSON
+    ``--allow-unrecorded``), ``--document`` has no gate or its gate names a
+    cover item twice in ``coverage_items``, ``--scenario`` is not
+    ``--document``'s id, or an output (``--markdown``, ``--json``) cannot be written.  The JSON
     (``--json``) lists the records that could not be read, the outputs that
     could not be written and the exit code too.  Ctrl-C prints one line,
     not a traceback, and exits 130 (#2778).
@@ -809,15 +838,11 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
             )
             return EXIT_ERROR
         # load_document() does not run the validator, which refuses a cover
-        # item named twice: judged, its two criteria share one name, and a
-        # comparison keeps one of them, so a regressed one went unreported.
-        items = [entry.item for entry in document.gate.coverage_items]
-        twice = sorted({item for item in items if items.count(item) > 1})
+        # item named twice (_repeated_cover_items()).
+        twice = _repeated_cover_items(document.gate)
         if twice:
             print(
-                f"scenario-gate: {args.document}: the gate names cover item(s) "
-                f"{', '.join(repr(item) for item in twice)} twice in "
-                "coverage_items; keep one entry each",
+                f"scenario-gate: {args.document}: {_repeated_message(twice)}",
                 file=sys.stderr,
             )
             return EXIT_ERROR

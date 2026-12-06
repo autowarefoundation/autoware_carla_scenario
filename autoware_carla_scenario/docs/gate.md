@@ -222,7 +222,8 @@ logged):
   version of the document has the same digest.
 - `gate` is the gate the document stated when the run ran. A record without
   one is refused, as is one whose gate is not a valid gate (a field a gate
-  does not have, a value of the wrong type or out of range), or whose
+  does not have, a value of the wrong type or out of range, or one cover
+  item named twice in `coverage_items`, as the validator refuses it), or whose
   `case`, `outcome`, `files` or `ego` is not a JSON object, whose lists
   are not JSON arrays, whose `outcome.passed` is not a JSON boolean
   (missing, or `"false"`, `0`, `[0]`: a truthy value is never read as a
