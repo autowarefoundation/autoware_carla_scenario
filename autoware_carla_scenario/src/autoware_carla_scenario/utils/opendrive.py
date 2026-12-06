@@ -61,11 +61,13 @@ def _join_chained_connections(text: str) -> str:
     as it does the link to the road before when that road links on to
     another connecting road (a road has one successor): the connection is
     given the road before as its incoming road, its lane links that road's
-    lanes the connecting road's lanes continue, and the one-way link is
-    dropped, the connection carrying it.
+    lanes the connecting road's lanes continue (a lane that links to none, or
+    a road without a lane section, keeps no lane link), and the one-way link
+    is dropped, the connection carrying it.
 
-    Text that is not a document with such a connection is given back as it
-    is, not re-serialized: the CommonRoad map is cached by the text.
+    Text that is not a document with such a connection or a one-way link
+    between two connecting roads of a junction is given back as it is, not
+    re-serialized: the CommonRoad map is cached by the text.
     """
     if "<connection" not in text:
         return text
@@ -90,10 +92,21 @@ def _join_chained_connections(text: str) -> str:
                 continue
             connection.set("incomingRoad", str(before.get("id")))
             sections = road.findall("lanes/laneSection")
-            section = sections[0] if at_start else sections[-1]
             for lane_link in connection.findall("laneLink"):
-                from_lane = _linked_lane(section, str(lane_link.get("to")), end)
-                if from_lane is not None:
+                from_lane = (
+                    _linked_lane(
+                        sections[0] if at_start else sections[-1],
+                        str(lane_link.get("to")),
+                        end,
+                    )
+                    if sections
+                    else None
+                )
+                if from_lane is None:
+                    # Its ``from`` names a lane of the road before the
+                    # junction, not of *before*: the lane comes from none.
+                    connection.remove(lane_link)
+                else:
                     lane_link.set("from", from_lane)
             changed = True
     for road in roads.values():

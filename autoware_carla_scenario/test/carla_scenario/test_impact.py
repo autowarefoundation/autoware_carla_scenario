@@ -459,6 +459,21 @@ def test_a_side_impact_reads_its_side(at: tuple[float, float], face: float) -> N
     assert values[IMPACT_LOCATION_PCT] == pytest.approx([50.0])
 
 
+@pytest.mark.parametrize(
+    ("right_x", "face"), [(0.5, IMPACT_FACE_RIGHT), (-2.0, IMPACT_FACE_LEFT)]
+)
+def test_of_two_side_impacts_at_once_the_nearer_is_taken(
+    right_x: float, face: float
+) -> None:
+    # A pedestrian against each side in the first frame of contact, the one
+    # on the left 1.88 m from the ego's centre: a side ranks as a side, left
+    # or right, and the nearer of the two is the impact (docs/metrics.md).
+    left = _Actor(2, "walker.pedestrian.0001", (-1.5, -1.15), extent=(0.2, 0.2))
+    right = _Actor(3, "walker.pedestrian.0002", (right_x, 1.15), extent=(0.2, 0.2))
+    values = _replay([_world(left, right)])
+    assert values[IMPACT_FACE] == [face]
+
+
 def test_a_pedestrian_counts() -> None:
     walker = _Actor(2, "walker.pedestrian.0001", (2.4, -0.5), extent=(0.2, 0.2))
     world = _world(walker)

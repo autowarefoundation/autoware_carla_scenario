@@ -455,7 +455,8 @@ to CommonRoad". The converter chains connecting roads inside a junction and
 lists each under the road before the junction, as CARLA's parser needs (it
 refuses a connecting road as a junction's incoming road), and roadgen refuses
 such a connection, whose lanes are as far as 66 m apart: before roadgen reads
-a map, each is given the connecting road before it as its incoming road, and
+a map, each is given the connecting road before it as its incoming road (a
+lane link whose lane continues no lane of that road is dropped), and
 a link between two connecting roads that only one of them makes is left to
 the connection. With that, roadgen accepts the nishishinjuku fixture map
 (`data/nishishinjuku_carla.xodr`, converted with autoware_lanelet2_to_opendrive
