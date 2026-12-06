@@ -636,6 +636,33 @@ def test_the_settings_refuse_a_bad_value(field: str, value: Any, message: str) -
     assert cr_session.commonroad_settings() is before
 
 
+@pytest.mark.parametrize(
+    ("horizon_s", "dt"),
+    [
+        pytest.param(1e300, 1e-10, id="float"),
+        pytest.param(10**300, 1e-10, id="huge-int"),
+    ],
+)
+def test_the_settings_refuse_a_horizon_of_too_many_steps(
+    horizon_s: Any, dt: float
+) -> None:
+    """Issue #3005: horizon_s / dt overflowing a float is refused when the
+    settings are built, not as an OverflowError when the workers start."""
+    message = "horizon_s / dt must be finite"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        cr_session.CommonRoadSettings(horizon_s=horizon_s, dt=dt)
+    before = cr_session.commonroad_settings()
+    with pytest.raises(ValueError, match=re.escape(message)):
+        cr_session.configure_commonroad_metrics(horizon_s=horizon_s, dt=dt)
+    assert cr_session.commonroad_settings() is before
+
+
+def test_the_settings_keep_a_large_finite_horizon() -> None:
+    """Issue #3005: a large horizon whose steps still fit a float is kept."""
+    settings = cr_session.CommonRoadSettings(horizon_s=1e200, dt=1e-10)
+    assert settings.worker_settings()["horizon_steps"] > 1e200
+
+
 def test_numpy_settings_reach_the_worker_as_json() -> None:
     """A numpy scalar (a sweep's draw) is kept as a Python float, so the
     worker's ``init`` request, which is JSON, can be sent."""
