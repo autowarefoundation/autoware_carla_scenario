@@ -107,6 +107,15 @@ class AccelerationCondition(CompositionCondition):
         self._walker_reads.clear()
         super().close()
 
+    def reset(self) -> None:
+        """Forget the walkers measured, then reset the guards
+        (:meth:`CompositionCondition.reset`): a repeating action resets its
+        *until* for each of its runs, and a walker last read before the
+        action stood by would be measured across that wait."""
+        self._velocities.clear()
+        self._walker_reads.clear()
+        super().reset()
+
     def get_details(self) -> dict[str, Any]:
         details = super().get_details()
         details.update(

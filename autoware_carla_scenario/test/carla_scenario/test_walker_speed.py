@@ -319,6 +319,94 @@ def test_a_condition_registered_once_measures_each_run_afresh() -> None:
     assert condition._measure(world, 30.0) is None  # type: ignore[arg-type]
 
 
+def _walker_readers() -> list[Any]:
+    """One of each condition that measures a walker's velocity."""
+    from autoware_carla_scenario.conditions.composition.acceleration import (
+        AccelerationCondition,
+        AccelerationDirection,
+    )
+
+    return [
+        speed_module.SpeedCondition(
+            "walker", 0.5, ComparisonRule.LESS_THAN, label="speed"
+        ),
+        AccelerationCondition(
+            "walker",
+            0.0,
+            ComparisonRule.GREATER_THAN_OR_EQUAL,
+            direction=AccelerationDirection.MAGNITUDE,
+            label="accel",
+        ),
+        RelativeSpeedCondition(
+            "walker", EGO_ROLE_NAME, 0.0, ComparisonRule.LESS_THAN, label="rel"
+        ),
+        TimeHeadwayCondition(
+            "walker", EGO_ROLE_NAME, 100.0, ComparisonRule.LESS_THAN, label="hw"
+        ),
+        TimeToCollisionCondition(
+            "walker", EGO_ROLE_NAME, 100.0, ComparisonRule.LESS_THAN, label="ttc"
+        ),
+    ]
+
+
+@pytest.mark.parametrize("index", range(5))
+def test_a_reset_forgets_the_walkers_measured(index: int) -> None:
+    """reset() forgets the walkers as close() does: a repeating action resets
+    its *until* for each run without closing it, and a walker last read
+    before the wait would be measured across it."""
+    world, _ego, walker = _crossing()
+    condition = _walker_readers()[index]
+    condition.check(world, world.elapsed)
+    _step(world, walker)
+    condition.check(world, world.elapsed)
+    condition.reset()
+    assert condition._velocities._placed == {}
+    if hasattr(condition, "_walker_reads"):
+        assert condition._walker_reads == {}
+
+
+def test_a_repeating_actions_until_does_not_average_over_its_standby() -> None:
+    """``until`` = the walker stops (< 0.5 m/s), on an action that repeats
+    whenever it walks (> 1 m/s).  Its second run starts after the walker
+    stood 9 s: the walker is walking, and the run goes on; measured from
+    where the first run last read it, the walker would read 0.02 m/s and the
+    run would end on its first tick."""
+    from autoware_carla_scenario.action_state import ActionState
+    from autoware_carla_scenario.actions.base import BaseAction
+
+    class _Hold(BaseAction):
+        def execute(self, world: Any) -> None:
+            return None
+
+    walker = _Actor(9107, "walker.pedestrian.0001", (0.0, 0.0), role="ped")
+    world = _World([walker])
+    action = _Hold(
+        "hold",
+        condition=speed_module.SpeedCondition(
+            "ped", 1.0, ComparisonRule.GREATER_THAN, label="walks"
+        ),
+        once=False,
+        until=speed_module.SpeedCondition(
+            "ped", 0.5, ComparisonRule.LESS_THAN, label="stops"
+        ),
+    )
+    action.reset()
+
+    def tick(walking: bool) -> ActionState:
+        _step(world, walker, dx=_STEP_M if walking else 0.0, dy=0.0)
+        action.tick(world, world.elapsed)  # type: ignore[arg-type]
+        return action.state
+
+    states = [tick(True) for _ in range(10)]
+    assert ActionState.RUNNING in states
+    states = [tick(False) for _ in range(180)]  # stops, then stands 9 s
+    assert states[-1] is ActionState.STANDBY
+    states = [tick(True) for _ in range(10)]  # walks again
+    assert ActionState.START_TRANSITION in states
+    assert ActionState.END_TRANSITION not in states
+    assert states[-1] is ActionState.RUNNING
+
+
 # ---------------------------------------------------------------------------
 # The crossing-pedestrian measures
 # ---------------------------------------------------------------------------

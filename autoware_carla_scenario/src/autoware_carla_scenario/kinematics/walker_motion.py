@@ -10,9 +10,12 @@ it through one, and every other actor keeps what CARLA reports.
 
 Each reader keeps its own :class:`WalkerVelocities` (a condition its own, the
 measures theirs), so what one asks does not change what another measures,
-and clears it when its run ends.  A clock that has gone back -- a new run --
-starts over too, and so does a walker teleported (put where its walk starts,
-brought in from under the map): that is no walk to measure.
+and clears it when its run ends (a condition also when it is reset, as a
+repeating action resets its *until* for each of its runs: a walker read
+before the action stood by is not measured across that wait).  A clock that
+has gone back -- a new run -- starts over too, and so does a walker teleported
+(put where its walk starts, brought in from under the map): that is no walk to
+measure.
 """
 
 from __future__ import annotations
