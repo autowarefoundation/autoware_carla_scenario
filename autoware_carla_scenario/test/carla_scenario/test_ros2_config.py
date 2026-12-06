@@ -73,6 +73,18 @@ def test_stale_s_must_be_positive() -> None:
         CommandSourceConfig(name="x", kind="control", topic="/c", stale_s=0.0)
 
 
+def test_stale_s_too_large_for_microseconds_is_rejected() -> None:
+    # Finite, but stale_s * 1e6 overflows to infinity: stale_us would raise
+    # OverflowError on the arbiter's first tick instead of at config load.
+    with pytest.raises(ValueError, match="stale_s must be positive and finite"):
+        CommandSourceConfig.from_mapping(
+            {"name": "x", "kind": "control", "topic": "/c", "stale_s": 1e303}
+        )
+    # A large value that still fits keeps working.
+    source = CommandSourceConfig(name="x", kind="control", topic="/c", stale_s=1e300)
+    assert source.stale_us == int(round(1e300 * 1e6))
+
+
 def test_source_names_must_be_unique() -> None:
     source = CommandSourceConfig(name="x", kind="control", topic="/c")
     with pytest.raises(ValueError, match="unique"):

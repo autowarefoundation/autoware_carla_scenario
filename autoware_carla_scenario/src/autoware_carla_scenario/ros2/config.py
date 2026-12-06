@@ -244,7 +244,10 @@ class CommandSourceConfig:
         # A NaN fails every comparison: a NaN stale_s would pass a `<= 0`
         # check and then never count a command fresh, and a NaN gain makes
         # every command non-finite, so the ego brakes for the whole run.
-        if not math.isfinite(self.stale_s) or self.stale_s <= 0.0:
+        # The product, not stale_s: a finite value above about 1.8e302 (the
+        # float maximum over US_PER_S) overflows to infinity in microseconds,
+        # and stale_us would raise OverflowError on the arbiter's first tick.
+        if not math.isfinite(self.stale_s * US_PER_S) or self.stale_s <= 0.0:
             raise ValueError(
                 f"command source {self.name!r}: stale_s must be positive and "
                 f"finite, got {self.stale_s}"
