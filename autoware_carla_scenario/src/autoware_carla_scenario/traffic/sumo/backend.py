@@ -5658,8 +5658,10 @@ class SumoTrafficBackend(TrafficBackend):
         """Run SUMO alone for a while, holding the run's own vehicles still."""
         if self._context is None:
             return
+        # The nearest whole number of ticks, as a policy's run-up counts its
+        # own: truncated, 0.3 s of 0.05 s ticks (5.999...) ran 5.
         steps = int(
-            self._config.warmup_s / max(self._context.fixed_delta_seconds, 1e-3)
+            round(self._config.warmup_s / max(self._context.fixed_delta_seconds, 1e-3))
         )
         if steps <= 0:
             return

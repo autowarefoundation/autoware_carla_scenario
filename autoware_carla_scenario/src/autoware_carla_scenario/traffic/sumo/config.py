@@ -524,7 +524,9 @@ class SumoBackendConfig:
             bicycles near the ego, and how they ride.  Off by default.
         warmup_s: SUMO seconds simulated when the run starts, before the
             scenario clock, so ambient traffic is already on the road; the
-            scenario's vehicles are held still meanwhile.
+            scenario's vehicles are held still meanwhile.  Run as the
+            nearest whole number of CARLA ticks (``0.3`` is six 0.05 s
+            ticks).
         spawn_radius_m: Mirror only SUMO vehicles this close to the ego into
             CARLA (positive); ``None`` mirrors them wherever they are.
         max_vehicles: Most ambient vehicles mirrored into CARLA at once, the
