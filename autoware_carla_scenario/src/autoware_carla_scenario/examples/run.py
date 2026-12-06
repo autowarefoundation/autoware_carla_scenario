@@ -157,6 +157,7 @@ from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SETTINGS,
     scenario_hash,
 )
+from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
 from autoware_carla_scenario.carla_release import (
     CARLA_LIB_ENV,
@@ -196,7 +197,7 @@ from autoware_carla_scenario.registry import (
     load_scenario_plugins,
     register_conf_dir,
 )
-from autoware_carla_scenario.scenario_runner import _run_file_stem
+from autoware_carla_scenario.scenario_runner import MIN_TICK_RATE_HZ, _run_file_stem
 from autoware_carla_scenario.slurm.stems import sequential_stems
 from autoware_carla_scenario.value_text import shown
 
@@ -1695,23 +1696,39 @@ def _cooldown_seconds(cfg: DictConfig) -> float:
     """``server.cooldown_seconds``, checked: a finite number of seconds, 0 or
     more; absent or null is the default, 2 s -- ``ServerConfig``'s, the
     shipped ``server/localhost.yaml``'s and the docs' (#1267, #2161), not
-    none.  A NaN or negative cooldown used to be read as none.
+    none.  A NaN or negative cooldown used to be read as none, and one too
+    long to wait out in 0.1 s steps (:func:`check_cooldown_seconds`) raised
+    an ``OverflowError`` before the second case.
 
     Raises:
         ValueError: naming the key.
     """
     cooldown = _server_number(cfg, "cooldown_seconds", None, positive=False)
-    return ServerConfig.cooldown_seconds if cooldown is None else cooldown
+    if cooldown is None:
+        return ServerConfig.cooldown_seconds
+    check_cooldown_seconds("server.cooldown_seconds", cooldown)
+    return cooldown
 
 
 def _max_tick_rate_hz(cfg: DictConfig) -> float | None:
     """``server.max_tick_rate_hz``, checked: null (uncapped) or a finite rate
-    above 0.  The runner used to read a NaN or non-positive rate as uncapped.
+    of at least ``MIN_TICK_RATE_HZ`` (1e-9: a slower one's interval
+    overflows time.sleep()).  The runner used to read a NaN or non-positive
+    rate as uncapped.
 
     Raises:
         ValueError: naming the key.
     """
-    return _server_number(cfg, "max_tick_rate_hz", None, positive=True)
+    rate = _server_number(cfg, "max_tick_rate_hz", None, positive=True)
+    if rate is not None and rate < MIN_TICK_RATE_HZ:
+        # Its interval overflows time.sleep() at the second tick, once the
+        # ego is up.
+        value = cfg.server.max_tick_rate_hz
+        raise ValueError(
+            "server.max_tick_rate_hz must be at least 1e-9, one tick every "
+            f"1e9 s (got {shown(value)})"
+        )
+    return rate
 
 
 def _paced(cfg: DictConfig) -> bool:

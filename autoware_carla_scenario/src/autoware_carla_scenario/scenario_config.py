@@ -113,7 +113,8 @@ class ServerConfig:
     #: continuous ``fixed_delta_seconds`` steps.  A client that is slower than
     #: the loop misses ticks and sees the simulation jump instead, which its
     #: own timeout checks read as sensor dropouts.  Capping the rate here
-    #: trades wall-clock time for those clients keeping up.
+    #: trades wall-clock time for those clients keeping up.  A positive rate
+    #: is at least 1e-9 Hz: a slower one's interval overflows time.sleep().
     max_tick_rate_hz: float | None = None
 
     #: ``carla.Weather.FogDensityScale`` for a server the run starts and for
