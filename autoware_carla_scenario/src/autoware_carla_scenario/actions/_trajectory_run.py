@@ -45,9 +45,13 @@ from .base import PATH_AHEAD_STEP_M, BaseAction, TickTiming
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
+    from collections.abc import Callable
+
+    from carla_driver_interface.geometry import Pose as _Pose
     from carla_driver_interface.geometry import Trajectory as _Plan
 
     from ..driver.control import ControlConfig, TrajectoryFollower
+    from ._path_crossing import _SmoothPath
     from ..entity.pedestrian_entity import PedestrianEntity
     from ..traffic.driven import BackendDriven
 
@@ -322,6 +326,8 @@ class TrajectoryRun(BaseAction):
     _speed: float
     _follower: Optional[TrajectoryFollower]
     _rig_offset: float
+    # The rear axle's track along the resolved path, once worked out (_rig_pose).
+    _rear_track: Optional[_SmoothPath]
     _released: bool
     _hidden: bool
     _begun: bool
@@ -449,6 +455,7 @@ class TrajectoryRun(BaseAction):
         self._speed = 0.0
         self._follower = None
         self._rig_offset = 0.0
+        self._rear_track = None
         self._released = False
         self._hidden = False
         self._begun = False
@@ -928,8 +935,8 @@ class TrajectoryRun(BaseAction):
                 ChaosPowertrain.from_physics_control(
                     as_vehicle(actor).get_physics_control()
                 ),
-                self._rig_offset,
             )
+            self._rear_track = None
 
     def _absent(self) -> bool:
         """Whether the trajectory's clock is outside its vertices' times."""
@@ -1125,7 +1132,7 @@ class TrajectoryRun(BaseAction):
             plan,
             # The plan's frame is CARLA's with y flipped: right-handed, as the
             # controller expects.
-            to_local_pose(transform),
+            to_local_pose(transform, self._rig_offset),
             math.hypot(velocity.x, velocity.y),
             tick_seconds(world),
             yaw_rate_rps=-math.radians(angular.z),
@@ -1134,9 +1141,42 @@ class TrajectoryRun(BaseAction):
         )
         as_vehicle(actor).apply_control(command.to_carla_control())
 
+    def _rig_pose(self, distance: float, sample: TrajectorySample) -> "_Pose":
+        """The controller's pose of the vehicle whose origin is *distance* m
+        along the path, at *sample*: its rig's, the rear axle
+        :attr:`_rig_offset` behind, which trails the origin along the path as
+        a trailer does its hitch (:class:`~._path_crossing._SmoothPath`): the
+        rear axle's own track, which pure pursuit then steers the rear axle
+        along, so that the origin keeps to the path -- steering the rear axle
+        along the origin's path put the origin 0.1-0.17 m outside a junction's
+        8 m corner."""
+        from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+
+        if self._rig_offset == 0.0:
+            return Pose.from_xyz_yaw(
+                sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
+            )
+        from ._path_crossing import _SmoothPath  # noqa: PLC0415
+
+        if self._rear_track is None:
+            resolved = self._resolved
+            assert resolved is not None
+            self._rear_track = _SmoothPath(
+                [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
+                -self._rig_offset,
+            )
+        track: _SmoothPath = self._rear_track
+        if track.length <= 0.0 or len(track.points) < 3:
+            yaw = math.radians(sample.yaw)
+            hx, hy = math.cos(yaw), math.sin(yaw)
+        else:
+            _x, _y, hx, hy = track.body_pose(min(max(distance, 0.0), track.length))
+        x = sample.x + self._rig_offset * hx
+        y = sample.y + self._rig_offset * hy
+        return Pose.from_xyz_yaw(x, -y, sample.z, -math.atan2(hy, hx))
+
     def _plan(self, here: float) -> "_Plan":
         """The path ahead of *here*, timed on the scenario clock, for the controller."""
-        from carla_driver_interface.geometry import Pose  # noqa: PLC0415
         from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
 
         ramp = self._ramp
@@ -1166,9 +1206,7 @@ class TrajectoryRun(BaseAction):
                 stamp_us = previous_us + 1
             plan.append(
                 stamp_us,
-                Pose.from_xyz_yaw(
-                    sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
-                ),
+                self._rig_pose(distance, sample),
             )
             previous_us = stamp_us
             distance += step
@@ -1227,7 +1265,7 @@ class TrajectoryRun(BaseAction):
             else:
                 seconds: float = took
                 stamps.append(min(ramp.start + seconds, now + _PLAN_FAR_S))
-        return _stamped_plan(resolved, distances, stamps)
+        return _stamped_plan(resolved, distances, stamps, self._rig_pose)
 
     def _pace(self) -> float:
         """The speed (m/s) an untimed run goes at now: its speed profile's,
@@ -1736,7 +1774,7 @@ class TrajectoryRun(BaseAction):
         ]
         if stop is not None:
             stamps = _brake_to(stop, distances, stamps)
-        return _stamped_plan(resolved, distances, stamps)
+        return _stamped_plan(resolved, distances, stamps, self._rig_pose)
 
     def _walk_timeline(
         self, world: "carla.World", actor: "carla.Actor", here: float
@@ -1950,12 +1988,14 @@ def _spread(distances: list[float]) -> list[float]:
 
 
 def _stamped_plan(
-    resolved: ResolvedTrajectory, distances: list[float], stamps: list[float]
+    resolved: ResolvedTrajectory,
+    distances: list[float],
+    stamps: list[float],
+    rig_pose: "Callable[[float, TrajectorySample], _Pose]",
 ) -> "_Plan":
     """The controller's plan: the point *distances* along *resolved*, each at
     its scenario-time stamp (s) in *stamps*, one microsecond after the one
-    before where they would not run forward."""
-    from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+    before where they would not run forward, posed by *rig_pose*."""
     from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
 
     plan = Plan.empty()
@@ -1965,10 +2005,7 @@ def _stamped_plan(
         stamp_us = int(round(stamp * 1e6))
         if previous_us is not None and stamp_us <= previous_us:
             stamp_us = previous_us + 1
-        plan.append(
-            stamp_us,
-            Pose.from_xyz_yaw(sample.x, -sample.y, sample.z, -math.radians(sample.yaw)),
-        )
+        plan.append(stamp_us, rig_pose(distance, sample))
         previous_us = stamp_us
     return plan
 
