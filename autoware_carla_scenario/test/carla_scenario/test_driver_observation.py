@@ -252,6 +252,21 @@ def test_carla_0_9_wheel_positions_give_the_offset() -> None:
     assert rear_axle_offset(actor) == pytest.approx(-1.5)
 
 
+def test_carla_1_0_wheel_locations_in_metres_give_the_offset() -> None:
+    """CARLA 1.0 names it ``location`` and reports world metres: a
+    vehicle.mini.cooper at x = 590 has its rear wheels 1.626 m behind it,
+    where read as centimetres they were 584 m off and the box (1.138 m)
+    stood in for them."""
+    actor = _actor(_transform(x=590.0))
+    actor.get_physics_control.return_value = SimpleNamespace(
+        wheels=_rear_wheels(
+            position=None, location=SimpleNamespace(x=588.374, y=0.913, z=0.3)
+        )
+    )
+    actor.bounding_box.extent.x = 2.276
+    assert rear_axle_offset(actor) == pytest.approx(-1.626)
+
+
 def test_a_wheel_without_a_position_reads_its_location() -> None:
     actor = _actor(_transform(x=10.0))
     actor.get_physics_control.return_value = SimpleNamespace(
