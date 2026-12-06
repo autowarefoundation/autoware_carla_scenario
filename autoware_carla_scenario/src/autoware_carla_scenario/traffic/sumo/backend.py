@@ -112,14 +112,18 @@ import math
 import random
 import subprocess
 from pathlib import Path
-from typing import IO, Any, ClassVar, Collection, Optional, Union
+from typing import IO, Any, ClassVar, Collection, Optional
 
 from ...constants import EGO_ROLE_NAME
 from ...entity_role import canonical_role_name
 from ...coordinate.map_manager import run_carla_map
 from ...utils.clearance import HIDDEN_BELOW_M, actor_box_centre
 from ...utils.traffic_light import traffic_light_state_name
-from ...utils.vehicles import apply_physics_control, is_emergency_vehicle_type
+from ...utils.vehicles import (
+    apply_physics_control,
+    is_emergency_vehicle_type,
+    wheel_unit_scale,
+)
 from ...visibility import world_visibility
 from ...seed import SUMO_PARAMETERS_STREAM, SUMO_ROUTES_STREAM, derived_seed
 from ...world_reset import episode_of
@@ -146,11 +150,13 @@ from ..parameters import (
     PedestrianParameters,
     VehicleParameters,
 )
-from ..mesoscopic import MesoscopicTraffic
+from ..mesoscopic_engines import (
+    MesoscopicEngineRequest,
+    MesoscopicModel,
+    build_mesoscopic_engine,
+)
 from .mesosim import (
     MesoRoads,
-    SumoMesoscopicTraffic,
-    build_mesoscopic_model,
     drop_traci_connection,
     start_sumo,
     stop_sumo,
@@ -179,6 +185,14 @@ from .geometry import (
     _sumo_velocity as _sumo_velocity,
     _wrap,
     world_opendrive as world_opendrive,
+)
+
+# Re-exported: the lane change a vehicle was asked for, and the lateral
+# limits of a stretched crossing, are the checked .lane_change's.
+from .lane_change import (
+    _CROSSING_LATERAL_ACCEL_MPS2 as _CROSSING_LATERAL_ACCEL_MPS2,
+    _CROSSING_MAX_LATERAL_SPEED_MPS as _CROSSING_MAX_LATERAL_SPEED_MPS,
+    _LaneChangeRequest as _LaneChangeRequest,
 )
 from .network import (
     SignalTable,
@@ -461,49 +475,6 @@ def _runs_along(shape: Any, offset: float, heading: float) -> bool:
     return abs(turn) <= _ROUTE_HEADING_DEG
 
 
-#: Lateral limits of a stretched crossing, m/s and m/s²: high enough that its
-#: length is what sets how fast it crosses (a vehicle's own default to 1 m/s).
-_CROSSING_MAX_LATERAL_SPEED_MPS = 10.0
-_CROSSING_LATERAL_ACCEL_MPS2 = 100.0
-
-
-class _LaneChangeRequest:
-    """A lane change asked for at a given place or over a given length, carried
-    out a step at a time by :meth:`SumoTrafficBackend.tick`."""
-
-    def __init__(
-        self,
-        sumo_id: str,
-        direction: LaneChangeDirection,
-        start_after_m: float,
-        length_m: float,
-        from_m: float,
-        lane_change_mode: int,
-    ) -> None:
-        self.sumo_id = sumo_id
-        self.direction = direction
-        self.start_after_m = start_after_m
-        self.length_m = length_m
-        #: The vehicle's odometer when asked; when crossing started, once it has.
-        self.from_m = from_m
-        #: Its own lane-change mode, to be given back.
-        self.lane_change_mode = lane_change_mode
-        self.started = False
-        self.target_lane = -1
-        #: From the centre of the lane it leaves to that of the one it goes to,
-        #: positive towards the higher lane index (to the left; to the right
-        #: in a left-hand-traffic network), as SUMO's lateral position, m.
-        self.across_m = 0.0
-        #: Where it started, from the centre of the lane it goes to, the same
-        #: way positive, m.
-        self.start_offset_m = 0.0
-        #: Its own lateral limits, to be given back; negative, empty: none kept.
-        self.max_lateral_speed = -1.0
-        self.lateral_accel = ""
-        #: Slowed for something in the way, so to be given its speed back.
-        self.slowed = False
-
-
 class SumoTrafficBackend(TrafficBackend):
     """Traffic driven by SUMO, co-simulated with the CARLA world."""
 
@@ -719,7 +690,7 @@ class SumoTrafficBackend(TrafficBackend):
         #: How often a SUMO vehicle was moved to its car (physics feedback).
         self._feedback_count = 0
         #: With mesoscopic.enabled: the queue model far traffic runs in.
-        self._meso: Optional[Union[MesoscopicTraffic, SumoMesoscopicTraffic]] = None
+        self._meso: Optional[MesoscopicModel] = None
         #: SUMO id -> the scenario entity the queue model holds.
         self._meso_entities: dict[str, Any] = {}
         #: SUMO id -> the blueprint of a mesoscopic entity's actor, and the
@@ -3754,17 +3725,30 @@ class SumoTrafficBackend(TrafficBackend):
             tf = actor.get_transform()
             fwd = tf.get_forward_vector()
 
-            def ahead(w: Any) -> float:
-                # `location` on CARLA 0.10, `position` before; world centimetres.
-                p: Any = getattr(w, "location", None) or getattr(w, "position")
-                return (p.x / 100.0 - tf.location.x) * fwd.x + (
-                    p.y / 100.0 - tf.location.y
+            # `location` on CARLA 1.0 and 0.10, `position` before; world
+            # coordinates, in metres (CARLA 1.0) or centimetres (CARLA 0.9.x,
+            # mini_carla), whichever puts every wheel where a wheel can be.
+            points = [
+                getattr(w, "location", None) or getattr(w, "position")
+                for w in (wheels[0], wheels[1], wheels[2], wheels[3])
+            ]
+            scale = wheel_unit_scale(
+                [(float(p.x), float(p.y), float(p.z)) for p in points],
+                (tf.location.x, tf.location.y, tf.location.z),
+                tf.rotation.yaw,
+                float(actor.bounding_box.extent.y),
+            )
+
+            def ahead(p: Any, scale: float) -> float:
+                return (p.x * scale - tf.location.x) * fwd.x + (
+                    p.y * scale - tf.location.y
                 ) * fwd.y
 
-            front = (ahead(wheels[0]) + ahead(wheels[1])) / 2.0
-            rear = (ahead(wheels[2]) + ahead(wheels[3])) / 2.0
-            if 1.0 < front - rear < length:
-                wheel_base, rear_offset = front - rear, rear
+            if scale is not None:
+                front = (ahead(points[0], scale) + ahead(points[1], scale)) / 2.0
+                rear = (ahead(points[2], scale) + ahead(points[3], scale)) / 2.0
+                if 1.0 < front - rear < length:
+                    wheel_base, rear_offset = front - rear, rear
             max_steer = float(wheels[0].max_steer_angle) or max_steer
             # CARLA 0.10 ships a corrupt speed-based steering curve that cuts the
             # steering angle at driving speeds (the Autoware interface flattens
@@ -4389,9 +4373,11 @@ class SumoTrafficBackend(TrafficBackend):
 
     def _build_mesoscopic(
         self, *, binary: str, step_length: float, types: list[str], out: Path
-    ) -> Union[MesoscopicTraffic, SumoMesoscopicTraffic]:
+    ) -> MesoscopicModel:
         """The mesoscopic model on every road of the network a car may drive:
-        SUMO's own (``engine: sumo``) or the queue model (``engine: queue``)."""
+        the engine ``mesoscopic.engine`` names -- SUMO's own (``sumo``, the
+        default), the queue model (``queue``) or one another package
+        registered (:mod:`..mesoscopic_engines`)."""
         roads = self._meso_roads = MesoRoads(self._net)
         signals: dict[tuple[str, str], list[tuple[str, int]]] = {}
         for edge in self._net.getEdges():
@@ -4405,17 +4391,19 @@ class SumoTrafficBackend(TrafficBackend):
                         )
         self._edge_signals = signals
         assert self._network is not None and self._context is not None
-        return build_mesoscopic_model(
-            self._config.mesoscopic,
-            roads.links,
-            net_file=self._network.net_file,
-            binary=binary,
-            step_length=step_length,
-            seed=self._context.random_seed,
-            log_file=out / "sumo_meso.log",
-            signal_states=self._micro_signal_states,
-            gate=self._meso_gate,
-            additional_files=types,
+        return build_mesoscopic_engine(
+            MesoscopicEngineRequest(
+                config=self._config.mesoscopic,
+                links=roads.links,
+                net_file=self._network.net_file,
+                binary=binary,
+                step_length=step_length,
+                seed=self._context.random_seed,
+                log_file=out / "sumo_meso.log",
+                signal_states=self._micro_signal_states,
+                gate=self._meso_gate,
+                additional_files=tuple(types),
+            )
         )
 
     def _micro_signal_states(self) -> dict[str, str]:
@@ -5693,8 +5681,10 @@ class SumoTrafficBackend(TrafficBackend):
         """Run SUMO alone for a while, holding the run's own vehicles still."""
         if self._context is None:
             return
+        # The nearest whole number of ticks, as a policy's run-up counts its
+        # own: truncated, 0.3 s of 0.05 s ticks (5.999...) ran 5.
         steps = int(
-            self._config.warmup_s / max(self._context.fixed_delta_seconds, 1e-3)
+            round(self._config.warmup_s / max(self._context.fixed_delta_seconds, 1e-3))
         )
         if steps <= 0:
             return

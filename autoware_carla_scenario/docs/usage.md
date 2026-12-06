@@ -1973,7 +1973,7 @@ which also covers the pedestrian who turns back).
 | `scenario.turn_back_ttc_s` | float \| null | null | null | Turn back to the kerb when a vehicle's time to collision with the pedestrian is at most this (s); `null`: not by TTC |
 | `scenario.turn_back_distance_m` | float \| null | null | null | Turn back when a vehicle is at most this far from the pedestrian along the road (m); `null`: not by distance |
 | `scenario.turn_back_within_m` | float | `1.0` | `1.0` | How far onto the road, from the kerb, the pedestrian may be and still turn back (m) |
-| `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint |
+| `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint: a `walker.*` one, or `auto`, `auto:child`, `auto:adult` (anything else is refused) |
 | `scenario.pass_beyond_m` | float | `10.0` | `10.0` | How far past the pedestrian's crossing line, on the ego's own lanelet, the pass point lies (m): at least 3 |
 | `scenario.timeout_seconds` | float | `25.0` | `25.0` | Maximum scenario duration |
 

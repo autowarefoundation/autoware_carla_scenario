@@ -260,6 +260,10 @@ class PedestrianEntityConfig:
             :data:`ANY_WALKER`, :data:`ANY_CHILD` or :data:`ANY_ADULT`: a
             walker of the server, of that age, chosen when it is spawned
             (:func:`resolve_walker_type`).
+
+    Raises:
+        ValueError: For a role name the ego answers to, or a *walker_type*
+            that is none of those (:func:`_check_walker_type`).
     """
 
     role_name: str
@@ -274,6 +278,29 @@ class PedestrianEntityConfig:
         # A pedestrian is never the ego: one named ``Ego``, ``ego`` or
         # ``hero`` would be read as it (#2046).
         _refuse_ego_role_name(self.role_name, "a pedestrian")
+        _check_walker_type(self.walker_type)
+
+
+def _check_walker_type(walker_type: str) -> None:
+    """Refuse a *walker_type* that is neither a ``walker.*`` blueprint id nor
+    :data:`ANY_WALKER`, :data:`ANY_CHILD` or :data:`ANY_ADULT`.
+
+    :meth:`PedestrianEntity.spawn` spawns whatever blueprint the name finds:
+    a ``vehicle.*`` one (``scenario.walker_type=vehicle.tesla.model3``) put a
+    car in the world as the pedestrian, which its walk then sent a
+    ``WalkerControl`` -- a control a vehicle does not take.  The scenario
+    document's validator refuses one for a pedestrian alike.
+
+    Raises:
+        ValueError: naming the walker type.
+    """
+    if walker_type in (ANY_WALKER, ANY_CHILD, ANY_ADULT):
+        return
+    if not str(walker_type).startswith("walker."):
+        raise ValueError(
+            f"pedestrian walker_type must be a walker.* blueprint, or "
+            f"{ANY_WALKER!r}, {ANY_CHILD!r} or {ANY_ADULT!r}; got {walker_type!r}"
+        )
 
 
 class PedestrianEntity(WalkedEntity):

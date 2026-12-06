@@ -72,6 +72,13 @@ HIDDEN_DEPTH_M: float = 500.0
 #: lookahead the controller never looks, and a window keeps a path that passes
 #: the same place twice from being steered towards its other pass.
 _PLAN_HORIZON_M = 60.0
+#: The least lookahead (m) pure pursuit steers a FOLLOW-mode vehicle by (the
+#: driver interface's is 4 m, for a policy's plans).  A path is to be kept
+#: to: pursued 4 m ahead, a car cut into and out of a junction's 8 m corner
+#: by 0.1-0.16 m, which moved a turning Euro NCAP impact by 5 % of its width;
+#: at 2.5 m it keeps within a few centimetres.  Above 4.2 m/s the speed-scaled
+#: lookahead (0.6 s) takes over.
+FOLLOW_MIN_LOOKAHEAD_M: float = 2.5
 #: How far behind the entity (m) the plan starts, so the controller's own
 #: projection onto it has a segment to land on.
 _PLAN_BEHIND_M = 2.0
@@ -232,6 +239,11 @@ class TrajectoryRun(BaseAction):
             action that hands it back to traffic at once (an adversarial
             manoeuvre, :meth:`~autoware_carla_scenario.traffic.driven.BackendDriven.resume_traffic`);
             a walker is stood still either way.
+        stop_for_walkers: In ``FOLLOW`` mode, brake a vehicle for a walker
+            in its way, as the TrafficManager would (default).  ``False``
+            drives it on along the trajectory whatever is in its way: a
+            test's driving robot, which a synchronisation check runs into
+            its target on purpose.
         initial_speed: With *acceleration*, the speed (m/s) the run starts
             the ramp from; ``None`` (default) takes the speed the entity has
             when the run starts.
@@ -283,6 +295,7 @@ class TrajectoryRun(BaseAction):
     _control_config: Optional[ControlConfig]
     _hidden_outside: bool
     _stop_at_end: bool
+    _stop_for_walkers: bool
     _given_speed: Optional[float]
     _given_initial: Optional[float]
     _acceleration: Optional[float]
@@ -308,6 +321,7 @@ class TrajectoryRun(BaseAction):
     _distance: float
     _speed: float
     _follower: Optional[TrajectoryFollower]
+    _rig_offset: float
     _released: bool
     _hidden: bool
     _begun: bool
@@ -332,6 +346,7 @@ class TrajectoryRun(BaseAction):
         stop_at_end: bool = True,
         initial_speed: Optional[float] = None,
         acceleration: Optional[float] = None,
+        stop_for_walkers: bool = True,
     ) -> None:
         if hidden_outside_trajectory and (
             time_reference is None
@@ -403,6 +418,7 @@ class TrajectoryRun(BaseAction):
         self._control_config = control_config
         self._hidden_outside = hidden_outside_trajectory
         self._stop_at_end = stop_at_end
+        self._stop_for_walkers = bool(stop_for_walkers)
         self._given_speed = None if speed is None else float(speed)
         self._given_initial = None if initial_speed is None else float(initial_speed)
         self._acceleration = None if acceleration is None else float(acceleration)
@@ -432,6 +448,7 @@ class TrajectoryRun(BaseAction):
         self._distance = 0.0
         self._speed = 0.0
         self._follower = None
+        self._rig_offset = 0.0
         self._released = False
         self._hidden = False
         self._begun = False
@@ -865,13 +882,36 @@ class TrajectoryRun(BaseAction):
             )
             from ..utils.powertrain import ChaosPowertrain  # noqa: PLC0415
 
+            from ..driver.observation import (  # noqa: PLC0415
+                rear_axle_offset,
+                wheelbase,
+            )
+
+            # Pure pursuit steers from the rear axle, with the vehicle's own
+            # wheelbase, and the speed is tracked at its origin: from the
+            # origin, with a wheelbase not its own, a car cut a junction's
+            # 8 m corners by half a metre.
+            self._rig_offset = rear_axle_offset(actor)
             config = self._control_config
             if config is None:
                 # A timed trajectory is a clock to keep, not a plan's speeds.
                 # Its crawling pull-aways need the MKZ's 0.25 throttle floor.
-                config = ControlConfig(
-                    longitudinal_controller="time_indexed", throttle_deadband=0.25
-                )
+                # A path to keep to, not a plan to smooth: pursued at least
+                # FOLLOW_MIN_LOOKAHEAD_M ahead, not the driver's 4 m.
+                base = wheelbase(actor)
+                if base is None:
+                    config = ControlConfig(
+                        longitudinal_controller="time_indexed",
+                        throttle_deadband=0.25,
+                        min_lookahead_m=FOLLOW_MIN_LOOKAHEAD_M,
+                    )
+                else:
+                    config = ControlConfig(
+                        longitudinal_controller="time_indexed",
+                        throttle_deadband=0.25,
+                        wheelbase_m=base,
+                        min_lookahead_m=FOLLOW_MIN_LOOKAHEAD_M,
+                    )
             elif config.longitudinal_controller != "time_indexed":
                 logger.warning(
                     "%s: '%s' follows %r with the %s longitudinal "
@@ -888,6 +928,7 @@ class TrajectoryRun(BaseAction):
                 ChaosPowertrain.from_physics_control(
                     as_vehicle(actor).get_physics_control()
                 ),
+                self._rig_offset,
             )
 
     def _absent(self) -> bool:
@@ -1069,7 +1110,9 @@ class TrajectoryRun(BaseAction):
             gear = control.gear
         except AttributeError:
             gear = 0
-        if _walker_in_way(actor, transform, math.hypot(velocity.x, velocity.y)):
+        if self._stop_for_walkers and _walker_in_way(
+            actor, transform, math.hypot(velocity.x, velocity.y)
+        ):
             # A walker in its way: stopped for, as the TrafficManager would.
             import typesafe_carla.carla as carla  # noqa: PLC0415
 
@@ -1337,6 +1380,10 @@ class TrajectoryRun(BaseAction):
             profile: SpeedRamp = ramp
             pace = profile.speed_at(at)
         return (left, pace, off)
+
+    def _places_its_entity(self) -> bool:
+        """``POSITION`` mode places the entity on the path every tick."""
+        return self._following_mode is TrajectoryFollowingMode.POSITION
 
     def _path_ahead(self, at: float) -> list[tuple[float, float]]:
         """The run's path from where the entity is on it at scenario time

@@ -85,7 +85,7 @@ Run a scenario against the bundled nishishinjuku map. Its OpenDRIVE file,
 `data/nishishinjuku_carla.xodr`, is committed next to the Lanelet2 one; it was
 generated with the `convert` CLI of
 [autoware_lanelet2_to_opendrive](https://github.com/autowarefoundation/autoware_lanelet2_to_opendrive)
-v2.63.2 (`map=nishishinjuku target=carla`), which this repository does not
+v2.63.5 (`map=nishishinjuku target=carla`), which this repository does not
 install:
 
 ```bash

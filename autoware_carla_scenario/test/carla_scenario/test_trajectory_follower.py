@@ -107,6 +107,23 @@ def test_steering_accounts_for_the_ego_pose() -> None:
     assert command.steer < 0.0
 
 
+def test_pursuit_from_the_rear_axle_is_pursuit_from_a_pose_there() -> None:
+    """``pursuit_origin_m``: steering from 1.2 m behind the pose given (a
+    centre-origin car's rear axle) is steering from a pose 1.2 m back."""
+    config = ControlConfig(max_steer_rate=100.0)
+    plan = _arc(20.0, 6.0)
+    from_axle = TrajectoryFollower(config, mkz_powertrain(), -1.2).step(
+        plan, Pose.from_xyz_yaw(1.2, 0.0, 0.0, 0.0), 6.0, _DT_S
+    )
+    from_there = _follower(config).step(plan, Pose.identity(), 6.0, _DT_S)
+    assert from_axle.steer == pytest.approx(from_there.steer, abs=1e-9)
+
+
+def test_a_pursuit_origin_must_be_finite() -> None:
+    with pytest.raises(ValueError, match="pursuit_origin_m"):
+        TrajectoryFollower(ControlConfig(), mkz_powertrain(), math.nan)
+
+
 def test_points_behind_the_vehicle_are_ignored() -> None:
     """A plan starting behind the rig origin must not fold the steering backwards."""
     follower = _follower()

@@ -117,7 +117,9 @@ class _Actor:
         return carla.Vector3D(self.vx, self.vy, 0.0)
 
     def get_angular_velocity(self) -> carla.Vector3D:
-        return carla.Vector3D(0.0, 0.0, 0.0)
+        # Its yaw rate (deg/s, CARLA's sign: a growing yaw), which the
+        # controller's yaw-rate trim reads.
+        return carla.Vector3D(0.0, 0.0, getattr(self, "yaw_rate", 0.0))
 
     def get_control(self) -> Any:
         return self.control
@@ -155,18 +157,25 @@ class _Actor:
         if not self.physics:
             return
         if driven:
-            # A kinematic bicycle on the MKZ's pedals: CARLA steers positive
-            # right, which is a growing (clockwise) yaw.
+            # A kinematic bicycle on the MKZ's pedals, about its box's centre
+            # (CARLA's origin) with its rear axle half the box behind (where
+            # rear_axle_offset puts it): the centre moves at the slip angle
+            # off its heading.  CARLA steers positive right, which is a
+            # growing (clockwise) yaw.
             accel = self.powertrain.acceleration(
                 self.speed, self.control.throttle, self.control.brake, 1
             )
             self.speed = max(0.0, self.speed + accel * dt)
             angle = steer_angle(self.control.steer, self.config)
-            self.yaw += math.degrees(
-                self.speed / self.config.wheelbase_m * math.tan(angle) * dt
+            base = self.config.wheelbase_m
+            slip = math.atan(self.bounding_box.extent.x / 2.0 / base * math.tan(angle))
+            self.yaw_rate = math.degrees(
+                self.speed * math.cos(slip) / base * math.tan(angle)
             )
-            self.vx = self.speed * math.cos(math.radians(self.yaw))
-            self.vy = self.speed * math.sin(math.radians(self.yaw))
+            self.yaw += self.yaw_rate * dt
+            heading = math.radians(self.yaw) + slip
+            self.vx = self.speed * math.cos(heading)
+            self.vy = self.speed * math.sin(heading)
         self.x += self.vx * dt
         self.y += self.vy * dt
 
@@ -700,7 +709,9 @@ class TestFollow:
         # the arrival band of where it ends.
         assert entity.actor.yaw > 60.0
         assert math.hypot(entity.actor.x - 40.0, entity.actor.y - 20.0) < 1.5
-        assert worst < 1.0
+        # Pursued from its rear axle with its centre on the path: within a
+        # few decimetres round the bend (from its centre it cut 0.4 m in).
+        assert worst < 0.3
         assert entity.actor.control.brake == 1.0
 
     def test_a_timed_stop_lasts_its_time_not_its_distance(
@@ -765,6 +776,23 @@ class TestFollow:
         assert entity.actor.control.brake == 1.0
         assert entity.actor.control.throttle == 0.0
         assert entity.actor.speed < 5.0
+
+    def test_told_not_to_it_drives_on_through_a_walker(
+        self, entity: _Entity, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # stop_for_walkers=False: a test's driving robot, run into its
+        # target on purpose, keeps its pace with a walker in its way.
+        monkeypatch.setattr(_trajectory_run, "_walker_in_way", lambda *a: True)
+        entity.actor.vx = entity.actor.speed = 5.0
+        action = _route(
+            "npc1",
+            _line(length=200.0, duration=None),
+            mode=RoutingMode.FOLLOW,
+            stop_for_walkers=False,
+        )
+        _run(action, entity.actor, 10 * _DT, driven=True)
+        assert entity.actor.control.brake < 1.0
+        assert entity.actor.speed == pytest.approx(5.0, abs=0.5)
 
 
 # ---------------------------------------------------------------------------

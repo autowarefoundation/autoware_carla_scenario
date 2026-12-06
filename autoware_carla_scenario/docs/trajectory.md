@@ -347,6 +347,19 @@ only after the end leaves the entity held there.
 hands it straight back to traffic, as the adversarial actions do
 (`resume_traffic`).
 
+A vehicle driven in `FOLLOW` mode is steered by pure pursuit from its rear
+axle (`rear_axle_offset`), with its own wheelbase (from its wheels'
+positions, when no `control_config` is given) and at least 2.5 m ahead
+(`FOLLOW_MIN_LOOKAHEAD_M`; a policy's plans are pursued 4 m ahead), its
+speed tracked at its origin, so that its origin keeps to the path: steered from the origin with a
+2.8 m wheelbase, a car cut a junction's corners by half a metre.
+
+A vehicle driven in `FOLLOW` mode brakes for a walker in its way, as the
+TrafficManager would. `stop_for_walkers=False` (an extension; the card's *Stop
+for walkers*) drives it on along its path whatever is in its way: a test's
+driving robot, which a synchronisation check runs into its target on purpose
+(Euro NCAP's `vut_reacts=0`), at its speed, whatever drives the traffic.
+
 `RoutingAction` routes an entity that is in the scene; it does not bring one
 in or take it out (`appear_on_start` and `hidden_outside_trajectory` are gone
 from it as of 1.0).  A road user that enters a recording late is spawned
@@ -622,7 +635,14 @@ scene (the partner's path is found as for `PATHS_CROSS`), the action solves
 `partner_ref(s_p) == actor_ref(s_a)`: each body posed on its path at path
 distance `s`, heading the path's tangent there (smooth along a polyline:
 each vertex's tangent the bisector of its segments, blended between them),
-its reference point placed in that frame. The two reference curves are
+its reference point placed in that frame. A vehicle that is driven rather
+than placed on its path (any run but a `POSITION` one: its traffic backend,
+a policy, `FOLLOW` mode) heads from its rear axle, `r` behind its origin
+(`rear_axle_offset`), to its origin, the axle trailing the origin along the
+path as a trailer does its hitch (a tractrix): short of a curve's tangent by
+its slip angle, about `atan(r * curvature)`, and still turning in out of the
+curve. It is posed so: on a junction's 8 m corner a turning car's front is
+half a metre off a tangent-headed one's, 20 % of its width. The two reference curves are
 sampled every 0.5 m and crossed as polylines, the first crossing along the
 partner's path (ahead of both) refined by Newton's method on the exact
 poses; reference points that never meet are met where they come closest,

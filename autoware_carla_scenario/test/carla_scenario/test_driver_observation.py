@@ -252,6 +252,82 @@ def test_carla_0_9_wheel_positions_give_the_offset() -> None:
     assert rear_axle_offset(actor) == pytest.approx(-1.5)
 
 
+def test_carla_1_0_wheel_locations_in_metres_give_the_offset() -> None:
+    """CARLA 1.0 names it ``location`` and reports world metres: a
+    vehicle.mini.cooper at x = 590 has its rear wheels 1.626 m behind it,
+    where read as centimetres they were 584 m off and the box (1.138 m)
+    stood in for them."""
+    actor = _actor(_transform(x=590.0))
+    actor.get_physics_control.return_value = SimpleNamespace(
+        wheels=_rear_wheels(
+            position=None, location=SimpleNamespace(x=588.374, y=0.913, z=0.3)
+        )
+    )
+    actor.bounding_box.extent.x = 2.276
+    assert rear_axle_offset(actor) == pytest.approx(-1.626)
+
+
+@pytest.mark.parametrize("y", [0.0, 300.0])
+@pytest.mark.parametrize("x", [1.47, 1.53])
+def test_centimetres_in_the_band_are_not_read_as_metres(x: float, y: float) -> None:
+    """A centimetre server (mini_carla, CARLA 0.9.x) with the car about 1.5 m
+    from the world origin along its heading: read as metres, the rear wheels'
+    mean forward offset (x - 1.5 m, in centimetres, less x) still lands within
+    5 m of the car (-4.47 m and +1.47 m), but each wheel lands tens of metres
+    or more to its side, so centimetres are taken and the axle is 1.5 m
+    behind (#3043)."""
+    actor = _actor(_transform(x=x, y=y))
+    rear_x_cm = (x - 1.5) * 100.0
+    actor.get_physics_control.return_value = SimpleNamespace(
+        wheels=[
+            SimpleNamespace(position=SimpleNamespace(x=1.0, y=1.0, z=1.0)),
+            SimpleNamespace(position=SimpleNamespace(x=1.0, y=1.0, z=1.0)),
+            SimpleNamespace(
+                position=None,
+                location=SimpleNamespace(x=rear_x_cm, y=y * 100.0 - 80.0, z=30.0),
+            ),
+            SimpleNamespace(
+                position=None,
+                location=SimpleNamespace(x=rear_x_cm, y=y * 100.0 + 80.0, z=30.0),
+            ),
+        ]
+    )
+    actor.bounding_box.extent.x = 2.3
+    actor.bounding_box.extent.y = 0.9
+    assert rear_axle_offset(actor) == pytest.approx(-1.5)
+
+
+def test_the_wheelbase_is_between_the_axles_in_either_unit() -> None:
+    """vehicle.mini.cooper on CARLA 1.0: front axle 1.37 m ahead, rear 1.626
+    m behind, in world metres -- or the same in CARLA 0.9.x's centimetres."""
+    from autoware_carla_scenario.driver.observation import wheelbase
+
+    def car(scale: float) -> MagicMock:
+        actor = _actor(_transform(x=590.0))
+        front = SimpleNamespace(
+            location=SimpleNamespace(x=591.37 * scale, y=0.9 * scale, z=0.3 * scale)
+        )
+        rear = SimpleNamespace(
+            location=SimpleNamespace(x=588.374 * scale, y=0.9 * scale, z=0.3 * scale)
+        )
+        actor.get_physics_control.return_value = SimpleNamespace(
+            wheels=[front, front, rear, rear]
+        )
+        return actor
+
+    assert wheelbase(car(1.0)) == pytest.approx(2.996)
+    assert wheelbase(car(100.0)) == pytest.approx(2.996)
+
+
+def test_zero_wheel_locations_give_no_wheelbase() -> None:
+    from autoware_carla_scenario.driver.observation import wheelbase
+
+    actor = _actor(_transform())
+    wheel = SimpleNamespace(location=SimpleNamespace(x=0.0, y=0.0, z=0.0))
+    actor.get_physics_control.return_value = SimpleNamespace(wheels=[wheel] * 4)
+    assert wheelbase(actor) is None
+
+
 def test_a_wheel_without_a_position_reads_its_location() -> None:
     actor = _actor(_transform(x=10.0))
     actor.get_physics_control.return_value = SimpleNamespace(

@@ -95,6 +95,23 @@ ROUTE_POINT_STEP_M: float = 5.0
 #: along its route first (:class:`FinalApproach`, not stopping), then handed
 #: to the TrafficManager.
 _JUNCTION_MOUTH_M: float = 4.0
+#: How far (m) short of a junction a path point must lie for the
+#: TrafficManager to go through the junction the way the path says.  Its
+#: localization stage uses a path point up once the end of the vehicle's
+#: waypoint buffer comes within sqrt(30) m (5.5 m) of it, and at a junction's
+#: entrance (5 m ahead of the vehicle) it carries the buffer on through the
+#: junction by the first of the junction's ways (``GetNextWaypoint().front()``),
+#: whatever the path says, where the buffer ends short of the junction.  A
+#: last point within 5.5 m of the entry is used up just there, with the buffer
+#: ending at the entry, and the vehicle took the first way: on EuroNcapTrack a
+#: car sent straight across turned left whenever its 5 m points left one
+#: 5.1 m short of the entry (Euro NCAP CCCscp, 2 cells of 33).  With none this
+#: near, the next point is the one on the road out by then.
+_JUNCTION_APPROACH_CLEAR_M: float = 10.0
+#: Spacing (m) of the look along the lane for a junction ahead of a point.
+_JUNCTION_APPROACH_STEP_M: float = 1.0
+#: How far (m) short of :data:`_JUNCTION_APPROACH_CLEAR_M` the last look is.
+_JUNCTION_APPROACH_EDGE_M: float = 0.01
 
 #: Heading change, in degrees, that each turn amounts to.  CARLA's yaw is
 #: left-handed and clockwise-positive seen from above.
@@ -2706,23 +2723,88 @@ def _beyond_goal(
 def _clear_of_junctions(
     carla_map: "carla.Map", path: List["carla.Location"]
 ) -> List["carla.Location"]:
-    """*path* without its points in a junction or next to one.
+    """*path* without its points in a junction, next to one, or less than
+    :data:`_JUNCTION_APPROACH_CLEAR_M` short of a junction the path goes on
+    into.
 
     The TrafficManager takes a junction's way out whose road is the road of
     the next point, failing that the one nearest it.  A point in a junction is
     on a road of the junction's own -- or on several, at its edge -- and the
     nearest way out of a junction's middle is any of them; so the next point
-    at a junction has to be on the road out.
+    at a junction has to be on the road out.  And it has to be the next point
+    already when the vehicle reaches the junction's entrance, which a point
+    just short of the entry is not (:data:`_JUNCTION_APPROACH_CLEAR_M`).
+
+    The approach rule serves the junction a path crosses, so it leaves alone
+    the points after the path's last junction point: a path that ends short
+    of a junction (or has none) keeps its points up to its goal, and is not
+    taken for one that ends in a junction -- past its goal the TrafficManager
+    picks its own way anyway, so dropping them would only end the route early
+    or empty it.  And it gives way to the first
+    rule: where it would leave no point on the road between two junctions
+    the path crosses (a road of 10-20 m), the first point there that is not
+    next to a junction stays.  That point is short of the second junction,
+    where the TrafficManager may use it up and plan on by the junction's
+    first way -- a chance of a wrong turn there; without it the next point
+    after the first junction lies beyond the second, and the TrafficManager
+    leaves the first by the nearest way out, a wrong turn there for sure.
     """
     inside: List[bool] = []
+    approaching: List[bool] = []
     for location in path:
         found = carla_map.get_waypoint(location)
         inside.append(found is not None and found.is_junction)
+        approaching.append(
+            found is not None
+            and not found.is_junction
+            and _junction_ahead(found, _JUNCTION_APPROACH_CLEAR_M)
+        )
+    count = len(path)
+    # Whether a point of the path after this one is in a junction.
+    crossing: List[bool] = [False] * count
+    later = False
+    for i in range(count - 1, -1, -1):
+        crossing[i] = later
+        later = later or inside[i]
+    apart: List[bool] = []
+    kept: List[bool] = []
+    for i in range(count):
+        apart.append(not any(inside[max(0, i - 1) : i + 2]))
+        kept.append(apart[i] and not (approaching[i] and crossing[i]))
+    # The road out of each junction the path crosses keeps a point.
+    for i in range(1, count):
+        if not inside[i - 1] or inside[i]:
+            continue
+        end = i
+        while end < count and not inside[end]:
+            end += 1
+        if end < count and not any(kept[i:end]):
+            for j in range(i, end):
+                if apart[j]:
+                    kept[j] = True
+                    break
     clear: List["carla.Location"] = []
     for i, location in enumerate(path):
-        if not any(inside[max(0, i - 1) : i + 2]):
+        if kept[i]:
             clear.append(location)
     return clear
+
+
+def _junction_ahead(waypoint: "carla.Waypoint", distance: float) -> bool:
+    """Whether a junction begins less than *distance* ahead of *waypoint*
+    along its lane (any of the lanes it leads on to), looked at every
+    :data:`_JUNCTION_APPROACH_STEP_M` and just short of *distance*."""
+    looks: List[float] = []
+    ahead = _JUNCTION_APPROACH_STEP_M
+    while ahead < distance - _JUNCTION_APPROACH_EDGE_M:
+        looks.append(ahead)
+        ahead += _JUNCTION_APPROACH_STEP_M
+    looks.append(distance - _JUNCTION_APPROACH_EDGE_M)
+    for ahead in looks:
+        for following in waypoint.next(ahead):
+            if following.is_junction:
+                return True
+    return False
 
 
 def _frame_of(world: "carla.World") -> int:

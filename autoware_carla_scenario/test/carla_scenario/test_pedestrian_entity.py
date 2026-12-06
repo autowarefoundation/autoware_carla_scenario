@@ -118,6 +118,36 @@ class TestWhatAPedestrianMayDo:
 
 
 class TestSpawning:
+    @pytest.mark.parametrize(
+        "walker_type", ["vehicle.tesla.model3", "static.prop.trafficcone01", ""]
+    )
+    def test_a_walker_type_that_is_no_walker_is_refused(self, walker_type: str) -> None:
+        """``scenario.walker_type=vehicle.tesla.model3`` was spawned as the
+        pedestrian -- a car its walk then sent a WalkerControl -- while the
+        document validator refuses a vehicle blueprint for a pedestrian."""
+        with pytest.raises(ValueError, match="walker_type"):
+            PedestrianEntityConfig(
+                role_name="walker1",
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=1.0, y=2.0, z=0.0))
+                ),
+                walker_type=walker_type,
+            )
+
+    @pytest.mark.parametrize(
+        "walker_type",
+        ["walker.pedestrian.0015", "auto", "auto:child", "auto:adult"],
+    )
+    def test_a_walker_or_an_auto_walker_type_is_taken(self, walker_type: str) -> None:
+        config = PedestrianEntityConfig(
+            role_name="walker1",
+            spawn_location=SpawnTransform(
+                carla.Transform(carla.Location(x=1.0, y=2.0, z=0.0))
+            ),
+            walker_type=walker_type,
+        )
+        assert config.walker_type == walker_type
+
     def test_the_walker_is_lifted_clear_of_the_ground(self) -> None:
         """A walker flush with the surface is refused as colliding with it."""
         world = MagicMock()

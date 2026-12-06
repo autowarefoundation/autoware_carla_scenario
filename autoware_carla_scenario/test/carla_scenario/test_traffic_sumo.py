@@ -395,6 +395,33 @@ class _QueueModel:
         del self.max_speed[sumo_id]
 
 
+@pytest.mark.parametrize(
+    ("warmup_s", "tick_s", "ticks"),
+    [(0.3, 0.05, 6), (2.3, 0.05, 46), (0.7, 0.1, 7), (30.0, 0.05, 600)],
+)
+def test_the_warm_up_runs_as_many_ticks_as_warmup_s_says(
+    warmup_s: float, tick_s: float, ticks: int
+) -> None:
+    """``warmup_s`` over the tick is a whole number of ticks that floating
+    point puts just under it (0.3 / 0.05 is 5.999...): truncated, the warm-up
+    ran a tick short of what it was set to."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(
+        SumoBackendConfig(warmup_s=warmup_s, traffic_light_authority="none")
+    )
+    backend._context = TrafficContext(fixed_delta_seconds=tick_s)
+    backend._traci = SimpleNamespace()
+    steps: list[int] = []
+    backend._push_external = lambda: None  # type: ignore[method-assign]
+    backend._push_walkers = lambda world: None  # type: ignore[method-assign]
+    backend._step_sumo = lambda world: steps.append(1)  # type: ignore[method-assign]
+    backend._sync_ambient = lambda world: None  # type: ignore[method-assign]
+    backend._sync_persons = lambda world: None  # type: ignore[method-assign]
+    backend._warm_up(SimpleNamespace())
+    assert len(steps) == ticks
+
+
 def _fogged_backend() -> tuple[Any, _HeldVehicles, _QueueModel, SimpleNamespace]:
     """A SUMO backend over the fakes, and a world whose visibility is set."""
     from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
@@ -4060,6 +4087,66 @@ def test_the_estimated_rear_axle_is_measured_from_the_origin(
     assert state["wheel_base"] == pytest.approx(0.58 * 4.6)
 
 
+class _WheeledActor(_FakeActor):
+    """A :class:`_FakeActor` whose physics control reports its wheels'
+    locations: 1.4 m ahead of and behind its origin, 0.8 m to either side and
+    0.3 m up, in world coordinates times *scale* (1 for metres, 100 for
+    centimetres)."""
+
+    def __init__(self, transform: Any, scale: float) -> None:
+        super().__init__(transform)
+        location, yaw = transform.location, math.radians(transform.rotation.yaw)
+
+        def wheel(forward: float, right: float) -> SimpleNamespace:
+            x = location.x + forward * math.cos(yaw) - right * math.sin(yaw)
+            y = location.y + forward * math.sin(yaw) + right * math.cos(yaw)
+            return SimpleNamespace(
+                location=SimpleNamespace(
+                    x=x * scale, y=y * scale, z=(location.z + 0.3) * scale
+                ),
+                max_steer_angle=60.0,
+            )
+
+        self.physics = SimpleNamespace(
+            wheels=[
+                wheel(1.4, -0.8),
+                wheel(1.4, 0.8),
+                wheel(-1.4, -0.8),
+                wheel(-1.4, 0.8),
+            ],
+            steering_curve=[],
+            torque_curve=[],
+        )
+
+    def get_physics_control(self) -> Any:
+        return self.physics
+
+    def apply_physics_control(self, physics: Any) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "yaw"),
+    [(200.0, 300.0, 0.0), (-50.0, 120.0, 90.0), (1.47, 300.0, 0.0), (1.53, 0.0, 0.0)],
+)
+@pytest.mark.parametrize("scale", [1.0, 100.0])
+def test_the_wheels_give_the_rear_axle_in_metres_or_centimetres(
+    scale: float, x: float, y: float, yaw: float
+) -> None:
+    """CARLA 1.0 reports its wheels in world metres, CARLA 0.9.x and
+    mini_carla in world centimetres: either gives the wheelbase and the rear
+    axle, also where centimetres read as metres would put the rear axle a
+    plausible distance behind (the car about 1.5 m from the world origin
+    along its heading, #3043)."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig())
+    state = backend._geometry(_WheeledActor(_carla_transform(x, y, yaw), scale))
+    assert state["wheel_base"] == pytest.approx(2.8)
+    assert state["rear_offset"] == pytest.approx(-1.4)
+    assert state["max_steer_rad"] == pytest.approx(math.radians(60.0))
+
+
 def test_carla_light_states_reach_sumo_as_typesafe_carla_reports_them() -> None:
     """typesafe_carla's ``TrafficLight.get_state()`` gives a plain int."""
     import typesafe_carla.carla as carla
@@ -4692,13 +4779,13 @@ def test_sumo_gui_opens_no_window_for_the_mesoscopic_model(
     from autoware_carla_scenario.traffic.sumo import backend as backend_module
 
     started: list[str] = []
-    build = backend_module.build_mesoscopic_model
+    build = backend_module.build_mesoscopic_engine
 
-    def recording(*args: Any, **kwargs: Any) -> Any:
-        started.append(kwargs["binary"])
-        return build(*args, **kwargs)
+    def recording(request: Any) -> Any:
+        started.append(request.binary)
+        return build(request)
 
-    monkeypatch.setattr(backend_module, "build_mesoscopic_model", recording)
+    monkeypatch.setattr(backend_module, "build_mesoscopic_engine", recording)
     # A `sumo-gui` and a `sumo` side by side, each the real (headless) sumo:
     # no display here, and libsumo would try sumo-gui's in-process GUI.
     real = backend_module.sumo_home() / "bin" / "sumo"
