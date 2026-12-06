@@ -65,7 +65,7 @@ def check_cooldown_seconds(key: str, seconds: float) -> None:
     if seconds * _COOLDOWN_STEPS_PER_SECOND >= _MAX_COOLDOWN_STEPS:
         raise ValueError(
             f"{key} is too long to wait out, got {seconds}: it is waited in "
-            f"0.1 s steps, at most {_MAX_COOLDOWN_STEPS} of them."
+            f"0.1 s steps, fewer than {_MAX_COOLDOWN_STEPS} of them."
         )
 
 

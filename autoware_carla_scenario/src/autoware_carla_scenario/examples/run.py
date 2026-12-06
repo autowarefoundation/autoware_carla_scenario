@@ -152,12 +152,12 @@ from autoware_carla_scenario.run_outputs import (
 )
 from autoware_carla_scenario.run_timeout import run_timeout_seconds
 from autoware_carla_scenario.scenario_config import EgoVehicleConfig, EntityConfig
-from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SECTIONS,
     SCENARIO_SETTINGS,
     scenario_hash,
 )
+from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
 from autoware_carla_scenario.carla_release import (
     CARLA_LIB_ENV,

@@ -305,11 +305,18 @@ class TestScenarioQueueUnit:
             ScenarioQueue(server=MagicMock(), cooldown_seconds=cooldown)
 
     def test_the_longest_cooldown_taken_can_be_counted(self) -> None:
+        import math
+
         from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 
-        check_cooldown_seconds("cooldown_seconds", 9.2e17)
-        steps = max(1, int(9.2e17 * 10))
+        longest = 9.223372036854775e17  # the largest float * 10 below 2**63 - 1
+        check_cooldown_seconds("cooldown_seconds", longest)
+        steps = max(1, int(longest * 10))
         assert len(range(steps)) == steps
+        with pytest.raises(ValueError, match="too long to wait out"):
+            check_cooldown_seconds(
+                "cooldown_seconds", math.nextafter(longest, math.inf)
+            )
 
     def test_empty_queue_len_is_zero(self) -> None:
         queue = ScenarioQueue()
