@@ -3923,14 +3923,23 @@ the framework, so there is no report to alter. The action raises
   <code>rig_to_camera</code> and the LiDAR sweeps are moved by the offset into the rig.</li>
 </ul>
 <div class="admonition warning">
-<p class="admonition-title">Rear-axle offset on CARLA 0.9.x</p>
-<p>CARLA 0.9.x reports wheel positions in world coordinates and centimetres, so the
-derived offset can land far outside a plausible range. When that happens the value
-falls back to half the bounding box's half-length (<code>-0.5 * extent.x</code>, a quarter
-of the box's length) behind the origin and a warning is logged. A box CARLA
-reports with a NaN or infinite length places the rear axle at the origin
-(<code>0.0</code>), again with a warning. Set <code>driver.rear_axle_offset_m</code> (e.g. <code>-1.4</code>) to
-pin it explicitly.</p>
+<p class="admonition-title">Rear-axle offset on CARLA 0.9.x, 0.10 and 1.0</p>
+<p>The offset is derived from the rear wheels' reported positions, whose unit
+depends on the server: CARLA 1.0 reports them in world coordinates and metres,
+CARLA 0.9.x and mini_carla in world coordinates and centimetres. They are read
+in metres first, then in centimetres, and a unit is taken only when every rear
+wheel lands where a wheel can be in the actor's frame: within 5 m ahead or
+behind, within twice the box's half width (<code>extent.y</code>) to either side, and
+within 3 m above or below. Checking each wheel's whole position, not only the
+axle's forward offset, keeps centimetres from passing as metres where the car
+is about 1.5 m from the world origin along its heading (#3043). CARLA 0.10
+leaves the positions at zero. When no unit fits, or the wheels say nothing, the
+value falls back to half the bounding box's half-length (<code>-0.5 * extent.x</code>, a
+quarter of the box's length) behind the origin, with a warning when the wheels
+were implausible. A box CARLA reports with a NaN or infinite length places the
+rear axle at the origin (<code>0.0</code>), again with a warning. Set
+<code>driver.rear_axle_offset_m</code> (e.g. <code>-1.4</code>) to pin it explicitly. The SUMO
+backend reads its vehicles' wheelbase and rear axle the same way.</p>
 </div>
 <p>Observations are submitted with the ego pose in the <strong>local</strong> frame and velocities in
 the <strong>rig</strong> frame; the route is submitted in the rig frame. The plan comes back in the
@@ -4042,7 +4051,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 18:53:04 UTC"><span class="timeago" datetime="2026-12-06T18:53:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 18:53:04 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 20:19:32 UTC"><span class="timeago" datetime="2026-12-06T20:19:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 20:19:32 UTC">2026-12-06</span>
   </span>
 
     
