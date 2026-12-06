@@ -5277,9 +5277,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-389 of the package's 530
-modules (73%; about 135,000 of
-225,700 lines) are <code>CHECKED</code>: the kinematics, the
+390 of the package's 531
+modules (73%; about 135,100 of
+225,800 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5400,7 +5400,12 @@ and quaternions of its angles, and the check of the ego's rear-axle offset:
 itself, which reads the log's mixed-type records and builds protobuf
 messages, re-exports it), the OSM bytes of a T4Scene's map resource and the
 digest that names them (<code>t4_scene.osm</code>, #2116; <code>t4_scene.map_resource</code>,
-which builds the protobuf <code>MapResource</code>, re-exports them), the file names of a driver policy's map set and the
+which builds the protobuf <code>MapResource</code>, re-exports them), the T4Scene
+contract's codes the converter writes -- a road user's object category, a
+bulb's colour, shape and status, the ego's turn indicator -- and its reading
+of a logged number that may be null (<code>t4_scene.codes</code>; not
+<code>t4_scene.convert</code>, which reads the log's mixed-type records and builds
+protobuf messages, and re-exports them), the file names of a driver policy's map set and the
 id it is written under (<code>driver.hdmap_files</code>, #1728; <code>driver.hdmap_export</code>,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which <code>vehicles</code> entry of <code>environment.rules</code> a vehicle follows
@@ -5442,7 +5447,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 389 CHECKED modules</summary>
+<summary>The 390 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6740,6 +6745,10 @@ with the first paragraph of its docstring:</p>
 <td>Generated protobuf modules for the T4Scene exchange contract (tier4/T4Scene).</td>
 </tr>
 <tr>
+<td><code>t4_scene.codes</code></td>
+<td>The T4Scene contract's codes the converter writes, and how it reads a logged number that may be null (docs/t4_scene.md).</td>
+</tr>
+<tr>
 <td><code>t4_scene.exporter</code></td>
 <td>Each run's trajectory log as a T4Scene, as the run ends (<code>t4scene.enabled</code>).</td>
 </tr>
@@ -7384,7 +7393,7 @@ the first:</p>
 <li><code>t4</code>: hands the world and the sensors to the T4 writer, a Rust extension imported at run time with importlib and held as a module (<code>Any</code>), and keeps NumPy arrays, datetime and threading.Condition waits Codon has no model of; t4.codon models what scenario_runner and scenario_queue use of it</li>
 <li><code>t4_scene.__main__</code>: the scenario-t4scene command: imports t4_scene.convert, which is not checked, and reads <code>parse_args()</code>'s Namespace by attribute (<code>args.step</code>), which Codon cannot type; the logs it converts and the two of one stem it refuses to write into one directory are the checked t4_scene.grid's (<code>trajectory_logs()</code>, <code>stem_collision()</code>)</li>
 <li><code>t4_scene._proto.t4_scene_pb2</code>: imports google.protobuf</li>
-<li><code>t4_scene.convert</code>: reads JSON-lines records of mixed value types (<code>dict[str, Any]</code>, which Codon cannot express) with orjson, imports numpy.typing (<code>NDArray</code>), which Codon's numpy lacks, and builds protobuf messages (t4_scene._proto); its frame math (the map frame's positions and angles, the rotations and quaternions) is the checked t4_scene.frames (#1665), and so is the check of a rear-axle offset (<code>checked_rear_axle_offset()</code>, #1697), which it re-exports for t4_scene.live and t4_scene.__main__; the suffixes of a T4Scene and its map (<code>SCENE_SUFFIX</code>, <code>MAP_SUFFIX</code>) are the checked run_outputs's (#1713); t4_scene.codon models the write_t4_scene() the checked t4_scene.exporter calls</li>
+<li><code>t4_scene.convert</code>: reads JSON-lines records of mixed value types (<code>dict[str, Any]</code>, which Codon cannot express) with orjson, imports numpy.typing (<code>NDArray</code>), which Codon's numpy lacks, and builds protobuf messages (t4_scene._proto); its frame math (the map frame's positions and angles, the rotations and quaternions) is the checked t4_scene.frames (#1665), and so is the check of a rear-axle offset (<code>checked_rear_axle_offset()</code>, #1697), which it re-exports for t4_scene.live and t4_scene.__main__; the suffixes of a T4Scene and its map (<code>SCENE_SUFFIX</code>, <code>MAP_SUFFIX</code>) are the checked run_outputs's (#1713); the contract's codes it writes (a road user's object category, <code>_label()</code>, <code>_VEHICLE</code>, <code>_BICYCLE</code>, <code>_PEDESTRIAN</code>; a bulb's colour, shape and status, <code>_COLORS</code>, <code>_CIRCLE</code>, <code>_STATUSES</code> and the <code>_STATUS_*</code> values; the ego's turn indicator, <code>_TURN_INDICATORS</code>) and its reading of a logged number that may be null (<code>_nullable()</code>, <code>_xyz()</code>) are the checked t4_scene.codes', which it re-exports; t4_scene.codon models the write_t4_scene() the checked t4_scene.exporter calls</li>
 <li><code>t4_scene.live</code>: builds the run's scenes with t4_scene.convert, which is not checked, from a subclass of trajectory_recorder's TrajectoryRecorder (excluded), and imports numpy.typing (<code>NDArray</code>); entity.carla_driver_entity (excluded) is all that uses it</li>
 <li><code>t4_scene.map_resource</code>: builds protobuf messages (t4_scene._proto); the OSM bytes it carries and their digest (<code>local_meters_osm()</code>, <code>resource_digest()</code>, <code>CENTERLINE_INVERTED_TAG</code>) are the checked t4_scene.osm's (#2116), which it re-exports</li>
 <li><code>t4_scene.route</code>: Codon crashes compiling RouteGraph.of(), which builds the lane graph with lanelet2's routing graph (a segmentation fault, or an assertion at translate.cpp:193); imports numpy.typing (<code>NDArray</code>), which Codon's numpy lacks; holds the lane graph as <code>Mapping[int, tuple[int, ...]]</code> attributes; and moves a map's points with <code>Lanelet.resetCache()</code> and <code>LineString3d.__setitem__()</code>, which the lanelet2 model does not declare; t4_scene.convert and t4_scene.live, which are not checked, are all that use it</li>
@@ -9594,7 +9603,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 06:21:52 UTC"><span class="timeago" datetime="2026-12-06T06:21:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 06:21:52 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 07:44:48 UTC"><span class="timeago" datetime="2026-12-06T07:44:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 07:44:48 UTC">2026-12-06</span>
   </span>
 
     
