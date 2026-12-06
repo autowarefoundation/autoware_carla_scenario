@@ -44,13 +44,29 @@ import numpy.typing as npt
 import orjson
 
 from ..atomic_file import write_bytes_atomically
-from ..constants import CARLA_BICYCLE_BLUEPRINTS, FIXED_DELTA_SECONDS
+from ..constants import FIXED_DELTA_SECONDS
 from ..perception_fault import PerceivedCategory, PerceptionFault, t4_label
 from ..rerun import TRAJECTORY_SUFFIX
 from ..run_outputs import T4SCENE_MAP_SUFFIX, T4SCENE_SUFFIX
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes
 from ._proto import t4_scene_pb2 as pb
+
+# The contract's codes and the reading of a nullable number are the checked
+# t4_scene.codes'.
+from .codes import BICYCLE as _BICYCLE  # noqa: F401
+from .codes import CIRCLE as _CIRCLE
+from .codes import COLORS as _COLORS
+from .codes import PEDESTRIAN as _PEDESTRIAN  # noqa: F401
+from .codes import STATUS_OFF as _STATUS_OFF  # noqa: F401
+from .codes import STATUS_ON as _STATUS_ON  # noqa: F401
+from .codes import STATUS_UNKNOWN as _STATUS_UNKNOWN
+from .codes import STATUSES as _STATUSES
+from .codes import TURN_INDICATORS as _TURN_INDICATORS
+from .codes import VEHICLE as _VEHICLE  # noqa: F401
+from .codes import nullable_float as _nullable  # noqa: F401
+from .codes import nullable_xyz as _xyz
+from .codes import object_label as _label
 from .frames import FLIP_Y as _FLIP_Y
 
 # The check of a rear-axle offset is the checked frames's (#1697); live and
@@ -89,23 +105,6 @@ SCENE_SUFFIX = T4SCENE_SUFFIX
 #: Its map, the ``MapResource`` the scene's ``MapReference`` names.
 MAP_SUFFIX = T4SCENE_MAP_SUFFIX
 
-#: The contract's object categories this module writes (``Annotations.labels``).
-_VEHICLE = 1
-_BICYCLE = 6
-_PEDESTRIAN = 7
-#: The contract's bulb colours (``TrafficLights.element_colors``) of CARLA's
-#: light states; any other (``Off``, ``Unknown``) is UNKNOWN, 0.
-_COLORS = {"red": 1, "yellow": 2, "green": 3}
-#: ``TrafficLights.element_shapes``: CARLA's lamp is one round bulb.
-_CIRCLE = 1
-#: ``TrafficLights.element_statuses``.
-_STATUS_UNKNOWN, _STATUS_OFF, _STATUS_ON = 0, 1, 2
-_STATUSES = {**dict.fromkeys(_COLORS, _STATUS_ON), "off": _STATUS_OFF}
-#: The contract's turn indicators (``EgoSequence.turn_indicators``) of the
-#: log's ``turn_indicators`` states.
-_TURN_INDICATORS = {"off": 1, "left": 2, "right": 3, "hazard": 4}
-
-
 #: The ego's ``base_link`` points closer than this to the last one kept are
 #: passed over before its route is walked: a stop would pile them up, and
 #: :meth:`RouteGraph.match` takes a point's heading from its neighbours.
@@ -126,21 +125,6 @@ _FLIP_AXIAL = np.array([-1.0, 1.0, -1.0])
 _NO_STATES = np.zeros((0, 10))
 #: A road user no fault touches: seen, as it is.
 _SEEN = PerceptionFault()
-
-
-def _xyz(values: Sequence[Optional[float]]) -> tuple[float, float, float]:
-    """The first three of *values* as floats, null (an unknown value: the
-    log writes a non-finite one as null) as NaN."""
-    return (
-        _nullable(values[0]),
-        _nullable(values[1]),
-        _nullable(values[2]),
-    )
-
-
-def _nullable(value: Optional[float]) -> float:
-    """*value* as a float, null as NaN."""
-    return float("nan") if value is None else float(value)
 
 
 def _finite_rows(values: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
@@ -591,17 +575,6 @@ def _fill_metadata(scene: pb.T4Scene, log: _Log, stem: str) -> None:
         # as passed.
         passed = log.result.get("passed") is True
         metadata.tags.append("result:passed" if passed else "result:failed")
-
-
-def _label(type_id: str) -> int:
-    """The contract's category of a road user of blueprint *type_id*: a
-    walker a pedestrian, one of CARLA's bicycles a bicycle (as WOSAC tells a
-    cyclist, ``CARLA_BICYCLE_BLUEPRINTS``), any other vehicle a vehicle."""
-    if type_id.startswith("walker."):
-        return _PEDESTRIAN
-    if type_id in CARLA_BICYCLE_BLUEPRINTS:
-        return _BICYCLE
-    return _VEHICLE
 
 
 def _fill_ego(

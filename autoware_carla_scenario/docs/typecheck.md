@@ -2709,7 +2709,12 @@ and quaternions of its angles, and the check of the ego's rear-axle offset:
 itself, which reads the log's mixed-type records and builds protobuf
 messages, re-exports it), the OSM bytes of a T4Scene's map resource and the
 digest that names them (`t4_scene.osm`, #2116; `t4_scene.map_resource`,
-which builds the protobuf `MapResource`, re-exports them), the file names of a driver policy's map set and the
+which builds the protobuf `MapResource`, re-exports them), the T4Scene
+contract's codes the converter writes -- a road user's object category, a
+bulb's colour, shape and status, the ego's turn indicator -- and its reading
+of a logged number that may be null (`t4_scene.codes`; not
+`t4_scene.convert`, which reads the log's mixed-type records and builds
+protobuf messages, and re-exports them), the file names of a driver policy's map set and the
 id it is written under (`driver.hdmap_files`, #1728; `driver.hdmap_export`,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which `vehicles` entry of `environment.rules` a vehicle follows
