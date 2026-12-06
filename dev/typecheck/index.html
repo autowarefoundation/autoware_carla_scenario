@@ -5277,8 +5277,8 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-391 of the package's 532
-modules (73%; about 135,300 of
+392 of the package's 533
+modules (74%; about 135,400 of
 225,900 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
@@ -5375,7 +5375,10 @@ which re-exports them), what the Scenario Editor's map preview answers -- a
 swept spawn's offset for one pick, a lanelet search's and an area's matches,
 what is known about the map without fetching it (<code>editor.preview_results</code>;
 not <code>editor.map_preview</code>, which parses the map and reads the document's
-pydantic models, and re-exports them), where the viewer keeps its
+pydantic models, and re-exports them), where the Scenario Editor loads its map viewer from,
+the viewer layers a lanelet pick may land on and the DOM id of a lanelet
+field's match readout (<code>editor.map_viewer</code>; not the application,
+<code>editor.app</code>, which imports fastapi and re-exports them), where the viewer keeps its
 recordings and its copy of Rerun's web viewer, and which web viewer it picks
 (<code>ui.web_viewer_paths</code>, #1672), and how it puts them in place on disk
 (<code>ui.recording_files</code>, #2124), what the viewer reads off a request and links
@@ -5451,7 +5454,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 391 CHECKED modules</summary>
+<summary>The 392 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6107,6 +6110,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>editor.map_roots</code></td>
 <td>The directories the scenario editor may read a map from, and the checks each map file it reads goes through: inside one of them (the sandbox), a file, and its modification time and size.</td>
+</tr>
+<tr>
+<td><code>editor.map_viewer</code></td>
+<td>The Lanelet2 map viewer the Scenario Editor mounts, and its lanelet picker.</td>
 </tr>
 <tr>
 <td><code>editor.naming</code></td>
@@ -7335,7 +7342,7 @@ the first:</p>
 <li><code>driver.hdmap_export</code>: hands the converter's module around as a value (<code>_import_roadgen()</code> returns it, typed <code>Any</code>, or <code>None</code> beside it) and the map it reads as <code>world_map: Any</code>, which Codon cannot express (the model of <code>roadgen</code>, #2312, declares read_opendrive() and the map's read_warnings(), export_ir() and write_read_trace(), which it calls, but not export_clipgt()); export_map() names its scratch directory <code>with tempfile.TemporaryDirectory(...) as scratch</code>, which Codon binds to the manager, not to the directory's name; _can_export() and _export() test for and call the map's exporter by a name held in a variable, through hasattr() and getattr() (<code>export_{name}</code>), which Codon does not compile; _file_digest() reads the file in chunks with the two-argument <code>iter(callable, sentinel)</code>, and Codon's <code>iter()</code> takes one argument; builds the manifest and its format records as <code>Dict[str, Any]</code> of mixed value types, and _known() reads them as <code>Mapping[str, Any]</code>, which Codon cannot express; the file names of a map set, where each format is written (<code>MAP_FORMATS</code>) and map_id_for() are the checked driver.hdmap_files's (#1728), which it re-exports</li>
 <li><code>driver.renderer</code>: imports carla_driver_interface.protocol (the protobuf messages it builds and reads: CarlaRendererData, CarlaActorState, CarlaWeather, TrafficLight, StopPoint, LidarSweep, the TrafficLightState values, and common_pb2's AABB, DynamicState and Vec3), which its model (geometry only) does not declare; and _weather() reads the weather's fields by a name held in a variable, through getattr(), and passes them to CarlaWeather as ** a dict, neither of which Codon compiles; and the velocity it reports for an actor is a measured Vector3 or CARLA's Vector3D in one conditional expression, which Codon cannot type; which light governs the ego and where it stops for it are the checked driver.stop_lines'</li>
 <li><code>editor</code>: reads <code>parse_args()</code>'s Namespace by attribute (<code>args.host</code>), which Codon cannot type; imports uvicorn and editor.app (fastapi) inside main(), which are not checked</li>
-<li><code>editor.app</code>: imports fastapi and web_guard (fastapi), and authoring.models (pydantic), authoring.hydra_config, authoring.persistence, authoring._builders_generated and editor.service (pydantic, through authoring.models), authoring.registry, trajectory.authoring and editor.forms, and, inside create_app(), editor.routes (fastapi), which are neither checked nor modelled</li>
+<li><code>editor.app</code>: imports fastapi and web_guard (fastapi), and authoring.models (pydantic), authoring.hydra_config, authoring.persistence, authoring._builders_generated and editor.service (pydantic, through authoring.models), authoring.registry, trajectory.authoring and editor.forms, and, inside create_app(), editor.routes (fastapi), which are neither checked nor modelled; where the spawn preview loads the map viewer from (<code>map_viewer_url()</code>, <code>MAP_VIEWER_ENV</code>, <code>DEFAULT_MAP_VIEWER_URL</code>), the viewer layers a lanelet pick may land on (<code>LANELET_PICK_LAYERS</code>) and the DOM id of a lanelet field's match readout (<code>picker_matches_id()</code>) are the checked editor.map_viewer's, which it re-exports</li>
 <li><code>editor.forms</code>: imports trajectory.authoring, authoring.hydra_config (yaml, pydantic) and authoring.registry, which are not checked, and authoring.registry has no model; parses form values typed Any against a FieldSpec (parse_int_list(), parse_value(), parse_params(), parse_records() and _apply_row_op() stay here, and the bools through authoring.registry's read_bool()); the whole numbers it parses, a list field's items and a record list's row count, are the checked editor.form_values's (_parse_list_int(), the split at _LIST_SEPARATORS and the _MAX_RECORDS bound, #2135)</li>
 <li><code>editor.map_preview</code>: imports authoring.models (pydantic) and authoring.hydra_config (yaml, and pydantic through authoring.models), which are not checked and have no model; the directories a map may be read from and the checks each map file goes through (the sandbox, <code>_is_file()</code>, <code>_file_stamp()</code>) are the checked editor.map_roots', which it re-exports; what a preview answers (a swept spawn's offset for one pick, <code>SpawnOffset</code>; a lanelet search's and an area's matches, <code>PreviewResult</code>, <code>AreaPreview</code>; what is known about the map without fetching it, <code>MapStatus</code>) is the checked editor.preview_results', which it re-exports</li>
 <li><code>editor.parameter_fields</code>: imports authoring.registry (<code>Any</code> field defaults), which is not checked and has no model, and, inside sweep_from_rows(), authoring.models (pydantic); turns the inspector's records into a document's sweep and back as <code>dict[str, Any]</code> of mixed value types, which Codon cannot express; the numbers of a Values row (<code>parse_values()</code>, which _values() hands the cell's text), how a number is shown in one (<code>number_text()</code>) and the key each row of a table must name alone (<code>unique_key()</code>, #2877) are the checked editor.sweep_cells's, which it re-exports</li>
@@ -9611,7 +9618,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 09:55:27 UTC"><span class="timeago" datetime="2026-12-06T09:55:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 09:55:27 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 13:22:04 UTC"><span class="timeago" datetime="2026-12-06T13:22:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 13:22:04 UTC">2026-12-06</span>
   </span>
 
     
