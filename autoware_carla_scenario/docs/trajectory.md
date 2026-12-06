@@ -347,6 +347,12 @@ only after the end leaves the entity held there.
 hands it straight back to traffic, as the adversarial actions do
 (`resume_traffic`).
 
+A vehicle driven in `FOLLOW` mode brakes for a walker in its way, as the
+TrafficManager would. `stop_for_walkers=False` (an extension; the card's *Stop
+for walkers*) drives it on along its path whatever is in its way: a test's
+driving robot, which a synchronisation check runs into its target on purpose
+(Euro NCAP's `vut_reacts=0`), at its speed, whatever drives the traffic.
+
 `RoutingAction` routes an entity that is in the scene; it does not bring one
 in or take it out (`appear_on_start` and `hidden_outside_trajectory` are gone
 from it as of 1.0).  A road user that enters a recording late is spawned

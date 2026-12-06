@@ -802,7 +802,11 @@ class TestFollowRoute:
 
         class _Lane:
             def __init__(self, x: float) -> None:
+                self.x = x
                 self.is_junction = 10.0 <= x <= 20.0
+
+            def next(self, distance: float) -> list["_Lane"]:
+                return [_Lane(self.x + distance)]
 
         class _LaneMap:
             def get_waypoint(self, location):  # noqa: ANN001

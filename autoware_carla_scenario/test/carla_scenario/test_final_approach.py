@@ -17,6 +17,22 @@ from .test_routing_trajectory_action import _Actor as _Vehicle
 from .test_traffic_backend import _Actor, _on_autopilot, _road, _stand
 
 
+def _junction_waypoint(base: Any, x: float) -> Any:
+    """A waypoint at *x* on a straight lane along +x whose junction spans
+    x 8-12, the lane ahead of it (``next``) on the same road."""
+
+    class _JunctionWaypoint(base):  # type: ignore[misc, valid-type]
+        def __init__(self, at: float) -> None:
+            super().__init__(500.0, False)
+            self.x = at
+            self.is_junction = 8.0 <= at <= 12.0
+
+        def next(self, step: float) -> List[Any]:
+            return [_JunctionWaypoint(self.x + step)]
+
+    return _JunctionWaypoint(x)
+
+
 def test_it_drives_the_path_to_its_end_and_stops_there() -> None:
     vehicle = _Vehicle(speed=6.0)
     path = [carla.Location(float(x), 0.0, 0.0) for x in (5, 10, 15, 20)]
@@ -167,9 +183,7 @@ def test_a_vehicle_led_out_of_its_junction_is_handed_back_with_its_path(
     from .test_traffic_backend import _Waypoint
 
     def waypoint(location: Any) -> Any:
-        found = _Waypoint(500.0, False)
-        found.is_junction = 8.0 <= location.x <= 12.0  # type: ignore[attr-defined]
-        return found
+        return _junction_waypoint(_Waypoint, location.x)
 
     junction = SimpleNamespace(get_waypoint=waypoint)
     monkeypatch.setattr(tm_module, "run_carla_map", lambda world: junction)
@@ -735,9 +749,7 @@ def test_a_route_given_from_a_junctions_mouth_before_start_is_led_out(
 
     # The junction spans x 8-12: the route's point at 10 is in it.
     def waypoint(location: Any) -> Any:
-        found = _Waypoint(500.0, False)
-        found.is_junction = 8.0 <= location.x <= 12.0  # type: ignore[attr-defined]
-        return found
+        return _junction_waypoint(_Waypoint, location.x)
 
     junction = SimpleNamespace(get_waypoint=waypoint)
     monkeypatch.setattr(tm_module, "run_carla_map", lambda world: junction)

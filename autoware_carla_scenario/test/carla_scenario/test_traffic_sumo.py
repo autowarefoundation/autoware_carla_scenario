@@ -395,6 +395,33 @@ class _QueueModel:
         del self.max_speed[sumo_id]
 
 
+@pytest.mark.parametrize(
+    ("warmup_s", "tick_s", "ticks"),
+    [(0.3, 0.05, 6), (2.3, 0.05, 46), (0.7, 0.1, 7), (30.0, 0.05, 600)],
+)
+def test_the_warm_up_runs_as_many_ticks_as_warmup_s_says(
+    warmup_s: float, tick_s: float, ticks: int
+) -> None:
+    """``warmup_s`` over the tick is a whole number of ticks that floating
+    point puts just under it (0.3 / 0.05 is 5.999...): truncated, the warm-up
+    ran a tick short of what it was set to."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(
+        SumoBackendConfig(warmup_s=warmup_s, traffic_light_authority="none")
+    )
+    backend._context = TrafficContext(fixed_delta_seconds=tick_s)
+    backend._traci = SimpleNamespace()
+    steps: list[int] = []
+    backend._push_external = lambda: None  # type: ignore[method-assign]
+    backend._push_walkers = lambda world: None  # type: ignore[method-assign]
+    backend._step_sumo = lambda world: steps.append(1)  # type: ignore[method-assign]
+    backend._sync_ambient = lambda world: None  # type: ignore[method-assign]
+    backend._sync_persons = lambda world: None  # type: ignore[method-assign]
+    backend._warm_up(SimpleNamespace())
+    assert len(steps) == ticks
+
+
 def _fogged_backend() -> tuple[Any, _HeldVehicles, _QueueModel, SimpleNamespace]:
     """A SUMO backend over the fakes, and a world whose visibility is set."""
     from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend

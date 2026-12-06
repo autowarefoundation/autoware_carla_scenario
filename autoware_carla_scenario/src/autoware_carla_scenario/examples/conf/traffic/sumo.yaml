@@ -95,7 +95,8 @@ traffic:
       # the kerb between sidewalk and road would trip CARLA's physics).
       # physics: as vehicle_control's.
       vehicle_control: teleport
-    # SUMO seconds simulated before the scenario clock starts.
+    # SUMO seconds simulated before the scenario clock starts, as the
+    # nearest whole number of ticks.
     warmup_s: 30.0
     # Mirror only the nearest SUMO vehicles into CARLA: those within
     # spawn_radius_m (m, positive), at most max_vehicles of them (0: none).

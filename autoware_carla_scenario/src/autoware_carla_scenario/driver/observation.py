@@ -52,6 +52,9 @@ __all__ = [
 #: replaced by a bounding-box estimate.  CARLA 0.9.x reports wheel positions in world
 #: coordinates and centimetres, which lands far outside this range.
 _MAX_PLAUSIBLE_AXLE_OFFSET_M: float = 5.0
+#: The scales a wheel position is read at, in turn, into metres: CARLA 1.0's
+#: metres, then CARLA 0.9.x's centimetres.
+_WHEEL_UNIT_SCALES: tuple[float, float] = (1.0, 0.01)
 
 #: How far ahead of the rig (metres) the actor's waypoint may lie and still
 #: start the route as it is: closer than this, there is nothing to step back.
@@ -268,9 +271,10 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         wheels = []
 
     # CARLA 0.9.x names a wheel's position ``position`` and reports it in world
-    # coordinates and centimetres. CARLA 0.10 names it ``location`` and leaves it at
-    # zero, which says nothing about where the axle is: the bounding box below is
-    # all there is then.
+    # coordinates and centimetres; CARLA 1.0 names it ``location`` and reports it
+    # in world coordinates and metres. CARLA 0.10 names it ``location`` and leaves
+    # it at zero, which says nothing about where the axle is: the bounding box
+    # below is all there is then.
     rear_points = []
     for w in wheels[2:4]:
         point = _wheel_point(w)
@@ -282,25 +286,16 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         and len(rear_points) == 2
     ):
         transform = actor.get_transform()
-        world_cm = np.array(
+        world = np.array(
             [[point.x, point.y, point.z] for point in rear_points], dtype=np.float64
         )
-        # Each row's components passed one by one: Codon unpacks no array (`*row`).
-        local = (
-            to_local_pose(transform)
-            .inverse()
-            .transform_points(
-                np.stack(
-                    [
-                        to_local_vector(row[0], row[1], row[2])
-                        for row in world_cm / 100.0
-                    ]
-                )
-            )
-        )
-        offset = float(np.mean(local[:, 0]))
-        if abs(offset) <= _MAX_PLAUSIBLE_AXLE_OFFSET_M:
-            return offset
+        # Metres first (CARLA 1.0), then centimetres (CARLA 0.9.x): read in the
+        # other unit, a wheel lands tens of metres (or kilometres) off the car.
+        offset = 0.0
+        for scale in _WHEEL_UNIT_SCALES:
+            offset = _axle_offset(transform, world * scale)
+            if abs(offset) <= _MAX_PLAUSIBLE_AXLE_OFFSET_M:
+                return offset
         logger.warning(
             "Derived rear-axle offset %.2f m is implausible; falling back to the "
             "bounding box. Set driver.rear_axle_offset_m to override.",
@@ -321,6 +316,23 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
     if not math.isfinite(offset):
         return _no_rear_axle_offset()
     return offset
+
+
+def _axle_offset(
+    transform: "carla.Transform",
+    world_m: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+) -> float:
+    """The mean forward offset (m) from *transform*'s origin of points in world
+    metres: an axle's, from its wheels."""
+    # Each row's components passed one by one: Codon unpacks no array (`*row`).
+    local = (
+        to_local_pose(transform)
+        .inverse()
+        .transform_points(
+            np.stack([to_local_vector(row[0], row[1], row[2]) for row in world_m])
+        )
+    )
+    return float(np.mean(local[:, 0]))
 
 
 def _wheel_point(wheel: "carla.WheelPhysicsControl") -> "Optional[carla.Location]":
