@@ -638,11 +638,13 @@ The contract has no LiDAR submission RPC, so sweeps ride in `renderer_data` too.
 `driver.lidars` entry mounts a `sensor.lidar.ray_cast` (mount in CARLA's convention, like
 a camera) that sweeps once per policy step (`policy_timestep_s`), and each policy step
 sends that sweep, already converted into the rig frame. The LiDAR turns once a tick
-(20 Hz), so a sweep is one revolution, taken within its tick, and holds
-`points_per_second × 0.05` points -- 60000 at the default 1200000 -- however long the
-policy step: copying a 10 Hz sensor's `points_per_second` gives half its points a
-revolution, so double it to keep its angular density. The LiDAR's
-`CarlaLidarSensor attached` log line gives the points a sweep (#2499). The sweep may come from an
+(20 Hz), so a sweep is one revolution, taken within its tick, and casts
+`channels × round(points_per_second × 0.05 / channels)` points (CARLA rounds each
+laser's count half away from zero) -- 60032 at the default 64 channels and 1200000 --
+however long the policy step: copying a 10 Hz sensor's `points_per_second` gives half
+its points a revolution, so double it to keep its angular density. The LiDAR's
+`CarlaLidarSensor attached` log line gives the points a sweep, with that rounding
+(#2499). The sweep may come from an
 earlier simulation tick of the step than the one the step is sent on; it is stamped
 with the tick it was taken on, not the tick it is sent on. A sweep that does not arrive
 within a second is left out rather than replaced by an older one. CARLA first sweeps

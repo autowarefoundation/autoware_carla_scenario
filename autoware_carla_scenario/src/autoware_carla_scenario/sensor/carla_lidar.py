@@ -70,6 +70,18 @@ def min_points_per_second(channels: int, tick: float = FIXED_DELTA_SECONDS) -> i
     return max(1, int(math.ceil(fewest - 1e-9)))
 
 
+def _points_per_sweep(channels: int, points_per_second: int) -> int:
+    """The points CARLA casts in one sweep (one revolution, one tick): each of
+    the *channels* lasers casts ``points_per_second * tick / channels`` rounded
+    half away from zero, as the server's ``RoundHalfFromZero`` does -- not
+    ``points_per_second * tick``, which the rounding is off from by up to half
+    a point a laser (64 lasers at 2000 points a second cast 128, not 100).
+    Rays that hit nothing, and those ``dropoff_general_rate`` drops, are not
+    returned."""
+    per_laser = points_per_second * FIXED_DELTA_SECONDS / channels
+    return channels * int(math.floor(per_laser + 0.5))
+
+
 @dataclass(frozen=True)
 class CarlaLidarSensorConfig:
     """Blueprint attributes and mount of one ``sensor.lidar.ray_cast``.
@@ -79,8 +91,9 @@ class CarlaLidarSensorConfig:
     configurable: it is pinned to one revolution per simulation tick, so every
     sweep covers the full 360 degrees.  Left at CARLA's default, a sweep would be
     whatever arc the beam covered during one tick, and a policy trained on whole
-    sweeps would see a pie slice.  Each sweep therefore holds about
-    ``points_per_second * FIXED_DELTA_SECONDS`` points.
+    sweeps would see a pie slice.  Each sweep therefore casts
+    ``channels * round(points_per_second * FIXED_DELTA_SECONDS / channels)``
+    points, the per-laser count rounded half away from zero.
 
     Raises:
         ValueError: If a setting is out of its domain -- among them fewer than
@@ -340,7 +353,7 @@ class CarlaLidarSensor:
             cfg.channels,
             cfg.range_m,
             cfg.points_per_second,
-            int(round(cfg.points_per_second * FIXED_DELTA_SECONDS)),
+            _points_per_sweep(cfg.channels, cfg.points_per_second),
             self._interval_ticks,
             actor.type_id,
         )

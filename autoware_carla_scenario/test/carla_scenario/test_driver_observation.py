@@ -297,6 +297,37 @@ def test_centimetres_in_the_band_are_not_read_as_metres(x: float, y: float) -> N
     assert rear_axle_offset(actor) == pytest.approx(-1.5)
 
 
+def test_the_wheelbase_is_between_the_axles_in_either_unit() -> None:
+    """vehicle.mini.cooper on CARLA 1.0: front axle 1.37 m ahead, rear 1.626
+    m behind, in world metres -- or the same in CARLA 0.9.x's centimetres."""
+    from autoware_carla_scenario.driver.observation import wheelbase
+
+    def car(scale: float) -> MagicMock:
+        actor = _actor(_transform(x=590.0))
+        front = SimpleNamespace(
+            location=SimpleNamespace(x=591.37 * scale, y=0.9 * scale, z=0.3 * scale)
+        )
+        rear = SimpleNamespace(
+            location=SimpleNamespace(x=588.374 * scale, y=0.9 * scale, z=0.3 * scale)
+        )
+        actor.get_physics_control.return_value = SimpleNamespace(
+            wheels=[front, front, rear, rear]
+        )
+        return actor
+
+    assert wheelbase(car(1.0)) == pytest.approx(2.996)
+    assert wheelbase(car(100.0)) == pytest.approx(2.996)
+
+
+def test_zero_wheel_locations_give_no_wheelbase() -> None:
+    from autoware_carla_scenario.driver.observation import wheelbase
+
+    actor = _actor(_transform())
+    wheel = SimpleNamespace(location=SimpleNamespace(x=0.0, y=0.0, z=0.0))
+    actor.get_physics_control.return_value = SimpleNamespace(wheels=[wheel] * 4)
+    assert wheelbase(actor) is None
+
+
 def test_a_wheel_without_a_position_reads_its_location() -> None:
     actor = _actor(_transform(x=10.0))
     actor.get_physics_control.return_value = SimpleNamespace(

@@ -112,7 +112,7 @@ import math
 import random
 import subprocess
 from pathlib import Path
-from typing import IO, Any, ClassVar, Collection, Optional, Union
+from typing import IO, Any, ClassVar, Collection, Optional
 
 from ...constants import EGO_ROLE_NAME
 from ...entity_role import canonical_role_name
@@ -150,11 +150,13 @@ from ..parameters import (
     PedestrianParameters,
     VehicleParameters,
 )
-from ..mesoscopic import MesoscopicTraffic
+from ..mesoscopic_engines import (
+    MesoscopicEngineRequest,
+    MesoscopicModel,
+    build_mesoscopic_engine,
+)
 from .mesosim import (
     MesoRoads,
-    SumoMesoscopicTraffic,
-    build_mesoscopic_model,
     drop_traci_connection,
     start_sumo,
     stop_sumo,
@@ -688,7 +690,7 @@ class SumoTrafficBackend(TrafficBackend):
         #: How often a SUMO vehicle was moved to its car (physics feedback).
         self._feedback_count = 0
         #: With mesoscopic.enabled: the queue model far traffic runs in.
-        self._meso: Optional[Union[MesoscopicTraffic, SumoMesoscopicTraffic]] = None
+        self._meso: Optional[MesoscopicModel] = None
         #: SUMO id -> the scenario entity the queue model holds.
         self._meso_entities: dict[str, Any] = {}
         #: SUMO id -> the blueprint of a mesoscopic entity's actor, and the
@@ -4371,9 +4373,11 @@ class SumoTrafficBackend(TrafficBackend):
 
     def _build_mesoscopic(
         self, *, binary: str, step_length: float, types: list[str], out: Path
-    ) -> Union[MesoscopicTraffic, SumoMesoscopicTraffic]:
+    ) -> MesoscopicModel:
         """The mesoscopic model on every road of the network a car may drive:
-        SUMO's own (``engine: sumo``) or the queue model (``engine: queue``)."""
+        the engine ``mesoscopic.engine`` names -- SUMO's own (``sumo``, the
+        default), the queue model (``queue``) or one another package
+        registered (:mod:`..mesoscopic_engines`)."""
         roads = self._meso_roads = MesoRoads(self._net)
         signals: dict[tuple[str, str], list[tuple[str, int]]] = {}
         for edge in self._net.getEdges():
@@ -4387,17 +4391,19 @@ class SumoTrafficBackend(TrafficBackend):
                         )
         self._edge_signals = signals
         assert self._network is not None and self._context is not None
-        return build_mesoscopic_model(
-            self._config.mesoscopic,
-            roads.links,
-            net_file=self._network.net_file,
-            binary=binary,
-            step_length=step_length,
-            seed=self._context.random_seed,
-            log_file=out / "sumo_meso.log",
-            signal_states=self._micro_signal_states,
-            gate=self._meso_gate,
-            additional_files=types,
+        return build_mesoscopic_engine(
+            MesoscopicEngineRequest(
+                config=self._config.mesoscopic,
+                links=roads.links,
+                net_file=self._network.net_file,
+                binary=binary,
+                step_length=step_length,
+                seed=self._context.random_seed,
+                log_file=out / "sumo_meso.log",
+                signal_states=self._micro_signal_states,
+                gate=self._meso_gate,
+                additional_files=tuple(types),
+            )
         )
 
     def _micro_signal_states(self) -> dict[str, str]:

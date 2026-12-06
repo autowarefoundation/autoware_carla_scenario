@@ -2724,7 +2724,8 @@ def _clear_of_junctions(
     carla_map: "carla.Map", path: List["carla.Location"]
 ) -> List["carla.Location"]:
     """*path* without its points in a junction, next to one, or less than
-    :data:`_JUNCTION_APPROACH_CLEAR_M` short of one along their lane.
+    :data:`_JUNCTION_APPROACH_CLEAR_M` short of a junction the path goes on
+    into.
 
     The TrafficManager takes a junction's way out whose road is the road of
     the next point, failing that the one nearest it.  A point in a junction is
@@ -2733,6 +2734,20 @@ def _clear_of_junctions(
     at a junction has to be on the road out.  And it has to be the next point
     already when the vehicle reaches the junction's entrance, which a point
     just short of the entry is not (:data:`_JUNCTION_APPROACH_CLEAR_M`).
+
+    The approach rule serves the junction a path crosses, so it leaves alone
+    the points after the path's last junction point: a path that ends short
+    of a junction (or has none) keeps its points up to its goal, and is not
+    taken for one that ends in a junction -- past its goal the TrafficManager
+    picks its own way anyway, so dropping them would only end the route early
+    or empty it.  And it gives way to the first
+    rule: where it would leave no point on the road between two junctions
+    the path crosses (a road of 10-20 m), the first point there that is not
+    next to a junction stays.  That point is short of the second junction,
+    where the TrafficManager may use it up and plan on by the junction's
+    first way -- a chance of a wrong turn there; without it the next point
+    after the first junction lies beyond the second, and the TrafficManager
+    leaves the first by the nearest way out, a wrong turn there for sure.
     """
     inside: List[bool] = []
     approaching: List[bool] = []
@@ -2744,9 +2759,33 @@ def _clear_of_junctions(
             and not found.is_junction
             and _junction_ahead(found, _JUNCTION_APPROACH_CLEAR_M)
         )
+    count = len(path)
+    # Whether a point of the path after this one is in a junction.
+    crossing: List[bool] = [False] * count
+    later = False
+    for i in range(count - 1, -1, -1):
+        crossing[i] = later
+        later = later or inside[i]
+    apart: List[bool] = []
+    kept: List[bool] = []
+    for i in range(count):
+        apart.append(not any(inside[max(0, i - 1) : i + 2]))
+        kept.append(apart[i] and not (approaching[i] and crossing[i]))
+    # The road out of each junction the path crosses keeps a point.
+    for i in range(1, count):
+        if not inside[i - 1] or inside[i]:
+            continue
+        end = i
+        while end < count and not inside[end]:
+            end += 1
+        if end < count and not any(kept[i:end]):
+            for j in range(i, end):
+                if apart[j]:
+                    kept[j] = True
+                    break
     clear: List["carla.Location"] = []
     for i, location in enumerate(path):
-        if not any(inside[max(0, i - 1) : i + 2]) and not approaching[i]:
+        if kept[i]:
             clear.append(location)
     return clear
 

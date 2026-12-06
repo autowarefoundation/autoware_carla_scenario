@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from types import SimpleNamespace
@@ -596,6 +597,49 @@ def test_attach_sweeps_once_an_interval_still_a_revolution_a_sweep() -> None:
     assert blueprint.attributes["rotation_frequency"] == "20.0"
     # Just under the interval, so two ticks' float deltas reach it.
     assert 0.0999 < float(blueprint.attributes["sensor_tick"]) < 0.1
+
+
+@pytest.mark.parametrize(
+    ("channels", "points_per_second", "points"),
+    [
+        # 0.547 points a laser a tick: CARLA casts 1 a laser, not 35 in all.
+        (64, 700, 64),
+        (64, 2000, 128),
+        # 937.5 a laser rounds half away from zero, to 938.
+        (64, 1_200_000, 60032),
+        (16, 300_000, 15008),
+        (32, 64_000, 3200),
+    ],
+)
+def test_the_attach_log_gives_the_points_carla_casts_a_sweep(
+    channels: int,
+    points_per_second: int,
+    points: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """CARLA casts ``round(points_per_second * tick / channels)`` points a
+    laser, so the points a sweep the log names (#2499) are that times the
+    lasers, not ``points_per_second * tick``."""
+    blueprint = SimpleNamespace(
+        set_attribute=lambda name, value: None, has_attribute=lambda name: True
+    )
+    world = SimpleNamespace(
+        get_blueprint_library=lambda: SimpleNamespace(find=lambda name: blueprint),
+        spawn_actor=lambda bp, transform, attach_to: SimpleNamespace(
+            listen=lambda cb: None
+        ),
+    )
+    config = DriverLidarConfig(channels=channels, points_per_second=points_per_second)
+    with caplog.at_level(logging.INFO, logger=carla_lidar.__name__):
+        CarlaLidarSensor(config).attach(
+            world, SimpleNamespace(type_id="vehicle.lincoln.mkz")
+        )
+    [message] = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("CarlaLidarSensor attached")
+    ]
+    assert f"({points} pts a sweep: one revolution a tick)" in message
 
 
 # ---------------------------------------------------------------------------

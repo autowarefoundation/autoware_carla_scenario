@@ -324,17 +324,39 @@ def _tangents(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return tangents
 
 
+#: How far (m) the origin moves between the rear axle's steps along a
+#: path (:meth:`_SmoothPath.body_pose`).
+_TRACTRIX_STEP_M: float = 0.05
+
+
 class _SmoothPath:
-    """A polyline with smooth tangents: :meth:`pose` at any distance."""
+    """A polyline with smooth tangents: :meth:`pose` at any distance.
+
+    *rear_axle_m* is how far (m, not negative) behind the body's origin its
+    rear axle is, for a vehicle: a car whose origin follows the path heads
+    from its rear axle to its origin, and its rear axle follows the origin
+    as a trailer does its hitch (a tractrix: on a circle it runs inside, the
+    body ``atan(rear_axle_m * curvature)`` short of the tangent; out of a
+    turn it is still turning in after the origin has straightened).
+    :meth:`reference` poses the body so.
+    """
 
     points: list[tuple[float, float]]
     arcs: list[float]
     tangents: list[tuple[float, float]]
+    rear_axle_m: float
+    # The rear axle along the path, every _TRACTRIX_STEP_M of the origin's
+    # distance (its heading from the axle to the origin), once worked out.
+    _axle_headings: list[tuple[float, float]]
 
-    def __init__(self, points: list[tuple[float, float]]) -> None:
+    def __init__(
+        self, points: list[tuple[float, float]], rear_axle_m: float = 0.0
+    ) -> None:
         self.points = points
         self.arcs = _arcs(points)
         self.tangents = _tangents(points)
+        self.rear_axle_m = max(0.0, float(rear_axle_m))
+        self._axle_headings = []
 
     @property
     def length(self) -> float:
@@ -374,12 +396,58 @@ class _SmoothPath:
             hx, hy = hx / length, hy / length
         return (x0 + f * (x1 - x0), y0 + f * (y1 - y0), hx, hy)
 
+    def body_pose(self, distance: float) -> tuple[float, float, float, float]:
+        """The body's pose with its origin *distance* m along it: the path's
+        :meth:`pose`, heading from the rear axle :attr:`rear_axle_m` behind
+        to the origin, the axle trailing the origin along the path (a
+        tractrix from the start, where the body heads the tangent); the
+        tangent for none."""
+        x, y, hx, hy = self.pose(distance)
+        if self.rear_axle_m <= 0.0 or len(self.points) < 3:
+            return (x, y, hx, hy)
+        headings = self._axle_heading_table()
+        k = min(max(distance, 0.0), self.length) / _TRACTRIX_STEP_M
+        i = min(int(k), len(headings) - 1)
+        j = min(i + 1, len(headings) - 1)
+        f = k - i
+        bx = (1.0 - f) * headings[i][0] + f * headings[j][0]
+        by = (1.0 - f) * headings[i][1] + f * headings[j][1]
+        norm = math.hypot(bx, by)
+        if norm <= 1e-12:
+            return (x, y, hx, hy)
+        return (x, y, bx / norm, by / norm)
+
+    def _axle_heading_table(self) -> list[tuple[float, float]]:
+        """The body's heading every :data:`_TRACTRIX_STEP_M` of the origin's
+        distance: the rear axle, from :attr:`rear_axle_m` behind the start
+        on its tangent, moved each step to the point :attr:`rear_axle_m`
+        from the origin's new place along the line to it."""
+        if self._axle_headings:
+            return self._axle_headings
+        rear = self.rear_axle_m
+        x, y, hx, hy = self.pose(0.0)
+        ax, ay = x - rear * hx, y - rear * hy
+        out = [(hx, hy)]
+        steps = max(1, int(math.ceil(self.length / _TRACTRIX_STEP_M)))
+        for k in range(1, steps + 1):
+            x, y, _hx, _hy = self.pose(min(k * _TRACTRIX_STEP_M, self.length))
+            dx, dy = x - ax, y - ay
+            norm = math.hypot(dx, dy)
+            if norm > 1e-12:
+                ux, uy = dx / norm, dy / norm
+                ax, ay = x - rear * ux, y - rear * uy
+                out.append((ux, uy))
+            else:
+                out.append(out[-1])
+        self._axle_headings = out
+        return out
+
     def reference(
         self, distance: float, reference: tuple[float, float]
     ) -> tuple[float, float]:
         """Where the body point *reference* is with the body *distance* m
         along it."""
-        return body_point(self.pose(distance), reference)
+        return body_point(self.body_pose(distance), reference)
 
 
 def pose_along(
@@ -493,6 +561,8 @@ def find_reference_meeting(
     partner_path: list[tuple[float, float]],
     reference: tuple[float, float],
     partner_reference: tuple[float, float],
+    rear_axle_m: float = 0.0,
+    partner_rear_axle_m: float = 0.0,
 ) -> ReferenceMeeting:
     """Where the entity on *path* and the partner on *partner_path* (both
     from where they are now, CARLA world coordinates) must be for the
@@ -503,15 +573,21 @@ def find_reference_meeting(
     reference curves are sampled every :data:`REFERENCE_SAMPLE_M`, crossed as
     polylines (:func:`find_crossing`), and the crossing refined by Newton's
     method on the exact poses; where they never meet, where they come
-    closest (:attr:`ReferenceMeeting.gap` says how far apart).
+    closest (:attr:`ReferenceMeeting.gap` says how far apart).  A vehicle's
+    *rear_axle_m* (*partner_rear_axle_m*), how far behind its origin its rear
+    axle is, heads its body from that axle, trailing its origin along its
+    path, to its origin (:class:`_SmoothPath`): short of a curve's tangent by
+    its slip angle, still turning in out of the curve -- a turning car's
+    front is half a metre off a tangent-headed one's on a junction's 8 m
+    corner.
 
     Raises:
         ValueError: If either path has fewer than two points.
     """
     if len(path) < 2 or len(partner_path) < 2:
         raise ValueError("a path to meet on needs two points or more")
-    mine = _SmoothPath(path)
-    theirs = _SmoothPath(partner_path)
+    mine = _SmoothPath(path, rear_axle_m)
+    theirs = _SmoothPath(partner_path, partner_rear_axle_m)
     curve, distances = _samples(mine, reference)
     partner_curve, partner_distances = _samples(theirs, partner_reference)
     crossing = find_crossing(curve, partner_curve)

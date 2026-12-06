@@ -1156,16 +1156,28 @@ class TrajectoryFollower:
     # Whether a negative speed at the target has been logged: once a follower,
     # not cleared by reset().
     _reverse_logged: bool
+    # Where pure pursuit steers from, along the rig's axis (m).
+    _pursuit_origin_m: float
 
     def __init__(
         self,
         config: Optional[ControlConfig] = None,
         powertrain: Optional[ChaosPowertrain] = None,
+        pursuit_origin_m: float = 0.0,
     ) -> None:
+        """*pursuit_origin_m*: where along the pose's forward axis (m,
+        negative behind) pure pursuit steers from -- a vehicle's rear axle
+        where the pose given is its centre (CARLA's origin); the speed is
+        still tracked at the pose."""
         # A ControlConfig is always true, so this is `config or ControlConfig()`,
         # which Codon cannot type (one side Optional, the other not).
         if config is None:
             config = ControlConfig()
+        if not math.isfinite(pursuit_origin_m):
+            raise ValueError(
+                f"pursuit_origin_m must be finite, got {pursuit_origin_m!r}"
+            )
+        self._pursuit_origin_m = float(pursuit_origin_m)
         if config.longitudinal_controller not in LONGITUDINAL_CONTROLLERS:
             raise ValueError(
                 "Unknown longitudinal_controller '"
@@ -1415,7 +1427,9 @@ class TrajectoryFollower:
             )
         plan_in_rig = plan_in_local.transform(pose_local_to_rig.inverse())
         points = plan_in_rig.positions
-        target = self._lookahead_point(points, self._lookahead_m(current_speed_mps))
+        target = self._lookahead_point(
+            self._pursued(points), self._lookahead_m(current_speed_mps)
+        )
         steer = self._previous_steer
         lateral_offset = 0.0
         if target is not None:
@@ -1482,6 +1496,17 @@ class TrajectoryFollower:
                 self._config.max_lookahead_m,
             )
         )
+
+    def _pursued(
+        self, points: np.ndarray[tuple[int, int], np.dtype[np.float64]]
+    ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+        """*points* (the plan in the rig frame) seen from where pure pursuit
+        steers from (:attr:`_pursuit_origin_m` along the rig's axis)."""
+        if self._pursuit_origin_m == 0.0 or points.shape[0] == 0:
+            return points
+        moved = points.copy()
+        moved[:, 0] -= self._pursuit_origin_m
+        return moved
 
     @staticmethod
     def _lookahead_point(
@@ -2192,7 +2217,9 @@ class TrajectoryFollower:
 
         if _reach_m(points) < self._config.stop_distance_m:
             return self._hold_still()
-        target = self._lookahead_point(points, self._lookahead_m(current_speed_mps))
+        target = self._lookahead_point(
+            self._pursued(points), self._lookahead_m(current_speed_mps)
+        )
         if target is None:
             return self._hold_still()
 
