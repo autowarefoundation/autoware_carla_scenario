@@ -349,8 +349,9 @@ hands it straight back to traffic, as the adversarial actions do
 
 A vehicle driven in `FOLLOW` mode is steered by pure pursuit from its rear
 axle (`rear_axle_offset`), with its own wheelbase (from its wheels'
-positions, when no `control_config` is given), its speed tracked at its
-origin, so that its origin keeps to the path: steered from the origin with a
+positions, when no `control_config` is given) and at least 2.5 m ahead
+(`FOLLOW_MIN_LOOKAHEAD_M`; a policy's plans are pursued 4 m ahead), its
+speed tracked at its origin, so that its origin keeps to the path: steered from the origin with a
 2.8 m wheelbase, a car cut a junction's corners by half a metre.
 
 A vehicle driven in `FOLLOW` mode brakes for a walker in its way, as the

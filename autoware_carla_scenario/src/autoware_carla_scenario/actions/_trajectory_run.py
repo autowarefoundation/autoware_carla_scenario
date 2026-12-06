@@ -72,6 +72,13 @@ HIDDEN_DEPTH_M: float = 500.0
 #: lookahead the controller never looks, and a window keeps a path that passes
 #: the same place twice from being steered towards its other pass.
 _PLAN_HORIZON_M = 60.0
+#: The least lookahead (m) pure pursuit steers a FOLLOW-mode vehicle by (the
+#: driver interface's is 4 m, for a policy's plans).  A path is to be kept
+#: to: pursued 4 m ahead, a car cut into and out of a junction's 8 m corner
+#: by 0.1-0.16 m, which moved a turning Euro NCAP impact by 5 % of its width;
+#: at 2.5 m it keeps within a few centimetres.  Above 4.2 m/s the speed-scaled
+#: lookahead (0.6 s) takes over.
+FOLLOW_MIN_LOOKAHEAD_M: float = 2.5
 #: How far behind the entity (m) the plan starts, so the controller's own
 #: projection onto it has a segment to land on.
 _PLAN_BEHIND_M = 2.0
@@ -889,17 +896,21 @@ class TrajectoryRun(BaseAction):
             if config is None:
                 # A timed trajectory is a clock to keep, not a plan's speeds.
                 # Its crawling pull-aways need the MKZ's 0.25 throttle floor.
+                # A path to keep to, not a plan to smooth: pursued at least
+                # FOLLOW_MIN_LOOKAHEAD_M ahead, not the driver's 4 m.
                 base = wheelbase(actor)
                 if base is None:
                     config = ControlConfig(
                         longitudinal_controller="time_indexed",
                         throttle_deadband=0.25,
+                        min_lookahead_m=FOLLOW_MIN_LOOKAHEAD_M,
                     )
                 else:
                     config = ControlConfig(
                         longitudinal_controller="time_indexed",
                         throttle_deadband=0.25,
                         wheelbase_m=base,
+                        min_lookahead_m=FOLLOW_MIN_LOOKAHEAD_M,
                     )
             elif config.longitudinal_controller != "time_indexed":
                 logger.warning(
