@@ -70,6 +70,28 @@ def test_a_run_config_with_a_bad_server_number_is_refused(key: str, value: str) 
         run.check_run_config(cfg)
 
 
+@pytest.mark.parametrize("value", ["1e-10", "9.99e-10", "5e-324"])
+def test_a_tick_rate_whose_interval_cannot_be_slept_is_refused(value: str) -> None:
+    """Below 1e-9 Hz the runner's pacing overflowed time.sleep() with an
+    OverflowError at the second tick, after the ego spawned."""
+    from autoware_carla_scenario.examples import run
+
+    cfg = _shipped([f"server.max_tick_rate_hz={value}"])
+    with pytest.raises(
+        run.RunConfigError, match=r"^server\.max_tick_rate_hz must be at least 1e-9"
+    ):
+        run.check_run_config(cfg)
+
+
+@pytest.mark.parametrize("value", ["1e-9", "0.001", "1000000"])
+def test_a_slow_tick_rate_that_can_be_slept_is_accepted(value: str) -> None:
+    from autoware_carla_scenario.examples import run
+
+    cfg = _shipped([f"server.max_tick_rate_hz={value}"])
+    run.check_run_config(cfg)
+    assert run._max_tick_rate_hz(cfg) == float(value)
+
+
 @pytest.mark.parametrize("key", ["max_tick_rate_hz", "fog_density_scale"])
 def test_null_keeps_the_server_s_own(key: str) -> None:
     from autoware_carla_scenario.examples import run

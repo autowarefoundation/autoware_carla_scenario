@@ -65,6 +65,7 @@ from .seed import check_seed, set_run_seed
 from .server import CarlaServerManager
 from .traffic.base import DrivenEntity, TrafficBackend, TrafficContext
 from .traffic.driven import BackendDriven
+from .value_text import shown
 from .world_reset import (
     RESET_RELOAD,
     RESET_SOFT,
@@ -1040,6 +1041,30 @@ class _ScenarioClock:
         return self._simulated_now() - self._simulated_start
 
 
+#: The slowest ``max_tick_rate_hz`` a runner takes: one tick every 1e9 s
+#: (about 32 years).  The pacing sleeps out the interval with time.sleep(),
+#: which raises for a deadline past the monotonic clock's 64-bit nanoseconds
+#: (about 9.2e9 s on Linux) -- an OverflowError at the second tick, after the
+#: ego has spawned, for a rate below about 1.1e-10 Hz.
+MIN_TICK_RATE_HZ: float = 1e-9
+
+
+def check_max_tick_rate(rate: Optional[float]) -> None:
+    """Refuse a positive ``max_tick_rate_hz`` below :data:`MIN_TICK_RATE_HZ`,
+    whose interval time.sleep() cannot wait out.
+
+    *None*, as a rate of 0 or less, leaves the run uncapped, as before.
+
+    Raises:
+        ValueError: naming the key.
+    """
+    if rate is not None and 0.0 < rate < MIN_TICK_RATE_HZ:
+        raise ValueError(
+            f"max_tick_rate_hz must be at least 1e-9 Hz (one tick every 1e9 s), "
+            f"got {shown(rate)}"
+        )
+
+
 class ScenarioRunner:
     """Orchestrates scenario execution: map loading, tick loop, and recording.
 
@@ -1182,6 +1207,8 @@ class ScenarioRunner:
         # Refused now, not once a run has set the world up and spawned the
         # ego, where the default timeout is registered (#2287).
         check_run_timeout(timeout_seconds, key="timeout_seconds")
+        # Refused now, not as an OverflowError at the second tick (time.sleep).
+        check_max_tick_rate(max_tick_rate_hz)
         self._world_reset = world_reset
         self._reload_every = reload_every
         self._soft_resets = 0

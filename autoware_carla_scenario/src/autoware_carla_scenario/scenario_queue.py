@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Generator, List, Optional, Union
 
-from .scenario_runner import ScenarioRunner, _run_file_stem
+from .scenario_runner import ScenarioRunner, _run_file_stem, check_max_tick_rate
 from .conditions import ScenarioResult
 from .failure import Failure, FailureCategory
 from .constants import DEFAULT_TM_PORT
@@ -314,6 +314,9 @@ class ScenarioQueue:
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).
         check_run_timeout(timeout_seconds, key="timeout_seconds")
+        # And a tick rate whose interval time.sleep() cannot wait out, which
+        # raised an OverflowError at each case's second tick.
+        check_max_tick_rate(max_tick_rate_hz)
         # And the cooldown: an infinite one made every retry an OverflowError,
         # and 1.5 retries a TypeError, inside run_all() (#2936).
         cooldown_seconds = finite_number_setting("cooldown_seconds", cooldown_seconds)
