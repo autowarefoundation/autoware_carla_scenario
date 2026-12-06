@@ -152,6 +152,7 @@ from autoware_carla_scenario.run_outputs import (
 )
 from autoware_carla_scenario.run_timeout import run_timeout_seconds
 from autoware_carla_scenario.scenario_config import EgoVehicleConfig, EntityConfig
+from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SECTIONS,
     SCENARIO_SETTINGS,
@@ -1695,13 +1696,18 @@ def _cooldown_seconds(cfg: DictConfig) -> float:
     """``server.cooldown_seconds``, checked: a finite number of seconds, 0 or
     more; absent or null is the default, 2 s -- ``ServerConfig``'s, the
     shipped ``server/localhost.yaml``'s and the docs' (#1267, #2161), not
-    none.  A NaN or negative cooldown used to be read as none.
+    none.  A NaN or negative cooldown used to be read as none, and one too
+    long to wait out in 0.1 s steps (:func:`check_cooldown_seconds`) raised
+    an ``OverflowError`` before the second case.
 
     Raises:
         ValueError: naming the key.
     """
     cooldown = _server_number(cfg, "cooldown_seconds", None, positive=False)
-    return ServerConfig.cooldown_seconds if cooldown is None else cooldown
+    if cooldown is None:
+        return ServerConfig.cooldown_seconds
+    check_cooldown_seconds("server.cooldown_seconds", cooldown)
+    return cooldown
 
 
 def _max_tick_rate_hz(cfg: DictConfig) -> float | None:
