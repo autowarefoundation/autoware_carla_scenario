@@ -2731,7 +2731,11 @@ contract's codes the converter writes -- a road user's object category, a
 bulb's colour, shape and status, the ego's turn indicator -- and its reading
 of a logged number that may be null (`t4_scene.codes`; not
 `t4_scene.convert`, which reads the log's mixed-type records and builds
-protobuf messages, and re-exports them), the file names of a driver policy's map set and the
+protobuf messages, and re-exports them), the polyline geometry a live
+T4Scene's route is walked with -- a centreline resampled to its stations, the
+distance from points to polylines' segments, polylines' unit tangents
+(`t4_scene._route_geometry`; not `t4_scene.route`, which builds the lane graph
+with Lanelet2's routing graph, and re-exports it), the file names of a driver policy's map set and the
 id it is written under (`driver.hdmap_files`, #1728; `driver.hdmap_export`,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which `vehicles` entry of `environment.rules` a vehicle follows
