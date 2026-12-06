@@ -145,13 +145,6 @@ naming it; the bone names are those of CARLA's walkers (`crl_arm__L`,
 | `upper_body_only` | `True` | Drive the spine, neck and arms only (animation domain); `False`: the whole body (animation and movement) |
 | `overrides` | `False` | Take over a domain another action holds, stopping it |
 
-Each waypoint, prompt and keyframe lands on a frame of the generator's: its
-time (a waypoint's, the walk to it from the walker at `speed_ms`) times the
-generator's frame rate. That frame must be finite and no more than
-`2**63 - 1`, the largest the contract carries. A walk too slow or too long, or
-a time too late, fails the action with a `ValueError` when it starts, once the
-generator's rate is known; the walker is handed back first.
-
 ## SmartPedestrianControllerAction (ARDY)
 
 `SmartPedestrianControllerAction` moves a pedestrian as

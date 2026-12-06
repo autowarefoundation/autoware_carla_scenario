@@ -780,7 +780,9 @@ class TestSmartPedestrianControllerAction:
         assert action._client is None  # noqa: SLF001
         assert scene.walker.blend == 0.0
 
-    @pytest.mark.parametrize("time_s", [1e308, 1e18, 10**308])
+    @pytest.mark.parametrize(
+        "time_s", [1e308, 1e18, 10**308], ids=["1e308", "1e18", "int_10e308"]
+    )
     def test_a_prompt_of_too_many_frames_fails_its_start_cleanly(
         self, scene: _Scene, generator: _Generator, time_s: float
     ) -> None:

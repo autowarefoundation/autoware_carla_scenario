@@ -589,12 +589,13 @@ def _frame_at(frames: float, what: str) -> int:
         ValueError: If *frames* is not finite or rounds past ``2**63 - 1``.
             The error names *what*.
     """
-    if not math.isfinite(frames) or round(frames) > _MAX_FRAME:
+    frame = round(frames) if math.isfinite(frames) else None
+    if frame is None or frame > _MAX_FRAME:
         raise ValueError(
-            f"smart pedestrian: {what} takes too many frames ({frames!r}, "
-            f"more than {_MAX_FRAME})"
+            f"smart pedestrian: {what} takes too many frames ({frames!r}: "
+            f"not finite or more than {_MAX_FRAME})"
         )
-    return int(round(frames))
+    return int(frame)
 
 
 class _MotionEnded(BaseCondition):
