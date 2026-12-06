@@ -2680,7 +2680,10 @@ in one and the key each row of a table must name alone
 document's sweep, `editor.parameter_fields`, which re-exports them), the
 directories the Scenario Editor may read a map from and the checks each map
 file goes through (`editor.map_roots`; not the preview, `editor.map_preview`,
-which re-exports them), where the viewer keeps its
+which re-exports them), where the Scenario Editor loads its map viewer from,
+the viewer layers a lanelet pick may land on and the DOM id of a lanelet
+field's match readout (`editor.map_viewer`; not the application,
+`editor.app`, which imports fastapi and re-exports them), where the viewer keeps its
 recordings and its copy of Rerun's web viewer, and which web viewer it picks
 (`ui.web_viewer_paths`, #1672), and how it puts them in place on disk
 (`ui.recording_files`, #2124), what the viewer reads off a request and links
