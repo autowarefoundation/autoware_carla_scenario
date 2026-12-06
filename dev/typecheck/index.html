@@ -5277,9 +5277,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-395 of the package's 537
-modules (74%; about 136,300 of
-226,900 lines) are <code>CHECKED</code>: the kinematics, the
+396 of the package's 538
+modules (74%; about 136,400 of
+227,000 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5422,7 +5422,11 @@ contract's codes the converter writes -- a road user's object category, a
 bulb's colour, shape and status, the ego's turn indicator -- and its reading
 of a logged number that may be null (<code>t4_scene.codes</code>; not
 <code>t4_scene.convert</code>, which reads the log's mixed-type records and builds
-protobuf messages, and re-exports them), the file names of a driver policy's map set and the
+protobuf messages, and re-exports them), the polyline geometry a live
+T4Scene's route is walked with -- a centreline resampled to its stations, the
+distance from points to polylines' segments, polylines' unit tangents
+(<code>t4_scene._route_geometry</code>; not <code>t4_scene.route</code>, which builds the lane graph
+with Lanelet2's routing graph, and re-exports it), the file names of a driver policy's map set and the
 id it is written under (<code>driver.hdmap_files</code>, #1728; <code>driver.hdmap_export</code>,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which <code>vehicles</code> entry of <code>environment.rules</code> a vehicle follows
@@ -5464,7 +5468,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 395 CHECKED modules</summary>
+<summary>The 396 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6778,6 +6782,10 @@ with the first paragraph of its docstring:</p>
 <td>Generated protobuf modules for the T4Scene exchange contract (tier4/T4Scene).</td>
 </tr>
 <tr>
+<td><code>t4_scene._route_geometry</code></td>
+<td>The polyline geometry of t4_scene.route's walk: a centreline resampled to its stations, the distance from points to the segments of polylines, and the unit tangents of polylines.</td>
+</tr>
+<tr>
 <td><code>t4_scene.codes</code></td>
 <td>The T4Scene contract's codes the converter writes, and how it reads a logged number that may be null (docs/t4_scene.md).</td>
 </tr>
@@ -7433,7 +7441,7 @@ the first:</p>
 <li><code>t4_scene.convert</code>: reads JSON-lines records of mixed value types (<code>dict[str, Any]</code>, which Codon cannot express) with orjson, imports numpy.typing (<code>NDArray</code>), which Codon's numpy lacks, and builds protobuf messages (t4_scene._proto); its frame math (the map frame's positions and angles, the rotations and quaternions) is the checked t4_scene.frames (#1665), and so is the check of a rear-axle offset (<code>checked_rear_axle_offset()</code>, #1697), which it re-exports for t4_scene.live and t4_scene.__main__; the suffixes of a T4Scene and its map (<code>SCENE_SUFFIX</code>, <code>MAP_SUFFIX</code>) are the checked run_outputs's (#1713); the contract's codes it writes (a road user's object category, <code>_label()</code>, <code>_VEHICLE</code>, <code>_BICYCLE</code>, <code>_PEDESTRIAN</code>; a bulb's colour, shape and status, <code>_COLORS</code>, <code>_CIRCLE</code>, <code>_STATUSES</code> and the <code>_STATUS_*</code> values; the ego's turn indicator, <code>_TURN_INDICATORS</code>) and its reading of a logged number that may be null (<code>_nullable()</code>, <code>_xyz()</code>) are the checked t4_scene.codes', which it re-exports; t4_scene.codon models the write_t4_scene() the checked t4_scene.exporter calls</li>
 <li><code>t4_scene.live</code>: builds the run's scenes with t4_scene.convert, which is not checked, from a subclass of trajectory_recorder's TrajectoryRecorder (excluded), and imports numpy.typing (<code>NDArray</code>); entity.carla_driver_entity (excluded) is all that uses it</li>
 <li><code>t4_scene.map_resource</code>: builds protobuf messages (t4_scene._proto); the OSM bytes it carries and their digest (<code>local_meters_osm()</code>, <code>resource_digest()</code>, <code>CENTERLINE_INVERTED_TAG</code>) are the checked t4_scene.osm's (#2116), which it re-exports</li>
-<li><code>t4_scene.route</code>: Codon crashes compiling RouteGraph.of(), which builds the lane graph with lanelet2's routing graph (a segmentation fault, or an assertion at translate.cpp:193); imports numpy.typing (<code>NDArray</code>), which Codon's numpy lacks; holds the lane graph as <code>Mapping[int, tuple[int, ...]]</code> attributes; and moves a map's points with <code>Lanelet.resetCache()</code> and <code>LineString3d.__setitem__()</code>, which the lanelet2 model does not declare; t4_scene.convert and t4_scene.live, which are not checked, are all that use it</li>
+<li><code>t4_scene.route</code>: Codon crashes compiling RouteGraph.of(), which builds the lane graph with lanelet2's routing graph (a segmentation fault, or an assertion at translate.cpp:193); imports numpy.typing (<code>NDArray</code>), which Codon's numpy lacks; holds the lane graph as <code>Mapping[int, tuple[int, ...]]</code> attributes; and moves a map's points with <code>Lanelet.resetCache()</code> and <code>LineString3d.__setitem__()</code>, which the lanelet2 model does not declare; t4_scene.convert and t4_scene.live, which are not checked, are all that use it; the polyline geometry its walk reads (a centreline resampled to its stations, the distance from points to polylines' segments and their unit tangents: <code>_resample()</code>, <code>_segment_distance()</code>, <code>_segment_distance_dense()</code>, <code>_unit_tangents()</code>, <code>_STATIONS</code>, <code>_DISTANCE_BLOCK</code>) is the checked t4_scene._route_geometry's, which it re-exports</li>
 <li><code>templating</code>: imports jinja2; its filters escape with the checked text_escape</li>
 <li><code>tools.detect_no_3d_model_lanelets</code>: imports omegaconf, yaml and tqdm, which are not checked, and more of argparse than its shim declares (<code>argparse.Namespace</code>), and reads <code>parse_args()</code>'s Namespace by attribute (<code>args.yaml_path</code>), which Codon cannot type; writing the map configuration in place or through a temporary file, and describing the error of either (<code>_write_in_place()</code>, <code>_write_atomically()</code>, <code>_PartialWriteError</code>, <code>_describe_os_error()</code>), are the checked tools.file_writes' (#2135), which it re-exports, and the YAML text it writes (rendering the key and its list, the comment after the key's <code>:</code> without the lookbehind regex, the line's rest from the nodes' indices, the insert after a section's last line: <code>_format_value()</code>, <code>_key_line_tail()</code>'s index half, <code>NO_3D_MODEL_KEY</code>) is the checked tools.yaml_text's (#2364), which it re-exports; finding the nodes and their indices (PyYAML) and the reparse check stay</li>
 <li><code>traffic.mesoscopic_engines</code>: holds engine factories behind the <code>MesoscopicEngineFactory</code> alias, <code>Callable[[MesoscopicEngineRequest], MesoscopicModel]</code> ("expected type expression"), and the structural <code>MesoscopicModel</code> it returns stands for models of several classes (the checked traffic.mesoscopic's queue model, the excluded traffic.sumo.mesosim's, a plugin's), which Codon cannot express, and its plugin walk imports autoware_carla_scenario.registry, which is neither checked nor modelled, as traffic.registry's does; the checked traffic.fidelity imports it only inside MesoscopicConfig.from_mapping, which the check does not call</li>
@@ -9641,7 +9649,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 21:41:39 UTC"><span class="timeago" datetime="2026-12-06T21:41:39+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 21:41:39 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 23:43:32 UTC"><span class="timeago" datetime="2026-12-06T23:43:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 23:43:32 UTC">2026-12-06</span>
   </span>
 
     
