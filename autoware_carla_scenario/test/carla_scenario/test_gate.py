@@ -1002,6 +1002,17 @@ class TestCli:
             "cover item(s) 'x' twice in coverage_items; keep one entry each)"
         ]
 
+    def test_judging_a_gate_naming_a_cover_item_twice_raises(self) -> None:
+        # The Python API (judge, compare, judge_all, compare_all) too: a
+        # comparison would report one of the two criteria only.
+        twice = {
+            "coverage_items": [{"item": "x", "min": 0.9}, {"item": "x", "min": 0.5}]
+        }
+        with pytest.raises(ValueError, match="names cover item.*'x' twice"):
+            judge([_record(gate=twice)])
+        with pytest.raises(ValueError, match="names cover item.*'x' twice"):
+            judge([_record()], GateSpec.model_validate(twice))
+
     def test_a_gate_naming_a_cover_item_twice_exits_2_in_a_comparison(
         self, tmp_path: Path, capsys: Any
     ) -> None:

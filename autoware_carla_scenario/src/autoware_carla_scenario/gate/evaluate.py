@@ -219,7 +219,8 @@ def _repeated_cover_items(gate: GateSpec) -> list[str]:
 
 
 def _repeated_message(twice: Sequence[str]) -> str:
-    """Why a gate naming the cover items *twice* more than once is refused."""
+    """Why a gate is refused that names each of the cover items *twice*
+    more than once."""
     return (
         f"the gate names cover item(s) {', '.join(repr(item) for item in twice)} "
         "twice in coverage_items; keep one entry each"
@@ -417,7 +418,9 @@ def judge(
 
     Raises:
         ValueError: If there is no record, or the records are of different
-            scenarios.
+            scenarios, or the gate judged names a cover item twice in
+            ``coverage_items`` (a comparison would report one of its
+            criteria only).
     """
     if not records:
         raise ValueError("no gate record to judge")
@@ -434,6 +437,9 @@ def judge(
                 f"latest one's ({latest.path})"
             )
         gate = GateSpec.model_validate(latest.gate)
+    twice = _repeated_cover_items(gate)
+    if twice:
+        raise ValueError(_repeated_message(twice))
     digests = {r.digest for r in records}
     if len(digests) > 1:
         warnings.append(f"the runs ran {len(digests)} versions of the document")
