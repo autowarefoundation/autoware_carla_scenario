@@ -2021,6 +2021,30 @@ class TestDocumentAndScenario:
         argv = [str(tmp_path), "--document", str(document), "--scenario", "left_turn"]
         assert main(argv) == EXIT_PASSED
 
+    def test_a_document_naming_a_cover_item_twice_exits_2(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # load_document() runs no validator: two entries for one item made
+        # two criteria of one name, of which a comparison reported one only,
+        # hiding a regressed threshold.
+        _write(tmp_path, "a", _record())
+        document = new_document()
+        document.id = "left_turn"
+        document.route = _route()
+        document.gate = GateSpec(
+            coverage_items=[
+                GateCoverageItem(item="x", min=0.9),
+                GateCoverageItem(item="x", min=0.5),
+            ]
+        )
+        path = tmp_path / "left_turn.yaml"
+        save_document(document, path)
+        json_path = tmp_path / "v.json"
+        argv = [str(tmp_path), str(tmp_path), "--document", str(path)]
+        assert main([*argv, "--json", str(json_path)]) == EXIT_ERROR
+        assert "names cover item(s) 'x' twice" in capsys.readouterr().err
+        assert not json_path.exists()
+
 
 class TestNormalizedGates:
     def test_identical_gates_leaving_out_defaults_do_not_warn(self) -> None:

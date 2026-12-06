@@ -269,6 +269,9 @@ scenario-gate runs/v1.4/ runs/v1.5/
 with another id is refused (exit code `2`) rather than judging one
 scenario's runs against another's gate; `--scenario` with the document's own
 id is allowed.
+A document whose gate names a cover item twice in `coverage_items` is
+refused too (exit code `2`), as the validator refuses it: the two criteria
+would share one name, and a comparison would report only one of them.
 
 ### Cases that raised: no record, so the set is refused
 
@@ -520,7 +523,7 @@ Newly failing cases:
 |-----------|---------|
 | `0` | Every gate judged passed (two sets: on the candidate; with `--fail-on-regression`, and nothing regressed) |
 | `1` | A gate failed, or (two sets, `--fail-on-regression`) something regressed |
-| `2` | Nothing to judge, a batch among the runs lists cases that raised, were never finished or have no outcome, or a `--multirun` job among them was given up, did not finish or (planned) never ran, and left no record (unless `--allow-unrecorded`; above), a batch summary, SLURM manifest or sweep plan could not be read (even with `--allow-unrecorded`), a record could not be read (not JSON, or malformed), a coverage file a record names is missing or could not be read, more than two sets, `--fail-on-regression` with one set, `--document` has no gate, `--scenario` is not `--document`'s id, or the `--markdown` or `--json` file could not be written (each such path is named on stderr; the verdict printed to stdout is unchanged) |
+| `2` | Nothing to judge, a batch among the runs lists cases that raised, were never finished or have no outcome, or a `--multirun` job among them was given up, did not finish or (planned) never ran, and left no record (unless `--allow-unrecorded`; above), a batch summary, SLURM manifest or sweep plan could not be read (even with `--allow-unrecorded`), a record could not be read (not JSON, or malformed), a coverage file a record names is missing or could not be read, more than two sets, `--fail-on-regression` with one set, `--document` has no gate or its gate names a cover item twice in `coverage_items`, `--scenario` is not `--document`'s id, or the `--markdown` or `--json` file could not be written (each such path is named on stderr; the verdict printed to stdout is unchanged) |
 | `130` | Stopped by Ctrl-C: `scenario-gate: interrupted` on stderr, not a traceback |
 
 The JSON (`--json`) of one set holds a verdict per scenario (`verdicts`):

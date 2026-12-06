@@ -808,6 +808,19 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
                 file=sys.stderr,
             )
             return EXIT_ERROR
+        # load_document() does not run the validator, which refuses a cover
+        # item named twice: judged, its two criteria share one name, and a
+        # comparison keeps one of them, so a regressed one went unreported.
+        items = [entry.item for entry in document.gate.coverage_items]
+        twice = sorted({item for item in items if items.count(item) > 1})
+        if twice:
+            print(
+                f"scenario-gate: {args.document}: the gate names cover item(s) "
+                f"{', '.join(repr(item) for item in twice)} twice in "
+                "coverage_items; keep one entry each",
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
         if scenario is not None and scenario != document.id:
             print(
                 f"scenario-gate: --scenario {scenario} is not the id of "
