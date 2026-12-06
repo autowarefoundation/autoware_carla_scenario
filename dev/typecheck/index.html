@@ -5277,15 +5277,17 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-393 of the package's 534
-modules (74%; about 135,500 of
-225,900 lines) are <code>CHECKED</code>: the kinematics, the
+394 of the package's 535
+modules (74%; about 135,600 of
+226,000 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
 base, its runner and its queue, the traffic backends' interface, the
 plain-typed parts of the SUMO backend (its geometry, its physics control, the
-signal states it sets, and its command-line options, mode bits, vehicle types
+signal states it sets, the lane change a vehicle was asked for and the
+lateral limits of a stretched crossing: <code>traffic.sumo.lane_change</code>, and its
+command-line options, mode bits, vehicle types
 and type files, with the command line of <code>randomTrips.py</code> and the options of
 each demand it generates: <code>traffic.sumo.options</code>, #1679, and where SUMO is,
 the network's files and the demand <code>randomTrips.py</code> generates for it:
@@ -5458,7 +5460,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 393 CHECKED modules</summary>
+<summary>The 394 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6864,6 +6866,10 @@ with the first paragraph of its docstring:</p>
 <td>Poses between SUMO's network frame and CARLA's world frame.</td>
 </tr>
 <tr>
+<td><code>traffic.sumo.lane_change</code></td>
+<td>A lane change the SUMO backend was asked for, as it carries it out.</td>
+</tr>
+<tr>
 <td><code>traffic.sumo.network</code></td>
 <td>The SUMO network of the road network a CARLA world runs.</td>
 </tr>
@@ -7423,7 +7429,7 @@ the first:</p>
 <li><code>templating</code>: imports jinja2; its filters escape with the checked text_escape</li>
 <li><code>tools.detect_no_3d_model_lanelets</code>: imports omegaconf, yaml and tqdm, which are not checked, and more of argparse than its shim declares (<code>argparse.Namespace</code>), and reads <code>parse_args()</code>'s Namespace by attribute (<code>args.yaml_path</code>), which Codon cannot type; writing the map configuration in place or through a temporary file, and describing the error of either (<code>_write_in_place()</code>, <code>_write_atomically()</code>, <code>_PartialWriteError</code>, <code>_describe_os_error()</code>), are the checked tools.file_writes' (#2135), which it re-exports, and the YAML text it writes (rendering the key and its list, the comment after the key's <code>:</code> without the lookbehind regex, the line's rest from the nodes' indices, the insert after a section's last line: <code>_format_value()</code>, <code>_key_line_tail()</code>'s index half, <code>NO_3D_MODEL_KEY</code>) is the checked tools.yaml_text's (#2364), which it re-exports; finding the nodes and their indices (PyYAML) and the reparse check stay</li>
 <li><code>traffic.registry</code>: holds backend factories behind the <code>TrafficBackendFactory</code> alias, <code>Callable[[Mapping[str, Any]], TrafficBackend]</code> ("expected type expression"), and takes their options as <code>Mapping[str, Any]</code>, which Codon cannot express; load_traffic_backend_plugins and the _walk_traffic_backend_plugins it calls import, inside them, autoware_carla_scenario.registry (<code>_PLUGIN_LOAD_LOCK</code>, <code>load_entry_point_plugins()</code>), which is neither checked nor modelled and is the first error the check reports (UNCALLED entries for both would skip those imports, but not the alias); traffic.codon models it for the traffic package</li>
-<li><code>traffic.sumo.backend</code>: imports traci, sumolib and libsumo inside its functions, and builds its network and reads its signals and crossings with build_network(), SignalTable and crossing_edges() of the checked traffic.sumo.network, which the check leaves SignalTable.links() uncalled of, for roadgen's trace queries; holds SUMO's connection as <code>_traci: Any</code> (traci or libsumo, whichever _load_traci() finds) and sumolib's network as <code>_net: Any</code>, and takes CARLA's world, its actors and the scenario's entities typed <code>Any</code>, which Codon cannot express; the signal states it sets, SUMO's step per CARLA tick, the links a program lets go together and its junction link matching (each crossing's vehicle links, <code>crossing_links()</code>; the links left on SUMO's own program, <code>unfollowed_links()</code>; a bicycle ride's first lane per link and its road-to-road vehicle links, <code>first_lanes()</code> and <code>vehicle_links()</code>; a lane's edge, <code>lane_edge()</code>) are the checked traffic.sumo.signal_states' (#2364), which it calls with the controlled links read off TraCI, and its command-line options, mode bits, vehicle types and type files the checked traffic.sumo.options'; its pure helpers (<code>_sight_cap()</code>, <code>_safe_weights_prefix()</code>, <code>_sumo_velocity()</code>, <code>_lane_step()</code> and <code>world_opendrive()</code>) are the checked traffic.sumo.geometry's (#2306), which it re-exports, as are the choice of the vehicles nearest the ego (<code>nearest_cut()</code>, <code>nearest_by_distance()</code>, which _nearest() calls with the distances read off TraCI), the angle a person faces back along a crossing (<code>crossing_back_angle()</code>, which _person_angle() calls over sumolib's crossing shape) and the turn _runs_along() measures (<code>_wrap()</code>, #2386), and the SUMO class and type a scenario's vehicle joins as the checked traffic.sumo.options' (<code>sumo_class_of()</code>, #2386, which _sumo_class() calls with the blueprint's attributes)</li>
+<li><code>traffic.sumo.backend</code>: imports traci, sumolib and libsumo inside its functions, and builds its network and reads its signals and crossings with build_network(), SignalTable and crossing_edges() of the checked traffic.sumo.network, which the check leaves SignalTable.links() uncalled of, for roadgen's trace queries; holds SUMO's connection as <code>_traci: Any</code> (traci or libsumo, whichever _load_traci() finds) and sumolib's network as <code>_net: Any</code>, and takes CARLA's world, its actors and the scenario's entities typed <code>Any</code>, which Codon cannot express; the signal states it sets, SUMO's step per CARLA tick, the links a program lets go together and its junction link matching (each crossing's vehicle links, <code>crossing_links()</code>; the links left on SUMO's own program, <code>unfollowed_links()</code>; a bicycle ride's first lane per link and its road-to-road vehicle links, <code>first_lanes()</code> and <code>vehicle_links()</code>; a lane's edge, <code>lane_edge()</code>) are the checked traffic.sumo.signal_states' (#2364), which it calls with the controlled links read off TraCI, and its command-line options, mode bits, vehicle types and type files the checked traffic.sumo.options'; its pure helpers (<code>_sight_cap()</code>, <code>_safe_weights_prefix()</code>, <code>_sumo_velocity()</code>, <code>_lane_step()</code> and <code>world_opendrive()</code>) are the checked traffic.sumo.geometry's (#2306), which it re-exports, as are the choice of the vehicles nearest the ego (<code>nearest_cut()</code>, <code>nearest_by_distance()</code>, which _nearest() calls with the distances read off TraCI), the angle a person faces back along a crossing (<code>crossing_back_angle()</code>, which _person_angle() calls over sumolib's crossing shape) and the turn _runs_along() measures (<code>_wrap()</code>, #2386), and the SUMO class and type a scenario's vehicle joins as the checked traffic.sumo.options' (<code>sumo_class_of()</code>, #2386, which _sumo_class() calls with the blueprint's attributes); the lane change a vehicle was asked for and the lateral limits a stretched crossing is given (<code>_LaneChangeRequest</code>, <code>_CROSSING_MAX_LATERAL_SPEED_MPS</code>, <code>_CROSSING_LATERAL_ACCEL_MPS2</code>) are the checked traffic.sumo.lane_change's, which it re-exports</li>
 <li><code>traffic.sumo.hybrid</code>: reads SUMO's network with sumolib (imported inside its functions) as <code>Any</code> values, which Codon cannot express, and holds the mesoscopic model as a union of the checked traffic.mesoscopic's and the excluded traffic.sumo.mesosim's; the TrafficManager side it extends is the checked traffic.traffic_manager</li>
 <li><code>traffic.sumo.mesosim</code>: starts SUMO as a process of its own (subprocess, socket) and holds a TraCI connection to it as <code>_conn: Any</code> (traci, imported inside its functions), which Codon cannot express; the vehicles it holds are the checked traffic.mesoscopic's MesoVehicle and its roads its MesoLink, and its pure helpers (<code>segment_count()</code>, <code>_height_at()</code> and <code>_angle_between()</code>) the checked traffic.sumo.geometry's (#2306), which it re-exports</li>
 <li><code>trajectory.authoring</code>: parses document values of <code>Any</code> (YAML rows, editor fields) into <code>dict[str, Any]</code>, which Codon cannot express; what it does with the editor's text and with parsed rows is the checked trajectory.vertex_text's, and the typed builders it re-exports (the goal, via lanelets, timing and lanelet path) are the checked trajectory.authored's</li>
@@ -9626,7 +9632,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 15:41:04 UTC"><span class="timeago" datetime="2026-12-06T15:41:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 15:41:04 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 17:28:38 UTC"><span class="timeago" datetime="2026-12-06T17:28:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 17:28:38 UTC">2026-12-06</span>
   </span>
 
     
