@@ -156,6 +156,14 @@ class TimeToCollisionCondition(CompositionCondition):
         self._velocities.clear()
         super().close()
 
+    def reset(self) -> None:
+        """Forget the walkers measured, then reset the guards
+        (:meth:`CompositionCondition.reset`): a repeating action resets its
+        *until* for each of its runs, and a walker last read before the
+        action stood by would be measured across that wait."""
+        self._velocities.clear()
+        super().reset()
+
     # ------------------------------------------------------------------
     # Introspection
     # ------------------------------------------------------------------

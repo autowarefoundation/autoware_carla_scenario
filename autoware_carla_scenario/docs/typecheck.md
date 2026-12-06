@@ -2684,7 +2684,10 @@ which re-exports them), what the Scenario Editor's map preview answers -- a
 swept spawn's offset for one pick, a lanelet search's and an area's matches,
 what is known about the map without fetching it (`editor.preview_results`;
 not `editor.map_preview`, which parses the map and reads the document's
-pydantic models, and re-exports them), where the viewer keeps its
+pydantic models, and re-exports them), where the Scenario Editor loads its map viewer from,
+the viewer layers a lanelet pick may land on and the DOM id of a lanelet
+field's match readout (`editor.map_viewer`; not the application,
+`editor.app`, which imports fastapi and re-exports them), where the viewer keeps its
 recordings and its copy of Rerun's web viewer, and which web viewer it picks
 (`ui.web_viewer_paths`, #1672), and how it puts them in place on disk
 (`ui.recording_files`, #2124), what the viewer reads off a request and links
