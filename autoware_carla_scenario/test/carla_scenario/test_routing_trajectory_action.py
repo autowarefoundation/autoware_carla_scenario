@@ -777,6 +777,23 @@ class TestFollow:
         assert entity.actor.control.throttle == 0.0
         assert entity.actor.speed < 5.0
 
+    def test_its_plan_is_the_rear_axle_s_own_track(self, entity: _Entity) -> None:
+        # The bend's quarter circle of 20 m radius: with its origin on it, a
+        # car's rear axle (1.2 m back, half its 2.4 m box) runs on the circle
+        # of radius sqrt(20^2 - 1.2^2) inside, heading from the axle to the
+        # origin -- the pose the controller is given for each plan point.
+        action = _route("npc1", _bend(), TrajectoryTiming(), RoutingMode.FOLLOW)
+        action.tick(_World(), 0.0)
+        assert action._rig_offset == pytest.approx(-1.2)
+        resolved = action._resolved
+        assert resolved is not None
+        along = resolved.length - 5.0
+        pose = action._rig_pose(along, resolved.at_distance(along))
+        x, y = float(pose.position[0]), -float(pose.position[1])
+        assert math.hypot(x - 20.0, y - 20.0) == pytest.approx(
+            math.sqrt(20.0**2 - 1.2**2), abs=0.03
+        )
+
     def test_told_not_to_it_drives_on_through_a_walker(
         self, entity: _Entity, monkeypatch: pytest.MonkeyPatch
     ) -> None:
