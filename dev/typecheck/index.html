@@ -5277,7 +5277,7 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-387 of the package's 528
+388 of the package's 529
 modules (73%; about 134,800 of
 225,500 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
@@ -5417,6 +5417,10 @@ how many cases a route sweep's logical scenario has -- the route cases the
 relations keep -- and the document parameters drawn for each case
 (<code>sweeper.route_counts</code>, #2813, not <code>sweeper.expand</code>, which lays the cases
 out with omegaconf and re-exports it),
+how a sweep's grid writes a number into a case's override, the key a case's
+tags are written to and what a tag's name looks like (<code>sweeper.grid_text</code>;
+not <code>sweeper.grid</code>, which holds the sweep's sections as mappings of mixed
+value types and re-exports them),
 which sections of a
 run's config a scenario's digest reads and which of their settings it leaves
 out as endpoints, map paths, the map's sweep-only settings or the traffic
@@ -5433,7 +5437,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 387 CHECKED modules</summary>
+<summary>The 388 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6695,6 +6699,10 @@ with the first paragraph of its docstring:</p>
 <td>Distributions a sweep draws a scalar parameter from.</td>
 </tr>
 <tr>
+<td><code>sweeper.grid_text</code></td>
+<td>How a sweep's grid writes a case: a number in an override, the key a case's tags are written to, and what a tag's name looks like.</td>
+</tr>
+<tr>
 <td><code>sweeper.isolation</code></td>
 <td>How the lanelet sweeper runs each case: in a forked child of its own.</td>
 </tr>
@@ -7361,7 +7369,7 @@ the first:</p>
 <li><code>slurm.worker</code>: imports crash_report (sentry_sdk), traceback, <code>contextlib.contextmanager</code>, more of threading and importlib than their shims declare (<code>threading.Event</code>, <code>importlib.import_module()</code>), omegaconf (inside functions), and, inside functions, commonroad.session (concurrent.futures) and examples.run (hydra, omegaconf), which are neither checked nor modelled, and, inside run_task(), typecheck.mode (the checker, outside the library check); imports <code>RerunConverter</code> (under <code>TYPE_CHECKING</code>) from rerun, which is not checked, and whose model does not declare <code>RerunConverter.close()</code> (<code>report()</code>, which it imports inside a function, is the checked rerun_report's, #2124); compares config values of any type (<code>Any</code>); the files of the start lock where the file system has no flock (creating, reading, releasing and removing a stale one, the file server's clock, <code>_NO_FLOCK_ERRNOS</code>) are the checked slurm.start_lock's (#2116), and so is taking a stale one over, one waiter at a time (<code>_take_over()</code>, <code>_TAKEOVER_STALE_AFTER</code>, #2144), which it re-exports; reading a ROS domain id an environment holds and taking a task's domain for one (<code>_env_domain_id()</code>, <code>_take_domain()</code>) are the checked slurm.ports' (#2124), which it re-exports; the start-turn wait, the reading of a process's status, the sum of a process tree's resident memory, the memory report and the bridges' addresses are the checked slurm.task_timing's, and whether a differing config string names the same file the checked slurm.same_files' (#1720); the overrides a crash report's repro.sh runs a case with are the checked crash_report_settings' (<code>repro_overrides()</code>, #2386), which repro_overrides() here calls with the case's scenario and overrides as text and the launcher.type of its composed config (#2616)</li>
 <li><code>sweeper</code>: re-exports, besides the checked sweeper.bindings, sweeper.constraints and sweeper.map_loader, sweeper.expand (omegaconf) and sweeper.lanelet_constraint_sweeper (hydra)</li>
 <li><code>sweeper.expand</code>: imports omegaconf, and openodd inside a function; imports <code>OddDraws</code> (under <code>TYPE_CHECKING</code>) and <code>ODD_CASE_KEY</code>, <code>QUANTILE_DRAWS</code>, <code>case_settings()</code>, <code>check_sample_settings()</code>, <code>controls_from_mapping()</code>, <code>encode_case()</code>, <code>key_name()</code>, <code>sample_draws()</code>, <code>sample_knobs()</code>, <code>sample_odd()</code>, <code>scenario_backend()</code>, <code>search_from_config()</code>, <code>seed_setting()</code> and <code>whole_number_setting()</code> from odd.sampler (inside _with_odd_samples(), _refuse_overridden(), _config_seed(), _case_index() and expand_config()), <code>lanelet_readings()</code> from odd.route (inside _case_readings()) and <code>ControlsError</code> and <code>validate_controls()</code> from odd.controls (inside scenario_controls()), which the odd model does not declare; expand_sweep() and expand_route() take the sweep, the route search, the map and the ODD as <code>Any</code> and <code>Mapping[..., Any]</code>, which Codon cannot express; the lanelet a base case is on, whether a drawn case fits a base case and which base case each drawn case is put on are the checked sweeper.case_choice's, as are the config key an override names and a binding's write of an override (#2279), and the lanelet key a walk-back moves (<code>_walk_back_lanelet_key()</code>) is the checked sweeper.bindings's (#1697), and the text refusing the run's arguments that set what a drawn case sets (<code>_overridden_message()</code>: what draws each key it sets, and how to hold it instead) is the checked sweeper.overridden's, which it re-exports, and a route sweep's <code>scenario.route.case_count</code> -- the route cases the relations keep -- with the document parameters drawn for each case (<code>DRAWN_PARAMS_KEY</code>, <code>with_route_counts()</code>, <code>without_case_count()</code>, #2813) are the checked sweeper.route_counts', which it re-exports (<code>DRAWN_PARAMS_KEY</code>, <code>without_case_count()</code> as <code>_without_case_count()</code>) and which _with_route_counts() hands the key document parameters are under</li>
-<li><code>sweeper.grid</code>: imports sweeper.relations (ast, z3) and, inside case_values(), hydra's override parser, which are not checked; holds a sweep's sections and a case's values as <code>Mapping[Any, Any]</code> and <code>Callable[[str], Any]</code> of mixed value types, which Codon cannot express; the values it enumerates are the checked sweeper.distributions' (<code>ValuesDistribution</code>)</li>
+<li><code>sweeper.grid</code>: imports sweeper.relations (ast, z3) and, inside case_values(), hydra's override parser, which are not checked; holds a sweep's sections and a case's values as <code>Mapping[Any, Any]</code> and <code>Callable[[str], Any]</code> of mixed value types, which Codon cannot express; the values it enumerates are the checked sweeper.distributions' (<code>ValuesDistribution</code>); how a number is written in a case's override (<code>number_text()</code>), the key a case's tags are written to (<code>CASE_TAGS_KEY</code>) and what a tag's name looks like (<code>TAG_PATTERN</code>) are the checked sweeper.grid_text's, which it re-exports</li>
 <li><code>sweeper.lanelet_constraint_sweeper</code>: imports omegaconf, hydra, tqdm, sweeper.expand (omegaconf) and hydra_compat (argparse, hydra), and, inside functions, examples.run (hydra, omegaconf) and odd.controls (omegaconf, difflib; <code>ControlsError</code> and <code>format_diagnostics()</code>), which are neither checked nor modelled; derives hydra's <code>Sweeper</code> and <code>CompactHydraException</code>; imports <code>RerunUnavailableError</code> from rerun, which the rerun model does not declare, and, inside a function, <code>T4UnavailableError</code> from t4, which the t4 model does not declare; its cases are forked, stopped and waited for by the checked sweeper.isolation, a case's timeout is checked as a whole number of seconds and its verdict read as an exit status by the checked sweeper.job_status (#1712), as are why a job was given up, the text of <code>SWEEP_RESUME_FROM</code> and the job directories no other job shares (#2279), and the stems its case runs left in a directory are worked out by the checked run_outputs, and what a job's directory is cleared of and given (an earlier run's or a failed attempt's outputs, the markers: <code>_remove_earlier_outputs()</code>, <code>_remove_run_stems()</code>, <code>_write_unfinished_marker()</code>, <code>_write_marker()</code>, <code>_remove_marker()</code>) is the checked sweeper.job_status's (#2306), which it re-exports</li>
 <li><code>sweeper.relations</code>: imports z3 (a C++ extension, inside _z3()) and ast, whose node classes and <code>ast.unparse()</code> Codon has nothing for; holds an expression's tree and its Z3 terms as <code>Any</code> (a number or a condition, a Z3 real or boolean), which Codon cannot express; the distributions it draws from are the checked sweeper.distributions'</li>
 <li><code>t4</code>: hands the world and the sensors to the T4 writer, a Rust extension imported at run time with importlib and held as a module (<code>Any</code>), and keeps NumPy arrays, datetime and threading.Condition waits Codon has no model of; t4.codon models what scenario_runner and scenario_queue use of it</li>
@@ -9577,7 +9585,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 00:15:28 UTC"><span class="timeago" datetime="2026-12-06T00:15:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 00:15:28 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 03:58:03 UTC"><span class="timeago" datetime="2026-12-06T03:58:03+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 03:58:03 UTC">2026-12-06</span>
   </span>
 
     
