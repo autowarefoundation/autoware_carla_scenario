@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Generator, List, Optional, Union
 
-from .scenario_runner import ScenarioRunner, _run_file_stem
+from .scenario_runner import ScenarioRunner, _run_file_stem, check_max_tick_rate
 from .conditions import ScenarioResult
 from .failure import Failure, FailureCategory
 from .constants import DEFAULT_TM_PORT
@@ -256,7 +256,8 @@ class ScenarioQueue:
                 with; the map's ``map_projector_info.yaml`` decides when unset.
             max_tick_rate_hz: Upper bound on how fast the runner steps the
                 world, or *None* to step as fast as the server allows.  Cap it
-                to the rate of the slowest client reading the simulation.
+                to the rate of the slowest client reading the simulation.  A
+                positive rate is at least 1e-9 Hz (``check_max_tick_rate()``).
             cooldown_max_retries: Maximum number of retries when a scenario run
                 fails (e.g. due to CARLA communication errors).  After each
                 failed attempt a cooldown wait is inserted before the next
@@ -335,11 +336,15 @@ class ScenarioQueue:
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
-                *map_name*, or *server_backend* is unknown.
+                *map_name*, or *server_backend* is unknown, or
+                *max_tick_rate_hz* is positive but below 1e-9 Hz.
         """
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).
         check_run_timeout(timeout_seconds, key="timeout_seconds")
+        # And a tick rate whose interval time.sleep() cannot wait out, which
+        # raised an OverflowError at each case's second tick.
+        check_max_tick_rate(max_tick_rate_hz)
         # And the cooldown: an infinite one made every retry an OverflowError,
         # and 1.5 retries a TypeError, inside run_all() (#2936).
         cooldown_seconds = finite_number_setting("cooldown_seconds", cooldown_seconds)

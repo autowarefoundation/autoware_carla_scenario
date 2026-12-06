@@ -184,6 +184,26 @@ class TestTickPacing:
             clock.now += took
         assert sent == pytest.approx([0.0, 0.1, 0.2, 0.45, 0.55])
 
+    @pytest.mark.parametrize("rate", [1e-10, 9.99e-10, 5e-324])
+    def test_a_rate_whose_interval_cannot_be_slept_is_refused(self, rate: float):
+        # time.sleep() raises an OverflowError for a wait past about 9.2e9 s
+        # (and for 1 / 5e-324, which is inf): at the second tick, after the
+        # ego spawned.  Refused when the runner is made instead.
+        with pytest.raises(ValueError, match=r"^max_tick_rate_hz must be at least"):
+            _make_runner(rate)
+
+    @pytest.mark.parametrize("rate", [1e-9, 1e-6, 1e6])
+    def test_a_slow_or_fast_rate_that_can_be_slept_is_kept(self, rate: float):
+        clock = _FakeClock()
+        self._pace(_make_runner(rate), clock, times=2)
+        assert clock.slept == pytest.approx([1.0 / rate])
+
+    def test_the_queue_refuses_such_a_rate_before_anything_starts(self):
+        from autoware_carla_scenario import ScenarioQueue
+
+        with pytest.raises(ValueError, match=r"^max_tick_rate_hz must be at least"):
+            ScenarioQueue(max_tick_rate_hz=1e-10)
+
 
 class _FakeActor:
     """The parts of a CARLA actor the cleanup looks at."""
