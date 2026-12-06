@@ -184,7 +184,9 @@ kept as `90`.
 Each is refused out of its domain too, naming the key
 (`driver.route_horizon_m must be positive, got 0.0`): `warmup_s`,
 `traffic_light_sight_distance_m` and `actor_horizon_m` must not be negative
-(0 is no run-up, CARLA's own light trigger, and no road user reported);
+(0 is no run-up, CARLA's own light trigger, and no road user reported),
+and `warmup_s` must count in 0.05 s ticks without overflowing (no more than
+about 9e306);
 `route_horizon_m`, `route_resolution_m` and `t4_scene_wheel_base_m` (when not
 `null`) must be positive; `timeout_s`, `policy_timestep_s` positive as well,
 and `t4_scene_history_s` not negative.
