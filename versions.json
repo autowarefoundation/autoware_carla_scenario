@@ -7,6 +7,11 @@
   {
     "version": "30.12.3",
     "title": "30.12.3",
+    "aliases": []
+  },
+  {
+    "version": "30.12.2",
+    "title": "30.12.2",
     "aliases": [
       "latest"
     ]
