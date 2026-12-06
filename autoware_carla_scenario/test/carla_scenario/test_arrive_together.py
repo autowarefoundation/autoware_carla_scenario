@@ -865,6 +865,50 @@ _REFERENCE_CASES = [
 ]
 
 
+class TestSlipAngle:
+    """A driven car whose origin follows a curve heads short of its tangent
+    by its slip angle (its rear axle runs inside): the card poses a driven
+    turning partner so, and a placed one (POSITION mode) on the tangent."""
+
+    def test_a_driven_body_heads_short_of_the_tangent_by_its_slip(self) -> None:
+        from autoware_carla_scenario.actions._path_crossing import _SmoothPath
+
+        # A quarter circle of 8 m radius, left (from +x towards +y).
+        radius, rear = 8.0, 1.6
+        points = [
+            (radius * math.sin(a), radius * (1.0 - math.cos(a)))
+            for a in [k * (math.pi / 2) / 40 for k in range(41)]
+        ]
+        driven = _SmoothPath(points, rear)
+        placed = _SmoothPath(points)
+        s = driven.length / 2
+        _x, _y, hx, hy = driven.body_pose(s)
+        _x, _y, tx, ty = placed.body_pose(s)
+        lag = math.atan2(tx * hy - ty * hx, tx * hx + ty * hy)
+        assert lag == pytest.approx(-math.atan(rear / radius), abs=0.01)
+
+    def test_the_meeting_moves_by_the_partner_s_slip(self) -> None:
+        tangent = find_reference_meeting(_CROSS, _TURN, (0.0, 0.0), (2.3, 0.0))
+        driven = find_reference_meeting(
+            _CROSS, _TURN, (0.0, 0.0), (2.3, 0.0), partner_rear_axle_m=1.6
+        )
+        assert tangent.meets and driven.meets
+        assert tangent.gap == pytest.approx(0.0, abs=1e-3)
+        assert driven.gap == pytest.approx(0.0, abs=1e-3)
+        # The front point of a car heading short of a right turn's tangent
+        # lies outside (left of) the tangent-headed one's.
+        assert driven.partner_along != pytest.approx(tangent.partner_along, abs=0.05)
+
+    def test_only_a_placed_run_places_its_entity(self) -> None:
+        path = Trajectory(
+            "line", [TrajectoryVertex(CarlaWorldPose(x, 0.0, 0.0)) for x in (0.0, 50.0)]
+        )
+        placed = RoutingAction("npc1", trajectory=path, mode=RoutingMode.POSITION)
+        driven = RoutingAction("npc1", trajectory=path, mode=RoutingMode.FOLLOW)
+        assert placed._places_its_entity()
+        assert not driven._places_its_entity()
+
+
 class TestReferencePoints:
     @pytest.mark.parametrize(("partner_ref", "actor_ref"), _REFERENCE_CASES)
     def test_the_points_meet_on_a_turning_partner(

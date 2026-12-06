@@ -1338,6 +1338,10 @@ class TrajectoryRun(BaseAction):
             pace = profile.speed_at(at)
         return (left, pace, off)
 
+    def _places_its_entity(self) -> bool:
+        """``POSITION`` mode places the entity on the path every tick."""
+        return self._following_mode is TrajectoryFollowingMode.POSITION
+
     def _path_ahead(self, at: float) -> list[tuple[float, float]]:
         """The run's path from where the entity is on it at scenario time
         *at* (as :meth:`_path_position` finds it) to its end -- a whole lap of

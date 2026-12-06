@@ -325,16 +325,26 @@ def _tangents(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
 
 
 class _SmoothPath:
-    """A polyline with smooth tangents: :meth:`pose` at any distance."""
+    """A polyline with smooth tangents: :meth:`pose` at any distance.
+
+    *rear_axle_m* is how far (m, not negative) behind the body's origin its
+    rear axle is, for a vehicle: a car whose origin follows a curve heads
+    ``atan(rear_axle_m * curvature)`` short of the curve's tangent (its rear
+    axle runs inside), and :meth:`reference` poses the body so.
+    """
 
     points: list[tuple[float, float]]
     arcs: list[float]
     tangents: list[tuple[float, float]]
+    rear_axle_m: float
 
-    def __init__(self, points: list[tuple[float, float]]) -> None:
+    def __init__(
+        self, points: list[tuple[float, float]], rear_axle_m: float = 0.0
+    ) -> None:
         self.points = points
         self.arcs = _arcs(points)
         self.tangents = _tangents(points)
+        self.rear_axle_m = max(0.0, float(rear_axle_m))
 
     @property
     def length(self) -> float:
@@ -374,12 +384,40 @@ class _SmoothPath:
             hx, hy = hx / length, hy / length
         return (x0 + f * (x1 - x0), y0 + f * (y1 - y0), hx, hy)
 
+    def body_pose(self, distance: float) -> tuple[float, float, float, float]:
+        """The body's pose with its origin *distance* m along it: the path's
+        :meth:`pose`, its heading short of the tangent by the slip angle of a
+        rear axle :attr:`rear_axle_m` behind (none for 0)."""
+        x, y, hx, hy = self.pose(distance)
+        if self.rear_axle_m <= 0.0 or len(self.points) < 3:
+            return (x, y, hx, hy)
+        slip = math.atan(self.rear_axle_m * self.curvature(distance))
+        c, s = math.cos(slip), math.sin(slip)
+        # Turned back against the turn: by -slip.
+        return (x, y, c * hx + s * hy, -s * hx + c * hy)
+
+    def curvature(self, distance: float) -> float:
+        """The path's signed curvature (1/m, positive turning from +x to
+        +y) *distance* m along it: its tangent's turn over the segment."""
+        points = self.points
+        arcs = self.arcs
+        k = 0
+        while k < len(points) - 2 and arcs[k + 1] <= distance:
+            k += 1
+        span = arcs[k + 1] - arcs[k]
+        if span <= 1e-9:
+            return 0.0
+        t0x, t0y = self.tangents[k]
+        t1x, t1y = self.tangents[k + 1]
+        turn = math.atan2(t0x * t1y - t0y * t1x, t0x * t1x + t0y * t1y)
+        return turn / span
+
     def reference(
         self, distance: float, reference: tuple[float, float]
     ) -> tuple[float, float]:
         """Where the body point *reference* is with the body *distance* m
         along it."""
-        return body_point(self.pose(distance), reference)
+        return body_point(self.body_pose(distance), reference)
 
 
 def pose_along(
@@ -493,6 +531,8 @@ def find_reference_meeting(
     partner_path: list[tuple[float, float]],
     reference: tuple[float, float],
     partner_reference: tuple[float, float],
+    rear_axle_m: float = 0.0,
+    partner_rear_axle_m: float = 0.0,
 ) -> ReferenceMeeting:
     """Where the entity on *path* and the partner on *partner_path* (both
     from where they are now, CARLA world coordinates) must be for the
@@ -503,15 +543,19 @@ def find_reference_meeting(
     reference curves are sampled every :data:`REFERENCE_SAMPLE_M`, crossed as
     polylines (:func:`find_crossing`), and the crossing refined by Newton's
     method on the exact poses; where they never meet, where they come
-    closest (:attr:`ReferenceMeeting.gap` says how far apart).
+    closest (:attr:`ReferenceMeeting.gap` says how far apart).  A vehicle's
+    *rear_axle_m* (*partner_rear_axle_m*), how far behind its origin its rear
+    axle is, heads its body short of a curve's tangent by its slip angle
+    (:class:`_SmoothPath`): a turning car's front is half a metre off a
+    tangent-headed one's on a junction's 8 m corner.
 
     Raises:
         ValueError: If either path has fewer than two points.
     """
     if len(path) < 2 or len(partner_path) < 2:
         raise ValueError("a path to meet on needs two points or more")
-    mine = _SmoothPath(path)
-    theirs = _SmoothPath(partner_path)
+    mine = _SmoothPath(path, rear_axle_m)
+    theirs = _SmoothPath(partner_path, partner_rear_axle_m)
     curve, distances = _samples(mine, reference)
     partner_curve, partner_distances = _samples(theirs, partner_reference)
     crossing = find_crossing(curve, partner_curve)
