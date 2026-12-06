@@ -855,6 +855,19 @@ def test_a_driver_distance_or_duration_out_of_its_domain_is_refused(
         DriverClientConfig.from_mapping({key: value})
 
 
+@pytest.mark.parametrize("value", [1e308, 10**308])
+def test_a_run_up_too_long_to_count_in_ticks_is_refused(value: float) -> None:
+    """A finite warmup_s whose tick count overflows a float is refused as the
+    config is read, not with an OverflowError when the run-up starts (#3005)."""
+    with pytest.raises(ValueError, match=r"^driver\.warmup_s must be a finite number"):
+        DriverClientConfig.from_mapping({"warmup_s": value})
+
+
+def test_a_long_run_up_that_counts_in_ticks_is_kept() -> None:
+    config = DriverClientConfig.from_mapping({"warmup_s": 1e300})
+    assert config.warmup_s > 1e299
+
+
 def test_a_driver_distance_at_its_documented_zero_is_kept() -> None:
     """0 keeps its meaning where it has one: no run-up, CARLA's own light
     trigger, no road user reported; an infinite horizon is every one."""
