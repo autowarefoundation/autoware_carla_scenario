@@ -832,6 +832,71 @@ def test_the_queue_engine_needs_no_sumo_binary(
         sumo.close()
 
 
+def test_a_registered_engine_holds_the_far_traffic(
+    grid: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``mesoscopic.engine`` takes any registered engine, not only SUMO's: the
+    hybrid backend builds its far traffic with it, and looks SUMO up only for
+    an engine that says it runs one."""
+    from autoware_carla_scenario.traffic import TrafficBackendUnavailable
+    from autoware_carla_scenario.traffic.mesoscopic import MesoscopicTraffic
+    from autoware_carla_scenario.traffic.mesoscopic_engines import (
+        MesoscopicEngineRequest,
+        register_mesoscopic_engine,
+        unregister_mesoscopic_engine,
+    )
+    from autoware_carla_scenario.traffic.sumo import hybrid as hybrid_module
+
+    asked: list[str] = []
+
+    def no_sumo(name: str) -> str:
+        asked.append(name)
+        raise TrafficBackendUnavailable("SUMO is not installed")
+
+    requests: list[MesoscopicEngineRequest] = []
+
+    def engine(request: MesoscopicEngineRequest) -> MesoscopicTraffic:
+        requests.append(request)
+        return MesoscopicTraffic(request.links)
+
+    monkeypatch.setattr(hybrid_module, "_binary", no_sumo)
+    register_mesoscopic_engine("plugin_queue", engine)
+    register_mesoscopic_engine("plugin_sumo", engine, needs_sumo=True)
+    context = TrafficContext(
+        client=_Client(),  # type: ignore[arg-type]
+        world=_World(),  # type: ignore[arg-type]
+        fixed_delta_seconds=STEP,
+        random_seed=3,
+        output_dir=tmp_path,
+        file_stem="Hybrid",
+    )
+    try:
+        backend = build_backend(
+            "hybrid", {"net_path": str(grid), "mesoscopic": {"engine": "plugin_queue"}}
+        )
+        try:
+            backend.prepare(context)
+            assert asked == []
+            assert len(requests) == 1 and requests[0].binary == ""
+            assert requests[0].config.engine == "plugin_queue"
+            assert requests[0].links and requests[0].seed == 3
+            assert backend.describe()["mesoscopic"]["engine"] == "plugin_queue"
+        finally:
+            backend.close()
+        backend = build_backend(
+            "hybrid", {"net_path": str(grid), "mesoscopic": {"engine": "plugin_sumo"}}
+        )
+        try:
+            with pytest.raises(TrafficBackendUnavailable, match="not installed"):
+                backend.prepare(context)
+            assert asked == ["sumo"] and len(requests) == 1
+        finally:
+            backend.close()
+    finally:
+        unregister_mesoscopic_engine("plugin_queue")
+        unregister_mesoscopic_engine("plugin_sumo")
+
+
 def test_a_sumo_binary_is_found_on_the_path_without_a_sumo_home(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

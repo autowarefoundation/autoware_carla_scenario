@@ -33,9 +33,11 @@ __all__ = [
     "plan_fidelity",
 ]
 
-#: The models far traffic may run in: SUMO's own mesoscopic simulation (a
-#: second SUMO with ``--mesosim``), or the cut-down queue model of
-#: :mod:`.mesoscopic`, in-process.
+#: The built-in models far traffic may run in: SUMO's own mesoscopic
+#: simulation (a second SUMO with ``--mesosim``), the default, or the cut-down
+#: queue model of :mod:`.mesoscopic`, in-process.  The engines are a registry
+#: (:mod:`.mesoscopic_engines`): a package may add its own, and
+#: ``engine`` takes any registered name.
 MESOSCOPIC_ENGINES = ("sumo", "queue")
 
 #: The key :class:`MesoscopicConfig` is read from, which its errors name
@@ -103,12 +105,15 @@ class MesoscopicConfig:
             it has to wait.
         junction_control: Hold a mesoscopic vehicle at a red light, where the
             backend's signals say what is red.
-        engine: The model far traffic runs in.  ``sumo`` (the default):
-            SUMO's own mesoscopic simulation, a second SUMO started with
-            ``--mesosim`` on the same network, with SUMO's junction model and
-            the run's signals.  ``queue``: the cut-down queue model of
+        engine: The model far traffic runs in: the name of an engine of
+            :mod:`.mesoscopic_engines`, built-in or registered by another
+            package.  ``sumo`` is only the one selected by default: SUMO's own
+            mesoscopic simulation, a second SUMO started with ``--mesosim`` on
+            the same network, with SUMO's junction model and the run's
+            signals.  ``queue``: the cut-down queue model of
             :mod:`.mesoscopic`, in-process, with ``headway_s`` and
-            ``jam_spacing_m`` as its capacity.
+            ``jam_spacing_m`` as its capacity.  :meth:`from_mapping` refuses a
+            name no engine is registered under.
         segment_length_m: With ``engine: sumo``, the length of the segments
             SUMO's mesoscopic model cuts each road into
             (``--meso-edgelength``): a vehicle moves from one to the next, so
@@ -189,9 +194,12 @@ class MesoscopicConfig:
         self.update_interval_s = _in_range(
             f"{key}.update_interval_s", self.update_interval_s, not_negative, True
         )
-        if self.engine not in MESOSCOPIC_ENGINES:
+        # Any registered engine's name (traffic.mesoscopic_engines): which
+        # names are registered is checked by from_mapping and when the model
+        # is built, since a package may register one after this is made.
+        if not isinstance(self.engine, str) or not self.engine:
             raise ValueError(
-                f"{key}.engine must be one of {', '.join(MESOSCOPIC_ENGINES)} "
+                f"{key}.engine must be the name of a mesoscopic engine "
                 f"(got {self.engine!r})"
             )
         self.segment_length_m = _in_range(
@@ -248,8 +256,14 @@ class MesoscopicConfig:
         # in a function it does not call (typecheck/library.py, UNCALLED).
         from ..utils.config import checked_options, null_as_default  # noqa: PLC0415
 
+        from .mesoscopic_engines import get_mesoscopic_engine  # noqa: PLC0415
+
         # A null setting that does not take null is its default (#2174).
-        return cls(**null_as_default(cls, checked_options(cls, mapping)))
+        config = cls(**null_as_default(cls, checked_options(cls, mapping)))
+        # A name no engine answers to is refused here, listing those that do,
+        # rather than when the backend starts.
+        get_mesoscopic_engine(config.engine, f"{MESOSCOPIC_KEY}.engine")
+        return config
 
 
 @dataclass

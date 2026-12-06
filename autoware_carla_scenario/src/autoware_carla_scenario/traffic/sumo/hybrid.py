@@ -15,8 +15,9 @@ read, so the mesoscopic side takes both from SUMO's network of the map
 is put on the SUMO road it is on and given a route on from there, chosen at
 random at each junction as the TrafficManager chooses its own, and is put back
 in CARLA where that route has taken it.  The model is SUMO's own mesoscopic
-simulation (``mesoscopic.engine: sumo``, the default) or the in-process queue
-model (``engine: queue``).
+simulation (``mesoscopic.engine: sumo``, the default), the in-process queue
+model (``engine: queue``), or an engine another package registered
+(:mod:`..mesoscopic_engines`).
 
 Only background traffic changes level: the scenario's own vehicles, whose
 routes, lane changes and conditions the TrafficManager backend keeps per
@@ -30,7 +31,7 @@ import math
 import random
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Optional, Union
+from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Optional
 
 from ...seed import HYBRID_ROUTES_STREAM, derived_seed
 from ...utils.clearance import _offset_of, actor_box_centre
@@ -42,7 +43,7 @@ from ..base import (
 )
 from ..config import TrafficManagerBackendConfig
 from ..fidelity import FidelityCandidate, MesoscopicConfig, plan_fidelity
-from ..mesoscopic import MesoscopicTraffic
+from ..mesoscopic_engines import MesoscopicModel, mesoscopic_engine_needs_sumo
 from ..parameters import VEHICLE_PARAMETER_BACKENDS, VehicleParameters
 from ..traffic_manager import TrafficManagerBackend, _Draws, _frame_of
 from .backend import world_opendrive
@@ -50,7 +51,6 @@ from .config import check_text, resolve_cache_dir
 from .geometry import Pose2D, box_centre_to_origin, carla_to_sumo, sumo_to_carla
 from .mesosim import (
     MesoRoads,
-    SumoMesoscopicTraffic,
     build_mesoscopic_model,
 )
 from .network import _binary, build_network
@@ -173,7 +173,7 @@ class HybridTrafficBackend(TrafficManagerBackend):
 
     _hybrid: HybridBackendConfig
     _roads: Optional[MesoRoads]
-    _meso: Optional[Union[MesoscopicTraffic, SumoMesoscopicTraffic]]
+    _meso: Optional[MesoscopicModel]
     _parked: dict[str, _Parked]
     _offset: tuple[float, float]
     _route_rng: random.Random
@@ -244,10 +244,11 @@ class HybridTrafficBackend(TrafficManagerBackend):
             derived_seed(context.random_seed, HYBRID_ROUTES_STREAM)
         )
         out = run_output_dir(context)
-        # SUMO itself only for its mesoscopic model: the queue model needs
-        # sumolib and the network, not a SUMO installation.
+        # SUMO itself only for an engine that runs one (SUMO's mesoscopic
+        # model): the queue model needs sumolib and the network, not a SUMO
+        # installation.
         binary = ""
-        if config.engine == "sumo":
+        if mesoscopic_engine_needs_sumo(config.engine):
             binary = _binary("sumo")
             out.mkdir(parents=True, exist_ok=True)
         # No signals: CARLA's lights are matched to SUMO's only by the sumo

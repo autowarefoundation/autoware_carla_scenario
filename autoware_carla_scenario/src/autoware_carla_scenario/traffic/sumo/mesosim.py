@@ -52,7 +52,12 @@ from typing import IO, Any, Callable, Iterator, Mapping, Optional, Sequence, Typ
 
 from ..base import TrafficBackendError
 from ..fidelity import MesoscopicConfig
-from ..mesoscopic import _STANDING_MS, MesoLink, MesoscopicTraffic, MesoVehicle
+from ..mesoscopic import _STANDING_MS, MesoLink, MesoVehicle
+from ..mesoscopic_engines import (
+    MesoscopicEngineRequest,
+    MesoscopicModel,
+    build_mesoscopic_engine,
+)
 from .geometry import Pose2D
 
 # Re-exported: the model's pure helpers live in the checked .geometry
@@ -644,39 +649,31 @@ def build_mesoscopic_model(
     signal_states: Optional[Callable[[], Mapping[str, str]]] = None,
     gate: Optional[Callable[[str, str], bool]] = None,
     additional_files: Sequence[str] = (),
-) -> "MesoscopicTraffic | SumoMesoscopicTraffic":
-    """The model far traffic runs in on *links*, as *config* chooses:
-    SUMO's own mesoscopic simulation (``engine: sumo``; *signal_states*
-    copied into it under ``junction_control``) or the queue model
-    (``engine: queue``; *gate* holding it at junctions under
-    ``junction_control``).
+) -> MesoscopicModel:
+    """The model far traffic runs in on *links*: the engine *config* names
+    (:mod:`..mesoscopic_engines`), built with what the backend offers --
+    SUMO's own mesoscopic simulation by default (``engine: sumo``;
+    *signal_states* copied into it under ``junction_control``), the queue
+    model (``engine: queue``; *gate* holding it at junctions under
+    ``junction_control``), or an engine another package registered.
 
     Raises:
-        TrafficBackendError: SUMO's mesoscopic simulation did not start.
+        ValueError: No engine is registered under ``config.engine``.
+        TrafficBackendError: The engine did not start.
     """
-    if config.engine == "sumo":
-        try:
-            return SumoMesoscopicTraffic(
-                links,
-                net_file=net_file,
-                binary=binary,
-                step_length=step_length,
-                seed=seed,
-                segment_length_m=config.segment_length_m,
-                junction_control=config.junction_control,
-                signal_states=signal_states,
-                additional_files=additional_files,
-                log_file=log_file,
-            )
-        except (OSError, RuntimeError) as exc:
-            raise TrafficBackendError(
-                f"SUMO's mesoscopic simulation did not start: {exc}"
-            ) from exc
-    return MesoscopicTraffic(
-        links,
-        headway_s=config.headway_s,
-        jam_spacing_m=config.jam_spacing_m,
-        gate=gate if config.junction_control else None,
+    return build_mesoscopic_engine(
+        MesoscopicEngineRequest(
+            config=config,
+            links=links,
+            net_file=net_file,
+            binary=binary,
+            step_length=step_length,
+            seed=seed,
+            log_file=log_file,
+            signal_states=signal_states,
+            gate=gate,
+            additional_files=tuple(additional_files),
+        )
     )
 
 
