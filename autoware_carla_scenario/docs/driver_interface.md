@@ -791,8 +791,9 @@ OpenDRIVE describe the same roads in the same frame.
 roadgen validates the OpenDRIVE before it writes any format and has no option to skip
 that: a map it refuses (`ValueError: the map failed validation (N issues): ...`) ends
 the run at scenario start, before the driver session opens. The nishishinjuku fixture
-map (`data/nishishinjuku_carla.xodr`) is one (#2065, [metrics.md](metrics.md)). On such
-a map, hand the policy its Lanelet2 map with `driver.lanelet2_path`: with the default
+map (`data/nishishinjuku_carla.xodr`) passes since its conversion with
+autoware_lanelet2_to_opendrive v2.63.3 (#2065, [metrics.md](metrics.md)). On a map it
+refuses, hand the policy its Lanelet2 map with `driver.lanelet2_path`: with the default
 `driver.map_formats: [lanelet2]` nothing is left for roadgen to convert, so it is not
 run at all (the set's IR and read trace are left empty). Any other format in
 `driver.map_formats` still goes through roadgen, and fails the same way.
