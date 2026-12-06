@@ -766,6 +766,23 @@ class TestFollow:
         assert entity.actor.control.throttle == 0.0
         assert entity.actor.speed < 5.0
 
+    def test_told_not_to_it_drives_on_through_a_walker(
+        self, entity: _Entity, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # stop_for_walkers=False: a test's driving robot, run into its
+        # target on purpose, keeps its pace with a walker in its way.
+        monkeypatch.setattr(_trajectory_run, "_walker_in_way", lambda *a: True)
+        entity.actor.vx = entity.actor.speed = 5.0
+        action = _route(
+            "npc1",
+            _line(length=200.0, duration=None),
+            mode=RoutingMode.FOLLOW,
+            stop_for_walkers=False,
+        )
+        _run(action, entity.actor, 10 * _DT, driven=True)
+        assert entity.actor.control.brake < 1.0
+        assert entity.actor.speed == pytest.approx(5.0, abs=0.5)
+
 
 # ---------------------------------------------------------------------------
 # Who: the lookup by kind and what an entity or actor may lack

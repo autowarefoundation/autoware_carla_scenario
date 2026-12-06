@@ -3823,6 +3823,19 @@ register_action_spec(
                 ),
             ),
             FieldSpec(
+                name="stop_for_walkers",
+                label="Stop for walkers",
+                kind="bool",
+                default=True,
+                required=False,
+                help=(
+                    "Follow mode, a vehicle: brake for a walker in its way, as "
+                    "the TrafficManager would. Off, it is driven on along its "
+                    "route whatever is in its way -- a test's driving robot, "
+                    "run into its target on purpose."
+                ),
+            ),
+            FieldSpec(
                 name="time_domain",
                 label="Time reference",
                 kind="select",
