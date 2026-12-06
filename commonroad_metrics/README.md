@@ -116,6 +116,26 @@ ego (straddling a lane line, or the ego changing lanes) overlaps it along the
 lane without a contact, and reads HW `inf` as before, as does a road user
 whose centre is behind the ego's.
 
+CriMe measures along a curvilinear frame laid on a reference path: the ego's
+lanelet extended through up to two predecessors and two successors. CriMe
+takes the first one listed at each step, whichever way it turns; through a
+junction's connecting lanelet turning in, which on a converted map can also
+hook at its end, the frame's projection domain shrank to a metre or two
+either side of the path and every measure on the lane failed. The worker
+takes the neighbour that continues the lane straightest instead, at forks and
+merges alike, and builds the frame of Reach's drivable area along the same
+path.
+
+A road user the frame cannot project -- outside its projection domain, such as
+one far to the side of the ego's lane -- reads as far away, as CriMe means it
+to: HW, THW and TTC `inf`, ALatReq `0`. CriMe tells it by a `ValueError`,
+which commonroad-clcs's `CartesianProjectionDomainError` is made into while
+the measures run. The ego's own point outside its frame is no road user far
+away but a frame that does not hold the ego, and reading it `inf` would be the
+least critical reading for what may be the most critical frame: HW and the
+measures built on it (TTC, ALongReq, BTN, ALatReq, STN) fail with an
+`EgoProjectionError` instead.
+
 A lanelet is kept when its centre line comes within `radius_m` of the ego
 anywhere along it, not only at a vertex (a straight lanelet is just its two end
 points), and always when the ego is on it. The reachable set is that of the

@@ -927,29 +927,75 @@ def _straightest_reference_paths() -> Iterator[None]:
         general.generate_reference_path = original
 
 
+class EgoProjectionError(RuntimeError):
+    """The ego's own point is outside its curvilinear frame's projection
+    domain: the frame is broken, not the other road user far away.  No
+    ``ValueError``, so that CriMe, which reads a ``ValueError`` from a
+    projection as the other road user far away (inf), lets it through and
+    the measure fails (:func:`_projection_errors_as_value_errors`)."""
+
+
 @contextmanager
 def _projection_errors_as_value_errors() -> Iterator[None]:
     """Make the curvilinear frame's projection error a ``ValueError`` while
-    CriMe measures.
+    CriMe measures, for the other road user's point alone.
 
     CriMe reads a road user its frame cannot project as one far away (HW,
     THW and TTC read inf) by catching ``ValueError``, which the curvilinear
     frames it was written against raised.  commonroad-clcs raises its own
     ``CartesianProjectionDomainError``, derived from ``Exception`` alone, so
-    the measure failed instead.  The worker answers one request at a time,
-    so the class's bases are swapped for the measures and put back after.
+    the measure failed instead.
+
+    CriMe's HW projects the ego's point and the other's in one
+    ``try`` (``compute_clcs_distance``, the ego as the rear vehicle), so a
+    ``ValueError`` alone would read the ego outside its own frame -- a broken
+    frame -- as the other far away too: HW and TTC inf, the least critical
+    reading for what may be the most critical frame.  ``compute_clcs_distance``
+    is replaced by :func:`_clcs_distance`, which raises
+    :class:`EgoProjectionError` for the rear point, and the measure fails as
+    it did before.  (Every caller of it in CriMe 0.4 and here, HW and ALatReq,
+    passes the ego as the rear vehicle.)
     """
+    import commonroad_crime.utility.solver as solver
     from commonroad_clcs.pycrccosy import CartesianProjectionDomainError
 
-    bases = CartesianProjectionDomainError.__bases__
-    if issubclass(CartesianProjectionDomainError, ValueError):
-        yield
-        return
-    CartesianProjectionDomainError.__bases__ = (ValueError,)
+    original = solver.compute_clcs_distance
+    solver.compute_clcs_distance = _clcs_distance
     try:
-        yield
+        if issubclass(CartesianProjectionDomainError, ValueError):
+            yield
+            return
+        # The class's bases are process-global: every frame and every thread
+        # sees them swapped while this holds.  That is safe only because the
+        # worker serves one request at a time, in one thread (worker.serve),
+        # and each request's measures run inside this context alone; serving
+        # requests concurrently would need a per-call conversion instead.
+        bases = CartesianProjectionDomainError.__bases__
+        CartesianProjectionDomainError.__bases__ = (ValueError,)
+        try:
+            yield
+        finally:
+            CartesianProjectionDomainError.__bases__ = bases
     finally:
-        CartesianProjectionDomainError.__bases__ = bases
+        solver.compute_clcs_distance = original
+
+
+def _clcs_distance(clcs: Any, veh_rear_pos: Any, veh_front_pos: Any) -> tuple[float, float]:
+    """CriMe's ``compute_clcs_distance``: the longitudinal and lateral
+    distances from *veh_rear_pos* (the ego's point) to *veh_front_pos* in
+    *clcs*, but the rear point's projection error an
+    :class:`EgoProjectionError`, so that CriMe does not read it as the front
+    road user far away.  The front point's error stays as it is (a
+    ``ValueError`` under :func:`_projection_errors_as_value_errors`)."""
+    try:
+        rear_s, rear_d = clcs.convert_to_curvilinear_coords(veh_rear_pos[0], veh_rear_pos[1])
+    except ValueError as exc:  # CartesianProjectionDomainError, made one
+        raise EgoProjectionError(
+            f"the ego is outside its own frame's projection domain "
+            f"({type(exc).__name__}: {exc})"
+        ) from exc
+    front_s, front_d = clcs.convert_to_curvilinear_coords(veh_front_pos[0], veh_front_pos[1])
+    return front_s - rear_s, front_d - rear_d
 
 
 @contextmanager
