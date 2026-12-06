@@ -2726,6 +2726,10 @@ how many cases a route sweep's logical scenario has -- the route cases the
 relations keep -- and the document parameters drawn for each case
 (`sweeper.route_counts`, #2813, not `sweeper.expand`, which lays the cases
 out with omegaconf and re-exports it),
+how a sweep's grid writes a number into a case's override, the key a case's
+tags are written to and what a tag's name looks like (`sweeper.grid_text`;
+not `sweeper.grid`, which holds the sweep's sections as mappings of mixed
+value types and re-exports them),
 which sections of a
 run's config a scenario's digest reads and which of their settings it leaves
 out as endpoints, map paths, the map's sweep-only settings or the traffic

@@ -48,14 +48,15 @@ needs no map.
 
 from __future__ import annotations
 
-import math
-import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..value_text import shown
 from .distributions import ValuesDistribution, enumerate_values
+from .grid_text import CASE_TAGS_KEY as CASE_TAGS_KEY
+from .grid_text import TAG_PATTERN as TAG_PATTERN
+from .grid_text import number_text as number_text
 from .relations import (
     Relation,
     Term,
@@ -72,11 +73,6 @@ __all__ = [
     "case_values",
     "parse_grid",
 ]
-
-#: The key a case's tags are written to.
-CASE_TAGS_KEY = "scenario.case_tags"
-#: What a tag's name must look like: a Hydra list element as written.
-TAG_PATTERN = re.compile(r"^[a-z0-9_]+$")
 
 
 @dataclass(frozen=True)
@@ -319,12 +315,3 @@ def case_values(
         return config_value(key) if config_value is not None else None
 
     return value
-
-
-def number_text(value: float) -> str:
-    """*value* as an override writes it: a whole number without a decimal
-    point; else rounded to 1e-9, as a drawn value is."""
-    rounded = round(float(value), 9)
-    if math.isfinite(rounded) and rounded.is_integer():
-        return str(int(rounded))
-    return repr(rounded)
