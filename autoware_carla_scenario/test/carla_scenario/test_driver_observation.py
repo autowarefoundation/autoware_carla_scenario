@@ -267,6 +267,36 @@ def test_carla_1_0_wheel_locations_in_metres_give_the_offset() -> None:
     assert rear_axle_offset(actor) == pytest.approx(-1.626)
 
 
+@pytest.mark.parametrize("y", [0.0, 300.0])
+@pytest.mark.parametrize("x", [1.47, 1.53])
+def test_centimetres_in_the_band_are_not_read_as_metres(x: float, y: float) -> None:
+    """A centimetre server (mini_carla, CARLA 0.9.x) with the car about 1.5 m
+    from the world origin along its heading: read as metres, the rear wheels'
+    mean forward offset (x - 1.5 m, in centimetres, less x) still lands within
+    5 m of the car (-4.47 m and +1.47 m), but each wheel lands tens of metres
+    or more to its side, so centimetres are taken and the axle is 1.5 m
+    behind (#3043)."""
+    actor = _actor(_transform(x=x, y=y))
+    rear_x_cm = (x - 1.5) * 100.0
+    actor.get_physics_control.return_value = SimpleNamespace(
+        wheels=[
+            SimpleNamespace(position=SimpleNamespace(x=1.0, y=1.0, z=1.0)),
+            SimpleNamespace(position=SimpleNamespace(x=1.0, y=1.0, z=1.0)),
+            SimpleNamespace(
+                position=None,
+                location=SimpleNamespace(x=rear_x_cm, y=y * 100.0 - 80.0, z=30.0),
+            ),
+            SimpleNamespace(
+                position=None,
+                location=SimpleNamespace(x=rear_x_cm, y=y * 100.0 + 80.0, z=30.0),
+            ),
+        ]
+    )
+    actor.bounding_box.extent.x = 2.3
+    actor.bounding_box.extent.y = 0.9
+    assert rear_axle_offset(actor) == pytest.approx(-1.5)
+
+
 def test_a_wheel_without_a_position_reads_its_location() -> None:
     actor = _actor(_transform(x=10.0))
     actor.get_physics_control.return_value = SimpleNamespace(

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import numpy as np
 
+from ..utils.vehicles import WHEEL_UNIT_SCALES, wheel_unit_scale
 from .base import EgoObservation
 from .geometry import Pose, Trajectory
 
@@ -49,12 +50,9 @@ __all__ = [
 ]
 
 #: Rear-axle offsets outside this magnitude (metres) are considered implausible and are
-#: replaced by a bounding-box estimate.  CARLA 0.9.x reports wheel positions in world
-#: coordinates and centimetres, which lands far outside this range.
+#: replaced by a bounding-box estimate.  Wheel positions read in the wrong unit land
+#: far outside this range.
 _MAX_PLAUSIBLE_AXLE_OFFSET_M: float = 5.0
-#: The scales a wheel position is read at, in turn, into metres: CARLA 1.0's
-#: metres, then CARLA 0.9.x's centimetres.
-_WHEEL_UNIT_SCALES: tuple[float, float] = (1.0, 0.01)
 
 #: How far ahead of the rig (metres) the actor's waypoint may lie and still
 #: start the route as it is: closer than this, there is nothing to step back.
@@ -271,10 +269,10 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         wheels = []
 
     # CARLA 0.9.x names a wheel's position ``position`` and reports it in world
-    # coordinates and centimetres; CARLA 1.0 names it ``location`` and reports it
-    # in world coordinates and metres. CARLA 0.10 names it ``location`` and leaves
-    # it at zero, which says nothing about where the axle is: the bounding box
-    # below is all there is then.
+    # coordinates and centimetres (as mini_carla's ``location`` is); CARLA 1.0
+    # names it ``location`` and reports it in world coordinates and metres.
+    # CARLA 0.10 names it ``location`` and leaves it at zero, which says nothing
+    # about where the axle is: the bounding box below is all there is then.
     rear_points = []
     for w in wheels[2:4]:
         point = _wheel_point(w)
@@ -289,13 +287,24 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         world = np.array(
             [[point.x, point.y, point.z] for point in rear_points], dtype=np.float64
         )
-        # Metres first (CARLA 1.0), then centimetres (CARLA 0.9.x): read in the
-        # other unit, a wheel lands tens of metres (or kilometres) off the car.
-        offset = 0.0
-        for scale in _WHEEL_UNIT_SCALES:
-            offset = _axle_offset(transform, world * scale)
-            if abs(offset) <= _MAX_PLAUSIBLE_AXLE_OFFSET_M:
-                return offset
+        # Metres first (CARLA 1.0), then centimetres (CARLA 0.9.x, mini_carla):
+        # the first unit every rear wheel's whole position is plausible in. Read
+        # in the other unit, a wheel lands tens of metres (or kilometres) off the
+        # car on some axis, though its forward offset alone can look right
+        # (#3043).
+        scale = wheel_unit_scale(
+            [(point.x, point.y, point.z) for point in rear_points],
+            (transform.location.x, transform.location.y, transform.location.z),
+            transform.rotation.yaw,
+            _half_width(actor),
+        )
+        # Without a unit, the warning gives the centimetre reading, as before.
+        unit = WHEEL_UNIT_SCALES[-1]
+        if scale is not None:
+            unit = scale
+        offset = _axle_offset(transform, world * unit)
+        if scale is not None and abs(offset) <= _MAX_PLAUSIBLE_AXLE_OFFSET_M:
+            return offset
         logger.warning(
             "Derived rear-axle offset %.2f m is implausible; falling back to the "
             "bounding box. Set driver.rear_axle_offset_m to override.",
@@ -318,6 +327,19 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
     return offset
 
 
+def _half_width(actor: "carla.Actor") -> float:
+    """*actor*'s bounding box half width (m, ``extent.y``), or NaN where it
+    cannot be read: :func:`wheel_unit_scale` takes its default then."""
+    try:
+        return float(actor.bounding_box.extent.y)
+    except AttributeError:
+        return math.nan
+    except RuntimeError:
+        return math.nan
+    except TypeError:
+        return math.nan
+
+
 def _axle_offset(
     transform: "carla.Transform",
     world_m: np.ndarray[tuple[int, int], np.dtype[np.float64]],
@@ -336,7 +358,10 @@ def _axle_offset(
 
 
 def _wheel_point(wheel: "carla.WheelPhysicsControl") -> "Optional[carla.Location]":
-    """A wheel's ``position`` (CARLA 0.9.x) or else its ``location`` (CARLA 0.10).
+    """A wheel's ``position`` (CARLA 0.9.x) or else its ``location`` (CARLA 1.0,
+    0.10 and mini_carla), in world coordinates and whatever unit the server
+    reports it in: :func:`rear_axle_offset` tries metres (CARLA 1.0), then
+    centimetres (CARLA 0.9.x, mini_carla), and CARLA 0.10's zeros say nothing.
 
     ``getattr(wheel, "position", None) or getattr(wheel, "location", None)``, with
     ``hasattr``, which Codon decides when it compiles (docs/typecheck.md).

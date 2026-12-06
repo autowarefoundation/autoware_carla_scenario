@@ -924,14 +924,23 @@ Two conversions sit between CARLA and the contract, both handled in
   Sensor mounts (`driver.cameras`, `driver.lidars`) are relative to the actor origin; the cameras'
   `rig_to_camera` and the LiDAR sweeps are moved by the offset into the rig.
 
-!!! warning "Rear-axle offset on CARLA 0.9.x"
-    CARLA 0.9.x reports wheel positions in world coordinates and centimetres, so the
-    derived offset can land far outside a plausible range. When that happens the value
-    falls back to half the bounding box's half-length (`-0.5 * extent.x`, a quarter
-    of the box's length) behind the origin and a warning is logged. A box CARLA
-    reports with a NaN or infinite length places the rear axle at the origin
-    (`0.0`), again with a warning. Set `driver.rear_axle_offset_m` (e.g. `-1.4`) to
-    pin it explicitly.
+!!! warning "Rear-axle offset on CARLA 0.9.x, 0.10 and 1.0"
+    The offset is derived from the rear wheels' reported positions, whose unit
+    depends on the server: CARLA 1.0 reports them in world coordinates and metres,
+    CARLA 0.9.x and mini_carla in world coordinates and centimetres. They are read
+    in metres first, then in centimetres, and a unit is taken only when every rear
+    wheel lands where a wheel can be in the actor's frame: within 5 m ahead or
+    behind, within twice the box's half width (`extent.y`) to either side, and
+    within 3 m above or below. Checking each wheel's whole position, not only the
+    axle's forward offset, keeps centimetres from passing as metres where the car
+    is about 1.5 m from the world origin along its heading (#3043). CARLA 0.10
+    leaves the positions at zero. When no unit fits, or the wheels say nothing, the
+    value falls back to half the bounding box's half-length (`-0.5 * extent.x`, a
+    quarter of the box's length) behind the origin, with a warning when the wheels
+    were implausible. A box CARLA reports with a NaN or infinite length places the
+    rear axle at the origin (`0.0`), again with a warning. Set
+    `driver.rear_axle_offset_m` (e.g. `-1.4`) to pin it explicitly. The SUMO
+    backend reads its vehicles' wheelbase and rear axle the same way.
 
 Observations are submitted with the ego pose in the **local** frame and velocities in
 the **rig** frame; the route is submitted in the rig frame. The plan comes back in the

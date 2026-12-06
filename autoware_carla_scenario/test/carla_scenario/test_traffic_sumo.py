@@ -4087,6 +4087,66 @@ def test_the_estimated_rear_axle_is_measured_from_the_origin(
     assert state["wheel_base"] == pytest.approx(0.58 * 4.6)
 
 
+class _WheeledActor(_FakeActor):
+    """A :class:`_FakeActor` whose physics control reports its wheels'
+    locations: 1.4 m ahead of and behind its origin, 0.8 m to either side and
+    0.3 m up, in world coordinates times *scale* (1 for metres, 100 for
+    centimetres)."""
+
+    def __init__(self, transform: Any, scale: float) -> None:
+        super().__init__(transform)
+        location, yaw = transform.location, math.radians(transform.rotation.yaw)
+
+        def wheel(forward: float, right: float) -> SimpleNamespace:
+            x = location.x + forward * math.cos(yaw) - right * math.sin(yaw)
+            y = location.y + forward * math.sin(yaw) + right * math.cos(yaw)
+            return SimpleNamespace(
+                location=SimpleNamespace(
+                    x=x * scale, y=y * scale, z=(location.z + 0.3) * scale
+                ),
+                max_steer_angle=60.0,
+            )
+
+        self.physics = SimpleNamespace(
+            wheels=[
+                wheel(1.4, -0.8),
+                wheel(1.4, 0.8),
+                wheel(-1.4, -0.8),
+                wheel(-1.4, 0.8),
+            ],
+            steering_curve=[],
+            torque_curve=[],
+        )
+
+    def get_physics_control(self) -> Any:
+        return self.physics
+
+    def apply_physics_control(self, physics: Any) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "yaw"),
+    [(200.0, 300.0, 0.0), (-50.0, 120.0, 90.0), (1.47, 300.0, 0.0), (1.53, 0.0, 0.0)],
+)
+@pytest.mark.parametrize("scale", [1.0, 100.0])
+def test_the_wheels_give_the_rear_axle_in_metres_or_centimetres(
+    scale: float, x: float, y: float, yaw: float
+) -> None:
+    """CARLA 1.0 reports its wheels in world metres, CARLA 0.9.x and
+    mini_carla in world centimetres: either gives the wheelbase and the rear
+    axle, also where centimetres read as metres would put the rear axle a
+    plausible distance behind (the car about 1.5 m from the world origin
+    along its heading, #3043)."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig())
+    state = backend._geometry(_WheeledActor(_carla_transform(x, y, yaw), scale))
+    assert state["wheel_base"] == pytest.approx(2.8)
+    assert state["rear_offset"] == pytest.approx(-1.4)
+    assert state["max_steer_rad"] == pytest.approx(math.radians(60.0))
+
+
 def test_carla_light_states_reach_sumo_as_typesafe_carla_reports_them() -> None:
     """typesafe_carla's ``TrafficLight.get_state()`` gives a plain int."""
     import typesafe_carla.carla as carla
