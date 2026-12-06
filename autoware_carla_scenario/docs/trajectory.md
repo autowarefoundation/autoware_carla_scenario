@@ -347,6 +347,12 @@ only after the end leaves the entity held there.
 hands it straight back to traffic, as the adversarial actions do
 (`resume_traffic`).
 
+A vehicle driven in `FOLLOW` mode is steered by pure pursuit from its rear
+axle (`rear_axle_offset`), with its own wheelbase (from its wheels'
+positions, when no `control_config` is given), its speed tracked at its
+origin, so that its origin keeps to the path: steered from the origin with a
+2.8 m wheelbase, a car cut a junction's corners by half a metre.
+
 A vehicle driven in `FOLLOW` mode brakes for a walker in its way, as the
 TrafficManager would. `stop_for_walkers=False` (an extension; the card's *Stop
 for walkers*) drives it on along its path whatever is in its way: a test's

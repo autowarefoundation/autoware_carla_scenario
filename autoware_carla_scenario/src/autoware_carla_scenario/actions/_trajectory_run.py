@@ -314,6 +314,7 @@ class TrajectoryRun(BaseAction):
     _distance: float
     _speed: float
     _follower: Optional[TrajectoryFollower]
+    _rig_offset: float
     _released: bool
     _hidden: bool
     _begun: bool
@@ -440,6 +441,7 @@ class TrajectoryRun(BaseAction):
         self._distance = 0.0
         self._speed = 0.0
         self._follower = None
+        self._rig_offset = 0.0
         self._released = False
         self._hidden = False
         self._begun = False
@@ -873,13 +875,32 @@ class TrajectoryRun(BaseAction):
             )
             from ..utils.powertrain import ChaosPowertrain  # noqa: PLC0415
 
+            from ..driver.observation import (  # noqa: PLC0415
+                rear_axle_offset,
+                wheelbase,
+            )
+
+            # Pure pursuit steers from the rear axle, with the vehicle's own
+            # wheelbase, and the speed is tracked at its origin: from the
+            # origin, with a wheelbase not its own, a car cut a junction's
+            # 8 m corners by half a metre.
+            self._rig_offset = rear_axle_offset(actor)
             config = self._control_config
             if config is None:
                 # A timed trajectory is a clock to keep, not a plan's speeds.
                 # Its crawling pull-aways need the MKZ's 0.25 throttle floor.
-                config = ControlConfig(
-                    longitudinal_controller="time_indexed", throttle_deadband=0.25
-                )
+                base = wheelbase(actor)
+                if base is None:
+                    config = ControlConfig(
+                        longitudinal_controller="time_indexed",
+                        throttle_deadband=0.25,
+                    )
+                else:
+                    config = ControlConfig(
+                        longitudinal_controller="time_indexed",
+                        throttle_deadband=0.25,
+                        wheelbase_m=base,
+                    )
             elif config.longitudinal_controller != "time_indexed":
                 logger.warning(
                     "%s: '%s' follows %r with the %s longitudinal "
@@ -896,6 +917,7 @@ class TrajectoryRun(BaseAction):
                 ChaosPowertrain.from_physics_control(
                     as_vehicle(actor).get_physics_control()
                 ),
+                self._rig_offset,
             )
 
     def _absent(self) -> bool:

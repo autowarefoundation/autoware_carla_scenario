@@ -44,6 +44,7 @@ __all__ = [
     "route_waypoints_in_rig",
     "sensor_pose_in_rig",
     "to_local_pose",
+    "wheelbase",
     "to_local_pose_3d",
     "to_local_vector",
 ]
@@ -316,6 +317,46 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
     if not math.isfinite(offset):
         return _no_rear_axle_offset()
     return offset
+
+
+def wheelbase(actor: "carla.Actor") -> Optional[float]:
+    """The distance (m) between a four-wheeled vehicle's front and rear axles,
+    from its wheels' positions (read as :func:`rear_axle_offset` reads them),
+    or ``None`` where they say nothing (CARLA 0.10's zero locations, no wheel
+    physics, an implausible result)."""
+    try:
+        if TYPE_CHECKING:
+            physics = actor.as_vehicle().get_physics_control()
+        else:
+            physics = actor.get_physics_control()
+        wheels = list(physics.wheels)
+    except AttributeError:
+        return None
+    except RuntimeError:
+        return None
+    except TypeError:
+        return None
+    if len(wheels) < 4:
+        return None
+    points = []
+    for w in wheels[:4]:
+        point = _wheel_point(w)
+        if point is None or (point.x, point.y, point.z) == (0.0, 0.0, 0.0):
+            return None
+        points.append(point)
+    transform = actor.get_transform()
+    front = np.array([[p.x, p.y, p.z] for p in points[:2]], dtype=np.float64)
+    rear = np.array([[p.x, p.y, p.z] for p in points[2:]], dtype=np.float64)
+    for scale in _WHEEL_UNIT_SCALES:
+        ahead = _axle_offset(transform, front * scale)
+        behind = _axle_offset(transform, rear * scale)
+        if (
+            abs(ahead) <= _MAX_PLAUSIBLE_AXLE_OFFSET_M
+            and abs(behind) <= _MAX_PLAUSIBLE_AXLE_OFFSET_M
+        ):
+            base = ahead - behind
+            return base if base > 0.0 else None
+    return None
 
 
 def _axle_offset(
