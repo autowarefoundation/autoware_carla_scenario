@@ -23,7 +23,6 @@ from autoware_carla_scenario.traffic.mesoscopic_engines import (
     available_mesoscopic_engines,
     build_mesoscopic_engine,
     get_mesoscopic_engine,
-    mesoscopic_engine_needs_sumo,
     register_mesoscopic_engine,
     unregister_mesoscopic_engine,
 )
@@ -61,9 +60,8 @@ def test_sumo_is_the_default_engine_and_only_one_of_the_built_ins() -> None:
     assert MesoscopicConfig().engine == DEFAULT_MESOSCOPIC_ENGINE
     assert MesoscopicConfig.from_mapping({}).engine == DEFAULT_MESOSCOPIC_ENGINE
     assert {"sumo", "queue"} <= set(available_mesoscopic_engines())
-    assert mesoscopic_engine_needs_sumo("sumo")
-    assert not mesoscopic_engine_needs_sumo("queue")
-    assert not mesoscopic_engine_needs_sumo("nothing registered")
+    assert get_mesoscopic_engine("sumo").needs_sumo
+    assert not get_mesoscopic_engine("queue").needs_sumo
 
 
 def test_the_queue_engine_builds_the_queue_model_with_the_gate() -> None:
@@ -102,7 +100,9 @@ def test_an_unknown_engine_is_refused_listing_the_registered_ones(
         "(got 'vissim')"
     )
     with pytest.raises(ValueError, match="^" + re.escape(message)):
-        MesoscopicConfig.from_mapping({"engine": "vissim"})
+        MesoscopicConfig.from_mapping({"enabled": True, "engine": "vissim"})
+    # Off, the name is not looked up (no plugin walk), only when built.
+    assert MesoscopicConfig.from_mapping({"engine": "vissim"}).engine == "vissim"
     with pytest.raises(ValueError, match="^" + re.escape(message)):
         build_mesoscopic_engine(_request("vissim"))
     with pytest.raises(ValueError, match="mesoscopic_engines"):

@@ -51,13 +51,7 @@ from pathlib import Path
 from typing import IO, Any, Callable, Iterator, Mapping, Optional, Sequence, TypeVar
 
 from ..base import TrafficBackendError
-from ..fidelity import MesoscopicConfig
 from ..mesoscopic import _STANDING_MS, MesoLink, MesoVehicle
-from ..mesoscopic_engines import (
-    MesoscopicEngineRequest,
-    MesoscopicModel,
-    build_mesoscopic_engine,
-)
 from .geometry import Pose2D
 
 # Re-exported: the model's pure helpers live in the checked .geometry
@@ -71,7 +65,6 @@ from .geometry import (
 __all__ = [
     "MesoRoads",
     "SumoMesoscopicTraffic",
-    "build_mesoscopic_model",
     "drop_traci_connection",
     "segment_count",
     "start_sumo",
@@ -635,46 +628,6 @@ class SumoMesoscopicTraffic:
                 logger.debug("SUMO (mesoscopic): signal %s: %s", tls, exc)
                 continue
             self._pushed_signals[tls] = state
-
-
-def build_mesoscopic_model(
-    config: MesoscopicConfig,
-    links: Mapping[str, MesoLink],
-    *,
-    net_file: Path,
-    binary: str,
-    step_length: float,
-    seed: int,
-    log_file: Path,
-    signal_states: Optional[Callable[[], Mapping[str, str]]] = None,
-    gate: Optional[Callable[[str, str], bool]] = None,
-    additional_files: Sequence[str] = (),
-) -> MesoscopicModel:
-    """The model far traffic runs in on *links*: the engine *config* names
-    (:mod:`..mesoscopic_engines`), built with what the backend offers --
-    SUMO's own mesoscopic simulation by default (``engine: sumo``;
-    *signal_states* copied into it under ``junction_control``), the queue
-    model (``engine: queue``; *gate* holding it at junctions under
-    ``junction_control``), or an engine another package registered.
-
-    Raises:
-        ValueError: No engine is registered under ``config.engine``.
-        TrafficBackendError: The engine did not start.
-    """
-    return build_mesoscopic_engine(
-        MesoscopicEngineRequest(
-            config=config,
-            links=links,
-            net_file=net_file,
-            binary=binary,
-            step_length=step_length,
-            seed=seed,
-            log_file=log_file,
-            signal_states=signal_states,
-            gate=gate,
-            additional_files=tuple(additional_files),
-        )
-    )
 
 
 class MesoRoads:

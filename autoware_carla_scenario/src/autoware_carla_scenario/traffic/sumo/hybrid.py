@@ -42,8 +42,18 @@ from ..base import (
     actor_destroyed,
 )
 from ..config import TrafficManagerBackendConfig
-from ..fidelity import FidelityCandidate, MesoscopicConfig, plan_fidelity
-from ..mesoscopic_engines import MesoscopicModel, mesoscopic_engine_needs_sumo
+from ..fidelity import (
+    MESOSCOPIC_KEY,
+    FidelityCandidate,
+    MesoscopicConfig,
+    plan_fidelity,
+)
+from ..mesoscopic_engines import (
+    MesoscopicEngineRequest,
+    MesoscopicModel,
+    build_mesoscopic_engine,
+    get_mesoscopic_engine,
+)
 from ..parameters import VEHICLE_PARAMETER_BACKENDS, VehicleParameters
 from ..traffic_manager import TrafficManagerBackend, _Draws, _frame_of
 from .backend import world_opendrive
@@ -51,7 +61,6 @@ from .config import check_text, resolve_cache_dir
 from .geometry import Pose2D, box_centre_to_origin, carla_to_sumo, sumo_to_carla
 from .mesosim import (
     MesoRoads,
-    build_mesoscopic_model,
 )
 from .network import _binary, build_network
 from .options import _net_offset, run_output_dir
@@ -248,20 +257,23 @@ class HybridTrafficBackend(TrafficManagerBackend):
         # model): the queue model needs sumolib and the network, not a SUMO
         # installation.
         binary = ""
-        if mesoscopic_engine_needs_sumo(config.engine):
+        engine = get_mesoscopic_engine(config.engine, f"{MESOSCOPIC_KEY}.engine")
+        if engine.needs_sumo:
             binary = _binary("sumo")
             out.mkdir(parents=True, exist_ok=True)
         # No signals: CARLA's lights are matched to SUMO's only by the sumo
         # backend, so SUMO's mesoscopic model runs its own programs and the
         # queue model holds nobody at a junction.
-        self._meso = build_mesoscopic_model(
-            config,
-            self._roads.links,
-            net_file=net_file,
-            binary=binary,
-            step_length=self._step_s,
-            seed=context.random_seed,
-            log_file=out / "sumo_meso.log",
+        self._meso = build_mesoscopic_engine(
+            MesoscopicEngineRequest(
+                config=config,
+                links=self._roads.links,
+                net_file=net_file,
+                binary=binary,
+                step_length=self._step_s,
+                seed=context.random_seed,
+                log_file=out / "sumo_meso.log",
+            )
         )
         logger.info(
             "hybrid: far background traffic is mesoscopic (%s) on %s",

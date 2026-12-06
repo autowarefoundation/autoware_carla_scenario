@@ -363,7 +363,7 @@ def test_the_engine_is_sumos_by_default_and_checked() -> None:
     with pytest.raises(
         ValueError, match="mesoscopic.engine must be one of sumo, queue"
     ):
-        MesoscopicConfig.from_mapping({"engine": "vissim"})
+        MesoscopicConfig.from_mapping({"enabled": True, "engine": "vissim"})
     with pytest.raises(ValueError, match="name of a mesoscopic engine"):
         MesoscopicConfig(engine="")
     with pytest.raises(ValueError, match="segment_length_m must be positive"):

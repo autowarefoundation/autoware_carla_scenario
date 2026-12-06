@@ -25,7 +25,7 @@ from ..value_text import shown
 from .base import SimulationFidelity
 
 __all__ = [
-    "MESOSCOPIC_ENGINES",
+    "DEFAULT_MESOSCOPIC_ENGINE",
     "MESOSCOPIC_KEY",
     "FidelityCandidate",
     "MesoscopicConfig",
@@ -33,12 +33,10 @@ __all__ = [
     "plan_fidelity",
 ]
 
-#: The built-in models far traffic may run in: SUMO's own mesoscopic
-#: simulation (a second SUMO with ``--mesosim``), the default, or the cut-down
-#: queue model of :mod:`.mesoscopic`, in-process.  The engines are a registry
-#: (:mod:`.mesoscopic_engines`): a package may add its own, and
-#: ``engine`` takes any registered name.
-MESOSCOPIC_ENGINES = ("sumo", "queue")
+#: The engine far traffic runs in unless ``engine`` names another
+#: registered one (:mod:`.mesoscopic_engines`): SUMO's own mesoscopic
+#: simulation.
+DEFAULT_MESOSCOPIC_ENGINE = "sumo"
 
 #: The key :class:`MesoscopicConfig` is read from, which its errors name
 #: each option under: the ``sumo`` and ``hybrid`` backends both read it from
@@ -113,7 +111,7 @@ class MesoscopicConfig:
             signals.  ``queue``: the cut-down queue model of
             :mod:`.mesoscopic`, in-process, with ``headway_s`` and
             ``jam_spacing_m`` as its capacity.  :meth:`from_mapping` refuses a
-            name no engine is registered under.
+            name no engine is registered under, when ``enabled``.
         segment_length_m: With ``engine: sumo``, the length of the segments
             SUMO's mesoscopic model cuts each road into
             (``--meso-edgelength``): a vehicle moves from one to the next, so
@@ -143,7 +141,7 @@ class MesoscopicConfig:
     headway_s: float = 1.5
     jam_spacing_m: float = 7.5
     junction_control: bool = True
-    engine: str = "sumo"
+    engine: str = DEFAULT_MESOSCOPIC_ENGINE
     segment_length_m: float = 20.0
     horizon_s: float = 0.0
     max_microscopic: Optional[int] = None
@@ -261,8 +259,10 @@ class MesoscopicConfig:
         # A null setting that does not take null is its default (#2174).
         config = cls(**null_as_default(cls, checked_options(cls, mapping)))
         # A name no engine answers to is refused here, listing those that do,
-        # rather than when the backend starts.
-        get_mesoscopic_engine(config.engine, f"{MESOSCOPIC_KEY}.engine")
+        # rather than when the backend starts -- only when enabled, so a run
+        # with far traffic off walks no engine plugins.
+        if config.enabled:
+            get_mesoscopic_engine(config.engine, f"{MESOSCOPIC_KEY}.engine")
         return config
 
 

@@ -146,10 +146,13 @@ from ..parameters import (
     PedestrianParameters,
     VehicleParameters,
 )
-from ..mesoscopic_engines import MesoscopicModel
+from ..mesoscopic_engines import (
+    MesoscopicEngineRequest,
+    MesoscopicModel,
+    build_mesoscopic_engine,
+)
 from .mesosim import (
     MesoRoads,
-    build_mesoscopic_model,
     drop_traci_connection,
     start_sumo,
     stop_sumo,
@@ -4406,17 +4409,19 @@ class SumoTrafficBackend(TrafficBackend):
                         )
         self._edge_signals = signals
         assert self._network is not None and self._context is not None
-        return build_mesoscopic_model(
-            self._config.mesoscopic,
-            roads.links,
-            net_file=self._network.net_file,
-            binary=binary,
-            step_length=step_length,
-            seed=self._context.random_seed,
-            log_file=out / "sumo_meso.log",
-            signal_states=self._micro_signal_states,
-            gate=self._meso_gate,
-            additional_files=types,
+        return build_mesoscopic_engine(
+            MesoscopicEngineRequest(
+                config=self._config.mesoscopic,
+                links=roads.links,
+                net_file=self._network.net_file,
+                binary=binary,
+                step_length=step_length,
+                seed=self._context.random_seed,
+                log_file=out / "sumo_meso.log",
+                signal_states=self._micro_signal_states,
+                gate=self._meso_gate,
+                additional_files=tuple(types),
+            )
         )
 
     def _micro_signal_states(self) -> dict[str, str]:

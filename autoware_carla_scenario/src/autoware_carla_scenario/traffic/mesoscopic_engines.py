@@ -40,6 +40,7 @@ from typing import (
 )
 
 from .base import TrafficBackendError
+from .fidelity import DEFAULT_MESOSCOPIC_ENGINE, MESOSCOPIC_KEY
 
 if TYPE_CHECKING:
     from .fidelity import MesoscopicConfig
@@ -58,17 +59,12 @@ __all__ = [
     "build_mesoscopic_engine",
     "get_mesoscopic_engine",
     "load_mesoscopic_engine_plugins",
-    "mesoscopic_engine_needs_sumo",
     "register_mesoscopic_engine",
     "unregister_mesoscopic_engine",
 ]
 
 #: Entry-point group third-party packages advertise an engine through.
 MESOSCOPIC_ENGINE_ENTRY_POINT_GROUP = "autoware_carla_scenario.mesoscopic_engines"
-
-#: The engine a run's far traffic runs in unless it names another: SUMO's own
-#: mesoscopic simulation.
-DEFAULT_MESOSCOPIC_ENGINE = "sumo"
 
 
 class MesoscopicModel(Protocol):
@@ -175,13 +171,11 @@ class MesoscopicEngine:
     """A registered engine: how to build it, and what it needs.
 
     Attributes:
-        name: The name ``traffic.options.mesoscopic.engine`` selects it by.
         factory: Builds its model.
         needs_sumo: Whether it runs a SUMO executable (the request's
             ``binary``): a backend looks SUMO's installation up only then.
     """
 
-    name: str
     factory: MesoscopicEngineFactory
     needs_sumo: bool = False
 
@@ -212,7 +206,7 @@ def register_mesoscopic_engine(
     """
     if not isinstance(name, str) or not name:
         raise ValueError(f"a mesoscopic engine's name must be a text (got {name!r})")
-    _ENGINES[name] = MesoscopicEngine(name, factory, needs_sumo)
+    _ENGINES[name] = MesoscopicEngine(factory, needs_sumo)
 
 
 def unregister_mesoscopic_engine(name: str) -> None:
@@ -250,14 +244,6 @@ def get_mesoscopic_engine(name: str, key: str = "") -> MesoscopicEngine:
         ) from None
 
 
-def mesoscopic_engine_needs_sumo(name: str) -> bool:
-    """Whether the engine *name* runs a SUMO executable (``False`` for an
-    unknown one: building it says why)."""
-    load_mesoscopic_engine_plugins()
-    engine = _ENGINES.get(name)
-    return engine is not None and engine.needs_sumo
-
-
 def build_mesoscopic_engine(request: MesoscopicEngineRequest) -> MesoscopicModel:
     """The model of the engine *request*'s config names, built for *request*.
 
@@ -266,8 +252,6 @@ def build_mesoscopic_engine(request: MesoscopicEngineRequest) -> MesoscopicModel
         TrafficBackendError: The engine did not start (a SUMO that would not
             start, say).
     """
-    from .fidelity import MESOSCOPIC_KEY  # noqa: PLC0415
-
     name = request.config.engine
     engine = get_mesoscopic_engine(name, f"{MESOSCOPIC_KEY}.engine")
     try:
@@ -331,23 +315,18 @@ def _build_sumo(request: MesoscopicEngineRequest) -> MesoscopicModel:
     from .sumo.mesosim import SumoMesoscopicTraffic  # noqa: PLC0415
 
     config = request.config
-    try:
-        return SumoMesoscopicTraffic(
-            request.links,
-            net_file=request.net_file,
-            binary=request.binary,
-            step_length=request.step_length,
-            seed=request.seed,
-            segment_length_m=config.segment_length_m,
-            junction_control=config.junction_control,
-            signal_states=request.signal_states,
-            additional_files=request.additional_files,
-            log_file=request.log_file,
-        )
-    except (OSError, RuntimeError) as exc:
-        raise TrafficBackendError(
-            f"SUMO's mesoscopic simulation did not start: {exc}"
-        ) from exc
+    return SumoMesoscopicTraffic(
+        request.links,
+        net_file=request.net_file,
+        binary=request.binary,
+        step_length=request.step_length,
+        seed=request.seed,
+        segment_length_m=config.segment_length_m,
+        junction_control=config.junction_control,
+        signal_states=request.signal_states,
+        additional_files=request.additional_files,
+        log_file=request.log_file,
+    )
 
 
 def _build_queue(request: MesoscopicEngineRequest) -> MesoscopicModel:

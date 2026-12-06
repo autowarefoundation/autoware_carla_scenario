@@ -4692,13 +4692,13 @@ def test_sumo_gui_opens_no_window_for_the_mesoscopic_model(
     from autoware_carla_scenario.traffic.sumo import backend as backend_module
 
     started: list[str] = []
-    build = backend_module.build_mesoscopic_model
+    build = backend_module.build_mesoscopic_engine
 
-    def recording(*args: Any, **kwargs: Any) -> Any:
-        started.append(kwargs["binary"])
-        return build(*args, **kwargs)
+    def recording(request: Any) -> Any:
+        started.append(request.binary)
+        return build(request)
 
-    monkeypatch.setattr(backend_module, "build_mesoscopic_model", recording)
+    monkeypatch.setattr(backend_module, "build_mesoscopic_engine", recording)
     # A `sumo-gui` and a `sumo` side by side, each the real (headless) sumo:
     # no display here, and libsumo would try sumo-gui's in-process GUI.
     real = backend_module.sumo_home() / "bin" / "sumo"

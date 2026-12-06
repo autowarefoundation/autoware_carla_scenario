@@ -841,8 +841,9 @@ uv run scenario ... traffic=sumo traffic.options.mesoscopic.enabled=true \
     traffic.options.mesoscopic.engine=my_engine
 ```
 
-A name no engine is registered under is refused when the options are read,
-listing those that are (`traffic.options.mesoscopic.engine must be one of
+A name no engine is registered under is refused when the options are read
+(with `enabled: true`; otherwise when the model is built), listing those that
+are (`traffic.options.mesoscopic.engine must be one of
 sumo, queue (got 'vissim')`). Registering a name again replaces it, a
 built-in one included (logged as a warning when an entry point does); an
 engine that fails to start with an `OSError` or a `RuntimeError` is reported

@@ -469,7 +469,10 @@ def test_at_most_max_microscopic_are_microscopic_the_nearest() -> None:
         ({"max_microscopic": -1}, "max_microscopic must be a whole number"),
         ({"max_microscopic": 2.5}, "max_microscopic must be a whole number"),
         ({"max_microscopic": True}, "max_microscopic must be a whole number"),
-        ({"engine": "vissim"}, "engine must be one of sumo, queue (got 'vissim')"),
+        (
+            {"enabled": True, "engine": "vissim"},
+            "engine must be one of sumo, queue (got 'vissim')",
+        ),
     ],
 )
 def test_the_look_ahead_and_the_budget_are_checked(
