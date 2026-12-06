@@ -232,6 +232,11 @@ class TrajectoryRun(BaseAction):
             action that hands it back to traffic at once (an adversarial
             manoeuvre, :meth:`~autoware_carla_scenario.traffic.driven.BackendDriven.resume_traffic`);
             a walker is stood still either way.
+        stop_for_walkers: In ``FOLLOW`` mode, brake a vehicle for a walker
+            in its way, as the TrafficManager would (default).  ``False``
+            drives it on along the trajectory whatever is in its way: a
+            test's driving robot, which a synchronisation check runs into
+            its target on purpose.
         initial_speed: With *acceleration*, the speed (m/s) the run starts
             the ramp from; ``None`` (default) takes the speed the entity has
             when the run starts.
@@ -283,6 +288,7 @@ class TrajectoryRun(BaseAction):
     _control_config: Optional[ControlConfig]
     _hidden_outside: bool
     _stop_at_end: bool
+    _stop_for_walkers: bool
     _given_speed: Optional[float]
     _given_initial: Optional[float]
     _acceleration: Optional[float]
@@ -332,6 +338,7 @@ class TrajectoryRun(BaseAction):
         stop_at_end: bool = True,
         initial_speed: Optional[float] = None,
         acceleration: Optional[float] = None,
+        stop_for_walkers: bool = True,
     ) -> None:
         if hidden_outside_trajectory and (
             time_reference is None
@@ -403,6 +410,7 @@ class TrajectoryRun(BaseAction):
         self._control_config = control_config
         self._hidden_outside = hidden_outside_trajectory
         self._stop_at_end = stop_at_end
+        self._stop_for_walkers = bool(stop_for_walkers)
         self._given_speed = None if speed is None else float(speed)
         self._given_initial = None if initial_speed is None else float(initial_speed)
         self._acceleration = None if acceleration is None else float(acceleration)
@@ -1069,7 +1077,9 @@ class TrajectoryRun(BaseAction):
             gear = control.gear
         except AttributeError:
             gear = 0
-        if _walker_in_way(actor, transform, math.hypot(velocity.x, velocity.y)):
+        if self._stop_for_walkers and _walker_in_way(
+            actor, transform, math.hypot(velocity.x, velocity.y)
+        ):
             # A walker in its way: stopped for, as the TrafficManager would.
             import typesafe_carla.carla as carla  # noqa: PLC0415
 

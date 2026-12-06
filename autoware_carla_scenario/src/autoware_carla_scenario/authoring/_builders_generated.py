@@ -2069,6 +2069,7 @@ def build_routing_action(
         stop_at_goal=params["stop_at_goal"],
         initial_speed=params["initial_speed_ms"],
         acceleration=params["acceleration_mps2"],
+        stop_for_walkers=params["stop_for_walkers"],
     )
 
 

@@ -598,12 +598,14 @@ class RoutingAction(BaseAction):
                  mode: RoutingMode = RoutingMode("driver"), time_reference = None,
                  initial_distance_offset: float = 0.0, until = None,
                  control_config = None, speed = None, stop_at_end: bool = True,
-                 stop_at_goal: bool = False, initial_speed = None, acceleration = None):
+                 stop_at_goal: bool = False, initial_speed = None, acceleration = None,
+                 stop_for_walkers: bool = True):
         _keyword_only(_kw, "RoutingAction(): label, once, overrides, initial_pose, ground_projection, "
                            "waypoints, walking_speed, cross_factor, turn_back_ttc_s, "
                            "turn_back_distance_m, turn_back_within_m, trajectory, mode, time_reference, "
                            "initial_distance_offset, until, control_config, "
-                           "speed, stop_at_end, stop_at_goal, initial_speed and acceleration")
+                           "speed, stop_at_end, stop_at_goal, initial_speed, acceleration and "
+                           "stop_for_walkers")
         _expect_role(entity_name)
         _expect_optional_ground_projection(ground_projection)
         _expect_lanelet2_poses(waypoints)
