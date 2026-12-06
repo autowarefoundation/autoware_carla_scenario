@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from ..config_flags import check_flag
-from ..constants import tick_multiple
+from ..constants import FIXED_DELTA_SECONDS, tick_multiple
 from ..number_settings import finite_number_setting, number_setting
 from ..seed import check_seed, check_whole_number
 from ..sensor.base import check_camera_settings
@@ -819,6 +819,14 @@ class DriverClientConfig:
         ):
             if value < 0.0:
                 raise ValueError(f"driver.{key} must not be negative, got {value!r}")
+        # The run-up is played tick by tick: a finite length whose tick count
+        # overflows a float (1e308 s) would raise an OverflowError when the
+        # scenario starts, not here (#3005).
+        if not math.isfinite(float(self.warmup_s) / FIXED_DELTA_SECONDS):
+            raise ValueError(
+                "driver.warmup_s must be a finite number of "
+                f"{FIXED_DELTA_SECONDS} s ticks, got {self.warmup_s!r}"
+            )
         for key, value in (
             ("route_horizon_m", self.route_horizon_m),
             ("route_resolution_m", self.route_resolution_m),
