@@ -2680,7 +2680,11 @@ in one and the key each row of a table must name alone
 document's sweep, `editor.parameter_fields`, which re-exports them), the
 directories the Scenario Editor may read a map from and the checks each map
 file goes through (`editor.map_roots`; not the preview, `editor.map_preview`,
-which re-exports them), where the Scenario Editor loads its map viewer from,
+which re-exports them), what the Scenario Editor's map preview answers -- a
+swept spawn's offset for one pick, a lanelet search's and an area's matches,
+what is known about the map without fetching it (`editor.preview_results`;
+not `editor.map_preview`, which parses the map and reads the document's
+pydantic models, and re-exports them), where the Scenario Editor loads its map viewer from,
 the viewer layers a lanelet pick may land on and the DOM id of a lanelet
 field's match readout (`editor.map_viewer`; not the application,
 `editor.app`, which imports fastapi and re-exports them), where the viewer keeps its

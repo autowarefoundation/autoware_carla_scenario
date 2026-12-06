@@ -4996,7 +4996,8 @@ register_condition_spec(
         ),
         description=(
             "Acceleration of a single entity.  Read from CARLA directly, not "
-            "differentiated from speed."
+            "differentiated from speed -- except a walker's, which CARLA "
+            "reads as 0: it is the change of its measured velocity."
         ),
     )
 )
