@@ -678,11 +678,20 @@ the lanelets between the stops, samples their centrelines every 5 m from the
 point after the vehicle's own, and leaves out the points in a junction and next
 to one: the TrafficManager takes a junction's way out by the road of the next
 point, and there a point lies on several ways through. It leaves out too the
-points less than 10 m short of a junction along their lane: the TrafficManager
-uses a point up once its planned way comes within 5.5 m of it, and at a
-junction's entrance it plans on through the junction by the junction's first
-way, not the path's, if its plan ends there -- which it does just after using
-up a point just short of the entry (a car sent straight across turned left). A backend that has no answer for one simply does not override it: the
+points less than 10 m short of a junction the route goes on into: the
+TrafficManager uses a point up once its planned way comes within 5.5 m of it,
+and at a junction's entrance it plans on through the junction by the
+junction's first way, not the path's, if its plan ends there -- which it does
+just after using up a point just short of the entry (a car sent straight
+across turned left). That rule leaves alone the points after the route's last
+junction point, so a route that ends short of a junction keeps its points up
+to its goal and is not carried on through the junction as one that ends in it
+is. And it gives way where it would leave no point on a short road (10-20 m)
+between two junctions the route crosses: the first point there that is not
+next to a junction stays, though it is within 10 m of the second junction --
+without it the next point after the first junction lies beyond the second,
+and the TrafficManager leaves the first junction by the nearest way out, a
+wrong turn there for sure rather than a chance of one at the second. A backend that has no answer for one simply does not override it: the
 base class logs that the intent is unavailable and the vehicle keeps doing what
 it was doing, which is also what `LaneChangeAction` sees when it asks whether the
 manoeuvre finished.
