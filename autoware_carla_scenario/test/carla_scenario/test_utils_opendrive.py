@@ -179,6 +179,45 @@ def test_a_link_the_road_before_does_not_return_is_left_to_the_junction() -> Non
     assert _predecessor(sanitized, "22") is None
 
 
+#: Road 21 as ``_CHAINED`` has it, lane link and all.
+_ROAD_21 = """  <road id="21" junction="1" length="5">
+    <link><predecessor elementType="road" elementId="20" contactPoint="end"/></link>
+    <lanes><laneSection s="0"><left>
+      <lane id="1" type="driving"><link><predecessor id="1"/></link></lane>
+    </left></laneSection></lanes>
+  </road>
+"""
+
+
+def test_a_lane_that_continues_no_lane_keeps_no_lane_link() -> None:
+    """Road 21's lane links to no lane of road 20 (#3011): its lane link
+    named lane 2 of road 10, which road 20, its incoming road now, does not
+    have, and roadgen refuses a connection naming a lane its road lacks."""
+    assert _ROAD_21 in _CHAINED
+    unlinked = _CHAINED.replace(
+        _ROAD_21, _ROAD_21.replace('<link><predecessor id="1"/></link>', "")
+    )
+
+    connections = _connections(sanitize_opendrive(unlinked))
+
+    assert connections["21"] == ("20", [])
+    assert connections["22"] == ("20", [("1", "1")])
+
+
+def test_a_connecting_road_without_a_lane_section_keeps_no_lane_link() -> None:
+    """Invalid OpenDRIVE, but no ``IndexError`` (#3011): roadgen is left to
+    refuse it, as the callers turn its errors into their own."""
+    assert _ROAD_21 in _CHAINED
+    sectionless = _CHAINED.replace(
+        _ROAD_21, re.sub(r"<lanes>.*</lanes>", "<lanes/>", _ROAD_21, flags=re.S)
+    )
+
+    connections = _connections(sanitize_opendrive(sectionless))
+
+    assert connections["21"] == ("20", [])
+    assert connections["22"] == ("20", [("1", "1")])
+
+
 def test_a_map_without_chained_connecting_roads_is_left_as_it_is() -> None:
     """Not re-serialized either: the CommonRoad cache is keyed by the text."""
     unchained = _CHAINED.replace(

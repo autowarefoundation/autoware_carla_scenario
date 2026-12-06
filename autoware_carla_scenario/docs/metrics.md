@@ -456,9 +456,10 @@ is one (#2065). The converter chains connecting roads inside a junction and
 lists each under the road before the junction, as CARLA's parser needs (it
 refuses a connecting road as a junction's incoming road), and roadgen refuses
 such a connection, whose lanes are as far as 66 m apart: before roadgen reads
-a map, each is given the connecting road before it as its incoming road, and
-a link between two connecting roads that only one of them makes is left to
-the connection. roadgen still reports 31 issues on it, all of them the
+a map, each is given the connecting road before it as its incoming road (a
+lane link whose lane continues no lane of that road is dropped), and a link
+between two connecting roads that only one of them makes is left to the
+connection. roadgen still reports 31 issues on it, all of them the
 converter's geometry: 9 junction connections whose lanes are 2 cm to 2 m
 apart, each reported twice, for its lanes and for their boundaries (18), 3
 pairs of linked roads whose ends are up to 1.3 cm apart, each reported from
