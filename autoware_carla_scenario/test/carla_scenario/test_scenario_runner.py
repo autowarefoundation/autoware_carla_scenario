@@ -197,7 +197,7 @@ class TestTickPacing:
         clock = _FakeClock()
         self._pace(_make_runner(rate), clock, times=2)
         assert clock.slept == pytest.approx([1.0 / rate])
-        assert clock.slept[0] <= 1e9
+        assert clock.slept[0] == pytest.approx(1e9)
 
     def test_the_queue_refuses_such_a_rate_before_anything_starts(self):
         from autoware_carla_scenario import ScenarioQueue

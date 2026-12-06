@@ -1719,8 +1719,8 @@ def _max_tick_rate_hz(cfg: DictConfig) -> float | None:
         # ego is up.
         value = cfg.server.max_tick_rate_hz
         raise ValueError(
-            "server.max_tick_rate_hz must be at least 1e-9 (one tick every "
-            f"1e9 s) (got {shown(value)})"
+            "server.max_tick_rate_hz must be at least 1e-9, one tick every "
+            f"1e9 s (got {shown(value)})"
         )
     return rate
 

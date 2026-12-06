@@ -1177,7 +1177,8 @@ class ScenarioRunner:
                 world, or *None* to step as fast as the server allows.  Slow
                 that down to the rate of the slowest client reading the
                 simulation: a client that cannot service every tick sees the
-                world jump, not step.
+                world jump, not step.  A positive rate is at least
+                :data:`MIN_TICK_RATE_HZ` (:func:`check_max_tick_rate`).
             traffic_backend: What drives the vehicles the scenario did not
                 author.  *None* selects CARLA's TrafficManager on *tm_port*,
                 which is what every scenario written before the backend seam
@@ -1201,7 +1202,9 @@ class ScenarioRunner:
         Raises:
             ValueError: *world_reset* is not ``"reload"`` or ``"soft"``, or
                 *reload_every* is no whole number (a bool included) or is
-                negative, or *timeout_seconds* is not positive and finite.
+                negative, or *timeout_seconds* is not positive and finite,
+                or *max_tick_rate_hz* is positive but below
+                :data:`MIN_TICK_RATE_HZ`.
         """
         check_world_reset(world_reset, reload_every)
         # Refused now, not once a run has set the world up and spawned the
