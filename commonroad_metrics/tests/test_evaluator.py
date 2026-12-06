@@ -1341,9 +1341,9 @@ def test_crime_reads_the_lanelet_the_frame_was_turned_for(
 
     import commonroad_clcs.pycrccosy as pycrccosy
     import commonroad_crime.data_structure.base as base
-    import commonroad_crime.utility.general as general
     import numpy as np
 
+    import commonroad_metrics.evaluator as evaluator_module
     from commonroad_metrics.evaluator import _best_lanelet, _shared_frame
 
     centres = {
@@ -1357,7 +1357,7 @@ def test_crime_reads_the_lanelet_the_frame_was_turned_for(
     assert _best_lanelet(network, {1, 2}, 0.0) == 2
     assert _best_lanelet(network, [2, 1], math.pi / 2) == 1
 
-    monkeypatch.setattr(general, "generate_reference_path", lambda i, _network: i)
+    monkeypatch.setattr(evaluator_module, "_reference_path", lambda i, _network: i)
     monkeypatch.setattr(pycrccosy, "CurvilinearCoordinateSystem", lambda path: path)
     ego = SimpleNamespace(
         initial_state=SimpleNamespace(time_step=0, orientation=0.0),
@@ -1506,3 +1506,125 @@ def test_a_lat_req_reads_the_lanelet_the_frame_was_turned_for(
     measure.sce = SimpleNamespace(lanelet_network=network)
     assert measure.compute(7, 0, verbose=False) == 0.0
     assert read == [2, 2]
+
+
+def test_a_lanelet_whose_neighbours_are_dropped_keeps_no_link_to_them() -> None:
+    """A local network drops the neighbours it does not keep, and their
+    direction flags with them: commonroad-io's setters accept only a bool
+    there, so the flags go back to the ``None`` a lanelet without a
+    neighbour has (the nishishinjuku map's ``evaluate`` failed on this)."""
+    import numpy as np
+    from commonroad.scenario.lanelet import Lanelet
+
+    from commonroad_metrics.evaluator import _without_dangling
+
+    def strip(y: float) -> np.ndarray:
+        return np.array([[0.0, y], [10.0, y]])
+
+    lanelet = Lanelet(
+        strip(1.75),
+        strip(0.0),
+        strip(-1.75),
+        2,
+        adjacent_left=1,
+        adjacent_left_same_direction=True,
+        adjacent_right=3,
+        adjacent_right_same_direction=False,
+    )
+
+    kept = _without_dangling(lanelet, {2})
+
+    assert (kept.adj_left, kept.adj_left_same_direction) == (None, None)
+    assert (kept.adj_right, kept.adj_right_same_direction) == (None, None)
+    assert (lanelet.adj_left, lanelet.adj_right) == (1, 3)
+
+
+def _write_merge(path: Path) -> Line:
+    """A straight lane (lanelet 1, along +x from the origin) entered from a
+    straight lane behind it (2) and from a lane turning in (3, from 4) whose
+    last metre hooks back on itself, as lanes of a converted map can where a
+    road's reference line bends sharply at its end. 3 is listed first among
+    1's predecessors. Returns lanelet 1's centre line."""
+    import numpy as np
+    from commonroad.common.file_writer import CommonRoadFileWriter, OverwriteExistingFile
+    from commonroad.planning.planning_problem import PlanningProblemSet
+    from commonroad.scenario.lanelet import Lanelet, LaneletNetwork, LaneletType
+    from commonroad.scenario.scenario import Scenario, ScenarioID
+
+    def line(a: tuple[float, float], b: tuple[float, float]) -> Line:
+        n = max(2, int(math.dist(a, b)) + 1)
+        return [
+            (a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1))
+            for i in range(n)
+        ]
+
+    def lane(centre: Line, lanelet_id: int, predecessor: list[int], successor: list[int]) -> Any:
+        c = np.asarray(centre)
+        d = np.gradient(c, axis=0)
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        normal = np.stack([-d[:, 1], d[:, 0]], axis=1)
+        return Lanelet(
+            c + 1.75 * normal,
+            c,
+            c - 1.75 * normal,
+            lanelet_id,
+            predecessor=predecessor,
+            successor=successor,
+            lanelet_type={LaneletType.URBAN},
+        )
+
+    ahead = line((0.0, 0.0), (100.0, 0.0))
+    hooked = line((-12.0, -20.0), (1.0, 0.6))[:-1] + [(1.0, 0.6), (0.6, 0.1), (0.0, 0.0)]
+    network = LaneletNetwork()
+    network.add_lanelet(lane(ahead, 1, [3, 2], []))
+    network.add_lanelet(lane(line((-30.0, 0.0), (0.0, 0.0)), 2, [], [1]))
+    network.add_lanelet(lane(hooked, 3, [4], [1]))
+    network.add_lanelet(lane(line((-12.0, -45.0), (-12.0, -20.0)), 4, [], [3]))
+    scenario = Scenario(0.1, ScenarioID(country_id="ZAM", map_name="Merge", map_id=1))
+    scenario.add_objects(network)
+    writer = CommonRoadFileWriter(scenario, PlanningProblemSet(), "test", "test", "test", set())
+    writer.write_to_file(str(path), OverwriteExistingFile.ALWAYS)
+    return ahead
+
+
+@pytest.mark.parametrize("share_frame", [True, False])
+def test_the_ego_lane_runs_on_through_its_straightest_neighbours(
+    tmp_path: Path, share_frame: bool
+) -> None:
+    """CriMe's frame along the ego's lane extends it through the first of its
+    predecessors and successors, whichever way that one turns. Through a lane
+    turning in, and one hooking at its end, the frame's projection domain
+    shrank to a metre or two either side of it, too narrow for CriMe's own
+    bumper points: every measure failed (the nishishinjuku map's lanelet 20,
+    first entered from a turn). The lane runs on through the predecessor and
+    successor that continue it straightest."""
+    ahead = _write_merge(tmp_path / "merge.xml")
+    evaluator = Evaluator(str(tmp_path / "merge.xml"), EvaluatorSettings(share_frame=share_frame))
+
+    values, errors = evaluator.evaluate(
+        _on_line(ahead, 10, 10.0, 1), [_on_line(ahead, 30, 5.0, 2)], ["crime_hw_m", "crime_ttc_s"]
+    )
+
+    assert errors == {}
+    assert values["crime_hw_m"] == pytest.approx(15.5, abs=0.1)
+    assert values["crime_ttc_s"] == pytest.approx(3.1, abs=0.02)
+
+
+def test_a_projection_out_of_its_domain_is_the_value_error_crime_expects() -> None:
+    """CriMe reads a road user its frame cannot project as one far away (inf)
+    by catching ``ValueError``, as older curvilinear frames raised; this one
+    raises its own ``CartesianProjectionDomainError``, a bare ``Exception``,
+    so the measure failed instead. While CriMe measures it is a ``ValueError``."""
+    import numpy as np
+    from commonroad_clcs.pycrccosy import (
+        CartesianProjectionDomainError,
+        CurvilinearCoordinateSystem,
+    )
+
+    from commonroad_metrics.evaluator import _projection_errors_as_value_errors
+
+    clcs = CurvilinearCoordinateSystem([np.array([float(x), 0.0]) for x in range(20)], 5.0, 0.1)
+    with _projection_errors_as_value_errors():
+        with pytest.raises(ValueError):
+            clcs.convert_to_curvilinear_coords(10.0, 50.0)
+    assert not issubclass(CartesianProjectionDomainError, ValueError)

@@ -1750,9 +1750,9 @@ class TestTheHeadingAtTheEndOfALine:
 
 
 #: A junction connecting road of the fixture too short for pyxodr to sample
-#: (no reference-line points; 0.037 m), and where its <geometry> starts.
+#: (no reference-line points; 0.01 m), and where its <geometry> starts.
 _UNSAMPLED_ROAD = "377"
-_UNSAMPLED_START = (166.6618680200906, 207.47808388972916, -1.3846834207574172)
+_UNSAMPLED_START = (166.69169794612205, 207.489898838708, -1.385084921451405)
 
 
 class TestRoadsTooShortToSample:
@@ -1773,10 +1773,10 @@ class TestRoadsTooShortToSample:
     def test_project_onto_road_inverts_it(self, map_manager) -> None:
         from autoware_carla_scenario.coordinate.transform import project_onto_road
 
-        pose = OpenDrivePose(_UNSAMPLED_ROAD, 1, s=0.02, t=1.5, heading=0.2)
+        pose = OpenDrivePose(_UNSAMPLED_ROAD, 1, s=0.005, t=1.5, heading=0.2)
         read = project_onto_road(to_carla_world(pose), _UNSAMPLED_ROAD)
         assert read.road_id == _UNSAMPLED_ROAD
-        assert (read.s, read.t, read.heading) == pytest.approx((0.02, 1.5, 0.2))
+        assert (read.s, read.t, read.heading) == pytest.approx((0.005, 1.5, 0.2))
 
     def test_a_road_with_no_geometry_names_itself(self) -> None:
         from types import SimpleNamespace

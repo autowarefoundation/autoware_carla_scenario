@@ -2709,7 +2709,12 @@ and quaternions of its angles, and the check of the ego's rear-axle offset:
 itself, which reads the log's mixed-type records and builds protobuf
 messages, re-exports it), the OSM bytes of a T4Scene's map resource and the
 digest that names them (`t4_scene.osm`, #2116; `t4_scene.map_resource`,
-which builds the protobuf `MapResource`, re-exports them), the file names of a driver policy's map set and the
+which builds the protobuf `MapResource`, re-exports them), the T4Scene
+contract's codes the converter writes -- a road user's object category, a
+bulb's colour, shape and status, the ego's turn indicator -- and its reading
+of a logged number that may be null (`t4_scene.codes`; not
+`t4_scene.convert`, which reads the log's mixed-type records and builds
+protobuf messages, and re-exports them), the file names of a driver policy's map set and the
 id it is written under (`driver.hdmap_files`, #1728; `driver.hdmap_export`,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which `vehicles` entry of `environment.rules` a vehicle follows
@@ -2718,7 +2723,12 @@ re-exports it), the fields of a control and of `sweep.odd_sample` and the keys
 a sweep sets (`odd.control_fields`, #1733; `odd.controls` and `odd.sampler`
 re-export them), what `scenario-odd route` reads off its command line and the
 metres per bucket it prints (`odd.route_text`, #2135; not `odd.cli`, which
-expands the scenario configs' globs and re-exports it), the text refusing
+expands the scenario configs' globs and re-exports it), the metres a planned
+route spends in each bucket of an ODD attribute -- the pseudo-buckets, their
+sum over a batch of routes, their cover item's label order, the labels no
+route reaches and their rounding in a report (`odd.route_buckets`; not
+`odd.route`, which reads each lanelet's values as a `dict[str, Any]` for
+openodd and re-exports them), the text refusing
 the run's arguments that set what a case drawn from the ODD sets
 (`sweeper.overridden`; not `sweeper.expand`, which finds those arguments and
 what draws each key with omegaconf, Hydra and openodd, and re-exports it),

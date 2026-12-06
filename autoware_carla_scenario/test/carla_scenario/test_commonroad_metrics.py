@@ -299,16 +299,13 @@ def test_the_map_cache_is_keyed_on_the_sanitized_map(
     assert read == [opendrive, opendrive + "<!-- fixed -->"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason=(
-        "#2065: roadgen refuses the fixture map: 31 validation issues, "
-        "the converter's geometry: junction connections and linked roads "
-        "that miss each other by 2 mm to 2 m, and lanes off their boundaries"
-    ),
-)
 def test_the_fixture_map_is_converted(tmp_path: Path) -> None:
+    """roadgen validates the nishishinjuku fixture map and converts it (#2065).
+
+    It refused it until the chained connecting roads were rewritten before
+    it reads a map and the converter (v2.63.3) closed the gaps where its
+    roads meet.
+    """
     pytest.importorskip("roadgen")
     xodr = REPOSITORY / "data" / "nishishinjuku_carla.xodr"
     path = commonroad_map(xodr.read_text(encoding="utf-8"), tmp_path)
