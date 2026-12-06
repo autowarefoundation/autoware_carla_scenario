@@ -130,14 +130,19 @@ class SmartPedestrianControllerAction(BaseAction):
         FileNotFoundError: If there is no file at *keyframes*.
         ValueError: If *speed_ms* or *duration_s* is not finite and
             positive or is a boolean, a prompt's time is not finite or is
-            negative, a waypoint's ``x`` or ``y`` is not finite, the time
-            to walk the waypoints' path at *speed_ms* is not finite, or the
+            negative, a waypoint's ``x`` or ``y`` is not finite, or the
             keyframes file is malformed (a keyframe's ``time_s``, joints,
             ``x``, ``y`` or ``yaw_deg`` not finite included) -- a boolean
             or what is not a real number (a string) is refused for a
             prompt's time, a waypoint and a keyframe's values too -- or *seed* is not a whole number (``2`` or
             ``2.0``, read as 2; not ``2.5``, NaN, infinity or a boolean) or
             is negative.  The error names the parameter.
+
+    When the action starts, a ValueError is raised too if a waypoint, a
+    prompt or a keyframe falls on a frame of the generator's (its time times
+    the generator's frame rate, a waypoint's the walk to it from the walker
+    at *speed_ms*) that is not finite or is past ``2**63 - 1``, the largest
+    the contract carries (#3005): the walker is handed back first.
     """
 
     _entity_name: str
@@ -218,22 +223,6 @@ class SmartPedestrianControllerAction(BaseAction):
                     f"waypoint {index} must be finite, not ({point.x!r}, {point.y!r})"
                 )
             points.append((x, y))
-        # Each waypoint is placed at the frame a walk at speed_ms reaches it,
-        # int(round(distance / speed_ms * fps)): a speed too small to divide
-        # by (a subnormal one), or a path too long to measure (finite points
-        # far apart), makes that time infinite, and int() would fail only
-        # when the action starts, after the generator is up (#3005).
-        length = 0.0
-        for (ax, ay), (bx, by) in zip(points, points[1:]):
-            length += math.hypot(bx - ax, by - ay)
-        speed = float(speed_ms)
-        if points and not (
-            math.isfinite(1.0 / speed) and math.isfinite(length / speed)
-        ):
-            raise ValueError(
-                "speed_ms is too small for the waypoints' path: the time to "
-                f"walk it is not finite ({length!r} m at {speed_ms!r} m/s)"
-            )
         super().__init__(
             label=label,
             condition=condition,
@@ -341,7 +330,10 @@ class SmartPedestrianControllerAction(BaseAction):
             heading,
             seed=self._draw_seed,
             texts=[
-                TextSpan(start_frame=int(round(at * info.fps)), text=text)
+                TextSpan(
+                    start_frame=_frame_at(at * info.fps, f"the prompt at {at!r} s"),
+                    text=text,
+                )
                 for at, text in self._texts
             ],
             waypoints=waypoints,
@@ -477,7 +469,8 @@ class _Keyframe:
             joints.append(
                 (x + forward * cos - left * sin, y + forward * sin + left * cos, up)
             )
-        return PoseKeyframe(frame=int(round(self.time_s * fps)), joints=tuple(joints))
+        frame = _frame_at(self.time_s * fps, f"the keyframe at {self.time_s!r} s")
+        return PoseKeyframe(frame=frame, joints=tuple(joints))
 
 
 def _read_keyframes(path: Union[str, Path]) -> tuple[_Keyframe, ...]:
@@ -569,14 +562,39 @@ def _timed_waypoints(
     timed: list[RootWaypoint] = []
     x, y = start
     distance = 0.0
-    for px, py in points:
+    for index, (px, py) in enumerate(points):
         cx, cy, _ = to_contract(px, py, 0.0)
         distance += math.hypot(cx - x, cy - y)
         x, y = cx, cy
-        timed.append(
-            RootWaypoint(frame=int(round(distance / speed_ms * fps)), x=cx, y=cy)
+        frame = _frame_at(
+            distance / speed_ms * fps,
+            f"the walk to waypoint {index} ({distance!r} m at speed_ms={speed_ms!r})",
         )
+        timed.append(RootWaypoint(frame=frame, x=cx, y=cy))
     return timed
+
+
+_MAX_FRAME = 2**63 - 1  # the contract's frame numbers are int64
+
+
+def _frame_at(frames: float, what: str) -> int:
+    """*frames* rounded to the generator's frame number *what* falls on.
+
+    A finite time and speed can still make an infinite frame (a subnormal
+    speed, points far apart, a time near the largest float) or one past
+    int64: int() would raise an OverflowError, protobuf a ValueError of its
+    own, when the action starts (#3005).
+
+    Raises:
+        ValueError: If *frames* is not finite or rounds past ``2**63 - 1``.
+            The error names *what*.
+    """
+    if not math.isfinite(frames) or round(frames) > _MAX_FRAME:
+        raise ValueError(
+            f"smart pedestrian: {what} takes too many frames ({frames!r}, "
+            f"more than {_MAX_FRAME})"
+        )
+    return int(round(frames))
 
 
 class _MotionEnded(BaseCondition):
