@@ -361,6 +361,10 @@ class RoutingAction(TrajectoryRun):
             when the run starts; ``driver``: its driver's).
         stop_at_end: Brake a vehicle to a stop where a ``follow`` or
             ``position`` run ends (default).
+        stop_for_walkers: In ``follow`` mode, brake a vehicle for a walker
+            in its way, as the TrafficManager would (default); ``False``
+            drives it on along its route whatever is in its way (a test's
+            driving robot, run into its target on purpose).
         stop_at_goal: In ``driver`` mode, stop a vehicle where its route ends
             and hold it there (its driver asked for no speed) rather than let
             its driver drive on (the default) at its own speed or at the
@@ -452,6 +456,7 @@ class RoutingAction(TrajectoryRun):
         stop_at_goal: bool = False,
         initial_speed: Optional[float] = None,
         acceleration: Optional[float] = None,
+        stop_for_walkers: bool = True,
     ) -> None:
         # NaN passes `< 0.0` and would never trigger a turn back; ``None`` is
         # how a threshold is off.  A boolean speed is refused too: True would
@@ -555,6 +560,7 @@ class RoutingAction(TrajectoryRun):
             stop_at_end=stop_at_end,
             initial_speed=initial_speed,
             acceleration=acceleration,
+            stop_for_walkers=stop_for_walkers,
         )
         self._goal = goal
         self._stop_at_goal = bool(stop_at_goal)
