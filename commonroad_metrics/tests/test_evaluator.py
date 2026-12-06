@@ -1628,3 +1628,92 @@ def test_a_projection_out_of_its_domain_is_the_value_error_crime_expects() -> No
         with pytest.raises(ValueError):
             clcs.convert_to_curvilinear_coords(10.0, 50.0)
     assert not issubclass(CartesianProjectionDomainError, ValueError)
+
+
+def _write_wide_lane(path: Path) -> None:
+    """One straight lanelet 60 m wide along +x from the origin: wider than
+    the curvilinear frame along its centre line reaches either side of it
+    (some 20 m), so a road user can be on the ego's lanelet and outside the
+    frame's projection domain."""
+    import numpy as np
+    from commonroad.common.file_writer import CommonRoadFileWriter, OverwriteExistingFile
+    from commonroad.planning.planning_problem import PlanningProblemSet
+    from commonroad.scenario.lanelet import Lanelet, LaneletNetwork, LaneletType
+    from commonroad.scenario.scenario import Scenario, ScenarioID
+
+    centre = np.array([[float(x), 0.0] for x in range(0, 101, 5)])
+    side = np.array([0.0, 30.0])
+    network = LaneletNetwork()
+    network.add_lanelet(
+        Lanelet(centre + side, centre, centre - side, 1, lanelet_type={LaneletType.URBAN})
+    )
+    scenario = Scenario(0.1, ScenarioID(country_id="ZAM", map_name="Wide", map_id=1))
+    scenario.add_objects(network)
+    writer = CommonRoadFileWriter(scenario, PlanningProblemSet(), "test", "test", "test", set())
+    writer.write_to_file(str(path), OverwriteExistingFile.ALWAYS)
+
+
+def _along_x(actor_id: int, x: float, y: float, speed: float) -> Actor:
+    return Actor(actor_id, "car", x, y, 0.0, vx=speed, vy=0.0, length=4.5, width=1.8)
+
+
+@pytest.fixture(scope="module")
+def wide_lane(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("wide") / "wide.xml"
+    _write_wide_lane(path)
+    return path
+
+
+@pytest.mark.parametrize("share_frame", [True, False])
+def test_a_road_user_outside_the_ego_frame_is_far_away(wide_lane: Path, share_frame: bool) -> None:
+    """A road user on the ego's lanelet but outside its frame's projection
+    domain (25 m to the side of its centre line) is no conflict: CriMe reads
+    it as far away, HW, THW and TTC inf, and no measure fails."""
+    evaluator = Evaluator(str(wide_lane), EvaluatorSettings(share_frame=share_frame))
+
+    values, errors = evaluator.evaluate(
+        _along_x(1, 20.0, 0.0, 10.0),
+        [_along_x(2, 40.0, 25.0, 5.0)],
+        ["crime_hw_m", "crime_ttc_s", "crime_thw_s"],
+    )
+
+    assert errors == {}
+    assert values == {"crime_hw_m": math.inf, "crime_ttc_s": math.inf, "crime_thw_s": math.inf}
+
+
+@pytest.mark.parametrize("share_frame", [True, False])
+def test_the_ego_outside_its_own_frame_is_an_error(wide_lane: Path, share_frame: bool) -> None:
+    """The ego's own point outside its frame's projection domain is a broken
+    frame, not a road user far away: HW and the measures built on it fail
+    rather than read the least critical inf (TTC) or 0 (ALongReq, BTN,
+    ALatReq, STN). CriMe's HW moves the ego's centre half its length along x
+    and y both, so an ego 18.5 m to the side of the centre line puts its point
+    20.75 m to the side, outside the domain (some 20 m), while the lead's
+    point and the ego's centre, which THW projects, stay inside it."""
+    evaluator = Evaluator(str(wide_lane), EvaluatorSettings(share_frame=share_frame))
+    ego = _along_x(1, 20.0, 18.5, 10.0)
+    lead = _along_x(2, 40.0, 18.5, 5.0)
+
+    failing = [
+        "crime_hw_m",
+        "crime_ttc_s",
+        "crime_a_long_req_mps2",
+        "crime_btn",
+        "crime_a_lat_req_mps2",
+        "crime_stn",
+    ]
+
+    values, errors = evaluator.evaluate(ego, [lead], [*failing, "crime_thw_s"])
+
+    for key in failing:
+        assert values[key] is None, key
+        assert errors[key].startswith("EgoProjectionError: "), errors[key]
+        assert "projection domain" in errors[key]
+    assert "crime_thw_s" not in errors
+    assert values["crime_thw_s"] == pytest.approx(1.6, abs=0.15)
+
+    # The same frame with the ego a metre nearer the centre line measures.
+    values, errors = evaluator.evaluate(_along_x(1, 20.0, 17.5, 10.0), [lead], failing)
+    assert errors == {}
+    assert values["crime_hw_m"] == pytest.approx(15.5, abs=0.1)
+    assert values["crime_ttc_s"] == pytest.approx(3.1, abs=0.02)
