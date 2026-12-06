@@ -358,10 +358,14 @@ def test_a_position_on_a_road_outside_the_links_does_not_raise() -> None:
 def test_the_engine_is_sumos_by_default_and_checked() -> None:
     assert MesoscopicConfig().engine == "sumo"
     assert MesoscopicConfig(engine="queue").engine == "queue"
+    # Which names are registered is checked when the options are read (a
+    # package may register an engine after a config is made).
     with pytest.raises(
         ValueError, match="mesoscopic.engine must be one of sumo, queue"
     ):
-        MesoscopicConfig(engine="vissim")
+        MesoscopicConfig.from_mapping({"engine": "vissim"})
+    with pytest.raises(ValueError, match="name of a mesoscopic engine"):
+        MesoscopicConfig(engine="")
     with pytest.raises(ValueError, match="segment_length_m must be positive"):
         MesoscopicConfig(segment_length_m=0.0)
     with pytest.raises(ValueError, match="segment_length_m must be positive"):
