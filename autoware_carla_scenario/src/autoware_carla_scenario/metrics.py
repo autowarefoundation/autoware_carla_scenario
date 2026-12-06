@@ -1372,7 +1372,9 @@ def _impact_in(
             continue
         found = _measure_from(frame, ego, i, before, max_speed_mps)
         centre = frame.others_centre[i]
-        face = _FACE_CODES[found.impact.face]
+        # The front, then the rear, then either side alike: the left and the
+        # right rank the same, and the nearer of them is taken.
+        face = min(_FACE_CODES[found.impact.face], IMPACT_FACE_LEFT)
         apart = math.hypot(
             centre[0] - frame.ego_centre[0], centre[1] - frame.ego_centre[1]
         )
