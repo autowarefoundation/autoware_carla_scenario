@@ -83,6 +83,19 @@ def test_a_tick_rate_whose_interval_cannot_be_slept_is_refused(value: str) -> No
         run.check_run_config(cfg)
 
 
+@pytest.mark.parametrize("value", ["1e18", "1e308"])
+def test_a_cooldown_too_long_to_wait_out_is_refused(value: str) -> None:
+    # Finite, so it passed the check, and the queue's wait before the second
+    # case raised a bare OverflowError counting its 0.1 s steps.
+    from autoware_carla_scenario.examples import run
+
+    cfg = _shipped([f"server.cooldown_seconds={value}"])
+    with pytest.raises(
+        run.RunConfigError, match=r"^server\.cooldown_seconds is too long"
+    ):
+        run.check_run_config(cfg)
+
+
 @pytest.mark.parametrize("value", ["1e-9", "0.001", "1000000"])
 def test_a_slow_tick_rate_that_can_be_slept_is_accepted(value: str) -> None:
     from autoware_carla_scenario.examples import run

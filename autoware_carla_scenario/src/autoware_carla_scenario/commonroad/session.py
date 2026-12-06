@@ -29,6 +29,7 @@ from __future__ import annotations
 import atexit
 import json
 import logging
+import math
 import operator
 import os
 import threading
@@ -243,7 +244,8 @@ class CommonRoadSettings:
         dt: The time step of the CommonRoad scenario a frame becomes (s);
             positive and finite.
         horizon_s: How far ahead the road users' trajectories run on, and the
-            reachable set is computed (s); positive and finite.
+            reachable set is computed (s); positive and finite, and
+            ``horizon_s / dt`` (the horizon's steps) finite too.
         radius_m: How far from the ego road users and lanelets are taken in;
             positive and finite.
         reach_settings: Overrides of CommonRoad-Reach's configuration, by
@@ -320,6 +322,13 @@ class CommonRoadSettings:
         object.__setattr__(self, "dt", float(self.dt))
         object.__setattr__(self, "horizon_s", float(self.horizon_s))
         object.__setattr__(self, "radius_m", float(self.radius_m))
+        # The worker is sent round(horizon_s / dt) steps: a ratio too big for
+        # a float would raise OverflowError when the workers start (#3005).
+        if not math.isfinite(self.horizon_s / self.dt):
+            raise ValueError(
+                f"horizon_s / dt must be finite, got horizon_s={self.horizon_s!r} "
+                f"and dt={self.dt!r}"
+            )
         object.__setattr__(
             self, "reach_settings", _check_reach_settings(self.reach_settings)
         )

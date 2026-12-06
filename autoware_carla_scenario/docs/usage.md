@@ -157,7 +157,8 @@ same way, as its scenario list does.
   batch does
 - A config value a case would refuse -- an unknown `server.world_reset`, a
   `scenario.timeout_seconds` that is not positive, a `server.port` out of
-  range, a NaN or negative `server.cooldown_seconds`, a
+  range, a NaN, negative or too long (above about 9.2e17 s, more 0.1 s
+  steps than the wait can count) `server.cooldown_seconds`, a
   `server.max_tick_rate_hz` or `server.fog_density_scale` that is not a
   finite number above 0, a `server.cooldown_max_retries` or
   `server.reload_every` that is not a whole number, a seed or count that is
@@ -1364,7 +1365,7 @@ Defines the default config group composition:
 | `server.port` | int | `2000` | CARLA server port |
 | `server.backend` | str | `carla` | The simulator a run starts when none answers at `server.host`:`server.port`: `carla` (CARLA UE5) or `mini_carla`, the rendering-free simulator of the `mini-carla` extra, which runs the map's OpenDRIVE: a CARLA town's (downloaded), a content pack's (the pack is mounted on it), the map directory's or `map.xodr_path` (`server=mini_carla` selects it too; [mini_carla.md](mini_carla.md)) |
 | `server.mini_carla_maps_dir` | str | `null` | With `backend: mini_carla`, a directory of more `<Name>.xodr` maps the simulator offers by name, besides the run's map, `GridTown`, CARLA's towns and mounted packs' maps |
-| `server.cooldown_seconds` | float | `2.0` | Wait time (seconds) between consecutive scenario runs; a finite number, `0` or more (`0`: none; `null`: the default) |
+| `server.cooldown_seconds` | float | `2.0` | Wait time (seconds) between consecutive scenario runs; a finite number, `0` or more and below about 9.2e17 (`0`: none; `null`: the default) |
 | `server.cooldown_max_retries` | int | `0` | Maximum retries of a run that raised (not of one that ran and failed); a whole number, `0` or more (`2.0` is 2; `1.9` or `true` is refused) |
 | `server.max_tick_rate_hz` | float | `null` | Upper bound (Hz) on how fast the run ticks the world, or `null` for as fast as the server allows; a finite number of at least `1e-9`, one tick every 1e9 s, as a slower rate's interval overflows `time.sleep()` (`20` is real time at the 0.05 s step, which `ego.entity=ros2` wants: [ROS 2](ros2.md#timing)) |
 | `server.fog_density_scale` | float | `null` | `carla.Weather.FogDensityScale` for a server the run starts and for the LiDARs' fog, or `null` to keep the server's own `0.001`; a finite number above `0` ([Driver Interface](driver_interface.md)) |

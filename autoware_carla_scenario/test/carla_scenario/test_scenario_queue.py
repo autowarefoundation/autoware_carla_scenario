@@ -297,6 +297,27 @@ class TestScenarioQueueUnit:
         with pytest.raises(ValueError, match=match):
             ScenarioQueue(**options)
 
+    @pytest.mark.parametrize("cooldown", [1e18, 1e308])
+    def test_a_cooldown_too_long_to_count_is_refused(self, cooldown: float) -> None:
+        # Finite, so taken: the wait before every case but the first raised
+        # a bare OverflowError counting its 0.1 s steps, after CARLA started.
+        with pytest.raises(ValueError, match="cooldown_seconds is too long"):
+            ScenarioQueue(server=MagicMock(), cooldown_seconds=cooldown)
+
+    def test_the_longest_cooldown_taken_can_be_counted(self) -> None:
+        import math
+
+        from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
+
+        longest = 9.223372036854775e17  # the largest float * 10 below 2**63 - 1
+        check_cooldown_seconds("cooldown_seconds", longest)
+        steps = max(1, int(longest * 10))
+        assert len(range(steps)) == steps
+        with pytest.raises(ValueError, match="too long to wait out"):
+            check_cooldown_seconds(
+                "cooldown_seconds", math.nextafter(longest, math.inf)
+            )
+
     def test_empty_queue_len_is_zero(self) -> None:
         queue = ScenarioQueue()
         assert len(queue) == 0
