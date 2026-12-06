@@ -130,7 +130,8 @@ class SmartPedestrianControllerAction(BaseAction):
         FileNotFoundError: If there is no file at *keyframes*.
         ValueError: If *speed_ms* or *duration_s* is not finite and
             positive or is a boolean, a prompt's time is not finite or is
-            negative, a waypoint's ``x`` or ``y`` is not finite, or the
+            negative, a waypoint's ``x`` or ``y`` is not finite, the time
+            to walk the waypoints' path at *speed_ms* is not finite, or the
             keyframes file is malformed (a keyframe's ``time_s``, joints,
             ``x``, ``y`` or ``yaw_deg`` not finite included) -- a boolean
             or what is not a real number (a string) is refused for a
@@ -217,6 +218,22 @@ class SmartPedestrianControllerAction(BaseAction):
                     f"waypoint {index} must be finite, not ({point.x!r}, {point.y!r})"
                 )
             points.append((x, y))
+        # Each waypoint is placed at the frame a walk at speed_ms reaches it,
+        # int(round(distance / speed_ms * fps)): a speed too small to divide
+        # by (a subnormal one), or a path too long to measure (finite points
+        # far apart), makes that time infinite, and int() would fail only
+        # when the action starts, after the generator is up (#3005).
+        length = 0.0
+        for (ax, ay), (bx, by) in zip(points, points[1:]):
+            length += math.hypot(bx - ax, by - ay)
+        speed = float(speed_ms)
+        if points and not (
+            math.isfinite(1.0 / speed) and math.isfinite(length / speed)
+        ):
+            raise ValueError(
+                "speed_ms is too small for the waypoints' path: the time to "
+                f"walk it is not finite ({length!r} m at {speed_ms!r} m/s)"
+            )
         super().__init__(
             label=label,
             condition=condition,

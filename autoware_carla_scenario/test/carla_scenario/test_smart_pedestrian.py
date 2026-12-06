@@ -741,6 +741,37 @@ class TestSmartPedestrianControllerAction:
                 waypoints=[WalkWaypoint(0.0, 0.0), WalkWaypoint(**point)],
             )
 
+    @pytest.mark.parametrize(
+        "waypoints, speed_ms",
+        [
+            ([WalkWaypoint(10.0, 8.0)], 1e-310),
+            ([WalkWaypoint(1e308, 0.0), WalkWaypoint(-1e308, 0.0)], 1.3),
+            ([WalkWaypoint(10**308, 0), WalkWaypoint(-(10**308), 0)], 1.3),
+            ([WalkWaypoint(0.0, 0.0), WalkWaypoint(1e10, 0.0)], 1e-300),
+        ],
+        ids=["subnormal-speed", "float-span", "huge-int-span", "long-path"],
+    )
+    def test_a_walk_too_long_to_time_is_refused(
+        self, waypoints: list[WalkWaypoint], speed_ms: float
+    ) -> None:
+        # #3005: the walk's time was infinite, and int() failed with an
+        # OverflowError only when the action started.
+        with pytest.raises(ValueError, match="speed_ms is too small"):
+            SmartPedestrianControllerAction(
+                "walker1", waypoints=waypoints, speed_ms=speed_ms
+            )
+
+    def test_a_long_slow_walk_is_timed(
+        self, scene: _Scene, generator: _Generator
+    ) -> None:
+        action = SmartPedestrianControllerAction(
+            "walker1", waypoints=[WalkWaypoint(10.0, 8.0)], speed_ms=1e-9
+        )
+        scene.run(action, 0.05)
+        (session,) = generator.sessions.values()
+        (waypoint,) = session.waypoints
+        assert waypoint.frame > 10**10
+
     @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
     @pytest.mark.parametrize(
         "field, entry",
