@@ -197,7 +197,7 @@ from autoware_carla_scenario.registry import (
     load_scenario_plugins,
     register_conf_dir,
 )
-from autoware_carla_scenario.scenario_runner import _run_file_stem
+from autoware_carla_scenario.scenario_runner import MIN_TICK_RATE_HZ, _run_file_stem
 from autoware_carla_scenario.slurm.stems import sequential_stems
 from autoware_carla_scenario.value_text import shown
 
@@ -1712,12 +1712,23 @@ def _cooldown_seconds(cfg: DictConfig) -> float:
 
 def _max_tick_rate_hz(cfg: DictConfig) -> float | None:
     """``server.max_tick_rate_hz``, checked: null (uncapped) or a finite rate
-    above 0.  The runner used to read a NaN or non-positive rate as uncapped.
+    of at least ``MIN_TICK_RATE_HZ`` (1e-9: a slower one's interval
+    overflows time.sleep()).  The runner used to read a NaN or non-positive
+    rate as uncapped.
 
     Raises:
         ValueError: naming the key.
     """
-    return _server_number(cfg, "max_tick_rate_hz", None, positive=True)
+    rate = _server_number(cfg, "max_tick_rate_hz", None, positive=True)
+    if rate is not None and rate < MIN_TICK_RATE_HZ:
+        # Its interval overflows time.sleep() at the second tick, once the
+        # ego is up.
+        value = cfg.server.max_tick_rate_hz
+        raise ValueError(
+            "server.max_tick_rate_hz must be at least 1e-9, one tick every "
+            f"1e9 s (got {shown(value)})"
+        )
+    return rate
 
 
 def _paced(cfg: DictConfig) -> bool:
