@@ -251,7 +251,8 @@ Once every source is stale, `on_stale` decides: `hold` keeps applying the last c
 command has arrived, the ego is held on its brakes.
 
 A command that is not all finite (a NaN or an infinity in a steering angle, a speed,
-an acceleration, a jerk, or a trajectory's poses, speeds or accelerations) is
+an acceleration, a jerk, or a trajectory's positions, orientations, speeds or
+accelerations) is
 refused before arbitration, with a warning once per source. So is a `control` or
 `steer_accel` command with a number that would reach CARLA's Ackermann controller out
 of float32's range (magnitude above 3.4028234663852886e38):

@@ -133,8 +133,20 @@ def odometry_message(
 
 
 def _pose(pose: msg.Pose) -> Pose:
+    """*pose* as a :class:`Pose`; one whose orientation is not finite becomes a
+    NaN position with the identity rotation.
+
+    ``Pose`` cannot carry a NaN quaternion (scipy refuses it, and the error
+    would escape :meth:`CycloneRos2Transport.poll` and end the run); a NaN
+    position it carries, and :func:`~.commands.command_is_finite` refuses the
+    command for it, as for a NaN position (#2839 did the same for a driver
+    policy's plan).
+    """
     p, q = pose.position, pose.orientation
-    return Pose(np.array([p.x, p.y, p.z]), np.array([q.x, q.y, q.z, q.w]))
+    quat = np.array([q.x, q.y, q.z, q.w], dtype=np.float64)
+    if not np.all(np.isfinite(quat)):
+        return Pose(np.full(3, np.nan), np.array([0.0, 0.0, 0.0, 1.0]))
+    return Pose(np.array([p.x, p.y, p.z]), quat)
 
 
 def control_from_message(message: msg.Control) -> ControlCommand:
