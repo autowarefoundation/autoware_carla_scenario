@@ -29,19 +29,24 @@ from ..pedestrian.ardy import ArdyBackend
 from ..pedestrian.motion_client import (
     GeneratedFrame,
     PedestrianMotionClient,
-    PoseKeyframe,
-    RootWaypoint,
     TextSpan,
     to_carla,
     to_contract,
 )
 from ..pedestrian.poser import WalkerPoser, motion_frame
-from ..pedestrian.skeleton import Vector, directions_from_joints
+from ..pedestrian.skeleton import directions_from_joints
 from ..prepare.declare import need_prepare
 from ..prepare.pool import running_backend
 from ..kinematics.walker_motion import world_seconds
 from ..seed import SMART_PEDESTRIAN_STREAM, check_seed, derived_seed, resolve_seed
 from .base import BaseAction, TickTiming
+
+# A keyframes file's poses, the walk to the waypoints and the frame number
+# each falls on are the checked actions._smart_pedestrian_frames'.
+from ._smart_pedestrian_frames import _MAX_FRAME as _MAX_FRAME  # noqa: F401
+from ._smart_pedestrian_frames import _frame_at as _frame_at
+from ._smart_pedestrian_frames import _Keyframe as _Keyframe
+from ._smart_pedestrian_frames import _timed_waypoints as _timed_waypoints
 
 logger = logging.getLogger(__name__)
 
@@ -428,51 +433,6 @@ class SmartPedestrianControllerAction(BaseAction):
         super().close()
 
 
-class _Keyframe:
-    """One full-body pose of a keyframes file, before the generator's joint
-    order and rate are known."""
-
-    def __init__(
-        self,
-        time_s: float,
-        joints: dict[str, Vector],
-        root: Optional[tuple[float, float]],
-        yaw_deg: Optional[float],
-    ) -> None:
-        self.time_s = time_s
-        self.joints = joints
-        self.root = root
-        self.yaw_deg = yaw_deg
-
-    def contract(
-        self, names: Sequence[str], fps: float, start: tuple[float, float, float]
-    ) -> PoseKeyframe:
-        """The pose in the contract frame, its joints in *names*' order, placed
-        at its root (the motion's start pose where it gives none)."""
-        missing = [name for name in names if name not in self.joints]
-        if missing:
-            raise ValueError(
-                f"a keyframe at {self.time_s} s lacks joints the generator "
-                f"places: {missing}"
-            )
-        if self.root is None:
-            x, y = start[0], start[1]
-        else:
-            x, y, _ = to_contract(self.root[0], self.root[1], 0.0)
-        heading = (
-            start[2] if self.yaw_deg is None else to_contract(0.0, 0.0, self.yaw_deg)[2]
-        )
-        cos, sin = math.cos(heading), math.sin(heading)
-        joints = []
-        for name in names:
-            forward, left, up = self.joints[name]
-            joints.append(
-                (x + forward * cos - left * sin, y + forward * sin + left * cos, up)
-            )
-        frame = _frame_at(self.time_s * fps, f"the keyframe at {self.time_s!r} s")
-        return PoseKeyframe(frame=frame, joints=tuple(joints))
-
-
 def _read_keyframes(path: Union[str, Path]) -> tuple[_Keyframe, ...]:
     """The poses of a keyframes file (``docs/pedestrian_motion.md``)."""
     file = Path(path).expanduser()
@@ -549,53 +509,6 @@ def _finite(value: object, what: str) -> float:
     if not math.isfinite(number):
         raise ValueError(f"{what} must be finite, not {number!r}")
     return number
-
-
-def _timed_waypoints(
-    start: tuple[float, float],
-    points: Sequence[tuple[float, float]],
-    speed_ms: float,
-    fps: float,
-) -> list[RootWaypoint]:
-    """*points* (CARLA) in the contract frame, each at the frame a walk at
-    *speed_ms* from *start* (contract) reaches it."""
-    timed: list[RootWaypoint] = []
-    x, y = start
-    distance = 0.0
-    for index, (px, py) in enumerate(points):
-        cx, cy, _ = to_contract(px, py, 0.0)
-        distance += math.hypot(cx - x, cy - y)
-        x, y = cx, cy
-        frame = _frame_at(
-            distance / speed_ms * fps,
-            f"the walk to waypoint {index} ({distance!r} m at speed_ms={speed_ms!r})",
-        )
-        timed.append(RootWaypoint(frame=frame, x=cx, y=cy))
-    return timed
-
-
-_MAX_FRAME = 2**63 - 1  # the contract's frame numbers are int64
-
-
-def _frame_at(frames: float, what: str) -> int:
-    """*frames* rounded to the generator's frame number *what* falls on.
-
-    A finite time and speed can still make an infinite frame (a subnormal
-    speed, points far apart, a time near the largest float) or one past
-    int64: int() would raise an OverflowError, protobuf a ValueError of its
-    own, when the action starts (#3005).
-
-    Raises:
-        ValueError: If *frames* is not finite or rounds past ``2**63 - 1``.
-            The error names *what*.
-    """
-    frame = round(frames) if math.isfinite(frames) else None
-    if frame is None or frame > _MAX_FRAME:
-        raise ValueError(
-            f"smart pedestrian: {what} takes too many frames ({frames!r}: "
-            f"not finite or more than {_MAX_FRAME})"
-        )
-    return int(frame)
 
 
 class _MotionEnded(BaseCondition):
