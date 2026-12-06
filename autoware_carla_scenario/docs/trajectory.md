@@ -1048,7 +1048,8 @@ actions:
 The compiler builds each condition with the same builders as a trigger, and
 the validator checks them as it checks a trigger, plus where they sit and the
 timing rules: a vertex the card has, one condition per vertex, every vertex
-departing on something once any has a time, times that do not decrease, a
+departing on something once any has a time, times that do not decrease (a
+blank `time` read as the 0 s it compiles to), a
 time reference only with times, a Trajectory time only as a vertex's whole
 condition, no condition waiting for its own action to leave the running state
 (the action runs for as long as the entity waits), and only for vertices
