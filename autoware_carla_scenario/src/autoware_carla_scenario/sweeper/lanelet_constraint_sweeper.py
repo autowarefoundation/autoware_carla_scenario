@@ -1094,7 +1094,11 @@ class LaneletConstraintSweeper(Sweeper):
 
 
 def _wait_with_progress(seconds: float, *, desc: str = "Waiting") -> None:
-    """Sleep for *seconds* with a tqdm progress bar (0.1 s resolution)."""
+    """Sleep for *seconds* with a tqdm progress bar (0.1 s resolution).
+
+    The steps are scenario_queue's (``_COOLDOWN_STEPS_PER_SECOND``), which
+    ``check_cooldown_seconds()`` bounds the cooldown by: keep the two alike.
+    """
     steps = max(1, int(seconds * 10))
     interval = seconds / steps
     for _ in tqdm(

@@ -70,6 +70,19 @@ def test_a_run_config_with_a_bad_server_number_is_refused(key: str, value: str) 
         run.check_run_config(cfg)
 
 
+@pytest.mark.parametrize("value", ["1e18", "1e308"])
+def test_a_cooldown_too_long_to_wait_out_is_refused(value: str) -> None:
+    # Finite, so it passed the check, and the queue's wait before the second
+    # case raised a bare OverflowError counting its 0.1 s steps.
+    from autoware_carla_scenario.examples import run
+
+    cfg = _shipped([f"server.cooldown_seconds={value}"])
+    with pytest.raises(
+        run.RunConfigError, match=r"^server\.cooldown_seconds is too long"
+    ):
+        run.check_run_config(cfg)
+
+
 @pytest.mark.parametrize("key", ["max_tick_rate_hz", "fog_density_scale"])
 def test_null_keeps_the_server_s_own(key: str) -> None:
     from autoware_carla_scenario.examples import run

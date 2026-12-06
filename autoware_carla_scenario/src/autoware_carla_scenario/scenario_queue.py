@@ -43,6 +43,31 @@ else:
 
 logger = logging.getLogger(__name__)
 
+#: How many steps a second of cooldown is waited in (:func:`_wait_with_progress`).
+_COOLDOWN_STEPS_PER_SECOND = 10
+#: The most steps a cooldown can be waited in: tqdm takes the ``len()`` of
+#: their range, a C ``ssize_t`` (``sys.maxsize`` on a 64-bit host).
+_MAX_COOLDOWN_STEPS = 9223372036854775807
+
+
+def check_cooldown_seconds(key: str, seconds: float) -> None:
+    """Refuse a cooldown of *seconds*, finite and not negative, that is too
+    long to wait out in :func:`_wait_with_progress`'s 0.1 s steps.
+
+    Above about 9.2e17 s, the steps do not fit in a ``ssize_t``, and from
+    about 1.8e307 s their count is not even finite: the wait raised a bare
+    ``OverflowError`` before every case but the first, after CARLA started,
+    rather than this ``ValueError`` before it.
+
+    Raises:
+        ValueError: naming *key*.
+    """
+    if seconds * _COOLDOWN_STEPS_PER_SECOND >= _MAX_COOLDOWN_STEPS:
+        raise ValueError(
+            f"{key} is too long to wait out, got {seconds}: it is waited in "
+            f"0.1 s steps, fewer than {_MAX_COOLDOWN_STEPS} of them."
+        )
+
 
 def _mini_carla_xodr(
     backend: str,
@@ -305,7 +330,8 @@ class ScenarioQueue:
         Raises:
             ValueError: *cooldown_max_retries* or *reload_every* is negative,
                 or no whole number (a bool included), *cooldown_seconds* is
-                negative or not a finite number,
+                negative or not a finite number, or too long to wait out in
+                0.1 s steps (:func:`check_cooldown_seconds`),
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
@@ -321,6 +347,7 @@ class ScenarioQueue:
             raise ValueError(
                 f"ScenarioQueue: cooldown_seconds must be >= 0, got {cooldown_seconds}."
             )
+        check_cooldown_seconds("ScenarioQueue: cooldown_seconds", cooldown_seconds)
         cooldown_max_retries = check_whole_number(
             "cooldown_max_retries", cooldown_max_retries
         )
@@ -1190,7 +1217,7 @@ def _last_rerun_recording(runner: Optional[ScenarioRunner]) -> Optional[str]:
 
 def _wait_with_progress(seconds: float, *, desc: str = "Waiting") -> None:
     """Sleep for *seconds* with a tqdm progress bar (0.1 s resolution)."""
-    steps = max(1, int(seconds * 10))
+    steps = max(1, int(seconds * _COOLDOWN_STEPS_PER_SECOND))
     interval = seconds / steps
     if TYPE_CHECKING:
         for _ in range(steps):
