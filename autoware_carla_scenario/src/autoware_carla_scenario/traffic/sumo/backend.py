@@ -180,6 +180,14 @@ from .geometry import (
     _wrap,
     world_opendrive as world_opendrive,
 )
+
+# Re-exported: the lane change a vehicle was asked for, and the lateral
+# limits of a stretched crossing, are the checked .lane_change's.
+from .lane_change import (
+    _CROSSING_LATERAL_ACCEL_MPS2 as _CROSSING_LATERAL_ACCEL_MPS2,
+    _CROSSING_MAX_LATERAL_SPEED_MPS as _CROSSING_MAX_LATERAL_SPEED_MPS,
+    _LaneChangeRequest as _LaneChangeRequest,
+)
 from .network import (
     SignalTable,
     SumoNetwork,
@@ -459,49 +467,6 @@ def _runs_along(shape: Any, offset: float, heading: float) -> bool:
         return False
     turn = _wrap(math.degrees(rotation) - heading)
     return abs(turn) <= _ROUTE_HEADING_DEG
-
-
-#: Lateral limits of a stretched crossing, m/s and m/s²: high enough that its
-#: length is what sets how fast it crosses (a vehicle's own default to 1 m/s).
-_CROSSING_MAX_LATERAL_SPEED_MPS = 10.0
-_CROSSING_LATERAL_ACCEL_MPS2 = 100.0
-
-
-class _LaneChangeRequest:
-    """A lane change asked for at a given place or over a given length, carried
-    out a step at a time by :meth:`SumoTrafficBackend.tick`."""
-
-    def __init__(
-        self,
-        sumo_id: str,
-        direction: LaneChangeDirection,
-        start_after_m: float,
-        length_m: float,
-        from_m: float,
-        lane_change_mode: int,
-    ) -> None:
-        self.sumo_id = sumo_id
-        self.direction = direction
-        self.start_after_m = start_after_m
-        self.length_m = length_m
-        #: The vehicle's odometer when asked; when crossing started, once it has.
-        self.from_m = from_m
-        #: Its own lane-change mode, to be given back.
-        self.lane_change_mode = lane_change_mode
-        self.started = False
-        self.target_lane = -1
-        #: From the centre of the lane it leaves to that of the one it goes to,
-        #: positive towards the higher lane index (to the left; to the right
-        #: in a left-hand-traffic network), as SUMO's lateral position, m.
-        self.across_m = 0.0
-        #: Where it started, from the centre of the lane it goes to, the same
-        #: way positive, m.
-        self.start_offset_m = 0.0
-        #: Its own lateral limits, to be given back; negative, empty: none kept.
-        self.max_lateral_speed = -1.0
-        self.lateral_accel = ""
-        #: Slowed for something in the way, so to be given its speed back.
-        self.slowed = False
 
 
 class SumoTrafficBackend(TrafficBackend):

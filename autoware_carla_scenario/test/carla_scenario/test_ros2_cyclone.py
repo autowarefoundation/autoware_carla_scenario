@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 
+import math
 import os
 import time
 from typing import Any, Callable, Dict, List, TypeVar, cast
@@ -37,11 +38,16 @@ from autoware_carla_scenario.ros2 import (  # noqa: E402
     TrajectoryCommand,
 )
 from autoware_carla_scenario.ros2 import messages as msg  # noqa: E402
-from autoware_carla_scenario.ros2.commands import Command  # noqa: E402
+from autoware_carla_scenario.ros2.commands import (  # noqa: E402
+    Command,
+    CommandArbiter,
+    command_is_finite,
+)
 from autoware_carla_scenario.ros2.cyclone import (  # noqa: E402
     CycloneRos2Transport,
     _qos,
     ros_time,
+    trajectory_from_message,
 )
 
 T = TypeVar("T")
@@ -124,6 +130,53 @@ def test_ros_time_splits_microseconds() -> None:
     assert (stamp.sec, stamp.nanosec) == (12, 250_000_000)
     stamp = ros_time(999_999)
     assert (stamp.sec, stamp.nanosec) == (0, 999_999_000)
+
+
+def _two_point_trajectory(orientation: msg.Quaternion) -> msg.Trajectory:
+    return msg.Trajectory(
+        header=msg.Header(stamp=msg.Time(sec=1)),
+        points=cast(
+            Any,
+            [
+                msg.TrajectoryPoint(longitudinal_velocity_mps=5.0),
+                msg.TrajectoryPoint(
+                    time_from_start=msg.Duration(nanosec=100_000_000),
+                    pose=msg.Pose(position=msg.Point(x=0.5), orientation=orientation),
+                    longitudinal_velocity_mps=5.0,
+                ),
+            ],
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "orientation",
+    [
+        msg.Quaternion(w=math.nan),
+        msg.Quaternion(z=math.nan, w=1.0),
+        msg.Quaternion(w=math.inf),
+    ],
+)
+def test_a_non_finite_trajectory_orientation_is_refused_not_raised(
+    orientation: msg.Quaternion,
+) -> None:
+    # A NaN quaternion used to raise scipy's "zero norm" ValueError out of the
+    # conversion, so out of poll() and the entity's tick, ending the run.
+    command = trajectory_from_message(_two_point_trajectory(orientation))
+    assert not command_is_finite(command)
+    source = CommandSourceConfig(name="planner", kind="trajectory", topic="/t")
+    assert not CommandArbiter([source]).observe("planner", command, 0)
+
+
+def test_a_finite_trajectory_orientation_is_kept() -> None:
+    half = math.sqrt(0.5)
+    command = trajectory_from_message(
+        _two_point_trajectory(msg.Quaternion(z=half, w=half))
+    )
+    assert command_is_finite(command)
+    pose = command.points[1].pose
+    np.testing.assert_allclose(pose.position, [0.5, 0.0, 0.0])
+    np.testing.assert_allclose(pose.quat_xyzw, [0.0, 0.0, half, half])
 
 
 def test_dds_topic_names_follow_rmw_cyclonedds() -> None:

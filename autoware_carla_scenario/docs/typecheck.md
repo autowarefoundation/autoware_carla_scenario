@@ -2594,7 +2594,9 @@ and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
 base, its runner and its queue, the traffic backends' interface, the
 plain-typed parts of the SUMO backend (its geometry, its physics control, the
-signal states it sets, and its command-line options, mode bits, vehicle types
+signal states it sets, the lane change a vehicle was asked for and the
+lateral limits of a stretched crossing: `traffic.sumo.lane_change`, and its
+command-line options, mode bits, vehicle types
 and type files, with the command line of `randomTrips.py` and the options of
 each demand it generates: `traffic.sumo.options`, #1679, and where SUMO is,
 the network's files and the demand `randomTrips.py` generates for it:
@@ -2684,7 +2686,11 @@ which re-exports them), what the Scenario Editor's map preview answers -- a
 swept spawn's offset for one pick, a lanelet search's and an area's matches,
 what is known about the map without fetching it (`editor.preview_results`;
 not `editor.map_preview`, which parses the map and reads the document's
-pydantic models, and re-exports them), where the Scenario Editor loads its map viewer from,
+pydantic models, and re-exports them), the places a scenario names on the
+Scenario Editor's map -- each lanelet and each area it draws, the lanelets it
+outlines and the stepping between a search's patterns (`editor.map_places`;
+not `editor.scenario_map`, which gathers them from the document's pydantic
+models, and re-exports them), where the Scenario Editor loads its map viewer from,
 the viewer layers a lanelet pick may land on and the DOM id of a lanelet
 field's match readout (`editor.map_viewer`; not the application,
 `editor.app`, which imports fastapi and re-exports them), where the viewer keeps its
