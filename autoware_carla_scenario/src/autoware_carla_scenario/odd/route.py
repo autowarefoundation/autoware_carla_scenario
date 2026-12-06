@@ -34,7 +34,11 @@ far as the routing graph has a way back to it.
 
 The planning itself (:class:`PlannedRoute`, :func:`plan_route` and
 :class:`RouteError`) lives in :mod:`~autoware_carla_scenario.odd.route_plan`
-and is re-exported here under the same names.
+and is re-exported here under the same names.  The metres per bucket --
+the two pseudo-buckets, summed over routes, in a cover item's label order,
+the labels no route reaches, rounded for a report -- live in
+:mod:`~autoware_carla_scenario.odd.route_buckets`, which the library check
+compiles, and are re-exported here.
 """
 
 from __future__ import annotations
@@ -47,6 +51,12 @@ from ..coverage.items import value_label
 from .model import UNDECIDED as _OPEN
 from .model import OddAttribute, OddDefinition
 from .registry import resolve_odd
+from .route_buckets import MISSING_BUCKET as MISSING_BUCKET
+from .route_buckets import UNDECIDED_BUCKET as UNDECIDED_BUCKET
+from .route_buckets import add_buckets as _add_buckets
+from .route_buckets import in_label_order as _in_label_order
+from .route_buckets import round_buckets as _round_buckets
+from .route_buckets import unreached_labels as _unreached_labels
 from .route_plan import PlannedRoute, RouteError, _lanelet, plan_route
 
 if TYPE_CHECKING:
@@ -70,11 +80,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-#: Pseudo-bucket for metres on lanelets where the map says nothing (``None``).
-MISSING_BUCKET = "<missing>"
-#: Pseudo-bucket for metres on lanelets where only the run can tell the value.
-UNDECIDED_BUCKET = "<undecided>"
 
 INSIDE = "inside"
 OUTSIDE = "outside"
@@ -225,10 +230,6 @@ def _describe_value(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     return value_label(value)
-
-
-def _round_buckets(buckets: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
-    return {a: {k: round(v, 3) for k, v in b.items()} for a, b in buckets.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -476,12 +477,8 @@ def _in_bucket_order(
     for attribute in odd.attributes:
         if attribute.item is None or attribute.name not in expected:
             continue
-        buckets = expected[attribute.name]
-        order = {label: i for i, label in enumerate(attribute.item.labels)}
-        out[attribute.name] = dict(
-            sorted(
-                buckets.items(), key=lambda kv: (order.get(kv[0], len(order)), kv[0])
-            )
+        out[attribute.name] = _in_label_order(
+            expected[attribute.name], attribute.item.labels
         )
     for name, buckets in expected.items():
         out.setdefault(name, buckets)
@@ -522,9 +519,7 @@ def combine_route_coverage(
     }
     for route in routes:
         for attribute_name, buckets in route.expected_m.items():
-            total = expected.setdefault(attribute_name, {})
-            for label, metres in buckets.items():
-                total[label] = total.get(label, 0.0) + metres
+            _add_buckets(expected.setdefault(attribute_name, {}), buckets)
     expected = _in_bucket_order(odd, expected)
     map_attributes = set(_route_map_attributes(odd, routes))
     unreached: dict[str, list[str]] = {}
@@ -538,11 +533,7 @@ def combine_route_coverage(
             continue
         outside = set(odd.outside_buckets(attribute))
         reached = expected.get(attribute.name, {})
-        missing = [
-            label
-            for label in item.labels
-            if label not in outside and reached.get(label, 0.0) <= 0.0
-        ]
+        missing = _unreached_labels(item.labels, outside, reached)
         if missing:
             unreached[attribute.name] = missing
     return RouteCoverageSummary(

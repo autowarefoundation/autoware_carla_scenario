@@ -984,6 +984,86 @@ class TestCli:
         assert main([str(runs), "--document", str(path)]) == EXIT_ERROR
         assert "b_gate.json: not a valid gate" in capsys.readouterr().err
 
+    def test_a_gate_naming_a_cover_item_twice_is_unreadable(
+        self, tmp_path: Path
+    ) -> None:
+        # GateSpec alone accepts it: judged, the two entries made two
+        # criteria named coverage_items[x], of which a comparison reported
+        # one only, hiding a regressed threshold.
+        twice = {
+            "coverage_items": [{"item": "x", "min": 0.9}, {"item": "x", "min": 0.5}]
+        }
+        _write(tmp_path, "a", _record())
+        _write(tmp_path, "b", _record(gate=twice))
+        records, errors = load_gate_records(find_gate_records([tmp_path]))
+        assert [r.path for r in records] == [tmp_path / "a_gate.json"]
+        assert errors == [
+            f"{tmp_path / 'b_gate.json'}: not a valid gate (the gate names "
+            "cover item(s) 'x' twice in coverage_items; keep one entry each)"
+        ]
+
+    def test_judging_a_gate_naming_a_cover_item_twice_raises(self) -> None:
+        # The Python API (judge, compare, judge_all, compare_all) too: a
+        # comparison would report one of the two criteria only.
+        twice = {
+            "coverage_items": [{"item": "x", "min": 0.9}, {"item": "x", "min": 0.5}]
+        }
+        with pytest.raises(ValueError, match="names cover item.*'x' twice"):
+            judge([_record(gate=twice)])
+        with pytest.raises(ValueError, match="names cover item.*'x' twice"):
+            judge([_record()], GateSpec.model_validate(twice))
+
+    def test_a_gate_naming_a_cover_item_twice_exits_2_in_a_comparison(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # Without --document the latest record's gate is judged; one that
+        # repeats an item is reported as a malformed gate is, and the other
+        # records are still judged.
+        twice = {
+            "coverage_items": [{"item": "x", "min": 0.9}, {"item": "x", "min": 0.5}]
+        }
+        baseline = tmp_path / "baseline"
+        candidate = tmp_path / "candidate"
+        _write(baseline, "a", _record())
+        _write(candidate, "a", _record())
+        _write(candidate, "b", _record(gate=twice))
+        verdict = tmp_path / "v.json"
+        argv = [str(baseline), str(candidate), "--json", str(verdict)]
+        assert main(argv) == EXIT_ERROR
+        bad = candidate / "b_gate.json"
+        assert f"{bad}: not a valid gate (" in capsys.readouterr().err
+        payload = json.loads(verdict.read_text())
+        assert payload["exit_code"] == EXIT_ERROR
+        [entry] = payload["unreadable_records"]
+        assert entry["path"] == str(bad)
+        assert "cover item(s) 'x' twice" in entry["reason"]
+
+    def test_a_gate_naming_a_cover_item_twice_is_refused_with_a_document_too(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        runs = tmp_path / "runs"
+        _write(runs, "a", _record())
+        _write(
+            runs,
+            "b",
+            _record(
+                gate={
+                    "coverage_items": [
+                        {"item": "x", "min": 0.5},
+                        {"item": "x", "min": 0.5},
+                    ]
+                }
+            ),
+        )
+        document = new_document()
+        document.id = "left_turn"
+        document.route = _route()
+        document.gate = GateSpec(min_success_rate=0.0)
+        path = tmp_path / "document.yaml"
+        save_document(document, path)
+        assert main([str(runs), "--document", str(path)]) == EXIT_ERROR
+        assert "b_gate.json: not a valid gate" in capsys.readouterr().err
+
     def test_deeply_nested_json_exits_2(self, tmp_path: Path, capsys: Any) -> None:
         verdict = tmp_path / "v.json"
         _write(tmp_path, "a", _record())
@@ -2020,6 +2100,30 @@ class TestDocumentAndScenario:
         document = _left_turn_document(tmp_path, 0.0)
         argv = [str(tmp_path), "--document", str(document), "--scenario", "left_turn"]
         assert main(argv) == EXIT_PASSED
+
+    def test_a_document_naming_a_cover_item_twice_exits_2(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # load_document() runs no validator: two entries for one item made
+        # two criteria of one name, of which a comparison reported one only,
+        # hiding a regressed threshold.
+        _write(tmp_path, "a", _record())
+        document = new_document()
+        document.id = "left_turn"
+        document.route = _route()
+        document.gate = GateSpec(
+            coverage_items=[
+                GateCoverageItem(item="x", min=0.9),
+                GateCoverageItem(item="x", min=0.5),
+            ]
+        )
+        path = tmp_path / "left_turn.yaml"
+        save_document(document, path)
+        json_path = tmp_path / "v.json"
+        argv = [str(tmp_path), str(tmp_path), "--document", str(path)]
+        assert main([*argv, "--json", str(json_path)]) == EXIT_ERROR
+        assert "names cover item(s) 'x' twice" in capsys.readouterr().err
+        assert not json_path.exists()
 
 
 class TestNormalizedGates:
