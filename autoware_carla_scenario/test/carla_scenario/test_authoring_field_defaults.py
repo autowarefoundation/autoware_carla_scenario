@@ -20,6 +20,7 @@ from autoware_carla_scenario.authoring.models import (
     ConditionNode,
     ConstraintNode,
     ScenarioDocument,
+    VertexCondition,
 )
 from autoware_carla_scenario.authoring.registry import FieldSpec, default_params
 from autoware_carla_scenario.authoring.starter import new_document
@@ -122,6 +123,45 @@ def test_a_span_is_checked_against_the_default_of_its_other_end(
     index = len(document.actions) - 1
     errors = [i.path for i in validate_document(document).errors]
     assert errors == [f"actions[{index}].{path}"]
+
+
+@pytest.mark.parametrize("blank", ["absent", None, ""])
+def test_a_blank_vertex_time_is_ordered_as_its_default(blank: Any) -> None:
+    """A blank trajectory time compiles to 0 s, so after a vertex at 5 s the
+    times decrease: refused here, not when the action is built at setup."""
+    document = new_document()
+    last = {} if blank == "absent" else {"time": blank}
+    document.actions.append(
+        ActionNode(
+            type="routing",
+            actor="npc1",
+            params={
+                "path_source": "vertices",
+                "vertices": [[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]],
+                "mode": "follow",
+                "time_domain": "absolute",
+            },
+            advance_conditions=[
+                VertexCondition(
+                    vertex=vertex,
+                    condition=ConditionNode(type="trajectory_time", params=params),
+                )
+                for vertex, params in (
+                    (1, {"time": 0.0}),
+                    (2, {"time": 5.0}),
+                    (3, last),
+                )
+            ],
+        )
+    )
+    index = len(document.actions) - 1
+    issues = validate_document(document).errors
+    assert [(i.path, i.message) for i in issues] == [
+        (
+            f"actions[{index}].advance_conditions",
+            "The vertex times decrease along the path.",
+        )
+    ]
 
 
 def test_a_short_zone_from_the_default_start_is_warned_about() -> None:
