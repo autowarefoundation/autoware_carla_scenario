@@ -272,5 +272,12 @@ A keyframes file lists full-body poses:
 | `seed` | `None` | The generator's draws; `None` follows the run's seed (`autoware_carla_scenario.seed`), a number keeps its own: a whole number from 0 to 2147483647, `2**31 - 1` (`2.5`, `true`, `-1` or `2**31` is refused) |
 | `overrides` | `False` | Take over a domain another action holds, stopping it |
 
+Each waypoint, prompt and keyframe lands on a frame of the generator's: its
+time (a waypoint's, the walk to it from the walker at `speed_ms`) times the
+generator's frame rate. That frame must be finite and no more than
+`2**63 - 1`, the largest the contract carries. A walk too slow or too long, or
+a time too late, fails the action with a `ValueError` when it starts, once the
+generator's rate is known; the walker is handed back first.
+
 The backend's own settings, including its image, GPU memory and Hugging Face
 cache, are `backends.ardy` of the config ([Backends a Run Starts](backends.md)).
