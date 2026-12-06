@@ -634,7 +634,14 @@ scene (the partner's path is found as for `PATHS_CROSS`), the action solves
 `partner_ref(s_p) == actor_ref(s_a)`: each body posed on its path at path
 distance `s`, heading the path's tangent there (smooth along a polyline:
 each vertex's tangent the bisector of its segments, blended between them),
-its reference point placed in that frame. The two reference curves are
+its reference point placed in that frame. A vehicle that is driven rather
+than placed on its path (any run but a `POSITION` one: its traffic backend,
+a policy, `FOLLOW` mode) heads from its rear axle, `r` behind its origin
+(`rear_axle_offset`), to its origin, the axle trailing the origin along the
+path as a trailer does its hitch (a tractrix): short of a curve's tangent by
+its slip angle, about `atan(r * curvature)`, and still turning in out of the
+curve. It is posed so: on a junction's 8 m corner a turning car's front is
+half a metre off a tangent-headed one's, 20 % of its width. The two reference curves are
 sampled every 0.5 m and crossed as polylines, the first crossing along the
 partner's path (ahead of both) refined by Newton's method on the exact
 poses; reference points that never meet are met where they come closest,

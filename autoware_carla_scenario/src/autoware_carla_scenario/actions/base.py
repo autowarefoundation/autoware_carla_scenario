@@ -394,6 +394,17 @@ class BaseAction(ABC):
         none: list[tuple[float, float]] = []
         return none
 
+    def _places_its_entity(self) -> bool:
+        """Whether this action moves its entity by placing it on its path
+        every tick (a kinematic replay), heading the path's tangent, rather
+        than driving it -- where a driven car heads short of a curve's
+        tangent by its slip angle (:func:`~._path_crossing.find_reference_meeting`).
+
+        Returns:
+            ``False`` by default.
+        """
+        return False
+
     def _release_control(self) -> None:
         """Give back the domains the action took, as its run ends."""
         _SLOTS.release(self)

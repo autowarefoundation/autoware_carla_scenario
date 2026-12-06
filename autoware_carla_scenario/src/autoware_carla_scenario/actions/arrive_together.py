@@ -258,7 +258,9 @@ class ArriveTogetherAction(BaseAction):
     left; ``(0, 0)`` by default).  On the same first tick it finds the
     partner's path distance ``s_p*`` and the entity's ``s_a*`` at which the
     partner's reference point -- the partner posed at ``s_p*`` on its path,
-    heading the path's tangent there -- lies on the entity's, posed likewise
+    heading the path's tangent there (a driven car short of it by its slip
+    angle, :func:`~._path_crossing.find_reference_meeting`; one a
+    ``POSITION`` run places, on it) -- lies on the entity's, posed likewise
     at ``s_a*``: ``partner_ref(s_p) == actor_ref(s_a)``, the first such
     meeting along the partner's path, ahead of both
     (:func:`~._path_crossing.find_reference_meeting`: the two reference
@@ -1071,7 +1073,14 @@ class ArriveTogetherAction(BaseAction):
         found: tuple[list[tuple[float, float]], list[tuple[float, float]]] = paths
         path, partner_path = found
         meeting = find_reference_meeting(
-            path, partner_path, self._actor_reference, self._partner_reference
+            path,
+            partner_path,
+            self._actor_reference,
+            self._partner_reference,
+            0.0
+            if driving._places_its_entity()
+            else _rear_axle_behind(world, self._entity_name),
+            self._partner_rear_axle(world, at),
         )
         if not meeting.meets:
             logger.warning(
@@ -1102,6 +1111,19 @@ class ArriveTogetherAction(BaseAction):
             py,
         )
         return True
+
+    def _partner_rear_axle(self, world: "carla.World", at: float) -> float:
+        """How far behind its origin the partner's rear axle is, for the
+        slip angle a driven car turns with: ``0`` for a partner an action
+        places on its path every tick (it heads the tangent)."""
+        held = control_holding(self._partner, ControlDomain.LATERAL, at)
+        if held is None:
+            held = control_holding(self._partner, ControlDomain.LONGITUDINAL, at)
+        if held is not None:
+            run: BaseAction = held
+            if run._places_its_entity():
+                return 0.0
+        return _rear_axle_behind(world, self._partner)
 
     def _place_at_crossing(
         self,
@@ -1269,3 +1291,17 @@ def _route_ahead(x: float, y: float) -> list[tuple[float, float]]:
     map_x, map_y, _heading = frame.reference(end)
     points.append(map_xy_to_carla(map_x, map_y, offset))
     return points
+
+
+def _rear_axle_behind(world: "carla.World", role_name: str) -> float:
+    """How far (m) behind its origin the rear axle of the vehicle *role_name*
+    is (``0`` for a walker, or an entity not in the world): a turning car's
+    body heads short of its path's tangent by it."""
+    from ..driver.observation import rear_axle_offset  # noqa: PLC0415
+
+    actor = find_actor_by_role_name(world, role_name)
+    if actor is None:
+        return 0.0
+    if not str(actor.type_id).startswith("vehicle."):
+        return 0.0
+    return max(0.0, -rear_axle_offset(actor))
