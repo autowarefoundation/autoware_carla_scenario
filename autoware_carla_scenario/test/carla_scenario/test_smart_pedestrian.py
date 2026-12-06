@@ -741,6 +741,94 @@ class TestSmartPedestrianControllerAction:
                 waypoints=[WalkWaypoint(0.0, 0.0), WalkWaypoint(**point)],
             )
 
+    @pytest.mark.parametrize(
+        "waypoints, speed_ms",
+        [
+            ([WalkWaypoint(10.0, 8.0)], 1e-307),
+            ([WalkWaypoint(1000.0, 0.0)], 1e-306),
+            ([WalkWaypoint(0.0, 0.0), WalkWaypoint(1e7, 0.0)], 1e-300),
+            ([WalkWaypoint(1.5e308, 1.5e308)], 1.3),
+            ([WalkWaypoint(10**308, 0)], 1.3),
+            ([WalkWaypoint(10.0, 15.0)], 1e-20),
+        ],
+        ids=[
+            "tiny-speed",
+            "far-at-tiny-speed",
+            "long-path",
+            "far-point",
+            "huge-int-point",
+            "past-int64",
+        ],
+    )
+    def test_a_walk_of_too_many_frames_fails_its_start_cleanly(
+        self,
+        scene: _Scene,
+        generator: _Generator,
+        waypoints: list[WalkWaypoint],
+        speed_ms: float,
+    ) -> None:
+        # #3005: int() raised an OverflowError when the action started (and
+        # protobuf refused a frame past int64); the constructor cannot know
+        # the walker's leg or the generator's rate.
+        action = SmartPedestrianControllerAction(
+            "walker1", waypoints=waypoints, speed_ms=speed_ms
+        )
+        with pytest.raises(ValueError, match="the walk to waypoint .* too many frames"):
+            scene.run(action, 0.05)
+        assert not generator.sessions
+        assert not action.moving
+        assert action._client is None  # noqa: SLF001
+        assert scene.walker.blend == 0.0
+
+    @pytest.mark.parametrize(
+        "time_s", [1e308, 1e18, 10**308], ids=["1e308", "1e18", "int_10e308"]
+    )
+    def test_a_prompt_of_too_many_frames_fails_its_start_cleanly(
+        self, scene: _Scene, generator: _Generator, time_s: float
+    ) -> None:
+        # #3005: a prompt's time was only checked finite.
+        action = SmartPedestrianControllerAction(
+            "walker1", prompts=[TimedPrompt(time_s, "x")], duration_s=2.0
+        )
+        with pytest.raises(ValueError, match="the prompt at .* too many frames"):
+            scene.run(action, 0.05)
+        assert not generator.sessions
+        assert action._client is None  # noqa: SLF001
+        assert scene.walker.blend == 0.0
+
+    def test_a_keyframe_of_too_many_frames_fails_its_start_cleanly(
+        self, scene: _Scene, generator: _Generator, tmp_path: Path
+    ) -> None:
+        keyframes = tmp_path / "poses.json"
+        keyframes.write_text(
+            json.dumps(
+                {
+                    "keyframes": [
+                        {
+                            "time_s": 1e308,
+                            "joints": {n: list(p) for n, p in _BODY.items()},
+                        }
+                    ]
+                }
+            )
+        )
+        action = SmartPedestrianControllerAction("walker1", keyframes=str(keyframes))
+        with pytest.raises(ValueError, match="the keyframe at .* too many frames"):
+            scene.run(action, 0.05)
+        assert not generator.sessions
+        assert action._client is None  # noqa: SLF001
+
+    def test_a_long_slow_walk_is_timed(
+        self, scene: _Scene, generator: _Generator
+    ) -> None:
+        action = SmartPedestrianControllerAction(
+            "walker1", waypoints=[WalkWaypoint(10.0, 8.0)], speed_ms=1e-9
+        )
+        scene.run(action, 0.05)
+        (session,) = generator.sessions.values()
+        (waypoint,) = session.waypoints
+        assert waypoint.frame > 10**10
+
     @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
     @pytest.mark.parametrize(
         "field, entry",
