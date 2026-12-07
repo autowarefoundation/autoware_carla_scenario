@@ -731,10 +731,36 @@ def test_a_vehicle_leaving_a_road_of_two_lanes_moves_none_of_the_others_back() -
     assert model.speed("D", 5.1) == 0.0
 
 
+@pytest.mark.parametrize("change", ["add", "remove"])
+def test_a_follower_released_at_its_limit_goes_the_speed_of_the_one_ahead(
+    change: str,
+) -> None:
+    # Released where it was held, B was at its limit, not past it, and was
+    # reported driving at its own speed 7.5 m behind A, which stands.
+    model = MesoscopicTraffic({"r": MesoLink("r", 200.0, 1, 20.0)}, jam_spacing_m=7.5)
+    model.add("A", ["r"], now=0.0, offset_m=50.0, speed_cap=0.0)
+    model.add("B", ["r"], now=0.0)
+    model.add("X", ["r"], now=0.0)
+    assert model.position("B", 5.0) == ("r", pytest.approx(42.5))
+    assert model.speed("B", 5.0) == 0.0
+    if change == "add":
+        model.add("C", ["r"], now=5.0, offset_m=0.0)
+    else:
+        model.remove("X")
+    assert model.position("B", 5.0) == ("r", pytest.approx(42.5))
+    assert model.speed("B", 5.0) == 0.0
+    # Once A drives again, B follows at A's speed, and at its own once it
+    # has room.
+    model.set_speed_cap("A", 5.0, now=6.0)
+    assert model.speed("B", 7.0) == pytest.approx(5.0)
+    model.set_speed_cap("A", None, now=7.0)
+    assert model.speed("B", 9.0) == pytest.approx(20.0)
+
+
 @pytest.mark.parametrize("seed", range(40))
 def test_the_queue_never_moves_a_vehicle_back(seed: int) -> None:
-    # Random adds, removes and steps: a vehicle is where it was put, an add
-    # or a remove moves none of the others, and a step moves none back, nor
+    # Random adds, removes, speed changes and steps: a vehicle is where it
+    # was put, an add, a remove or a new speed moves no vehicle, and a step moves none back, nor
     # forward faster than the road's speed unless a vehicle left the road.
     rng = random.Random(seed)
     lanes = (1, 2, 3)[seed % 3]
@@ -770,6 +796,15 @@ def test_the_queue_never_moves_a_vehicle_back(seed: int) -> None:
                 assert now[other] == (place[0], pytest.approx(place[1]))
         elif roll < 0.25 and len(model):
             model.remove(rng.choice(list(model)))
+            now = where()
+            for other, place in now.items():
+                assert place == (last[other][0], pytest.approx(last[other][1]))
+        elif roll < 0.3 and len(model):
+            told = rng.choice(list(model))
+            if rng.random() < 0.5:
+                model.set_speed_cap(told, rng.choice((None, 0.0, 5.0)), now=t)
+            else:
+                model.set_max_speed(told, rng.uniform(1.0, 30.0), now=t)
             now = where()
             for other, place in now.items():
                 assert place == (last[other][0], pytest.approx(last[other][1]))

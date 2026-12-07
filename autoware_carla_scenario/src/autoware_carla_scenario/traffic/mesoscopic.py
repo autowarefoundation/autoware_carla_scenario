@@ -462,6 +462,14 @@ class MesoscopicTraffic:
                 # one with no room left on the road stands at its start.
                 offsets.append(max(limit, 0.0))
                 speeds.append(min(ahead, own) if limit > 0.0 else 0.0)
+            elif index >= lanes and free >= limit - 1e-9:
+                # Just at its limit -- as one released where it was held is
+                # (add(), remove()) --: it goes no faster than the one ahead.
+                offsets.append(max(free, 0.0))
+                if now >= vehicle.exit_s or limit <= 0.0:
+                    speeds.append(0.0)
+                else:
+                    speeds.append(min(ahead, own))
             else:
                 offsets.append(max(free, 0.0))
                 speeds.append(0.0 if now >= vehicle.exit_s else own)
