@@ -300,6 +300,7 @@ def expand_sweep(
             environment_rules=environment_rules,
             arguments=run_overrides,
             config_value=config_value,
+            grid=grid,
         )
     if solver is not None and base_cases:
         judged = base_cases
@@ -636,8 +637,9 @@ def _parsed_overrides(
 def _refuse_case_set_grid_keys(
     grid: Grid, cases: Sequence[Sequence[str]], setter: str
 ) -> None:
-    """Refuse a grid over a key *cases* (lanelet cases with their bindings, or
-    route matches) set, or a derived term that reads one (#2919).
+    """Refuse a grid over a key *cases* (lanelet cases with their bindings,
+    route matches, or the settings drawn from the ODD) set, or a derived term
+    that reads one (#2919).
 
     The grid is laid out before those cases exist, so a derived term reads
     the config's value of such a key, not the case's; and of a grid key and
@@ -1016,6 +1018,7 @@ def _with_odd_samples(
     environment_rules: Any = None,
     arguments: Sequence[str] = (),
     config_value: Callable[[str], Any] | None = None,
+    grid: Grid | None = None,
 ) -> list[list[str]]:
     """``odd_sample.count`` cases (as many as base cases by default), each a
     base case -- a lanelet or a route match -- and settings drawn from the ODD.
@@ -1033,7 +1036,9 @@ def _with_odd_samples(
     case sets is refused (:func:`_refuse_overridden`); one that sets the grip
     or the visibility, or its quantile, turns that draw off, as the
     scenario's config holding a value there does (*config_value*,
-    :func:`config_lookup`, #2750)."""
+    :func:`config_lookup`, #2750).  A key a drawn case sets that *grid* sets
+    or a derived term of it reads is refused
+    (:func:`_refuse_case_set_grid_keys`)."""
     from openodd import ParameterSpace  # noqa: PLC0415
 
     from ..odd.control_fields import sets_any  # noqa: PLC0415
@@ -1114,6 +1119,10 @@ def _with_odd_samples(
         cases = [base_cases[i % len(base_cases)] for i in range(len(samples))]
     # Before the draws are recorded: a refused sweep draws nothing.
     _refuse_overridden(samples, arguments, raw, odd, controls, rules, environment_rules)
+    if grid is not None:
+        _refuse_case_set_grid_keys(
+            grid, [s.overrides for s in samples], "the ODD sample"
+        )
     if drawn is not None:
         drawn.add(sampler.odd, samples)
     logger.info(
