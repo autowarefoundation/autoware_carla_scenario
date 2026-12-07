@@ -832,7 +832,10 @@ and shown so; route vertices take expressions inside their text
 (`lane ds=${target_distance_m} offset=${o / 100 * w}`). The validator
 evaluates each at the defaults and at every combination of the sweep's grid,
 naming the combination where one has no value. A document without parameters
-keeps its number inputs.
+keeps its number inputs, but for a field that still holds an expression (its
+parameters since removed): it stays a text input, showing the expression for
+the validator to report, and the timeout or an initial speed left blank keeps
+it rather than storing a number.
 
 Every action card, and every entity card but the ego's, has an *Enabled*
 checkbox: unchecked, the action is not built, the entity not spawned (nor its
