@@ -415,18 +415,18 @@ def weather_effects(
     }
     if not causes:
         return []
-    # The inputs the ODD does not draw -- whether it measures their concept
-    # or has no attribute of it at all: the sampler would read them at their
-    # default, not at what the run has (the config's), so nothing that reads
-    # them is drawn (#2826).
-    measured = {name for name in rules.input_concepts if name not in causes}
+    # The inputs the ODD does not draw -- whether it only measures their
+    # concept or has no attribute of it at all: the sampler would read them at
+    # their default, not at what the run has (the config's), so nothing that
+    # reads them is drawn (#2826).
+    undrawn = {name for name in rules.input_concepts if name not in causes}
     led: set[str] = set()
     unread: set[str] = set()
     for quantity in rules.order:
         reads = set(rules.inputs(quantity))
         if reads & (causes | led):
             led.add(quantity)
-        if reads & (measured | unread):
+        if reads & (undrawn | unread):
             unread.add(quantity)
     led -= unread
     effects: list[OddKnob] = []

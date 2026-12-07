@@ -3067,35 +3067,43 @@ def test_a_field_reading_a_measured_condition_is_not_drawn(drawn: str) -> None:
             assert cloudiness > 80.0  # the config's 10 mm/h clouds the sky
 
 
-def test_a_field_reading_a_condition_not_in_the_odd_is_not_drawn() -> None:
+@pytest.mark.parametrize("drawn", ["rain", "sky"])
+def test_a_field_reading_a_condition_not_in_the_odd_is_not_drawn(drawn: str) -> None:
     """A Python ODD that draws the rainfall rate alone has no attribute of
-    the cloud cover: the sampler would read the sky at its default, clear,
-    so the case writes no cloudiness, which the runner works out from the
-    config's sky -- an overcast config stays overcast in every case (#2826)."""
+    the cloud cover, or one that draws the cloud cover alone none of the
+    rain: the sampler would read the other at its default -- a clear sky, no
+    rain -- so the case writes no cloudiness, which the runner works out from
+    the config's sky or rain (#2826)."""
     from autoware_carla_scenario.odd import probes
     from autoware_carla_scenario.odd.backend import weather_effects
     from autoware_carla_scenario.weather_rules import resolve_environment
 
-    odd = OddDefinition(
-        "rain_only",
-        [
-            OddAttribute(
-                _RAINFALL,
-                probes.rainfall_rate_mm_h,
-                unit="mm/h",
-                buckets=[0.0, 0.1, 2.5, 7.6],
-            )
-        ],
-    )
+    if drawn == "rain":
+        attribute = OddAttribute(
+            _RAINFALL,
+            probes.rainfall_rate_mm_h,
+            unit="mm/h",
+            buckets=[0.0, 0.1, 2.5, 7.6],
+        )
+        config: dict[str, Any] = {"cloud_cover": "overcast"}
+    else:
+        (attribute,) = [a for a in default_odd().attributes if a.name == _CLOUD]
+        config = {"rainfall_rate_mm_h": 10.0}
+    odd = OddDefinition(f"{drawn}_only", [attribute])
 
     quantities = {str(e.quantity) for e in weather_effects(odd)}
     assert "carla_cloudiness" not in quantities
-    assert "carla_precipitation" in quantities
+    if drawn == "rain":
+        assert "carla_precipitation" in quantities
     for case in OddSampler(odd, seed=1).sample(10):
         written = {o.partition("=")[0] for o in case.overrides}
         assert "environment.cloudiness" not in written
-        environment = {"cloud_cover": "overcast", **_environment_of(case.overrides)}
-        assert resolve_environment(environment)["cloudiness"] >= 70.0
+        environment = {**config, **_environment_of(case.overrides)}
+        cloudiness = resolve_environment(environment)["cloudiness"]
+        if drawn == "rain":
+            assert cloudiness >= 70.0  # the config's overcast sky stands
+        else:
+            assert cloudiness > 80.0  # the config's 10 mm/h clouds the sky
 
 
 def test_a_binding_over_the_bundled_taxonomy_draws_no_unread_cloudiness(
