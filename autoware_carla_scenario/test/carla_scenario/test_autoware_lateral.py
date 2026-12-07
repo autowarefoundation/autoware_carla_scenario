@@ -223,9 +223,11 @@ def test_the_tso_honours_an_asymmetric_jerk_bound(tmp_path: Path) -> None:
         params.v0_from_ego = True
     # Braking at 3 m/s^2 from 10 m/s and no acceleration yet: the symmetric bound
     # lets the jerk reach below -1 m/s^3, the file's minimum does not.
-    _, u_free, _, _ = tso_optimized_points(symmetric, _braking(), 10.0, 0.0, 0.0, _L)
+    _, u_free, _, _ = tso_optimized_points(
+        symmetric, _braking(seconds=3.0), 10.0, 0.0, 0.0, _L
+    )
     assert u_free[:, 0].min() < -1.5
-    _, u, _, _ = tso_optimized_points(q, _braking(), 10.0, 0.0, 0.0, _L)
+    _, u, _, _ = tso_optimized_points(q, _braking(seconds=3.0), 10.0, 0.0, 0.0, _L)
     assert u[:, 0].min() >= -1.0 - 1e-9
     assert u[:, 0].max() <= 5.0 + 1e-9
 
