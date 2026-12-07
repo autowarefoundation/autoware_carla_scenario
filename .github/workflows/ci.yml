@@ -492,15 +492,21 @@ jobs:
     # image really carries the prebuilt CARLA client and a registered scenario.
     #
     # Once per architecture, each natively: the action builds for the runner's
-    # own platform. The x86_64 leg keeps the job's original name. A pull
-    # request builds on x86_64 and the nightly run on aarch64, as the 'test'
-    # job's legs do (see the top).
+    # own platform. The x86_64 leg keeps the job's original name.
     name: scenario image${{ matrix.arch == 'arm64' && ' (arm64)' || '' }}
     runs-on: ${{ matrix.runner }}
+    # Repeats the pull request's verdict: see the top. A run on master would
+    # leave a build cache for pull requests to restore, but not one worth two
+    # Docker builds on every merge.
+    if: github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"runner":"ubuntu-24.04","arch":"x64"}]' || '[{"runner":"ubuntu-24.04-arm","arch":"arm64"}]') }}
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
 
     steps:
     - uses: actions/checkout@v4
