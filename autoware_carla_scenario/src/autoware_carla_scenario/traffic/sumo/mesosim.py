@@ -31,6 +31,10 @@ What SUMO's mesoscopic model does not do, this module does around it:
   taken out of it, so they would stand on after it drove off.  A speed it
   is told to keep (above standing) takes it out and puts it back in at once,
   so the new speed holds from where it is rather than from the next segment.
+* **Stepping.** SUMO is stepped every ``step_interval_s`` simulated seconds,
+  not every tick: each step reads back every vehicle in it over TraCI, which
+  for a thousand of them costs more than the rest of a tick together.
+  Between two steps a vehicle moves on in its segment as above.
 * **Signals.** The microscopic SUMO's signals are the run's (after CARLA's,
   when CARLA's are the authority); each step copies the ones that changed
   into this one, whose junction control (``--meso-junction-control``) then
@@ -52,7 +56,7 @@ from typing import IO, Any, Callable, Iterator, Mapping, Optional, Sequence, Typ
 
 from ..base import TrafficBackendError
 from ..mesoscopic import _STANDING_MS, MesoLink, MesoVehicle
-from .geometry import Pose2D
+from .geometry import Pose2D, cumulative_lengths, shape_pose
 
 # Re-exported: the model's pure helpers live in the checked .geometry
 # (#2306); the tests import them from here.
@@ -137,6 +141,9 @@ class SumoMesoscopicTraffic:
             *signal_states* every step.
         signal_states: The run's signal states, ``{tls id: state}``, read
             every step under *junction_control*.
+        step_interval_s: Simulated seconds between two steps of SUMO, which
+            :meth:`step` runs up to the time it is given once this much has
+            passed since the last; ``0``: at every call.
         additional_files: Vehicle type files, so a vehicle keeps its type.
         log_file: Where SUMO writes its log.
         extra_args: More SUMO options.
@@ -153,6 +160,7 @@ class SumoMesoscopicTraffic:
         segment_length_m: float = 20.0,
         junction_control: bool = True,
         signal_states: Optional[Callable[[], Mapping[str, str]]] = None,
+        step_interval_s: float = 0.0,
         additional_files: Sequence[str] = (),
         log_file: Optional[Path] = None,
         extra_args: Sequence[str] = (),
@@ -176,6 +184,9 @@ class SumoMesoscopicTraffic:
         self._pushed_signals: dict[str, str] = {}
         #: The time SUMO has been stepped to: kept here, not asked each step.
         self._stepped_s = 0.0
+        self._step_interval_s = max(float(step_interval_s), 0.0)
+        #: When :meth:`step` next runs SUMO, simulated seconds.
+        self._step_due_s = -math.inf
         cmd = [
             binary,
             "-n",
@@ -431,12 +442,16 @@ class SumoMesoscopicTraffic:
     # ------------------------------------------------------------------
 
     def step(self, now: float) -> list[MesoVehicle]:
-        """Run SUMO up to *now*.
+        """Run SUMO up to *now*, once ``step_interval_s`` has passed since it
+        last ran; nothing until then.
 
         Returns:
             The vehicles that reached the end of their route, which are out of
             the model now.
         """
+        if now < self._step_due_s - 1e-9:
+            return []
+        self._step_due_s = now + self._step_interval_s
         conn = self._conn
         if not self._vehicles:
             # Nothing to follow: SUMO is only kept in time, and the signals
@@ -649,6 +664,8 @@ class MesoRoads:
         self.links: dict[str, MesoLink] = {}
         #: Each road's rightmost lane a car may use: where a vehicle on it is.
         self._shapes: dict[str, list[tuple[float, float]]] = {}
+        #: How far along :attr:`_shapes` each of its points is, m.
+        self._cumulative: dict[str, list[float]] = {}
         #: The height of each point of :attr:`_shapes`, m.
         self._heights: dict[str, list[float]] = {}
         #: Whether any lane of the network has a height other than 0: a
@@ -672,6 +689,7 @@ class MesoRoads:
             )
             shape, heights = _shape(lanes[0])
             self._shapes[edge_id] = shape
+            self._cumulative[edge_id] = cumulative_lengths(shape)
             self._heights[edge_id] = heights
             for lane in lanes:
                 shape, heights = _shape(lane)
@@ -726,21 +744,15 @@ class MesoRoads:
     def pose(self, edge_id: str, offset: float) -> Pose2D:
         """Where *offset* metres along *edge_id* is, in SUMO's frame, facing
         along the road (SUMO's angle), at the lane's height there (0 on a
-        network without elevation)."""
-        import sumolib  # noqa: PLC0415
-
-        geom = sumolib.geomhelper
-        shape = self._shapes[edge_id]
-        # On the shape, whose length is not quite the edge's.
-        offset = min(max(offset, 0.0), max(geom.polyLength(shape) - 0.01, 0.0))
-        x, y = geom.positionAtShapeOffset(shape, offset)
-        rotation = geom.rotationAtShapeOffset(shape, offset) or 0.0
-        return Pose2D(
-            float(x),
-            float(y),
-            _height_at(shape, self._heights[edge_id], offset),
-            (90.0 - math.degrees(rotation)) % 360.0,
+        network without elevation).  On the shape, whose length is not quite
+        the edge's."""
+        x, y, z, angle = shape_pose(
+            self._shapes[edge_id],
+            self._cumulative[edge_id],
+            self._heights[edge_id],
+            offset,
         )
+        return Pose2D(x, y, z, angle)
 
     def route_on(
         self, route: list[str], rng: random.Random, edges: int = ROUTE_EDGES

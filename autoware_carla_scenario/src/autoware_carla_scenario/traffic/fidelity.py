@@ -90,7 +90,7 @@ class MesoscopicConfig:
             level every update.  ``None``: 1.25 times ``micro_radius_m``.
         update_interval_s: Simulated seconds between two decisions.  Changing a
             vehicle's level is the costly part; the mesoscopic model itself
-            steps every tick.
+            steps every tick (``engine: sumo``: every ``step_interval_s``).
         scenario_vehicles: Let the scenario's own vehicles the backend drives
             (its NPCs, when the backend drives them) become mesoscopic too.
             Off by default: such a vehicle leaves the CARLA world while it is
@@ -116,6 +116,13 @@ class MesoscopicConfig:
             SUMO's mesoscopic model cuts each road into
             (``--meso-edgelength``): a vehicle moves from one to the next, so
             a shorter one follows a speed it is told sooner, at some cost.
+        step_interval_s: With ``engine: sumo``, simulated seconds between two
+            steps of SUMO's mesoscopic simulation: a step reads every vehicle
+            in it back over TraCI, which for a thousand of them costs more
+            than the rest of a tick together.  Between two steps a vehicle
+            moves on in its segment at its speed; a vehicle that leaves a
+            segment, a signal that changes and a vehicle put in are seen at
+            the next step.  ``0``: every tick.
         horizon_s: How far ahead a decision looks, simulated seconds.  A
             vehicle's distance to a focus point is the closest the two come
             within this time, each at its velocity now: a mesoscopic vehicle
@@ -143,6 +150,7 @@ class MesoscopicConfig:
     junction_control: bool = True
     engine: str = DEFAULT_MESOSCOPIC_ENGINE
     segment_length_m: float = 20.0
+    step_interval_s: float = 0.5
     horizon_s: float = 0.0
     max_microscopic: Optional[int] = None
 
@@ -202,6 +210,9 @@ class MesoscopicConfig:
             )
         self.segment_length_m = _in_range(
             f"{key}.segment_length_m", self.segment_length_m, positive, False
+        )
+        self.step_interval_s = _in_range(
+            f"{key}.step_interval_s", self.step_interval_s, not_negative, True
         )
         self.horizon_s = _in_range(
             f"{key}.horizon_s", self.horizon_s, not_negative, True

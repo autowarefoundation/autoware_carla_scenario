@@ -1805,11 +1805,12 @@ uv run scenario ... traffic=sumo traffic.options.mesoscopic.enabled=true \
 | `engine` | `sumo` | the mesoscopic model, above: any registered engine |
 | `micro_radius_m` | `200` | a mesoscopic vehicle this close to a focus point comes back |
 | `meso_radius_m` | `1.25 × micro_radius_m` | a microscopic one further than this from all of them leaves |
-| `update_interval_s` | `1.0` | simulated seconds between two decisions; the mesoscopic model steps every tick |
+| `update_interval_s` | `1.0` | simulated seconds between two decisions; the mesoscopic model steps every tick (`engine: sumo`: every `step_interval_s`) |
 | `scenario_vehicles` | `false` | let the scenario's vehicles SUMO drives (`scenario_vehicles=sumo`) leave CARLA too |
 | `horizon_s` | `0` | look this far ahead: a vehicle's distance is the closest it and a focus point come within this time, each at its velocity now (below) |
 | `max_microscopic` | `null` | at most this many of the vehicles that may leave are microscopic at once, the nearest; `null`: no limit (below) |
 | `segment_length_m` | `20` | `engine: sumo`: the segments SUMO's mesoscopic model cuts a road into (`--meso-edgelength`) |
+| `step_interval_s` | `0.5` | `engine: sumo`: simulated seconds between two steps of SUMO's mesoscopic simulation; between them a vehicle moves on in its segment at its speed, and a vehicle leaving its segment, a signal change or a vehicle put in waits for the next step. A step reads every vehicle back over TraCI, the most a tick costs with a thousand of them out of CARLA. `0`: every tick |
 | `headway_s`, `jam_spacing_m` | `1.5`, `7.5` | `engine: queue`: the queue model's capacity per lane, and the road a queued vehicle takes up |
 | `junction_control` | `true` | hold a mesoscopic vehicle at a SUMO signal unless it is green (`G`, `g`) or switched off (`o`, `O`) on some lane of its move: red, red-yellow, yellow and a right turn on red (`s`) hold it. Under `engine: sumo`, SUMO's `--meso-junction-control`, with the microscopic SUMO's signal states |
 
