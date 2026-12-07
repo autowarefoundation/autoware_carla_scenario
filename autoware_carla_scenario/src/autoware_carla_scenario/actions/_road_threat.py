@@ -16,7 +16,13 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Optional
 
-from ..coordinate.lane_distance import _NEAR_ZERO, _along_s, _project, _reach
+from ..coordinate.lane_distance import (
+    _MIN_STRETCH,
+    _NEAR_ZERO,
+    _along_s,
+    _project,
+    _reach,
+)
 from ..coordinate.poses import CarlaWorldPose, OpenDrivePose
 from ..utils.clearance import HIDDEN_BELOW_M
 
@@ -91,10 +97,13 @@ def road_threat(
     target_read = False
     target_along: Optional[float] = None
     # A bound on how fast any vehicle can close on it, for the TTC: a speed
-    # along the road is ``speed * cos(angle)`` (``_along_s``), never more than
-    # the speed in plan view, so the closing speed -- one along-road speed
-    # minus the other, each signed -- is never more than the two plan-view
-    # speeds summed (in floating point too: rounding is monotonic).
+    # along the road is the rate of ``s``, ``speed * cos(angle) / (1 -
+    # curvature * t)`` (``_along_s``), and ``_along_s`` reads none where that
+    # denominator is under ``_MIN_STRETCH``, so it is never more than the
+    # speed in plan view over ``_MIN_STRETCH``.  The closing speed -- one
+    # along-road speed minus the other, each signed -- is then never more than
+    # the two plan-view speeds summed over ``_MIN_STRETCH`` (in floating point
+    # too: rounding is monotonic).
     walking_speed = math.hypot(walking_x, walking_y)
     for vehicle in world.get_actors().filter("vehicle.*"):
         at = vehicle.get_location()
@@ -107,15 +116,15 @@ def road_threat(
             if math.hypot(at.x - location.x, at.y - location.y) > reach:
                 continue
         # Whether its time to collision can be within *ttc_s*: not when the
-        # two plan-view speeds sum to less than what counts as closing at
-        # all, below.  A NaN speed can.
+        # bound above is less than what counts as closing at all, below.  A
+        # NaN speed can.
         can_close = False
         driving_x = driving_y = 0.0
         if ttc_s is not None:
             driving = vehicle.get_velocity()
             driving_x, driving_y = driving.x, driving.y
             can_close = not (
-                math.hypot(driving_x, driving_y) + walking_speed
+                (math.hypot(driving_x, driving_y) + walking_speed) / _MIN_STRETCH
                 < _CLOSING_SPEED_EPSILON
             )
         if distance_m is None and not can_close:
