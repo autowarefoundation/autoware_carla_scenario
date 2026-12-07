@@ -1083,11 +1083,16 @@ class TrajectoryRun(BaseAction):
             self._finished = True
             return
         ramp = self._ramp
+        # Tracked on every tick, ramp or not: a closed path's laps are
+        # counted from where the vehicle is, so a later retime (a
+        # FollowSpeedAction, an ArriveTogetherAction) unwraps its first
+        # distance from the vehicle's last one, not from the run's start.
+        tracked = self._track(here)
         along = here
         if ramp is not None:
             # Unwrapped across the laps of a closed path, as the profile's
             # distance is.
-            along = self._track(here)
+            along = tracked
             if self._ramp_origin is None:
                 # The profile starts where the vehicle is when it is first
                 # driven on it (the run's start, or a retime's).
