@@ -91,6 +91,25 @@ class TestHydraSelectableScenarioNames:
         assert override.value() == f"{scenario}/default"
 
 
+def test_the_printed_install_command_quotes_the_output_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An output directory with a space prints a command a shell runs."""
+    import shlex  # noqa: PLC0415
+
+    from autoware_carla_scenario.scaffold.generator import main  # noqa: PLC0415
+
+    out_dir = tmp_path / "my packages"
+    out_dir.mkdir()
+    assert main(["my_pkg", "-o", str(out_dir)]) == 0
+    out = capsys.readouterr().out
+    line = next(line.strip() for line in out.splitlines() if "uv pip install" in line)
+    words = shlex.split(line)
+    assert words[:4] == ["uv", "pip", "install", "-e"]
+    assert len(words) == 5
+    assert Path(words[4]).parent == out_dir
+
+
 class TestResolveNames:
     @pytest.mark.parametrize(
         ("raw", "expected"),

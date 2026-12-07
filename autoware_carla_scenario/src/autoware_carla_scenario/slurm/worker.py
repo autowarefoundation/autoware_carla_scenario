@@ -37,7 +37,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -1005,6 +1005,22 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
     return exit_status
 
 
+@contextlib.contextmanager
+def task_process(command: Sequence[str]) -> Iterator[None]:
+    """Set up the process to run a task, for the ``with`` block.
+
+    Logs the worker's progress at INFO and installs the crash reporter.
+    *command* is the command line that runs the task again; a crash report
+    written outside any case records it as its repro command.  main() and
+    ``scenario-flyte run-task`` both call this, so that the two runners of
+    run_task() set up the process the same way."""
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
+    )
+    with crash_report.reporting(command):
+        yield
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m autoware_carla_scenario.slurm.worker <manifest> <k> <task>``."""
     args = sys.argv[1:] if argv is None else argv
@@ -1015,12 +1031,9 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    logging.basicConfig(
-        level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
-    )
     # The task again, as the job script runs it, for a report of no case.
     command = [sys.executable, "-m", "autoware_carla_scenario.slurm.worker", *args]
-    with crash_report.reporting(command):
+    with task_process(command):
         return run_task(Path(args[0]), int(args[1]), int(args[2]))
 
 

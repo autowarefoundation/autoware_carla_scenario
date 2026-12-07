@@ -30,6 +30,7 @@ outputs/2026-11-22/10-15-00/crash_reports/20261122T011500Z-RuntimeError-1a2b3c4d
 | A single run, or a `--multirun` case | `crash_reports/` in that run's or case's directory |
 | A batch (a scenario glob) | `crash_reports/` in the batch's directory |
 | A SLURM task (`launcher=slurm`) | `crash_reports/` in the batch's directory, from every task |
+| A Flyte task (`launcher=flyte`, `scenario-flyte run-task`) | `crash_reports/` in the batch's directory, from every task, as a SLURM task |
 | Anything before that (composing the config, ...) | `$SCENARIO_CRASH_REPORT_DIR`, else `outputs/crash_reports/` |
 
 `repro.sh` changes to the directory the run started in, exports the
@@ -40,7 +41,9 @@ its own. A SLURM case's runs locally, without the batch's `launcher=` and
 `launcher.*` overrides, and with `launcher=local` when the case's config
 selects SLURM (a launcher its scenario's config sets, which a single run
 refuses); a report of a SLURM task that failed outside any case
-runs the task's worker again. A report written outside any case (a batch's,
+runs the task's worker again, and one of a Flyte task, from the batch's
+working directory, `python -m autoware_carla_scenario.flyte.cli run-task
+<absolute batch directory> <task> --submission <k>`. A report written outside any case (a batch's,
 before its cases are known) runs the command line again, without its
 `hydra.run.dir=` and `hydra.sweep.dir=`: the batch's directory is no longer
 empty, and a batch refuses one that is not, so the rerun writes to a new one.
@@ -109,6 +112,8 @@ sh .../repro.sh "map.source='https://oauth2:$TOKEN@host/o/r@<commit>'"
 - A SLURM task that raised, every failed attempt of its cases, and anything
   else its worker raises. The task's status names the report of a task that
   failed (`crash_report`; see [Running a Batch on SLURM](slurm.md)).
+- The same of a Flyte task (`scenario-flyte run-task`), which runs the SLURM
+  launcher's worker (see [Running a Batch on Flyte](flyte.md)).
 - Anything else `scenario` raises before it exits.
 
 An exception is reported once: the queue's "failed after N attempts" error,
