@@ -626,7 +626,11 @@ classDiagram
 >   of curvature κ and an offset `t` from it: off the reference line on a bend
 >   `s` runs faster (inside) or slower (outside) than the vehicle drives, and
 >   the separation and the speed have to be in the same measure. Within 5 % of
->   the centre of curvature (`1 − κ·t < 0.05`) there is no measurement.
+>   the centre of curvature (`1 − κ·t < 0.05`) there is no measurement. Like
+>   any TTC it holds today's rate for the whole approach, so where the bend
+>   tightens or eases between the two entities the rate changes on the way:
+>   off the reference line of a bend that eases ahead, the TTC reads long on
+>   the outside and short on the inside.
 >
 > `LANE` follows the **chain of connected roads** between the two, which it has
 > to: an OpenDRIVE map is cut into short roads — a median of about 30 m on the
