@@ -936,6 +936,69 @@ def test_command_launcher_fills_in_the_episode(tmp_path: Path) -> None:
     assert (tmp_path / "autoware-001-left_turn.log").exists()
 
 
+def test_command_launcher_keeps_the_frameworks_venv_off_the_stacks_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under ``uv run`` the framework's venv is first on ``PATH``: the stack's
+    ``python3`` (``{scenario_bridge}``'s) must be the ROS 2 distribution's,
+    not the venv's, so its ``bin`` leaves ``PATH`` and ``VIRTUAL_ENV`` and
+    ``PYTHONHOME`` go; ``env`` still sets them when it names them."""
+    venv = tmp_path / "venv"
+    venv_bin = venv / "bin"
+    system_bin = tmp_path / "usr-bin"
+    for directory, label in ((venv_bin, "venv"), (system_bin, "system")):
+        directory.mkdir(parents=True)
+        fake = directory / "python3"
+        fake.write_text(f"#!/bin/sh\necho {label}\n")
+        fake.chmod(0o755)
+    # A link to the venv's bin is the same directory.
+    (tmp_path / "venv-link").symlink_to(venv)
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    path = os.pathsep.join(
+        [
+            str(venv_bin),
+            str(tmp_path / "venv-link" / "bin"),
+            str(system_bin),
+            os.environ.get("PATH", "/usr/bin:/bin"),
+        ]
+    )
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
+    monkeypatch.setenv("PYTHONHOME", str(venv))
+    out = tmp_path / "env.txt"
+    script = (
+        "{ python3; echo PATH=$PATH; echo VIRTUAL_ENV=${VIRTUAL_ENV-unset}; "
+        f"echo PYTHONHOME=${{PYTHONHOME-unset}}; }} > {out}"
+    )
+
+    def run(env: dict[str, str]) -> list[str]:
+        launcher = CommandAutowareLauncher(["sh", "-c", script], env=env)
+        launcher.start(name="venv", bridge_address="localhost:1")
+        _wait_for(lambda: launcher.poll() is not None)
+        launcher.stop()
+        return out.read_text().splitlines()
+
+    lines = run({})
+    assert lines[0] == "system"
+    assert lines[1] == "PATH=" + os.pathsep.join(path.split(os.pathsep)[2:])
+    assert lines[2:] == ["VIRTUAL_ENV=unset", "PYTHONHOME=unset"]
+
+    # What the launcher's `env` names is passed as given.
+    lines = run({"PATH": path, "VIRTUAL_ENV": "/opt/venv"})
+    assert lines[:3] == ["venv", "PATH=" + path, "VIRTUAL_ENV=/opt/venv"]
+
+    # Outside a venv the environment is left as it is.
+    monkeypatch.setattr(sys, "base_prefix", str(venv))
+    lines = run({})
+    assert lines == [
+        "venv",
+        "PATH=" + path,
+        f"VIRTUAL_ENV={venv}",
+        f"PYTHONHOME={venv}",
+    ]
+
+
 def test_command_launcher_names_its_log_after_the_stem_it_is_given(
     tmp_path: Path,
 ) -> None:

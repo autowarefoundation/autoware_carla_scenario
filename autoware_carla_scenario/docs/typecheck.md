@@ -3776,7 +3776,8 @@ What Codon 0.19 needs that Python does not, beyond
   nothing connects, binds or sets an option, and `fileno` and the rest of the module are not
   declared (#1498). `sys` replaces Codon's, keeping all of it (`argv`,
   the standard streams, `exit()`, `maxsize`), and adds `platform`
-  (`"linux"`), `executable` (a `str`) and a standard stream's `buffer`
+  (`"linux"`), `executable`, `prefix` and `base_prefix` (each a `str`) and
+  a standard stream's `buffer`
   (the stream itself: the check reads bytes as `str`). `atexit`
   declares `register(func, *args, **kwargs)`, which takes the function by
   position only and returns it, and which calls it with the arguments it is

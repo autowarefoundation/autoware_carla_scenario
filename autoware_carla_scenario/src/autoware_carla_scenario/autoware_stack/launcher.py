@@ -559,6 +559,11 @@ class CommandAutowareLauncher:
     Attributes:
         argv: The command, with the placeholders above.
         env: Variables added to this process's environment for the command.
+            When this process runs in a Python virtual environment (``uv
+            run``), that environment is taken off the command's: its
+            ``bin`` leaves ``PATH`` and ``VIRTUAL_ENV`` and ``PYTHONHOME``
+            are dropped, so ``python3`` is the ROS 2 distribution's
+            (:func:`_stack_environment`); a value set here still wins.
         log_dir: Where each stack's output goes, as
             ``autoware-<index>-<name>.log`` (``autoware-<stem>.log`` while
             :meth:`use_log_stem` names one); ``None`` discards it.  A
@@ -635,7 +640,7 @@ class CommandAutowareLauncher:
             extra["scenario_bridge"] = bridge
         self._episodes += 1
         argv = [fill_placeholders(arg, episode, extra) for arg in self.argv]
-        env = os.environ.copy()
+        env = _stack_environment(os.environ)
         env.update(self.env)
         env["AUTOWARE_BRIDGE_ADDRESS"] = episode.bridge_address
         # The name as given, for a script that quotes it: `{name}` is only
@@ -698,6 +703,43 @@ class CommandAutowareLauncher:
 _SAFE_NAME_CHARACTERS = (
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
 )
+
+
+def _stack_environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """*environ* without this process's Python virtual environment, for the
+    command launcher's stack.
+
+    Under ``uv run`` the framework's venv is first on ``PATH`` and in
+    ``VIRTUAL_ENV``, and sourcing ROS 2's ``setup.bash`` adds no ``python3``:
+    the stack's ``python3`` (``{scenario_bridge}``'s) would be the venv's,
+    another Python than the one rclpy is built for, with the framework
+    installed where the node must import only ``autoware_bridge``.  So when
+    this process runs in a venv (``sys.prefix`` is not ``sys.base_prefix``),
+    its ``bin`` is taken off ``PATH`` and ``VIRTUAL_ENV`` (when it names that
+    venv) and ``PYTHONHOME`` are dropped; otherwise *environ* is returned as
+    it is.  A copy either way.
+    """
+    env: dict[str, str] = {}
+    for key, value in environ.items():
+        env[key] = value
+    if sys.prefix == sys.base_prefix:
+        return env
+    venv = os.path.realpath(sys.prefix)
+    venv_bin = os.path.realpath(os.path.join(sys.prefix, "bin"))
+    path = env.get("PATH")
+    if path is not None:
+        kept: list[str] = []
+        for entry in path.split(os.pathsep):
+            # An empty entry is the working directory: never the venv's bin.
+            if entry == "" or os.path.realpath(entry) != venv_bin:
+                kept.append(entry)
+        env["PATH"] = os.pathsep.join(kept)
+    active = env.get("VIRTUAL_ENV")
+    if active is not None and os.path.realpath(active) == venv:
+        del env["VIRTUAL_ENV"]
+        env.pop("VIRTUAL_ENV_PROMPT", None)
+    env.pop("PYTHONHOME", None)
+    return env
 
 
 def _uses_scenario_bridge(argv: Sequence[str]) -> bool:
