@@ -2835,6 +2835,159 @@ def test_without_a_run_the_ego_appearing_starts_the_scenario(
         ecu.close()
 
 
+def test_an_ego_spawned_beside_a_lingering_run_ego_starts_the_scenario(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ego a run that went away left in the world does not start a
+    scenario, but an ego spawned while it still lives does: the actor the
+    ego's role name was last found as (which find_actor_in_world remembers)
+    is not the only one looked at."""
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    monkeypatch.setattr(bridge_module, "_EGO_SCAN_INTERVAL_S", 0.0)
+    document = {
+        "runner": {"listen": None},
+        "devices": {"can": {"url": _mem(), "codec": "raw"}},
+    }
+    bridge = bridge_module.HilsBridge(
+        parse_config(document), carla_module=_carla(world)
+    )
+    bridge.startup()
+    bridge.connect()
+    try:
+        # A run whose ego is actor 1 went away; actor 1 lives on.
+        bridge._run_ego = 1
+        for _ in range(3):
+            world.tick()
+            assert bridge.step(0.5)
+            assert not bridge.active
+        world.actors.append(_Ego(2))
+        world.tick()
+        assert bridge.step(0.5)
+        assert bridge.active and bridge.ego is world.actors[1]
+    finally:
+        bridge.close()
+
+
+def _counting_link_bridge(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, List[str], List[str]]:
+    """A bridge listening for runs, with every event it serves recorded and
+    every scenario start and end counted."""
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    monkeypatch.setattr(bridge_module, "_EGO_SCAN_INTERVAL_S", 0.0)
+    document = {
+        "runner": {"listen": "127.0.0.1:0"},
+        "devices": {"dev": {"url": _mem(), "codec": "raw"}},
+        "lifecycle": {
+            "scenario_start": [{"sleep": 0.0}],
+            "scenario_end": [{"sleep": 0.0}],
+        },
+    }
+    bridge = bridge_module.HilsBridge(
+        parse_config(document), carla_module=_carla(world)
+    )
+    events: List[str] = []
+    lifecycle: List[str] = []
+    begin, finish, handle = bridge._begin, bridge._finish, bridge._handle
+
+    def counted_begin(*args: Any) -> None:
+        lifecycle.append("start")
+        begin(*args)
+
+    def counted_finish() -> None:
+        lifecycle.append("end")
+        finish()
+
+    def recorded_handle(event: Any) -> None:
+        handle(event)
+        events.append(event[0])
+
+    monkeypatch.setattr(bridge, "_begin", counted_begin)
+    monkeypatch.setattr(bridge, "_finish", counted_finish)
+    monkeypatch.setattr(bridge, "_handle", recorded_handle)
+    bridge.startup()
+    bridge.connect()
+    return bridge, events, lifecycle
+
+
+def test_a_connection_that_sent_no_start_leaves_the_egos_scenario_running(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connection that never sent ``start`` (a health check touching the
+    run link) closing does not end a scenario the ego appearing started --
+    nor, through the ego, start it again."""
+    import socket
+
+    bridge, events, lifecycle = _counting_link_bridge(world, monkeypatch)
+    try:
+        world.tick()
+        assert bridge.step(0.5)
+        assert bridge.active and lifecycle == ["start"]
+        sock = socket.create_connection(bridge.link_address)  # type: ignore[arg-type]
+        sock.recv(100)  # hello
+        sock.close()
+
+        def served() -> bool:
+            bridge.handle_events()
+            return "gone" in events
+
+        assert _until(served)
+        for _ in range(3):
+            world.tick()
+            assert bridge.step(0.5)
+        assert bridge.active and bridge.ego is world.actors[0]
+        assert lifecycle == ["start"]
+    finally:
+        bridge.close()
+
+
+def test_a_run_that_started_its_scenario_and_went_away_ends_it(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run whose ``start`` began the scenario ends it by going away, even
+    after it replaced a scenario the ego appearing started."""
+    import socket
+
+    from autoware_carla_scenario.hils.protocol import LineReader, encode
+
+    bridge, events, lifecycle = _counting_link_bridge(world, monkeypatch)
+    try:
+        world.tick()
+        assert bridge.step(0.5)
+        assert bridge.active and lifecycle == ["start"]
+        sock = socket.create_connection(bridge.link_address)  # type: ignore[arg-type]
+        reader = LineReader(sock)
+        answers: List[Any] = []
+
+        def hello() -> bool:
+            answers.extend(reader.read(timeout=0.05))
+            return any(a.get("type") == "hello" for a in answers)
+
+        assert _until(hello)
+        sock.sendall(encode({"type": "start", "ego_id": 1, "scenario": "s"}))
+
+        def ready() -> bool:
+            bridge.handle_events()
+            answers.extend(reader.read(timeout=0.01))
+            return any(a.get("type") == "ready" for a in answers)
+
+        assert _until(ready)
+        assert bridge.active and lifecycle == ["start", "end", "start"]
+        sock.close()
+
+        def served() -> bool:
+            bridge.handle_events()
+            return "gone" in events
+
+        assert _until(served)
+        assert not bridge.active
+        assert lifecycle == ["start", "end", "start", "end"]
+    finally:
+        bridge.close()
+
+
 def _sensor_bridge(
     world: _World,
     dbc: Path,
