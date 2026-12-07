@@ -1154,6 +1154,75 @@ class TestTheClosingSpeedIsTheRateOfS:
         # speed it read 0.104 s against about 0.28 s.
         assert separation / closing == pytest.approx(expected, rel=0.1)
 
+    def test_the_lane_headway_is_the_time_to_reach_the_target(
+        self, loaded_map: MapManager
+    ) -> None:
+        """A headway divides the same ``s`` gap, so by the same rate of ``s``.
+
+        Over the follower's speed it read 0.100 s here against about 0.28 s:
+        a "< 0.2 s" tailgating rule fired on a follower that is not that close.
+        """
+        speed = 10.0
+        vx, vy = self._along_lane(_OFFSET_FROM_M, speed)
+        world = _world(
+            _actor("Ego", self._on_lane(_OFFSET_FROM_M), velocity=(vx, vy)),
+            _actor("npc1", self._on_lane(_OFFSET_TO_M)),
+        )
+
+        def headway(threshold: float) -> TimeHeadwayCondition:
+            return TimeHeadwayCondition(
+                source="Ego",
+                target="npc1",
+                value=threshold,
+                rule=ComparisonRule.LESS_THAN,
+                coordinate_system=DistanceCoordinateSystem.LANE,
+                label=f"headway_{threshold}",
+            )
+
+        measured = headway(1.0)._measure(world, 1.0)
+        separation = lane_separation(
+            self._on_lane(_OFFSET_FROM_M), self._on_lane(_OFFSET_TO_M)
+        )
+        closing = lane_closing_speed(
+            self._on_lane(_OFFSET_FROM_M),
+            vx,
+            vy,
+            self._on_lane(_OFFSET_TO_M),
+            0.0,
+            0.0,
+        )
+        assert measured is not None and separation is not None
+        assert closing is not None
+        # Toward a standing target, headway and TTC are the same question.
+        assert measured == pytest.approx(separation / closing)
+        assert measured == pytest.approx(0.28, rel=0.1)
+        assert headway(0.2).check(world, 1.0) is None
+        assert headway(0.4).check(world, 1.0) is not None
+
+    def test_near_the_centre_of_curvature_there_is_no_headway(
+        self, loaded_map: MapManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """As for the closing speed: no rate of ``s``, no headway."""
+        source = self._on_lane(_OFFSET_FROM_M)
+        t = lane_distance.to_opendrive(source).t
+        monkeypatch.setattr(lane_distance, "_curvature_at", lambda _road, _s: 1.0 / t)
+        vx, vy = self._along_lane(_OFFSET_FROM_M, 10.0)
+        world = _world(
+            _actor("Ego", source, velocity=(vx, vy)),
+            _actor("npc1", self._on_lane(_OFFSET_TO_M)),
+        )
+
+        condition = TimeHeadwayCondition(
+            source="Ego",
+            target="npc1",
+            value=100.0,
+            rule=ComparisonRule.LESS_THAN,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="headway",
+        )
+
+        assert condition._measure(world, 1.0) is None
+
     def test_on_the_reference_line_it_is_the_tangent_speed(
         self, loaded_map: MapManager
     ) -> None:
