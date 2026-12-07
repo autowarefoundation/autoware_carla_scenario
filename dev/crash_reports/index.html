@@ -2658,6 +2658,10 @@ directory:</p>
 <td><code>crash_reports/</code> in the batch's directory, from every task</td>
 </tr>
 <tr>
+<td>A Flyte task (<code>launcher=flyte</code>, <code>scenario-flyte run-task</code>)</td>
+<td><code>crash_reports/</code> in the batch's directory, from every task, as a SLURM task</td>
+</tr>
+<tr>
 <td>Anything before that (composing the config, ...)</td>
 <td><code>$SCENARIO_CRASH_REPORT_DIR</code>, else <code>outputs/crash_reports/</code></td>
 </tr>
@@ -2671,7 +2675,9 @@ its own. A SLURM case's runs locally, without the batch's <code>launcher=</code>
 <code>launcher.*</code> overrides, and with <code>launcher=local</code> when the case's config
 selects SLURM (a launcher its scenario's config sets, which a single run
 refuses); a report of a SLURM task that failed outside any case
-runs the task's worker again. A report written outside any case (a batch's,
+runs the task's worker again, and one of a Flyte task, from the batch's
+working directory, <code>python -m autoware_carla_scenario.flyte.cli run-task
+&lt;absolute batch directory&gt; &lt;task&gt; --submission &lt;k&gt;</code>. A report written outside any case (a batch's,
 before its cases are known) runs the command line again, without its
 <code>hydra.run.dir=</code> and <code>hydra.sweep.dir=</code>: the batch's directory is no longer
 empty, and a batch refuses one that is not, so the rerun writes to a new one.
@@ -2728,6 +2734,8 @@ as an extra argument, which comes after the script's own and wins:</p>
 <li>A SLURM task that raised, every failed attempt of its cases, and anything
   else its worker raises. The task's status names the report of a task that
   failed (<code>crash_report</code>; see <a href="../slurm/">Running a Batch on SLURM</a>).</li>
+<li>The same of a Flyte task (<code>scenario-flyte run-task</code>), which runs the SLURM
+  launcher's worker (see <a href="../flyte/">Running a Batch on Flyte</a>).</li>
 <li>Anything else <code>scenario</code> raises before it exits.</li>
 </ul>
 <p>An exception is reported once: the queue's "failed after N attempts" error,
@@ -2959,7 +2967,7 @@ write:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 21:22:17 UTC"><span class="timeago" datetime="2026-12-04T21:22:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 21:22:17 UTC">2026-12-04</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 7, 2026 14:55:54 UTC"><span class="timeago" datetime="2026-12-07T14:55:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 7, 2026 14:55:54 UTC">2026-12-07</span>
   </span>
 
     
