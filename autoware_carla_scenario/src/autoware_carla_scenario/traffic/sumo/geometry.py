@@ -26,7 +26,8 @@ speed in what it can see (:func:`_sight_cap`), a velocity in SUMO's frame
 (:func:`_safe_weights_prefix`) and the world's OpenDRIVE
 (:func:`world_opendrive`), :mod:`.backend`'s, and how the mesoscopic model
 cuts a road (:func:`segment_count`), the height along a lane
-(:func:`_height_at`) and the angle between two headings
+(:func:`_height_at`), a place along a lane (:func:`cumulative_lengths`,
+:func:`shape_pose`) and the angle between two headings
 (:func:`_angle_between`), :mod:`.mesosim`'s.  Both re-export them.  So
 do the backend's choice of the vehicles nearest the ego
 (:func:`nearest_cut`, :func:`nearest_by_distance`) and the angle a person on
@@ -53,10 +54,12 @@ __all__ = [
     "carla_to_sumo",
     "carla_xy_to_sumo",
     "crossing_back_angle",
+    "cumulative_lengths",
     "nearest_by_distance",
     "nearest_cut",
     "origin_to_box_centre",
     "segment_count",
+    "shape_pose",
     "sumo_to_carla",
     "sumo_xy_to_carla",
     "world_opendrive",
@@ -248,6 +251,104 @@ def _height_at(
             return heights[i - 1] + (heights[i] - heights[i - 1]) * t
         walked += length
     return heights[-1]
+
+
+def cumulative_lengths(shape: Sequence[tuple[float, float]]) -> list[float]:
+    """How far along *shape* each of its points is, across the ground, m:
+    summed as sumolib sums a shape's length (``geomhelper.polyLength``), so
+    :func:`shape_pose` finds the segment sumolib's walk along it would."""
+    out = [0.0]
+    walked = 0.0
+    for i in range(1, len(shape)):
+        (x0, y0), (x1, y1) = shape[i - 1], shape[i]
+        dx = x0 - x1
+        dy = y0 - y1
+        walked += math.sqrt(dx * dx + dy * dy)
+        out.append(walked)
+    return out
+
+
+def _first_past(cumulative: Sequence[float], offset: float, reach: bool) -> int:
+    """The first point after the first of *cumulative* past *offset* (or, with
+    *reach*, at it as well); ``len(cumulative)`` when there is none.  A binary
+    search: the lengths only grow."""
+    lo = 1
+    hi = len(cumulative)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        walked = cumulative[mid]
+        if walked > offset or (reach and walked == offset):
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+def _isclose(a: float, b: float) -> bool:
+    """sumolib's ``geomhelper.isclose``, at its default tolerance."""
+    return abs(a - b) <= 1e-09 * max(abs(a), abs(b))
+
+
+def shape_pose(
+    shape: Sequence[tuple[float, float]],
+    cumulative: Sequence[float],
+    heights: Sequence[float],
+    offset: float,
+) -> tuple[float, float, float, float]:
+    """Where *offset* metres along *shape* is -- ``(x, y, height, angle)``,
+    the angle SUMO's (degrees clockwise from north) along the shape there --
+    with the shape's lengths *cumulative* (:func:`cumulative_lengths`) and its
+    points' *heights*.
+
+    The offset is kept on the shape, short of its end.  The answer is
+    sumolib's ``positionAtShapeOffset`` and ``rotationAtShapeOffset`` with
+    :func:`_height_at`'s height, found by a binary search on *cumulative*
+    rather than a walk along the shape from its start each time: the
+    mesoscopic model asks where every vehicle out of CARLA is at every
+    decision.
+    """
+    offset = min(max(offset, 0.0), max(cumulative[-1] - 0.01, 0.0))
+    i = _first_past(cumulative, offset, False)
+    if i >= len(shape):
+        # No segment holds it (a shape of no length): its end, facing as
+        # sumolib's missing rotation (``None``, read as 0) does.
+        x, y = shape[-1]
+        angle = 90.0
+    else:
+        (x0, y0), (x1, y1) = shape[i - 1], shape[i]
+        along = offset - cumulative[i - 1]
+        dx = x0 - x1
+        dy = y0 - y1
+        length = math.sqrt(dx * dx + dy * dy)
+        if _isclose(along, 0.0):
+            x, y = x0, y0
+        elif _isclose(length, along):
+            x, y = x1, y1
+        else:
+            x = x0 + (x1 - x0) * (along / length)
+            y = y0 + (y1 - y0) * (along / length)
+        angle = (90.0 - math.degrees(math.atan2(y1 - y0, x1 - x0))) % 360.0
+    return x, y, _height_on(shape, cumulative, heights, offset), angle
+
+
+def _height_on(
+    shape: Sequence[tuple[float, float]],
+    cumulative: Sequence[float],
+    heights: Sequence[float],
+    offset: float,
+) -> float:
+    """:func:`_height_at`, with the shape's lengths *cumulative* to search."""
+    if not heights:
+        return 0.0
+    i = _first_past(cumulative, offset, True)
+    if i >= len(shape):
+        return heights[-1]
+    (x0, y0), (x1, y1) = shape[i - 1], shape[i]
+    length = math.hypot(x1 - x0, y1 - y0)
+    if length <= 0.0:
+        return heights[i]
+    t = min(max((offset - cumulative[i - 1]) / length, 0.0), 1.0)
+    return heights[i - 1] + (heights[i] - heights[i - 1]) * t
 
 
 def _angle_between(a: float, b: float) -> float:

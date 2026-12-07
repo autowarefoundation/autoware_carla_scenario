@@ -4903,9 +4903,11 @@ def test_a_far_vehicle_leaves_sumo_and_carla_and_comes_back_near(
         assert entity.actor is None and npc.destroyed
         assert sumo_id not in tc.vehicle.getIDList() and sumo_id in backend._meso
         assert backend.fidelity_census() == {"microscopic": 1, "mesoscopic": 1}
-        # The queue model drives it on, east.
+        # The queue model drives it on, east.  SUMO's mesoscopic model puts
+        # it in at the end of its step (mesoscopic.step_interval_s) and at
+        # the start of its segment: it may stand a while first.
         before = backend._meso_carla_pose(sumo_id, backend._now()).x
-        for i in range(40):
+        for i in range(60):
             backend.tick(world, i * 0.05)
         after = backend._meso_carla_pose(sumo_id, backend._now())
         assert after.x > before + 5.0
