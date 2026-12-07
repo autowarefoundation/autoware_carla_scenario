@@ -30,9 +30,19 @@ __all__ = ["CollisionCondition", "CollisionTargetType"]
 _NOT_AN_ACTOR = "not an actor"
 
 #: The speeds a collision event measures (:meth:`CollisionCondition._read_speeds`):
-#: the ego's, the other's, and the ego's relative to it along its own axis
-#: (m/s).
-_Speeds = tuple[float, float, float]
+#: the ego's, the other's, the ego's relative to it along its own axis, and
+#: the magnitude of the ego's velocity less the other's (m/s).
+_Speeds = tuple[float, float, float, float]
+
+
+def _relative_magnitude(
+    velocity: tuple[float, float], other_velocity: tuple[float, float]
+) -> float:
+    """The magnitude (m/s) of *velocity* less *other_velocity*: how fast the
+    two meet whatever face is hit, never less than the part of it along the
+    ego's axis (*Vrel_impact*) or across it (#3077)."""
+    return math.hypot(velocity[0] - other_velocity[0], velocity[1] - other_velocity[1])
+
 
 #: How many ticks of the ego's and its neighbours' state are kept, to find
 #: the last before a collision the sensor reports late: a tick or two, and up
@@ -233,6 +243,10 @@ class CollisionCondition(BaseCondition):
     * ``relative_speed_mps`` and ``relative_speed_kmh``: the ego's velocity
       along its own axis less the other's along it (*Vrel_impact*), negative
       when the other runs into the ego from behind faster than it goes;
+    * ``relative_speed_magnitude_mps`` and ``relative_speed_magnitude_kmh``:
+      the magnitude of the ego's velocity less the other's on the ground,
+      never less than the magnitude of ``relative_speed_kmh``: what
+      *min_relative_speed_kmh* compares;
     * ``impact_face``: the face of the ego hit, ``front``, ``rear``,
       ``left`` or ``right``;
     * ``impact_location_pct``: Euro NCAP's impact location, across the ego's
@@ -258,9 +272,13 @@ class CollisionCondition(BaseCondition):
         target_type: A class of object the ego must hit.  Defaults to
             :attr:`CollisionTargetType.ANY`.
         label: Human-readable identifier for this condition.
-        min_relative_speed_kmh: Ignore a collision whose relative speed
-            (``relative_speed_kmh`` above, either way: its magnitude) is
-            below this, in km/h: "fail on an impact faster than 10 km/h".
+        min_relative_speed_kmh: Ignore a collision whose relative velocity's
+            magnitude (``relative_speed_magnitude_kmh`` above) is below
+            this, in km/h: "fail on an impact faster than 10 km/h".  It is
+            never less than the magnitude of ``relative_speed_kmh``, the
+            part along the ego's axis, so a side impact is judged by its
+            full speed: a car standing still hit on its side at 50 km/h
+            counts, though its ``relative_speed_kmh`` is 0 (#3077).
             Such a collision does not consume the latch, as one below
             *min_impulse* does not.  A collision that cannot be measured
             counts.  Defaults to ``0.0``: every collision counts.
@@ -378,13 +396,15 @@ class CollisionCondition(BaseCondition):
                 )
             speeds = self._speeds
             if speeds is not None:
-                ego_speed, other_speed, relative = speeds
+                ego_speed, other_speed, relative, magnitude = speeds
                 details["ego_speed_mps"] = ego_speed
                 details["ego_speed_kmh"] = ego_speed * MPS_TO_KMH
                 details["other_speed_mps"] = other_speed
                 details["other_speed_kmh"] = other_speed * MPS_TO_KMH
                 details["relative_speed_mps"] = relative
                 details["relative_speed_kmh"] = relative * MPS_TO_KMH
+                details["relative_speed_magnitude_mps"] = magnitude
+                details["relative_speed_magnitude_kmh"] = magnitude * MPS_TO_KMH
                 impact = self._impact
                 if impact is None:
                     details["impact_face"] = None
@@ -432,7 +452,12 @@ class CollisionCondition(BaseCondition):
             return None
         forward_x, forward_y = math.cos(heading), math.sin(heading)
         relative = (vx - other_vx) * forward_x + (vy - other_vy) * forward_y
-        return (math.hypot(vx, vy), math.hypot(other_vx, other_vy), relative)
+        return (
+            math.hypot(vx, vy),
+            math.hypot(other_vx, other_vy),
+            relative,
+            _relative_magnitude((vx, vy), (other_vx, other_vy)),
+        )
 
     @staticmethod
     def _locate(
@@ -514,7 +539,8 @@ class CollisionCondition(BaseCondition):
                 heading = math.radians(body.yaw_deg)
                 vx, vy = body.velocity
                 along = vx * math.cos(heading) + vy * math.sin(heading)
-                return _measured((math.hypot(vx, vy), 0.0, along), None)
+                speed = math.hypot(vx, vy)
+                return _measured((speed, 0.0, along, speed), None)
             hit: "carla.Actor" = other
             key = int(hit.id)
             if key in kept.others:
@@ -545,6 +571,7 @@ class CollisionCondition(BaseCondition):
                     measured.ego_speed_mps,
                     measured.other_speed_mps,
                     measured.relative_speed_mps,
+                    _relative_magnitude(body.velocity, neighbour.velocity),
                 )
                 return _measured(speeds, measured)
         impact: Optional[ImpactMeasurement] = None
@@ -704,13 +731,15 @@ class CollisionCondition(BaseCondition):
 
     def _latch(self, event: _Event) -> bool:
         """Measure a queued collision (:meth:`_measure_event`) and latch it,
-        unless it is slower than *min_relative_speed_kmh*; whether it was
-        latched."""
+        unless its relative velocity's magnitude is below
+        *min_relative_speed_kmh*; whether it was latched."""
         speeds, impact = self._measure_event(event)
         if speeds is not None and self._min_relative_speed_kmh > 0.0:
             measured: _Speeds = speeds
-            # An impact too slow to count, either way: not latched.
-            if abs(measured[2]) * MPS_TO_KMH < self._min_relative_speed_kmh:
+            # An impact too slow to count, whatever face it hit: not latched.
+            # The whole relative velocity, not its part along the ego's axis,
+            # which reads 0 for a stopped ego hit on its side (#3077).
+            if measured[3] * MPS_TO_KMH < self._min_relative_speed_kmh:
                 return False
         with self._lock:
             if self._collided:
