@@ -2735,7 +2735,11 @@ protobuf messages, and re-exports them), the polyline geometry a live
 T4Scene's route is walked with -- a centreline resampled to its stations, the
 distance from points to polylines' segments, polylines' unit tangents
 (`t4_scene._route_geometry`; not `t4_scene.route`, which builds the lane graph
-with Lanelet2's routing graph, and re-exports it), the file names of a driver policy's map set and the
+with Lanelet2's routing graph, and re-exports it), the NumPy maths of the
+Autoware lateral controller -- the MPC's zero-order-hold table lookup and
+three-point curvature, the trajectory optimiser's kinematic model, its RK4
+step and their finite-difference Jacobians (`driver._autoware_lateral_numerics`;
+not `driver.autoware_lateral`, which imports scipy, and re-exports them), the file names of a driver policy's map set and the
 id it is written under (`driver.hdmap_files`, #1728; `driver.hdmap_export`,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which `vehicles` entry of `environment.rules` a vehicle follows
