@@ -515,7 +515,12 @@ The node runs on the ROS 2 distribution's own `python3`, which needs
 `python3-grpcio` and `python3-protobuf` 3.20 or later: Ubuntu 24.04's
 `python3-protobuf` will do, but 22.04's (3.12, ROS 2 Humble's) cannot import
 the node's generated code, so install a newer one over it there
-(`pip install 'protobuf>=4.25.0,<8'`). It imports nothing of the framework
+(`pip install 'protobuf>=4.25.0,<8'`). The framework's own virtual environment
+(the one `uv run` puts first on `PATH`) is taken off the command's
+environment for that: its `bin` leaves `PATH`, and `VIRTUAL_ENV` (when it
+names that environment) and `PYTHONHOME` are dropped, so `python3` is the one
+the command's own `PATH` finds. A variable set in `autoware.launcher.env` is
+still passed as given. It imports nothing of the framework
 but `autoware_carla_scenario.autoware_bridge`: `{scenario_bridge}` puts a
 directory on `PYTHONPATH` that holds that package alone
 (`~/.cache/autoware_carla_scenario/ros_bridge/`, under `$XDG_CACHE_HOME` when
