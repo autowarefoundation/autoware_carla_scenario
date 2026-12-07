@@ -536,7 +536,9 @@ paths and a comparison per scenario (`comparisons`): `passed` (the candidate's g
 both verdicts, each criterion's `change` and `delta` (candidate less
 baseline), the `newly_failing` and `fixed` cases, and the `warnings`: the
 baseline verdict's (each prefixed `baseline: `), then the candidate verdict's
-(`candidate: `), then the comparison's own.
+(`candidate: `), then the comparison's own. With nothing to judge (every
+record unreadable, or none of the scenario asked for) both outputs are still
+written, the `verdicts` or `comparisons` empty, and the run exits `2`.
 
 Either way it also holds, after those:
 

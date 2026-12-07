@@ -905,10 +905,19 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
             "candidate": str(args.runs[1]),
             "comparisons": [r.to_dict() for r in reports],
         }
-    if not reports:
+    # Nothing to judge still writes the outputs, as the documented JSON
+    # promises: no verdicts, what could not be read, and the exit code.
+    nothing = not reports
+    if nothing:
         print("scenario-gate: no gate record to judge", file=sys.stderr)
-        return EXIT_ERROR
     sections = [title]
+    if nothing:
+        sections.append(
+            "No gate record to judge (scenario-gate exits 2): none was found "
+            "among the runs that could be read"
+            + (f", or none of scenario `{scenario}`" if scenario else "")
+            + "."
+        )
     unreadable_section = unreadable_markdown(unread_records)
     if unreadable_section:
         sections.append(unreadable_section)
@@ -925,7 +934,7 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
     # What the judging could not read (a run's coverage file), as the records
     # main could not read: reported, and the exit code says so.
     unread = [e for r in reports for e in r.errors]
-    if unread_records or unread or unwritable:
+    if nothing or unread_records or unread or unwritable:
         code = EXIT_ERROR
     elif all(
         r.ok(strict) if isinstance(r, GateComparison) else r.passed for r in reports
