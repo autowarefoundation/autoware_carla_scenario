@@ -95,9 +95,15 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
     * ``cross:K:<approach>[:<turn>[:<path>]]`` -- where the route's reference
       line crosses the centreline of the path through junction ``K`` that a
       :class:`~autoware_carla_scenario.trajectory.RouteCrossingPose` with
-      that approach, turn and path picks (:func:`crossing_path`);
+      that approach, turn and path picks (:func:`crossing_path`), the first
+      such point along the route;
     * ``junction:K:centre`` -- the route s nearest junction ``K``'s centre
       (:func:`junction_centre`).
+
+    Both are looked for on junction ``K``'s own stretch of the route
+    (:meth:`~.frame.RouteFrame.junction_stretch`: from the start of the
+    lanelet it is entered from to the end of the one it is left onto), so a
+    route that passes the same junction twice finds each on its own pass.
 
     Raises:
         ValueError: On an anchor the route or the map cannot give, saying
@@ -115,7 +121,7 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
     if kind == "cross":
         approach, turn, path = parse_cross(end)
         _lanelet_id, points, _entry = crossing_path(frame, index, approach, turn, path)
-        found = frame.crossing_with(points)
+        found = frame.crossing_with(points, frame.junction_stretch(index))
         if found is None:
             raise ValueError(
                 f"anchor {text!r}: that path through junction {index} does not "
@@ -125,7 +131,8 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
         s = crossing[0]
     else:
         cx, cy = junction_centre(frame, index)
-        s, _gap = frame.project(cx, cy)
+        from_s, to_s = frame.junction_stretch(index)
+        s, _gap = frame.project_within(cx, cy, from_s, to_s)
     frame.anchors[text] = s
     return s
 
@@ -425,7 +432,7 @@ def _crossing(pose: RouteCrossingPose, frame: RouteFrame) -> Lanelet2Pose:
     )
     base = 0.0
     if pose.origin == "cross":
-        found = frame.crossing_with(points)
+        found = frame.crossing_with(points, frame.junction_stretch(pose.junction))
         if found is None:
             raise ValueError(
                 f"the path from the {pose.approach} through junction "

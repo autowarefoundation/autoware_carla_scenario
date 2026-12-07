@@ -178,12 +178,22 @@ class RouteFrame:
         searched and the nearer answer taken.
         """
         if near is not None:
-            windowed = self._nearest(x, y, near)
+            windowed = self._nearest(
+                x, y, (near - PROJECT_WINDOW_M, near + PROJECT_WINDOW_M)
+            )
             if windowed[0] <= PROJECT_FALLBACK_M:
                 return self._clamped(windowed)
             whole = self._nearest(x, y, None)
             return self._clamped(min(windowed, whole))
         return self._clamped(self._nearest(x, y, None))
+
+    def project_within(
+        self, x: float, y: float, start: float, end: float
+    ) -> tuple[float, float]:
+        """``(s, distance)`` as :meth:`project` gives, the search held to route
+        s *start* to *end* (no fallback to the whole route): where the route
+        passes the same place twice, the pass on that stretch."""
+        return self._clamped(self._nearest(x, y, (start, end)))
 
     def _clamped(self, found: tuple[float, float]) -> tuple[float, float]:
         gap, s = found
@@ -192,19 +202,13 @@ class RouteFrame:
         return min(max(s, 0.0), self.length), gap
 
     def _nearest(
-        self, x: float, y: float, near: Optional[float]
+        self, x: float, y: float, window: Optional[tuple[float, float]]
     ) -> tuple[float, float]:
-        """``(distance, s)`` of the nearest reference-line point, within the window."""
+        """``(distance, s)`` of the nearest reference-line point, within the
+        window (route s from, to; ``None``: the whole line)."""
         best = (math.inf, 0.0)
+        first, stop = self._segments(window)
         arc = self._arc
-        # The segments that reach into the window: from the one ending at or
-        # past its start to the last one starting at or before its end (arc
-        # does not decrease).
-        first = 0
-        stop = len(arc) - 1
-        if near is not None:
-            first = max(bisect.bisect_left(arc, near - PROJECT_WINDOW_M) - 1, 0)
-            stop = min(bisect.bisect_right(arc, near + PROJECT_WINDOW_M), stop)
         for i in range(first, stop):
             f, _px, _py, gap = _project_on_segment(
                 self._xs[i], self._ys[i], self._xs[i + 1], self._ys[i + 1], x, y
@@ -213,13 +217,37 @@ class RouteFrame:
                 best = (gap, arc[i] + f * (arc[i + 1] - arc[i]))
         return best
 
+    def _segments(self, window: Optional[tuple[float, float]]) -> tuple[int, int]:
+        """``(first, stop)``: the range of reference-line segments that reach
+        into *window* (route s from, to; ``None``: every segment)."""
+        arc = self._arc
+        if window is None:
+            return 0, len(arc) - 1
+        start, end = window
+        # From the one ending at or past its start to the last one starting at
+        # or before its end (arc does not decrease).
+        first = max(bisect.bisect_left(arc, start) - 1, 0)
+        stop = min(bisect.bisect_right(arc, end), len(arc) - 1)
+        return first, stop
+
     def crossing_with(
-        self, points: list[tuple[float, float]]
+        self,
+        points: list[tuple[float, float]],
+        within: Optional[tuple[float, float]] = None,
     ) -> Optional[tuple[float, float]]:
         """``(route s, distance along points)`` where the reference line first
         crosses the polyline *points* (map frame) going along the route, or
-        ``None`` where they do not cross."""
+        ``None`` where they do not cross.
+
+        *within* (route s from, to) holds the search to that stretch of the
+        route -- a junction's own (:meth:`junction_stretch`) where the route
+        passes it twice; ``None``, the whole line.
+        """
         best: Optional[tuple[float, float]] = None
+        lo = -math.inf
+        hi = math.inf
+        if within is not None:
+            lo, hi = within
         arcs = [0.0]
         for k in range(1, len(points)):
             arcs.append(
@@ -228,7 +256,8 @@ class RouteFrame:
                     points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]
                 )
             )
-        for i in range(len(self._arc) - 1):
+        first, stop = self._segments(within)
+        for i in range(first, stop):
             p0 = (self._xs[i], self._ys[i])
             p1 = (self._xs[i + 1], self._ys[i + 1])
             for j in range(len(points) - 1):
@@ -238,6 +267,8 @@ class RouteFrame:
                 fractions: tuple[float, float] = found
                 a, b = fractions
                 s = self._arc[i] + a * (self._arc[i + 1] - self._arc[i])
+                if s < lo or s > hi:
+                    continue
                 along = arcs[j] + b * (arcs[j + 1] - arcs[j])
                 if best is None or s < best[0]:
                     best = (s, along)
@@ -273,10 +304,7 @@ class RouteFrame:
         Raises:
             ValueError: If the route has no such junction.
         """
-        segment = self.match.junction(index)
-        ids = list(self.match.lanelet_ids)
-        first = ids.index(segment.lanelet_ids[0])
-        last = first + len(segment.lanelet_ids) - 1
+        first, last = self._junction_lanelets(index)
         way = self.lanelets[first : last + 1]
         features = self.features
         # if statements, not conditional expressions: Codon types none whose
@@ -292,6 +320,31 @@ class RouteFrame:
         else:
             exit_ = features.straightest_following(way[-1])
         return way, entry, exit_
+
+    def junction_stretch(self, index: int) -> tuple[float, float]:
+        """Route s from the start of the lanelet junction *index* is entered
+        from to the end of the one it is left onto (the reference line's
+        start / end where the junction starts / ends the route): the stretch
+        its anchors placed on the map (``junction:K:centre``,
+        ``cross:K:...``) are looked for on, so that a route passing the same
+        junction twice finds them on this pass.
+
+        Raises:
+            ValueError: If the route has no such junction.
+        """
+        first, last = self._junction_lanelets(index)
+        start = self._offsets[max(first - 1, 0)]
+        end = self._arc[-1]
+        if last + 2 < len(self._offsets):
+            end = self._offsets[last + 2]
+        return start, end
+
+    def _junction_lanelets(self, index: int) -> tuple[int, int]:
+        """Indices (in :attr:`lanelets`) of junction *index*'s first and last lanelets."""
+        segment = self.match.junction(index)
+        ids = list(self.match.lanelet_ids)
+        first = ids.index(segment.lanelet_ids[0])
+        return first, first + len(segment.lanelet_ids) - 1
 
 
 def ego_placement(

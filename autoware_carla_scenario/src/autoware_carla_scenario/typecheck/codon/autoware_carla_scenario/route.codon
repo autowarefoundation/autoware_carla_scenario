@@ -135,6 +135,9 @@ class RouteFrame:
     def project(self, x: float, y: float, near: Optional[float] = None) -> Tuple[float, float]:
         raise NotImplementedError()
 
+    def project_within(self, x: float, y: float, start: float, end: float) -> Tuple[float, float]:
+        raise NotImplementedError()
+
     def height(self, s: float) -> float:
         raise NotImplementedError()
 
@@ -142,7 +145,8 @@ class RouteFrame:
     def anchors(self) -> Dict[str, float]:
         raise NotImplementedError()
 
-    def crossing_with(self, points: List[Tuple[float, float]]) -> Optional[Tuple[float, float]]:
+    def crossing_with(self, points: List[Tuple[float, float]],
+                      within: Optional[Tuple[float, float]] = None) -> Optional[Tuple[float, float]]:
         raise NotImplementedError()
 
     @property
@@ -161,6 +165,9 @@ class RouteFrame:
     def junction_way(self, index: int) -> Tuple[List[lanelet2.core.ConstLanelet],
                                                 Optional[lanelet2.core.ConstLanelet],
                                                 Optional[lanelet2.core.ConstLanelet]]:
+        raise NotImplementedError()
+
+    def junction_stretch(self, index: int) -> Tuple[float, float]:
         raise NotImplementedError()
 
 

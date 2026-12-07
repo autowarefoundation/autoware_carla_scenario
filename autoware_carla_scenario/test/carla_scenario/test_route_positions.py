@@ -55,6 +55,7 @@ from autoware_carla_scenario.route.positions import (
     route_anchor_s,
 )
 from autoware_carla_scenario.route.search import find_route_matches
+from autoware_carla_scenario.trajectory.relative_lane import _point_at
 from autoware_carla_scenario.trajectory.resolve import resolve_trajectory
 
 from . import _route_maps as rm
@@ -785,7 +786,8 @@ def test_a_windowed_projection_answers_as_a_scan_of_every_segment(
     for near in nears:
         x = rng.uniform(min(frame._xs) - 20.0, max(frame._xs) + 20.0)
         y = rng.uniform(min(frame._ys) - 20.0, max(frame._ys) + 20.0)
-        assert frame._nearest(x, y, near) == scanned(x, y, near), near
+        window = (near - PROJECT_WINDOW_M, near + PROJECT_WINDOW_M)
+        assert frame._nearest(x, y, window) == scanned(x, y, near), near
 
 
 class TestReference:
@@ -1007,3 +1009,56 @@ class TestMapAnchors:
         assert "origin" not in format_route_vertices([plain])
         with pytest.raises(ValueError, match="origin"):
             parse_route_vertices("crossing junction=0 approach=left origin=middle")
+
+    def test_a_route_back_through_the_same_junction(self) -> None:
+        # A loop road from the end of S_OUT (southbound) back to the start of
+        # W_IN1 (eastbound): the route turns right into the S road, loops and
+        # comes back through the same crossroads straight on.  Each junction's
+        # anchors are on its own pass, not the other one.
+        lanelet_map = rm.crossroads(side_turn=True)
+        half = rm._HALF
+        builder = rm._Builder()
+        builder.map = lanelet_map
+        for lanelet in lanelet_map.laneletLayer:
+            for bound in (lanelet.leftBound, lanelet.rightBound):
+                for p in bound:
+                    builder._points[(round(p.x * 100), round(p.y * 100))] = p
+        builder._next = iter(range(5_000_000, 6_000_000))
+        loop = rm._bezier((-half, -110.0), -math.pi / 2, (-110.0, -half), 0.0, n=24)
+        builder.lanelet(801, loop, ends=(-math.pi / 2, 0.0))
+        graph = rm.routing_graph(lanelet_map)
+        spec = parse_route_search(
+            {
+                "segments": [
+                    {"kind": "lane", "length": {"max": 30}},
+                    {"kind": "junction", "turn": "right"},
+                    {"kind": "lane", "length": {"max": 1000}},
+                    {"kind": "junction", "turn": "straight"},
+                    {"kind": "lane", "length": {"max": 30}},
+                ]
+            }
+        )
+        match = next(
+            m
+            for m in find_route_matches(spec, lanelet_map, graph)
+            if rm.SIDE_RIGHT in m.lanelet_ids and 801 in m.lanelet_ids
+        )
+        frame = RouteFrame(match, lanelet_map, graph)
+        for k in (0, 1):
+            segment = match.junction(k)
+            centre = route_anchor_s(frame, f"junction:{k}:centre")
+            assert segment.start <= centre <= segment.end
+        segment = match.junction(1)
+        crossing = route_anchor_s(frame, "cross:1:left")
+        assert segment.start <= crossing <= segment.end
+        # The crossing pose stands on the route where it crosses, this pass.
+        pose = resolve_route_pose(
+            RouteCrossingPose(junction=1, approach="left", origin="cross"), frame
+        )
+        assert isinstance(pose, Lanelet2Pose)
+        points = [
+            (float(p.x), float(p.y))
+            for p in lanelet_map.laneletLayer[pose.lanelet_id].centerline
+        ]
+        x, y, _heading = frame.reference(crossing)
+        assert _point_at(points, pose.s) == pytest.approx((x, y), abs=1e-6)
