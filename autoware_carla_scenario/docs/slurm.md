@@ -69,8 +69,14 @@ On the machine you run `scenario` on (a SLURM submit host):
 4. By default `scenario` follows the array (`squeue`, and the outcome each task
    records) until it ends, then prints the summary and writes
    `batch_results.json`, as a local batch does, and exits 0 when every case
-   passed. Ctrl-C cancels the batch's jobs, waits (up to 60 s) for their tasks
-   to leave the queue, and collects. With `--no-wait`
+   passed. Ctrl-C cancels the batch's jobs: it says which, then `scancel`s,
+   in one call and without asking `squeue` first, every job the batch's
+   submission records name -- each submission's array job and collect job,
+   as `scenario-slurm cancel` does, so also one resubmitted with `--force`
+   beside the one followed -- says whether `scancel` succeeded (it reports an
+   error for a job that had already ended too, so `scenario` then says that
+   any still running may not be cancelled, and how to check), waits (up to
+   60 s) for their tasks to leave the queue, and collects. With `--no-wait`
    (`launcher.wait=false`) it submits and exits, and a small job that runs once
    the array has ended (`--dependency=afterany`) collects the batch; should
    that job not be submitted, `scenario` says so, with the array's job id, and

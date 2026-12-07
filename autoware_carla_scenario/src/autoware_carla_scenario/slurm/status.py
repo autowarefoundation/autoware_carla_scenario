@@ -33,6 +33,7 @@ from .records import JsonMembers
 
 __all__ = [
     "active_jobs",
+    "batch_jobs",
     "busy_reason",
     "cancel_batch",
     "named_cases",
@@ -239,10 +240,12 @@ def print_status(layout: BatchLayout) -> int:
     return 0
 
 
-def cancel_batch(layout: BatchLayout) -> int:
-    """``scancel`` the batch's jobs (each submission's array job and collect
-    job), saying which: ``scenario-slurm cancel``.  Its exit status: 1 when
-    scancel failed."""
+def batch_jobs(layout: BatchLayout) -> list[str]:
+    """The jobs the batch's submission records name (each submission's array
+    job and collect job), in submission order, without asking squeue whether
+    they still run: what ``scenario-slurm cancel`` and Ctrl-C while following
+    a submission (:mod:`.follow`) cancel.  A record that cannot be read is
+    said, on stderr, and skipped."""
     jobs: list[str] = []
     for index in layout.submissions():
         submission = layout.submission_record(index)
@@ -258,6 +261,13 @@ def cancel_batch(layout: BatchLayout) -> int:
         for key in ("job_id", "collect_job_id"):
             if submission.is_true(key):
                 jobs.append(submission.text(key))
+    return jobs
+
+
+def cancel_batch(layout: BatchLayout) -> int:
+    """``scancel`` the batch's jobs (:func:`batch_jobs`), saying which:
+    ``scenario-slurm cancel``.  Its exit status: 1 when scancel failed."""
+    jobs = batch_jobs(layout)
     if not jobs:
         print("The batch has no job to cancel.")  # noqa: T201
         return 0
