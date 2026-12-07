@@ -4741,9 +4741,12 @@ def test_interrupt_waits_for_the_cancelled_tasks_before_collecting(
     # The wait after scancel polls through slurm.queue's own (#1634).
     monkeypatch.setattr(queue, "squeue_states", squeue)
     monkeypatch.setattr(slurm_follow.time, "sleep", sleep)
-    monkeypatch.setattr(
-        slurm_follow, "cancel_jobs", lambda jobs: events.append("scancel")
-    )
+
+    def cancel_jobs(_jobs: list[str]) -> bool:
+        events.append("scancel")
+        return True  # scancel succeeds: the wait follows only cancelled jobs
+
+    monkeypatch.setattr(slurm_follow, "cancel_jobs", cancel_jobs)
 
     def collected(_layout: object) -> int:
         events.append("collect")
