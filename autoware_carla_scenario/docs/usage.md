@@ -948,7 +948,10 @@ An expression is made of keys (`a.b.c`), numbers, strings, `True`, `False`,
 (chained too: `0 < a.x < b.y`), `in [...]` and `not in [...]` (a list of
 literals), and `and`, `or`, `not`; a bool key is a condition of its own. `<
 <= > >=` and arithmetic take numbers; `==`, `!=` and `in` take values of one
-type. It is parsed, never run as Python.
+type. It is parsed, never run as Python. A relation that divides by zero
+fails, as in Python, and `and` and `or` stop at the operand that decides:
+`speed == 0 or gap / speed > 2` holds at speed 0, `gap / speed > 2` and
+`not (gap / speed > 2)` do not.
 
 For each case:
 
