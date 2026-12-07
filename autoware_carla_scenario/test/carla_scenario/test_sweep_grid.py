@@ -393,6 +393,43 @@ def test_a_grid_key_or_derived_read_a_route_match_sets_is_refused() -> None:
     )
 
 
+def test_a_grid_key_or_derived_read_the_odd_sample_sets_is_refused() -> None:
+    """An ODD control's key would be set twice, the ODD's value winning."""
+    from autoware_carla_scenario.measures import VEHICLE_AHEAD_GAP_M
+    from autoware_carla_scenario.odd import (
+        OddAttribute,
+        OddDefinition,
+        scenario_measure,
+    )
+
+    gap = OddAttribute(
+        "dynamic.lead_gap",
+        scenario_measure(VEHICLE_AHEAD_GAP_M),
+        unit="m",
+        buckets=[0, 10, 20, 30, 50],
+    )
+    odd = OddDefinition("gap", [gap])
+    key = "scenario.npc_gap_m"
+    controls = {VEHICLE_AHEAD_GAP_M: {"key": key, "range": [6.0, 30.0]}}
+    sweep = {"constraints": {key: _values(5, 40)}, "odd_sample": {"count": 2}}
+    with pytest.raises(
+        ValueError, match=r"grid sets scenario\.npc_gap_m .*but the ODD sample"
+    ):
+        expand_sweep(sweep, None, odd=odd, controls=controls)
+    sweep = {
+        "constraints": {_V: _values(10, 20)},
+        "derived": {_G: f"{key} + {_V}"},
+        "odd_sample": {"count": 2},
+    }
+    with pytest.raises(
+        ValueError, match=r"sweep\.derived reads scenario\.npc_gap_m, which the ODD"
+    ):
+        expand_sweep(sweep, None, odd=odd, controls=controls, config_value={key: 0}.get)
+    # A grid over keys the ODD sample does not set passes.
+    sweep = {"constraints": {_V: _values(10, 20)}, "odd_sample": {"count": 2}}
+    assert len(expand_sweep(sweep, None, odd=odd, controls=controls)) == 2
+
+
 def test_a_route_case_is_on_its_spawn_not_a_grid_lanelet_key() -> None:
     from autoware_carla_scenario.sweeper.case_choice import case_lanelet
 

@@ -1049,10 +1049,11 @@ sweep:
   `scenario-expand scenario=ccrs ++sweep.case_tags_filter=[standard]`.
 - An override of the run may not set a key the grid sets (refused, naming
   it); filter the grid instead.
-- Nor may the cases: a grid key a `sweep.bindings` entry or a route match
-  also sets is refused, and so is a `derived` term that reads one (the
-  lanelet target, a binding's key, a route's `ego.spawn_*`, `ego.goal_*` or
-  `scenario.route.*`): the grid is laid
+- Nor may the cases: a grid key a `sweep.bindings` entry, a route match or
+  the ODD sample (a control's `key`) also sets is refused, and so is a
+  `derived` term that reads one (the lanelet target, a binding's key, a
+  route's `ego.spawn_*`, `ego.goal_*` or `scenario.route.*`, a key an ODD
+  control draws): the grid is laid
   out before those cases, so the term would read the config's value, not the
   case's. `sweep.relations` and `sweep.tags` read the case's own values.
 
