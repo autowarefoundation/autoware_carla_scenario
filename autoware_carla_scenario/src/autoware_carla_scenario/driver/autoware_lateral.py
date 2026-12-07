@@ -65,6 +65,15 @@ from .control import (
 )
 from .geometry import Pose, Trajectory
 
+# The MPC's table lookup and curvature, and the TSO's kinematic model, RK4
+# step and Jacobians are the checked driver._autoware_lateral_numerics's,
+# re-exported here under their old names.
+from ._autoware_lateral_numerics import _curvature as _curvature
+from ._autoware_lateral_numerics import _tso_f as _tso_f
+from ._autoware_lateral_numerics import _tso_rk4 as _tso_rk4
+from ._autoware_lateral_numerics import _tso_step_jac as _tso_step_jac
+from ._autoware_lateral_numerics import _zoh_interp as _zoh_interp
+
 __all__ = [
     "LATERAL_CONTROLLERS",
     "TRAJECTORY_OPTIMIZERS",
@@ -188,35 +197,6 @@ def load_mpc_params(
     return params, stop
 
 
-def _zoh_interp(table: Tuple[Tuple[float, float], ...], x: float) -> float:
-    ref = np.array([a for a, _ in table])
-    lim = np.array([b for _, b in table])
-    return float(
-        np.interp(x, ref, lim)
-    )  # np.interp holds the end values, as the code does
-
-
-def _curvature(x: np.ndarray, y: np.ndarray, num: int) -> np.ndarray:
-    n = len(x)
-    k = np.zeros(n)
-    m = min(num, (n - 1) // 2)
-    if m < 1:
-        return k
-    for i in range(m, n - m):
-        p1 = np.array([x[i - m], y[i - m]])
-        p2 = np.array([x[i], y[i]])
-        p3 = np.array([x[i + m], y[i + m]])
-        den = max(
-            np.linalg.norm(p1 - p2) * np.linalg.norm(p2 - p3) * np.linalg.norm(p3 - p1),
-            1e-4,
-        )
-        cross = (p2[0] - p1[0]) * (p3[1] - p1[1]) - (p2[1] - p1[1]) * (p3[0] - p1[0])
-        k[i] = 2.0 * cross / den
-    k[:m] = k[m]
-    k[n - m :] = k[n - m - 1]
-    return k
-
-
 class MpcReference:
     """setReferenceTrajectory of a temporal trajectory.
 
@@ -234,7 +214,7 @@ class MpcReference:
         yaw = pts[:, 2].copy()
         v = pts[:, 3].copy()
         t = pts[:, 5].copy()
-        s = np.r_[0, np.cumsum(np.hypot(np.diff(x), np.diff(y)))]
+        s: np.ndarray = np.r_[0, np.cumsum(np.hypot(np.diff(x), np.diff(y)))]
         yaw_xy = yaw.copy()
         last = len(x) - 1
         for i in range(len(x)):
@@ -517,44 +497,6 @@ def load_tso_params(path: Path) -> TsoParams:
             far=tc["far_weight_ratio"],
         )
     return params
-
-
-def _tso_f(x: np.ndarray, u: np.ndarray, L: float) -> np.ndarray:
-    return np.array(
-        [
-            x[3] * np.cos(x[2]),
-            x[3] * np.sin(x[2]),
-            x[3] * np.tan(x[4]) / L,
-            x[5],
-            u[1],
-            u[0],
-        ]
-    )
-
-
-def _tso_rk4(x: np.ndarray, u: np.ndarray, L: float, dt: float) -> np.ndarray:
-    k1 = _tso_f(x, u, L)
-    k2 = _tso_f(x + 0.5 * dt * k1, u, L)
-    k3 = _tso_f(x + 0.5 * dt * k2, u, L)
-    k4 = _tso_f(x + dt * k3, u, L)
-    return x + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
-
-
-def _tso_step_jac(
-    x: np.ndarray, u: np.ndarray, L: float, dt: float, eps: float = 1e-6
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    f0 = _tso_rk4(x, u, L, dt)
-    A = np.empty((6, 6))
-    B = np.empty((6, 2))
-    for i in range(6):
-        d = np.zeros(6)
-        d[i] = eps
-        A[:, i] = (_tso_rk4(x + d, u, L, dt) - f0) / eps
-    for i in range(2):
-        d = np.zeros(2)
-        d[i] = eps
-        B[:, i] = (_tso_rk4(x, u + d, L, dt) - f0) / eps
-    return f0, A, B
 
 
 def tso_optimize(
