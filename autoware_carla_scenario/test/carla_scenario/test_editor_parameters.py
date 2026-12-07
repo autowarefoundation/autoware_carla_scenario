@@ -344,3 +344,86 @@ class TestExpressionsInNumberFields:
     ) -> None:
         body = client.get(f"/draft/{draft_id}/inspector/scenario").text
         assert 'type="number" step="any" name="timeout_seconds"' in body
+
+
+class TestAnExpressionOutlivesItsParameters:
+    """An expression stays a text input, and stays stored, once the document
+    has no parameters left: a number input would show it blank, and the next
+    post of its form would store the blank (0.0, or nothing)."""
+
+    @staticmethod
+    def _drop_parameters(client: TestClient, draft_id: str, tmp_path: Path) -> None:
+        client.post(f"/draft/{draft_id}/scenario", data=_parameters())
+        assert not _stored(tmp_path, draft_id).parameters
+
+    def test_the_timeout(
+        self, client: TestClient, draft_id: str, tmp_path: Path
+    ) -> None:
+        _declare(client, draft_id)
+        client.post(
+            f"/draft/{draft_id}/scenario",
+            data={"timeout_seconds": "${600 / vut_speed_kmh}"},
+        )
+        self._drop_parameters(client, draft_id, tmp_path)
+        body = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        assert 'inputmode="decimal" name="timeout_seconds"' in body
+        assert 'value="${600 / vut_speed_kmh}"' in body
+        # Editing the title posts the timeout as the form holds it ...
+        client.post(
+            f"/draft/{draft_id}/scenario",
+            data={"title": "Renamed", "timeout_seconds": "${600 / vut_speed_kmh}"},
+        )
+        document = _stored(tmp_path, draft_id)
+        assert document.title == "Renamed"
+        assert document.timeout_seconds == "${600 / vut_speed_kmh}"
+        # ... and a blank one, as a number input showed it, keeps it too.
+        client.post(
+            f"/draft/{draft_id}/scenario",
+            data={"title": "Again", "timeout_seconds": ""},
+        )
+        document = _stored(tmp_path, draft_id)
+        assert document.title == "Again"
+        assert document.timeout_seconds == "${600 / vut_speed_kmh}"
+
+    def test_the_initial_speed(
+        self, client: TestClient, draft_id: str, tmp_path: Path
+    ) -> None:
+        _declare(client, draft_id)
+        client.post(
+            f"/draft/{draft_id}/entity/ego",
+            data={"initial_speed_kmh": "${vut_speed_kmh}"},
+        )
+        self._drop_parameters(client, draft_id, tmp_path)
+        body = client.get(f"/draft/{draft_id}/inspector/ego").text
+        assert 'inputmode="decimal" name="initial_speed_kmh"' in body
+        assert 'value="${vut_speed_kmh}"' in body
+        client.post(f"/draft/{draft_id}/entity/ego", data={"initial_speed_kmh": ""})
+        entity = _stored(tmp_path, draft_id).entity("ego")
+        assert entity is not None
+        assert entity.initial_speed_kmh == "${vut_speed_kmh}"
+
+    def test_a_card_number(
+        self, client: TestClient, draft_id: str, tmp_path: Path
+    ) -> None:
+        _declare(client, draft_id)
+        document = _stored(tmp_path, draft_id)
+        action = next(a for a in document.actions if a.type == "lane_change")
+        client.post(
+            f"/draft/{draft_id}/action/{action.id}",
+            data={"lane_change_length_m": "${vut_speed_kmh / 2}"},
+        )
+        self._drop_parameters(client, draft_id, tmp_path)
+        body = client.get(f"/draft/{draft_id}/inspector/{action.id}").text
+        assert (
+            '<input type="text" inputmode="decimal" name="lane_change_length_m"' in body
+        )
+        assert 'value="${vut_speed_kmh / 2}"' in body
+        # A plain number field of the same card stays a number input.
+        assert 'type="number"' in body
+        client.post(
+            f"/draft/{draft_id}/action/{action.id}",
+            data={"lane_change_length_m": "${vut_speed_kmh / 2}"},
+        )
+        stored = _stored(tmp_path, draft_id).action(action.id)
+        assert stored is not None
+        assert stored.params["lane_change_length_m"] == "${vut_speed_kmh / 2}"
