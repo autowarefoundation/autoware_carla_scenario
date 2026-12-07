@@ -1356,8 +1356,9 @@ class TrajectoryRun(BaseAction):
 
     def _path_here(self, at: float) -> Optional[tuple[ResolvedTrajectory, float]]:
         """``(the run's path, how far along it the entity is)`` at scenario
-        time *at* -- ``POSITION`` mode, where this tick's step began (or
-        begins), ``FOLLOW`` where the entity was last found on it -- for
+        time *at* -- ``POSITION`` mode, where the run places it at *at* (a
+        timed or gated run by its clock, an untimed one where this tick's step
+        began or begins), ``FOLLOW`` where the entity was last found on it -- for
         :meth:`_path_position` and :meth:`_path_ahead`; ``None`` without a
         run under way."""
         none: Optional[tuple[ResolvedTrajectory, float]] = None
@@ -1369,6 +1370,20 @@ class TrajectoryRun(BaseAction):
         if not under_way or not self._begun or resolved is None:
             return none
         path: ResolvedTrajectory = resolved
+        if self._following_mode is TrajectoryFollowingMode.POSITION:
+            timeline = self._timeline
+            if timeline is not None:
+                # A gated trajectory is placed where its timeline has it
+                # (_timeline_sample), which _distance does not follow.
+                gated: DepartureTimeline = timeline
+                return (path, gated.at(at)[0])
+            reference = self._time_reference
+            if reference is not None:
+                # A timed one, where its clock has it (_position_sample): at
+                # the point it starts from until the clock reaches it.
+                timing: TrajectoryTiming = reference
+                now = timing.trajectory_time(at, self._start_time) + self._clock_shift
+                return (path, path.distance_at_time(max(now, self._clock_start)))
         here = self._distance
         stepped_from, _dt, step = self._stepped
         if (
