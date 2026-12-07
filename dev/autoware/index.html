@@ -3256,7 +3256,13 @@ beside the launch in Autoware's ROS 2 environment:</p>
 <code>python3-grpcio</code> and <code>python3-protobuf</code> 3.20 or later: Ubuntu 24.04's
 <code>python3-protobuf</code> will do, but 22.04's (3.12, ROS 2 Humble's) cannot import
 the node's generated code, so install a newer one over it there
-(<code>pip install 'protobuf&gt;=4.25.0,&lt;8'</code>). It imports nothing of the framework
+(<code>pip install 'protobuf&gt;=4.25.0,&lt;8'</code>). The framework's own virtual environment
+(the one <code>uv run</code> puts first on <code>PATH</code>) is taken off the command's
+environment for that: its <code>bin</code> leaves <code>PATH</code>, and <code>VIRTUAL_ENV</code> (when it
+names that environment) and <code>PYTHONHOME</code> are dropped, so <code>python3</code> is the one
+the command's own <code>PATH</code> finds. A variable set in <code>autoware.launcher.env</code> is
+still passed as given: a command that needs a tool installed only in the
+framework's environment gets it back with <code>autoware.launcher.env.PATH</code>. It imports nothing of the framework
 but <code>autoware_carla_scenario.autoware_bridge</code>: <code>{scenario_bridge}</code> puts a
 directory on <code>PYTHONPATH</code> that holds that package alone
 (<code>~/.cache/autoware_carla_scenario/ros_bridge/</code>, under <code>$XDG_CACHE_HOME</code> when
@@ -3600,7 +3606,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 18:38:31 UTC"><span class="timeago" datetime="2026-12-03T18:38:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 18:38:31 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 7, 2026 12:44:23 UTC"><span class="timeago" datetime="2026-12-07T12:44:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 7, 2026 12:44:23 UTC">2026-12-07</span>
   </span>
 
     
