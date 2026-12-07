@@ -107,6 +107,45 @@ def test_a_target_inside_a_few_cm_step_is_taken_at_the_step() -> None:
     assert s == pytest.approx(5.0, abs=1e-3)
 
 
+@pytest.mark.parametrize("target", [5.06, 5.07])
+def test_a_target_in_the_upper_half_of_a_rising_step_takes_its_top(
+    target: float,
+) -> None:
+    # Rises 1 per metre and steps up 8 cm at s = 5: the bracket's high end,
+    # s = 5 reading 5.08, is nearer these targets than its low side (5.00),
+    # so the answer reads no more than max_step / 2 off the target.
+    def rising(s: float) -> float:
+        return s + (0.08 if s >= 5.0 else 0.0)
+
+    s = solve_along(rising, target, 0.0, 10.0, max_step=0.1)
+
+    assert s == pytest.approx(5.0, abs=1e-3)
+    assert abs(rising(s) - target) <= 0.02 + 1e-9
+
+
+@pytest.mark.parametrize(
+    ("target", "sides"),
+    [
+        (14.93, [14.92]),
+        # Midway: either side reads 4 cm off.
+        (14.96, [14.92, 15.0]),
+        (14.99, [15.0]),
+    ],
+)
+def test_a_falling_step_takes_its_side_nearer_the_target(
+    target: float, sides: list[float]
+) -> None:
+    # Falls 1 per metre and steps down 8 cm at s = 5, from 15.00 to 14.92, as
+    # stop_line_distance_m does: each target is taken on the side nearer it.
+    def falling(s: float) -> float:
+        return 20.0 - s - (0.08 if s >= 5.0 else 0.0)
+
+    s = solve_along(falling, target, 0.0, 10.0, max_step=0.1)
+
+    assert s == pytest.approx(5.0, abs=1e-3)
+    assert any(falling(s) == pytest.approx(side, abs=1e-6) for side in sides)
+
+
 def test_a_step_is_a_jump_unless_the_caller_allows_it() -> None:
     # Unit-agnostic by default: any step over the target is a jump.
     with pytest.raises(ValueError, match="only where it jumps"):

@@ -483,6 +483,53 @@ class TestInitialOffsetWithALateFirstVertex:
         assert entity.actor.x == pytest.approx(10.5)
 
 
+class TestWhereAPlacedRunReportsItsEntity:
+    """``_path_position`` and ``_path_ahead`` of a ``POSITION`` run follow
+    where it places its entity: a timed or gated run by its clock, not the
+    distance an untimed one steps (#43)."""
+
+    @pytest.mark.parametrize("gated", [False, True], ids=["timed", "gated"])
+    def test_mid_run_it_is_where_it_was_placed(
+        self, entity: _Entity, gated: bool
+    ) -> None:
+        action = _route(
+            "npc1", _late_line(0.0, gated=gated), TrajectoryTiming(), speed=10.0
+        )
+        elapsed = _run(action, entity.actor, 1.0)
+        last = elapsed - _DT
+        # Placed 9.5 m along at 0.95 s (carried on to 10 m by the tick).
+        assert entity.actor.x == pytest.approx(10.0)
+        found = action._path_position(20.0, 0.0, last)
+        assert found is not None
+        assert found[0] == pytest.approx(20.0 - 9.5)
+        ahead = action._path_ahead(last)
+        assert ahead[0] == pytest.approx((9.5, 0.0))
+        assert ahead[-1] == pytest.approx((20.0, 0.0))
+
+    @pytest.mark.parametrize("gated", [False, True], ids=["timed", "gated"])
+    def test_waiting_at_the_offset_point_it_is_there(
+        self, entity: _Entity, gated: bool
+    ) -> None:
+        # The first vertex is due at 1.5 s: until then it waits 10 m along.
+        action = _route(
+            "npc1",
+            _late_line(1.0, gated=gated),
+            TrajectoryTiming(),
+            initial_distance_offset=10.0,
+            speed=10.0,
+        )
+        elapsed = _run(action, entity.actor, 0.5, start=0.5)
+        found = action._path_position(20.0, 0.0, elapsed - _DT)
+        assert found is not None
+        assert found[0] == pytest.approx(10.0)
+        elapsed = _run(action, entity.actor, 1.0, start=elapsed)
+        # On from it at 10 m/s since 1.5 s: 4.5 m on at 1.95 s.
+        assert entity.actor.x == pytest.approx(15.0)
+        found = action._path_position(20.0, 0.0, elapsed - _DT)
+        assert found is not None
+        assert found[0] == pytest.approx(20.0 - 14.5)
+
+
 class TestPositionWithoutTiming:
     def test_it_goes_at_the_speed_it_had(self, entity: _Entity) -> None:
         entity.actor.vx = entity.actor.speed = 4.0

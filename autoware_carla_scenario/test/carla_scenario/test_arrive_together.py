@@ -30,6 +30,8 @@ from autoware_carla_scenario import (
     RoutingAction,
     RoutingMode,
     Trajectory,
+    TrajectoryTimeCondition,
+    TrajectoryTiming,
     TrajectoryVertex,
 )
 from autoware_carla_scenario.action_state import ActionState
@@ -732,6 +734,59 @@ class TestClosedLoop:
         run = _loop(route, sync, car.actor, _partner(), 20.0)
         assert run.entity_at == pytest.approx(15.0, abs=1.5 * _DT)
         assert sync._partner_target_s == pytest.approx(150.0)
+
+    def test_a_partner_on_a_timed_placed_run_is_measured_along_it(
+        self, car: _Entity
+    ) -> None:
+        # The partner (npc2) replayed up CARLA +y at 10 m/s by a timed run
+        # in POSITION mode: 150 m short of its point, as the ego of the other
+        # closed loops, measured along the path it is placed on (#43).
+        partner = _Actor(x=100.0, y=-150.0, yaw=90.0)
+        partner.attributes = {"role_name": "npc2"}
+        register_entity("npc2", _Entity(partner))
+        try:
+            replay = RoutingAction(
+                "npc2",
+                trajectory=Trajectory(
+                    "replay",
+                    [
+                        TrajectoryVertex(
+                            CarlaWorldPose(100.0, -150.0, 0.0, yaw=90.0),
+                            TrajectoryTimeCondition(0.0),
+                        ),
+                        TrajectoryVertex(
+                            CarlaWorldPose(100.0, 50.0, 0.0, yaw=90.0),
+                            TrajectoryTimeCondition(20.0),
+                        ),
+                    ],
+                ),
+                time_reference=TrajectoryTiming(),
+                mode=RoutingMode.POSITION,
+            )
+            route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+            sync = _arrive(partner="npc2")
+            world = _Scene([car.actor, partner])
+            elapsed = 0.0
+            lefts: list[float] = []
+            entity_at: Optional[float] = None
+            for _ in range(int(round(20.0 / _DT))):
+                for action in (replay, route, sync):
+                    action.tick(world, elapsed)
+                progress = sync._partner_progress(world, elapsed)
+                assert progress is not None
+                lefts.append(progress[0])
+                car.actor.step(_DT, driven=False)
+                partner.step(_DT, driven=False)
+                elapsed += _DT
+                if entity_at is None and route._distance >= 100.0 - 1e-9:
+                    entity_at = elapsed
+            # Its distance left shrinks as it is placed on: 50 m on at 5 s.
+            assert lefts[0] == pytest.approx(150.0)
+            assert lefts[100] == pytest.approx(100.0)
+            assert entity_at == pytest.approx(15.0, abs=1.5 * _DT)
+            assert sync.state is ActionState.COMPLETE
+        finally:
+            unregister_entity("npc2")
 
 
 class TestWherePathsCross:

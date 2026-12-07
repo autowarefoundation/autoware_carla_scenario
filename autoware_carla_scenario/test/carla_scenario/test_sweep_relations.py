@@ -344,6 +344,61 @@ def test_a_case_the_relations_cannot_hold_for_is_dropped() -> None:
         expand_sweep(sweep, None, ["ego.spawn_s=12"], scenario="s")
 
 
+_SPEED = "scenario.speed"
+
+
+def _speeds(relation: str, speeds: list[int], **extra: Any) -> list[dict[str, float]]:
+    sweep = {
+        "constraints": {_SPEED: [{"type": "values", "values": speeds}], **extra},
+        "relations": [relation],
+    }
+    return [_values(case) for case in expand_sweep(sweep, None, scenario="s")]
+
+
+def test_a_case_whose_relation_divides_by_zero_is_dropped() -> None:
+    # holds() fails on a division by zero; Z3's x / 0 is any value, so the
+    # formula rules the divisor out (#44).
+    assert _speeds("100 / scenario.speed > 2", [0, 10]) == [{_SPEED: 10.0}]
+    solver = RelationSolver(parse_relations(["100 / scenario.speed > 2"]), {})
+    with pytest.raises(RelationsUnsatisfiable, match="scenario.speed=0"):
+        solver.check({_SPEED: 0.0})
+
+
+def test_a_relation_dividing_by_zero_drops_the_case_of_a_drawn_key() -> None:
+    cases = _speeds(
+        f"{_GAP} / scenario.speed > 2", [0, 10], **{_GAP: _uniform(1.0, 50.0)}
+    )
+    assert [case[_SPEED] for case in cases] == [10.0]
+    assert cases[0][_GAP] / 10.0 > 2
+    solver = RelationSolver(
+        parse_relations(["a.x / (a.x - a.x) > 0"]),
+        {"a.x": UniformDistribution(0.0, 10.0)},
+    )
+    with pytest.raises(RelationsUnsatisfiable):
+        solver.check()
+
+
+def test_or_short_circuits_a_division_by_zero_as_python_does() -> None:
+    relation = "scenario.speed == 0 or 100 / scenario.speed > 2"
+    assert parse_relation(relation, "r").holds({_SPEED: 0.0})
+    assert _speeds(relation, [0, 10, 100]) == [{_SPEED: 0.0}, {_SPEED: 10.0}]
+    # The other order evaluates the division first: it fails at 0.
+    relation = "100 / scenario.speed > 2 or scenario.speed == 0"
+    assert not parse_relation(relation, "r").holds({_SPEED: 0.0})
+    assert _speeds(relation, [0, 10, 100]) == [{_SPEED: 10.0}]
+    relation = "scenario.speed != 0 and 100 / scenario.speed > 2"
+    assert _speeds(relation, [0, 10, 100]) == [{_SPEED: 10.0}]
+
+
+def test_not_of_a_division_by_zero_still_fails() -> None:
+    relation = "not (100 / scenario.speed > 2)"
+    assert not parse_relation(relation, "r").holds({_SPEED: 0.0})
+    assert _speeds(relation, [0, 10, 100]) == [{_SPEED: 100.0}]
+    relation = "not (scenario.speed != 0 and 100 / scenario.speed > 2)"
+    assert parse_relation(relation, "r").holds({_SPEED: 0.0})
+    assert _speeds(relation, [0, 10, 100]) == [{_SPEED: 0.0}, {_SPEED: 100.0}]
+
+
 def test_a_constant_the_case_does_not_set_is_refused() -> None:
     sweep = {
         "constraints": {"a.x": _uniform(0.0, 10.0)},

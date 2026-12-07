@@ -38,7 +38,9 @@ An expression is made of keys (``a.b.c``), numbers, strings, ``True`` and
 ``< <= > >= == !=`` (chained too: ``0 < a < b``), ``in [...]`` and ``not in
 [...]`` (a list of literals), and ``and``, ``or``, ``not``; a bool key is a
 condition of its own.  ``< <= > >=`` and arithmetic take numbers; ``==``,
-``!=`` and ``in`` take two values of one type.  It is parsed, never run.
+``!=`` and ``in`` take two values of one type.  It is parsed, never run.  A
+division by zero fails the relation, and ``and`` and ``or`` short-circuit,
+as in Python.
 
 For each case the relations are handed to the SMT solver Z3
 (:class:`RelationSolver`):
@@ -668,7 +670,8 @@ def _z3_value(z3: Any, value: Any) -> Any:
 
 def _z3_term(z3: Any, tree: Any, env: Mapping[str, Any]) -> Any:
     """*tree* as a Z3 expression of its type; *env* maps a key to its Z3
-    variable or constant."""
+    variable or constant.  Z3's ``x / 0`` is a value it may choose freely:
+    :func:`_z3_defined` says when the term has no division by zero."""
     if isinstance(tree, _Lit):
         return _z3_value(z3, tree.value)
     if isinstance(tree, _Key):
@@ -690,6 +693,102 @@ def _z3_term(z3: Any, tree: Any, env: Mapping[str, Any]) -> Any:
     return _z3_formula(z3, tree, env)
 
 
+def _z3_all(z3: Any, parts: Sequence[Any]) -> Any:
+    """The conjunction of *parts*; true when there are none."""
+    if not parts:
+        return z3.BoolVal(True)
+    return parts[0] if len(parts) == 1 else z3.And(*parts)
+
+
+def _z3_any(z3: Any, parts: Sequence[Any]) -> Any:
+    """The disjunction of *parts*; false when there are none."""
+    if not parts:
+        return z3.BoolVal(False)
+    return parts[0] if len(parts) == 1 else z3.Or(*parts)
+
+
+def _z3_defined(z3: Any, tree: Any, env: Mapping[str, Any]) -> list[Any]:
+    """When evaluating term *tree* (:func:`_evaluate`) divides by nothing
+    that is zero: a condition per divisor (and per condition used as a
+    value), all of which must hold.  Every operand of a term is evaluated,
+    so a term is defined when all its operands are."""
+    if isinstance(tree, (_Lit, _Key)):
+        return []
+    if isinstance(tree, _Arith):
+        found = _z3_defined(z3, tree.left, env) + _z3_defined(z3, tree.right, env)
+        if tree.op == "/":
+            found.append(_z3_term(z3, tree.right, env) != 0)
+        return found
+    if isinstance(tree, _Call):
+        return [d for arg in tree.args for d in _z3_defined(z3, arg, env)]
+    # A condition used as a value: defined when it is true or false.
+    true, false = _z3_condition(z3, tree, env, relax=False)
+    return [z3.Or(true, false)]
+
+
+def _z3_condition(
+    z3: Any, tree: Any, env: Mapping[str, Any], *, relax: bool
+) -> tuple[Any, Any]:
+    """Condition *tree* as two Z3 booleans: when :func:`_evaluate` gives
+    true, and when it gives false.  Neither holds where it divides by zero
+    (:meth:`Relation.holds` fails): ``not`` swaps the two, and ``and`` and
+    ``or`` short-circuit as Python's do, so an operand after the one that
+    decides is not evaluated.  With *relax*, a comparison is its closure
+    (see :func:`_z3_formula`) and a division by zero is not ruled out: both
+    only add solutions, since each boolean is monotone in its comparisons."""
+    if isinstance(tree, _Not):
+        true, false = _z3_condition(z3, tree.operand, env, relax=relax)
+        return false, true
+    if isinstance(tree, _BoolOp):
+        parts = [_z3_condition(z3, o, env, relax=relax) for o in tree.operands]
+        # The operands before the deciding one evaluated to the other value.
+        deciding = 0 if tree.op == "or" else 1
+        settled = [
+            _z3_all(z3, [p[1 - deciding] for p in parts[:i]] + [part[deciding]])
+            for i, part in enumerate(parts)
+        ]
+        through = _z3_all(z3, [p[1 - deciding] for p in parts])
+        decided = _z3_any(z3, settled)
+        return (decided, through) if tree.op == "or" else (through, decided)
+    if isinstance(tree, (_Key, _Lit)):
+        # A bool key or literal.
+        value = _z3_term(z3, tree, env)
+        return value, z3.Not(value)
+    if isinstance(tree, _In):
+        item = _z3_term(z3, tree.item, env)
+        options = [_z3_value(z3, o.value) for o in tree.options]
+        member = z3.Or(*[item == o for o in options])
+        # Only a real's "not one of" is relaxed: a string's or bool's is exact.
+        if relax and z3.is_arith(item):
+            other = z3.BoolVal(True)
+        else:
+            other = z3.And(*[item != o for o in options])
+        sides = (other, member) if tree.negated else (member, other)
+        defined = [] if relax else _z3_defined(z3, tree.item, env)
+        return _z3_all(z3, [*defined, sides[0]]), _z3_all(z3, [*defined, sides[1]])
+    if isinstance(tree, _Compare):
+        left = _z3_term(z3, tree.left, env)
+        right = _z3_term(z3, tree.right, env)
+        defined = (
+            []
+            if relax
+            else _z3_defined(z3, tree.left, env) + _z3_defined(z3, tree.right, env)
+        )
+        results = []
+        for op in (tree.op, _NEGATED[tree.op]):
+            # Only a comparison of reals has a closure to relax to; one of
+            # strings or bools stays exact.
+            if relax and z3.is_arith(left):
+                relaxed = _RELAXED[op]
+                if relaxed is None:
+                    results.append(z3.BoolVal(True))
+                    continue
+                op = relaxed
+            results.append(_z3_all(z3, [*defined, _COMPARE[op](left, right)]))
+        return results[0], results[1]
+    raise TypeError(f"not a condition: {tree!r}")
+
+
 def _z3_formula(
     z3: Any,
     tree: Any,
@@ -698,45 +797,14 @@ def _z3_formula(
     negate: bool = False,
     relax: bool = False,
 ) -> Any:
-    """Condition *tree* as a Z3 boolean, negated if *negate* (pushed down to
-    the comparisons), and with every comparison replaced by its closure if
-    *relax* (``<`` by ``<=``, ``!=`` dropped): the set it describes then
-    holds the original's, and its bounds are the original's bounds, which
-    Z3's ``Optimize`` finds without infinitesimals."""
-    if isinstance(tree, _Not):
-        return _z3_formula(z3, tree.operand, env, negate=not negate, relax=relax)
-    if isinstance(tree, _BoolOp):
-        parts = [
-            _z3_formula(z3, o, env, negate=negate, relax=relax) for o in tree.operands
-        ]
-        conjunction = (tree.op == "and") != negate
-        return z3.And(*parts) if conjunction else z3.Or(*parts)
-    if isinstance(tree, _In):
-        item = _z3_term(z3, tree.item, env)
-        options = [_z3_value(z3, o.value) for o in tree.options]
-        if tree.negated == negate:
-            return z3.Or(*[item == o for o in options])
-        # Only a real's "not one of" is relaxed: a string's or bool's is exact.
-        if relax and z3.is_arith(item):
-            return z3.BoolVal(True)
-        return z3.And(*[item != o for o in options])
-    if isinstance(tree, _Compare):
-        op = _NEGATED[tree.op] if negate else tree.op
-        left = _z3_term(z3, tree.left, env)
-        right = _z3_term(z3, tree.right, env)
-        # Only a comparison of reals has a closure to relax to; one of
-        # strings or bools stays exact.
-        if relax and z3.is_arith(left):
-            relaxed = _RELAXED[op]
-            if relaxed is None:
-                return z3.BoolVal(True)
-            op = relaxed
-        return _COMPARE[op](left, right)
-    if isinstance(tree, (_Key, _Lit)):
-        # A bool key or literal.
-        value = _z3_term(z3, tree, env)
-        return z3.Not(value) if negate else value
-    raise TypeError(f"not a condition: {tree!r}")
+    """Condition *tree* as a Z3 boolean that holds exactly where
+    :meth:`Relation.holds` does (a division by zero fails it), or, if
+    *negate*, where it evaluates to false; with every comparison replaced
+    by its closure if *relax* (``<`` by ``<=``, ``!=`` dropped): the set it
+    describes then holds the original's, and its bounds are the original's
+    bounds, which Z3's ``Optimize`` finds without infinitesimals."""
+    true, false = _z3_condition(z3, tree, env, relax=relax)
+    return false if negate else true
 
 
 def _as_float(z3: Any, value: Any) -> float | None:
