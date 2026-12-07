@@ -1760,7 +1760,8 @@ class HilsBridge:
             # Unless a scenario's steps took it in already (:meth:`_catch_up`).
             self._catch_up()
         finally:
-            # A step that failed partway: its tick is never added later.
+            # A step that failed partway: its snapshot is never applied later
+            # (the next tick's difference from the last anchor covers its time).
             self._serving = None
         self._check_ego_wait()
         return True
