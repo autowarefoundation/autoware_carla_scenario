@@ -1407,8 +1407,9 @@ class TrajectoryRun(BaseAction):
 
         The point is projected onto the whole path (the nearest pass, on a
         path that passes it twice).  The entity is where the run has it:
-        ``POSITION`` mode, where this tick's step began (or begins, if the
-        run has not stepped on this tick yet), ``FOLLOW`` where the vehicle
+        ``POSITION`` mode, where its clock places it at *at* on a timed or
+        gated run, and otherwise where this tick's step began (or begins, if
+        the run has not stepped on this tick yet), ``FOLLOW`` where the vehicle
         or walker was last found on the path.  Metres left are negative once
         the point is passed; on a closed path a point less than 2 m behind
         counts as passed, one further behind as ahead on the next lap.  The
