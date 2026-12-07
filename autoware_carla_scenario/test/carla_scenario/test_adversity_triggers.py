@@ -270,6 +270,42 @@ def test_a_head_on_at_a_leader_coming_the_other_way(hairpin: MapFeatures) -> Non
     )
 
 
+def test_no_head_on_out_of_a_turn_at_a_leader_just_past_it(
+    hairpin: MapFeatures,
+) -> None:
+    """At the end of the U-turn B, a leader just into C goes the same way.
+
+    B starts eastbound and C westbound, 180 degrees apart, but where the two
+    vehicles are both lanelets run west: no head-on, though the agent would
+    still ignore its leader.
+    """
+    angle = math.pi / 2 - 0.3  # 1.5 m before B ends
+    scene = _scene(
+        hairpin,
+        _towards(
+            "ego",
+            30.0 + 5.0 * math.cos(angle),
+            5.0 + 5.0 * math.sin(angle),
+            angle + math.pi / 2,
+            10.0,
+        ),
+        _towards("ahead", 24.0, 10.0, math.pi, 2.0),
+    )
+    seen = scene.vehicle("ego")
+    assert seen.lane is not None and seen.lane.lanelet.id == 2
+    leader_lane = scene.lane_of("ahead")
+    assert leader_lane is not None and leader_lane.lanelet.id == 3
+    assert seen.leader is not None and seen.leader.name == "ahead"
+    assert ignore_leader(seen) is not None
+    assert head_on(seen, leader_lane) is None
+    assert (
+        adversity_command(
+            AdversityKind.HEAD_ON, scene, "ego", AdversityLocation.ANY, random.Random()
+        )
+        is None
+    )
+
+
 def test_no_head_on_at_a_leader_going_the_same_way(features: MapFeatures) -> None:
     scene = _scene(features, _car("ego", -40.0), _car("ahead", -25.0, speed=5.0))
     seen = scene.vehicle("ego")
