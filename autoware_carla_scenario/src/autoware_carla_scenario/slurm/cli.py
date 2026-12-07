@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
 
     Ctrl-C prints one line, not a traceback, and exits 130 (#2778).  ``wait``
     handles Ctrl-C itself, as before: it stops following the job (and, with
-    ``cancel_on_interrupt``, cancels the batch's jobs still in the queue) and
+    ``cancel_on_interrupt``, scancels every job the batch recorded) and
     says so."""
     try:
         return _main(argv)
