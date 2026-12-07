@@ -152,17 +152,20 @@ def test_a_vehicle_drives_on_smoothly_between_segments(
 def test_sumo_steps_every_step_interval_and_a_vehicle_moves_on_between(
     make: Callable[..., "SumoMesoscopicTraffic"],
 ) -> None:
-    """A step reads every vehicle back over TraCI: SUMO runs once every
-    ``step_interval_s``, and a vehicle moves on in its segment meanwhile."""
+    """A step reads every vehicle back over TraCI and runs the whole
+    network: SUMO steps by ``step_interval_s``, once every so often, and a
+    vehicle moves on in its segment meanwhile."""
     model = make(junction_control=False, step_interval_s=1.0)
     clock = _Clock(model)
     model.add("v", ["A0B0", "B0C0"], now=0.0, offset_m=10.0)
-    clock.run(STEP)  # the first call steps
-    assert model.time == pytest.approx(STEP)
     clock.run(0.9)
-    assert model.time == pytest.approx(STEP)  # not due before 1.1
+    assert model.time == 0.0  # SUMO's first step ends at 1 s
     clock.run(STEP)
-    assert model.time == pytest.approx(1.0 + STEP)
+    assert model.time == pytest.approx(1.0)
+    clock.run(0.9)
+    assert model.time == pytest.approx(1.0)
+    clock.run(STEP)
+    assert model.time == pytest.approx(2.0)
     clock.run(1.0)
     before = model.position("v", clock.now)[1]
     assert model.position("v", clock.now + 0.5)[1] > before
@@ -172,6 +175,35 @@ def test_sumo_steps_every_step_interval_and_a_vehicle_moves_on_between(
         if clock.arrived:
             break
     assert clock.arrived == ["v"]
+
+
+def test_a_vehicle_is_where_it_is_whatever_sumos_step(
+    make: Callable[..., "SumoMesoscopicTraffic"],
+) -> None:
+    """A vehicle seen in a new segment only at the end of SUMO's step is
+    taken to have entered it when it would have, at its speed, not then:
+    else it falls up to a step behind at every segment.  What is left is
+    SUMO's own: it puts a vehicle in at the end of the step it is added in,
+    up to a step later than SUMO stepping every tick does."""
+    fine = make(junction_control=False)
+    coarse = make(junction_control=False, step_interval_s=1.0)
+    clocks = [_Clock(fine), _Clock(coarse)]
+    for model in (fine, coarse):
+        model.add("v", ["A0B0", "B0C0"], now=0.0, offset_m=30.0)
+    gaps = []
+    for _ in range(20):
+        for clock in clocks:
+            clock.run(1.0)
+        (road_a, at_a), (road_b, at_b) = (
+            m.position("v", clocks[0].now) for m in (fine, coarse)
+        )
+        if road_a == road_b:
+            gaps.append(at_b - at_a)
+    speed = coarse.speed("v", clocks[1].now)
+    assert len(gaps) >= 15
+    # Behind by the step SUMO took to put it in, and no further as it goes.
+    assert all(-speed * 1.0 - 1.0 < g <= 0.5 for g in gaps)
+    assert max(gaps[3:]) - min(gaps[3:]) < 1.0
 
 
 def test_the_engine_passes_the_step_interval_on(grid: Path, tmp_path: Path) -> None:
@@ -194,9 +226,19 @@ def test_the_engine_passes_the_step_interval_on(grid: Path, tmp_path: Path) -> N
         )
     )
     try:
-        assert model._step_interval_s == 2.0  # type: ignore[attr-defined]
+        assert model._step_s == 2.0  # type: ignore[attr-defined]
     finally:
         model.close()
+
+
+def test_the_mesoscopic_step_is_a_whole_number_of_microscopic_steps() -> None:
+    from autoware_carla_scenario.traffic.sumo.mesosim import meso_step_length
+
+    assert meso_step_length(0.05, 0.5) == 0.5
+    assert meso_step_length(0.05, 0.52) == 0.5
+    assert meso_step_length(0.05, 0.0) == 0.05
+    assert meso_step_length(0.05, 0.01) == 0.05
+    assert meso_step_length(0.1, 0.25) == pytest.approx(0.2)
 
 
 def test_a_vehicle_at_the_end_of_its_route_arrives_and_leaves(

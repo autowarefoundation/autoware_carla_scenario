@@ -36,7 +36,7 @@ traffic:
       # engines"); sumo is only the default.
       engine: sumo
       segment_length_m: 20.0
-      # engine sumo: SUMO steps this often (simulated s; 0: every tick).
+      # engine sumo: SUMO's mesoscopic step (simulated s; 0: every tick).
       step_interval_s: 0.5
       headway_s: 1.5
       jam_spacing_m: 7.5

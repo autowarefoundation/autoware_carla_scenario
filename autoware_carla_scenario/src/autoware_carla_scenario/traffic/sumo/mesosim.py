@@ -31,10 +31,15 @@ What SUMO's mesoscopic model does not do, this module does around it:
   taken out of it, so they would stand on after it drove off.  A speed it
   is told to keep (above standing) takes it out and puts it back in at once,
   so the new speed holds from where it is rather than from the next segment.
-* **Stepping.** SUMO is stepped every ``step_interval_s`` simulated seconds,
-  not every tick: each step reads back every vehicle in it over TraCI, which
-  for a thousand of them costs more than the rest of a tick together.
-  Between two steps a vehicle moves on in its segment as above.
+* **Stepping.** SUMO runs with a step of ``step_interval_s`` (a whole
+  number of the microscopic steps), not the tick's, and is stepped once
+  every so often: each step reads back every vehicle in it over TraCI, and
+  SUMO's own step over a large network takes milliseconds, which for a
+  thousand vehicles cost more than the rest of a tick together -- every
+  tick, or all at once every interval when it ran at the tick's step.  Its
+  model is one of events (a vehicle leaving a segment), for which a step of
+  half a second or so is SUMO's usual.  Between two steps a vehicle moves
+  on in its segment as above.
 * **Signals.** The microscopic SUMO's signals are the run's (after CARLA's,
   when CARLA's are the authority); each step copies the ones that changed
   into this one, whose junction control (``--meso-junction-control``) then
@@ -119,6 +124,10 @@ class _Running:
     #: When it was first seen at the start of the segment, simulated seconds.
     segment_entered_s: float
     speed: float
+    #: When SUMO had it enter the segment, as near as its steps tell:
+    #: SUMO's own clock, which the next segment is reckoned from.  ``None``:
+    #: :attr:`segment_entered_s`.
+    sumo_entered_s: Optional[float] = None
 
 
 class SumoMesoscopicTraffic:
@@ -141,9 +150,10 @@ class SumoMesoscopicTraffic:
             *signal_states* every step.
         signal_states: The run's signal states, ``{tls id: state}``, read
             every step under *junction_control*.
-        step_interval_s: Simulated seconds between two steps of SUMO, which
-            :meth:`step` runs up to the time it is given once this much has
-            passed since the last; ``0``: at every call.
+        step_interval_s: SUMO's step, s, rounded to a whole number of
+            *step_length* (at least one): :meth:`step` runs SUMO up to the
+            last multiple of it at or before the time it is given.  ``0``:
+            *step_length*, every call.
         additional_files: Vehicle type files, so a vehicle keeps its type.
         log_file: Where SUMO writes its log.
         extra_args: More SUMO options.
@@ -184,9 +194,8 @@ class SumoMesoscopicTraffic:
         self._pushed_signals: dict[str, str] = {}
         #: The time SUMO has been stepped to: kept here, not asked each step.
         self._stepped_s = 0.0
-        self._step_interval_s = max(float(step_interval_s), 0.0)
-        #: When :meth:`step` next runs SUMO, simulated seconds.
-        self._step_due_s = -math.inf
+        #: SUMO's step, s: the times SUMO is stepped to are its multiples.
+        self._step_s = meso_step_length(step_length, step_interval_s)
         cmd = [
             binary,
             "-n",
@@ -198,7 +207,7 @@ class SumoMesoscopicTraffic:
             "--meso-junction-control",
             "true" if junction_control else "false",
             "--step-length",
-            f"{step_length:g}",
+            f"{self._step_s:g}",
             "--seed",
             str(seed),
             # A vehicle the backend put here waits as long as its road is full.
@@ -425,11 +434,8 @@ class SumoMesoscopicTraffic:
         running = self._running.get(vehicle_id)
         if running is None:
             return vehicle.link, vehicle.start_m
-        link = self._links.get(running.road)
-        length = link.length if link is not None else math.inf
-        segment = length / segment_count(length, self._segment_length_m)
         moved = running.speed * max(now - running.segment_entered_s, 0.0)
-        end = min(running.segment_start_m + segment, length)
+        end = self._segment_end(running)
         return running.road, max(min(running.segment_start_m + moved, end), 0.0)
 
     def speed(self, vehicle_id: str, now: float) -> float:  # noqa: ARG002 - the queue model's signature
@@ -442,25 +448,26 @@ class SumoMesoscopicTraffic:
     # ------------------------------------------------------------------
 
     def step(self, now: float) -> list[MesoVehicle]:
-        """Run SUMO up to *now*, once ``step_interval_s`` has passed since it
-        last ran; nothing until then.
+        """Run SUMO up to the last of its steps at or before *now*; nothing
+        when it is there already.
 
         Returns:
             The vehicles that reached the end of their route, which are out of
             the model now.
         """
-        if now < self._step_due_s - 1e-9:
+        target = round(math.floor(now / self._step_s + 1e-9) * self._step_s, 9)
+        if self._stepped_s >= target - 1e-9:
             return []
-        self._step_due_s = now + self._step_interval_s
         conn = self._conn
         if not self._vehicles:
             # Nothing to follow: SUMO is only kept in time, and the signals
             # catch up (their diff, _copy_signals) when a vehicle is back.
-            self._step_to(now)
+            self._step_to(target)
             return []
         if self._junction_control and self._signal_states is not None:
             self._copy_signals(self._signal_states())
-        self._step_to(now)
+        previous = self._stepped_s
+        self._step_to(target)
         # The class the connection raises: importing libsumo replaces
         # traci.exceptions' with its own (#2637).
         from traci.connection import TraCIException  # noqa: PLC0415
@@ -508,13 +515,23 @@ class SumoMesoscopicTraffic:
             before = self._running.get(vehicle_id)
             if before is None:
                 # SUMO puts a vehicle in at the start of the segment its
-                # offset is in: it goes on from the offset it was given.
-                entered = now
+                # offset is in, at the end of the step it departs in: it
+                # goes on from the offset it was given.
+                entered = target
                 if road == vehicle.link and offset <= vehicle.start_m and speed > 0.0:
-                    entered = now - (vehicle.start_m - offset) / speed
-                self._running[vehicle_id] = _Running(road, offset, entered, speed)
+                    entered = target - (vehicle.start_m - offset) / speed
+                self._running[vehicle_id] = _Running(
+                    road, offset, entered, speed, sumo_entered_s=target
+                )
             elif before.road != road or abs(before.segment_start_m - offset) > 1e-6:
-                self._running[vehicle_id] = _Running(road, offset, now, speed)
+                # Some time within the step SUMO just took: when, by SUMO's
+                # clock, it would have left the segment it was in at its
+                # speed -- stamped at the step's end, a vehicle would fall up
+                # to a step behind at every segment.
+                entered = min(max(self._segment_left_s(before), previous), target)
+                self._running[vehicle_id] = _Running(
+                    road, offset, entered, speed, sumo_entered_s=entered
+                )
             else:
                 before.speed = speed
         return arrived
@@ -522,6 +539,27 @@ class SumoMesoscopicTraffic:
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
+
+    def _segment_end(self, running: _Running) -> float:
+        """Where the segment *running* is in ends, metres along its road
+        (``inf`` on a road outside the model's links)."""
+        link = self._links.get(running.road)
+        length = link.length if link is not None else math.inf
+        segment = length / segment_count(length, self._segment_length_m)
+        return min(running.segment_start_m + segment, length)
+
+    def _segment_left_s(self, running: _Running) -> float:
+        """When, by SUMO's clock, *running* reaches the end of its segment at
+        its speed; ``inf`` when it stands, or never gets there."""
+        if running.speed <= 0.0:
+            return math.inf
+        entered = running.sumo_entered_s
+        if entered is None:
+            entered = running.segment_entered_s
+        return (
+            entered
+            + (self._segment_end(running) - running.segment_start_m) / running.speed
+        )
 
     def _step_to(self, now: float) -> None:
         if self._stepped_s < now - 1e-9:
@@ -770,6 +808,14 @@ class MesoRoads:
                 break
             route.append(rng.choice(outgoing))
         return route
+
+
+def meso_step_length(step_length: float, step_interval_s: float) -> float:
+    """The mesoscopic SUMO's step, s: *step_interval_s* rounded to a whole
+    number of *step_length* (the microscopic step, which the times it is
+    stepped to are multiples of), at least one."""
+    steps = max(int(round(max(step_interval_s, 0.0) / step_length)), 1)
+    return round(steps * step_length, 9)
 
 
 def _shape(lane: Any) -> tuple[list[tuple[float, float]], list[float]]:
