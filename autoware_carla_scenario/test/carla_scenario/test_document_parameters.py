@@ -618,6 +618,30 @@ def test_a_derived_value_outside_its_parameter_range_is_an_error() -> None:
     ]
 
 
+def test_a_derived_value_at_its_bound_after_float_rounding_is_in_range() -> None:
+    # 30 / 10 * 1.1 is 3.3000000000000003; the case writes 3.3.
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"][2].update({"min": 0, "max": 3.3})
+        raw["sweep"]["constraints"]["vut_speed_kmh"][0]["values"] = [10, 20, 30]
+        raw["sweep"]["derived"] = {"vut_width_m": "vut_speed_kmh / 10 * 1.1"}
+
+    assert 30 / 10 * 1.1 > 3.3
+    assert not any(p.startswith("sweep") for p, _ in _issues(_with(mutate)))
+
+
+def test_a_derived_value_over_its_bound_by_more_than_rounding_is_an_error() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"][2].update({"min": 0, "max": 3.3})
+        raw["sweep"]["constraints"]["vut_speed_kmh"][0]["values"] = [10, 20, 30]
+        raw["sweep"]["derived"] = {"vut_width_m": "vut_speed_kmh / 10 * 1.1 + 1e-8"}
+
+    errors = dict(_issues(_with(mutate)))
+    assert errors["sweep.derived.vut_width_m"] == (
+        "At vut_speed_kmh=30, impact_location_pct=-50: 3.30000001 is outside "
+        "vut_width_m's range [0, 3.3]."
+    )
+
+
 def test_a_derived_value_at_a_point_the_relations_drop_is_not_range_checked() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         # The distance is negative only at 10 km/h with a negative impact

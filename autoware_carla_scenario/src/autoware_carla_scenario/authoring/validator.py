@@ -2883,6 +2883,7 @@ def _check_document_sweep(
         parse_distribution,
     )
     from ..sweeper.grid import parse_grid  # noqa: PLC0415
+    from ..sweeper.grid_text import number_text  # noqa: PLC0415
     from ..sweeper.relations import (  # noqa: PLC0415
         Relation,
         parse_relation,
@@ -3005,8 +3006,9 @@ def _check_document_sweep(
         return [], derived_reads
     # A derived key reads only enumerated values, earlier derived keys and
     # the defaults -- never a drawn one, which parse_grid refuses -- so the
-    # combinations hold every value it takes: each is checked against its
-    # parameter's range, as a constraint's values are, once per key.
+    # combinations hold every value it takes: each, as the case writes it,
+    # is checked against its parameter's range, as a constraint's values
+    # are, once per key.
     outside_derived: set[str] = set()
     for pairs in combos:
         point = dict(defaults)
@@ -3022,12 +3024,15 @@ def _check_document_sweep(
             if key not in grid.derived or key in outside_derived:
                 continue
             parameter = document.parameter(key)
-            if parameter is None or _in_range(parameter, value):
+            # The value the case's override writes, rounded to 1e-9: 3.3,
+            # not 3.3000000000000003 (sweeper.expand).
+            written = number_text(value)
+            if parameter is None or _in_range(parameter, float(written)):
                 continue
             outside_derived.add(key)
             out.error(
                 f"sweep.derived.{key}",
-                f"At {inputs or 'the defaults'}: {value:g} is outside {key}'s "
+                f"At {inputs or 'the defaults'}: {written} is outside {key}'s "
                 f"range {_range_shown(parameter)}.",
             )
     if grid.enumerated and not points:
