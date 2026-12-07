@@ -8,6 +8,7 @@ None of them needs a simulator; the SUMO backend's use of all three is in
 from __future__ import annotations
 
 import math
+import random
 import re
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -659,7 +660,9 @@ def test_a_vehicle_added_to_a_jam_takes_its_place_by_where_the_others_stand() ->
     # Compared with where the others would drive freely -- the road's end,
     # every one of them -- D went to the back, 17.5 m behind where it was put
     # and behind a2, which stands 10 m behind it (#2928).  a0 and a1 fill the
-    # road up to 92.5 m less a jam spacing, so D goes in behind them.
+    # road up to 92.5 m less a jam spacing, so D goes in behind them -- and
+    # waits where it was put, with a2 where it stood: held a jam spacing
+    # behind the one ahead, D went back to 85 m and pushed a2 back to 77.5 m.
     model = MesoscopicTraffic(
         {"a": MesoLink("a", 100.0, 1, 10.0), "b": MesoLink("b", 15.0, 1, 10.0)},
         jam_spacing_m=7.5,
@@ -673,8 +676,116 @@ def test_a_vehicle_added_to_a_jam_takes_its_place_by_where_the_others_stand() ->
     assert stand == [pytest.approx(100.0), pytest.approx(92.5), pytest.approx(85.0)]
     model.add("D", ["a", "b"], now=5.0, offset_m=95.0)
     assert model._queues["a"].vehicles == ["a0", "a1", "D", "a2"]
-    assert model.position("D", 5.0) == ("a", pytest.approx(85.0))
-    assert model.position("a2", 5.0) == ("a", pytest.approx(77.5))
+    assert model.position("D", 5.0) == ("a", pytest.approx(95.0))
+    assert model.speed("D", 5.0) == 0.0
+    assert model.position("a2", 5.0) == ("a", pytest.approx(85.0))
+    assert model.position("D", 10.0) == ("a", pytest.approx(95.0))
+    assert model.position("a2", 10.0) == ("a", pytest.approx(87.5))
+
+
+def test_a_vehicle_added_ahead_of_one_standing_just_behind_does_not_push_it_back() -> (
+    None
+):
+    # Held a jam spacing behind A, put 3 m ahead of it, B went 4.5 m back.
+    model = MesoscopicTraffic({"r": MesoLink("r", 200.0, 1, 20.0)}, jam_spacing_m=7.5)
+    model.add("B", ["r"], now=0.0, offset_m=50.0, speed_cap=0.0)
+    assert model.position("B", 1.0) == ("r", pytest.approx(50.0))
+    model.add("A", ["r"], now=1.0, offset_m=53.0, speed_cap=0.0)
+    assert model._queues["r"].vehicles == ["A", "B"]
+    assert model.position("A", 1.0) == ("r", pytest.approx(53.0))
+    assert model.position("B", 1.0) == ("r", pytest.approx(50.0))
+    # Told to drive again, B drives on behind A from where it stood.
+    model.set_speed_cap("A", None, now=2.0)
+    model.set_speed_cap("B", None, now=2.0)
+    assert model.position("B", 2.0) == ("r", pytest.approx(50.0))
+    assert model.position("B", 3.0) == ("r", pytest.approx(65.5))
+
+
+def test_a_vehicle_leaving_a_road_of_two_lanes_moves_none_of_the_others_back() -> None:
+    # Held by whichever vehicle had moved up to two places ahead -- the slow
+    # A instead of B --, D went back from 92.5 m to 2.5 m when B went back to
+    # CARLA.
+    model = MesoscopicTraffic({"r": MesoLink("r", 200.0, 2, 20.0)}, jam_spacing_m=7.5)
+    model.add("A", ["r"], now=0.0, max_speed=2.0)
+    for name in ("B", "C", "D"):
+        model.add(name, ["r"], now=0.0, max_speed=20.0)
+    assert [model.position(v, 5.0)[1] for v in "ABCD"] == [
+        pytest.approx(10.0),
+        pytest.approx(100.0),
+        pytest.approx(2.5),
+        pytest.approx(92.5),
+    ]
+    model.remove("B")
+    assert [model.position(v, 5.0)[1] for v in "ACD"] == [
+        pytest.approx(10.0),
+        pytest.approx(2.5),
+        pytest.approx(92.5),
+    ]
+    # C, the second now, drives on from where it was held, at its own speed;
+    # D waits where it is until there is room behind A.
+    assert [model.position(v, 5.1)[1] for v in "ACD"] == [
+        pytest.approx(10.2),
+        pytest.approx(4.5),
+        pytest.approx(92.5),
+    ]
+    assert model.speed("D", 5.1) == 0.0
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_queue_never_moves_a_vehicle_back(seed: int) -> None:
+    # Random adds, removes and steps: a vehicle is where it was put, an add
+    # or a remove moves none of the others, and a step moves none back, nor
+    # forward faster than the road's speed unless a vehicle left the road.
+    rng = random.Random(seed)
+    lanes = (1, 2, 3)[seed % 3]
+    links = {
+        name: MesoLink(name, rng.uniform(60.0, 250.0), lanes, rng.uniform(8.0, 25.0))
+        for name in ("a", "b")
+    }
+    model = MesoscopicTraffic(links, jam_spacing_m=7.5)
+    routes = (["a", "b"], ["a"], ["b"])
+    t = 0.0
+    added = 0
+
+    def where() -> dict[str, tuple[str, float]]:
+        return {v: model.position(v, t) for v in model}
+
+    last = where()
+    for _ in range(300):
+        roll = rng.random()
+        if roll < 0.15:
+            added += 1
+            name = f"v{added}"
+            vehicle = model.add(
+                name,
+                rng.choice(routes),
+                now=t,
+                offset_m=rng.choice((0.0, rng.uniform(0.0, 250.0))),
+                max_speed=rng.choice((rng.uniform(1.0, 30.0), 30.0)),
+                speed_cap=rng.choice((None, None, None, 0.0)),
+            )
+            now = where()
+            assert now[name][1] == pytest.approx(vehicle.start_m)
+            for other, place in last.items():
+                assert now[other] == (place[0], pytest.approx(place[1]))
+        elif roll < 0.25 and len(model):
+            model.remove(rng.choice(list(model)))
+            now = where()
+            for other, place in now.items():
+                assert place == (last[other][0], pytest.approx(last[other][1]))
+        else:
+            heads = {k: q.vehicles[0] for k, q in model._queues.items() if q.vehicles}
+            t = round(t + 0.1, 6)
+            model.step(t)
+            now = where()
+            for name, (link, offset) in now.items():
+                if name not in last or last[name][0] != link:
+                    continue
+                assert offset >= last[name][1] - 1e-9
+                head = heads.get(link, "")
+                if head in model and model.vehicle(head).link == link:
+                    assert offset - last[name][1] <= links[link].speed * 0.1 + 1e-6
+        last = now
 
 
 def test_a_red_light_holds_a_vehicle_at_the_end_of_its_road() -> None:
