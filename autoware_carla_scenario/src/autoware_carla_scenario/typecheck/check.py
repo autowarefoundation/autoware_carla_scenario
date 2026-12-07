@@ -523,8 +523,9 @@ class TypeCheckResult:
     #: What the check left unchecked and why; none fails it.  Last, so the
     #: fields before it keep their positions.
     warnings: list[Diagnostic] = field(default_factory=list)
-    #: The verdict is one an earlier run kept (the library check's cache
-    #: hit); :attr:`seconds` is then the time this run took, not the compile's.
+    #: The verdict, or Codon's part of it, is one an earlier run kept (a cache
+    #: hit); in the library check, :attr:`seconds` is then the time this run
+    #: took, not the compile's.
     cached: bool = False
     #: Codon was killed from outside (SIGKILL: the out-of-memory killer), with
     #: :attr:`crashed`: no verdict at all, so, like a compile that timed out,
@@ -3067,7 +3068,8 @@ def _toolchain_digest(tc: Toolchain) -> str:
 def _checker_digest() -> str:
     """The checker's own Python (this subpackage): what writes the workspace
     Codon compiles and reads its output. It imports nothing else of the
-    package that a verdict depends on."""
+    package that a verdict depends on. What else the library check's rewrite
+    reads is in its keys by :func:`_library_inputs`."""
     root = Path(__file__).resolve().parent
     digest = hashlib.sha256()
     _tree_digest(digest, [*root.rglob("*.py"), *root.rglob("*.pyi")], root)
@@ -3152,7 +3154,7 @@ def _compiled_once(
     """
     kept = _cached(compile_key, sources)
     if kept is not None:
-        return dataclasses.replace(kept, scenario=name)
+        return dataclasses.replace(kept, scenario=name, cached=True)
     result = compile()
     if result is not None and result.ok and not result.diagnostics:
         _store(compile_key, result, sources)
@@ -4312,6 +4314,25 @@ def _library_dependencies(
     return sorted(found)
 
 
+def _library_inputs(names: list[str], every: dict[str, Path]) -> str:
+    """What :func:`_library_files` and the library workspace read besides
+    the modules' text and the checker's code, for the keys of the library
+    check (#457): the package's module names, which tell a submodule from a
+    name in an import, and the :mod:`.library` lists of the modules, which
+    tests change at run time."""
+    return json.dumps(
+        {
+            "package": sorted(every),
+            "uncalled": {name: _uncalled(name) for name in names},
+            "modelled": {
+                name: sorted(MODELLED_IMPORTS.get(name, ())) for name in names
+            },
+            "replaced": {model: sorted(m) for model, m in REPLACED_MODELS.items()},
+        },
+        sort_keys=True,
+    )
+
+
 def _library_files(
     names: list[str], sources: _Sources, every: dict[str, Path]
 ) -> list[_LibraryFile]:
@@ -4674,12 +4695,14 @@ def typecheck_library(
             logger.debug("%s does not import: its classes are not checked", name)
     sources.problems += _class_problems(sources, library=True)
     driver = render_library_driver(names)
-    # Keyed by the driver, which names every module, and not by the rewritten
-    # modules (_library_files): the rewrite is made of the modules' text and
-    # the checker, which both keys hold, and it takes longer than a hit (#457).
+    # Keyed by the driver, which names every module, and what the rewrite
+    # reads besides the modules and the checker (_library_inputs), not by the
+    # rewritten modules (_library_files): the rewrite takes longer than a
+    # hit (#457).
+    program = driver.source + _library_inputs(names, every)
     try:
-        key = _cache_key(toolchain, codon_path, sources, driver.source)
-        compile_key = _compile_key(toolchain, codon_path, sources, driver.source)
+        key = _cache_key(toolchain, codon_path, sources, program)
+        compile_key = _compile_key(toolchain, codon_path, sources, program)
     except ToolchainError as exc:  # its version no longer answers (#2249)
         return TypeCheckResult(title, ok=True, skipped=f"no Codon compiler: {exc}")
     cached = _cached(key, sources)
@@ -4718,6 +4741,9 @@ def typecheck_library(
             return _timed_out(title, timeout)
         # Codon unwraps an Optional in the framework's modules as it does in a
         # scenario's, so they get the scenario's None check too (#277).
-        return _none_checked(key, result, sources, none_check)
+        checked = _none_checked(key, result, sources, none_check)
+        if checked.cached:  # the compile was kept: the time is this run's
+            checked = dataclasses.replace(checked, seconds=time.monotonic() - started)
+        return checked
     finally:
         none_check.stop()  # read, or not wanted (#2193)

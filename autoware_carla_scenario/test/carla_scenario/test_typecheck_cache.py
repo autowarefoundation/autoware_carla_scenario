@@ -769,7 +769,8 @@ def test_an_edit_to_the_framework_runs_only_the_none_check_again(
     assert library_run.run().ok
     library_run.edit_the_framework()
     again = library_run.run()
-    assert again.ok
+    assert again.ok and again.cached
+    assert again.seconds < 13.2, "this run's time, not the kept compile's"
     assert (library_run.compiles, library_run.none_checks) == (1, 2)
     library_run.run()  # the new full key is a hit
     assert (library_run.compiles, library_run.none_checks) == (1, 2)
@@ -789,6 +790,29 @@ def test_a_failed_compile_is_compiled_again_after_an_edit_to_the_framework(
     library_run.edit_the_framework()
     assert not library_run.run().ok
     assert library_run.compiles == 2
+
+
+def test_the_library_keys_hold_what_the_rewrite_reads_beside_the_modules(
+    library_run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#457: the keys hold the driver, not the rewritten modules, so they
+    hold what else the rewrite reads: an UNCALLED entry (tests add them at
+    run time) and the package's module names (a removed module turns an
+    import of it into one through the model)."""
+    library_run.run()
+    monkeypatch.setitem(
+        check.UNCALLED, "autoware_carla_scenario.coordinate.frames.f", "a test"
+    )
+    library_run.run()
+    assert library_run.compiles == 2
+    every = check.package_modules()
+    monkeypatch.setattr(
+        check,
+        "package_modules",
+        lambda: {**every, "autoware_carla_scenario.new_module": Path("/new.py")},
+    )
+    library_run.run()
+    assert library_run.compiles == 3
 
 
 def test_a_full_hit_marks_the_compile_as_used(
