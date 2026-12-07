@@ -1066,11 +1066,11 @@ def test_across_a_junction_lane_has_no_lane_boundary(fixture_map: Any) -> None:
 
 
 def test_turned_off_its_junction_lane_is_still_measured(fixture_map: Any) -> None:
-    """The ego turned 40 degrees off connector 565 where it starts, over
-    connector 566, which turns about 50 degrees from its axis: its own lane
-    runs within 45 degrees of it, and it is measured against that, not read
-    as following no lane, however little closer than 566 its lane runs."""
-    waypoint = min(_along_lane(fixture_map, 565, 1), key=lambda w: abs(w.s))
+    """The ego turned 40 degrees off connector 670 where it starts, over the
+    end of road 300, whose lane turns about 60 degrees from its axis: its own
+    lane runs within 45 degrees of it, and it is measured against that, not
+    read as following no lane."""
+    waypoint = min(_along_lane(fixture_map, 670, 1), key=lambda w: abs(w.s))
     # 0.2 m into its lane: on its centre, the box's front corner is on the
     # road's outer edge, where a centimetre puts it off the road.
     frames = _across(waypoint, [-0.2], yaw=40.0)
