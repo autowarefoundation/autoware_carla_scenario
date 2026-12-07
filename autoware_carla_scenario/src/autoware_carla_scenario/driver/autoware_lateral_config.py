@@ -249,6 +249,8 @@ class TsoParams:
     w_dr: float = 10.0
     term: float = 2.5
     j_max: float = 5.0
+    #: The jerk's lower bound (``min_jerk_mps3``; ``-j_max`` when a file omits it).
+    j_min: float = -5.0
     dr_max: float = 1.0
     a_min: float = -4.0
     a_max: float = 3.0
