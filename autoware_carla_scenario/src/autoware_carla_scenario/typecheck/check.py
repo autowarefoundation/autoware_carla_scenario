@@ -1151,7 +1151,8 @@ _VARIADIC_LIMITS = (
     (
         re.compile(r"cannot import name '\w+' from 'sys'"),
         "the check models only argv, stdin, stdout, stderr, exit, maxsize, "
-        'platform and executable of sys (docs/typecheck.md, "sys" among the '
+        "platform, executable, prefix and base_prefix of sys "
+        '(docs/typecheck.md, "sys" among the '
         "shims): if CPython's sys has it, it is not modelled",
     ),
     (
