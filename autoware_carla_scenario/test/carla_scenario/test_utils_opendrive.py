@@ -263,3 +263,65 @@ def test_no_connection_of_the_fixture_map_skips_a_connecting_road() -> None:
                 junction.get("id"),
                 connection.attrib,
             )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            '<signal id="1" country="" type="1000001" s="0"/>',
+            '<signal id="1" type="1000001" s="0"/>',
+            id="empty-country",
+        ),
+        pytest.param(
+            '<signal\n  id="1"\n  country=""\n/>',
+            '<signal\n  id="1"\n/>',
+            id="multi-line-signal",
+        ),
+        pytest.param(
+            '<signal id="1" country="DEU"/>',
+            '<signal id="1" country="DEU"/>',
+            id="country-given",
+        ),
+        pytest.param(
+            '<signalReference id="1" country=""/><signals country=""/>',
+            '<signalReference id="1" country=""/><signals country=""/>',
+            id="other-tags",
+        ),
+    ],
+)
+def test_a_signal_with_an_empty_country_loses_it(text: str, expected: str) -> None:
+    """Town13's 4431 signals carry ``country=""``, which roadgen's enum
+    refuses the whole document for."""
+    assert sanitize_opendrive(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "<parkingSpace><marking/></parkingSpace>",
+            '<parkingSpace access="all"><marking/></parkingSpace>',
+            id="bare",
+        ),
+        pytest.param(
+            '<parkingSpace restrictions="x"/>',
+            '<parkingSpace access="all" restrictions="x"/>',
+            id="with-attributes",
+        ),
+        pytest.param(
+            '<parkingSpace access="women"/>',
+            '<parkingSpace access="women"/>',
+            id="access-given",
+        ),
+        pytest.param(
+            '<parkingSpaces><parkingSpaceX access=""/></parkingSpaces>',
+            '<parkingSpaces><parkingSpaceX access=""/></parkingSpaces>',
+            id="other-tags",
+        ),
+    ],
+)
+def test_a_parking_space_without_access_gets_all(text: str, expected: str) -> None:
+    """Town13's 22681 ``<parkingSpace>`` elements have no ``access``, which
+    roadgen requires."""
+    assert sanitize_opendrive(text) == expected

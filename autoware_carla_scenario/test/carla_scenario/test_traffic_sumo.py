@@ -1480,6 +1480,74 @@ def test_a_netconvert_that_does_not_finish_is_a_backend_error(
     assert [p.name for p in (tmp_path / "cache").iterdir()] == []  # cleaned up
 
 
+class _RefusingRoadgen:
+    """roadgen, refusing every map as it refused Town13's junctions."""
+
+    @staticmethod
+    def read_opendrive(path: str) -> Any:
+        raise ValueError(
+            "the map failed validation (2 issues):\n"
+            "  - connection connection/1/a/b joins lanes that are 0.79 m apart\n"
+            "  - connection connection/2/c/d joins lanes that are 0.12 m apart"
+        )
+
+
+@needs_sumo
+def test_a_map_roadgen_refuses_is_imported_by_netconvert(
+    crossroads: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Town13's geometry fails roadgen's validation; netconvert's own
+    OpenDRIVE import builds its network, without roadgen's traces."""
+    import sys
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.traffic.sumo.network import SignalTable
+
+    monkeypatch.setitem(sys.modules, "roadgen", _RefusingRoadgen)
+    with caplog.at_level("WARNING", logger=network_module.__name__):
+        network = network_module.build_network(
+            crossroads.read_text(), tmp_path / "cache", 2.5
+        )
+    assert network.net_file.is_file()
+    assert "<edge" in network.net_file.read_text()
+    # Matched by position, as a net_path network is.
+    assert SignalTable.load(network) is None
+    [warning] = [r.getMessage() for r in caplog.records]
+    assert warning.startswith(
+        "roadgen could not convert the map (the map failed validation "
+        "(2 issues):); building the SUMO network with netconvert's own "
+        "OpenDRIVE import instead (curve_lateral_acceleration: roadgen's, "
+        "not applied)"
+    ), warning
+    # Cached like any other.
+    assert (
+        network_module.build_network(crossroads.read_text(), tmp_path / "cache", 2.5)
+        == network
+    )
+
+
+@needs_sumo
+def test_a_map_neither_converts_says_both_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    monkeypatch.setitem(sys.modules, "roadgen", _RefusingRoadgen)
+    with pytest.raises(
+        TrafficBackendError,
+        match=r"^roadgen could not convert the map \(the map failed validation "
+        r"\(2 issues\):\), and neither could netconvert \(1\)",
+    ):
+        network_module.build_network("<OpenDRIVE>not a map", tmp_path / "cache")
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == []  # cleaned up
+
+
 @needs_sumo
 def test_a_cached_network_is_one_of_the_same_sanitized_map_and_netconvert(
     crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
