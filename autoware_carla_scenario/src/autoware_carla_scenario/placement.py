@@ -106,7 +106,9 @@ def _narrow(
     vehicle ahead changes, a stop line is passed) rather than crossing it,
     and :func:`solve_along` keeps scanning for a real crossing.  Across a
     smaller step the side nearer the target is taken, either end of the
-    bracket included.
+    bracket included.  Whatever the step, a point -- either end of the
+    bracket included -- that reads within the loose tolerance of *target*
+    is taken rather than refused as a jump.
     """
     below = low_value < target
     # Both ends are candidates: across a small step the target may lie nearer
@@ -162,6 +164,9 @@ def solve_along(
     jump, and the scan goes on -- unless the step is no larger than
     *max_step* (in the measure's unit; none by default): then the side of
     it nearer *target* is taken, which reads up to ``max_step / 2`` off it.
+    Whatever the step, a side of it that reads within
+    :data:`_LOOSE_TOLERANCE_FACTOR` times *tolerance* of *target* is taken
+    too, rather than scanned past.
 
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The

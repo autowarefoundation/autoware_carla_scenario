@@ -123,8 +123,18 @@ def test_a_target_in_the_upper_half_of_a_rising_step_takes_its_top(
     assert abs(rising(s) - target) <= 0.02 + 1e-9
 
 
-@pytest.mark.parametrize("target", [14.93, 14.96, 14.99])
-def test_a_falling_step_takes_its_side_nearer_the_target(target: float) -> None:
+@pytest.mark.parametrize(
+    ("target", "sides"),
+    [
+        (14.93, [14.92]),
+        # Midway: either side reads 4 cm off.
+        (14.96, [14.92, 15.0]),
+        (14.99, [15.0]),
+    ],
+)
+def test_a_falling_step_takes_its_side_nearer_the_target(
+    target: float, sides: list[float]
+) -> None:
     # Falls 1 per metre and steps down 8 cm at s = 5, from 15.00 to 14.92, as
     # stop_line_distance_m does: each target is taken on the side nearer it.
     def falling(s: float) -> float:
@@ -133,7 +143,7 @@ def test_a_falling_step_takes_its_side_nearer_the_target(target: float) -> None:
     s = solve_along(falling, target, 0.0, 10.0, max_step=0.1)
 
     assert s == pytest.approx(5.0, abs=1e-3)
-    assert abs(falling(s) - target) <= 0.04 + 1e-9
+    assert any(falling(s) == pytest.approx(side, abs=1e-6) for side in sides)
 
 
 def test_a_step_is_a_jump_unless_the_caller_allows_it() -> None:
