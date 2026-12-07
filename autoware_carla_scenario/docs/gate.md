@@ -536,7 +536,12 @@ paths and a comparison per scenario (`comparisons`): `passed` (the candidate's g
 both verdicts, each criterion's `change` and `delta` (candidate less
 baseline), the `newly_failing` and `fixed` cases, and the `warnings`: the
 baseline verdict's (each prefixed `baseline: `), then the candidate verdict's
-(`candidate: `), then the comparison's own.
+(`candidate: `), then the comparison's own. With nothing to judge (no
+record, every record unreadable, or no record of the scenario asked for with
+`--scenario`/`--document`) both outputs are still written, the `verdicts` or
+`comparisons` empty, and the run exits `2`. A run refused before judging (a
+bad `--document`, an unrecorded batch without `--allow-unrecorded`, an
+unreadable batch summary, manifest or sweep plan) writes neither.
 
 Either way it also holds, after those:
 
