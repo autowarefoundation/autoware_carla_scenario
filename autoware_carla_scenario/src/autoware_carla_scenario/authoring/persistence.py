@@ -42,8 +42,9 @@ _INT_PATTERN = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
 #: YAML 1.2's core-schema floats: a dot, an exponent or both, the exponent's
 #: sign optional (``1e3``, ``2e-3``, ``5E2``, ``1.0e+3``, ``.5``, ``1.``), as
 #: OmegaConf reads them, so a sweep value reads the same in a document as in a
-#: Hydra config.  No sexagesimal form (``1:30.5``) and no underscores, which
-#: YAML 1.1 has and YAML 1.2 does not.  A plain integer matches too, but
+#: Hydra config -- except with underscores (``1_0e3``), which OmegaConf reads
+#: as a number and this pattern leaves text.  No sexagesimal form
+#: (``1:30.5``) and no underscores, which YAML 1.1 has and YAML 1.2 does not.  A plain integer matches too, but
 #: :data:`_INT_PATTERN` is tried first.
 _FLOAT_PATTERN = re.compile(
     r"""^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?
@@ -79,8 +80,9 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     a sexagesimal float (``1:30.5``) and a number written with underscores or
     ``0b``.  Floats are YAML 1.2's as well: an exponent needs neither a dot
     nor a sign, so ``1e1`` is 10.0, as OmegaConf reads it, where YAML 1.1 read
-    it as text -- which reached a sweep's ``values`` unconverted.  Nulls and
-    timestamps resolve as before.
+    it as text -- which reached a sweep's ``values`` unconverted.  Underscores
+    are the exception: OmegaConf reads ``1_0e3`` as a number, this loader as
+    text.  Nulls and timestamps resolve as before.
 
     A mapping that names a key twice is refused (#2771) with a
     :class:`DuplicateKeyError` that gives both places' lines and columns: PyYAML

@@ -1264,13 +1264,14 @@ a phase's `off` may be written unquoted. A `bool` field still takes `yes` /
 Integers are YAML 1.2's too: decimal, `0o17` and `0x1F`. A leading zero is
 still decimal (`road_id: 010` is 10, `lanelet_id: 0123` is 123, where YAML 1.1
 read octal 8 and 83), and colons make no base-60 number (`1:30` is text, not
-90); nor do underscores or `0b`. Floats are YAML 1.2's as well, as Hydra
-(OmegaConf) reads them: an exponent needs neither a dot nor a sign, so `1e1`,
-`2e-3` and `5E2` are numbers -- a sweep's `values: [1e1, 2e1]` reads as in a
-Hydra config -- where YAML 1.1 read them as text. A mapping may not give a key twice: a second
-`trigger:` or `fail:` would otherwise replace the first without a word, so the
-document is refused with both places' lines and columns, and the editor's
-draft list skips such a file with a warning in the server log.
+90); nor do underscores or `0b`. Floats are YAML 1.2's as well: an exponent
+needs neither a dot nor a sign, so `1e1`, `2e-3` and `5E2` are numbers, where
+YAML 1.1 read them as text, and a sweep's `values: [1e1, 2e1]` reads as in a
+Hydra config. Underscores are the exception: Hydra (OmegaConf) reads `1_0e3`
+as a number, a document keeps it as text. A mapping may not give a key twice:
+a second `trigger:` or `fail:` would otherwise replace the first without a
+word, so the document is refused with both places' lines and columns, and the
+editor's draft list skips such a file with a warning in the server log.
 
 **Export Wheelhouse** produces a `.zip` **the browser downloads**, holding every
 wheel the scenario needs:
