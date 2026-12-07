@@ -76,7 +76,7 @@ import numpy as np
 
 from ..canvas import use_canvas
 from ..constants import FIXED_DELTA_SECONDS
-from ..entity_role import find_actor_in_world
+from ..entity_role import find_actor_in_list, find_actor_in_world
 from ..sensor.base import put_dropping_oldest
 from .config import DeviceSpec, HilsConfig, MessageSpec, SensorSpec, StepSpec
 from .link import Event, RunnerLink
@@ -859,6 +859,12 @@ class HilsBridge:
         #: for a test's event without a number, or one the ego appearing
         #: started, which forwards nothing.
         self._run_conn: Optional[int] = None
+        #: Whether the scenario is a run's: its ``start`` began it (on
+        #: :attr:`_run_conn`), rather than the ego appearing.  Only that
+        #: run's connection going away ends it: a connection that sent no
+        #: ``start`` (a health check, say) leaves a scenario the ego started
+        #: running.
+        self._run_scenario = False
         #: The ECUs' command fields merged, and how many times they changed
         #: (under :attr:`_command_lock`, which is never held while sending).
         self._command: Dict[str, float] = {}
@@ -1330,6 +1336,7 @@ class HilsBridge:
             # A command being sent finishes first: none follows ``ended``.
             self._forwarding = False
             self._run_conn = None
+        self._run_scenario = False
         for sensor_device in self._sensors:
             try:
                 sensor_device.detach()
@@ -1570,7 +1577,11 @@ class HilsBridge:
             return
         if kind == "gone":
             self._session = False
-            if self._active:
+            if (
+                self._active
+                and self._run_scenario
+                and (conn is None or self._run_conn is None or conn == self._run_conn)
+            ):
                 logger.warning("the run went away during its scenario")
                 self._finish()
             return
@@ -1628,6 +1639,7 @@ class HilsBridge:
                 {"type": "error", "message": f"no ego with actor id {ego_id}"},
             )
             return
+        self._run_scenario = True
         try:
             self._begin(ego, str(message.get("scenario", "")))
         except HilsStepError as exc:
@@ -1654,11 +1666,21 @@ class HilsBridge:
         assert self._world is not None
         try:
             ego = find_actor_in_world(self._world, self.config.role_name)
+            if ego is not None and ego.id == self._run_ego:
+                # find_actor_in_world keeps answering the actor it found
+                # while it lives: look past the run's ego for one spawned
+                # beside it.
+                run_ego = self._run_ego
+                ego = find_actor_in_list(
+                    [a for a in self._world.get_actors() if a.id != run_ego],
+                    self.config.role_name,
+                )
         except RuntimeError as exc:  # the server is down or restarting (#2557)
             logger.debug("no actors to look for the ego in: %s", exc)
             return
-        if ego is None or ego.id == self._run_ego:
+        if ego is None:
             return
+        self._run_scenario = False
         try:
             self._begin(ego, "")
         except HilsStepError as exc:
