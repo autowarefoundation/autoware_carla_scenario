@@ -4742,11 +4742,15 @@ def test_interrupt_waits_for_the_cancelled_tasks_before_collecting(
     monkeypatch.setattr(queue, "squeue_states", squeue)
     monkeypatch.setattr(slurm_follow.time, "sleep", sleep)
 
-    def cancel_jobs(_jobs: list[str]) -> bool:
-        events.append("scancel")
-        return True  # scancel succeeds: the wait follows only cancelled jobs
+    def cancel_jobs(jobs: list[str]) -> bool:
+        events.append(f"scancel {jobs}")
+        return True
 
     monkeypatch.setattr(slurm_follow, "cancel_jobs", cancel_jobs)
+    # Nothing on the way runs SLURM's tools for real.
+    monkeypatch.setattr(slurm_status, "squeue_states", squeue)
+    monkeypatch.setattr(slurm_status, "cancel_jobs", cancel_jobs)
+    monkeypatch.setattr(queue, "cancel_jobs", cancel_jobs)
 
     def collected(_layout: object) -> int:
         events.append("collect")
@@ -4757,7 +4761,7 @@ def test_interrupt_waits_for_the_cancelled_tasks_before_collecting(
     assert submit.follow(layout, 0, settings) == 0
     assert events == [
         "squeue {0: 'RUNNING'}",
-        "scancel",
+        "scancel ['77']",
         "squeue {0: 'RUNNING'}",
         "squeue None",
         "squeue {0: 'COMPLETING'}",
