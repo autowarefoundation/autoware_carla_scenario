@@ -232,9 +232,17 @@ def build_network(
             across the road where a crossing is, and back at a dead end.
             roadgen traces every ride a light controls to that light.
 
+    A map roadgen refuses -- one whose geometry fails its validation, as
+    CARLA's Town13 does -- is converted by netconvert's own OpenDRIVE import
+    instead, with a warning: the network a ``net_path`` would give, without
+    roadgen's traces (the ``sumo`` backend then matches CARLA's lights to
+    SUMO's by position) and without *curve_lateral_acceleration* and
+    *cycle_on_sidewalks*.
+
     Raises:
         TrafficBackendUnavailable: roadgen or SUMO is not installed.
-        TrafficBackendError: The conversion failed.
+        TrafficBackendError: Neither roadgen nor netconvert could convert the
+            map, or netconvert failed on roadgen's network.
     """
     try:
         import roadgen  # noqa: PLC0415
@@ -269,6 +277,9 @@ def build_network(
     try:
         xodr = tmp / "map.xodr"
         xodr.write_text(sanitized)
+        netconvert = _binary("netconvert")
+        prefix = ""
+        refused = ""
         try:
             road_map = roadgen.read_opendrive(str(xodr))
             prefix = road_map.export_sumo(
@@ -278,51 +289,57 @@ def build_network(
             )
             road_map.export_ir(str(tmp / "network.ir.json"))
             road_map.write_read_trace(str(tmp / f"{xodr.name}.trace.json"))
+            for warning in road_map.sumo_warnings():
+                logger.debug("roadgen: %s", warning)
         except Exception as exc:  # roadgen raises ValueError, among others
-            raise TrafficBackendError(
-                f"roadgen could not convert the map: {exc}"
-            ) from exc
-        for warning in road_map.sumo_warnings():
-            logger.debug("roadgen: %s", warning)
-        netconvert = _binary("netconvert")
-        timeout = _NETCONVERT_TIMEOUT_S
-        try:
-            proc = subprocess.run(  # noqa: S603 - a fixed tool invocation
+            refused = _first_line(exc)
+        if refused:
+            # roadgen refuses a map it cannot vouch for -- Town13's junctions
+            # join lanes up to 0.8 m apart -- where netconvert's own OpenDRIVE
+            # import builds one: the network a `net_path` gives, without
+            # roadgen's traces (CARLA's lights are then matched by position)
+            # or its options.
+            logger.warning(
+                "roadgen could not convert the map (%s); building the SUMO "
+                "network with netconvert's own OpenDRIVE import instead%s",
+                refused,
+                _unapplied(curve_lateral_acceleration, cycle_on_sidewalks),
+            )
+            _run_netconvert(
+                netconvert,
                 [
-                    netconvert,
+                    "--opendrive-files",
+                    xodr.name,
+                    "--output-file",
+                    network.net_file.name,
+                    *_NETCONVERT_OPENDRIVE_OPTIONS,
+                    *(["--crossings.guess"] if pedestrian_crossings else []),
+                ],
+                tmp,
+                network.net_file.name,
+                f"roadgen could not convert the map ({refused}), "
+                "and neither could netconvert",
+            )
+        else:
+            _run_netconvert(
+                netconvert,
+                [
                     "-c",
                     f"{prefix}.netccfg",
                     *(["--crossings.guess"] if pedestrian_crossings else []),
                 ],
-                cwd=tmp,
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                check=False,
+                tmp,
+                f"{prefix}.net.xml",
+                "netconvert failed",
             )
-        except subprocess.TimeoutExpired as exc:
-            raise TrafficBackendError(
-                f"SUMO's netconvert ({netconvert}) did not finish within "
-                f"{timeout:g} s"
-            ) from exc
-        except OSError as exc:
-            # Found but not runnable: gone since, not executable, or a
-            # script whose interpreter is missing (#2321).
-            raise TrafficBackendError(
-                f"Could not run SUMO's netconvert ({netconvert}): {exc}"
-            ) from exc
-        if proc.returncode != 0 or not (tmp / f"{prefix}.net.xml").is_file():
-            raise TrafficBackendError(
-                f"netconvert failed ({proc.returncode}): {proc.stderr.strip()[-2000:]}"
-            )
-        if prefix != "network":
-            # roadgen names what it writes after the map, which may itself be
-            # `map`; the OpenDRIVE and its read trace are this function's own.
-            own = {xodr.name, f"{xodr.name}.trace.json"}
-            for path in tmp.glob(f"{prefix}.*"):
-                if path.name not in own:
-                    path.rename(tmp / path.name.replace(prefix, "network", 1))
+            if prefix != "network":
+                # roadgen names what it writes after the map, which may itself
+                # be `map`; the OpenDRIVE and its read trace are this
+                # function's own.
+                own = {xodr.name, f"{xodr.name}.trace.json"}
+                for path in tmp.glob(f"{prefix}.*"):
+                    if path.name not in own:
+                        path.rename(tmp / path.name.replace(prefix, "network", 1))
         try:
             os.rename(tmp, target)  # atomic; another process may have won
         except OSError:
@@ -332,6 +349,76 @@ def build_network(
         shutil.rmtree(tmp, ignore_errors=True)
     logger.info("Built the SUMO network %s", network.net_file)
     return network
+
+
+#: netconvert's options for a network it imports from OpenDRIVE itself
+#: (:func:`build_network`'s fallback): CARLA's frame kept (no offset), bends
+#: too tight for a vehicle eased, and junctions as the map draws them.
+_NETCONVERT_OPENDRIVE_OPTIONS = (
+    "--offset.disable-normalization",
+    "true",
+    "--geometry.min-radius.fix",
+    "true",
+    "--junctions.join",
+    "false",
+    "--no-warnings",
+    "true",
+)
+
+
+def _first_line(exc: Exception) -> str:
+    """*exc*'s message up to its first line break: roadgen lists every issue
+    it found, hundreds of lines for a large map."""
+    return str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
+
+
+def _unapplied(
+    curve_lateral_acceleration: float | None, cycle_on_sidewalks: bool
+) -> str:
+    """What a network netconvert imports does not have of the options asked
+    for, as a clause of the fallback's warning (empty when nothing)."""
+    lost = []
+    if curve_lateral_acceleration is not None:
+        lost.append("curve_lateral_acceleration")
+    if cycle_on_sidewalks:
+        lost.append("cycle_on_sidewalks")
+    return f" ({', '.join(lost)}: roadgen's, not applied)" if lost else ""
+
+
+def _run_netconvert(
+    netconvert: str, args: list[str], cwd: Path, output: str, failure: str
+) -> None:
+    """Run *netconvert* with *args* in *cwd*, which must write *output* there.
+
+    Raises:
+        TrafficBackendError: It did not finish, could not be run, or failed;
+            a failure says *failure* first.
+    """
+    timeout = _NETCONVERT_TIMEOUT_S
+    try:
+        proc = subprocess.run(  # noqa: S603 - a fixed tool invocation
+            [netconvert, *args],
+            cwd=cwd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise TrafficBackendError(
+            f"SUMO's netconvert ({netconvert}) did not finish within {timeout:g} s"
+        ) from exc
+    except OSError as exc:
+        # Found but not runnable: gone since, not executable, or a script
+        # whose interpreter is missing (#2321).
+        raise TrafficBackendError(
+            f"Could not run SUMO's netconvert ({netconvert}): {exc}"
+        ) from exc
+    if proc.returncode != 0 or not (cwd / output).is_file():
+        raise TrafficBackendError(
+            f"{failure} ({proc.returncode}): {proc.stderr.strip()[-2000:]}"
+        )
 
 
 def _random_trips(
