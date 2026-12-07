@@ -136,8 +136,8 @@ class ReliefRegion:
         outline: Its outline, ``(s, t)`` on the road.
         relief: How far (m) the surface stands off its design at each point
             of *outline*, in the same order: the grid's value at the cell the
-            point is a corner of, times the ``<CRG>``'s ``zScale``.  Placed on the road's own height, it is the
-            height of the region (#2314).
+            point is a corner of, times the ``<CRG>``'s ``zScale``.  Placed on
+            the road's own height, it is the height of the region (#2314).
     """
 
     road_id: str
