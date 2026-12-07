@@ -520,7 +520,8 @@ the node's generated code, so install a newer one over it there
 environment for that: its `bin` leaves `PATH`, and `VIRTUAL_ENV` (when it
 names that environment) and `PYTHONHOME` are dropped, so `python3` is the one
 the command's own `PATH` finds. A variable set in `autoware.launcher.env` is
-still passed as given. It imports nothing of the framework
+still passed as given: a command that needs a tool installed only in the
+framework's environment gets it back with `autoware.launcher.env.PATH`. It imports nothing of the framework
 but `autoware_carla_scenario.autoware_bridge`: `{scenario_bridge}` puts a
 directory on `PYTHONPATH` that holds that package alone
 (`~/.cache/autoware_carla_scenario/ros_bridge/`, under `$XDG_CACHE_HOME` when
