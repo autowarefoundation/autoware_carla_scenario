@@ -38,7 +38,7 @@
   {% if target.kind != 'pedestrian' or target.initial_speed_kmh %}
   <div class="ed-field">
     <label class="ed-labelled"><span class="ed-label">Initial speed <span class="unit">(km/h)</span></span>
-    {% if document.parameters %}
+    {% if document.parameters or target.initial_speed_kmh is string %}
     <input type="text" inputmode="decimal" name="initial_speed_kmh" class="ed-input mono"
            value="{{ target.initial_speed_kmh }}" placeholder="a number or ${expression}"></label>
     {% else %}

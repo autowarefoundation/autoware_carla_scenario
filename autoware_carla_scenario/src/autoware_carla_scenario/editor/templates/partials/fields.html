@@ -183,10 +183,13 @@
         {{ ic.icon('plus', 12) }} Add
       </button>
     </div>
-  {% elif spec.kind in ('int', 'number') and document is not none and document.parameters %}
+  {% elif spec.kind in ('int', 'number')
+         and ((document is not none and document.parameters) or current is string) %}
     {# A document with parameters may write a number as an expression over
        them (`${vut_speed_kmh / 3.6}`), which a number input would refuse to
-       hold: a text input, the validator checking what it holds. #}
+       hold: a text input, the validator checking what it holds.  So does a
+       field already holding one after its parameters are gone: a number input
+       would show it blank, and the next post would drop it. #}
     <input type="text" inputmode="decimal" name="{{ name }}" class="ed-input mono"
            value="{{ '' if current is none else current }}"
            placeholder="a number or ${expression}">
