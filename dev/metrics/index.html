@@ -3038,7 +3038,8 @@ before the event's frame (the sensor's listener, on CARLA's own thread, only
 queues the event), the velocities checked against each actor's motion since
 the tick kept before it, as the metrics check them. Its details in the run's result carry it: <code>ego_speed_mps</code>, <code>ego_speed_kmh</code>, <code>other_speed_mps</code>,
 <code>other_speed_kmh</code>, <code>relative_speed_mps</code>, <code>relative_speed_kmh</code>,
-<code>impact_face</code> (<code>front</code>, <code>rear</code>, <code>left</code>, <code>right</code>), <code>impact_location_pct</code>,
+<code>relative_speed_magnitude_mps</code>, <code>relative_speed_magnitude_kmh</code> (the
+magnitude of the ego's velocity less the other's, below), <code>impact_face</code> (<code>front</code>, <code>rear</code>, <code>left</code>, <code>right</code>), <code>impact_location_pct</code>,
 <code>impact_lateral_pct</code> and <code>impact_longitudinal_pct</code> (the contact point
 across the width and along the length, both ways). The sensor reports the
 vehicles' meshes, not their boxes, so the boxes may already meet in the tick
@@ -3047,9 +3048,13 @@ meet along their motion at all: the contact is then that tick's, the point
 of the ego's outline nearest the other box when they are apart. An event
 with no tick kept before it is measured from the actors as they are. A
 collision with map geometry has the speeds (the other's <code>0</code>) and no face or
-location. Its <code>min_relative_speed_kmh</code> ignores an impact slower than that,
-either way (the magnitude of <code>relative_speed_kmh</code>), without consuming the
-latch, so a document can fail only on an impact faster than a threshold:</p>
+location. Its <code>min_relative_speed_kmh</code> ignores an impact whose relative
+velocity's magnitude (<code>relative_speed_magnitude_kmh</code>) is below that, without
+consuming the latch, so a document can fail only on an impact faster than a
+threshold. That magnitude is never smaller than the longitudinal
+<code>relative_speed_kmh</code>, so a side impact is judged by its full speed: a car
+standing still and hit on its side at 50 km/h counts at 50 km/h, though its
+<code>relative_speed_kmh</code> is <code>0</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">assertions</span><span class="p">:</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">fail</span><span class="p">:</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">collision</span>
@@ -3610,7 +3615,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 08:15:29 UTC"><span class="timeago" datetime="2026-12-06T08:15:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 08:15:29 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 7, 2026 20:55:47 UTC"><span class="timeago" datetime="2026-12-07T20:55:47+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 7, 2026 20:55:47 UTC">2026-12-07</span>
   </span>
 
     
