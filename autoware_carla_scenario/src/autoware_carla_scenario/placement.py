@@ -105,11 +105,16 @@ def _narrow(
     across the bracket it ends on: it jumps over the target there (the
     vehicle ahead changes, a stop line is passed) rather than crossing it,
     and :func:`solve_along` keeps scanning for a real crossing.  Across a
-    smaller step the end nearer the target is taken.
+    smaller step the side nearer the target is taken, either end of the
+    bracket included.
     """
     below = low_value < target
+    # Both ends are candidates: across a small step the target may lie nearer
+    # the high end, which the bisection never reads again.
     best = low
     best_error = abs(low_value - target)
+    if abs(high_value - target) < best_error:
+        best, best_error = high, abs(high_value - target)
     while high - low > _MIN_INTERVAL_M:
         mid = 0.5 * (low + high)
         value = read_at(mid)
