@@ -151,15 +151,30 @@ def _record_failed_task(
 def _run_task(args: argparse.Namespace) -> int:
     layout = _flyte_layout(args.batch_dir)
     index = _submission(layout, args.submission)
-    reason = _enter_batch_cwd(layout)
-    if reason is not None:
-        print(f"Error: {reason}", file=sys.stderr)  # noqa: T201
-        _record_failed_task(layout, index, args.task, reason)
-        return 1
     # Imported here: the worker imports the runner, CARLA's client among it.
-    from ..slurm.worker import run_task  # noqa: PLC0415
+    from ..slurm.worker import run_task, task_process  # noqa: PLC0415
 
-    return run_task(layout.manifest, index, args.task)
+    # The task again, as the pod runs it (its submission pinned, the batch
+    # named absolutely: the task runs elsewhere), for a report of no case.
+    command = [
+        sys.executable,
+        "-m",
+        "autoware_carla_scenario.flyte.cli",
+        "run-task",
+        str(Path(args.batch_dir).resolve()),
+        str(args.task),
+        "--submission",
+        str(index),
+    ]
+    # Logging and the crash reporter set up as the SLURM job script's
+    # ``python -m ...slurm.worker`` has them.
+    with task_process(command):
+        reason = _enter_batch_cwd(layout)
+        if reason is not None:
+            print(f"Error: {reason}", file=sys.stderr)  # noqa: T201
+            _record_failed_task(layout, index, args.task, reason)
+            return 1
+        return run_task(layout.manifest, index, args.task)
 
 
 def _busy(layout: BatchLayout) -> str | None:
