@@ -210,6 +210,14 @@ class MesoscopicTraffic:
         would be driving freely alone -- the road's end, for every one in a
         jam -- one put into a jam still went to its back (#2928).
 
+        No vehicle moves back for it, and it is not moved back from
+        *offset_m* either: the others drive on from where they are, as after
+        :meth:`remove`, and one held a jam spacing behind a vehicle ahead of
+        it in the queue that is behind where it stands waits there instead.
+        Held behind whichever vehicle ended up ``lanes`` places ahead, one
+        standing a little behind the new one was pushed a jam spacing behind
+        it, and the new one behind the one ahead of it.
+
         Raises:
             ValueError: The route is empty, or starts on a road the model does
                 not have, or the vehicle is in the model already.
@@ -241,6 +249,9 @@ class MesoscopicTraffic:
             if min(free, offset + self._jam_spacing_m) < vehicle.start_m:
                 place = index
                 break
+        # Where the others are now is where they drive on from: the queue
+        # holds each behind another vehicle from here on.
+        self._release_held(link.id)
         self._vehicles[vehicle_id] = vehicle
         queue.insert(place, vehicle_id)
         self._version += 1
@@ -252,7 +263,11 @@ class MesoscopicTraffic:
         The vehicles it held back drive on from where they are, at the
         latest time the model was told: left with where they would be
         driving freely, a follower jumped to the road's end and left it on
-        the next step (#2928).
+        the next step (#2928).  None moves back either: a vehicle now held
+        behind one that is behind it waits where it is until there is room;
+        on a road of several lanes a follower, held by whichever vehicle had
+        moved up to ``lanes`` places ahead, went back up to the road's
+        length.
         """
         if vehicle_id not in self._vehicles:
             return None
@@ -327,7 +342,9 @@ class MesoscopicTraffic:
         Where it would be driving freely, but no further forward than its
         place in the queue: the first ``lanes`` vehicles of a road's queue
         at most at its end, every other at least a jam spacing behind the one
-        ``lanes`` places ahead of it.  Held only by its index -- the n-th
+        ``lanes`` places ahead of it -- but never behind where it was last
+        put or released (:meth:`add`, :meth:`remove`), so a vehicle never
+        moves back.  Held only by its index -- the n-th
         ``n // lanes`` jam spacings short of the end --, a faster vehicle
         drove past a slower one it was queued behind (#2928).
         """
@@ -414,7 +431,10 @@ class MesoscopicTraffic:
         Worked out head first, each from the one ``lanes`` places ahead of
         it, so a road costs one pass, and kept for the next caller asking
         about the same *now* until anything changes: a backend reads every
-        vehicle each tick.
+        vehicle each tick.  A vehicle is held no further back than where it
+        was put or released (its ``start_m``, which :meth:`_release_held`
+        moves up to where it is whenever the queue changes): one whose limit
+        is behind that stands there.
         """
         cached = self._places.get(link.id)
         if cached is not None and cached[0] == self._version and cached[1] == now:
@@ -432,11 +452,24 @@ class MesoscopicTraffic:
             else:
                 limit = offsets[index - lanes] - self._jam_spacing_m
                 ahead = speeds[index - lanes]
-            if free > limit:
+            if free > limit and limit < vehicle.start_m:
+                # Held behind one that is behind it -- the queue changed
+                # under it (add(), remove()): it waits where it is.
+                offsets.append(vehicle.start_m)
+                speeds.append(0.0)
+            elif free > limit:
                 # Held back by the one ahead, whose speed it goes at -- but
                 # one with no room left on the road stands at its start.
                 offsets.append(max(limit, 0.0))
                 speeds.append(min(ahead, own) if limit > 0.0 else 0.0)
+            elif index >= lanes and free >= limit - 1e-9:
+                # Just at its limit -- as one released where it was held is
+                # (add(), remove()) --: it goes no faster than the one ahead.
+                offsets.append(max(free, 0.0))
+                if now >= vehicle.exit_s or limit <= 0.0:
+                    speeds.append(0.0)
+                else:
+                    speeds.append(min(ahead, own))
             else:
                 offsets.append(max(free, 0.0))
                 speeds.append(0.0 if now >= vehicle.exit_s else own)
@@ -445,7 +478,10 @@ class MesoscopicTraffic:
 
     def _release_held(self, link_id: str) -> None:
         """Let every vehicle of *link_id*'s queue held back by the one ahead
-        drive on from where it is now, as if put there now."""
+        drive on from where it is now, as if put there now; and have every
+        other one start from where it is now too, driving on as it did, so
+        that none is held behind that (:meth:`_queue_state`) once the queue
+        changes."""
         link = self._links[link_id]
         now = self._now
         if not math.isfinite(now):
@@ -453,10 +489,16 @@ class MesoscopicTraffic:
         offsets = self._queue_state(link, now)[0]
         for index, vehicle_id in enumerate(list(self._queue(link_id).vehicles)):
             vehicle = self._vehicles[vehicle_id]
+            if now < vehicle.entered_s:
+                continue
             if offsets[index] < self._free_offset(vehicle, link, now) - 1e-9:
                 vehicle.start_m = offsets[index]
                 vehicle.entered_s = now
                 vehicle.exit_s = self._exit_time(vehicle, link, now)
+            else:
+                # Driving freely: the same course from a later start.
+                vehicle.start_m = offsets[index]
+                vehicle.entered_s = now
         self._version += 1
 
     def _capacity(self, link: MesoLink) -> int:
