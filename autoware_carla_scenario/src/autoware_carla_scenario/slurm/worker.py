@@ -1007,11 +1007,13 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
 
 @contextlib.contextmanager
 def task_process(command: Sequence[str]) -> Iterator[None]:
-    """Set the process up to run a task, as every runner of run_task() must:
-    the worker's progress logged at INFO, and the crash reporter installed
-    for the ``with`` block, *command* (the task again, as it was started) the
-    one a report of no case runs again.  Shared by main() and
-    ``scenario-flyte run-task``, so that they cannot drift apart."""
+    """Set up the process to run a task, for the ``with`` block.
+
+    Logs the worker's progress at INFO and installs the crash reporter.
+    *command* is the command line that runs the task again; a crash report
+    written outside any case records it as its repro command.  main() and
+    ``scenario-flyte run-task`` both call this, so that the two runners of
+    run_task() set up the process the same way."""
     logging.basicConfig(
         level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
     )

@@ -166,14 +166,16 @@ def _run_task(args: argparse.Namespace) -> int:
         "--submission",
         str(index),
     ]
+    reason = _enter_batch_cwd(layout)
+    if reason is not None:
+        print(f"Error: {reason}", file=sys.stderr)  # noqa: T201
+        _record_failed_task(layout, index, args.task, reason)
+        return 1
     # Logging and the crash reporter set up as the SLURM job script's
-    # ``python -m ...slurm.worker`` has them.
+    # ``python -m ...slurm.worker`` has them, once in the batch's working
+    # directory (as the job script is): a report records it as the one to
+    # run again from, and a relative SCENARIO_CRASH_REPORT_DIR is read there.
     with task_process(command):
-        reason = _enter_batch_cwd(layout)
-        if reason is not None:
-            print(f"Error: {reason}", file=sys.stderr)  # noqa: T201
-            _record_failed_task(layout, index, args.task, reason)
-            return 1
         return run_task(layout.manifest, index, args.task)
 
 

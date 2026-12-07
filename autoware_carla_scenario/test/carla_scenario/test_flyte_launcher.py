@@ -411,7 +411,9 @@ def test_run_task_sets_the_process_up_as_the_slurm_worker_does(
     monkeypatch.setattr(
         logging, "basicConfig", lambda **kwargs: configured.append(kwargs)
     )
-    _flyte_batch(tmp_path / "batch", str(tmp_path), [[0], [1]])
+    prepared = tmp_path / "prepared"
+    prepared.mkdir()
+    _flyte_batch(tmp_path / "batch", str(prepared), [[0], [1]])
     seen: list[bool] = []
 
     def run_task(manifest: Path, submission: int, task: int) -> int:
@@ -430,6 +432,10 @@ def test_run_task_sets_the_process_up_as_the_slurm_worker_does(
     repro = (reports[0] / "repro.sh").read_text()
     assert "autoware_carla_scenario.flyte.cli run-task" in repro
     assert "--submission 0" in repro
+    # Installed once in the batch's working directory, as on SLURM: the
+    # report runs the task again from there.
+    context = json.loads((reports[0] / "context.json").read_text())
+    assert context["cwd"] == str(prepared.resolve())
 
 
 @pytest.mark.parametrize(
