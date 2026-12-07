@@ -1331,6 +1331,114 @@ def test_the_simulated_clock_follows_the_wall_clock_while_sensors_attach(
         receiver.close()
 
 
+class _RealTimeWorld(_World):
+    """A world a runner ticks in real time from a thread of its own, as CARLA
+    does: each tick's simulated time is the wall time since the first one,
+    and :meth:`wait_for_tick` gives the newest tick, not a queue of old ones."""
+
+    _PERIOD_S = 0.05
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._start = time.monotonic()
+        self._elapsed = 0.0
+        self._done = threading.Event()
+        self._ticker = threading.Thread(target=self._run, daemon=True)
+
+    def get_snapshot(self) -> _Snapshot:
+        snapshot = super().get_snapshot()
+        snapshot.timestamp.elapsed_seconds = self._elapsed
+        return snapshot
+
+    def tick(self) -> None:
+        with self._lock:
+            self._elapsed = time.monotonic() - self._start
+        super().tick()
+
+    def wait_for_tick(self, timeout: float) -> _Snapshot:
+        snapshot = super().wait_for_tick(timeout)
+        with self._lock:
+            if self.pending:
+                snapshot = self.pending[-1]
+                self.pending.clear()
+        return snapshot
+
+    def _run(self) -> None:
+        while not self._done.wait(self._PERIOD_S):
+            self.tick()
+
+    def __enter__(self) -> "_RealTimeWorld":
+        self._ticker.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._done.set()
+        self._ticker.join()
+
+
+@pytest.mark.parametrize(
+    "lifecycle",
+    [
+        pytest.param({"scenario_start": [{"sleep": 0.5}]}, id="start-steps"),
+        pytest.param(
+            {"scenario_start": [{"sleep": 0.5}], "warmup": [{"sleep": 0.5}]},
+            id="start-and-warmup-steps",
+        ),
+        pytest.param({"warmup": [{"sleep": 0.5}]}, id="warmup-steps"),
+        pytest.param({"scenario_end": [{"sleep": 0.5}]}, id="end-steps"),
+    ],
+)
+def test_the_simulated_clock_counts_lifecycle_steps_once(
+    lifecycle: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scenario that starts or ends inside a tick (an ego appearing, or
+    going) runs its steps there, while the clock follows the wall clock; the
+    tick that started it must not tie the clock to its world time
+    afterwards, or the next one adds the steps' time again."""
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    monkeypatch.setattr(bridge_module, "_EGO_SCAN_INTERVAL_S", 0.0)
+    ending = "scenario_end" in lifecycle
+    world = _RealTimeWorld()
+    if ending:
+        world.actors.append(_Ego(7))
+    document = {
+        "runner": {"listen": None},
+        "devices": {"dev": {"url": _mem(), "codec": "raw"}},
+        "lifecycle": lifecycle,
+    }
+    bridge = bridge_module.HilsBridge(
+        parse_config(document), carla_module=_carla(world)
+    )
+    bridge.startup()
+    bridge.connect()
+    try:
+        with world:
+            for _ in range(3):
+                assert bridge.step(0.5)
+            assert bridge.active == ending
+            assert bridge.clock is not None and bridge._last_time is not None
+            clock0, world0 = float(bridge.clock.now), bridge._last_time
+            if ending:
+                world.actors[0].is_alive = False
+            else:
+                world.actors.append(_Ego(7))
+            for _ in range(10):
+                assert bridge.step(0.5)
+            assert bridge.active != ending
+            assert bridge._last_time is not None
+            advanced = float(bridge.clock.now) - clock0
+            simulated = bridge._last_time - world0
+        # The steps ran: the run is longer than its ticks.
+        assert simulated > 0.9
+        # Within a tick (the one after the steps ties the clock to the world's
+        # time again), and some slack for a busy machine's scheduling; counted
+        # twice, the steps' 0.5 s would show.
+        assert abs(advanced - simulated) <= _RealTimeWorld._PERIOD_S + 0.05
+    finally:
+        bridge.close()
+
+
 @pytest.mark.parametrize("first_arc", [0, 2**24 + 2])
 def test_wall_clock_lidar_arc_ids_stay_exact_and_start_over_on_attach(
     world: _World, first_arc: int
@@ -2725,6 +2833,159 @@ def test_without_a_run_the_ego_appearing_starts_the_scenario(
     finally:
         bridge.close()
         ecu.close()
+
+
+def test_an_ego_spawned_beside_a_lingering_run_ego_starts_the_scenario(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ego a run that went away left in the world does not start a
+    scenario, but an ego spawned while it still lives does: the actor the
+    ego's role name was last found as (which find_actor_in_world remembers)
+    is not the only one looked at."""
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    monkeypatch.setattr(bridge_module, "_EGO_SCAN_INTERVAL_S", 0.0)
+    document = {
+        "runner": {"listen": None},
+        "devices": {"can": {"url": _mem(), "codec": "raw"}},
+    }
+    bridge = bridge_module.HilsBridge(
+        parse_config(document), carla_module=_carla(world)
+    )
+    bridge.startup()
+    bridge.connect()
+    try:
+        # A run whose ego is actor 1 went away; actor 1 lives on.
+        bridge._run_ego = 1
+        for _ in range(3):
+            world.tick()
+            assert bridge.step(0.5)
+            assert not bridge.active
+        world.actors.append(_Ego(2))
+        world.tick()
+        assert bridge.step(0.5)
+        assert bridge.active and bridge.ego is world.actors[1]
+    finally:
+        bridge.close()
+
+
+def _counting_link_bridge(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, List[str], List[str]]:
+    """A bridge listening for runs, with every event it serves recorded and
+    every scenario start and end counted."""
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    monkeypatch.setattr(bridge_module, "_EGO_SCAN_INTERVAL_S", 0.0)
+    document = {
+        "runner": {"listen": "127.0.0.1:0"},
+        "devices": {"dev": {"url": _mem(), "codec": "raw"}},
+        "lifecycle": {
+            "scenario_start": [{"sleep": 0.0}],
+            "scenario_end": [{"sleep": 0.0}],
+        },
+    }
+    bridge = bridge_module.HilsBridge(
+        parse_config(document), carla_module=_carla(world)
+    )
+    events: List[str] = []
+    lifecycle: List[str] = []
+    begin, finish, handle = bridge._begin, bridge._finish, bridge._handle
+
+    def counted_begin(*args: Any) -> None:
+        lifecycle.append("start")
+        begin(*args)
+
+    def counted_finish() -> None:
+        lifecycle.append("end")
+        finish()
+
+    def recorded_handle(event: Any) -> None:
+        handle(event)
+        events.append(event[0])
+
+    monkeypatch.setattr(bridge, "_begin", counted_begin)
+    monkeypatch.setattr(bridge, "_finish", counted_finish)
+    monkeypatch.setattr(bridge, "_handle", recorded_handle)
+    bridge.startup()
+    bridge.connect()
+    return bridge, events, lifecycle
+
+
+def test_a_connection_that_sent_no_start_leaves_the_egos_scenario_running(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connection that never sent ``start`` (a health check touching the
+    run link) closing does not end a scenario the ego appearing started --
+    nor, through the ego, start it again."""
+    import socket
+
+    bridge, events, lifecycle = _counting_link_bridge(world, monkeypatch)
+    try:
+        world.tick()
+        assert bridge.step(0.5)
+        assert bridge.active and lifecycle == ["start"]
+        sock = socket.create_connection(bridge.link_address)  # type: ignore[arg-type]
+        sock.recv(100)  # hello
+        sock.close()
+
+        def served() -> bool:
+            bridge.handle_events()
+            return "gone" in events
+
+        assert _until(served)
+        for _ in range(3):
+            world.tick()
+            assert bridge.step(0.5)
+        assert bridge.active and bridge.ego is world.actors[0]
+        assert lifecycle == ["start"]
+    finally:
+        bridge.close()
+
+
+def test_a_run_that_started_its_scenario_and_went_away_ends_it(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run whose ``start`` began the scenario ends it by going away, even
+    after it replaced a scenario the ego appearing started."""
+    import socket
+
+    from autoware_carla_scenario.hils.protocol import LineReader, encode
+
+    bridge, events, lifecycle = _counting_link_bridge(world, monkeypatch)
+    try:
+        world.tick()
+        assert bridge.step(0.5)
+        assert bridge.active and lifecycle == ["start"]
+        sock = socket.create_connection(bridge.link_address)  # type: ignore[arg-type]
+        reader = LineReader(sock)
+        answers: List[Any] = []
+
+        def hello() -> bool:
+            answers.extend(reader.read(timeout=0.05))
+            return any(a.get("type") == "hello" for a in answers)
+
+        assert _until(hello)
+        sock.sendall(encode({"type": "start", "ego_id": 1, "scenario": "s"}))
+
+        def ready() -> bool:
+            bridge.handle_events()
+            answers.extend(reader.read(timeout=0.01))
+            return any(a.get("type") == "ready" for a in answers)
+
+        assert _until(ready)
+        assert bridge.active and lifecycle == ["start", "end", "start"]
+        sock.close()
+
+        def served() -> bool:
+            bridge.handle_events()
+            return "gone" in events
+
+        assert _until(served)
+        assert not bridge.active
+        assert lifecycle == ["start", "end", "start", "end"]
+    finally:
+        bridge.close()
 
 
 def _sensor_bridge(

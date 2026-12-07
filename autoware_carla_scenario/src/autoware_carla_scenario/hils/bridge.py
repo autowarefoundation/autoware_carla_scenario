@@ -76,7 +76,7 @@ import numpy as np
 
 from ..canvas import use_canvas
 from ..constants import FIXED_DELTA_SECONDS
-from ..entity_role import find_actor_in_world
+from ..entity_role import find_actor_in_list, find_actor_in_world
 from ..sensor.base import put_dropping_oldest
 from .config import DeviceSpec, HilsConfig, MessageSpec, SensorSpec, StepSpec
 from .link import Event, RunnerLink
@@ -826,6 +826,11 @@ class HilsBridge:
         self._ego: Optional["carla.Actor"] = None
         self._signals: Dict[str, float] = {}
         self._last_time: Optional[float] = None
+        #: The tick :meth:`step` serves, until its simulated time is added to
+        #: the clock (:meth:`_advance`): at the end of the step, or, when the
+        #: step starts or ends a scenario, before its lifecycle steps move the
+        #: clock on (:meth:`_catch_up`) -- never both.
+        self._serving: Optional["carla.WorldSnapshot"] = None
         self._last_tick = time.monotonic()
         #: When the bridge was last without an ego from then on (it reached
         #: CARLA, or a scenario ended; wall clock), and whether that wait was
@@ -854,6 +859,12 @@ class HilsBridge:
         #: for a test's event without a number, or one the ego appearing
         #: started, which forwards nothing.
         self._run_conn: Optional[int] = None
+        #: Whether the scenario is a run's: its ``start`` began it (on
+        #: :attr:`_run_conn`), rather than the ego appearing.  Only that
+        #: run's connection going away ends it: a connection that sent no
+        #: ``start`` (a health check, say) leaves a scenario the ego started
+        #: running.
+        self._run_scenario = False
         #: The ECUs' command fields merged, and how many times they changed
         #: (under :attr:`_command_lock`, which is never held while sending).
         self._command: Dict[str, float] = {}
@@ -1033,6 +1044,8 @@ class HilsBridge:
             return
         logger.info("%s: %d step(s)", phase, len(steps))
         since = time.monotonic()
+        self._catch_up()
+        before = self._clock_now()
         try:
             for step in steps:
                 try:
@@ -1051,7 +1064,7 @@ class HilsBridge:
                     # Not a step's own failure: the other steps still run.
                     logger.exception("%s: %s failed", phase, step.describe())
         finally:
-            if not live:
+            if not live and self._clock_now() != before:
                 # The clock followed the wall clock meanwhile: the next tick
                 # must not add the world time that passed as well.
                 self._last_time = None
@@ -1160,6 +1173,8 @@ class HilsBridge:
                     logger.exception("failed to advance the clock")
                 last = now
 
+        self._catch_up()
+        before = self._clock_now()
         follower = threading.Thread(target=follow, name="hils-clock", daemon=True)
         follower.start()
         try:
@@ -1167,9 +1182,22 @@ class HilsBridge:
         finally:
             done.set()
             follower.join()
-            # The clock followed the wall clock meanwhile: the next tick must
-            # not add the world time that passed as well.
-            self._last_time = None
+            if self._clock_now() != before:
+                # The clock followed the wall clock meanwhile: the next tick
+                # must not add the world time that passed as well.
+                self._last_time = None
+
+    def _clock_now(self) -> Optional[float]:
+        return None if self.clock is None else float(self.clock.now)
+
+    def _catch_up(self) -> None:
+        """Add the tick being served to the clock now, before lifecycle steps
+        move it on (following the wall clock, or serving ticks of their own):
+        applied after them, its older world time would tie the clock to the
+        past, and the next tick would add the steps' time again."""
+        snapshot, self._serving = self._serving, None
+        if snapshot is not None:
+            self._advance(snapshot)
 
     def _clock_time(self, elapsed: float) -> Optional[float]:
         """The simulated clock's time of the world's *elapsed* seconds, never
@@ -1308,6 +1336,7 @@ class HilsBridge:
             # A command being sent finishes first: none follows ``ended``.
             self._forwarding = False
             self._run_conn = None
+        self._run_scenario = False
         for sensor_device in self._sensors:
             try:
                 sensor_device.detach()
@@ -1548,7 +1577,11 @@ class HilsBridge:
             return
         if kind == "gone":
             self._session = False
-            if self._active:
+            if (
+                self._active
+                and self._run_scenario
+                and (conn is None or self._run_conn is None or conn == self._run_conn)
+            ):
                 logger.warning("the run went away during its scenario")
                 self._finish()
             return
@@ -1606,6 +1639,7 @@ class HilsBridge:
                 {"type": "error", "message": f"no ego with actor id {ego_id}"},
             )
             return
+        self._run_scenario = True
         try:
             self._begin(ego, str(message.get("scenario", "")))
         except HilsStepError as exc:
@@ -1632,11 +1666,21 @@ class HilsBridge:
         assert self._world is not None
         try:
             ego = find_actor_in_world(self._world, self.config.role_name)
+            if ego is not None and ego.id == self._run_ego:
+                # find_actor_in_world keeps answering the actor it found
+                # while it lives: look past the run's ego for one spawned
+                # beside it.
+                run_ego = self._run_ego
+                ego = find_actor_in_list(
+                    [a for a in self._world.get_actors() if a.id != run_ego],
+                    self.config.role_name,
+                )
         except RuntimeError as exc:  # the server is down or restarting (#2557)
             logger.debug("no actors to look for the ego in: %s", exc)
             return
-        if ego is None or ego.id == self._run_ego:
+        if ego is None:
             return
+        self._run_scenario = False
         try:
             self._begin(ego, "")
         except HilsStepError as exc:
@@ -1713,27 +1757,34 @@ class HilsBridge:
             self._check_ego_wait()
             return False
         self._last_tick = time.monotonic()
-        if not self._active and not self._session:
-            if self._run_ego is not None and snapshot.find(self._run_ego) is None:
-                self._run_ego = None
-            self._find_ego()
-        if self._active and self._ego is not None:
-            state = self._state(snapshot)
-            if state is None:
-                logger.info("the ego is gone")
-                self._finish()
-            else:
-                self._signals = ego_signals(state)
-                for message_device in self._messages:
-                    try:
-                        message_device.update(self._signals)
-                    except Exception:
-                        logger.exception(
-                            "%s: failed to update", message_device.spec.name
-                        )
-        for sensor_device in self._sensors:
-            sensor_device.flush()
-        self._advance(snapshot)
+        self._serving = snapshot
+        try:
+            if not self._active and not self._session:
+                if self._run_ego is not None and snapshot.find(self._run_ego) is None:
+                    self._run_ego = None
+                self._find_ego()
+            if self._active and self._ego is not None:
+                state = self._state(snapshot)
+                if state is None:
+                    logger.info("the ego is gone")
+                    self._finish()
+                else:
+                    self._signals = ego_signals(state)
+                    for message_device in self._messages:
+                        try:
+                            message_device.update(self._signals)
+                        except Exception:
+                            logger.exception(
+                                "%s: failed to update", message_device.spec.name
+                            )
+            for sensor_device in self._sensors:
+                sensor_device.flush()
+            # Unless a scenario's steps took it in already (:meth:`_catch_up`).
+            self._catch_up()
+        finally:
+            # A step that failed partway: its snapshot is never applied later
+            # (the next tick's difference from the last anchor covers its time).
+            self._serving = None
         self._check_ego_wait()
         return True
 

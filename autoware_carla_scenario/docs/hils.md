@@ -61,7 +61,9 @@ A scenario's life, with `ego.entity=hils`:
    so the ego brakes until a command of this scenario's comes.
 4. When the scenario ends the runner sends `end`; the bridge removes its
    sensors, runs the `scenario_end` steps, stops the periodic messages and
-   answers `ended`. A run that goes away mid-scenario ends it as well.
+   answers `ended`. A run that goes away mid-scenario ends it as well; a
+   connection that sent no `start` (a health check, say) leaves a scenario
+   the ego appearing started running.
 
 A message that cannot be sent on the link ends the link: either side gives a
 peer that does not read 10 s to take it, and a send that fails or times out
