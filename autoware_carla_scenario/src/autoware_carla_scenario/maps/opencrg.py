@@ -24,6 +24,12 @@ What is read
   (``"opposite"``, where ``v`` is mirrored too), offset by ``sOffset`` and
   ``tOffset``.  A ``genuine`` or ``global`` grid lays its own reference line
   over the world, which is not read: it is reported, and passed over.
+* The grid applies only between ``sStart`` and ``sEnd`` (the road's length
+  where ``sEnd`` is not given), and only on the road: the cross sections
+  whose station lies outside that window are left out before the regions are
+  found, so a region straddling the window's edge is clipped at it.
+* Each value is scaled by the ``<CRG>``'s ``zScale`` (``1`` where it has
+  none) before it is compared with the threshold; ``zOffset`` is not read.
 * The OpenCRG ASCII formats ``LRFI`` (ten-character values, eight to a record)
   and ``LDFI`` (twenty, four to a record); a binary file is reported and
   passed over.  The long sections are the ``D:`` channels that are not the
@@ -83,12 +89,15 @@ class CrgReference:
         road_id: The road it is on, as the OpenDRIVE file names it.
         path: The OpenCRG file, resolved against the OpenDRIVE file's folder.
         s_start: Where on the road the grid starts (``sStart``).
-        s_end: Where it ends (``sEnd``).
+        s_end: Where it ends (``sEnd``); the road's length where it has
+            none (infinite where the road gives no length either).
         s_offset: ``sOffset``.
         t_offset: ``tOffset``.
         orientation: ``same`` or ``opposite``.
         mode: ``attached``, ``attached0``, ``genuine`` or ``global``.
         purpose: ``elevation`` or ``friction``.
+        z_scale: ``zScale``, what the grid's values are multiplied by.
+        road_length: The road's ``length``; infinite where it gives none.
     """
 
     road_id: str
@@ -100,6 +109,8 @@ class CrgReference:
     orientation: str
     mode: str
     purpose: str
+    z_scale: float = 1.0
+    road_length: float = math.inf
 
 
 @dataclass(frozen=True)
@@ -125,8 +136,8 @@ class ReliefRegion:
         outline: Its outline, ``(s, t)`` on the road.
         relief: How far (m) the surface stands off its design at each point
             of *outline*, in the same order: the grid's value at the cell the
-            point is a corner of.  Placed on the road's own height, it is the
-            height of the region (#2314).
+            point is a corner of, times the ``<CRG>``'s ``zScale``.  Placed on
+            the road's own height, it is the height of the region (#2314).
     """
 
     road_id: str
@@ -175,8 +186,9 @@ def crg_references(xodr_path: Path) -> list[CrgReference]:
     Raises:
         OSError: The file cannot be read.
         xml.etree.ElementTree.ParseError: It is not XML.
-        ValueError: A ``<CRG>``'s ``sStart``, ``sEnd``, ``sOffset`` or
-            ``tOffset`` is not a number.
+        ValueError: A ``<CRG>``'s ``sStart``, ``sEnd``, ``sOffset``,
+            ``tOffset`` or ``zScale``, or its road's ``length``, is not a
+            number.
     """
     references, problems = _read_references(xodr_path)
     if problems:
@@ -186,8 +198,9 @@ def crg_references(xodr_path: Path) -> list[CrgReference]:
 
 def _read_references(xodr_path: Path) -> tuple[list[CrgReference], list[str]]:
     """:func:`crg_references`, and what could not be read: a ``<CRG>`` whose
-    ``sStart``, ``sEnd``, ``sOffset`` or ``tOffset`` is not a number is said
-    in words and passed over (#2598).
+    ``sStart``, ``sEnd``, ``sOffset``, ``tOffset`` or ``zScale`` (or whose
+    road's ``length``) is not a number is said in words and passed over
+    (#2598).
 
     Raises:
         OSError: The file cannot be read.
@@ -205,10 +218,12 @@ def _read_references(xodr_path: Path) -> tuple[list[CrgReference], list[str]]:
             for crg in surface.findall("CRG"):
                 name = _attribute(crg, "file", "")
                 try:
+                    road_length = _number(element, "length", math.inf)
                     s_start = _number(crg, "sStart", 0.0)
-                    s_end = _number(crg, "sEnd", math.inf)
+                    s_end = _number(crg, "sEnd", road_length)
                     s_offset = _number(crg, "sOffset", 0.0)
                     t_offset = _number(crg, "tOffset", 0.0)
+                    z_scale = _number(crg, "zScale", 1.0)
                 except ValueError as exc:
                     problems.append(f"road {road_id}: {name}: {exc}")
                     continue
@@ -223,6 +238,8 @@ def _read_references(xodr_path: Path) -> tuple[list[CrgReference], list[str]]:
                         orientation=_attribute(crg, "orientation", "same").lower(),
                         mode=_attribute(crg, "mode", "attached").lower(),
                         purpose=_attribute(crg, "purpose", "elevation").lower(),
+                        z_scale=z_scale,
+                        road_length=road_length,
                     )
                 )
         # A road's elements are not needed once it is read; the file may be
@@ -341,21 +358,30 @@ def _find(parent: list[int], item: int) -> int:
 
 
 def _components(
-    grid: CrgGrid, sign: float, threshold_m: float
+    grid: CrgGrid,
+    sign: float,
+    threshold_m: float,
+    scale: float = 1.0,
+    rows_in: Optional[list[bool]] = None,
 ) -> list[list[tuple[int, int, int]]]:
-    """The connected parts of *grid* standing at least *threshold_m* off the
-    design on the side of *sign* (``1`` above, ``-1`` below), each as its runs
-    ``(row, first column, last column)``, rows in order."""
+    """The connected parts of *grid*, its values times *scale*, standing at
+    least *threshold_m* off the design on the side of *sign* (``1`` above,
+    ``-1`` below), each as its runs ``(row, first column, last column)``, rows
+    in order.  Where *rows_in* is given, only the rows it marks ``True`` count.
+    """
+    factor = sign * scale
     runs: list[tuple[int, int, int]] = []
     row_runs: list[list[int]] = []
     for row, cells in enumerate(grid.values):
         here: list[int] = []
         column = 0
         count = len(cells)
+        if rows_in is not None and not rows_in[row]:
+            count = 0
         while column < count:
-            if sign * cells[column] >= threshold_m:
+            if factor * cells[column] >= threshold_m:
                 first = column
-                while column + 1 < count and sign * cells[column + 1] >= threshold_m:
+                while column + 1 < count and factor * cells[column + 1] >= threshold_m:
                     column += 1
                 here.append(len(runs))
                 runs.append((row, first, column))
@@ -450,6 +476,20 @@ def _on_road(
     return (reference.s_start + along, v + reference.t_offset)
 
 
+#: How far (m) past the edge of a ``<CRG>``'s window a cross section may lie
+#: and still count as in it: rounding in ``u_start + row * increment``.
+_WINDOW_SLACK_M = 1e-6
+
+
+def _window(reference: CrgReference) -> tuple[float, float]:
+    """The stations ``(low, high)`` of the road the grid applies on: from
+    ``sStart`` to ``sEnd``, and on the road, ``0`` to its length."""
+    return (
+        max(reference.s_start, 0.0),
+        min(reference.s_end, reference.road_length),
+    )
+
+
 #: How many answers each cache below keeps before it starts again: a session
 #: edits one map, so a handful covers a threshold being typed and a file being
 #: saved; the bound only stops a long editor session growing without end.
@@ -534,24 +574,32 @@ def relief_regions(
         grid = _GRIDS[grid_stamp]
         if not grid.u:
             continue
+        low, high = _window(reference)
+        rows_in: list[bool] = []
+        for u_row in grid.u:
+            s_row = _on_road(reference, grid.u[0], u_row, 0.0)[0]
+            rows_in.append(low - _WINDOW_SLACK_M <= s_row <= high + _WINDOW_SLACK_M)
+        scale = reference.z_scale
         sides: list[tuple[str, float]] = []
         if raised:
             sides.append((RAISED, 1.0))
         if grooved:
             sides.append((GROOVED, -1.0))
         for kind, sign in sides:
-            for component in _components(grid, sign, threshold_m):
+            for component in _components(grid, sign, threshold_m, scale, rows_in):
                 extreme = 0.0
                 for row, first, last in component:
                     for column in range(first, last + 1):
-                        value = grid.values[row][column]
+                        value = scale * grid.values[row][column]
                         if sign * value > sign * extreme:
                             extreme = value
                 outline: list[tuple[float, float]] = []
                 relief: list[float] = []
                 for u, v, value in _outline(grid, component):
-                    outline.append(_on_road(reference, grid.u[0], u, v))
-                    relief.append(value)
+                    s, t = _on_road(reference, grid.u[0], u, v)
+                    # A cell's edge may lie half an increment past the window.
+                    outline.append((min(max(s, low), high), t))
+                    relief.append(scale * value)
                 regions.append(
                     ReliefRegion(reference.road_id, kind, extreme, outline, relief)
                 )
