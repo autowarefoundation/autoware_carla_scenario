@@ -4948,7 +4948,8 @@ register_condition_spec(
                     "start, end, segment:K:start, segment:K:end, "
                     "junction:K:entry, junction:K:exit, junction:K:centre or "
                     "cross:K:<approach>[:<turn>[:<path>]] -- where that path "
-                    "through junction K crosses the route (K from 0)."
+                    "through junction K crosses the route (K from 0; a path "
+                    "only after left, right or straight)."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),

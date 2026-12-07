@@ -330,7 +330,7 @@ class TestValidation:
         unasked = [m for m in warnings if "does not ask for one" in m]
         assert unasked, warnings
         assert "turn: <left|right|straight>" in unasked[0]
-        assert "name that turn" in unasked[0]
+        assert "name the same turn" in unasked[0]
 
     def test_a_cross_anchor_counting_a_path_of_any_turn_is_refused(self) -> None:
         raw = _raw()
