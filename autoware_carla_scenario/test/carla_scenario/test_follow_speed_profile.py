@@ -399,6 +399,53 @@ class TestFollowProfile:
         assert route._progress > 1.5 * route._resolved.length  # type: ignore[union-attr]
         assert speeds[-1] == pytest.approx(4.0, abs=0.5)
 
+    def test_a_late_retime_on_a_closed_path_starts_where_the_vehicle_is(
+        self, car: _Entity
+    ) -> None:
+        # A run with no profile of its own still counts its laps, so a retime
+        # well past half the loop unwraps from where the vehicle is: its
+        # profile starts there, not at the loop's seam ahead of it.
+        points = [(0.0, 0.0), (20.0, 0.0), (30.0, 10.0), (20.0, 20.0), (0.0, 20.0)]
+        points.append((-10.0, 10.0))
+        loop = Trajectory(
+            "loop",
+            [TrajectoryVertex(CarlaWorldPose(x, y, 0.0)) for x, y in points],
+            closed=True,
+        )
+        route = RoutingAction(
+            "npc1", trajectory=loop, mode=RoutingMode.FOLLOW, speed=4.0
+        )
+        faster = FollowSpeedAction(
+            "npc1", 6.0, 1.0, ElapsedTimeCondition(20.0, label="t")
+        )
+
+        def off_path() -> float:
+            x, y = car.actor.x, car.actor.y
+            best = math.inf
+            for k, (ax, ay) in enumerate(points):
+                bx, by = points[(k + 1) % len(points)]
+                dx, dy = bx - ax, by - ay
+                t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)
+                t = min(1.0, max(0.0, t))
+                best = min(best, math.hypot(x - ax - t * dx, y - ay - t * dy))
+            return best
+
+        elapsed = _tick([route, faster], car.actor, 20.0 + _DT, driven=True)
+        resolved = route._resolved
+        assert resolved is not None
+        assert route._ramp is not None
+        on_path = resolved.project(car.actor.x, car.actor.y)
+        assert route._progress == pytest.approx(on_path, abs=0.5)
+        worst = 0.0
+        world = _World()
+        for _ in range(int(round(15.0 / _DT))):
+            route.tick(world, elapsed)
+            faster.tick(world, elapsed)
+            car.actor.step(_DT, driven=True)
+            elapsed += _DT
+            worst = max(worst, off_path())
+        assert worst < 2.0
+
 
 class TestWalker:
     def test_a_walker_is_walked_at_the_profiles_speed(self) -> None:
