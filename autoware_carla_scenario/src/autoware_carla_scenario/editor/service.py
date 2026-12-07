@@ -2208,11 +2208,18 @@ def _check_map_path(value: str, label: str) -> None:
 def _as_number_or_expression(raw: Any, label: str, fallback: Any) -> Any:
     """*raw* as a number field that may hold an expression over the
     document's parameters takes it: a ``${...}`` kept as written (the
-    validator checks it), anything else a number (:func:`_as_float`)."""
+    validator checks it), anything else a number (:func:`_as_float`).
+
+    Left blank, the field keeps what it holds, as a number does
+    (:func:`_as_float`'s *fallback*) -- an expression too, so a form that
+    showed one blank (a number input refuses to hold it) does not drop it.
+    """
     from ..authoring.parameters import is_expression  # noqa: PLC0415
 
     if is_expression(raw):
         return str(raw).strip()
+    if is_expression(fallback) and not str(raw).strip():
+        return fallback
     return _as_float(raw, label, fallback if isinstance(fallback, float) else 0.0)
 
 
