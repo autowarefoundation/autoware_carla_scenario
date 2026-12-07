@@ -191,6 +191,59 @@ class TestReading:
         assert (s0, s1) == (pytest.approx(35.975), pytest.approx(40.025))
         assert (t0, t1) == (pytest.approx(-1.025), pytest.approx(1.025))
 
+    def test_a_grid_applies_only_between_its_s_start_and_s_end(
+        self, tmp_path: Path
+    ) -> None:
+        """ASAM OpenDRIVE applies the CRG data only from sStart to sEnd: a hump
+        past sEnd is not there, and one across it is clipped at it."""
+        (tmp_path / "road.crg").write_text(
+            _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        )
+        # The hump is at s 20..24: wholly past an sEnd of 18.
+        outside = _xodr(tmp_path, "road.crg", sEnd="18")
+        assert relief_regions(outside) == ([], [])
+        # An sEnd of 22 cuts it in half.
+        across = _xodr(tmp_path, "road.crg", sEnd="22")
+        (hump,) = relief_regions(across)[0]
+        s0, s1, t0, t1 = _bounds(hump.outline)
+        assert (s0, s1) == (pytest.approx(19.975), pytest.approx(22.0))
+        assert (t0, t1) == (pytest.approx(-1.025), pytest.approx(1.025))
+        # The groove at s 40..42 is past the end of a 41 m road, whose length
+        # stands for an sEnd not given.
+        text = across.read_text().replace(' sEnd="22"', "")
+        across.write_text(text.replace('length="83.7"', 'length="41"'))
+        hump, groove = relief_regions(across)[0]
+        assert _bounds(hump.outline)[:2] == (
+            pytest.approx(19.975),
+            pytest.approx(24.025),
+        )
+        assert _bounds(groove.outline)[:2] == (
+            pytest.approx(39.975),
+            pytest.approx(41.0),
+        )
+
+    def test_a_grid_s_values_are_scaled_by_its_z_scale(self, tmp_path: Path) -> None:
+        """zScale scales the surface: at 0.1 the 6 cm hump is 6 mm and the
+        3 cm groove 3 mm, below the 1 cm threshold; at 2 they are doubled."""
+        (tmp_path / "road.crg").write_text(
+            _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        )
+        tenth = _xodr(tmp_path, "road.crg", zScale="0.1")
+        assert relief_regions(tenth) == ([], [])
+        (hump,) = relief_regions(tenth, grooved=False, threshold_m=0.005)[0]
+        assert hump.extreme_m == pytest.approx(0.006)
+        assert hump.relief == pytest.approx([0.006] * len(hump.outline))
+
+        doubled = _xodr(tmp_path, "road.crg", zScale="2.0")
+        hump, groove = relief_regions(doubled)[0]
+        assert hump.extreme_m == pytest.approx(0.12)
+        assert hump.relief == pytest.approx([0.12] * len(hump.outline))
+        assert hump.describe() == f"raised 0.120 m on road {_ROAD}"
+        assert groove.extreme_m == pytest.approx(-0.06)
+        assert groove.relief == pytest.approx([-0.06] * len(groove.outline))
+        # A 5 cm threshold now finds the groove too.
+        assert len(relief_regions(doubled, threshold_m=0.05)[0]) == 2
+
     def test_a_region_crossed_twice_is_outlined_across_its_gap(
         self, tmp_path: Path
     ) -> None:
