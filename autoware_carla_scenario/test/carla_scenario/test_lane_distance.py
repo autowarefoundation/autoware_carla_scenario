@@ -1088,3 +1088,94 @@ class TestRoadLengthIsTheSampledLines:
     ) -> None:
         xml = float(loaded_map.road_network.road_ids_to_object["345"]["length"])
         assert lane_distance._road_length("345") == pytest.approx(xml)
+
+
+#: A lanelet that runs about 6 m to the left of its road's reference line
+#: round a right-hand bend (road 143), and the stretch of it measured: there
+#: the reference line bends at about 0.3 /m, so a point on the lane covers
+#: ``s`` at little over a third of its own speed.
+_OFFSET_LANELET = 468
+_OFFSET_FROM_M = 2.0
+_OFFSET_TO_M = 5.0
+
+
+class TestTheClosingSpeedIsTheRateOfS:
+    """The closing speed is in the measure the separation is in: metres of
+    reference-line ``s`` per second.
+
+    Both entities here sit on a lane offset from a curved reference line, where
+    the speed along the road's tangent and the rate ``s`` changes differ by
+    ``1 - curvature * t``.  Dividing an ``s`` separation by the tangent speed
+    gave a time to collision a third of the real one on this stretch.
+    """
+
+    @staticmethod
+    def _on_lane(s: float) -> CarlaWorldPose:
+        from autoware_carla_scenario.coordinate.poses import Lanelet2Pose
+
+        return to_carla_world(Lanelet2Pose(lanelet_id=_OFFSET_LANELET, s=s))
+
+    def _along_lane(self, s: float, speed: float) -> tuple[float, float]:
+        """Return a velocity of *speed* along the lane at *s*."""
+        here, ahead = self._on_lane(s), self._on_lane(s + 0.1)
+        length = math.hypot(ahead.x - here.x, ahead.y - here.y)
+        return (ahead.x - here.x) / length * speed, (ahead.y - here.y) / length * speed
+
+    def test_the_lane_ttc_is_the_time_to_reach_the_target(
+        self, loaded_map: MapManager
+    ) -> None:
+        from autoware_carla_scenario.coordinate.transform import to_opendrive
+
+        speed = 10.0
+        source = self._on_lane(_OFFSET_FROM_M)
+        target = self._on_lane(_OFFSET_TO_M)
+        vx, vy = self._along_lane(_OFFSET_FROM_M, speed)
+
+        # How long the source, driving the lane's centreline at `speed`, takes
+        # to draw level with the target along the road: where along the lane
+        # its `s` reaches the target's, found by bisection.
+        target_s = to_opendrive(target).s
+        short, long = 0.0, _OFFSET_TO_M - _OFFSET_FROM_M + 1.0
+        while long - short > 1e-3:
+            middle = 0.5 * (short + long)
+            if to_opendrive(self._on_lane(_OFFSET_FROM_M + middle)).s < target_s:
+                short = middle
+            else:
+                long = middle
+        expected = long / speed
+
+        separation = lane_separation(source, target)
+        closing = lane_closing_speed(source, vx, vy, target, 0.0, 0.0)
+
+        assert separation is not None and closing is not None
+        assert to_opendrive(source).t > 5.0  # well off the reference line
+        # Not exact: a TTC holds today's rate of `s` for the whole approach,
+        # and the bend tightens and eases over these 3 m.  Over the tangent
+        # speed it read 0.104 s against about 0.28 s.
+        assert separation / closing == pytest.approx(expected, rel=0.1)
+
+    def test_on_the_reference_line_it_is_the_tangent_speed(
+        self, loaded_map: MapManager
+    ) -> None:
+        """With no offset there is nothing to correct: ``1 - curvature * 0``."""
+        behind, ahead = _at(10.0), _at(30.0)
+        vx, vy = _road_direction(10.0)
+
+        closing = lane_closing_speed(behind, vx * 10.0, vy * 10.0, ahead, 0.0, 0.0)
+
+        assert closing == pytest.approx(10.0, abs=0.05)
+
+    def test_at_the_centre_of_curvature_there_is_no_rate(
+        self, loaded_map: MapManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Where ``1 - curvature * t`` reaches zero every ``s`` is as near, and
+        no rate of it can be read: no measurement, not an unbounded number."""
+        source = self._on_lane(_OFFSET_FROM_M)
+        t = lane_distance.to_opendrive(source).t
+        monkeypatch.setattr(lane_distance, "_curvature_at", lambda _road, _s: 1.0 / t)
+
+        vx, vy = self._along_lane(_OFFSET_FROM_M, 10.0)
+
+        assert lane_distance._speed_along_s(source, vx, vy) is None
+        # The direction of travel still stands, so a gap is still measured.
+        assert lane_gap(source, vx, vy, self._on_lane(_OFFSET_TO_M)) is not None

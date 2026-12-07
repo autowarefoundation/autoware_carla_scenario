@@ -621,7 +621,12 @@ classDiagram
 > - `LANE` projects both entities onto the OpenDRIVE road they share and
 >   compares their `s`, which is what `scenario_simulator_v2` measures. For
 >   TTC the closing speed is resolved onto the road too, so a vehicle's
->   cornering is not counted as approach.
+>   cornering is not counted as approach, and it is the rate each entity's
+>   `s` changes, `v·cos(angle to the road) / (1 − κ·t)` for a reference line
+>   of curvature κ and an offset `t` from it: off the reference line on a bend
+>   `s` runs faster (inside) or slower (outside) than the vehicle drives, and
+>   the separation and the speed have to be in the same measure. Within 5 % of
+>   the centre of curvature (`1 − κ·t < 0.05`) there is no measurement.
 >
 > `LANE` follows the **chain of connected roads** between the two, which it has
 > to: an OpenDRIVE map is cut into short roads — a median of about 30 m on the
