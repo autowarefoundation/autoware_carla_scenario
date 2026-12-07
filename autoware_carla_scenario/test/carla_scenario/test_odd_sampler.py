@@ -3067,6 +3067,69 @@ def test_a_field_reading_a_measured_condition_is_not_drawn(drawn: str) -> None:
             assert cloudiness > 80.0  # the config's 10 mm/h clouds the sky
 
 
+def test_a_field_reading_a_condition_not_in_the_odd_is_not_drawn() -> None:
+    """A Python ODD that draws the rainfall rate alone has no attribute of
+    the cloud cover: the sampler would read the sky at its default, clear,
+    so the case writes no cloudiness, which the runner works out from the
+    config's sky -- an overcast config stays overcast in every case (#2826)."""
+    from autoware_carla_scenario.odd import probes
+    from autoware_carla_scenario.odd.backend import weather_effects
+    from autoware_carla_scenario.weather_rules import resolve_environment
+
+    odd = OddDefinition(
+        "rain_only",
+        [
+            OddAttribute(
+                _RAINFALL,
+                probes.rainfall_rate_mm_h,
+                unit="mm/h",
+                buckets=[0.0, 0.1, 2.5, 7.6],
+            )
+        ],
+    )
+
+    quantities = {str(e.quantity) for e in weather_effects(odd)}
+    assert "carla_cloudiness" not in quantities
+    assert "carla_precipitation" in quantities
+    for case in OddSampler(odd, seed=1).sample(10):
+        written = {o.partition("=")[0] for o in case.overrides}
+        assert "environment.cloudiness" not in written
+        environment = {"cloud_cover": "overcast", **_environment_of(case.overrides)}
+        assert resolve_environment(environment)["cloudiness"] >= 70.0
+
+
+def test_a_binding_over_the_bundled_taxonomy_draws_no_unread_cloudiness(
+    tmp_path: Path,
+) -> None:
+    """A binding file over the bundled taxonomy that probes the rainfall rate
+    alone still has every concept as an attribute: its rain draws CARLA's
+    rain and what follows from it, and no cloudiness (#2826)."""
+    import openodd
+
+    from autoware_carla_scenario.odd import load_odd_binding
+    from autoware_carla_scenario.odd.backend import weather_effects
+
+    bundled = Path(openodd.__file__).parent / "odds" / "default"
+    binding = tmp_path / "rain.binding.yaml"
+    binding.write_text(
+        f"openodd: [{bundled / 'default.yaml'}, {bundled / 'pending_upstream.yaml'}]\n"
+        "name: rain\n"
+        "probes:\n"
+        f"  {_RAINFALL}:\n"
+        "    {probe: rainfall_rate_mm_h, unit: mm/h, buckets: [0, 0.1, 2.5, 7.6]}\n"
+    )
+    odd = load_odd_binding(binding)
+
+    assert [e.key for e in weather_effects(odd)] == [
+        "environment.precipitation",
+        "environment.precipitation_deposits",
+        "environment.wetness",
+    ]
+    for case in OddSampler(odd, seed=1).sample(5):
+        written = {o.partition("=")[0] for o in case.overrides}
+        assert "environment.cloudiness" not in written
+
+
 def test_no_effect_follows_from_a_field_a_knob_writes_that_is_no_effect() -> None:
     """The rain's knob writes CARLA's precipitation, which the cloudiness
     reads, though the precipitation is no effect here (the sky is the only

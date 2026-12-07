@@ -373,9 +373,9 @@ def weather_effects(
     flaky search can move.  A field nothing *odd* draws leads to is left to
     the world: a condition *odd* only measures (a probe or a measure with no
     knob) sets nothing, so the scenario config's weather stands -- nor is a
-    field drawn that reads such a condition beside a drawn one (CARLA's
-    cloudiness, from the sky and the rain): the runner works it out from the
-    config's value (#2826).
+    field drawn that reads such a condition, or one *odd* has no attribute
+    of, beside a drawn one (CARLA's cloudiness, from the sky and the rain):
+    the runner works it out from the config's value (#2826).
 
     A field one of *odd*'s own attributes sets with its knob (*knobs*, a
     sweep's, else *backend*'s for it, which *controls*, the scenario's, may
@@ -415,15 +415,11 @@ def weather_effects(
     }
     if not causes:
         return []
-    # The inputs whose concept the ODD measures and does not draw: the
-    # sampler would read them at their default, not at what the run has (the
-    # config's), so nothing that reads them is drawn (#2826).
-    names = {a.name for a in odd.attributes}
-    measured = {
-        name
-        for name, (concept, _unit) in rules.input_concepts.items()
-        if concept in names and name not in causes
-    }
+    # The inputs the ODD does not draw -- whether it measures their concept
+    # or has no attribute of it at all: the sampler would read them at their
+    # default, not at what the run has (the config's), so nothing that reads
+    # them is drawn (#2826).
+    measured = {name for name in rules.input_concepts if name not in causes}
     led: set[str] = set()
     unread: set[str] = set()
     for quantity in rules.order:
