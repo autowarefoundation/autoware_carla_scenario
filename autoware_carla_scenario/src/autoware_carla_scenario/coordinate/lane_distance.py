@@ -59,6 +59,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
+from ..kinematics.angle import normalize_angle_rad
 from .map_manager import MapManager
 from .poses import CarlaWorldPose, OpenDrivePose
 from .transform import _road_arc_lengths, to_opendrive
@@ -75,10 +76,21 @@ __all__ = [
     "lane_separation",
 ]
 
-#: Nothing here needs a tuning constant: how a vehicle's motion relates to the
-#: road is read from the projection itself, not sampled.  See
-#: :func:`_speed_along_s`.
+#: How a vehicle's motion relates to the road is read from the projection
+#: itself, not sampled.  See :func:`_speed_along_s`.
 _NEAR_ZERO = 1e-9
+
+#: The smallest ``1 - curvature * t`` a rate of change of ``s`` is read at.
+#:
+#: A point offset ``t`` from a reference line bending at ``curvature`` moves
+#: its projection along at ``1 / (1 - curvature * t)`` times its own speed
+#: along the road (:func:`_speed_along_s`).  The nearest-point projection keeps
+#: that denominator positive, and it reaches zero only at the centre of
+#: curvature, where every ``s`` is as near and the rate is unbounded.  Below
+#: this -- 95 % of the way from the reference line to that centre, a factor of
+#: twenty -- the rate is too ill-conditioned to divide a separation by, and it
+#: is reported as no measurement rather than as a huge number.
+_MIN_STRETCH = 0.05
 
 #: Guard for the "no map" warning below.  A condition is evaluated every tick,
 #: so an unguarded warning would print at the tick rate for a whole run and
@@ -164,7 +176,7 @@ def lane_gap(
     Returns:
         The signed along-road distance in metres, or ``None``.
     """
-    fix = _speed_along_s(source, travel_x, travel_y)
+    fix = _travel_on_road(source, travel_x, travel_y)
     target_od = _project(target)
     if fix is None or target_od is None:
         return None
@@ -223,9 +235,14 @@ def lane_closing_speed(
     """Return how fast the along-road separation between the two is shrinking.
 
     Positive means closing, negative means opening.  Both speeds are the
-    component **along the road**, which is the whole point: a straight-line
-    closing speed on a curve counts a vehicle's cornering as approach, and a
-    time-to-collision built on it is short for the wrong reason.
+    **rate of change of** ``s``, the measure the separation is in, which is
+    the whole point: a straight-line closing speed on a curve counts a
+    vehicle's cornering as approach, and a time-to-collision built on it is
+    short for the wrong reason.  Nor is it the speed along the road's tangent:
+    ``s`` runs along the reference line, and a vehicle offset from it on a bend
+    covers ``s`` faster (inside the bend) or slower (outside) than it drives,
+    so separation over that speed would mix two measures; see
+    :func:`_speed_along_s`.
 
     **Which way is "towards" comes from where the two are, not from how the
     source is driving.**  That distinction is the difference between this and
@@ -247,9 +264,11 @@ def lane_closing_speed(
             one of the ways out of a junction chosen for it.
 
     Returns:
-        Metres per second, or ``None`` when no chain of roads joins the two,
-        when either cannot be placed on one, or when they are level along it --
-        with no separation there is no direction to close along.
+        Metres of ``s`` per second, or ``None`` when no chain of roads joins
+        the two, when either cannot be placed on one, when either moving one is
+        too near its road's centre of curvature for a rate of ``s`` to be read
+        (:data:`_MIN_STRETCH`), or when they are level along it -- with no
+        separation there is no direction to close along.
     """
     source_od = _project(source)
     target_od = _project(target)
@@ -277,7 +296,7 @@ def lane_closing_speed(
 
 
 def _along_s(pose: CarlaWorldPose, travel_x: float, travel_y: float) -> Optional[float]:
-    """Return the entity's speed along increasing ``s``, zero when it is still.
+    """Return the rate the entity's ``s`` increases at, zero when it is still.
 
     A stationary entity is not an unanswerable one: its progress along the road
     is zero, which is a number a closing speed can be built from.  ``None`` is
@@ -320,12 +339,13 @@ def _project(pose: CarlaWorldPose) -> Optional[OpenDrivePose]:
         return None
 
 
-def _speed_along_s(
+def _travel_on_road(
     pose: CarlaWorldPose,
     travel_x: float,
     travel_y: float,
 ) -> "Optional[tuple[OpenDrivePose, float]]":
-    """Return where the entity is on its road, and its speed along ``s``.
+    """Return where the entity is on its road, and its speed along the road's
+    tangent there.
 
     ``s`` runs along the road's reference line and a vehicle may drive either
     way along it, so the sign has to come from somewhere.  It is not read off
@@ -337,8 +357,9 @@ def _speed_along_s(
     already the angle between the pose's own heading and the road's, so
     projecting the entity with its **velocity** in place of its yaw makes that
     field the angle between travel and road directly.  ``cos`` of it is then
-    the fraction of the speed going along the road: the sign says which way,
-    and the magnitude is what a closing speed in lane coordinates needs.
+    the fraction of the speed going along the road: the sign says which way
+    along ``s`` the entity is going, which is all :func:`lane_gap` needs.  How
+    fast ``s`` changes is :func:`_speed_along_s`.
 
     One projection, exact, and with nothing to fall off: an earlier version
     sampled a point two metres ahead and compared ``s``, which refused to
@@ -346,10 +367,8 @@ def _speed_along_s(
     does for any vehicle within a probe's length of where its road begins.
 
     Returns:
-        ``(pose on its road, signed speed along s)``, or ``None`` when the
-        entity is stationary or cannot be placed on a road.  A caller that
-        treats a stationary entity as having zero along-road speed must say so
-        itself; the two are not the same answer.
+        ``(pose on its road, signed speed along the tangent)``, or ``None``
+        when the entity is stationary or cannot be placed on a road.
     """
     speed = math.hypot(travel_x, travel_y)
     if speed < _NEAR_ZERO:
@@ -371,6 +390,118 @@ def _speed_along_s(
     facing_od: OpenDrivePose = projected
 
     return facing_od, speed * math.cos(facing_od.heading)
+
+
+def _speed_along_s(
+    pose: CarlaWorldPose,
+    travel_x: float,
+    travel_y: float,
+) -> "Optional[tuple[OpenDrivePose, float]]":
+    """Return where the entity is on its road, and the rate its ``s`` changes.
+
+    A separation here is a difference of reference-line ``s``, so a closing
+    speed has to be in metres of ``s`` per second for the two to divide.  The
+    speed along the road's tangent (:func:`_travel_on_road`) is that only on
+    the reference line itself or where the road is straight: a point offset
+    ``t`` from a reference line bending at ``curvature`` sweeps the line at
+
+        ds/dt = v * cos(angle to the road) / (1 - curvature * t)
+
+    with ``curvature`` positive bending left and ``t`` positive to the left,
+    as :attr:`OpenDrivePose.t` is.  Inside a bend its ``s`` runs ahead of its
+    own travel, outside it falls behind -- a lane 6 m off a 20 m-radius
+    reference line covers ``s`` 30 % faster or 23 % slower than it drives, and
+    a time to collision taken over the tangent speed is off by as much.
+
+    The curvature is the sampled reference line's own at ``s``
+    (:func:`_curvature_at`), the line every ``s`` here is measured along.
+
+    Returns:
+        ``(pose on its road, signed rate of change of s)``, or ``None`` when
+        the entity is stationary, cannot be placed on a road, or is too near
+        its road's centre of curvature for the rate to be read
+        (:data:`_MIN_STRETCH`).  A caller that treats a stationary entity as
+        having zero along-road speed must say so itself; the two are not the
+        same answer.
+    """
+    fix = _travel_on_road(pose, travel_x, travel_y)
+    if fix is None:
+        return None
+    facing_od, along = fix
+    found = _curvature_at(facing_od.road_id, facing_od.s)
+    if found is None:
+        return None
+    # Annotated, so Codon, which does not narrow an Optional, unwraps it.
+    curvature: float = found
+    stretch = 1.0 - curvature * facing_od.t
+    if stretch < _MIN_STRETCH:
+        # At (or past) the centre of curvature: no rate of `s` to divide by.
+        return None
+    return facing_od, along / stretch
+
+
+def _curvature_at(road_id: str, s: float) -> Optional[float]:
+    """Return the curvature (1/m, positive bending left) of the loaded road
+    *road_id*'s reference line at *s*, or ``None``.
+
+    Read off the sampled reference line rather than the ``<planView>``
+    geometry, because that line is what ``s`` and ``t`` are measured along
+    (:func:`.transform.to_opendrive`), whatever the geometry it was sampled
+    from -- line, arc, spiral or polynomial alike: the turn between the
+    segments either side of the one *s* falls on, over the arc length between
+    their midpoints.  A line of two points is straight.
+
+    ``None`` without a map, for a road the network does not carry, or where
+    no two segments of non-zero length are left to turn between.
+    """
+    try:
+        network = MapManager.get_instance().road_network
+    except RuntimeError:
+        return None
+    roads = network.road_ids_to_object
+    key = str(road_id)
+    if key not in roads:
+        return None
+    line = roads[key].reference_line
+    count = len(line)
+    if count < 3:
+        return 0.0
+    arcs = _road_arc_lengths(network, key)
+    last = count - 2  # the last segment, numbered by the vertex it starts at
+
+    # The segment *s* falls on: the last one starting at or before it.
+    low = 0
+    high = last
+    while low < high:
+        middle = (low + high + 1) // 2
+        if float(arcs[middle]) <= s:
+            low = middle
+        else:
+            high = middle - 1
+
+    # Its neighbours either side, kept on the line at either end and stepping
+    # past any segment of zero length, which has no direction.
+    before = max(low - 1, 0)
+    after = min(low + 1, last)
+    while before >= 0 and float(arcs[before + 1] - arcs[before]) < _NEAR_ZERO:
+        before -= 1
+    while after <= last and float(arcs[after + 1] - arcs[after]) < _NEAR_ZERO:
+        after += 1
+    if before < 0 or after > last or after <= before:
+        return None
+
+    heading_before = math.atan2(
+        float(line[before + 1, 1] - line[before, 1]),
+        float(line[before + 1, 0] - line[before, 0]),
+    )
+    heading_after = math.atan2(
+        float(line[after + 1, 1] - line[after, 1]),
+        float(line[after + 1, 0] - line[after, 0]),
+    )
+    span = 0.5 * float(arcs[after] + arcs[after + 1] - arcs[before] - arcs[before + 1])
+    if span < _NEAR_ZERO:
+        return None
+    return normalize_angle_rad(heading_after - heading_before) / span
 
 
 # ---------------------------------------------------------------------------
