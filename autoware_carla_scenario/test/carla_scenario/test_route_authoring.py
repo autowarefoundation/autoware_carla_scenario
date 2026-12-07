@@ -319,6 +319,28 @@ class TestValidation:
         warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
         assert not [m for m in warnings if "does not ask for one" in m]
 
+    def test_a_crossing_of_any_turn_is_hinted_a_paths_entry_with_a_turn(
+        self,
+    ) -> None:
+        # A paths entry needs its turn: the hint for a cross: anchor of any
+        # turn must not suggest an entry without one.
+        raw = _raw()
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:opposite"
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        unasked = [m for m in warnings if "does not ask for one" in m]
+        assert unasked, warnings
+        assert "turn: <left|right|straight>" in unasked[0]
+        assert "name that turn" in unasked[0]
+
+    def test_a_cross_anchor_counting_a_path_of_any_turn_is_refused(self) -> None:
+        raw = _raw()
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:opposite:any:1"
+        errors = _messages(ScenarioDocument.model_validate(raw))
+        assert any(
+            m.startswith("Route progress:") and "counted within a turn" in m
+            for m in errors
+        ), errors
+
     def test_a_distance_condition_measures_to_a_route_pose(self) -> None:
         from autoware_carla_scenario.authoring.builders import instantiate_condition
         from autoware_carla_scenario.conditions import EntityPositionDistanceCondition
