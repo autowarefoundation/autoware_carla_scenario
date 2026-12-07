@@ -392,6 +392,15 @@ class TestParsing:
         assert not anchor_needs_map("junction:0:entry") and not anchor_needs_map(None)
         assert anchor_problem("cross:1:left", 3, 1) is not None
         assert anchor_problem("junction:0:centre", 3, 1) is None
+        # A path is counted within a turn, as RouteCrossingPose refuses a path
+        # without one: any:<path> could never resolve on a run.
+        problem = anchor_problem("cross:0:left:any:2", 3, 1)
+        assert problem is not None and "counted within a turn" in problem
+        with pytest.raises(ValueError, match="counted within a turn"):
+            parse_anchor("cross:0:left:any:1")
+        with pytest.raises(ValueError, match="counted within a turn"):
+            parse_cross("left:any:1")
+        assert anchor_problem("cross:0:left:straight:2", 3, 1) is None
         match = RouteMatch(
             (1, 2), 0.0, 10.0, (RouteSegmentMatch("lane", 0.0, 20.0, (1, 2)),)
         )

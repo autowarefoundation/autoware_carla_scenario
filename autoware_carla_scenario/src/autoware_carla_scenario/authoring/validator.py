@@ -3411,14 +3411,21 @@ def _crossing_unasked(
             continue
         if entry.crosses == "yes":
             return None
-    turning = "" if turn is None else f", turn: {turn}"
+    # A paths entry needs its turn (_parse_paths); with none named here, ask
+    # for one, and for the same turn in the anchor or crossing vertex.
+    turning = ", turn: <left|right|straight>" if turn is None else f", turn: {turn}"
+    naming = (
+        ""
+        if turn is not None
+        else ", and name the same turn in the anchor or crossing vertex"
+    )
     which = "" if path is None else f", path: {path}"
     return (
         f"where the path from the {approach} through junction {junction} "
         "crosses the route is found on the map, and the route search does not "
         f"ask for one: a match whose path does not cross is refused when the "
         f"case runs. Add {{approach: {approach}{turning}{which}, crosses: "
-        f'"yes"}} to junction {junction}\'s paths'
+        f'"yes"}} to junction {junction}\'s paths{naming}'
     )
 
 

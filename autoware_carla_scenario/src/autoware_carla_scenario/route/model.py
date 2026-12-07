@@ -931,7 +931,8 @@ class RouteMatch:
 # ---------------------------------------------------------------------------
 
 #: ``start``, ``end``, ``segment:K:start|end``, ``junction:K:entry|exit|centre``
-#: or ``cross:K:<approach>[:<turn>[:<path>]]``.
+#: or ``cross:K:<approach>[:<turn>[:<path>]]`` (a path only after a turn
+#: other than ``any``: :func:`parse_anchor` refuses ``any:<path>``).
 ANCHOR_PATTERN = re.compile(
     r"^(?:(start|end)|(segment):(\d+):(start|end)"
     r"|(junction):(\d+):(entry|exit|centre)"
@@ -952,7 +953,8 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
     ``junction:K:centre`` ``("junction", K, "centre")``.
 
     Raises:
-        ValueError: On text that is not an anchor.
+        ValueError: On text that is not an anchor, and on a ``cross`` anchor
+            counting a path with no turn (``cross:K:<approach>:any:<path>``).
     """
     match = ANCHOR_PATTERN.match(str(anchor).strip())
     if match is None:
@@ -968,7 +970,23 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
         return "segment", int(match.group(3)), str(match.group(4))
     if match.group(5):
         return "junction", int(match.group(6)), str(match.group(7))
-    return "cross", int(match.group(9)), str(match.group(10))
+    end = str(match.group(10))
+    _check_cross_path(f"anchor {anchor!r}", end)
+    return "cross", int(match.group(9)), end
+
+
+def _check_cross_path(where: str, end: str) -> None:
+    """Refuse a ``cross`` anchor's *end* counting a path with no turn
+    (``<approach>:any:<path>``): the paths through a junction are counted
+    within one turn, as :class:`~autoware_carla_scenario.trajectory.RouteCrossingPose`
+    refuses a path without a turn."""
+    parts = end.split(":")
+    if len(parts) > 2 and parts[1] == "any":
+        raise ValueError(
+            f"{where}: a path through a junction is counted within a turn; "
+            f"name the turn (left, right or straight) before path {parts[2]}, "
+            "or leave the path out"
+        )
 
 
 def parse_cross(end: str) -> tuple[str, Optional[str], Optional[int]]:
@@ -976,7 +994,12 @@ def parse_cross(end: str) -> tuple[str, Optional[str], Optional[int]]:
     (``"<approach>[:<turn>[:<path>]]"``, :func:`parse_anchor`): the turn
     ``None`` for any (left out, or ``any``), the path ``None`` when left out
     -- as a :class:`~autoware_carla_scenario.trajectory.RouteCrossingPose`
-    with that approach, turn and path picks its path."""
+    with that approach, turn and path picks its path.
+
+    Raises:
+        ValueError: On a path with no turn (``"<approach>:any:<path>"``).
+    """
+    _check_cross_path(f"cross anchor end {end!r}", end)
     parts = end.split(":")
     approach = parts[0]
     turn: Optional[str] = None
