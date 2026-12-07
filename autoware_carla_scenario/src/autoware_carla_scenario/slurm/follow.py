@@ -80,6 +80,48 @@ def _count(states: dict[int, str] | None, state: str) -> int:
     return count
 
 
+def _cancel_on_interrupt(
+    layout: BatchLayout, job: str, target: str, poll_seconds: float
+) -> None:
+    """Ctrl-C while following *job* (``cancel_on_interrupt``): ``scancel``, in
+    one call, *job* and every other job the batch's submission records name
+    (:func:`.status.batch_jobs`, what ``scenario-slurm cancel`` cancels: a
+    submission resubmitted with ``--force`` beside it, say), as docs/slurm.md
+    says, without asking squeue first; say which before scancel runs, and
+    whether it succeeded; then wait (up to ``CANCEL_WAIT_SECONDS`` in all)
+    for them to leave the queue."""
+    from .status import batch_jobs  # noqa: PLC0415
+
+    jobs = [job]
+    for other in batch_jobs(layout):
+        if other not in jobs:
+            jobs.append(other)
+    named = ("job " if len(jobs) == 1 else "jobs ") + ", ".join(jobs)
+    print(f"\n[slurm] interrupted: cancelling {named}", flush=True)  # noqa: T201
+    if cancel_jobs(jobs):
+        print(  # noqa: T201
+            f"[slurm] cancelled {named}. Run the cases that did not finish "
+            f"with: scenario-slurm resubmit {target}",
+            flush=True,
+        )
+    else:
+        # As `scenario-slurm cancel`: scancel also fails on a job that had
+        # already ended, so this says what may be, not what is.
+        print(  # noqa: T201
+            "[slurm] scancel reported an error (above; it does for a job that "
+            "had already ended too): any of them still running may not be "
+            f"cancelled. See them with: scenario-slurm status {target}; "
+            f"cancel them with: scenario-slurm cancel {target}; run the cases "
+            f"that did not finish with: scenario-slurm resubmit {target}",
+            flush=True,
+        )
+    deadline = time.monotonic() + CANCEL_WAIT_SECONDS
+    for cancelled in jobs:
+        left = max(0.0, deadline - time.monotonic())
+        if not _wait_until_gone(cancelled, left, poll_seconds):
+            break  # timed out, or a second Ctrl-C: collect what there is
+
+
 def follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int:
     """Follow submission *index* until SLURM lists none of its tasks, then
     collect the batch; the exit status (0 when every case passed).
@@ -183,13 +225,7 @@ def follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int:
             time.sleep(settings.poll_seconds)
     except KeyboardInterrupt:
         if settings.cancel_on_interrupt:
-            cancel_jobs([job])
-            print(  # noqa: T201
-                f"\n[slurm] interrupted: cancelled job {job}. Run the cases that "
-                f"did not finish with: scenario-slurm resubmit {target}",
-                flush=True,
-            )
-            _wait_until_gone(job, CANCEL_WAIT_SECONDS, settings.poll_seconds)
+            _cancel_on_interrupt(layout, job, target, settings.poll_seconds)
         else:
             print(  # noqa: T201
                 f"\n[slurm] stopped following job {job}, which goes on. Follow it "

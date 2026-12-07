@@ -477,6 +477,8 @@ def load_tso_params(path: Path) -> TsoParams:
         w_dr=q["weight_steering_rate"],
         term=q["terminal_weight_scale"],
         j_max=q["max_jerk_mps3"],
+        # An older file without the key keeps its symmetric bound.
+        j_min=q.get("min_jerk_mps3", -q["max_jerk_mps3"]),
         dr_max=q["max_steering_rate_rps"],
         a_min=q["min_acceleration_mps2"],
         a_max=q["max_acceleration_mps2"],
@@ -486,6 +488,11 @@ def load_tso_params(path: Path) -> TsoParams:
         stopped_velocity=q.get("stopped_velocity_threshold_mps", 0.15),
         stopped_length=q.get("stopped_trajectory_max_length_m", 1.5),
     )
+    if not params.j_min <= 0.0 <= params.j_max or params.j_min >= params.j_max:
+        raise ValueError(
+            f"{path}: min_jerk_mps3 ({params.j_min}) and max_jerk_mps3 "
+            f"({params.j_max}) must bracket zero, the minimum below the maximum"
+        )
     tc = q.get("temporal_consistency")
     if tc and tc.get("enable"):
         params.tc = dict(
@@ -656,7 +663,7 @@ def tso_optimize(
                 J[base + 3 * k + i, : 2 * N] = w_hard * S[k + 1][3 + i]
         return J
 
-    lo = np.tile([-q.j_max, -q.dr_max], N)
+    lo = np.tile([q.j_min, -q.dr_max], N)
     hi = np.tile([q.j_max, q.dr_max], N)
     z0 = (
         np.zeros(2 * N)

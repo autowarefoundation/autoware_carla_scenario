@@ -2299,7 +2299,8 @@ whose result JSON is unreadable or has no boolean `passed` (a missing key,
   job are submitted (non-zero when the collect job could not be submitted;
   [SLURM](slurm.md)); its verdict is what `scenario-slurm wait` or
   `scenario-slurm collect` exit with.
-  Interrupted while it waits, it cancels the array and exits with the verdict
+  Interrupted while it waits, it cancels the batch's jobs (every submission's
+  array and collect job, as `scenario-slurm cancel` does) and exits with the verdict
   of what it collects (`launcher.cancel_on_interrupt`, the default), or exits 130
   and leaves the array running.
 

@@ -19,6 +19,7 @@ import argparse
 import ast
 import functools
 import importlib.metadata
+import shlex
 import shutil
 import sys
 import tempfile
@@ -593,7 +594,7 @@ def _main(argv: list[str] | None) -> int:
 
     print(f"Created scenario package at {root}")  # noqa: T201
     print("\nNext steps:")  # noqa: T201
-    print(f"  uv pip install -e {root}")  # noqa: T201
+    print(f"  uv pip install -e {shlex.quote(str(root))}")  # noqa: T201
     print(  # noqa: T201
         f"  uv run scenario scenario={names['scenario_name']}/default map=nishishinjuku"
     )

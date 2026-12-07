@@ -198,13 +198,49 @@ def _old_follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int
             time.sleep(settings.poll_seconds)
     except KeyboardInterrupt:
         if settings.cancel_on_interrupt:
-            cancel_jobs([job])
-            print(  # noqa: T201
-                f"\n[slurm] interrupted: cancelled job {job}. Run the cases that "
-                f"did not finish with: scenario-slurm resubmit {layout.batch_dir}",
-                flush=True,
-            )
-            _wait_until_gone(job, CANCEL_WAIT_SECONDS, settings.poll_seconds)
+            # Changed on purpose since: Ctrl-C scancels, in one call and
+            # without asking squeue first, every job the batch's records name
+            # (array and collect jobs, as `scenario-slurm cancel`), not only
+            # the followed one, and says whether scancel succeeded
+            # (docs/slurm.md; the regression tests at the end of this file).
+            jobs = [job]
+            for number in layout.submissions():
+                listed = layout.submission_record(number)
+                if listed is None:
+                    if layout.submission(number).exists():
+                        print(  # noqa: T201
+                            f"Skipping {layout.submission(number)}: it cannot be "
+                            "read as a submission record; if it named a job, "
+                            "cancel that with scancel",
+                            file=sys.stderr,
+                        )
+                    continue
+                for key in ("job_id", "collect_job_id"):
+                    if listed.get(key) and str(listed[key]) not in jobs:
+                        jobs.append(str(listed[key]))
+            named = ("job " if len(jobs) == 1 else "jobs ") + ", ".join(jobs)
+            print(f"\n[slurm] interrupted: cancelling {named}", flush=True)  # noqa: T201
+            if cancel_jobs(jobs):
+                print(  # noqa: T201
+                    f"[slurm] cancelled {named}. Run the cases that did not "
+                    f"finish with: scenario-slurm resubmit {layout.batch_dir}",
+                    flush=True,
+                )
+            else:
+                print(  # noqa: T201
+                    "[slurm] scancel reported an error (above; it does for a "
+                    "job that had already ended too): any of them still running "
+                    "may not be cancelled. See them with: scenario-slurm status "
+                    f"{layout.batch_dir}; cancel them with: scenario-slurm cancel "
+                    f"{layout.batch_dir}; run the cases that did not finish "
+                    f"with: scenario-slurm resubmit {layout.batch_dir}",
+                    flush=True,
+                )
+            deadline = time.monotonic() + CANCEL_WAIT_SECONDS
+            for cancelled in jobs:
+                left = max(0.0, deadline - time.monotonic())
+                if not _wait_until_gone(cancelled, left, settings.poll_seconds):
+                    break
         else:
             print(  # noqa: T201
                 f"\n[slurm] stopped following job {job}, which goes on. Follow it "
@@ -769,7 +805,8 @@ def test_the_corpus_covers_what_the_calls_tell_apart(
         "1 task(s) running",
         "1 pending",
         "squeue keeps failing",
-        "interrupted: cancelled job",
+        "interrupted: cancelling job",
+        "[slurm] cancelled job",
         "stopped following job",
         "is still in the queue",
         "has no job id to follow: its sbatch timed out at",
@@ -953,3 +990,107 @@ def test_resubmit_cases_word_for_word(
     assert capsys.readouterr().err == "Error: no case '3' in the batch\n"
     assert cli.main(["resubmit", batch, "--dry-run", "--cases", "١"]) == 1
     assert capsys.readouterr().err == "Error: no case '١' in the batch\n"
+
+
+def _two_submission_batch(batch_dir: Path) -> None:
+    """A batch whose submissions 0 (job 100, with collect job 101) and 1
+    (job 200) both run (as after a ``resubmit --force``)."""
+    root = batch_dir / "slurm"
+    cases = [{"index": i, "label": f"c{i}"} for i in range(2)]
+    _write(
+        root / "manifest.json",
+        json.dumps({"version": MANIFEST_VERSION, "launcher": {}, "cases": cases}),
+    )
+    records = (
+        {"job_id": "100", "collect_job_id": "101", "chunks": [[0]], "cases": [0]},
+        {"job_id": "200", "chunks": [[1]], "cases": [1]},
+    )
+    for index, record in enumerate(records):
+        _write(root / "submissions" / f"{index}.json", json.dumps(record))
+
+
+def _squeue_jobs(calls: list[Any]) -> list[str]:
+    return [call[4] for call in calls if call[0] == "squeue"]
+
+
+def test_ctrl_c_cancels_every_job_of_the_batch(
+    tmp_path: Path, slurm: Slurm, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ctrl-C while following submission 1 cancels the batch's jobs, both
+    submissions' (and the collect job), in one scancel run before squeue is
+    asked anything more, as docs/slurm.md says, then waits for them."""
+    batch_dir = tmp_path / "batch"
+    _two_submission_batch(batch_dir)
+    slurm.answer({"100": ["100_0 RUNNING\n", ""], "200": ["200_0 RUNNING\n", ""]})
+    slurm.reset(interrupt_at={1})
+    submit.follow(BatchLayout(batch_dir), 1, SlurmSettings(poll_seconds=1.0))
+    calls = slurm.calls()
+    scancel = ["scancel", "200", "100", "101"]
+    assert scancel in calls
+    at = calls.index(scancel)
+    # One squeue (the poll Ctrl-C interrupted) before scancel; then the wait,
+    # job by job (100 still listed once, as its tasks stop).
+    assert _squeue_jobs(calls[:at]) == ["200"]
+    assert _squeue_jobs(calls[at:]) == ["200", "100", "100", "101"]
+    assert [c for c in calls if c[0] == "scancel"] == [scancel]
+    out = capsys.readouterr().out
+    assert (
+        "\n[slurm] interrupted: cancelling jobs 200, 100, 101\n"
+        "[slurm] cancelled jobs 200, 100, 101. Run the cases that did not "
+        f"finish with: scenario-slurm resubmit {batch_dir}\n"
+    ) in out
+
+
+def test_ctrl_c_says_when_scancel_reports_an_error(
+    tmp_path: Path, slurm: Slurm, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A scancel that fails (as it does for a job that had already ended) is
+    said, never read as jobs cancelled; the wait still runs."""
+    batch_dir = tmp_path / "batch"
+    _two_submission_batch(batch_dir)
+    slurm.answer({"100": [""], "200": ["200_0 RUNNING\n", ""]})
+    slurm.reset(interrupt_at={1})
+    (slurm.directory / "scancel.fail").write_text("", encoding="utf-8")
+    submit.follow(BatchLayout(batch_dir), 1, SlurmSettings(poll_seconds=1.0))
+    captured = capsys.readouterr()
+    assert "cancelled job" not in captured.out
+    assert (
+        "\n[slurm] interrupted: cancelling jobs 200, 100, 101\n"
+        "[slurm] scancel reported an error (above; it does for a job that had "
+        "already ended too): any of them still running may not be cancelled. "
+        f"See them with: scenario-slurm status {batch_dir}; cancel them with: "
+        f"scenario-slurm cancel {batch_dir}; run the cases that did not finish "
+        f"with: scenario-slurm resubmit {batch_dir}\n"
+    ) in captured.out
+    assert "[slurm] scancel 200 100 101 failed: scancel: refused" in captured.err
+
+
+def test_a_second_ctrl_c_while_cancelling_still_scancels(
+    tmp_path: Path,
+    slurm: Slurm,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second Ctrl-C during the cancel path (here, while scancel runs)
+    comes only after scancel was given every job of the batch: nothing slow
+    runs before it."""
+    from autoware_carla_scenario.slurm import follow as follow_mod  # noqa: PLC0415
+
+    batch_dir = tmp_path / "batch"
+    _two_submission_batch(batch_dir)
+    slurm.answer({"100": ["100_0 RUNNING\n"], "200": ["200_0 RUNNING\n"]})
+    slurm.reset(interrupt_at={1})
+
+    def interrupted_scancel(jobs: list[str]) -> bool:
+        cancel_jobs(jobs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(follow_mod, "cancel_jobs", interrupted_scancel)
+    with pytest.raises(KeyboardInterrupt):
+        submit.follow(BatchLayout(batch_dir), 1, SlurmSettings(poll_seconds=1.0))
+    calls = slurm.calls()
+    assert [c for c in calls if c[0] == "scancel"] == [["scancel", "200", "100", "101"]]
+    assert _squeue_jobs(calls) == ["200"]
+    assert capsys.readouterr().out.endswith(
+        "\n[slurm] interrupted: cancelling jobs 200, 100, 101\n"
+    )
