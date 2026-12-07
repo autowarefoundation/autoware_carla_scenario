@@ -26,6 +26,7 @@ from autoware_carla_scenario.authoring.persistence import (
     load_yaml,
 )
 from autoware_carla_scenario.authoring.starter import new_document
+from autoware_carla_scenario.authoring.validator import validate_document
 
 _DUPLICATED = """\
 id: dup
@@ -120,13 +121,34 @@ class TestYaml12Integers:
             ("1.5", 1.5),
             ("-2.0e+3", -2000.0),
             (".5", 0.5),
-            ("1e3", "1e3"),
+            ("1e3", 1000.0),
             ("2001-12-14", datetime.date(2001, 12, 14)),
             ("~", None),
         ],
     )
     def test_a_plain_scalar_reads_as_yaml_1_2(self, written: str, read: Any) -> None:
         assert load_yaml(f"value: {written}\n") == {"value": read}
+
+    @pytest.mark.parametrize(
+        ("written", "read"),
+        [
+            ("1e1", 10.0),
+            ("2e-3", 0.002),
+            ("5E2", 500.0),
+            ("-1e+2", -100.0),
+            (".5e1", 5.0),
+            ("1.e2", 100.0),
+            ("1e-7", 1e-7),
+            ("1.0e+3", 1000.0),
+            ("1e", "1e"),
+            ("e3", "e3"),
+            ("1.2.3", "1.2.3"),
+        ],
+    )
+    def test_an_exponent_needs_no_dot_or_sign(self, written: str, read: Any) -> None:
+        # YAML 1.1 read 1e1 as text; YAML 1.2 and OmegaConf read it as 10.0.
+        value = load_yaml(f"value: {written}\n")["value"]
+        assert value == read and type(value) is type(read)
 
     def test_non_finite_floats_still_read(self) -> None:
         value = load_yaml("a: .inf\nb: -.inf\nc: .nan\n")
@@ -148,12 +170,56 @@ class TestYaml12Integers:
         assert 123 in ids and 83 not in ids
 
     @pytest.mark.parametrize(
-        "value", ["09", "010", "0o17", "0x1F", "1:30", "-12", "+3", "1e3", 10, -4]
+        "value",
+        [
+            "09",
+            "010",
+            "0o17",
+            "0x1F",
+            "1:30",
+            "-12",
+            "+3",
+            "1e3",
+            "2e-3",
+            "5E2",
+            "1e-07",
+            "1.",
+            ".5",
+            "yes",
+            "inf",
+            10,
+            -4,
+            1e-7,
+            1e16,
+            -2.5,
+            1000.0,
+        ],
     )
     def test_the_dumper_round_trips(self, value: Any) -> None:
         text = dump_yaml({"value": value})
         assert load_yaml(text) == {"value": value}
         assert yaml.safe_load(text) == {"value": value}
+
+    def test_a_string_exponent_is_quoted(self) -> None:
+        assert dump_yaml({"value": "1e3"}) == "value: '1e3'\n"
+
+    def test_a_sweep_of_exponent_values_validates(self) -> None:
+        raw = new_document().to_yaml_dict()
+        raw.update(
+            load_yaml(
+                "parameters:\n"
+                "  - {name: gap, default: 1e1, min: 0, max: 1e2}\n"
+                "sweep:\n"
+                "  constraints:\n"
+                "    gap: [{type: values, values: [1e1, 2e1, 5.0]}]\n"
+            )
+        )
+        raw["timeout_seconds"] = "${gap * 3}"
+        document = ScenarioDocument.model_validate(raw)
+        assert document.sweep is not None
+        assert document.sweep.constraints["gap"][0]["values"] == [10.0, 20.0, 5.0]
+        issues = validate_document(document).issues
+        assert [i for i in issues if i.path.startswith("sweep")] == []
 
     def test_a_document_round_trips(self) -> None:
         document = new_document()
