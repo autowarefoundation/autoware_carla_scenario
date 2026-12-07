@@ -21,10 +21,14 @@ def sanitize_opendrive(text: str) -> str:
     CARLA's maps (made with RoadRunner) bend the schema in places the strict
     parser refuses the whole document for, none of which carries road geometry:
     ``<userData>`` without a ``code``, ``<roadMark>`` without a ``color``,
-    objects of type ``-1`` and outline corners (``<cornerLocal>``,
-    ``<cornerRoad>``) without a ``height``.  Every ``<userData>`` is
-    removed, with a ``code`` or without; the rest are given the attribute
-    they lack, or ``type="none"``.
+    objects of type ``-1``, outline corners (``<cornerLocal>``,
+    ``<cornerRoad>``) without a ``height``, and -- in the large towns of
+    CARLA 1.0, Town13's 4431 signals and 22681 parking spaces -- a
+    ``<signal>`` whose ``country`` is empty and a ``<parkingSpace>`` without
+    an ``access``.  Every ``<userData>`` is removed, with a ``code`` or
+    without, and so is an empty ``country`` (the attribute is optional); the
+    rest are given the attribute they lack (``access="all"``, the schema's
+    unrestricted access), or ``type="none"``.
 
     The converter's maps (autoware_lanelet2_to_opendrive) chain connecting
     roads inside a junction and list each under the road before the
@@ -43,6 +47,10 @@ def sanitize_opendrive(text: str) -> str:
     )
     text = re.sub(
         r"<cornerLocal(?=\s)(?![^>]*\sheight=)", '<cornerLocal height="0"', text
+    )
+    text = re.sub(r'(<signal\b[^>]*?)\s+country=""', r"\1", text)
+    text = re.sub(
+        r"<parkingSpace(?=[\s/>])(?![^>]*\saccess=)", '<parkingSpace access="all"', text
     )
     return re.sub(
         r"<cornerRoad(?=\s)(?![^>]*\sheight=)", '<cornerRoad height="0"', text
