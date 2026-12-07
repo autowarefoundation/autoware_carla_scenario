@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 from ...entity_role import EntityRole
 from ...kinematics import Vector3
 from ...kinematics.walker_motion import WalkerVelocities
-from ...coordinate.lane_distance import lane_gap
+from ...coordinate.lane_distance import _along_s, lane_gap
 from ...coordinate.poses import CarlaWorldPose
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
@@ -34,7 +34,8 @@ behind the follower.
 class TimeHeadwayCondition(CompositionCondition):
     """Pass condition on the time headway from a *source* to a *target* entity.
 
-    Headway is the distance *ahead* divided by the source's own speed::
+    Headway is the distance *ahead* divided by the source's own speed (in the
+    lane frame, by the rate it covers that distance at; see below)::
 
         ahead   = (p_target - p_source) . unit(v_source)
         headway = ahead / |v_source|
@@ -74,7 +75,15 @@ class TimeHeadwayCondition(CompositionCondition):
     ``coordinateSystem: lane`` asks for.  It needs a loaded map and follows the
     roads that connect the two, a junction's connecting roads included; where no
     chain of roads joins them it has no answer, rather than falling back to the
-    straight line.
+    straight line.  The gap is then a difference of OpenDRIVE reference-line
+    ``s``, so it is divided by the rate the follower's ``s`` changes rather
+    than by its speed: ``|v| * cos(angle to the road) / (1 - curvature * t)``
+    for a follower offset ``t`` from a reference line of that curvature.  On
+    the reference line, or where it is straight, and driving along the road,
+    that is the speed; a follower off it on a bend covers ``s`` faster (inside)
+    or slower (outside) than it drives, and the time to reach where the leader
+    is would otherwise be off by as much.  Within 5 % of the centre of
+    curvature (``1 - curvature * t < 0.05``) there is no headway.
 
     That is the difference from :class:`TimeToCollisionCondition`, and it is
     not a detail.  TTC divides by the *closing* speed, so it is undefined
@@ -197,15 +206,31 @@ class TimeHeadwayCondition(CompositionCondition):
         if speed <= STANDSTILL_SPEED_MPS:
             return None  # a standstill: velocity noise, no direction of travel
 
+        # How fast the gap ahead is covered, in the measure it is in.
+        covering = speed
         if self._coordinate_system is DistanceCoordinateSystem.LANE:
+            src_pose = CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0)
             ahead = lane_gap(
-                CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0),
+                src_pose,
                 travel.x,
                 travel.y,
                 CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
             )
             if ahead is None:
                 return None
+            # The gap is a difference of reference-line `s`, so it is covered
+            # at the rate the follower's `s` changes, not at its speed: off
+            # the reference line on a bend the two differ by `1 - curvature *
+            # t` (`lane_distance._speed_along_s`).  None near the centre of
+            # curvature, where no rate can be read.  Its sign is which way
+            # along `s` the follower goes, and `ahead` is already signed by
+            # that, so only the magnitude counts.
+            rate = _along_s(src_pose, travel.x, travel.y)
+            if rate is None:
+                return None
+            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
+            along: float = rate
+            covering = abs(along)
         else:
             axis = travel / speed
             if speed < _HEADING_AXIS_SPEED_MPS:
@@ -226,7 +251,7 @@ class TimeHeadwayCondition(CompositionCondition):
             # see the class docstring.
             return None
 
-        return ahead / speed
+        return ahead / covering
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a pass result when the headway satisfies the comparison rule."""
