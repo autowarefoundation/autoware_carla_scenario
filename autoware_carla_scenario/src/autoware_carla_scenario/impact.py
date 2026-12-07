@@ -64,11 +64,13 @@ from .utils.polygon import Box, Point, box_centre, boxes_meet, segment_meets_box
 
 __all__ = [
     "CONTACT_DEPTH_M",
+    "CORNER_M",
     "IMPACT_FACES",
     "ImpactMeasurement",
     "MPS_TO_KMH",
     "MAX_POSE_SPAN_S",
     "POSE_TELEPORT_MPS",
+    "closing_speed_mps",
     "first_contact",
     "measure_impact",
     "moving_velocity",
@@ -89,6 +91,15 @@ IMPACT_FACES: tuple[str, ...] = ("front", "rear", "left", "right")
 #: whole of two faces meeting square though one is turned a degree or so to
 #: the other (at 1 degree, the far end of a 2 m face is 3.5 cm behind).
 CONTACT_DEPTH_M = 0.05
+
+#: How near (m) to an end of the face it hit the contact point must be for
+#: the impact to be taken for a corner's (:func:`closing_speed_mps`).  A
+#: corner hit square from the side reads the face before the side, the
+#: contact within half of :data:`CONTACT_DEPTH_M` of the corner; the margin
+#: also takes in a glancing hit and an impact measured after the fact, its
+#: overlap deeper.  Too wide a margin only ever counts an impact at a higher
+#: speed.
+CORNER_M = 0.25
 
 #: Faster than this (m/s) between two ticks no road user moves: a move that
 #: fast is a teleport (put where its run starts, brought in from under the
@@ -366,6 +377,50 @@ def measure_impact(
         contact_x_m=contact[0],
         contact_y_m=contact[1],
     )
+
+
+def closing_speed_mps(
+    ego_box: Box,
+    ego_yaw_deg: float,
+    ego_velocity: tuple[float, float],
+    other_velocity: tuple[float, float],
+    impact: Optional[ImpactMeasurement],
+) -> float:
+    """How fast (m/s, never negative) the ego and the other road user close
+    across the face of the ego *impact* hit: the ego's box *ego_box* heading
+    *ego_yaw_deg* at *ego_velocity*, the other at *other_velocity*
+    (arguments as :func:`measure_impact`'s).
+
+    * on the front or the rear, the ego's velocity less the other's along
+      the ego's ``x`` axis -- the magnitude of
+      :attr:`ImpactMeasurement.relative_speed_mps`, Euro NCAP's
+      *Vrel_impact*;
+    * on the left or the right, along its ``y`` axis: a car standing still
+      hit square on its side at 50 km/h closes at 50 km/h, though its
+      *Vrel_impact* is 0;
+    * at a corner (the contact within :data:`CORNER_M` of an end of the
+      face), or with no face (*impact* ``None``: map geometry, an impact
+      that could not be located), the whole of their relative velocity.
+
+    The whole relative velocity is never less than its part across any face,
+    so where the face cannot be told the impact is judged at the fastest it
+    can have closed: an impact hard across some face is never taken for a
+    slow one.
+    """
+    rx = ego_velocity[0] - other_velocity[0]
+    ry = ego_velocity[1] - other_velocity[1]
+    whole = math.hypot(rx, ry)
+    if impact is None:
+        return whole
+    axes, half_length, half_width = _frame_of(ego_box, ego_yaw_deg)
+    forward, right = axes[1], axes[2]
+    if impact.face in ("front", "rear"):
+        if abs(impact.contact_y_m) >= half_width - CORNER_M:
+            return whole
+        return abs(rx * forward[0] + ry * forward[1])
+    if abs(impact.contact_x_m) >= half_length - CORNER_M:
+        return whole
+    return abs(rx * right[0] + ry * right[1])
 
 
 def _frame_of(ego_box: Box, ego_yaw_deg: float) -> tuple[_Axes, float, float]:

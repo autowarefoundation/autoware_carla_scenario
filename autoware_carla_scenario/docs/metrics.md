@@ -349,7 +349,8 @@ before the event's frame (the sensor's listener, on CARLA's own thread, only
 queues the event), the velocities checked against each actor's motion since
 the tick kept before it, as the metrics check them. Its details in the run's result carry it: `ego_speed_mps`, `ego_speed_kmh`, `other_speed_mps`,
 `other_speed_kmh`, `relative_speed_mps`, `relative_speed_kmh`,
-`impact_face` (`front`, `rear`, `left`, `right`), `impact_location_pct`,
+`closing_speed_mps`, `closing_speed_kmh` (how fast the two closed across
+the face of the ego hit, below), `impact_face` (`front`, `rear`, `left`, `right`), `impact_location_pct`,
 `impact_lateral_pct` and `impact_longitudinal_pct` (the contact point
 across the width and along the length, both ways). The sensor reports the
 vehicles' meshes, not their boxes, so the boxes may already meet in the tick
@@ -358,9 +359,16 @@ meet along their motion at all: the contact is then that tick's, the point
 of the ego's outline nearest the other box when they are apart. An event
 with no tick kept before it is measured from the actors as they are. A
 collision with map geometry has the speeds (the other's `0`) and no face or
-location. Its `min_relative_speed_kmh` ignores an impact slower than that,
-either way (the magnitude of `relative_speed_kmh`), without consuming the
-latch, so a document can fail only on an impact faster than a threshold:
+location. Its `min_relative_speed_kmh` ignores an impact that closed slower
+than that across the face of the ego hit (`closing_speed_kmh`), without
+consuming the latch, so a document can fail only on an impact faster than a
+threshold. On the front or the rear that is the magnitude of
+`relative_speed_kmh`; a side impact is judged by the relative velocity
+across the ego (its `y` axis), so a car standing still and hit square on its
+side at 50 km/h counts at 50 km/h though its `relative_speed_kmh` is `0`; an
+impact at a corner (the contact within 0.25 m of an end of the face) or with
+no face (map geometry) is judged by the whole of the relative velocity, never
+less than its part across any face:
 
 ```yaml
 assertions:
