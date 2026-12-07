@@ -1331,6 +1331,114 @@ def test_the_simulated_clock_follows_the_wall_clock_while_sensors_attach(
         receiver.close()
 
 
+class _RealTimeWorld(_World):
+    """A world a runner ticks in real time from a thread of its own, as CARLA
+    does: each tick's simulated time is the wall time since the first one,
+    and :meth:`wait_for_tick` gives the newest tick, not a queue of old ones."""
+
+    _PERIOD_S = 0.05
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._start = time.monotonic()
+        self._elapsed = 0.0
+        self._done = threading.Event()
+        self._ticker = threading.Thread(target=self._run, daemon=True)
+
+    def get_snapshot(self) -> _Snapshot:
+        snapshot = super().get_snapshot()
+        snapshot.timestamp.elapsed_seconds = self._elapsed
+        return snapshot
+
+    def tick(self) -> None:
+        with self._lock:
+            self._elapsed = time.monotonic() - self._start
+        super().tick()
+
+    def wait_for_tick(self, timeout: float) -> _Snapshot:
+        snapshot = super().wait_for_tick(timeout)
+        with self._lock:
+            if self.pending:
+                snapshot = self.pending[-1]
+                self.pending.clear()
+        return snapshot
+
+    def _run(self) -> None:
+        while not self._done.wait(self._PERIOD_S):
+            self.tick()
+
+    def __enter__(self) -> "_RealTimeWorld":
+        self._ticker.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._done.set()
+        self._ticker.join()
+
+
+@pytest.mark.parametrize(
+    "lifecycle",
+    [
+        pytest.param({"scenario_start": [{"sleep": 0.5}]}, id="start-steps"),
+        pytest.param(
+            {"scenario_start": [{"sleep": 0.5}], "warmup": [{"sleep": 0.5}]},
+            id="start-and-warmup-steps",
+        ),
+        pytest.param({"warmup": [{"sleep": 0.5}]}, id="warmup-steps"),
+        pytest.param({"scenario_end": [{"sleep": 0.5}]}, id="end-steps"),
+    ],
+)
+def test_the_simulated_clock_counts_lifecycle_steps_once(
+    lifecycle: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scenario that starts or ends inside a tick (an ego appearing, or
+    going) runs its steps there, while the clock follows the wall clock; the
+    tick that started it must not tie the clock to its world time
+    afterwards, or the next one adds the steps' time again."""
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    monkeypatch.setattr(bridge_module, "_EGO_SCAN_INTERVAL_S", 0.0)
+    ending = "scenario_end" in lifecycle
+    world = _RealTimeWorld()
+    if ending:
+        world.actors.append(_Ego(7))
+    document = {
+        "runner": {"listen": None},
+        "devices": {"dev": {"url": _mem(), "codec": "raw"}},
+        "lifecycle": lifecycle,
+    }
+    bridge = bridge_module.HilsBridge(
+        parse_config(document), carla_module=_carla(world)
+    )
+    bridge.startup()
+    bridge.connect()
+    try:
+        with world:
+            for _ in range(3):
+                assert bridge.step(0.5)
+            assert bridge.active == ending
+            assert bridge.clock is not None and bridge._last_time is not None
+            clock0, world0 = float(bridge.clock.now), bridge._last_time
+            if ending:
+                world.actors[0].is_alive = False
+            else:
+                world.actors.append(_Ego(7))
+            for _ in range(10):
+                assert bridge.step(0.5)
+            assert bridge.active != ending
+            assert bridge._last_time is not None
+            advanced = float(bridge.clock.now) - clock0
+            simulated = bridge._last_time - world0
+        # The steps ran: the run is longer than its ticks.
+        assert simulated > 0.9
+        # Within a tick (the one after the steps ties the clock to the world's
+        # time again), and some slack for a busy machine's scheduling; counted
+        # twice, the steps' 0.5 s would show.
+        assert abs(advanced - simulated) <= _RealTimeWorld._PERIOD_S + 0.05
+    finally:
+        bridge.close()
+
+
 @pytest.mark.parametrize("first_arc", [0, 2**24 + 2])
 def test_wall_clock_lidar_arc_ids_stay_exact_and_start_over_on_attach(
     world: _World, first_arc: int
