@@ -425,7 +425,7 @@ class TestSpeedsFromTheMotion:
 
 
 # ---------------------------------------------------------------------------
-# The speed floor judges an impact across the face it hit (#3077)
+# The speed floor judges the whole relative velocity (#3077)
 # ---------------------------------------------------------------------------
 
 
@@ -484,29 +484,19 @@ class _SideHit:
         return self.condition.check(world, world.time_s)  # type: ignore[arg-type]
 
 
-class TestSpeedFloorAcrossTheFaceHit:
+class TestSpeedFloorOnTheWholeRelativeVelocity:
     def test_a_stopped_ego_hit_on_its_side_at_50_kmh_latches(self) -> None:
-        # Its Vrel_impact (along its own axis) is 0: the impact closes at
+        # Its Vrel_impact (along its own axis) is 0: the impact is at
         # 50 km/h across its side.
         condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
         assert _SideHit(condition, 50.0).run() is not None
         details = condition.get_details()
         assert details["impact_face"] == "right"
         assert details["relative_speed_kmh"] == pytest.approx(0.0)
-        assert details["closing_speed_kmh"] == pytest.approx(50.0)
-        assert details["closing_speed_mps"] == pytest.approx(50.0 / 3.6)
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(50.0)
+        assert details["relative_speed_magnitude_mps"] == pytest.approx(50.0 / 3.6)
 
-    def test_a_slow_side_brush_is_ignored(self) -> None:
-        condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
-        assert _SideHit(condition, 3.0).run() is None
-        assert "ego_speed_kmh" not in condition.get_details()
-
-    def test_a_side_brush_is_judged_across_the_ego_not_along_it(self) -> None:
-        # Driving at 30 km/h past a car edging 3 km/h into its side.
-        condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
-        assert _SideHit(condition, 3.0, ego_kmh=30.0, x=0.5).run() is None
-
-    def test_a_corner_hit_is_judged_on_the_whole_relative_velocity(self) -> None:
+    def test_a_corner_hit_from_the_side_latches(self) -> None:
         # A stopped ego hit square from the side at its front right corner:
         # the face read is the front, along which it closes at 0.
         condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
@@ -514,7 +504,23 @@ class TestSpeedFloorAcrossTheFaceHit:
         details = condition.get_details()
         assert details["impact_face"] == "front"
         assert details["relative_speed_kmh"] == pytest.approx(0.0)
-        assert details["closing_speed_kmh"] == pytest.approx(50.0)
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(50.0)
+
+    def test_a_fast_sideswipe_latches_as_it_did(self) -> None:
+        # Driving at 30 km/h past a car edging 3 km/h into its side: its
+        # Vrel_impact alone is over the floor.
+        condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
+        assert _SideHit(condition, 3.0, ego_kmh=30.0, x=0.5).run() is not None
+        details = condition.get_details()
+        assert details["relative_speed_kmh"] == pytest.approx(30.0)
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(
+            math.hypot(30.0, 3.0)
+        )
+
+    def test_a_slow_side_brush_is_ignored(self) -> None:
+        condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
+        assert _SideHit(condition, 3.0).run() is None
+        assert "ego_speed_kmh" not in condition.get_details()
 
     def test_a_frontal_impact_is_judged_as_before(self) -> None:
         condition = CollisionCondition(
@@ -522,8 +528,8 @@ class TestSpeedFloorAcrossTheFaceHit:
         )
         assert _Ccrs(condition).run_to_contact() is not None
         details = condition.get_details()
-        assert details["closing_speed_kmh"] == pytest.approx(19.8)
-        assert details["closing_speed_kmh"] == details["relative_speed_kmh"]
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(19.8)
+        assert details["relative_speed_kmh"] == pytest.approx(19.8)
 
     # Without a tick kept before the event: the actors as they are now.
 
@@ -535,11 +541,34 @@ class TestSpeedFloorAcrossTheFaceHit:
         details = condition.get_details()
         assert details["impact_face"] == "right"
         assert details["relative_speed_kmh"] == pytest.approx(0.0)
-        assert details["closing_speed_kmh"] == pytest.approx(50.0)
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(50.0)
 
-    def test_unticked_a_slow_side_brush_is_ignored(self) -> None:
+    @pytest.mark.parametrize("overlap", [0.6, 0.7, 0.8])
+    def test_unticked_a_deep_side_hit_read_as_the_front_latches(
+        self, overlap: float
+    ) -> None:
+        # Measured as the boxes stand, a tick (0.69 m at 50 km/h, 20 Hz)
+        # into the ego past its front right corner: the face read is the
+        # front, the contact well inside it, its Vrel_impact 0.
+        condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
+        other = _side_target((2.3, 1.0 + _GVT[1] - overlap), 0.0, -50 / 3.6)
+        condition._on_collision(_event(_ego(0.0), other))
+        assert _verdict(condition) is not None
+        details = condition.get_details()
+        assert details["impact_face"] == "front"
+        assert details["relative_speed_kmh"] == pytest.approx(0.0)
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(50.0)
+
+    def test_unticked_a_fast_sideswipe_latches_as_it_did(self) -> None:
         condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
         other = _side_target((0.0, 1.0 + _GVT[1] - 0.05), 0.0, -3 / 3.6)
+        condition._on_collision(_event(_ego(30 / 3.6), other))
+        assert _verdict(condition) is not None
+
+    def test_unticked_a_slow_contact_is_ignored(self) -> None:
+        # Side by side at nearly the same velocity: 2 km/h along, 3 across.
+        condition = CollisionCondition(min_relative_speed_kmh=10.0, label="fast")
+        other = _side_target((0.0, 1.0 + _GVT[1] - 0.05), 28 / 3.6, -3 / 3.6)
         condition._on_collision(_event(_ego(30 / 3.6), other))
         assert _verdict(condition) is None
 
@@ -549,7 +578,8 @@ class TestSpeedFloorAcrossTheFaceHit:
         assert _verdict(condition) is None
         condition._on_collision(_event(_ego(50 / 3.6), _target((4.5, 0.0), 20 / 3.6)))
         assert _verdict(condition) is not None
-        assert condition.get_details()["closing_speed_kmh"] == pytest.approx(30.0)
+        details = condition.get_details()
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(30.0)
 
     def test_map_geometry_is_judged_on_the_ego_s_whole_speed(self) -> None:
         # Sliding sideways into a wall: nothing along its axis.
@@ -560,4 +590,4 @@ class TestSpeedFloorAcrossTheFaceHit:
         assert _verdict(condition) is not None
         details = condition.get_details()
         assert details["relative_speed_kmh"] == pytest.approx(0.0)
-        assert details["closing_speed_kmh"] == pytest.approx(20.0)
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(20.0)

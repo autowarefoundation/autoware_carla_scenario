@@ -5856,13 +5856,11 @@ register_condition_spec(
                 unit="km/h",
                 required=False,
                 help=(
-                    "Ignore an impact that closed slower than this across the "
-                    "face of the ego hit: on the front or the rear, the ego's "
-                    "speed along its own axis less the other's along it (Euro "
-                    "NCAP's relative impact speed), either way; on a side, "
-                    "their relative speed across the ego, so a hard side "
-                    "impact on a stopped ego counts; at a corner or on map "
-                    "geometry, their whole relative speed.  0 counts every "
+                    "Ignore an impact slower than this: the magnitude of the "
+                    "ego's velocity less the other's, never less than Euro "
+                    "NCAP's relative impact speed along the ego's axis, so a "
+                    "side impact counts at its full speed (a stopped ego hit "
+                    "on its side at 50 km/h counts).  0 counts every "
                     "collision."
                 ),
             ),
