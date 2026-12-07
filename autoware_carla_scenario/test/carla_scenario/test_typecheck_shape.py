@@ -371,7 +371,8 @@ def test_the_disk_cache_is_keyed_by_the_shape(
         check, "run_none_check", lambda paths, timeout, started=None: []
     )
     assert _check(timeout_seconds=5.0).ok
-    assert len(list(tmp_path.glob("*.json"))) == 1
+    # The verdict, and the passed compile alone (#457).
+    assert len(list(tmp_path.glob("*.json"))) == 2
     check._CACHE.clear()  # as a fresh process has it
     assert _check(timeout_seconds=6.0).ok
     assert len(compiles) == 1

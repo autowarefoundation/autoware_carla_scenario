@@ -23,6 +23,8 @@ from autoware_carla_scenario.typecheck.check import (
     TypeCheckResult,
     _cache_key,
     _cached,
+    _checker_digest,
+    _compile_key,
     _distributions_digest,
     _editable_roots,
     _package_digest,
@@ -175,6 +177,45 @@ def test_a_change_to_the_frameworks_python_alone_is_another_key(
         assert digest() != after
     finally:
         _package_digest.cache_clear()
+
+
+def test_the_compile_key_covers_the_checker_but_not_the_rest_of_the_framework(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#457: Codon reads none of the framework's Python, so an edit to it
+    keeps a passed compile; an edit to the checker, which writes what Codon
+    compiles, does not, and neither does one to the program."""
+    monkeypatch.setattr(check, "_toolchain_digest", lambda tc: "tc")
+    monkeypatch.setattr(check, "_framework_digest", lambda codon_path: "fw")
+    package = Path(check.__file__).resolve().parent.parent
+    copy = tmp_path / package.name
+    shutil.copytree(package, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(check, "__file__", str(copy / "typecheck" / "check.py"))
+
+    def keys(text: str = "x = 1\n") -> tuple[str, str]:
+        _package_digest.cache_clear()
+        _checker_digest.cache_clear()
+        sources = _sources("/run1", text)
+        return (
+            _cache_key(None, Path("/codon"), sources, ""),  # type: ignore[arg-type]
+            _compile_key(None, Path("/codon"), sources, ""),  # type: ignore[arg-type]
+        )
+
+    def append(path: Path) -> None:
+        path.write_text(path.read_text(encoding="utf-8") + "\nx = 1\n")
+
+    try:
+        full, compiled = keys()
+        append(copy / "coordinate" / "transform.py")
+        edited_full, edited_compiled = keys()
+        assert edited_full != full
+        assert edited_compiled == compiled
+        append(copy / "typecheck" / "transform.py")
+        assert keys()[1] != compiled
+        assert keys("x = 2\n")[1] != keys()[1]
+    finally:
+        _package_digest.cache_clear()
+        _checker_digest.cache_clear()
 
 
 def test_another_mypy_is_another_key(
@@ -671,7 +712,8 @@ def test_a_library_cache_hit_reports_this_runs_modules_and_time(
     check._CACHE.clear()  # as a fresh process has it
     second = run("frames")
     assert len(compiled) == 1, "the same program is compiled once"
-    assert len(list(cache_dir.glob("*.json"))) == 1
+    # The verdict, and the passed compile alone (#457).
+    assert len(list(cache_dir.glob("*.json"))) == 2
     assert second.ok and second.cached
     assert "(1 checked modules" in second.scenario
     assert second.seconds < 13.2
@@ -680,6 +722,87 @@ def test_a_library_cache_hit_reports_this_runs_modules_and_time(
     assert check._CACHE[next(iter(check._CACHE))].scenario == first.scenario
     third = run("frames", "poses")  # a hit in the same process
     assert third.cached and third.scenario == first.scenario
+
+
+@pytest.fixture
+def library_run(cache_dir: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """A library check of one module, Codon and mypy replaced: what each was
+    asked to do is counted, and the next compile's verdict can be set."""
+    monkeypatch.setattr(check, "codon_path_dir", lambda: Path("/codon"))
+    monkeypatch.setattr(check, "_toolchain_digest", lambda tc: "tc")
+    monkeypatch.setattr(check, "_framework_digest", lambda codon_path: "fw")
+    monkeypatch.setattr(check, "_python_digest", lambda: "framework v1")
+    monkeypatch.setattr(check, "_library_imports", lambda *args: None)
+    state = SimpleNamespace(compiles=0, none_checks=0, verdict=None)
+
+    def none_check(paths: object, timeout: object, started: object = None) -> list:
+        state.none_checks += 1
+        return []
+
+    def compile_(name: str, *args: object, **kwargs: object) -> TypeCheckResult:
+        state.compiles += 1
+        return state.verdict or TypeCheckResult(name, ok=True, seconds=13.2)
+
+    monkeypatch.setattr(check, "run_none_check", none_check)
+    monkeypatch.setattr(check, "_compile", compile_)
+
+    def run() -> TypeCheckResult:
+        check._CACHE.clear()  # as a fresh process has it
+        return typecheck_library(
+            ["autoware_carla_scenario.coordinate.frames"],
+            toolchain=SimpleNamespace(),  # type: ignore[arg-type]
+        )
+
+    def edit_the_framework() -> None:
+        monkeypatch.setattr(check, "_python_digest", lambda: "framework v2")
+
+    state.run = run
+    state.edit_the_framework = edit_the_framework
+    return state
+
+
+def test_an_edit_to_the_framework_runs_only_the_none_check_again(
+    library_run: SimpleNamespace,
+) -> None:
+    """#457: a pull request edits some module of the framework, which misses
+    every full key; the passed compile is reused and mypy runs again."""
+    assert library_run.run().ok
+    library_run.edit_the_framework()
+    again = library_run.run()
+    assert again.ok
+    assert (library_run.compiles, library_run.none_checks) == (1, 2)
+    library_run.run()  # the new full key is a hit
+    assert (library_run.compiles, library_run.none_checks) == (1, 2)
+
+
+def test_a_failed_compile_is_compiled_again_after_an_edit_to_the_framework(
+    library_run: SimpleNamespace,
+) -> None:
+    """Its hints read the framework's Python classes, so only the full key
+    keeps it."""
+    library_run.verdict = TypeCheckResult(
+        "x", ok=False, diagnostics=[Diagnostic("bad", "/m.py", 1)]
+    )
+    assert not library_run.run().ok
+    library_run.run()
+    assert library_run.compiles == 1
+    library_run.edit_the_framework()
+    assert not library_run.run().ok
+    assert library_run.compiles == 2
+
+
+def test_a_full_hit_marks_the_compile_as_used(
+    cache_dir: Path, library_run: SimpleNamespace
+) -> None:
+    """CI prunes the entries a run did not touch: a run that hits every full
+    key must keep the compiles for the next edit to the framework."""
+    library_run.run()
+    entries = list(cache_dir.glob("*.json"))
+    assert len(entries) == 2
+    for entry in entries:
+        os.utime(entry, ns=(0, 0))
+    assert library_run.run().cached
+    assert all(entry.stat().st_mtime_ns > 0 for entry in entries)
 
 
 def test_a_reused_scenario_verdict_is_named_for_the_check_it_answers(
