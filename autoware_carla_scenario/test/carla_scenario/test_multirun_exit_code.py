@@ -1766,6 +1766,40 @@ def test_a_job_resumed_into_its_directory_replaces_the_earlier_runs_outputs(
     assert _read_verdict(job) is True
 
 
+@pytest.mark.parametrize("resume_from", [None, 2])
+def test_a_sweep_planned_again_keeps_only_the_jobs_it_skips(
+    tmp_path: Path, resume_from: int | None
+) -> None:
+    """#3146: an earlier sweep of 4 jobs left its plan in the directory.  A
+    sweep of 2 into it, run to the end, plans its own jobs and, resumed,
+    keeps the entry of the job it skips: never the earlier sweep's jobs 2-3,
+    which would refuse the complete sweep as never run."""
+    from autoware_carla_scenario.gate.evaluate import unrecorded_cases
+    from autoware_carla_scenario.gate.sweep_plan import write_sweep_plan
+
+    session = tmp_path / "multirun"
+    write_sweep_plan(session, [(session / str(i), [f"+old={i}"]) for i in range(4)])
+    (session / "0").mkdir()
+    (session / "0" / "App_result.json").write_text('{"passed": true}')
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        resume_from=resume_from,
+        sweep_dir=session,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    plan = _plan(session)
+    assert [d for d, _ in plan] == ["0", "1"]
+    if resume_from is None:
+        assert "+case=1" in plan[0][1]
+    else:
+        assert plan[0][1] == ["+old=0"]
+    assert "+case=2" in plan[1][1]
+    assert unrecorded_cases(session) == []
+
+
 def test_jobs_sharing_a_directory_keep_each_others_outputs(tmp_path: Path) -> None:
     """A directory several jobs of the sweep share (one
     ``hydra.sweep.subdir``) is not cleaned: a later job keeps the earlier

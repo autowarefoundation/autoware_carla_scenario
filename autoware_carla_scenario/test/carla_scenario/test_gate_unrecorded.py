@@ -1215,7 +1215,8 @@ def test_a_kept_entry_keeps_when_it_was_planned(tmp_path: Path) -> None:
     for entry in data["jobs"]:
         entry["since"] = old
     plan.write_text(json.dumps(data))
-    write_sweep_plan(sweep, [(sweep / "1", ["x=1"])])
+    # A --resume-from 2 rerun: job 0 is skipped, and kept.
+    write_sweep_plan(sweep, [(sweep / "1", ["x=1"])], [sweep / "0"])
     times = [t for _j, _o, t in read_sweep_plan_since(plan)]
     assert times[0] == old and times[1] is not None and times[1] > old
     # A plan of before #2922: no "since", so any output counts, as before.

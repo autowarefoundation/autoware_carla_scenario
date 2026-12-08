@@ -642,7 +642,7 @@ class TestGeneratedPackage:
             "scenario/manifest.yaml",
             "src/my_cut_in_scenario/__init__.py",
             "src/my_cut_in_scenario/scenario.py",
-            "tests/test_scenario.py",
+            "tests/test_package.py",
         ):
             assert (package / relative).is_file(), relative
 
@@ -1702,6 +1702,8 @@ _SCENARIO_IDS = [
     # ``_scenario`` is always added: ``stop_line`` already has its package.
     ("stop_line_scenario", "stop_line_scenario_scenario"),
     ("new_scenario", "new_scenario_scenario"),
+    # Its package is named like a test module (#3143).
+    ("test", "test_scenario"),
 ]
 
 #: Ids the model's pattern accepts whose package another id already has
@@ -1820,14 +1822,27 @@ class TestScenarioIdAgreement:
         init = (module / "__init__.py").read_text()
         assert f'register_scenario_builder("{scenario_id}", build_scenario)' in init
 
-        test = (package / "tests" / "test_scenario.py").read_text()
+        test = (package / "tests" / "test_package.py").read_text()
         assert f'assert document.id == "{scenario_id}"' in test
         assert f'get_scenario_builder("{scenario_id}")' in test
 
         manifest = yaml.safe_load((package / "scenario/manifest.yaml").read_text())
         assert manifest["scenario"]["id"] == scenario_id
 
-    @pytest.mark.parametrize("scenario_id", ["stop_line"])
+    @pytest.mark.parametrize(("scenario_id", "package_name"), _SCENARIO_IDS)
+    def test_no_test_module_is_named_like_the_package(
+        self, tmp_path: Path, scenario_id: str, package_name: str
+    ) -> None:
+        """``tests/`` has no ``__init__.py``, so pytest imports each test file
+        as a top-level module: one named like the package shadows it (#3143)."""
+        package = self._export(tmp_path, scenario_id)
+        modules = {p.stem for p in (package / "tests").glob("*.py")}
+        assert modules
+        assert package_name not in modules
+
+    # ``test`` exports ``test_scenario``: a test module of that name would
+    # shadow the package under pytest's prepend import mode (#3143).
+    @pytest.mark.parametrize("scenario_id", ["stop_line", "test"])
     def test_the_exported_packages_own_tests_pass(
         self, tmp_path: Path, scenario_id: str
     ) -> None:
@@ -1894,7 +1909,7 @@ class TestDisabledActions:
         assert len(compiled.actions) == 1
 
         package = export_package(document, tmp_path, **OFFLINE).root
-        test = (package / "tests" / "test_scenario.py").read_text()
+        test = (package / "tests" / "test_package.py").read_text()
         assert (
             "assert len(compiled.actions) + len(compiled.disabled_actions) == 3" in test
         )
