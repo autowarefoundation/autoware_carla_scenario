@@ -35,7 +35,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from ..flyte.prepare import ENDED_STATES, unfinished_tasks
+from ..flyte.prepare import ENDED_STATES, is_flyte_batch
 from ..flyte.settings import FLYTE
 from ..slurm.collect import stale_reason
 from ..slurm.manifest import (
@@ -509,7 +509,8 @@ def _case_states(
     task's record says (#3150)."""
     # The last submission (and task) each case was given to.
     given: dict[int, tuple[int, int, SubmissionRecord]] = {}
-    for index in layout.submissions():
+    indices = layout.submissions()
+    for index in indices:
         read = layout.submission_record(index)
         if read is None:
             continue  # batch_status notes it; it gave no case (#1356)
@@ -555,7 +556,9 @@ def _case_states(
         no_job: tuple[str, str] | None = None
         if record is None and index in given and given[index][0] in flyte:
             # No job, so no sbatch in flight nor a stale record: the task's
-            # record is all there is (flyte.prepare.unfinished_tasks, #3150).
+            # record is all there is (flyte.prepare.unfinished_tasks, #3150);
+            # a task of an earlier submission never started is one the
+            # workflow will not run, as batch_status's active rule reads it.
             sub_index, task, _sub = given[index]
             flyte_status = layout.read_task(sub_index, task)
             started = flyte_status is not None
@@ -568,6 +571,7 @@ def _case_states(
                 flyte_status is not None and flyte_status.is_at(index),
                 text,
                 None if flyte_status is None else flyte_status.error,
+                sub_index == indices[-1],
             )
         elif record is None and index in given and not given[index][2].has_job:
             # No job to ask squeue about, nor to name: never "job None" and
@@ -645,8 +649,9 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
     ``sbatch_timed_out``, else a stale record; #1791).
 
     ``scheduler`` is ``"flyte"`` for a ``launcher=flyte`` batch (its
-    manifest or a submission record says so), else ``"slurm"``, and each
-    submission names its own: a Flyte one has no job, so no ``squeue`` is
+    manifest or its first submission's record says so, as the CLIs read
+    it), else ``"slurm"``, and each submission names its own (a record may
+    say ``"flyte"`` itself): a Flyte one has no job, so no ``squeue`` is
     asked and none of the rules for a record without a job id apply; its
     cases' states are its tasks' records' (``running``, ``done``,
     ``failed``), and it is active while a task of it runs, or, for the
@@ -664,7 +669,9 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         return None
     squeue: dict[int, dict[int, str] | None] = {}
     submissions = []
-    flyte_batch = manifest.is_flyte()
+    # As the CLIs decide it: the manifest, or the first submission's record
+    # (flyte.prepare.is_flyte_batch).
+    flyte_batch = manifest.is_flyte() or is_flyte_batch(layout)
     flyte: set[int] = set()
     indices = layout.submissions()
     for index in indices:
@@ -703,10 +710,6 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
             # A Flyte workflow's: no job to ask squeue about (#3150).
             flyte.add(index)
             states: dict[int, str] | None = {}
-            try:
-                never, running = unfinished_tasks(layout, index)
-            except ValueError:
-                pass  # its record went since it was read: nothing runs
         else:
             states = squeue_states(str(job)) if job else {}
         squeue[index] = states
@@ -718,7 +721,16 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         # None when they are not a list, a chunk that is not one runs no case
         # (SubmissionRecord.task_chunks, #2767).
         for task, chunk in enumerate(sub.task_chunks()):
-            status = layout.read_task(index, task) or TaskStatus({})
+            read_task = layout.read_task(index, task)
+            status = read_task or TaskStatus({})
+            if is_flyte:
+                # Not ended, as flyte.prepare.unfinished_tasks reads it, but
+                # of the record read above and of the tasks task_chunks()
+                # gives, so a malformed ``chunks`` breaks nothing (#2767).
+                if read_task is None:
+                    never.append(task)
+                elif read_task.state_text("") not in ENDED_STATES:
+                    running.append(task)
             # Counted only when a list: a task's file a hand or another
             # version wrote may hold anything (#2767).
             done = status.get("done")
@@ -800,7 +812,7 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         "scenario_names": manifest.get("scenario_names") or [],
         "launcher": manifest.get("launcher") or {},
         # Flyte's batches have no job to resubmit or cancel (#3150).
-        "scheduler": FLYTE if flyte_batch or flyte else "slurm",
+        "scheduler": FLYTE if flyte_batch else "slurm",
         "cases": cases,
         "counts": counts,
         "total": len(cases),

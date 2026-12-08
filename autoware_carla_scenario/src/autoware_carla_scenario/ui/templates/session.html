@@ -77,17 +77,19 @@
 </div>
 
 {% if slurm %}
-<!-- SLURM: the batch's jobs, tasks and cases, followed through squeue -->
+<!-- SLURM or Flyte: the batch's jobs, tasks and cases, followed through squeue,
+     or, for a launcher=flyte batch, through its tasks' records alone (no resubmit
+     or cancel, which scenario-slurm refuses for it; #3150) -->
 <div class="mb-6 bg-white rounded-lg shadow p-4" id="slurm-panel" data-status-url="/api/slurm/{{ date }}/{{ time }}/status" data-action-url="/api/slurm/{{ date }}/{{ time }}">
   <div class="flex items-center justify-between">
-    <h2 class="text-lg font-semibold text-gray-700"><span id="slurm-title">SLURM</span> <span id="slurm-state" class="ml-2 text-sm font-normal text-gray-500">loading...</span></h2>
+    <h2 class="text-lg font-semibold text-gray-700"><span id="slurm-title">{{ "Flyte" if flyte else "SLURM" }}</span> <span id="slurm-state" class="ml-2 text-sm font-normal text-gray-500">loading...</span></h2>
     <div class="flex items-center gap-2 text-sm">
-      <label class="slurm-only text-xs text-gray-500">parallelism <input id="slurm-re-parallelism" type="number" min="1" class="w-16 rounded border border-gray-300 px-1 py-0.5 text-xs"></label>
-      <label class="slurm-only text-xs text-gray-500">cases/task <input id="slurm-re-cases" type="number" min="1" class="w-16 rounded border border-gray-300 px-1 py-0.5 text-xs"></label>
-      <button type="button" data-slurm-action="resubmit" class="slurm-btn slurm-only px-3 py-1 rounded bg-amber-500 text-white hover:bg-amber-600">Resubmit missing</button>
-      <button type="button" data-slurm-action="resubmit" data-failed="1" class="slurm-btn slurm-only px-3 py-1 rounded bg-amber-600 text-white hover:bg-amber-700">Resubmit failed too</button>
+      <label class="slurm-only{% if flyte %} hidden{% endif %} text-xs text-gray-500">parallelism <input id="slurm-re-parallelism" type="number" min="1" class="w-16 rounded border border-gray-300 px-1 py-0.5 text-xs"></label>
+      <label class="slurm-only{% if flyte %} hidden{% endif %} text-xs text-gray-500">cases/task <input id="slurm-re-cases" type="number" min="1" class="w-16 rounded border border-gray-300 px-1 py-0.5 text-xs"></label>
+      <button type="button" data-slurm-action="resubmit" class="slurm-btn slurm-only{% if flyte %} hidden{% endif %} px-3 py-1 rounded bg-amber-500 text-white hover:bg-amber-600">Resubmit missing</button>
+      <button type="button" data-slurm-action="resubmit" data-failed="1" class="slurm-btn slurm-only{% if flyte %} hidden{% endif %} px-3 py-1 rounded bg-amber-600 text-white hover:bg-amber-700">Resubmit failed too</button>
       <button type="button" data-slurm-action="collect" class="slurm-btn px-3 py-1 rounded bg-blue-600 text-white hover:bg-blue-700">Collect</button>
-      <button type="button" data-slurm-action="cancel" class="slurm-btn slurm-only px-3 py-1 rounded bg-gray-200 text-gray-700 hover:bg-gray-300">Cancel jobs</button>
+      <button type="button" data-slurm-action="cancel" class="slurm-btn slurm-only{% if flyte %} hidden{% endif %} px-3 py-1 rounded bg-gray-200 text-gray-700 hover:bg-gray-300">Cancel jobs</button>
     </div>
   </div>
   <div id="slurm-counts" class="mt-2 flex flex-wrap gap-2 text-xs"></div>

@@ -1035,6 +1035,101 @@ def test_the_corpus_covers_what_the_readers_tell_apart(
     assert {"TypeError", "AttributeError", "KeyError"} <= raised, raised
 
 
+# -- Flyte's batches (#3150) -------------------------------------------------------
+
+
+def _mark_flyte(batch_dir: Path, where: str) -> bool:
+    """Mark the corpus batch at *batch_dir* as a ``launcher=flyte`` one,
+    ``"scheduler": "flyte"`` in its manifest (*where* ``"manifest"``) or in
+    each submission record (``"records"``) that holds a JSON object; whether
+    one was marked. A record that is no object is left as it is."""
+    root = batch_dir / "slurm"
+    paths = (
+        [root / "manifest.json"]
+        if where == "manifest"
+        else sorted((root / "submissions").glob("*.json"))
+    )
+    marked = False
+    for path in paths:
+        try:
+            document = json.loads(path.read_bytes())
+        except (OSError, ValueError, RecursionError):
+            continue
+        if not isinstance(document, dict):
+            continue
+        document["scheduler"] = "flyte"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        marked = True
+    return marked
+
+
+def _flyte_chunks(batch_dir: Path, rng: random.Random) -> None:
+    """Give a Flyte record no ``job_id`` and, now and then, ``chunks`` that
+    are no list of lists, as a hand or another version may leave them."""
+    for path in sorted((batch_dir / "slurm" / "submissions").glob("*.json")):
+        try:
+            document = json.loads(path.read_bytes())
+        except (OSError, ValueError, RecursionError):
+            continue
+        if not isinstance(document, dict):
+            continue
+        document.pop("job_id", None)
+        if rng.random() < 0.3:
+            document["chunks"] = rng.choice(
+                [5, True, None, "ab", {"a": [0]}, [3], [[0], "x"], [[0], None]]
+            )
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+
+@pytest.mark.parametrize("where", ["manifest", "records"])
+@pytest.mark.parametrize("seed", range(10))
+def test_a_flyte_batch_s_status_raises_nothing_a_slurm_one_does_not(
+    tmp_path: Path,
+    fake_slurm: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    seed: int,
+    where: str,
+) -> None:
+    """The viewer's batch status of the corpus's batches marked as Flyte
+    ones, with malformed ``chunks`` among them: it never asks squeue, and it
+    raises only what the same batch's status raised as a SLURM one -- one
+    bad record does not break the panel (#2767)."""
+    rng = random.Random(1000 + seed)
+    marked = 0
+    for number in range(8):
+        batch_dir = tmp_path / f"batch-{number}"
+        write_batch(batch_dir, rng)
+        _flyte_chunks(batch_dir, rng)
+        Path(fake_slurm["FAKE_SLURM_SQUEUE"]).write_text("{}", encoding="utf-8")
+        as_slurm = _outcome(lambda: slurm_launch.batch_status(batch_dir))
+        if not _mark_flyte(batch_dir, where):
+            continue
+        marked += 1
+
+        def squeue_states(job: str) -> Any:
+            raise AssertionError(f"squeue asked about {job!r} of a Flyte batch")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(slurm_launch, "squeue_states", squeue_states)
+            as_flyte = _outcome(lambda: slurm_launch.batch_status(batch_dir))
+        assert as_flyte[0] == as_slurm[0], (as_slurm, as_flyte)
+        if as_flyte[0] == "raises":
+            assert as_flyte[1] == as_slurm[1], (as_slurm, as_flyte)
+            continue
+        status = json.loads(as_flyte[1])
+        if status is None:
+            continue
+        for sub in status["submissions"]:
+            if not sub["unreadable"] and sub["scheduler"] == "flyte":
+                assert not sub["in_flight"] and not sub["sbatch_timed_out"]
+                # Active only through a task it gives (task_chunks).
+                if sub["active"]:
+                    assert sub["tasks"]
+        for case in status["cases"]:
+            assert "sbatch" not in str(case["message"])
+    assert marked
+
+
 @pytest.mark.parametrize("where", ["label", "submission", "task", "result"])
 @pytest.mark.parametrize("depth", [800, 5000, 100_000])
 def test_a_batch_nested_deep(

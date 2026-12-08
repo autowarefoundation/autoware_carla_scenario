@@ -125,6 +125,7 @@ def flyte_case_state(
     at_case: bool,
     task_state: str,
     task_error: Optional[str],
+    latest: bool = True,
 ) -> Tuple[str, str]:
     """The state and message of a case with no result whose submission a
     Flyte workflow runs (``launcher=flyte``, #3150): it has no SLURM job, so
@@ -142,9 +143,19 @@ def flyte_case_state(
             running.
         task_state: The state the task's record says.
         task_error: The error the task's record says, if any.
+        latest: Whether the submission is the batch's latest: a task of an
+            earlier one that never started is one the workflow will not
+            run (``scenario-flyte resubmit``'s rule), so its case is
+            ``missing``, as ``collect`` counts it.
     """
     where = f"task {task} of Flyte submission {submission}"
     if not started:
+        if not latest:
+            return (
+                "missing",
+                f"no result: {where} never started, and a later submission "
+                "is the one the workflow runs",
+            )
         return "pending", f"{where}: not started"
     if not ended:
         return ("running" if at_case else "pending"), f"{where}: {task_state}"

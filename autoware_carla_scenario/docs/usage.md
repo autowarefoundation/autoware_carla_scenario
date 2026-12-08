@@ -2822,6 +2822,9 @@ new `slurm/collected.json`), and failed when it could not collect it (an
 `Error:` such as an unreadable manifest or an unwritable batch directory, a
 traceback, or a `scenario-slurm` that could not be started or did not end in
 five minutes).
+A `launcher=flyte` batch gets the same panel, titled *Flyte*, followed from
+its tasks' records alone and without *Resubmit* and *Cancel* (see
+[Flyte](flyte.md#scenario-flyte)).
 
 `VIEWER_SCENARIO_COMMAND` replaces `uv run scenario` as the command a SLURM
 batch is submitted with (`.venv/bin/scenario`, say, where `uv run` must not

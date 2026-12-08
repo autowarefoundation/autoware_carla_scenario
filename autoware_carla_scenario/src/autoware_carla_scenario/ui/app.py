@@ -30,6 +30,7 @@ from markupsafe import Markup
 from starlette.convertors import Convertor, register_url_convertor
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from ..flyte.prepare import is_flyte_batch
 from ..scenario_glob import is_scenario_glob, resolve_scenario_glob
 from ..slurm.manifest import BatchLayout
 from ..web_guard import HostAllowlist, RequestGuard, refuse_cross_site
@@ -473,6 +474,7 @@ async def session_detail(
     # job's missing or unreadable result), counted as the session list
     # counts them (#2285); one without a verdict counts as failed.
     pending_count = sum(1 for it in items if it.pending)
+    scheduler = _panel_scheduler(directory) if session_type == "batch" else None
     return templates.TemplateResponse(
         request=request,
         name="session.html",
@@ -485,7 +487,9 @@ async def session_detail(
             "total_count": total_count,
             "pending_count": pending_count,
             "page": "session",
-            "slurm": session_type == "batch" and _has_slurm_panel(directory),
+            "slurm": scheduler is not None,
+            # A Flyte batch's panel offers no resubmit or cancel (#3150).
+            "flyte": scheduler == "flyte",
         },
     )
 
@@ -1246,19 +1250,23 @@ def _own_manifest(directory: Path) -> bool:
     return cases._own_member(directory, "slurm", "manifest.json") is not None
 
 
-def _has_slurm_panel(directory: Path) -> bool:
-    """Whether batch *directory*'s page shows the SLURM panel: whether
-    :func:`slurm_status` answers for it -- a manifest of its own
-    (:func:`_own_manifest`, as :func:`_slurm_batch` asks) that
-    :func:`.slurm_launch.batch_status` can read. A panel shown for a batch
-    its own API refuses would poll "Not a SLURM batch" for ever."""
+def _panel_scheduler(directory: Path) -> str | None:
+    """Whether batch *directory*'s page shows the SLURM panel, and for which
+    scheduler: ``None`` unless :func:`slurm_status` answers for it -- a
+    manifest of its own (:func:`_own_manifest`, as :func:`_slurm_batch`
+    asks) that :func:`.slurm_launch.batch_status` can read. A panel shown
+    for a batch its own API refuses would poll "Not a SLURM batch" for
+    ever. Else ``"flyte"`` for a ``launcher=flyte`` batch (its manifest or
+    first submission's record, as ``batch_status`` decides it, #3150), whose
+    panel is rendered without the SLURM-only actions, and ``"slurm"``."""
     if not _own_manifest(directory):
-        return False
+        return None
+    layout = BatchLayout(directory, own_files=True)
     try:
-        BatchLayout(directory, own_files=True).read_manifest()
+        manifest = layout.read_manifest()
     except (FileNotFoundError, ValueError, OSError, RecursionError):
-        return False
-    return True
+        return None
+    return "flyte" if manifest.is_flyte() or is_flyte_batch(layout) else "slurm"
 
 
 def _slurm_batch(date: str, time: str) -> Path:
