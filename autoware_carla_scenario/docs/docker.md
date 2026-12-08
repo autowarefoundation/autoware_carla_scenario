@@ -58,6 +58,11 @@ flowchart LR
 build` emits `py3-none-any` wheels for the framework's workspace package and
 for the scenario package — so the stage needs
 neither glibc nor a compiler, and nothing but the wheels survives it.
+Both builds run on the stage's own interpreter (`uv build --python`), the
+`python-version` the image is built for, whatever the scenario package's
+`.python-version` pins: the stage has that one Python and does not download
+others, and a package exported from the Scenario Editor pins the exact patch
+release it was exported with.
 
 The runtime is **not** Alpine, and cannot be. `typesafe-carla` and its Codon
 toolchain, `opencv-python-headless` and `simple-lanelet2` publish manylinux

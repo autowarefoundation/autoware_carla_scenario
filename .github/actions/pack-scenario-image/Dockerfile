@@ -52,16 +52,25 @@ WORKDIR /build
 # assembler copied, so the member list lives in exactly one place. The two
 # wheel sets stay in separate directories because they are installed
 # separately, into separate layers of the runtime image.
+#
+# Both builds name the stage's interpreter with --python. Without it, `uv
+# build` takes the interpreter from the nearest .python-version, and the
+# scenario package's is copied in with it -- one exported from the Scenario
+# Editor pins the exporting patch release (3.12.3, say). This image has one
+# Python, `python-version`, and downloads are off, so any other pin fails
+# with "No interpreter found" (#3140); an explicit --python wins over it.
 COPY framework/ framework/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv build --wheel --all-packages --out-dir /wheels/framework framework \
+    uv build --wheel --all-packages --python "$(command -v python3)" \
+        --out-dir /wheels/framework framework \
     && uv export --directory framework --frozen --no-dev --no-emit-workspace \
         --no-hashes -o /wheels/requirements.txt \
     && grep -E '^typesafe-carla(-toolchain)?==' /wheels/requirements.txt > /wheels/client.txt
 
 COPY scenario/ scenario/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv build --wheel --out-dir /wheels/scenario scenario
+    uv build --wheel --python "$(command -v python3)" \
+        --out-dir /wheels/scenario scenario
 
 
 # The uv binary is lifted out of its own distroless image rather than
