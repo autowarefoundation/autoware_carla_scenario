@@ -1,10 +1,14 @@
 """Package-wide constants for autoware_carla_scenario."""
 
 import math
-
-import typesafe_carla.carla as carla
+from typing import TYPE_CHECKING
 
 from .entity_role import EntityRole
+
+# For annotations only: the authoring side, the WOSAC package and the scaffold
+# check import this module without loading CARLA.
+if TYPE_CHECKING:
+    import typesafe_carla.carla as carla
 
 # CARLA role_name attribute value assigned to the ego vehicle actor.
 EGO_ROLE_NAME: EntityRole = EntityRole.ego()
