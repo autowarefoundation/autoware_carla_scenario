@@ -5277,9 +5277,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-398 of the package's 540
+399 of the package's 541
 modules (74%; about 137,500 of
-228,300 lines) are <code>CHECKED</code>: the kinematics, the
+228,400 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5436,7 +5436,13 @@ mission <code>GetMission</code> serves and its version, the session each start d
 the latched readiness with its refusal of another session's report, the newest
 turn-indicator command, behind their lock (<code>autoware_bridge._session_state</code>;
 not <code>autoware_bridge.grpc_server</code>, which imports grpc, and holds it and
-delegates to it), the file names of a driver policy's map set and the
+delegates to it), which turn-indicator commands the <code>scenario_bridge</code> node
+reports to the scenario, and when -- a change at once, the command in force
+again every <code>resend_s</code>, <code>NO_COMMAND</code> never, one report at a time
+(<code>autoware_bridge.ros_bridge._turn_indicators</code>; not
+<code>autoware_bridge.ros_bridge.client</code>, which imports grpc, and whose
+<code>TurnIndicatorForwarder</code> derives it, adding the RPC), the file names of a
+driver policy's map set and the
 id it is written under (<code>driver.hdmap_files</code>, #1728; <code>driver.hdmap_export</code>,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which <code>vehicles</code> entry of <code>environment.rules</code> a vehicle follows
@@ -5478,7 +5484,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 398 CHECKED modules</summary>
+<summary>The 399 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5778,6 +5784,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>autoware_bridge.ros_bridge</code></td>
 <td>The <code>scenario_bridge</code> ROS 2 node: Autoware's end of the <code>AutowareBridge</code>.</td>
+</tr>
+<tr>
+<td><code>autoware_bridge.ros_bridge._turn_indicators</code></td>
+<td>When the <code>scenario_bridge</code> node reports Autoware's turn-indicator command.</td>
 </tr>
 <tr>
 <td><code>autoware_bridge.ros_bridge.ad_api</code></td>
@@ -7373,7 +7383,7 @@ the first:</p>
 <li><code>autoware_bridge._proto.autoware_bridge_pb2_grpc</code>: imports grpc</li>
 <li><code>autoware_bridge.grpc_server</code>: imports grpc, concurrent.futures; its session, mission and readiness state -- the mission <code>GetMission</code> serves and its version, the session each start() draws, the latched readiness with its refusal of another session's report, and the newest turn-indicator command, behind their lock (<code>BridgeSessionState</code>) -- is the checked autoware_bridge._session_state's, which it holds and delegates to</li>
 <li><code>autoware_bridge.ros_bridge.__main__</code>: runs the scenario_bridge node: imports autoware_bridge.ros_bridge.node (rclpy), which is neither checked nor modelled</li>
-<li><code>autoware_bridge.ros_bridge.client</code>: imports grpc</li>
+<li><code>autoware_bridge.ros_bridge.client</code>: imports grpc; which turn-indicator commands TurnIndicatorForwarder reports, and when -- a change at once, the command in force again every <code>resend_s</code>, <code>NO_COMMAND</code> never, one report at a time -- and the state it keeps for that (<code>_observe()</code>, <code>NO_COMMAND</code>, <code>_sent</code>, <code>_sent_at</code>, <code>_lock</code>) are the checked autoware_bridge.ros_bridge._turn_indicators' <code>TurnIndicatorGate</code>, which TurnIndicatorForwarder derives, handing it the RPC</li>
 <li><code>autoware_bridge.ros_bridge.node</code>: imports rclpy, autoware_adapi_v1_msgs, autoware_vehicle_msgs, geometry_msgs, grpc</li>
 <li><code>autoware_stack.devcontainer</code>: imports yaml; reads a JSONC and a Compose document of values of any type (<code>Any</code>), which Codon cannot express. The checked autoware_stack.docker and the package take what they use of it (<code>DevContainer</code>, <code>DevContainerError</code>, <code>read_devcontainer()</code>, <code>DEFAULT_WORKSPACE_MOUNT</code>) from its model (autoware_stack/devcontainer.codon); its JSONC, <code>${VAR}</code> interpolation and workspaceMount text parsers are the checked autoware_stack.devcontainer_text's</li>
 <li><code>carla_install</code>: imports tqdm, urllib.request, http, email, tarfile, and more of pathlib and shutil than their shims declare (<code>PurePosixPath</code>, <code>shutil.disk_usage()</code>), reads <code>parse_args()</code>'s Namespace by attribute (<code>args.dir</code>), which Codon cannot type, and reads the install's stamp from JSON of any value types; its paths, lock file and the opening of it (<code>_open_lock()</code>, <code>_UNWRITABLE_ERRNOS</code>, #2144), needed room, swap, the decision whether an install is current and the conditional request that asks so, and the error of a run that can check an install but cannot write it (<code>_cannot_install()</code>), are the checked carla_install_paths's, which it re-exports, and the errors of a flock the file system does not support (<code>_NO_FLOCK_ERRNOS</code>) the checked slurm.start_lock's (#2318); holding the lock (<code>_locked()</code>) stays: it is a <code>contextlib.contextmanager</code> generator and tells a read-only lock without flock by <code>errno.EBADF</code>, neither of which their shims declare</li>
@@ -9668,7 +9678,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 03:12:59 UTC"><span class="timeago" datetime="2026-12-08T03:12:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 03:12:59 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 04:47:24 UTC"><span class="timeago" datetime="2026-12-08T04:47:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 04:47:24 UTC">2026-12-08</span>
   </span>
 
     
