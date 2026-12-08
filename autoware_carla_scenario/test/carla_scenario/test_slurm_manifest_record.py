@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import json
 import shlex
-import re
 import logging
 import operator
 import shutil
@@ -59,7 +58,6 @@ from autoware_carla_scenario.slurm.settings import SlurmSettings
 from . import test_slurm_follow
 from .test_gate_unrecorded import old_slurm_cases, slurm_unrecorded
 from .test_slurm_batch_readers import old_reading
-from .test_slurm_records import _written_back
 
 # -- The corpus -------------------------------------------------------------------
 
@@ -120,12 +118,6 @@ def _case(index: int) -> dict[str, str]:
 
 #: The keys of a case, in the order the submitter writes them.
 _CASE_KEYS = tuple(_case(0))
-
-#: What read_manifest holds as JSON text of a manifest and of each case: what
-#: the typed readers read (the rest is read from the document json.loads()
-#: read, through Manifest.get() and manifest[key]).
-_HELD = ("version", "expand", "batch_dir", "batch_dir_relative")
-_CASE_HELD = ("index", "label", "stem", "case_overrides")
 
 
 def _object(members: dict[str, str]) -> str:
@@ -340,7 +332,7 @@ def _old_read_manifest(self: BatchLayout) -> dict[str, Any]:
             f"{self.manifest} is not a SLURM batch manifest "
             "(it holds JSON that is not an object)"
         )
-    self._check_version(json.dumps(manifest.get("version")))
+    self._check_version(manifest.get("version"))
     return manifest
 
 
@@ -875,21 +867,12 @@ def test_the_typed_accessors_of_each_manifest(
         assert new == old
         return
     document, manifest = old[1], new[1]
-    # The members the typed readers read, and only those, held as text.
     assert manifest.keys() == list(document)
-    assert manifest.members.keys() == [k for k in document if k in _HELD]
-    for key in manifest.members.keys():
-        assert manifest.members.value_text(key) == json.dumps(
-            document[key], ensure_ascii=False
-        )
     for key in document:
         assert key in manifest and manifest.has(key)
         _same(manifest[key], document[key])
         assert type(manifest[key]) is type(document[key])
     assert "no such key" not in manifest
-    assert manifest.version_text() == json.dumps(
-        document.get("version"), ensure_ascii=False
-    )
     for key in ("batch_dir", "batch_dir_relative", "expand", "no such key"):
         assert manifest.is_true(key) is bool(document.get(key))
         _same(
@@ -931,42 +914,8 @@ def test_the_typed_accessors_of_each_manifest(
             ),
             (case.case_repr, partial(repr, raw)),
         ]
-        if isinstance(raw, dict):
-            assert case.members.keys() == [k for k in raw if k in _CASE_HELD]
-            for key in case.members.keys():
-                assert case.members.value_text(key) == json.dumps(
-                    raw[key], ensure_ascii=False
-                )
         for typed, read in pairs:
             _same(_outcome(typed), _outcome(read))
-
-
-def test_a_member_not_held_as_text_is_refused_not_misread() -> None:
-    """What the manifest holds as text is what the typed readers read; a
-    typed accessor asked for another member it has refuses, rather than
-    read it as missing."""
-    manifest = manifest_of_text(
-        '{"version": 1, "cwd": "/x", "typechecked": true, "batch_dir": "/b", '
-        '"cases": [{"index": 0, "label": "a", "config": {"k": 1}}]}'
-    )
-    assert manifest is not None
-    assert manifest.members.keys() == ["version", "batch_dir"]
-    assert manifest.keys() == ["version", "cwd", "typechecked", "batch_dir", "cases"]
-    for key in ("cwd", "typechecked", "cases"):
-        with pytest.raises(ValueError, match=f"holds no '{key}' as JSON text"):
-            manifest.is_true(key)
-        with pytest.raises(ValueError, match=f"holds no '{key}' as JSON text"):
-            manifest.text(key)
-    assert manifest.is_true("expand") is False
-    assert manifest.text("batch_dir") == "/b"
-    assert manifest["cwd"] == "/x" and manifest.get("typechecked") is True
-    (case,) = manifest.cases()
-    assert case.members.keys() == ["index", "label"]
-    with pytest.raises(ValueError, match="holds no 'config' as JSON text"):
-        case._value("config")
-    with pytest.raises(ValueError, match="holds no 'config' as JSON text"):
-        case._get("config")
-    assert manifest["cases"][0]["config"] == {"k": 1}
 
 
 @pytest.mark.parametrize(
@@ -1001,7 +950,6 @@ def test_a_case_that_is_no_object_raises_as_its_type_does(
             read()
         assert type(typed_error.value) is type(read_error.value)
         assert str(typed_error.value) == str(read_error.value)
-    assert case.members.keys() == []
     assert case.case_repr() == repr(raw)
 
 
@@ -1083,12 +1031,6 @@ def _nested(depth: int) -> str:
     return "[" * depth + "]" * depth
 
 
-def _digits_out(text: str) -> str:
-    """*text* with each run of digits as ``0``: the C encoder names the stack
-    it used ("used 16340 kB"), which differs from one call to the next."""
-    return re.sub(r"[0-9]+", "0", text)
-
-
 @pytest.mark.parametrize(
     "where",
     [
@@ -1147,26 +1089,6 @@ def test_a_manifest_nested_deep_is_read_as_json_loads_reads_it(
         "gate",
     )
     actual = _run_readers(pristine, tmp_path, capsys, caplog, names)
-    try:
-        data = json.loads(text)
-    except RecursionError:
-        data = None  # read by no reader, as a dict or by its members
-    if data is not None:
-        try:
-            _written_back(data)
-        except RecursionError as exc:
-            # Read by json.loads(), but too deep for the C encoder to write a
-            # member back (Python 3.14.10): a reader that writes it back
-            # stops on that RecursionError, which reading the manifest as a
-            # dict did not meet; one that leaves it unread reads as before.
-            message = _digits_out(str(exc))
-            with _old_reading(monkeypatch):
-                expected = _run_readers(pristine, tmp_path, capsys, caplog, names)
-            for name in names:
-                assert actual[name] == expected[name] or message in _digits_out(
-                    repr(actual[name])
-                ), name
-            return
     with _old_reading(monkeypatch):
         expected = _run_readers(pristine, tmp_path, capsys, caplog, names)
     assert actual == expected

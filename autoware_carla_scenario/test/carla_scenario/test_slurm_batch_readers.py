@@ -47,7 +47,6 @@ from autoware_carla_scenario.slurm.manifest import (
     sbatch_timed_out,
 )
 from autoware_carla_scenario.slurm.queue import ACTIVE_STATES
-from autoware_carla_scenario.slurm.records import JsonMembers
 from autoware_carla_scenario.slurm.settings import SlurmSettings
 from autoware_carla_scenario.ui import slurm_launch
 from autoware_carla_scenario.ui.slurm_case_state import case_state, no_job_case_state
@@ -233,7 +232,7 @@ def _old_status(layout: BatchLayout) -> int:
         else:
             print(f"  submission {index}: {size}; {no_job_note(submission)}")  # noqa: T201
         for task, chunk in enumerate(chunks):
-            status = layout.read_task(index, task) or TaskStatus(JsonMembers())
+            status = layout.read_task(index, task) or TaskStatus({})
             ports = status.get("ports") or {}
             rss = status.get("peak_rss_mb")
             host = status.get("host")
@@ -367,7 +366,7 @@ def _old_case_states(
             states = squeue.get(sub_index)
             squeue_known = states is not None
             queued = None if states is None else states.get(task)
-            status = layout.read_task(sub_index, task) or TaskStatus(JsonMembers())
+            status = layout.read_task(sub_index, task) or TaskStatus({})
             job_id = f"{sub.get('job_id')}"
             if queued in ACTIVE_STATES:
                 at_case = queued == "RUNNING" and status.is_at(index)
@@ -439,7 +438,7 @@ def _old_batch_status(batch_dir: Path) -> dict[str, Any] | None:
         in_flight = not job and not timed_out and sbatch_in_flight(sub)
         tasks = []
         for task, chunk in enumerate(_task_chunks(sub)):
-            status = layout.read_task(index, task) or TaskStatus(JsonMembers())
+            status = layout.read_task(index, task) or TaskStatus({})
             tasks.append(
                 {
                     "task": task,

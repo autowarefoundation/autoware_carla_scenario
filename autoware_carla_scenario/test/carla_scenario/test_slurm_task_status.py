@@ -43,7 +43,6 @@ from autoware_carla_scenario.slurm.manifest import (
 )
 from autoware_carla_scenario.slurm.queue import ACTIVE_STATES
 
-from .test_slurm_records import _written_back
 
 # -- The corpus -------------------------------------------------------------------
 
@@ -386,7 +385,7 @@ def _keys(status: Any) -> list[str]:
     was read before, or a typed record of its members)."""
     if isinstance(status, dict):
         return list(status)
-    return list(status.members.keys())
+    return status.keys()
 
 
 def _has(status: Any, key: str) -> bool:
@@ -743,10 +742,9 @@ def test_a_status_nested_deep_is_read_as_json_loads_reads_it(
     monkeypatch.setattr(slurm_launch, "squeue_states", lambda job: {})
     try:
         old = json.loads(content.decode("utf-8"))
-        _written_back(old)
     except RecursionError:
-        # Too deep for json.loads() to read, or for the C encoder to write
-        # back (Python 3.14.10): a status that cannot be read (#2958).
+        # Too deep for json.loads() to read: a status that cannot be read
+        # (#2958).
         assert layout.read_task(0, 0) is None
         cli._status(layout)
         slurm_launch.batch_status(layout.batch_dir)

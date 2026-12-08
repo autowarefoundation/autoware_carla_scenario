@@ -18,7 +18,6 @@ says why, and the viewer offers the local launcher only.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
@@ -44,7 +43,6 @@ from ..slurm.manifest import (
     sbatch_timed_out,
 )
 from ..slurm.queue import ACTIVE_STATES, squeue_states
-from ..slurm.records import JsonMembers
 
 # SIGKILLs a submitting process's group: the ``scenario`` it ran, the ``uv
 # run`` in front of it and the sbatch or checks it started.
@@ -466,40 +464,31 @@ def start_submit(command: list[str], base: Path) -> Submission:
 _ACTIVE_STATES: tuple[str, ...] = tuple(sorted(ACTIVE_STATES))
 
 
-def _member_json(members: JsonMembers, key: str, default: str = "null") -> str:
-    """The JSON text of the member *key* of *members*, *default* when there
-    is none: what ``dict.get(key, default)`` gave of the object."""
-    return members.value_text(key) if members.has(key) else default
-
-
 @dataclass
 class CaseState:
     """A case of a batch as the viewer shows it (:func:`_case_states`): its
     ``index``; its ``label``, ``stem`` and ``case_overrides`` as the manifest
-    holds them (``[]`` for false overrides), each as its JSON text; its
-    ``state`` (ui.slurm_case_state's); and the ``message`` that says why,
-    as its JSON text.  A case whose outcome is recorded also shows its
-    result's ``elapsed_seconds`` and the ``host`` and ``job_id`` that ran
-    it, as the record holds them, and its result's ``message`` (``""``
-    when it has none).
+    holds them (``[]`` for false overrides); its ``state``
+    (ui.slurm_case_state's); and the ``message`` that says why.  A case
+    whose outcome is recorded also shows its result's ``elapsed_seconds``
+    and the ``host`` and ``job_id`` that ran it, as the record holds them,
+    and its result's ``message`` (``""`` when it has none).
 
-    The values are held as JSON text, written with the C encoder as
-    :class:`~autoware_carla_scenario.slurm.records.JsonMembers` holds a
-    value, so that :func:`batch_status` gives the viewer's API the very
-    values ``json.loads()`` read of the batch's files, of whatever type they
-    are.
+    The values are those ``json.loads()`` read of the batch's files, of
+    whatever type they are: :func:`batch_status` gives them to the viewer's
+    API as they are.
     """
 
     index: int
-    label_json: str
-    stem_json: str
-    overrides_json: str
+    label: Any
+    stem: Any
+    overrides: Any
     state: str
-    message_json: str
+    message: Any
     recorded: bool = False
-    elapsed_seconds_json: str = "null"
-    host_json: str = "null"
-    job_id_json: str = "null"
+    elapsed_seconds: Any = None
+    host: Any = None
+    job_id: Any = None
 
 
 def _case_states(
@@ -536,19 +525,15 @@ def _case_states(
                 # the case stopped before replacing (#2247): shown as without
                 # one, where its task is, as `status` counts it.
                 record = None
-        label_json = case.value_json("label")
-        stem_json = case.value_json("stem")
-        overrides_json = case.value_json("case_overrides")
-        if not bool(json.loads(overrides_json)):
-            overrides_json = "[]"
+        label = case.get("label")
+        stem = case.get("stem")
+        overrides = case.get("case_overrides") or []
         # A result that is no object reads as an empty one, and only a
         # boolean ``passed`` as a verdict (#1718).
-        result = JsonMembers()
+        result: dict[str, Any] = {}
         errored = passed = False
         if record is not None:
-            recorded: JsonMembers | None = record.result()
-            if recorded is not None:
-                result = recorded
+            result = record.result() or {}
             errored = record.errored
             if not errored:
                 verdict = recorded_verdict(record)
@@ -578,7 +563,7 @@ def _case_states(
             squeue_known = states is not None
             queued = None if states is None else states.get(task)
             task_read = layout.read_task(sub_index, task)
-            status = TaskStatus(JsonMembers()) if task_read is None else task_read
+            status = TaskStatus({}) if task_read is None else task_read
             job_id = sub.job_text()
             # Only what case_state's branch reads of the status; a task file
             # that holds no JSON object reads as no status at all (#1630).
@@ -608,28 +593,19 @@ def _case_states(
             out.append(
                 CaseState(
                     index,
-                    label_json,
-                    stem_json,
-                    overrides_json,
+                    label,
+                    stem,
+                    overrides,
                     state,
-                    _member_json(result, "message", '""'),
+                    result.get("message", ""),
                     True,
-                    _member_json(result, "elapsed_seconds"),
-                    _member_json(record.members, "host"),
-                    _member_json(record.members, "job_id"),
+                    result.get("elapsed_seconds"),
+                    record.get("host"),
+                    record.get("job_id"),
                 )
             )
         else:
-            out.append(
-                CaseState(
-                    index,
-                    label_json,
-                    stem_json,
-                    overrides_json,
-                    state,
-                    json.dumps(message, ensure_ascii=False),
-                )
-            )
+            out.append(CaseState(index, label, stem, overrides, state, message))
     return out
 
 
@@ -692,7 +668,7 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         # None when they are not a list, a chunk that is not one runs no case
         # (SubmissionRecord.task_chunks, #2767).
         for task, chunk in enumerate(sub.task_chunks()):
-            status = layout.read_task(index, task) or TaskStatus(JsonMembers())
+            status = layout.read_task(index, task) or TaskStatus({})
             # Counted only when a list: a task's file a hand or another
             # version wrote may hold anything (#2767).
             done = status.get("done")
@@ -738,16 +714,16 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         """The case as the viewer's API sends it, its keys in their order."""
         entry: dict[str, Any] = {
             "index": case.index,
-            "label": json.loads(case.label_json),
-            "stem": json.loads(case.stem_json),
-            "overrides": json.loads(case.overrides_json),
+            "label": case.label,
+            "stem": case.stem,
+            "overrides": case.overrides,
             "state": case.state,
-            "message": json.loads(case.message_json),
+            "message": case.message,
         }
         if case.recorded:
-            entry["elapsed_seconds"] = json.loads(case.elapsed_seconds_json)
-            entry["host"] = json.loads(case.host_json)
-            entry["job_id"] = json.loads(case.job_id_json)
+            entry["elapsed_seconds"] = case.elapsed_seconds
+            entry["host"] = case.host
+            entry["job_id"] = case.job_id
         return entry
 
     case_states = _case_states(layout, manifest, squeue)

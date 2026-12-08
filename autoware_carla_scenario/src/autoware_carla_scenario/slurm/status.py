@@ -28,7 +28,6 @@ from .manifest import (
     sbatch_timed_out,
 )
 from .queue import _any_active, cancel_jobs, squeue_states
-from .records import JsonMembers
 
 __all__ = [
     "active_jobs",
@@ -219,7 +218,7 @@ def print_status(layout: BatchLayout) -> int:
             read = layout.read_task(index, task)
             # A task with no status (none yet, or none to read) reads as an
             # empty one.
-            status = TaskStatus(JsonMembers()) if read is None else read
+            status = TaskStatus({}) if read is None else read
             # In the order the line was laid out: what raises for a value of
             # the wrong type raises first.
             state = status.state_text("not started")

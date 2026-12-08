@@ -19,7 +19,6 @@ from autoware_carla_scenario.batch_resume import KeptResult, SummaryEntry
 from autoware_carla_scenario.failure import Failure, FailureCategory
 from autoware_carla_scenario.slurm.collect import RecordedResult
 from autoware_carla_scenario.slurm.manifest import readable_result
-from autoware_carla_scenario.slurm.records import JsonMembers
 
 
 def _old_from_dict(data: Mapping[str, Any]) -> Failure:
@@ -286,22 +285,24 @@ def _old_kept_failure(members: dict[str, str]) -> Optional[Failure]:
     return _old_from_dict(failure)
 
 
-def _old_recorded_failure(members: JsonMembers) -> Optional[Failure]:
-    failure_json = members.value_text("failure") if members.has("failure") else "null"
-    if failure_json == "null":
+def _old_recorded_failure(result: dict[str, Any]) -> Optional[Failure]:
+    failure = result.get("failure")
+    if failure is None:
         return None
-    return _old_from_dict(json.loads(failure_json))
+    return _old_from_dict(failure)
 
 
-def _result_members(failure: Any) -> JsonMembers:
-    members = JsonMembers()
-    members.set_text("passed", "false")
-    members.set_text("message", '"m"')
-    members.set_text("elapsed_seconds", "1.0")
-    members.set_text("condition_statuses", "[]")
+def _result_members(failure: Any) -> dict[str, Any]:
+    """A recorded result holding *failure*, as json.loads() reads it."""
+    result: dict[str, Any] = {
+        "passed": False,
+        "message": "m",
+        "elapsed_seconds": 1.0,
+        "condition_statuses": [],
+    }
     if failure is not _MISSING:
-        members.set_text("failure", json.dumps(failure))
-    return members
+        result["failure"] = json.loads(json.dumps(failure))
+    return result
 
 
 class _Missing:
@@ -334,7 +335,7 @@ def _maybe(read: Callable[[], Optional[Failure]]) -> tuple[Any, ...]:
 @pytest.mark.parametrize("failure", _CALLER_FAILURES, ids=repr)
 def test_the_readers_read_a_failure_as_before(failure: Any) -> None:
     members = _result_members(failure)
-    texts = {k: members.value_text(k) for k in members.keys()}
+    texts = {k: json.dumps(v, ensure_ascii=False) for k, v in members.items()}
     kept = KeptResult(SummaryEntry("s", False, texts))
     assert _maybe(lambda: kept.failure) == _maybe(lambda: _old_kept_failure(texts))
     recorded = RecordedResult(members)
@@ -368,14 +369,8 @@ def _too_deep_for_loads() -> int:
 
 def test_the_readers_raise_recursion_error_for_a_failure_nested_deep() -> None:
     # Deeper than json.loads() reads here, written by hand: json.dumps()
-    # cannot write it.  The readers call json.loads() deeper in the stack.
+    # cannot write it.  The reader calls json.loads() deeper in the stack.
     depth = _too_deep_for_loads()
-    members = JsonMembers()
-    members.put("failure", '{"also_triggered": [' + "[" * depth + "]" * depth + "]}")
-    texts = {"failure": members.value_text("failure")}
-    for read in (
-        lambda: KeptResult(SummaryEntry("s", False, texts)).failure,
-        lambda: RecordedResult(members).failure,
-    ):
-        with pytest.raises(RecursionError):
-            read()
+    texts = {"failure": '{"also_triggered": [' + "[" * depth + "]" * depth + "]}"}
+    with pytest.raises(RecursionError):
+        KeptResult(SummaryEntry("s", False, texts)).failure

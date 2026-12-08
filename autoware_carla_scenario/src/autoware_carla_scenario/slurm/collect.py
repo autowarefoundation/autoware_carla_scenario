@@ -19,7 +19,6 @@ So is a case whose outcome holds no verdict -- no ``result`` object, a
 
 from __future__ import annotations
 
-import json
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,15 +31,13 @@ from .manifest import (
     BatchLayout,
     CaseOutcome,
     SubmissionRecord,
-    _value_json,
     no_job_note,
     recorded_verdict,
     resubmit_target,
     sbatch_in_flight,
     sbatch_timed_out,
-    write_json_text,
+    write_json,
 )
-from .records import JsonMembers
 
 __all__ = [
     "RecordedResult",
@@ -60,64 +57,53 @@ class _Status:
 
 class RecordedResult(_Result):
     """A case's :class:`~autoware_carla_scenario.conditions.ScenarioResult`, as
-    a task recorded it (``ScenarioResult.to_dict()``): the members of its
-    ``result`` (:meth:`.manifest.CaseOutcome.result`).
+    a task recorded it (``ScenarioResult.to_dict()``): its ``result``
+    (:meth:`.manifest.CaseOutcome.result`), as ``json.loads()`` read it.
 
-    Each member is read from its JSON text when it is asked for, so a value
-    of the wrong type raises there, as reading it from the record read as a
-    ``dict`` did; :meth:`to_dict` gives back values equal to the record's, so
-    the batch's summary (``batch_report``) is written as it was.
+    Each member is read when it is asked for, so a value of the wrong type
+    raises there; :meth:`to_dict` gives back the record's values, so the
+    batch's summary (``batch_report``) is written as it was.
 
     It derives from the result ``batch_report`` reads, a ``Protocol``; every
-    member is its own, so Python runs it as before."""
+    member is its own."""
 
-    members: JsonMembers
+    document: dict[str, Any]
 
-    def __init__(self, members: JsonMembers) -> None:
-        self.members = members
+    def __init__(self, document: dict[str, Any]) -> None:
+        self.document = document
 
     @property
     def passed(self) -> bool:
         # Only a boolean is a verdict: ``"false"`` or ``1`` is no pass (#1718).
-        passed = json.loads(_value_json(self.members, "passed"))
-        return isinstance(passed, bool) and bool(passed)
+        return self.document.get("passed") is True
 
     @property
     def message(self) -> str:
-        return str(self.members.value("message"))
+        return str(self.document["message"])
 
     @property
     def elapsed_seconds(self) -> float:
-        return float(self.members.value("elapsed_seconds"))
+        return float(self.document["elapsed_seconds"])
 
     @property
     def condition_statuses(self) -> list[_Status]:
-        statuses = json.loads(_value_json(self.members, "condition_statuses"))
-        read: list[_Status] = []
-        if not bool(statuses):
-            return read
-        for s in statuses:
-            read.append(
-                _Status(str(s["label"]), bool(s["satisfied"]), str(s["message"]))
-            )
-        return read
+        return [
+            _Status(str(s["label"]), bool(s["satisfied"]), str(s["message"]))
+            for s in self.document.get("condition_statuses") or []
+        ]
 
     @property
     def rerun_recording(self) -> str | None:
-        recording_json = _value_json(self.members, "rerun_recording")
-        if recording_json == "null":
-            return None
-        return str(json.loads(recording_json))
+        recording = self.document.get("rerun_recording")
+        return None if recording is None else str(recording)
 
     @property
     def failure(self) -> Failure | None:
-        failure_json = _value_json(self.members, "failure")
-        if failure_json == "null":
-            return None
-        return Failure.from_dict(json.loads(failure_json))
+        failure = self.document.get("failure")
+        return None if failure is None else Failure.from_dict(failure)
 
     def to_dict(self) -> dict[str, Any]:
-        return {key: self.members.value(key) for key in self.members.keys()}
+        return dict(self.document)
 
 
 #: The command the hints name to run cases again: a SLURM batch's, and a
@@ -466,46 +452,24 @@ def _missing_hint(layout: BatchLayout, target: str, advice: dict[str, set[int]])
     return f"Run them again with: scenario-slurm resubmit {target}"
 
 
-def _failure_json(failure: Failure) -> str:
-    """The JSON text of *failure*'s ``to_dict()``."""
-    members = JsonMembers()
-    members.set_text("condition", json.dumps(failure.condition))
-    members.set_text("category", json.dumps(failure.category.name.lower()))
-    members.set_text("at", json.dumps(failure.at))
-    members.set_text("message", json.dumps(failure.message))
-    detail = failure.detail
-    members.set_text("detail", "null" if detail is None else json.dumps(detail))
-    members.set_text("also_triggered", json.dumps(list(failure.also_triggered)))
-    return members.object_text()
-
-
-def _error_result(message: str, recording_json: str = "null") -> RecordedResult:
+def _error_result(message: str, recording: Any = None) -> RecordedResult:
     """The outcome reported for a case that has none to report: ``ERROR``.
 
-    *recording_json* is the JSON text of the Rerun recording the case's
-    record names (``rerun_recording``, ``null`` for none), which the outcome
-    names too: a ``rerun_error`` the task recorded is of that recording, and
-    the summary lists it only beside one (#2819)."""
+    *recording* is the Rerun recording the case's record names
+    (``rerun_recording``, ``None`` for none), which the outcome names too: a
+    ``rerun_error`` the task recorded is of that recording, and the summary
+    lists it only beside one (#2819)."""
     failure = Failure("", FailureCategory.INFRASTRUCTURE, 0.0, message)
-    members = JsonMembers()
-    members.set_text("passed", "false")
-    members.set_text("message", json.dumps(message))
-    members.set_text("elapsed_seconds", "0.0")
-    members.set_text("condition_statuses", "[]")
-    members.set_text("failure", _failure_json(failure))
-    if recording_json != "null":
-        members.set_text("rerun_recording", recording_json)
-    return RecordedResult(members)
-
-
-def _recording_json(result: JsonMembers | None) -> str:
-    """The JSON text of the Rerun recording *result*, a case's recorded
-    result, names (its ``rerun_recording``): ``null`` for none, or for no
-    result."""
-    if result is None:
-        return "null"
-    members: JsonMembers = result
-    return _value_json(members, "rerun_recording")
+    result: dict[str, Any] = {
+        "passed": False,
+        "message": message,
+        "elapsed_seconds": 0.0,
+        "condition_statuses": [],
+        "failure": failure.to_dict(),
+    }
+    if recording is not None:
+        result["rerun_recording"] = recording
+    return RecordedResult(result)
 
 
 def _no_verdict_message(layout: BatchLayout, case: int, again: str) -> str:
@@ -633,7 +597,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             results.append(
                 _error_result(
                     _no_verdict_message(layout, index, again),
-                    _recording_json(result),
+                    None if result is None else result.get("rerun_recording"),
                 )
             )
             continue
@@ -683,20 +647,16 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             )
         )
     # Written last: the summary and the hints are printed even when the batch
-    # directory cannot be written (#1740).  As write_json() writes the object
-    # of these members.
-    collected = JsonMembers()
-    collected.set_text("cases", json.dumps(len(labels)))
-    collected.set_text("passed", json.dumps(sum(1 for r in results if r.passed)))
-    collected.set_text(
-        "errored",
-        json.dumps(
-            [labels[i] for i in sorted(set(errored) | set(unreadable) | set(stale))],
-            ensure_ascii=False,
-        ),
+    # directory cannot be written (#1740).
+    write_json(
+        layout.root / "collected.json",
+        {
+            "cases": len(labels),
+            "passed": sum(1 for r in results if r.passed),
+            "errored": [
+                labels[i] for i in sorted(set(errored) | set(unreadable) | set(stale))
+            ],
+            "missing": [labels[i] for i in missing],
+        },
     )
-    collected.set_text(
-        "missing", json.dumps([labels[i] for i in missing], ensure_ascii=False)
-    )
-    write_json_text(layout.root / "collected.json", collected.object_text())
     return 0 if all_passed else 1

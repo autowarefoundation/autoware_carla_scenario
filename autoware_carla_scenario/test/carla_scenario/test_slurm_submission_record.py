@@ -57,7 +57,6 @@ from autoware_carla_scenario.slurm.settings import SlurmSettings
 
 from . import test_slurm_batch_readers, test_slurm_follow
 from .test_slurm_batch_readers import old_reading
-from .test_slurm_records import _written_back
 
 _LOGGER = "autoware_carla_scenario.slurm.manifest"
 
@@ -549,7 +548,7 @@ def _keys(record: Any) -> list[str]:
     as it was read before, or a typed record of its members)."""
     if isinstance(record, dict):
         return list(record)
-    return list(record.members.keys())
+    return record.keys()
 
 
 def _logs(caplog: pytest.LogCaptureFixture) -> list[tuple[str, int, str]]:
@@ -1093,8 +1092,8 @@ def test_a_record_nested_deep_is_read_as_json_loads_reads_it(
 ) -> None:
     """A record nested deeper than ``json``'s encoder written in Python lays
     out is read wherever ``json.loads()`` reads it.  One nested too deep for
-    ``json.loads()`` to read, or for the C encoder to write back (Python
-    3.14.10), is a record that cannot be read: ``None``, with a warning
+    ``json.loads()`` to read is a record that cannot be read: ``None``,
+    with a warning
     naming it, as a record that is not JSON is (#2958)."""
     if key == "chunks-element":
         text = _record("timed-out", chunks=f"[[1, {_nested(depth)}], [2]]")
@@ -1103,7 +1102,6 @@ def test_a_record_nested_deep_is_read_as_json_loads_reads_it(
     layout = _batch(tmp_path, text.encode())
     try:
         old = json.loads(text)
-        _written_back(old)
     except RecursionError:
         caplog.clear()
         with caplog.at_level(logging.WARNING):

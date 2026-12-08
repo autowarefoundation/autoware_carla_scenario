@@ -17,17 +17,12 @@ what the launcher itself needs in ``slurm/`` beside them::
 Plain JSON, written atomically (a reader never sees half a file), and free of
 heavy imports: the ``scenario-slurm`` commands only read these.
 
-The records are written as ``dict[str, Any]``, and read into a
-:class:`Manifest` (its cases each a :class:`ManifestCase`), a
-:class:`SubmissionRecord`, a :class:`CaseOutcome` and a :class:`TaskStatus`:
-their members as their JSON text (:class:`.records.JsonMembers`), each read
-when it is asked for: the version a manifest names is checked as the JSON
-text of its value, and what creates a submission record exclusively is given
-the record's JSON text.  The other readers (:mod:`.submit`, :mod:`.worker`,
-:mod:`.cli`, the viewer) read the manifest as they read the ``dict`` it was
-(:meth:`Manifest.get`, ``manifest[key]``); a :class:`Manifest` holds as JSON
-text only the members its typed readers read of it, so that a manifest of
-many cases costs little more than that ``dict``.
+The records are written as ``dict[str, Any]``, and read as ``json.loads()``
+reads them into a :class:`Manifest` (its cases each a :class:`ManifestCase`),
+a :class:`SubmissionRecord`, a :class:`CaseOutcome` and a :class:`TaskStatus`:
+the parsed document, read as the ``dict`` it is (``get()``, ``record[key]``)
+and through typed accessors that read a member as the code that read the
+``dict`` did.
 """
 
 from __future__ import annotations
@@ -35,17 +30,15 @@ from __future__ import annotations
 import errno
 import json
 import logging
-import math
 import os
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ..failure import Failure
 from ..run_outputs import RUN_FILE_SUFFIXES
-from .records import JsonMembers, parse_object
 from .scripts import BatchPaths, file_sha256
 from .stems import config_key, sequential_stems
 
@@ -73,10 +66,8 @@ __all__ = [
     "sbatch_in_flight",
     "sbatch_timed_out",
     "sequential_stems",
-    "submission_record_of",
     "verdict_of_document",
     "write_json",
-    "write_json_text",
 ]
 
 logger = logging.getLogger(__name__)
@@ -170,21 +161,6 @@ def write_json(path: Path, data: Any) -> None:
         raise
 
 
-def write_json_text(path: Path, text: str) -> None:
-    """Write *text*, a JSON document's text as :func:`write_json` writes it
-    (:meth:`.records.JsonMembers.object_text`), to *path* as
-    :func:`write_json` writes it: atomically, the user's alone."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def read_json(path: Path) -> Any:
     """Read the JSON file *path*."""
     return json.loads(path.read_text(encoding="utf-8"))
@@ -200,11 +176,8 @@ def read_submission_record(path: Path) -> SubmissionRecord | None:
     warning naming the file (#1356).  A missing one (removed since it was
     listed: its sbatch failed) is ``None`` without one.
     """
-    # Parsed here, not in a helper: Python 3.10 counts the calls on the stack
-    # with the levels of nesting json.loads() reads, and read_json() read
-    # the record as deep as this reads it.
     try:
-        members = parse_object(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
@@ -219,14 +192,14 @@ def read_submission_record(path: Path) -> SubmissionRecord | None:
             path,
         )
         return None
-    if members is None:
+    if not isinstance(data, dict):
         logger.warning(
             "Ignoring %s: it cannot be read as a submission record "
             "(it holds JSON that is not an object)",
             path,
         )
         return None
-    return submission_record_of(members)
+    return SubmissionRecord(data)
 
 
 #: How long a submission record whose ``job_id`` is still ``None`` counts as
@@ -323,27 +296,72 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
         Path(tmp).unlink(missing_ok=True)
 
 
-def _value_json(members: JsonMembers, key: str) -> str:
-    """The JSON text of the value of the member *key* of *members*, ``null``
-    when there is none: what ``dict.get(key)`` gave of the object."""
-    return members.value_text(key) if members.has(key) else "null"
+#: A JSON object as ``json.loads()`` reads it.
+JsonObject = dict[str, Any]
 
 
-def submission_record_of(members: JsonMembers) -> SubmissionRecord:
-    """The submission record of *members*, the members of a submission's
-    JSON object (:class:`SubmissionRecord`)."""
-    has_job = bool(json.loads(_value_json(members, "job_id")))
-    started = json.loads(_value_json(members, "submitted_at"))
-    started_is_number = isinstance(started, int) or isinstance(started, float)
-    timed_out = json.loads(_value_json(members, "sbatch_timed_out"))
-    says_timed_out = isinstance(timed_out, bool) and bool(timed_out)
-    return SubmissionRecord(members, has_job, started_is_number, says_timed_out)
+class _Record:
+    """A batch's JSON record as ``json.loads()`` read it (*document*), read
+    as the ``dict`` it is: :meth:`get`, ``record[key]``, ``key in record``.
+
+    The record is what its writer wrote, or anything a hand or another
+    version left there: a typed accessor reads a member as the code that
+    read the record as a ``dict`` did, and raises what that raised for a
+    value of the wrong type."""
+
+    document: JsonObject
+
+    def __init__(self, document: JsonObject) -> None:
+        self.document = document
+
+    def keys(self) -> list[str]:
+        """The record's keys, in their order."""
+        return list(self.document)
+
+    def has(self, key: str) -> bool:
+        """Whether the record has the member *key*."""
+        return key in self.document
+
+    def __contains__(self, key: str) -> bool:
+        """``key in record``: whether it has the member *key*."""
+        return key in self.document
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """The value of the member *key*, *default* when there is none: the
+        record's ``dict.get(key, default)``."""
+        return self.document.get(key, default)
+
+    def __getitem__(self, key: str) -> Any:
+        """The value of the member *key*: the record's ``dict[key]``, a
+        :class:`KeyError` when there is none."""
+        return self.document[key]
+
+    def is_true(self, key: str) -> bool:
+        """Whether the member *key* is true, as ``bool()`` reads its value
+        (false when there is none): ``bool(record.get(key))``."""
+        return bool(self.document.get(key))
+
+    def text(self, key: str) -> str:
+        """The member *key* as text: ``str(record[key])``, a
+        :class:`KeyError` when there is none."""
+        return str(self.document[key])
+
+    def size_of(self, key: str) -> int:
+        """``len(record.get(key) or [])``: 0 when the record has no true
+        *key*, the :class:`TypeError` CPython raises for a true value with
+        no length (a number, ``true``)."""
+        return len(self.document.get(key) or [])
+
+    def true_text(self, key: str) -> str | None:
+        """The member *key* as text when it is true (``f"{value}"``), else
+        ``None``."""
+        value = self.document.get(key)
+        return str(value) if value else None
 
 
-class SubmissionRecord:
+class SubmissionRecord(_Record):
     """A submission's record (``submissions/<k>.json``,
-    :meth:`BatchLayout.submission_record`): the record's members, each read
-    when it is asked for, as the record read as a ``dict`` gave it.
+    :meth:`BatchLayout.submission_record`).
 
     The record is what its submitter wrote (``slurm/submit.py``'s
     ``submit_cases``): the submission's ``index``, when it was ``created``
@@ -354,81 +372,18 @@ class SubmissionRecord:
     out (``sbatch_timed_out``, ``sbatch_timed_out_at``, #1791) or the
     ``collect_sbatch`` of the job collecting it and why that failed
     (``collect_error``) -- or anything a hand or another version left there.
-
-    :meth:`get` and ``record[key]`` read a member as ``dict.get(key)`` and
-    ``dict[key]`` did, for the readers that pass its value on; the typed
-    accessors read what the typed readers ask of it.
-
-    Made by :func:`submission_record_of`, which reads whether it has a job
-    id, a number as ``submitted_at`` and says its sbatch timed out when the
-    record is read, as deep in the stack as the record was read as a whole:
-    asking them, as ``sbatch_in_flight()`` and ``no_job_note()`` do, reads
-    nothing more, as the dict's ``get()`` did not, wherever they are asked
-    (Python 3.10 counts the calls on the stack with the levels of nesting
-    ``json.loads()`` reads, and 3.12 counts a constructor's, called from C,
-    against the C stack ``json.loads()`` reads on).
     """
-
-    members: JsonMembers
-    _has_job: bool
-    _started_is_number: bool
-    _says_timed_out: bool
-
-    def __init__(
-        self,
-        members: JsonMembers,
-        has_job: bool,
-        started_is_number: bool,
-        says_timed_out: bool,
-    ) -> None:
-        self.members = members
-        self._has_job = has_job
-        self._started_is_number = started_is_number
-        self._says_timed_out = says_timed_out
-
-    def has(self, key: str) -> bool:
-        """Whether the record has the member *key*."""
-        return self.members.has(key)
-
-    def get(self, key: str) -> Any:
-        """The value of the member *key*, ``None`` when there is none: the
-        record's ``dict.get(key)``."""
-        return json.loads(_value_json(self.members, key))
-
-    def __getitem__(self, key: str) -> Any:
-        """The value of the member *key*: the record's ``dict[key]``, a
-        :class:`KeyError` when there is none."""
-        return self.members.value(key)
 
     @property
     def has_job(self) -> bool:
         """Whether the record has a job id: a true ``job_id`` (of any type,
         as ``bool()`` reads it)."""
-        return self._has_job
+        return bool(self.document.get("job_id"))
 
     def job_text(self) -> str:
         """The record's ``job_id`` as text: ``f"{record.get('job_id')}"``
         (``"None"`` when it has none)."""
-        return str(json.loads(_value_json(self.members, "job_id")))
-
-    def is_true(self, key: str) -> bool:
-        """Whether the member *key* is true, as ``bool()`` reads its value
-        (false when there is none): ``bool(record.get(key))``."""
-        return bool(json.loads(_value_json(self.members, key)))
-
-    def text(self, key: str) -> str:
-        """The member *key* as text: ``str(record[key])``, a
-        :class:`KeyError` when there is none."""
-        return str(self.members.value(key))
-
-    def size_of(self, key: str) -> int:
-        """``len(record.get(key) or [])``: 0 when the record has no true
-        *key*, the :class:`TypeError` CPython raises for a true value with
-        no length (a number, ``true``)."""
-        value = json.loads(_value_json(self.members, key))
-        if not bool(value):
-            return 0
-        return len(value)
+        return str(self.document.get("job_id"))
 
     def chunk_list(self) -> list[list[int]]:
         """The record's ``chunks``, as ``enumerate(record.get("chunks") or
@@ -436,12 +391,8 @@ class SubmissionRecord:
         CPython raises for chunks that cannot be iterated (a number,
         ``true``).  Each chunk is the value the record holds (a list of the
         cases its task runs in a record its submitter wrote; an object's key
-        or a string's character in place of one), which is handed
-        on as it is: its length and its cases are read as they were."""
-        chunks = json.loads(_value_json(self.members, "chunks"))
-        if not bool(chunks):
-            return []
-        return list(chunks)
+        or a string's character in place of one), handed on as it is."""
+        return list(self.document.get("chunks") or [])
 
     def task_chunks(self) -> list[list[int]]:
         """The record's ``chunks`` as the viewer reads them, a list of the
@@ -451,109 +402,135 @@ class SubmissionRecord:
         that the tasks keep their numbers.  One bad record must not break
         the viewer's SLURM status (#2767), where :meth:`chunk_list` raises
         what iterating them raised.  Each case is the value the chunk holds
-        (an int in a record its submitter wrote), which is handed
-        on as it is."""
-        chunks = json.loads(_value_json(self.members, "chunks"))
+        (an int in a record its submitter wrote), handed on as it is."""
+        chunks = self.document.get("chunks")
         if not isinstance(chunks, list):
             return []
         return [list(chunk) if isinstance(chunk, list) else [] for chunk in chunks]
 
     def chunk_cases(self) -> list[int]:
         """The cases of the record's ``chunks``, chunk after chunk, as
-        ``[case for chunk in record["chunks"] for case in chunk]`` gave
+        ``[case for chunk in record["chunks"] for case in chunk]`` gives
         them: a :class:`KeyError` when it has none, the :class:`TypeError`
         CPython raises for chunks, or a chunk, that cannot be iterated (a
         number, ``true`` or ``null``).  Each case is the value the record
-        holds (an int in a record its submitter wrote; an object's key or a
-        string's character, and any value a hand left, in place of one),
-        which is handed on as it is."""
-        chunks = self.members.value("chunks")
-        return [case for chunk in chunks for case in chunk]
+        holds, handed on as it is."""
+        return [case for chunk in self.document["chunks"] for case in chunk]
 
     def started_is_number(self) -> bool:
         """Whether the record's ``submitted_at`` is a number: an int (a
-        boolean among them) or a float, as ``isinstance(value, (int,
-        float))`` read it."""
-        return self._started_is_number
+        boolean among them) or a float."""
+        return isinstance(self.document.get("submitted_at"), (int, float))
 
     def started_seconds(self) -> float:
         """The record's ``submitted_at`` as ``float()`` reads it (an
         :class:`OverflowError` for an integer no float holds), when it is a
         number (:meth:`started_is_number`)."""
-        return float(json.loads(_value_json(self.members, "submitted_at")))
+        started: Any = self.document.get("submitted_at")
+        return float(started)
 
     @property
     def says_timed_out(self) -> bool:
         """Whether the record says its sbatch timed out: its
         ``sbatch_timed_out`` is ``true`` (``is True``: no other true value)."""
-        return self._says_timed_out
+        return self.document.get("sbatch_timed_out") is True
 
     def timed_out_at_text(self) -> str | None:
         """When the record says its sbatch timed out, as text: a true
         ``sbatch_timed_out_at`` (of any type, as ``bool()`` reads it), as
         an f-string gives it."""
-        at = json.loads(_value_json(self.members, "sbatch_timed_out_at"))
-        if bool(at):
-            return str(at)
-        return None
+        return self.true_text("sbatch_timed_out_at")
 
     def task_of(self, case: int) -> int | None:
         """The first of the record's tasks that runs *case*: the index in its
         ``chunks`` (none when they are false) of the first chunk holding it
-        (``case in chunk``), or ``None``.  Raises what that raises: a
-        :class:`TypeError` for ``chunks`` that cannot be iterated or a chunk
-        that cannot hold a number (a string, a number, ``null``)."""
-        chunks = json.loads(_value_json(self.members, "chunks"))
-        if not bool(chunks):
-            return None
-        task = 0
-        for chunk in chunks:
-            if isinstance(chunk, list):
-                # ``case in chunk``: an element equal to it, as ``==`` reads
-                # a number (``1.0``, ``true`` for 1); never another value.
-                for item in chunk:
-                    if isinstance(item, bool):
-                        if int(bool(item)) == case:
-                            return task
-                    elif isinstance(item, int):
-                        if int(item) == case:
-                            return task
-                    elif isinstance(item, float):
-                        number = float(item)
-                        if (
-                            math.isfinite(number)
-                            and number == math.floor(number)
-                            and int(number) == case
-                        ):
-                            return task
-            elif not isinstance(chunk, dict):
-                # A string, a number, true or null: the TypeError CPython
-                # raises for ``case in chunk``, whose text differs between
-                # its versions.  (An object holds no number: its keys are
-                # strings.)
-                if case in chunk:
-                    return task
-            task += 1
+        (``case in chunk``: a number equal to it, ``1.0`` and ``true`` for
+        1), or ``None``.  Raises what that raises: a :class:`TypeError` for
+        ``chunks`` that cannot be iterated or a chunk that cannot hold a
+        number (a string, a number, ``null``)."""
+        for task, chunk in enumerate(self.document.get("chunks") or []):
+            if case in chunk:
+                return task
         return None
 
 
-#: The members of a manifest :class:`Manifest` holds as their JSON text: what
-#: the typed readers read of it (:meth:`.BatchLayout.read_manifest`'s
-#: version, :func:`resubmit_target`, :mod:`.collect`).  The others (its
-#: ``cases`` among them, read through :meth:`Manifest.cases`) are read as
-#: the other readers read them (:meth:`Manifest.get`).
-_MANIFEST_MEMBERS: tuple[str, ...] = (
-    "version",
-    "expand",
-    "batch_dir",
-    "batch_dir_relative",
-    "scheduler",
-)
+class ManifestCase:
+    """A case of a batch's manifest (:meth:`Manifest.cases`): the case as
+    ``json.loads()`` read it (*document*), read as the code that read it as
+    a ``dict`` did.
 
-#: The members of a case :class:`ManifestCase` holds as their JSON text: what
-#: the typed readers read of it (:mod:`.collect`, and the gate's
-#: ``gate.unrecorded``).
-_CASE_MEMBERS: tuple[str, ...] = ("index", "label", "stem", "case_overrides")
+    The case is what its submitter wrote (``slurm/submit.py``): its
+    ``index``, ``label``, file ``stem`` (missing from a manifest older than
+    #1957), ``case_overrides``, resolved ``config``, the ``files`` it names,
+    ... -- or anything a hand or another version left there.  A case that
+    is not an object (a hand's, another version's) raises, for a member
+    read of it, what CPython raises for its type (``'int' object is not
+    subscriptable``).
+    """
+
+    document: Any
+
+    def __init__(self, document: Any) -> None:
+        self.document = document
+
+    def get(self, key: str) -> Any:
+        """The value of the member *key*, ``None`` when there is none: the
+        case's ``case.get(key)`` (an :class:`AttributeError` for a case
+        that is not an object)."""
+        return self.document.get(key)
+
+    def index(self) -> int:
+        """The case's ``index`` as ``int(case["index"])`` reads it: a
+        :class:`KeyError` when it has none, a :class:`TypeError` or a
+        :class:`ValueError` (an :class:`OverflowError` for an infinity) for
+        a value ``int()`` cannot read."""
+        return int(self.document["index"])
+
+    def index_value(self) -> int:
+        """The case's ``index`` as the manifest holds it: ``case["index"]``,
+        an int in a manifest its submitter wrote (and any value a hand left,
+        which is handed on as it is)."""
+        return self.document["index"]
+
+    def label(self) -> str:
+        """The case's ``label`` as text: ``str(case["label"])``."""
+        return str(self.document["label"])
+
+    def stem(self) -> str:
+        """The case's file stem as text, empty when it has none (a manifest
+        older than #1957): ``str(case.get("stem") or "")``."""
+        return str(self.document.get("stem") or "")
+
+    def string_stem(self) -> str | None:
+        """The case's file stem when it is a string, ``None`` when it has
+        none or one of another type: ``case.get("stem")`` as
+        ``gate.unrecorded._recorded_at_stem()`` reads it (where
+        :meth:`stem` reads ``str(case.get("stem") or "")``, an empty string
+        for a missing one and the text of a number) -- an
+        :class:`AttributeError` for a case that is not an object."""
+        stem = self.document.get("stem")
+        return stem if isinstance(stem, str) else None
+
+    def name(self, index: int) -> str:
+        """What the gate names the case by: its ``label``, else its
+        ``scenario``, when true, else *index* (its index), as text --
+        ``str(case.get("label") or case.get("scenario") or index)`` (an
+        :class:`AttributeError` for a case that is not an object)."""
+        case = self.document
+        return str(case.get("label") or case.get("scenario") or index)
+
+    def case_repr(self) -> str:
+        """``repr(case)``, all of its members (the gate's error of a case
+        without an index names it)."""
+        return repr(self.document)
+
+    def case_overrides(self) -> list[str]:
+        """The overrides that make the case, as ``list(case["case_overrides"])``
+        reads them: a list's items (the strings its submitter wrote, and
+        any value a hand left, which is handed on as it is), an object's
+        keys, a string's characters; a :class:`TypeError` for a number or
+        ``null``."""
+        return list(self.document["case_overrides"])
 
 
 def manifest_of_text(text: str) -> Manifest | None:
@@ -563,229 +540,16 @@ def manifest_of_text(text: str) -> Manifest | None:
 
     Raises what ``json.loads()`` raises for text that is not JSON (a
     :class:`ValueError`, a :class:`RecursionError` for text nested too deep
-    for it), and nothing else.  The members the typed readers read
-    (``_MANIFEST_MEMBERS``, and ``_CASE_MEMBERS`` of each case) are
-    written back here with the C encoder, as :class:`.records.JsonMembers`
-    holds a value, so that nothing of the manifest is read again deeper in
-    the stack than ``json.loads()`` read it (Python 3.10 counts the calls on
-    the stack with the levels of nesting it reads); nothing else is written
-    again, so the manifest costs little more than the document
-    ``json.loads()`` read.
-    """
+    for it), and nothing else."""
     data = json.loads(text)
     if not isinstance(data, dict):
         return None
-    members = JsonMembers()
-    keys: list[str] = []
-    cases: list[ManifestCase] = []
-    # The shape of ``cases`` when it is a value Python cannot iterate.
-    cases_shape = ""
-    for key, value in data.items():
-        keys.append(str(key))
-        if str(key) in _MANIFEST_MEMBERS:
-            members.put(str(key), json.dumps(value, ensure_ascii=False))
-        if str(key) != "cases":
-            continue
-        cases = []
-        cases_shape = ""
-        if isinstance(value, list) or isinstance(value, dict) or isinstance(value, str):
-            # A case of each item ``for case in manifest["cases"]`` gave:
-            # a list's items, an object's keys, a string's characters.
-            for item in value:
-                case = JsonMembers()
-                shape = ""
-                if isinstance(item, dict):
-                    for name, field in item.items():
-                        if str(name) in _CASE_MEMBERS:
-                            case.put(str(name), json.dumps(field, ensure_ascii=False))
-                elif isinstance(item, list):
-                    shape = "[]"
-                elif isinstance(item, str):
-                    shape = '""'
-                elif isinstance(item, bool):
-                    shape = "false"
-                elif isinstance(item, int):
-                    shape = "0"
-                elif isinstance(item, float):
-                    shape = "0.0"
-                else:
-                    shape = "null"
-                read = ManifestCase(case, shape)
-                # The case as json.loads() read it, for name() and
-                # case_repr(), as the manifest holds its own.
-                read._document = item
-                cases.append(read)
-        else:
-            # A number, a boolean or null: the value itself, whose truth
-            # ``manifest.get("cases") or []`` reads.
-            cases_shape = json.dumps(value, ensure_ascii=False)
-    manifest = Manifest(members, keys, cases, cases_shape)
-    # The manifest as json.loads() read it, for Manifest.get() and
-    # manifest[key].
-    manifest._document = data
-    return manifest
+    return Manifest(data)
 
 
-def _not_held(what: str, key: str) -> ValueError:
-    """The error of asking a manifest or a case for the text of a member it
-    does not hold (``_MANIFEST_MEMBERS``, ``_CASE_MEMBERS``)."""
-    return ValueError(
-        f"a {what} read by read_manifest() holds no {key!r} as JSON text: "
-        "only what the typed readers read of it"
-    )
-
-
-class ManifestCase:
-    """A case of a batch's manifest (:meth:`Manifest.cases`): the members
-    the typed readers read of it (``_CASE_MEMBERS``: its ``index``,
-    ``label``, file ``stem`` and ``case_overrides``), each read when it is
-    asked for, as the case read as a ``dict`` gave it.  The rest of the case
-    (its resolved ``config``, the ``files`` it names, ...) is read through
-    ``manifest["cases"]`` (:meth:`Manifest.get`).
-
-    The case is what its submitter wrote (``slurm/submit.py``), or anything
-    a hand or another version left there: a ``stem`` is missing from a
-    manifest older than #1957.  A case that is not an object (a hand's,
-    another version's) is held as a value of its type (*shape*: ``[]``,
-    ``""``, ``0``, ``0.0``, ``false`` or ``null``, empty for an object), so
-    that reading a member of it raises what CPython raises for its type
-    (``'int' object is not subscriptable``; a list, a string or a number in
-    its place raises alike whatever it holds).
-
-    A case :func:`manifest_of_text` read also keeps the case as
-    ``json.loads()`` read it (``_document``), which the gate's :meth:`name`
-    and :meth:`case_repr` read as it read the case before.  It is set only
-    by :func:`manifest_of_text`, never by ``__init__``: those methods tell
-    such a case by it.  A case made otherwise is given its ``scenario`` as
-    JSON text (*scenario*: ``null`` when it has none).
-    """
-
-    members: JsonMembers
-    _shape: str
-    #: The JSON text of its ``scenario``, ``null`` when it has none: for a
-    #: case :func:`manifest_of_text` did not read.
-    _scenario: str
-    #: The case as ``json.loads()`` read it, set by :func:`manifest_of_text`
-    #: alone (a bare annotation: a case made otherwise has none).
-    _document: Any
-
-    def __init__(
-        self, members: JsonMembers, shape: str = "", scenario: str = "null"
-    ) -> None:
-        self.members = members
-        self._shape = shape
-        self._scenario = scenario
-
-    def _value(self, key: str) -> Any:
-        """The value of the member *key*, one of ``_CASE_MEMBERS``: the
-        case's ``case[key]``, a :class:`KeyError` when there is none (a
-        :class:`TypeError` for a case that is not an object)."""
-        if key not in _CASE_MEMBERS:
-            raise _not_held("case", key)
-        if self._shape != "":
-            return json.loads(self._shape)[key]
-        return self.members.value(key)
-
-    def _get(self, key: str) -> Any:
-        """The value of the member *key*, one of ``_CASE_MEMBERS``,
-        ``None`` when there is none: the case's ``case.get(key)`` (an
-        :class:`AttributeError` for a case that is not an object)."""
-        if key not in _CASE_MEMBERS:
-            raise _not_held("case", key)
-        if self._shape != "":
-            return json.loads(self._shape).get(key)
-        return json.loads(_value_json(self.members, key))
-
-    def value_json(self, key: str) -> str:
-        """The JSON text of the member *key*, one of ``_CASE_MEMBERS``,
-        ``null`` when there is none: the case's ``case.get(key)`` (an
-        :class:`AttributeError` for a case that is not an object)."""
-        if key not in _CASE_MEMBERS:
-            raise _not_held("case", key)
-        if self._shape != "":
-            json.loads(self._shape).get(key)
-        return _value_json(self.members, key)
-
-    def index(self) -> int:
-        """The case's ``index`` as ``int(case["index"])`` reads it: a
-        :class:`KeyError` when it has none, a :class:`TypeError` or a
-        :class:`ValueError` (an :class:`OverflowError` for an infinity) for
-        a value ``int()`` cannot read."""
-        return int(self._value("index"))
-
-    def index_value(self) -> int:
-        """The case's ``index`` as the manifest holds it: ``case["index"]``,
-        an int in a manifest its submitter wrote (and any value a hand left,
-        which is handed on as it is)."""
-        return self._value("index")
-
-    def label(self) -> str:
-        """The case's ``label`` as text: ``str(case["label"])``."""
-        return str(self._value("label"))
-
-    def stem(self) -> str:
-        """The case's file stem as text, empty when it has none (a manifest
-        older than #1957): ``str(case.get("stem") or "")``."""
-        stem = self._get("stem")
-        if bool(stem):
-            return str(stem)
-        return ""
-
-    def string_stem(self) -> str | None:
-        """The case's file stem when it is a string, ``None`` when it has
-        none or one of another type: ``case.get("stem")`` as
-        ``gate.unrecorded._recorded_at_stem()`` reads it (where
-        :meth:`stem` reads ``str(case.get("stem") or "")``, an empty string
-        for a missing one and the text of a number) -- an
-        :class:`AttributeError` for a case that is not an object.
-
-        Read from the stem's JSON text, which starts with a quote exactly
-        when it is a string's: a value of another type is not read again,
-        so a stem nested deep raises nothing it did not."""
-        text = self.value_json("stem")
-        if not text.startswith('"'):
-            return None
-        return str(json.loads(text))
-
-    def name(self, index: int) -> str:
-        """What the gate names the case by: its ``label``, else its
-        ``scenario``, when true, else *index* (its index), as text --
-        ``str(case.get("label") or case.get("scenario") or index)`` (an
-        :class:`AttributeError` for a case that is not an object)."""
-        if "_document" in vars(self):
-            case = self._document
-        elif self._shape != "":
-            case = json.loads(self._shape)
-        else:
-            case = {key: self.members.value(key) for key in self.members.keys()}
-            case["scenario"] = json.loads(self._scenario)
-        return str(case.get("label") or case.get("scenario") or index)
-
-    def case_repr(self) -> str:
-        """``repr(case)`` of the case as ``json.loads()`` read it, all of
-        its members (the gate's error of a case without an index names it).
-        A case :func:`manifest_of_text` did not read is shown as what it
-        holds: the value of its type, or the members it holds."""
-        if "_document" in vars(self):
-            return repr(self._document)
-        if self._shape != "":
-            return repr(json.loads(self._shape))
-        return repr({key: self.members.value(key) for key in self.members.keys()})
-
-    def case_overrides(self) -> list[str]:
-        """The overrides that make the case, as ``list(case["case_overrides"])``
-        reads them: a list's items (the strings its submitter wrote, and
-        any value a hand left, which is handed on as it is), an object's
-        keys, a string's characters; a :class:`TypeError` for a number or
-        ``null``."""
-        value = self._value("case_overrides")
-        return list(value)
-
-
-class Manifest:
+class Manifest(_Record):
     """A batch's manifest (``slurm/manifest.json``,
-    :meth:`BatchLayout.read_manifest`): the members the typed readers read
-    of it, each read when it is asked for, and its cases
+    :meth:`BatchLayout.read_manifest`), and its cases
     (:class:`ManifestCase`).
 
     The manifest is what its submitter wrote (``slurm/submit.py``): its
@@ -797,137 +561,34 @@ class Manifest:
     settings, the ``env`` its jobs set again, which cases decide its
     ``batch_settings`` (missing from a manifest older than #1225), and its
     ``cases`` -- or anything a hand or another version left there.
-
-    :meth:`get`, ``manifest[key]`` and ``key in manifest`` read it as the
-    ``dict`` it was read as before, for the other readers (:mod:`.submit`,
-    :mod:`.worker`, :mod:`.cli`, the viewer): the very values ``json.loads()``
-    read.  The typed accessors read what the typed readers (:mod:`.collect`,
-    :func:`resubmit_target`) ask of it,
-    which the manifest holds as JSON text: ``_MANIFEST_MEMBERS``, and
-    ``_CASE_MEMBERS`` of each case.
-
-    Made by :func:`manifest_of_text`, which reads its cases when the
-    manifest is read, as deep in the stack as ``json.loads()`` read it.
     """
-
-    #: The members of ``_MANIFEST_MEMBERS`` it has.
-    members: JsonMembers
-    _cases: list[ManifestCase]
-    #: ``cases`` as its JSON text when Python cannot iterate it (a number,
-    #: a boolean or ``null``); empty when it can.
-    _cases_shape: str
-    #: The name of each of its members, in its place.
-    _keys: list[str]
-    #: The manifest as ``json.loads()`` read it, for :meth:`get` and
-    #: ``manifest[key]`` (set by manifest_of_text()).
-    _document: dict[str, Any]
-
-    def __init__(
-        self,
-        members: JsonMembers,
-        keys: list[str],
-        cases: list[ManifestCase],
-        cases_shape: str = "",
-    ) -> None:
-        self.members = members
-        self._keys = keys
-        self._cases = cases
-        self._cases_shape = cases_shape
-        self._document = {}
-
-    def keys(self) -> list[str]:
-        """The name of each of the manifest's members, in its place:
-        ``list(manifest)`` of the manifest read as a ``dict``."""
-        return list(self._keys)
-
-    def has(self, key: str) -> bool:
-        """Whether the manifest has the member *key*."""
-        return key in self._keys
-
-    def __contains__(self, key: str) -> bool:
-        """``key in manifest``: whether it has the member *key*."""
-        return key in self._keys
-
-    def get(self, key: str, default: Any = None) -> Any:
-        """The value of the member *key*, *default* when there is none: the
-        manifest's ``dict.get(key, default)``, the value ``json.loads()``
-        read."""
-        return self._document.get(key, default)
-
-    def __getitem__(self, key: str) -> Any:
-        """The value of the member *key*: the manifest's ``dict[key]``, the
-        value ``json.loads()`` read; a :class:`KeyError` when there is
-        none."""
-        return self._document[key]
-
-    def _held_text(self, key: str) -> str:
-        """The JSON text of the member *key*, ``null`` when there is none;
-        a :class:`ValueError` for a member it has that it does not hold as
-        text (one not of ``_MANIFEST_MEMBERS``)."""
-        if key not in _MANIFEST_MEMBERS and self.has(key):
-            raise _not_held("manifest", key)
-        return _value_json(self.members, key)
-
-    def version_text(self) -> str:
-        """The JSON text of the manifest's ``version``, ``null`` when it has
-        none (:meth:`BatchLayout._check_version`)."""
-        return self._held_text("version")
-
-    def is_true(self, key: str) -> bool:
-        """Whether the member *key* (one of ``_MANIFEST_MEMBERS``) is
-        true, as ``bool()`` reads its value (false when there is none):
-        ``bool(manifest.get(key))``."""
-        return bool(json.loads(self._held_text(key)))
-
-    def text(self, key: str) -> str:
-        """The member *key* (one of ``_MANIFEST_MEMBERS``) as text:
-        ``str(manifest[key])``, a :class:`KeyError` when there is none."""
-        if key not in _MANIFEST_MEMBERS and self.has(key):
-            raise _not_held("manifest", key)
-        return str(self.members.value(key))
 
     def is_flyte(self) -> bool:
         """Whether the manifest is a ``launcher=flyte`` batch's: its
         ``scheduler`` is ``"flyte"`` (docs/flyte.md).  A SLURM batch's names
         none."""
-        if not self.has("scheduler"):
-            return False
-        # str(): only the text "flyte" reads as it, never a list or number.
-        scheduler = json.loads(self._held_text("scheduler"))
-        return isinstance(scheduler, str) and str(scheduler) == "flyte"
+        scheduler = self.document.get("scheduler")
+        return isinstance(scheduler, str) and scheduler == "flyte"
 
     def listed_cases(self) -> list[ManifestCase]:
         """The manifest's cases, as ``for case in manifest.get("cases") or
-        []`` gave them: none when it has none or false ones, the
+        []`` gives them: none when it has none or false ones, the
         :class:`TypeError` CPython raises for true ``cases`` it cannot
         iterate (a number, ``true``)."""
-        if not self.has("cases"):
-            return []
-        if self._cases_shape != "":
-            cases = json.loads(self._cases_shape)
-            if not bool(cases):
-                return []
-            for _ in cases:
-                pass
-        return self._cases
+        return [ManifestCase(case) for case in self.document.get("cases") or []]
 
     def cases(self) -> list[ManifestCase]:
-        """The manifest's cases, as ``for case in manifest["cases"]`` gave
-        them: a :class:`KeyError` when it has none, the
-        :class:`TypeError` CPython raises for ``cases`` it cannot iterate
-        (a number, ``true`` or ``null``)."""
-        if not self.has("cases"):
-            raise KeyError("cases")
-        if self._cases_shape != "":
-            for _ in json.loads(self._cases_shape):
-                pass
-        return self._cases
+        """The manifest's cases, as ``for case in manifest["cases"]`` gives
+        them (a list's items, an object's keys, a string's characters): a
+        :class:`KeyError` when it has none, the :class:`TypeError` CPython
+        raises for ``cases`` it cannot iterate (a number, ``true`` or
+        ``null``)."""
+        return [ManifestCase(case) for case in self.document["cases"]]
 
 
-class CaseOutcome:
+class CaseOutcome(_Record):
     """A case's outcome as its task recorded it (``results/<i>.json``,
-    :meth:`BatchLayout.read_result`): the record's members, each read when
-    it is asked for, as the record read as a ``dict`` gave it.
+    :meth:`BatchLayout.read_result`).
 
     The record is what the task wrote (``slurm/worker.py``): the case's
     ``index``, ``label`` and ``stem``, its ``result``
@@ -938,69 +599,35 @@ class CaseOutcome:
     version left there.
     """
 
-    members: JsonMembers
-
-    def __init__(self, members: JsonMembers) -> None:
-        self.members = members
-
-    def has(self, key: str) -> bool:
-        """Whether the record has the member *key*."""
-        return self.members.has(key)
-
-    def get(self, key: str) -> Any:
-        """The value of the member *key*, ``None`` when there is none: the
-        record's ``dict.get(key)``."""
-        return json.loads(_value_json(self.members, key))
-
     @property
     def errored(self) -> bool:
         """Whether the record says the case raised rather than ran: a true
         ``errored`` (of any type, as ``bool()`` reads it)."""
-        return bool(json.loads(_value_json(self.members, "errored")))
+        return bool(self.document.get("errored"))
 
     def names_submission(self, submission: int) -> bool:
         """Whether the record's ``submission`` is *submission*: the
         record's ``get("submission") == submission``, which a number equal
         to it (``1.0``, ``true`` for 1) is too; never another value."""
-        named = json.loads(_value_json(self.members, "submission"))
-        if isinstance(named, bool):
-            return int(bool(named)) == submission
-        if isinstance(named, int):
-            return int(named) == submission
-        if isinstance(named, float):
-            number = float(named)
-            return (
-                math.isfinite(number)
-                and number == math.floor(number)
-                and int(number) == submission
-            )
-        return False
+        return bool(self.document.get("submission") == submission)
 
     @property
     def rerun_error(self) -> str | None:
         """Why the case's Rerun recording failed, if the record says: a true
         ``rerun_error`` (of any type, as ``bool()`` reads it), as ``str()``
         gives it."""
-        why = json.loads(_value_json(self.members, "rerun_error"))
-        if bool(why):
-            return str(why)
-        return None
+        return self.true_text("rerun_error")
 
-    def result(self) -> JsonMembers | None:
-        """The members of the record's ``result``, or ``None`` when it has
-        none or one that is not an object."""
-        if not self.members.has("result"):
-            return None
-        result = parse_object(self.members.value_text("result"))
-        if result is None:
-            return None
-        return result
+    def result(self) -> JsonObject | None:
+        """The record's ``result``, or ``None`` when it has none or one that
+        is not an object."""
+        result = self.document.get("result")
+        return result if isinstance(result, dict) else None
 
 
-class TaskStatus:
+class TaskStatus(_Record):
     """A task's status as it last wrote it (``tasks/<k>-<t>.json``,
-    :meth:`BatchLayout.read_task`): the record's members, each read when it
-    is asked for, as the record read as a ``dict`` gave it.
+    :meth:`BatchLayout.read_task`).
 
     The record is what the task writes (``slurm/worker.py``'s ``_Task``):
     its ``submission``, ``task``, ``job_id``, ``array_job_id``, ``host`` and
@@ -1009,121 +636,54 @@ class TaskStatus:
     ``updated``, its ``ros_domains`` and ``ports``, when it ``finished``, its
     ``error`` and ``traceback`` and its ``peak_*_rss_mb`` -- or anything a
     hand or another version left there.  An empty record
-    (``TaskStatus(JsonMembers())``) is what its readers take for a task that
-    has none.
+    (``TaskStatus({})``) is what its readers take for a task that has none.
     """
-
-    members: JsonMembers
-
-    def __init__(self, members: JsonMembers) -> None:
-        self.members = members
-
-    def has(self, key: str) -> bool:
-        """Whether the record has the member *key*."""
-        return self.members.has(key)
-
-    def get(self, key: str) -> Any:
-        """The value of the member *key*, ``None`` when there is none: the
-        record's ``dict.get(key)``."""
-        return json.loads(_value_json(self.members, key))
 
     def state_text(self, default: str) -> str:
         """The task's ``state`` as text, *default* when the record has none:
-        ``f"{status.get('state', default)}"`` of the record read as a
-        ``dict``."""
-        if not self.members.has("state"):
-            return default
-        return str(json.loads(self.members.value_text("state")))
+        ``f"{status.get('state', default)}"``."""
+        return str(self.document.get("state", default))
 
     def joined(self, prefix: str, key: str) -> str:
         """*prefix* and the member *key* when it is true, else empty:
         ``prefix + status.get(key) if status.get(key) else ""``, the
         :class:`TypeError` CPython raises for a true value that is not a
         string."""
-        value = json.loads(_value_json(self.members, key))
-        if not bool(value):
-            return ""
-        return prefix + value
+        value = self.document.get(key)
+        return prefix + value if value else ""
 
     def port_text(self) -> str:
         """The task's RPC port as ``status`` shows it: ``" port " +
         str(ports["rpc"])`` when ``ports = status.get("ports") or {}`` has a
         true ``rpc``, else empty; the :class:`AttributeError` CPython raises
         for true ``ports`` that are not an object."""
-        ports = json.loads(_value_json(self.members, "ports"))
-        if not bool(ports):
-            return ""
-        if not bool(ports.get("rpc")):
-            return ""
-        return " port " + str(ports["rpc"])
-
-    def size_of(self, key: str) -> int:
-        """``len(status.get(key) or [])``: 0 when the record has no true
-        *key*, the :class:`TypeError` CPython raises for a true value with
-        no length (a number, ``true``)."""
-        value = json.loads(_value_json(self.members, key))
-        if not bool(value):
-            return 0
-        return len(value)
-
-    def true_text(self, key: str) -> str | None:
-        """The member *key* as text when it is true (``f"{value}"``), else
-        ``None``."""
-        value = json.loads(_value_json(self.members, key))
-        if bool(value):
-            return str(value)
-        return None
+        ports = self.document.get("ports") or {}
+        return " port " + str(ports["rpc"]) if ports.get("rpc") else ""
 
     @property
     def error(self) -> str | None:
         """Why the task failed, if the record says: a true ``error`` (of any
         type, as ``bool()`` reads it), as ``str()`` gives it."""
-        why = json.loads(_value_json(self.members, "error"))
-        if bool(why):
-            return str(why)
-        return None
+        return self.true_text("error")
 
     def state_in(self, states: frozenset[str]) -> bool:
         """Whether the task's ``state`` is one of *states*: the record's
-        ``get("state", "?") in states``, which raises the
-        :class:`TypeError` CPython raises for a ``state`` no set holds (a
-        list, an object)."""
-        state = json.loads(_value_json(self.members, "state"))
-        if isinstance(state, str):
-            return str(state) in states
-        if isinstance(state, list) or isinstance(state, dict):
-            # Raises the TypeError CPython raises for a value no set holds
-            # (cast: the type checker calls the check non-overlapping).
-            return cast(Any, state) in states
-        return False
+        ``get("state") in states``, which raises the :class:`TypeError`
+        CPython raises for a ``state`` no set holds (a list, an object)."""
+        return self.document.get("state") in states
 
     def is_at(self, case: int) -> bool:
         """Whether the task's ``current`` case is *case*: the record's
         ``get("current") == case``, which a number equal to it (``1.0``,
         ``true`` for 1) is too."""
-        current = json.loads(_value_json(self.members, "current"))
-        if isinstance(current, bool):
-            return int(bool(current)) == case
-        if isinstance(current, int):
-            return int(current) == case
-        if isinstance(current, float):
-            number = float(current)
-            return (
-                math.isfinite(number)
-                and number == math.floor(number)
-                and int(number) == case
-            )
-        return False
+        return bool(self.document.get("current") == case)
 
 
-def _real_number(value_json: str) -> bool:
-    """Whether the JSON text *value_json* is a number of seconds."""
-    value = json.loads(value_json)
+def _real_number(value: Any) -> bool:
+    """Whether *value* is a number of seconds."""
     # ``True`` is an int, but no number of seconds; nor is an integer
     # literal too long for a float (``float()`` overflows on it).
-    if isinstance(value, bool):
-        return False
-    if not (isinstance(value, int) or isinstance(value, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
         float(value)
@@ -1132,49 +692,40 @@ def _real_number(value_json: str) -> bool:
     return True
 
 
-def _readable_status(status_json: str) -> bool:
-    """Whether the JSON text *status_json* is a condition's status that can
-    be reported: an object with a string ``label`` and ``message`` and a
-    boolean ``satisfied``."""
-    status = json.loads(status_json)
-    if not isinstance(status, dict):
-        return False
-    label = status.get("label")
-    satisfied = status.get("satisfied")
-    message = status.get("message")
+def _readable_status(status: Any) -> bool:
+    """Whether *status* is a condition's status that can be reported: an
+    object with a string ``label`` and ``message`` and a boolean
+    ``satisfied``."""
     return (
-        isinstance(label, str)
-        and isinstance(satisfied, bool)
-        and isinstance(message, str)
+        isinstance(status, dict)
+        and isinstance(status.get("label"), str)
+        and isinstance(status.get("satisfied"), bool)
+        and isinstance(status.get("message"), str)
     )
 
 
-def readable_result(result: JsonMembers) -> bool:
-    """Whether *result*, the members of a recorded ``result``
-    (``ScenarioResult.to_dict()``), can be reported (#1726): its ``message``
-    is a string, its ``elapsed_seconds`` a number (not a boolean), its
+def readable_result(result: JsonObject) -> bool:
+    """Whether *result*, a recorded ``result`` (``ScenarioResult.to_dict()``),
+    can be reported (#1726): its ``message`` is a string, its
+    ``elapsed_seconds`` a number (not a boolean), its
     ``condition_statuses``, if any, a list of objects each with a string
     ``label`` and ``message`` and a boolean ``satisfied``, and its
     ``failure``, if any, an object.  What ``to_dict()`` leaves out
     (``rerun_recording``, ``failure``) may be missing; ``passed`` is
     :func:`recorded_verdict`'s to check."""
-    message = json.loads(_value_json(result, "message"))
-    if not isinstance(message, str):
+    if not isinstance(result.get("message"), str):
         return False
-    if not _real_number(_value_json(result, "elapsed_seconds")):
+    if not _real_number(result.get("elapsed_seconds")):
         return False
-    statuses_json = _value_json(result, "condition_statuses")
-    if statuses_json != "null":
-        statuses = json.loads(statuses_json)
+    statuses = result.get("condition_statuses")
+    if statuses is not None:
         if not isinstance(statuses, list):
             return False
-        for status in statuses:
-            if not _readable_status(json.dumps(status)):
-                return False
-    failure_json = _value_json(result, "failure")
-    if failure_json == "null":
+        if not all(_readable_status(status) for status in statuses):
+            return False
+    failure = result.get("failure")
+    if failure is None:
         return True
-    failure = json.loads(failure_json)
     if not isinstance(failure, dict):
         return False
     try:
@@ -1198,42 +749,30 @@ def recorded_verdict(record: CaseOutcome | None) -> bool | None:
     ``resubmit`` all agree that it did not pass."""
     if record is None:
         return None
-    members: JsonMembers | None = record.result()
-    if members is None:
+    result = record.result()
+    if result is None:
         return None
-    return _verdict_of_result(members)
+    return _verdict_of_result(result)
 
 
-def _verdict_of_result(result: JsonMembers) -> bool | None:
-    """:func:`recorded_verdict` of the members of a recorded ``result``."""
-    passed = json.loads(_value_json(result, "passed"))
+def _verdict_of_result(result: JsonObject) -> bool | None:
+    """:func:`recorded_verdict` of a recorded ``result``."""
+    passed = result.get("passed")
     if not isinstance(passed, bool):
         return None
-    verdict = bool(passed)
-    if readable_result(result):
-        return verdict
-    return None
+    return passed if readable_result(result) else None
 
 
 def verdict_of_document(document: Any) -> bool | None:
     """:func:`recorded_verdict` of a case's outcome as ``json.loads()``
     reads it (``ui.cases`` reads the file itself): ``None`` for a document
-    that is not an object, or whose ``result`` is not one.
-
-    Each member of the ``result`` is written back as
-    :class:`.records.JsonMembers` holds a value, with the C encoder, and is
-    not read again as part of the whole: what ``json.loads()`` read, nested
-    however deep, is read here too, on Python 3.10 (which counts the calls
-    on the stack with the levels of nesting) as on 3.12."""
+    that is not an object, or whose ``result`` is not one."""
     if not isinstance(document, dict):
         return None
     result = document.get("result")
     if not isinstance(result, dict):
         return None
-    members = JsonMembers()
-    for key, value in result.items():
-        members.set_text(key, json.dumps(value, ensure_ascii=False))
-    return _verdict_of_result(members)
+    return _verdict_of_result(result)
 
 
 @dataclass(frozen=True)
@@ -1276,29 +815,22 @@ class BatchLayout(BatchPaths):
             raise FileNotFoundError(
                 f"{self.batch_dir} holds no SLURM batch (no {self.manifest})"
             )
-        # Parsed in a helper, as read_json() parsed it: Python 3.10 counts
-        # the calls on the stack with the levels of nesting json.loads()
-        # reads.
         manifest = manifest_of_text(self.manifest.read_text(encoding="utf-8"))
         if manifest is None:
             raise ValueError(
                 f"{self.manifest} is not a SLURM batch manifest "
                 "(it holds JSON that is not an object)"
             )
-        # The version as JSON text, which json.loads() reads back as the
-        # value the manifest holds.
-        self._check_version(manifest.version_text())
+        self._check_version(manifest.get("version"))
         return manifest
 
-    def _check_version(self, text: str) -> None:
-        """Refuse a manifest whose ``version``, the JSON text *text* of its
-        value (``null`` when it has none), is not one this framework reads
-        (:meth:`read_manifest`).
+    def _check_version(self, version: Any) -> None:
+        """Refuse a manifest whose *version* (``None`` when it has none) is
+        not one this framework reads (:meth:`read_manifest`).
 
         Raises:
             ValueError: That version is not one of :data:`MANIFEST_VERSIONS`.
         """
-        version = json.loads(text)
         # ``True == 1``: a bool is no version, though ``in`` would match it.
         # A value read from JSON equals a version only as a number: an int
         # (as itself) or a float (as the float of the version).
@@ -1323,15 +855,14 @@ class BatchLayout(BatchPaths):
         :class:`OSError`, a :class:`ValueError` for what is not JSON, a
         :class:`RecursionError` for JSON nested too deep to read).
 
-        Parsed here, as :func:`read_submission_record` parses it.  One that
-        is not the batch's own (:meth:`~.scripts.BatchPaths.own`) is missing."""
+        One that is not the batch's own (:meth:`~.scripts.BatchPaths.own`) is missing."""
         path = self.submission(index)
         if not self.own(path):
             raise FileNotFoundError(f"{path} is reached through a symbolic link")
-        members = parse_object(path.read_text(encoding="utf-8"))
-        if members is None:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
             return None
-        return submission_record_of(members)
+        return SubmissionRecord(data)
 
     def submission_record(self, index: int) -> SubmissionRecord | None:
         """Submission *index*'s record, or ``None`` when it is missing or
@@ -1351,12 +882,12 @@ class BatchLayout(BatchPaths):
         if not path.is_file() or not self.own(path):
             return None
         try:
-            members = parse_object(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             return None
-        if members is None:
+        if not isinstance(data, dict):
             return None
-        return CaseOutcome(members)
+        return CaseOutcome(data)
 
     def read_task(self, submission: int, task: int) -> TaskStatus | None:
         """Task *task* of submission *submission*'s status, or ``None`` when
@@ -1368,9 +899,9 @@ class BatchLayout(BatchPaths):
         if not path.is_file() or not self.own(path):
             return None
         try:
-            members = parse_object(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             return None
-        if members is None:
+        if not isinstance(data, dict):
             return None
-        return TaskStatus(members)
+        return TaskStatus(data)

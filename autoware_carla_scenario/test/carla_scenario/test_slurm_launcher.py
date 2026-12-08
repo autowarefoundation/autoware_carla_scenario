@@ -34,11 +34,9 @@ from autoware_carla_scenario.slurm.collect import unfinished_cases
 from autoware_carla_scenario.slurm.manifest import (
     BatchLayout,
     SubmissionRecord,
-    submission_record_of,
     read_json,
     sequential_stems,
 )
-from autoware_carla_scenario.slurm.records import JsonMembers
 from autoware_carla_scenario.slurm.ports import (
     PORT_SLOT_WIDTH,
     acquire_slot,
@@ -62,8 +60,8 @@ def _record_json(layout: BatchLayout, index: int) -> Any:
 
 
 def _typed(record: dict[str, Any]) -> SubmissionRecord:
-    """The submission record of the members of *record*."""
-    return submission_record_of(JsonMembers.from_value(record))
+    """The submission record *record*."""
+    return SubmissionRecord(record)
 
 
 _DATA = Path(__file__).parent / "data" / "fake_slurm"
@@ -3050,7 +3048,7 @@ def test_read_submission_record_is_none_for_an_unreadable_record(
     assert not caplog.records
     record = layout.submission_record(0)
     assert record is not None
-    assert {k: record.get(k) for k in record.members.keys()} == _record_json(layout, 0)
+    assert {k: record.get(k) for k in record.keys()} == _record_json(layout, 0)
 
 
 @_UNREADABLE
@@ -3298,7 +3296,6 @@ def test_what_the_worker_records_is_readable() -> None:
         readable_result,
         verdict_of_document,
     )
-    from autoware_carla_scenario.slurm.records import JsonMembers
 
     status = ConditionStatus("pass[0](t)", True, "ok", "TimeoutCondition", "pass")
     failure = Failure("fail[0](c)", FailureCategory.OTHER, 3.0, "collided")
@@ -3308,7 +3305,7 @@ def test_what_the_worker_records_is_readable() -> None:
         ScenarioResult(False, "collided", 3.0, [status], failure=failure),
     ):
         data = json.loads(json.dumps(result.to_dict()))
-        assert readable_result(JsonMembers.from_value(data))
+        assert readable_result(data)
         record = {"submission": 0, "errored": False, "result": data}
         assert verdict_of_document(record) is result.passed
     assert verdict_of_document(_recorded(True, elapsed_seconds=4)) is True
@@ -3363,7 +3360,7 @@ def test_collect_into_an_unwritable_batch_reports_one_error_line(
     if output == "batch_results.json":
         monkeypatch.setattr(batch_report, "write_text_atomically", refuse)
     else:
-        monkeypatch.setattr(collect_module, "write_json_text", refuse)
+        monkeypatch.setattr(collect_module, "write_json", refuse)
         target = layout.root / output
     assert cli.main(["collect", str(layout.batch_dir)]) == 1
     captured = capsys.readouterr()
@@ -3388,10 +3385,10 @@ def test_collect_still_prints_its_hints_before_collected_json(
 
     layout = _batch_on_disk(tmp_path)
 
-    def refuse(path: Path, text: str) -> None:
+    def refuse(path: Path, data: Any) -> None:
         raise PermissionError(errno.EACCES, "Permission denied", str(path))
 
-    monkeypatch.setattr(collect_module, "write_json_text", refuse)
+    monkeypatch.setattr(collect_module, "write_json", refuse)
     assert cli.main(["collect", str(layout.batch_dir)]) == 1
     captured = capsys.readouterr()
     assert _one_error_line(captured.err).startswith("Error: [Errno 13]")
