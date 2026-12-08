@@ -3924,7 +3924,11 @@ def test_a_wait_or_period_that_is_not_positive_is_refused_naming_it(
 
 
 def test_the_positive_parameters_are_double_parameters() -> None:
-    assert set(POSITIVE_PARAMETERS) == set(DOUBLE_PARAMETERS) - {"route_watch_period_s"}
+    # 0 turns the re-route watch off, and forwards every localization estimate.
+    assert set(POSITIVE_PARAMETERS) == set(DOUBLE_PARAMETERS) - {
+        "route_watch_period_s",
+        "localization_report_period_s",
+    }
 
 
 @pytest.mark.parametrize("value", [0, -1.0])
