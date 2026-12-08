@@ -119,8 +119,9 @@ from), or to an empty string to keep each verdict for its
 process only (as happens anyway without a home directory, or with one that
 cannot be written). A verdict read back is the program's, and is reported
 for the check that read it (#652): a scenario check's line names that
-scenario, and a library check's names the modules this run was given and
-says `cached`, with the time this run took rather than the compile's.
+scenario, and a library check's names the modules this run was given. A
+check that reused a kept compile says `cached` (a library check with the
+time this run took rather than the compile's).
 A Codon crash is kept for its process only. A compile that timed out, or a
 Codon killed with SIGKILL (the out-of-memory killer), is no verdict and is
 kept nowhere: the next check of the same program, such as the next case of
@@ -146,8 +147,24 @@ modules the key has by their text already, only their stubs count there, so
 an edit to one scenario of an editable or `PYTHONPATH` package does not
 stale the verdicts on the others. And it includes what the checks made in
 Python found before the compile: an import the framework's Python lacks, or
-an abstract class that is built. These digests are taken once a process
+an abstract class that is built, or a framework class built with literal
+arguments its constructor refuses. These digests are taken once a process
 (about 100 ms, more with a large `PYTHONPATH` such as a ROS workspace's).
+
+A passed compile is also kept under a second, narrower key, the compile
+key (#457): the program (the modules, the driver's shape and what the
+checks made in Python found), the model, typesafe_carla's Codon library,
+the compiler, the checker's own Python and the Python version, but not the
+rest of the framework's Python, the other distributions or mypy, which only
+the None check reads. A pull request that edits some module of the framework
+misses every full key; a check whose compile key still hits reuses the
+passed compile, runs only the None check again, and says `cached`. Only
+passes are kept there: a failed compile's hints read the framework's Python
+classes, so it is compiled again. Whatever else the verdict reads of the
+framework's Python, such as a constructor refusing a literal argument (the
+class is built), is found before the keys and is part of the program, so
+both keys hold it (#3095). A hit on the full key touches the compile key's
+entry too, so pruning by access time keeps it for the next edit.
 mypy runs with `--config-file=` and in an empty directory of its own, so
 neither a configuration file nor a module of the directory the check runs
 from reaches the verdict. A scenario package is therefore found as an
