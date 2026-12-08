@@ -14,7 +14,9 @@ stops on a blocking error is reported, not read as "nothing found" (#3136).
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -29,9 +31,13 @@ from autoware_carla_scenario.typecheck import (
     typecheck_library,
     typecheck_scenario,
 )
-from autoware_carla_scenario.typecheck import mypy_pass
+from autoware_carla_scenario.typecheck import check, mypy_pass
 from autoware_carla_scenario.typecheck.carla_stubs import carla_stub_root
-from autoware_carla_scenario.typecheck.mypy_pass import MypyFailed, mypy_findings
+from autoware_carla_scenario.typecheck.mypy_pass import (
+    COPY_DIR,
+    MypyFailed,
+    mypy_findings,
+)
 
 pytestmark = pytest.mark.skipif(ty_binary() is None, reason="ty is not installed")
 
@@ -253,6 +259,89 @@ def test_a_mypy_that_stops_is_reported_not_silent(
     assert "mypy failed (exit status 2)" in clean.format()
 
 
+@pytest.mark.parametrize("namespace", [False, True], ids=["package", "namespace"])
+def test_mypy_checks_a_scenario_installed_in_site_packages(
+    namespace: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario_copy: Any,
+) -> None:
+    # An installed scenario package (a wheel in the packed image's venv) lies
+    # in site-packages, next to typing_extensions.py and mypy_extensions.py,
+    # and site-packages is no search path of the check's own (search_paths()
+    # leaves out the interpreter's layout). Given a file there, mypy took
+    # site-packages for user code, stopped on "shadows library module", and
+    # the comparison went unreported. tmp_path stands for site-packages here:
+    # on the interpreter's own path (PYTHONPATH, which ty and mypy read from
+    # sys.executable), but not a search path the check adds.
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    # Real copies: mypy itself imports them, from PYTHONPATH too.
+    for name in ("typing_extensions", "mypy_extensions"):
+        source = importlib.util.find_spec(name)
+        if source is None or source.origin is None:
+            pytest.skip(f"{name} is not installed")
+        shutil.copyfile(source.origin, tmp_path / f"{name}.py")
+    every = check.search_paths
+    monkeypatch.setattr(
+        check,
+        "search_paths",
+        lambda: [p for p in every() if p != tmp_path.resolve()],
+    )
+    old, new = _MUTANTS["always_false_comparison"]
+    scenario_cls = scenario_copy(old, new, namespace=namespace)
+    original = Path(sys.modules[scenario_cls.__module__].__file__ or "")
+    result = typecheck_scenario(scenario_cls, configs.IntersectionPassingConfig)
+    assert not result.warnings, _errors(result)
+    assert len(result.diagnostics) == 1, _errors(result)
+    # The finding names the installed file, not the copy mypy checked.
+    assert any(
+        "[comparison-overlap]" in d.message
+        and d.path is not None
+        and Path(d.path).resolve() == original.resolve()
+        for d in result.diagnostics
+    ), _errors(result)
+
+
+def test_copies_are_laid_out_by_module_name(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    (site / "pkg" / "sub").mkdir(parents=True)
+    (site / "pkg" / "__init__.py").write_text("# pkg")
+    (site / "pkg" / "sub" / "mod.py").write_text("# mod")  # sub: a namespace
+    (site / "ns").mkdir()
+    (site / "ns" / "__init__.py").write_text("# ns")
+    copies = mypy_pass._copy_modules(
+        {
+            site / "pkg" / "sub" / "mod.py": "pkg.sub.mod",
+            site / "ns" / "__init__.py": "ns",
+        },
+        tmp_path / COPY_DIR,
+    )
+    out = tmp_path / COPY_DIR
+    assert {c.relative_to(out).as_posix(): o for c, o in copies.items()} == {
+        "pkg/sub/mod.py": site / "pkg" / "sub" / "mod.py",
+        "pkg/__init__.py": site / "pkg" / "__init__.py",
+        "ns/__init__.py": site / "ns" / "__init__.py",
+    }
+    assert not (out / "pkg" / "sub" / "__init__.py").exists()
+    assert (out / "pkg" / "__init__.py").read_text() == "# pkg"
+
+
+def test_a_copy_path_maps_back_to_its_original(tmp_path: Path) -> None:
+    original = tmp_path / "site" / "pkg" / "mod.py"
+    originals = {Path("pkg/mod.py"): original}
+    # This run's copy, relative to cwd or absolute, and a copy of an earlier
+    # run that mypy's cache replays: all name the original.
+    for path in (
+        f"{COPY_DIR}/pkg/mod.py",
+        str(tmp_path / "acs-typecheck-now" / COPY_DIR / "pkg" / "mod.py"),
+        f"/gone/acs-typecheck-old/{COPY_DIR}/pkg/mod.py",
+    ):
+        assert mypy_pass._original(path, originals) == str(original)
+    assert mypy_pass._original("/elsewhere/driver.py", originals) == (
+        "/elsewhere/driver.py"
+    )
+
+
 def _fake_mypy(
     monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str, stderr: str = ""
 ) -> None:
@@ -295,12 +384,29 @@ def test_mypy_findings_trims_mypy_output(
     assert "more lines" in str(info.value)
 
 
+def test_mypy_failed_shows_the_cause_before_the_stub_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # mypy reports valid-type errors on the CARLA stubs on every run; 150 of
+    # them must not crowd out why it stopped.
+    stubs = tmp_path / "stubs"
+    noise = "".join(
+        f"{stubs}/carla/__init__.pyi:{i}:5: error: Invalid type  [valid-type]\n"
+        for i in range(150)
+    )
+    _fake_mypy(monkeypatch, 2, noise + "x.py: error: Source file found twice\n")
+    with pytest.raises(MypyFailed, match="Source file found twice"):
+        mypy_findings([tmp_path / "x.py"], stub_root=stubs, cwd=tmp_path, timeout=5)
+
+
 @pytest.mark.parametrize(
     ("returncode", "stdout", "kept"),
     [
         (0, "", 0),
         # A located error of a code ty reports: mypy checked, nothing kept.
         (1, "x.py:3:5: error: Incompatible return value  [return-value]\n", 0),
+        # Located by line only (no --show-column-numbers in a user config).
+        (1, "x.py:3: error: Incompatible return value  [return-value]\n", 0),
         (
             1,
             "x.py:3:5: error: Non-overlapping equality check  [comparison-overlap]\n",
