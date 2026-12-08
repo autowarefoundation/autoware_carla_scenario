@@ -263,6 +263,26 @@ class BaseCondition(ABC):
         """
         ...
 
+    def prepare(self, world: "carla.World") -> None:
+        """Get ready to observe the run, just before its vehicles are released.
+
+        The runner calls it once per run on every pass and fail condition,
+        after the warm-up and the init phase and once the ego has spawned,
+        just before the brakes that held every vehicle still come off: the
+        first moment anything can move, three ticks at 20 Hz before the first
+        :meth:`check` looks (the brake-release ticks, then the tick loop's
+        first, after which it is checked).
+        A condition that hears the world through a sensor attaches it here,
+        so nothing that happens from that moment goes unheard
+        (``CollisionCondition``).  A composite condition prepares its
+        children.  Nothing by default.
+
+        A condition checked outside the runner may never be prepared, so one
+        that implements this still sets itself up on its first :meth:`check`
+        when it was not.  :meth:`reset` and :meth:`close` undo it: the next
+        run prepares it again.
+        """
+
     def close(self) -> None:
         """Release what the condition holds in the simulator, at the run's end.
 

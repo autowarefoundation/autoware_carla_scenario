@@ -426,6 +426,31 @@ def _npc_collision_monitor(backend: TrafficBackend) -> "NpcCollisionMonitor":
     return NpcCollisionMonitor(traffic_backend=backend)
 
 
+def _prepare_conditions(
+    scenario: BaseScenario, world: "carla.World", scenario_name: str
+) -> None:
+    """Prepare every pass and fail condition of the run
+    (:meth:`~autoware_carla_scenario.conditions.base.BaseCondition.prepare`),
+    just before its vehicles are released: a collision sensor attached then
+    hears the brake-release ticks and the tick loop's first, which no
+    condition is checked before (#3122).  A condition whose prepare raises is
+    logged, and the others are still prepared; it sets itself up on its first
+    check instead."""
+    conditions: list[BaseCondition] = (
+        scenario._pass_conditions + scenario._fail_conditions
+    )
+    for condition in conditions:
+        try:
+            condition.prepare(world)
+        except Exception:  # noqa: BLE001 - the rest must still be prepared
+            logger.warning(
+                "[%s] Preparing condition %s failed",
+                scenario_name,
+                condition.label,
+                exc_info=True,
+            )
+
+
 def _metric_recorder(scenario: BaseScenario) -> Optional[FrameRecorder]:
     """What records the run's frames for its MetricConditions, judged once it
     is over (:mod:`~autoware_carla_scenario.metric_batch`); ``None`` when it
@@ -2214,7 +2239,15 @@ class ScenarioRunner:
             else:
                 # The init phase is over: the ego is ready and the clock is about to
                 # start, so the brakes that held everything still come off before
-                # anything is handed to TrafficManager or given a speed.
+                # anything is handed to TrafficManager or given a speed.  The
+                # conditions are prepared first, and the road users' collision
+                # sensors attached: from here on the vehicles move, and a
+                # contact on the ticks before the first check is heard
+                # (#3122).
+                _prepare_conditions(scenario, world, scenario_name)
+                # The road users' own collisions and falls, logged (not judged).
+                npc_events = _npc_collision_monitor(backend)
+                npc_events.prepare(world)
                 self._release_vehicles(world)
                 # ... and are let come off: a vehicle's inputs follow its control
                 # at Chaos's rates (a full brake falls at 10/s, the handbrake at
@@ -2323,9 +2356,6 @@ class ScenarioRunner:
                     effect_measures=effect_measures,
                 )
                 coverage.start(world, clock.simulated)
-
-                # The road users' own collisions and falls, logged (not judged).
-                npc_events = _npc_collision_monitor(backend)
 
                 # Tick loop
                 while not scenario.is_done():
