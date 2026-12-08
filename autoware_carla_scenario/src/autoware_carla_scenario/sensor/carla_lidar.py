@@ -27,7 +27,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Optional, Tuple, Union, cast
 
 import numpy as np
 
@@ -373,7 +373,7 @@ class CarlaLidarSensor:
         *generation* is the listener's (:meth:`_receive`).
         """
         if hasattr(data, "as_lidar"):
-            self._receive(data.as_lidar(), generation)
+            self._receive(cast("carla.SensorData", data).as_lidar(), generation)
         else:
             self._receive(data, generation)
 
@@ -391,12 +391,8 @@ class CarlaLidarSensor:
         before draining the queue (#2323).
         """
         try:
-            if TYPE_CHECKING:
-                # typesafe_carla's Codon raw_data is a view, and Codon's
-                # frombuffer takes the bytes (a str).
-                raw = np.frombuffer(measurement.raw_data.tobytes(), dtype=np.float32)
-            else:
-                raw = np.frombuffer(measurement.raw_data, dtype=np.float32)
+            # raw_data supports the buffer protocol, which its stub does not say.
+            raw = np.frombuffer(cast(Any, measurement.raw_data), dtype=np.float32)
             sweep = (int(measurement.frame), raw.reshape(-1, 4).copy())
             with self._generation_lock:
                 if generation is not None and generation != self._generation:

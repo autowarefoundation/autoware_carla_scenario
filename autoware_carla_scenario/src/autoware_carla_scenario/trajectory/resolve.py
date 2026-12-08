@@ -11,7 +11,7 @@ height is put on the road surface under it.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union, cast
 
 from ..coordinate.map_manager import MapManager
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
@@ -714,7 +714,8 @@ def _resolve_vertices(
         heights.append(known)
     times: Optional[list[float]] = None
     if trajectory.is_timed:
-        times = [float(vertex.time) for vertex in trajectory.vertices]  # type: ignore[arg-type]
+        # Timed: every vertex carries a time.
+        times = [float(cast(float, vertex.time)) for vertex in trajectory.vertices]
     return ResolvedTrajectory(
         xs=xs,
         ys=ys,

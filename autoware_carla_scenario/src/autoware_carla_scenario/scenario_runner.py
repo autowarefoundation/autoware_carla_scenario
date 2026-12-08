@@ -6,7 +6,7 @@ import logging
 import math
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Collection, Dict, Optional, Union
+from typing import TYPE_CHECKING, Any, Collection, Dict, Optional, Union, cast
 
 import typesafe_carla.carla as carla
 
@@ -23,6 +23,7 @@ from .entity.registry import (
 )
 from .conditions import (
     EntityExistenceCondition,
+    MetricCondition,
     NotCondition,
     OrCondition,
     ScenarioResult,
@@ -464,7 +465,7 @@ def _record_metrics(
     trajectory: Any,
     frames: list[Any],
     series: dict[str, Any],
-    judged: list[tuple[int, BaseCondition]],
+    judged: list[tuple[int, MetricCondition]],
 ) -> None:
     """Write the metrics of *series* into the *trajectory* log, a ``metric``
     record per frame evaluated, and each condition of *judged* as
@@ -480,10 +481,10 @@ def _record_metrics(
     for t in sorted(rows):
         trajectory.record_metric(frame_at.get(t, 0), t, rows[t])
     for i, condition in judged:
-        metric = series[condition.metric]  # type: ignore[attr-defined]
+        metric = series[condition.metric]
         last: Optional[bool] = None
         for t, value in zip(metric.times, metric.values):
-            ng = condition.is_ng(value)  # type: ignore[attr-defined]
+            ng = condition.is_ng(value)
             if ng != last:
                 trajectory.record_condition_at(
                     frame_at.get(t, 0), t, "fail", i, condition.label, ng
@@ -527,16 +528,20 @@ def _judge_metrics(
         commonroad_settings,
     )
 
+    # A condition judged once the run is over is a MetricCondition (the one
+    # class that carries the IS_POST_RUN marker).
     post_run = [
-        (i, c) for i, c in enumerate(scenario._fail_conditions) if is_post_run(c)
+        (i, cast(MetricCondition, c))
+        for i, c in enumerate(scenario._fail_conditions)
+        if is_post_run(c)
     ]
     settings = commonroad_settings()
-    judged: list[tuple[int, BaseCondition]] = []
+    judged: list[tuple[int, MetricCondition]] = []
     # Not judged: the run neither fails nor passes on them, and their
     # statuses say so (docs/metrics.md).
-    skipped: list[tuple[int, BaseCondition]] = []
+    skipped: list[tuple[int, MetricCondition]] = []
     for i, condition in post_run:
-        metric = condition.metric  # type: ignore[attr-defined]
+        metric = condition.metric
         if not settings.evaluates(metric):
             logger.warning(
                 "[%s] Metric condition [%d](%s) not judged: %s is a heavy "
@@ -547,7 +552,7 @@ def _judge_metrics(
                 metric,
                 HEAVY_METRICS_ENV,
             )
-            condition.mark_not_judged("heavy metrics off")  # type: ignore[attr-defined]
+            condition.mark_not_judged("heavy metrics off")
             skipped.append((i, condition))
         else:
             judged.append((i, condition))
@@ -560,7 +565,7 @@ def _judge_metrics(
                 i,
                 condition.label,
             )
-            condition.mark_not_judged("no frame recorded")  # type: ignore[attr-defined]
+            condition.mark_not_judged("no frame recorded")
         skipped.extend(judged)
         judged = []
     if not judged:
@@ -569,7 +574,7 @@ def _judge_metrics(
         )
         skipped_labels = {_status_label("fail", i, c) for i, c in skipped}
         return _merge_metric_verdicts(scenario, result, skipped_labels, None, statuses)
-    keys = [c.metric for _, c in judged]  # type: ignore[attr-defined]
+    keys = [c.metric for _, c in judged]
     logger.info(
         "[%s] Computing %d metric(s) over %d recorded frames: %s",
         scenario_name,
@@ -585,8 +590,8 @@ def _judge_metrics(
     end: Optional[float] = recorder.frames[-1].t if recorder.frames else None
     first: Optional[tuple[int, BaseCondition, ScenarioResult]] = None
     for i, condition in judged:
-        metric = series[condition.metric]  # type: ignore[attr-defined]
-        verdict = condition.judge(metric.times, metric.values, end)  # type: ignore[attr-defined]
+        measured = series[condition.metric]
+        verdict = condition.judge(measured.times, measured.values, end)
         if verdict is None:
             logger.info(
                 "[%s] Metric condition [%d](%s) held: %s",
@@ -1275,7 +1280,8 @@ class ScenarioRunner:
         into them, and the backend knows its own port.
         """
         if hasattr(self._traffic_backend, "port"):
-            return int(self._traffic_backend.port)
+            # A backend with a TrafficManager has one; TrafficBackend does not say.
+            return int(cast(Any, self._traffic_backend).port)
         return self._tm_port
 
     @property

@@ -1,43 +1,29 @@
-"""The program the checker compiles: build a scenario and call its setup().
+"""The program the check type-checks with a scenario: build it from its config.
 
-Codon only checks a function it compiles, and it compiles a function only
-when something calls it.  The driver therefore does what the runner does with
-a scenario registered by :func:`~autoware_carla_scenario.register_scenario`::
+ty checks every function of the scenario's modules whether anything calls it
+or not, so what it cannot see is only what the runner does with them: build
+the config from the scenario's YAML values and the scenario from the config.
+The driver does that, as the runner does with a scenario registered by
+:func:`~autoware_carla_scenario.register_scenario`::
 
-    scenario_cls(ego, config=config_cls(**scenario_dict),
-                 spawn_pose=spawn_pose, ground_projection=ground_projection)
-    scenario.setup()
-    scenario.is_done()
+    config = config_cls()
+    config.timeout_seconds = 10.0        # one line per YAML value
+    scenario: BaseScenario = scenario_cls(ego, config=config, spawn_pose=...,
+                                          ground_projection=...)
 
-with the config built from the scenario's own YAML values, so a value of the
-wrong type (``timeout_seconds: fast``) or a key the config class does not have
-is caught as well.  When every field of the config class has a default (the
-usual case for a Hydra-driven config), the driver builds the default config
-and assigns each value on a line of its own, so Codon reports a bad value at
-that line, and :attr:`Driver.config_lines` maps it back to the
-``scenario.<key>`` it came from; otherwise it passes the values to the
-constructor, as the runner does.
+so a value of the wrong type (``timeout_seconds: fast``) or a key the config
+class does not have is reported at the line of that value, which
+:attr:`Driver.config_lines` maps back to the ``scenario.<key>`` it came from.
+When a field of the config class has no default, the values are passed to
+the constructor, as the runner does, one to a line.
 
 A nested mapping is rendered as the dataclass its field is annotated with only
 where the config the runner builds holds one there (its ``__post_init__``
 converts it): ``config_cls(**scenario_dict)`` leaves a mapping it does not
-convert a ``dict``, and so does the driver, so Codon refuses the value at its
+convert a ``dict``, and so does the driver, so ty refuses the value at its
 ``scenario.<key>`` line instead of passing code that reads the field's
-attributes.
-
-Codon types the program statically, so the values of a sweep's cases do not
-change the verdict, only their types do: :attr:`Driver.shape` is the program
-with each value replaced by its type, and the check's key
-(:func:`~.check._cache_key`), so a sweep compiles once per shape of its
-config, not once per case.  A mapping's keys stay as written where they are
-in the config paths an error names (a value that is a dataclass, #2288).
-
-After that, the driver calls the function appended to each of the scenario's
-own modules (:func:`render_module_checks`), which calls every function and
-method of the module and assigns each class-level default, so what the
-calls above do not reach is compiled too.  Last, it checks what the
-scenario's ``setup()`` and ``is_done()`` return, strictly: ``None`` and a
-``bool`` (#238).
+attributes.  Each field of a nested dataclass is on a line of its own,
+marked with its config path (``scenario.legs[1].speed``).
 """
 
 from __future__ import annotations
@@ -59,13 +45,10 @@ __all__ = [
     "DRIVER_MODULE",
     "Driver",
     "render_driver",
-    "render_module_checks",
     "render_odd_driver",
 ]
 
-#: The driver's function checking the results of the scenario's hooks.
-HOOK_CHECK = "_acs_check_scenario_hooks"
-#: File name of the generated program in the check workspace.
+#: File name of the generated program in the check's scratch directory.
 DRIVER_MODULE = "_acs_check_main.py"
 
 
@@ -76,23 +59,14 @@ class Driver:
     source: str
     #: Driver line number -> the ``scenario.<key>`` whose value is on it.
     config_lines: dict[int, str] = field(default_factory=dict)
-    #: What the driver's own calls are, as a warning names them: a function
-    #: the appended calls leave out is compiled only where these reach it.
-    reaches: str = "the scenario's constructor, setup() and is_done()"
-    #: What runs after the module checks (:func:`render_module_checks`).
-    trailer: str = ""
-    #: :attr:`source` with each config value replaced by its type, as
-    #: :func:`render_driver` renders it in a shape (:class:`_Imports`): what
-    #: the verdict depends on, so what the check is keyed by.  Empty when
-    #: the program builds no values: the key is :attr:`source` itself.
-    shape: str = ""
+    #: What the driver builds, as a diagnostic in it names it.
+    reaches: str = "the program that builds the scenario from its config"
     #: The config values the program builds, each key's ``repr()``: what
     #: tells one case of a sweep from another in a log.
     case: dict[str, str] = field(default_factory=dict)
     #: What building ``config_cls(**scenario_dict)`` in Python raised, as
     #: ``"TypeError: ..."``: the runner builds the config the same way, so the
-    #: scenario cannot run.  Not part of the shape: the verdict is cached
-    #: for the types, and this depends on the values.
+    #: scenario cannot run.
     build_error: str = ""
 
 
@@ -117,21 +91,11 @@ _DRIVER_NAMES = frozenset(
 
 
 class _Imports:
-    def __init__(self, *, shape: bool = False, share: _Imports | None = None) -> None:
-        #: The import lines, shared with *share*: a shape renders the same
-        #: classes as the program, under the same names.
-        self.lines: list[str] = [] if share is None else share.lines
+    def __init__(self) -> None:
+        #: The import lines.
+        self.lines: list[str] = []
         #: ``(module, top-level name)`` -> the name it is imported as.
-        self.aliases: dict[tuple[str, str], str] = (
-            {} if share is None else share.aliases
-        )
-        #: Render each value as a token of its type (:func:`_literal`).
-        self.shape = shape
-        #: ``(statement, config path)``: a scalar field of a nested dataclass,
-        #: passed to a function taking that type first, so that Codon's
-        #: error for it is at a line of its own (it reports a call's
-        #: argument at the call): the path names the field (#531).
-        self.checks: list[tuple[str, str]] = []
+        self.aliases: dict[tuple[str, str], str] = {}
 
     def name(self, cls: type) -> str:
         """The name *cls* is imported as in the driver.
@@ -172,39 +136,6 @@ def _at(actual: Any, key: Any) -> Any:
         return _UNKNOWN
 
 
-#: The ints a Codon literal holds (``int`` is 64-bit): one beyond is an error.
-_INT_MIN, _INT_MAX = -(2**63), 2**63 - 1
-
-
-def _literal(value: Any, rendered: str, imports: _Imports) -> str:
-    """*rendered*, or in a shape (:attr:`_Imports.shape`), the type of *value*.
-
-    Only a value whose rendering is a literal Codon accepts whatever the value
-    is turns into its type: a bool, a float (``float("nan")`` too), an int
-    that fits in 64 bits and a printable ASCII string.  Codon types the
-    program statically and reads no value at compile time, so another such
-    value of the same type is the same program to it.  Anything else (an int
-    too large, a string with escapes, a ``repr()`` of some other object) is
-    kept as it is, so a value that could change the verdict changes the key.
-    """
-    if not imports.shape:
-        return rendered
-    if isinstance(value, bool):
-        return "<bool>"
-    if isinstance(value, float):
-        return "<float>"
-    if isinstance(value, int) and _INT_MIN <= value <= _INT_MAX:
-        return "<int>"
-    if (
-        isinstance(value, str)
-        and value.isascii()
-        and value.isprintable()
-        and "\\" not in rendered
-    ):
-        return "<str>"
-    return rendered
-
-
 #: Marks a line of a rendered value with the config path it holds (#531).
 _PATH_MARK = "  #@acs-path:"
 
@@ -216,7 +147,7 @@ def _render(
     actual: Any = _UNKNOWN,
     path: str = "",
 ) -> str:
-    """*value* as a Codon expression of the type *hint* names (Any: its own).
+    """*value* as a Python expression of the type *hint* names (Any: its own).
 
     *actual* is what the config built in Python holds for *value*: a mapping
     becomes the dataclass *hint* names only if that holds one, and a string
@@ -238,22 +169,22 @@ def _render(
         value = tuple(value) if len(value) == len(actual) else actual
     if isinstance(value, enum.Enum):
         cls = imports.name(type(value))
-        return f"<{cls}>" if imports.shape else f"{cls}.{value.name}"
+        return f"{cls}.{value.name}"
     if value is None:
         return "None"
     if isinstance(value, bool):
-        return _literal(value, repr(value), imports)
+        return repr(value)
     if hint is float and isinstance(value, int):
         value = float(value)
     if isinstance(value, float):
         if math.isnan(value):
-            return _literal(value, 'float("nan")', imports)
+            return 'float("nan")'
         if math.isinf(value):
             inf = 'float("inf")' if value > 0 else 'float("-inf")'
-            return _literal(value, inf, imports)
-        return _literal(value, repr(value), imports)
+            return inf
+        return repr(value)
     if isinstance(value, (int, str)):
-        return _literal(value, repr(value), imports)
+        return repr(value)
     if isinstance(value, dict):
         if (
             isinstance(hint, type)
@@ -271,26 +202,17 @@ def _render(
         def item(k: Any, v: Any) -> str:
             key = _render(k, key_hint, imports)
             rendered = _render(v, value_hint, imports, _at(actual, k), f"{path}[{k!r}]")
-            if imports.shape and _PATH_MARK in rendered:
-                # The key is in the config paths its value's lines are marked
-                # with (`scenario.legs['north'].speed`), which an error names,
-                # a reused verdict's too: a shape keeps it as written, so cases
-                # whose keys differ do not share one.  A value with no such
-                # line (a scalar) names no key: its key stays a type (#2288).
-                key = f"{key}{k!r}"
             return f"{key}: {rendered}"
 
         return "{" + ", ".join(item(k, v) for k, v in value.items()) + "}"
     if isinstance(value, (list, tuple)):
-        # The transform declares a `tuple[X, ...]` field, and a
-        # `Sequence[X]`-like one, as the `List[X]` it holds
-        # (`codon_annotation`): its value is a list whatever the config
-        # turned it into.  A fixed `tuple[X, Y]` is a tuple of its own
-        # item types.
-        listed = origin in _LISTED or (
+        # A list stays a list and a tuple a tuple: the type the runner holds
+        # there (a config's __post_init__ may have made the YAML list a
+        # tuple), which ty checks against the field's annotation.
+        homogeneous = origin in _LISTED or (
             origin is tuple and len(args) == 2 and args[1] is Ellipsis
         )
-        if listed:
+        if homogeneous:
             item_hints: list[Any] = [args[0] if args else Any] * len(value)
         elif origin is tuple:
             fixed = [a for a in args if a != ()]
@@ -303,13 +225,13 @@ def _render(
             _render(v, h, imports, _at(actual, i), f"{path}[{i}]")
             for i, (v, h) in enumerate(zip(value, item_hints))
         )
-        if isinstance(value, tuple) and not listed:
-            return f"({items},)" if value else "()"
+        if isinstance(value, tuple):
+            return f"({items},)" if len(value) == 1 else f"({items})"
         return f"[{items}]"
     return repr(value)
 
 
-#: The origins of the annotations whose value the transform declares a list.
+#: The origins of the annotations whose items share one type.
 _LISTED = (
     list,
     collections.abc.Sequence,
@@ -386,33 +308,14 @@ def _render_dataclass(
             for key, value in values.items()
         )
         return f"{imports.name(cls)}({args})"
-    # One field to a line, so that Codon's error names the field (#531).
+    # One field to a line, so that a diagnostic names the field (#531).
     pieces = []
     for key, value in values.items():
         hint = hints.get(key, Any)
         rendered = _render(value, hint, imports, _at(actual, key), f"{path}.{key}")
-        _check_scalar(value, hint, rendered, imports, f"{path}.{key}")
         pieces.append(f"\n{key}={rendered},{_PATH_MARK}{path}.{key}")
     fields = "".join(pieces)
     return f"{imports.name(cls)}({_PATH_MARK}{path}{fields}\n)"
-
-
-def _check_scalar(
-    value: Any, hint: Any, rendered: str, imports: _Imports, path: str
-) -> None:
-    """Check a scalar field's *rendered* value strictly, on a line of its own.
-
-    Codon converts any value with ``__bool__`` assigned to a ``bool`` field
-    or passed as one (``enabled = "no"``), so a field annotated ``bool``,
-    ``int``, ``float`` or ``str`` given a value of one of those types is also
-    passed to ``_acs_as_<hint>``, which takes that type only: its error is
-    at the line, which names *path* (#531, #598).  An int given to a float
-    field is rendered as a float (:func:`_render`) and passes.
-    """
-    if hint in (bool, int, float, str) and (
-        type(value) is hint or type(value) in (int, float, str)
-    ):
-        imports.checks.append((f"_acs_as_{hint.__name__}({rendered})", path))
 
 
 def _split_marks(text: str, path: str) -> list[tuple[str, str]]:
@@ -454,103 +357,54 @@ def render_driver(
         build_error = f"{type(exc).__name__}: {exc}"
 
     by_assignment = _all_fields_have_defaults(config_cls)
-    # The same program with each value a token of its type: the key.
-    shape_imports = _Imports(shape=True, share=imports)
-    config_args: list[tuple[str, str, str]] = []  # (key, line, shaped line)
+    config_args: list[tuple[str, str]] = []  # (key, rendered line)
     for key, value in scenario_dict.items():
         hint = hints.get(key, Any)
-        rendered_lines = []
-        for imports_ in (imports, shape_imports):
-            rendered = _render(
-                value, hint, imports_, _at(built, key), f"scenario.{key}"
-            )
-            # Strictly, as a nested field's (#598): `config.enabled = "no"`
-            # passes, as Codon converts a str to a bool field.
-            _check_scalar(value, hint, rendered, imports_, f"scenario.{key}")
-            rendered_lines.append(
+        rendered = _render(value, hint, imports, _at(built, key), f"scenario.{key}")
+        config_args.append(
+            (
+                key,
                 f"    config.{key} = {rendered}"
                 if by_assignment
-                else f"        {key}={rendered},"
+                else f"        {key}={rendered},",
             )
-        line, shaped = rendered_lines
-        config_args.append((key, line, shaped))
-    body = [
-        "def _acs_expect_scenario(scenario: BaseScenario):",
-        "    pass",
+        )
+    head = [
+        "import typesafe_carla.carla as carla",
+        "from autoware_carla_scenario import (",
+        "    BaseScenario,",
+        "    EgoConfig,",
+        "    GroundProjectionConfig,",
+        "    Lanelet2Pose,",
+        "    SpawnTransform,",
+        ")",
+        *imports.lines,
         "",
         "",
-        "def _acs_check_scenario():",
+        "def _acs_check_scenario() -> None:",
         f"    config = {config_name}()"
         if by_assignment
         else f"    config = {config_name}(",
     ]
-    tail = [
+    lines = list(head)
+    config_lines: dict[int, str] = {}
+    for key, line in config_args:
+        for code, where in _split_marks(line, f"scenario.{key}"):
+            lines.append(code)
+            config_lines[len(lines)] = where
+    lines += [
         *([] if by_assignment else ["    )"]),
-        f"    scenario = {scenario_name}(",
+        f"    scenario: BaseScenario = {scenario_name}(",
         "        EgoConfig(SpawnTransform(carla.Transform())),",
         "        config=config,",
         "        spawn_pose=Lanelet2Pose(0, 0.0),",
         "        ground_projection=GroundProjectionConfig(),",
         "    )",
-        "    _acs_expect_scenario(scenario)",
         "    scenario.setup()",
-        "    scenario.is_done()",
-        "",
-        "",
-        # The hooks' results, checked strictly (#238): `done: bool =
-        # scenario.is_done()` passed `is_done() -> str`, as Codon converts
-        # any value with __bool__ in an annotated assignment.  Called in the
-        # trailer, after the module checks, which report an override's
-        # result at its own `def` line first.
-        f"def {HOOK_CHECK}():",
-        f"    scenario = _acs_value({scenario_name})",
-        *(
-            f'    BaseScenario._acs_hook_returns("{hook}", scenario.{hook}())'
-            for hook in ("setup", "is_done")
-        ),
-        "",
-        "",
-        "_acs_check_scenario()",
     ]
-    head = [
-        "import typesafe_carla.carla as carla",
-        "from autoware_carla_scenario import (BaseScenario, EgoConfig, GroundProjectionConfig,",
-        "                                     Lanelet2Pose, SpawnTransform)",
-        "from autoware_carla_scenario._tc import _acs_value",
-        *imports.lines,
-        "",
-        "",
-        *(
-            f"def _acs_as_{name}(value: {name}): pass"
-            for name in ("bool", "int", "float", "str")
-            if any(c.startswith(f"_acs_as_{name}(") for c, _ in imports.checks)
-        ),
-    ]
-    # Rendering a value imports the same classes (its enum, its dataclass)
-    # whatever the value is, so the shape keeps the program's imports.
-    config_lines: dict[int, str] = {}
-    opening = body.index("def _acs_check_scenario():") + 1
-    lines = head + body[:opening]
-    shape = head + body[:opening]
-    for code, where in imports.checks:
-        lines.append(f"    {code}")
-        config_lines[len(lines)] = where
-    shape.extend(f"    {code}" for code, _ in shape_imports.checks)
-    lines += body[opening:]
-    shape += body[opening:]
-    for key, line, shaped in config_args:
-        parts = _split_marks(line, f"scenario.{key}")
-        for code, where in parts:
-            lines.append(code)
-            config_lines[len(lines)] = where
-        shape.extend(code for code, _ in _split_marks(shaped, ""))
-    lines += tail
-    shape += tail
     return Driver(
         "\n".join(lines) + "\n",
         config_lines,
-        trailer=f"{HOOK_CHECK}()\n",
-        shape="\n".join(shape) + "\n",
         case={key: _abbreviated(repr(value)) for key, value in scenario_dict.items()},
         build_error=build_error,
     )
@@ -560,24 +414,6 @@ def _abbreviated(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def render_module_checks(modules: list[str]) -> str:
-    """The lines that run each of *modules*' appended calls, after the driver's.
-
-    Each of the scenario's own modules ends with the library check's
-    function (:func:`.library_driver.render_library_checks`), which calls
-    every function and method of the module, so that Codon compiles what
-    the driver's own calls do not reach.  These lines go after the driver's
-    program, so no line of it moves (:attr:`Driver.config_lines`).
-    """
-    from .library_driver import LIBRARY_CHECK  # noqa: PLC0415 - imports this module
-
-    lines = ["", ""]
-    for i, module in enumerate(modules):
-        lines.append(f"from {module} import {LIBRARY_CHECK} as _acs_module_check_{i}")
-        lines.append(f"_acs_module_check_{i}()")
-    return "\n".join(lines) + "\n"
-
-
 def render_odd_driver(module: str, function: str) -> Driver:
     """The program that checks an ODD: call its builder, keep an ODD."""
     lines = [
@@ -585,10 +421,7 @@ def render_odd_driver(module: str, function: str) -> Driver:
         f"from {module} import {function}",
         "",
         "",
-        "def _acs_check_odd():",
+        "def _acs_check_odd() -> None:",
         f"    odd: OddDefinition = {function}()",
-        "",
-        "",
-        "_acs_check_odd()",
     ]
     return Driver("\n".join(lines) + "\n", reaches="the ODD's builder")

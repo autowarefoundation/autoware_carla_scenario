@@ -12,7 +12,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple, Union, cast
 
 import numpy as np
 
@@ -464,7 +464,11 @@ class CarlaCameraSensor(CameraSensorBase):
         lock :meth:`destroy` moves it on under before draining the queue
         (#2323).
         """
-        image = data.as_image() if hasattr(data, "as_image") else data
+        image = (
+            cast("carla.SensorData", data).as_image()
+            if hasattr(data, "as_image")
+            else data
+        )
         on_frame = self._on_frame
         if on_frame is not None:
             if generation is None or self._current(generation):
@@ -601,11 +605,7 @@ def _bgr(
     image: "carla.Image",
 ) -> np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]:
     """*image*'s pixels as an HxWx3 BGR array (CARLA's BGRA, alpha dropped)."""
-    if TYPE_CHECKING:
-        # typesafe_carla's Codon raw_data is a view, and Codon's frombuffer
-        # takes the bytes (a str).
-        array = np.frombuffer(image.raw_data.tobytes(), dtype=np.uint8)
-    else:
-        array = np.frombuffer(image.raw_data, dtype=np.uint8)
+    # raw_data supports the buffer protocol, which its stub does not say.
+    array = np.frombuffer(cast(Any, image.raw_data), dtype=np.uint8)
     array = array.reshape((image.height, image.width, 4))  # BGRA
     return np.ascontiguousarray(array[:, :, :3])  # BGR

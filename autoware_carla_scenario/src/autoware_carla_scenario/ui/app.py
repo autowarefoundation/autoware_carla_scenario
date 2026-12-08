@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -171,7 +171,8 @@ async def _http_error(request: Request, exc: Exception) -> Response:
     way back to the sessions list, for a browser (#2344); JSON, as FastAPI
     answers it, for ``/api/*`` and for a client that does not accept HTML."""
     if not isinstance(exc, StarletteHTTPException):
-        return await http_exception_handler(request, exc)  # type: ignore[arg-type]
+        # Never taken: the handler is registered for StarletteHTTPException.
+        return await http_exception_handler(request, cast(StarletteHTTPException, exc))
     if not _wants_page(request):
         headers = getattr(exc, "headers", None)
         if not is_body_allowed_for_status_code(exc.status_code):

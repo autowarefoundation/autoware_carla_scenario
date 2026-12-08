@@ -5,7 +5,7 @@ from __future__ import annotations
 import enum
 import math
 import threading
-from typing import Any, ClassVar, Optional, Union
+from typing import Any, ClassVar, Optional, Union, cast
 
 import typesafe_carla.carla as carla
 
@@ -767,7 +767,9 @@ class CollisionCondition(BaseCondition):
         *generation* is the listener's (:meth:`_on_collision`).
         """
         if hasattr(data, "as_collision"):
-            self._on_collision(data.as_collision(), generation)
+            self._on_collision(
+                cast("carla.SensorData", data).as_collision(), generation
+            )
         else:
             self._on_collision(data, generation)
 

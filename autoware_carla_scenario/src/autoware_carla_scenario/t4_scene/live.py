@@ -40,7 +40,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Optional, Sequence
+from typing import IO, Any, Optional, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -124,7 +124,8 @@ class _LiveRecorder(TrajectoryRecorder):
         self._log = log
 
     def _open(self) -> IO[bytes]:
-        return _Discard()  # type: ignore[return-value]
+        # Written to only, as a file is.
+        return cast(IO[bytes], _Discard())
 
     def _discard_unstarted(self) -> None:
         """Nothing: no file was opened, and :attr:`path` is ``os.devnull``,

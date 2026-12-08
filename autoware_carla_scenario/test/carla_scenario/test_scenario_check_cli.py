@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -214,12 +213,8 @@ def test_a_weak_resemblance_is_not_suggested() -> None:
 
 # A check that raises (#2091) fails its config only: the others are still
 # checked and reported, and the exit status is that of a failed check.
-def _fake_toolchain() -> object:
-    from pathlib import Path  # noqa: PLC0415
-
-    from autoware_carla_scenario.typecheck.toolchain import Toolchain  # noqa: PLC0415
-
-    return Toolchain(Path("/nonexistent/codon"), Path("/nonexistent"), "test")
+def _fake_ty() -> str:
+    return "/nonexistent/ty"
 
 
 def test_a_checker_error_fails_its_config_only(
@@ -230,12 +225,12 @@ def test_a_checker_error_fails_its_config_only(
         TypeCheckResult,
     )
 
-    def check(name: str, scenario: object, *, toolchain: object) -> TypeCheckResult:
+    def check(name: str, scenario: object) -> TypeCheckResult:
         if dict(scenario)["side"] == "left":  # type: ignore[call-overload]
             raise RuntimeError("boom")
         return TypeCheckResult(name, ok=True)
 
-    monkeypatch.setattr(cli, "find_supported_codon", _fake_toolchain)
+    monkeypatch.setattr(cli, "ty_binary", _fake_ty)
     monkeypatch.setattr(cli, "typecheck_registered", check)
     code = main(["scenario=cut_in/*"])
     captured = capsys.readouterr()
@@ -252,10 +247,10 @@ def test_a_library_checker_error_is_a_failed_check(
 ) -> None:
     from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
 
-    def library(modules: object, *, toolchain: object) -> object:
+    def library(modules: object) -> object:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(cli, "find_supported_codon", _fake_toolchain)
+    monkeypatch.setattr(cli, "ty_binary", _fake_ty)
     monkeypatch.setattr(cli, "typecheck_library", library)
     code = main(["--library"])
     captured = capsys.readouterr()
@@ -284,12 +279,12 @@ def test_a_skipped_config_is_not_a_pass(
         TypeCheckResult,
     )
 
-    def check(name: str, scenario: object, *, toolchain: object) -> TypeCheckResult:
+    def check(name: str, scenario: object) -> TypeCheckResult:
         if dict(scenario)["side"] == "left":  # type: ignore[call-overload]
             return TypeCheckResult(name, ok=True, skipped="no source file")
         return TypeCheckResult(name, ok=True)
 
-    monkeypatch.setattr(cli, "find_supported_codon", _fake_toolchain)
+    monkeypatch.setattr(cli, "ty_binary", _fake_ty)
     monkeypatch.setattr(cli, "typecheck_registered", check)
     code = main(["scenario=cut_in/*"])
     out = capsys.readouterr().out
@@ -297,28 +292,6 @@ def test_a_skipped_config_is_not_a_pass(
     assert "[SKIPPED] cut_in/left" in out
     assert "[ok] cut_in/right" in out
     assert "1 of 2 scenario config(s) could not be checked" in out
-
-
-def test_a_codon_that_cannot_run_is_no_codon(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    # Not a traceback and exit 1, but "no Codon" and exit 2 (#2249).
-    from autoware_carla_scenario.typecheck import check  # noqa: PLC0415
-    from autoware_carla_scenario.typecheck.toolchain import Toolchain  # noqa: PLC0415
-
-    codon = tmp_path / "codon"
-    codon.write_text("#!/bin/sh\necho 0.19.0\n", encoding="utf-8")
-    codon.chmod(0o644)  # not executable
-    monkeypatch.setattr(
-        check, "find_codon", lambda: Toolchain(codon, tmp_path, "TYPESAFE_CODON")
-    )
-    code = main(["scenario=cut_in/left"])
-    err = capsys.readouterr().err
-    assert code == 2
-    assert "cannot be run" in err
-    assert "Traceback" not in err
 
 
 def test_a_skipped_library_check_is_not_a_pass(
@@ -330,10 +303,10 @@ def test_a_skipped_library_check_is_not_a_pass(
         TypeCheckResult,
     )
 
-    def library(modules: object, *, toolchain: object) -> TypeCheckResult:
+    def library(modules: object) -> TypeCheckResult:
         return TypeCheckResult("library", ok=True, skipped="no CARLA API to check: x")
 
-    monkeypatch.setattr(cli, "find_supported_codon", _fake_toolchain)
+    monkeypatch.setattr(cli, "ty_binary", _fake_ty)
     monkeypatch.setattr(cli, "typecheck_library", library)
     code = main(["--library"])
     out = capsys.readouterr().out
@@ -342,9 +315,9 @@ def test_a_skipped_library_check_is_not_a_pass(
 
 
 # The command line (#2333): its flags, the overrides it passes on, the
-# modules --library refuses before any Codon, and Ctrl-C.
-def _no_codon_lookup() -> object:
-    raise AssertionError("Codon is not looked for")
+# modules --library refuses before any ty, and Ctrl-C.
+def _no_ty_lookup() -> object:
+    raise AssertionError("ty is not looked for")
 
 
 @pytest.mark.parametrize(
@@ -369,7 +342,7 @@ def test_a_flag_it_does_not_take_is_refused(
 ) -> None:
     from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
 
-    monkeypatch.setattr(cli, "find_supported_codon", _no_codon_lookup)
+    monkeypatch.setattr(cli, "ty_binary", _no_ty_lookup)
     code = main(argv)
     captured = capsys.readouterr()
     assert code == 2
@@ -377,14 +350,14 @@ def test_a_flag_it_does_not_take_is_refused(
     assert captured.out == ""
 
 
-def test_an_unknown_scenario_name_fails_with_codon_or_without(
+def test_an_unknown_scenario_name_fails_without_looking_for_ty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Exit 1 either way, never 2 for a missing Codon (#2605): nothing is to
-    # be compiled, so Codon is not even looked for.
+    # Exit 1, never 2 for a missing ty (#2605): nothing is to be checked, so
+    # ty is not even looked for.
     from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
 
-    monkeypatch.setattr(cli, "find_supported_codon", _no_codon_lookup)
+    monkeypatch.setattr(cli, "ty_binary", _no_ty_lookup)
     code = main(["scenario=cut_in/left", "scenario.name=acs_no_such_scenario"])
     out = capsys.readouterr().out
     assert code == 1
@@ -392,7 +365,7 @@ def test_an_unknown_scenario_name_fails_with_codon_or_without(
     assert "1 of 1 scenario config(s) failed the static check" in out
 
 
-def test_a_run_of_custom_builders_only_needs_no_codon(
+def test_a_run_of_custom_builders_only_needs_no_ty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from autoware_carla_scenario.registry import (  # noqa: PLC0415
@@ -401,7 +374,7 @@ def test_a_run_of_custom_builders_only_needs_no_codon(
     )
     from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
 
-    monkeypatch.setattr(cli, "find_supported_codon", _no_codon_lookup)
+    monkeypatch.setattr(cli, "ty_binary", _no_ty_lookup)
     register_scenario_builder("acs_custom_builder_case", lambda *a, **k: None)  # type: ignore[arg-type]
     try:
         code = main(["scenario=cut_in/left", "scenario.name=acs_custom_builder_case"])
@@ -425,11 +398,11 @@ def test_hydra_overrides_are_passed_on(
 
     checked: list[dict[str, Any]] = []
 
-    def check(name: str, scenario: object, *, toolchain: object) -> TypeCheckResult:
+    def check(name: str, scenario: object) -> TypeCheckResult:
         checked.append(dict(scenario))  # type: ignore[call-overload]
         return TypeCheckResult(name, ok=True)
 
-    monkeypatch.setattr(cli, "find_supported_codon", _fake_toolchain)
+    monkeypatch.setattr(cli, "ty_binary", _fake_ty)
     monkeypatch.setattr(cli, "typecheck_registered", check)
     code = main(
         [
@@ -449,50 +422,24 @@ def test_hydra_overrides_are_passed_on(
     assert "hold_seconds" not in scenario
 
 
-@pytest.mark.parametrize("codon", [True, False], ids=["codon", "no-codon"])
-@pytest.mark.parametrize(
-    ("module", "message"),
-    [
-        (
-            "autoware_carla_scenario.nope",
-            "autoware_carla_scenario.nope is not a module of autoware_carla_scenario "
-            "the check can compile",
-        ),
-        (
-            "autoware_carla_scenario.wosac.pack",
-            "autoware_carla_scenario.wosac.pack is EXCLUDED in typecheck/library.py",
-        ),
-    ],
-)
-def test_a_library_module_it_refuses_fails_with_codon_or_without(
-    codon: bool,
-    module: str,
-    message: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+def test_a_library_module_it_refuses_fails_before_any_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Exit 1 either way, never 2 for a missing Codon (#2288).
-    from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
-    from autoware_carla_scenario.typecheck.toolchain import (  # noqa: PLC0415
-        ToolchainError,
-    )
+    # Exit 1, never 2 for a missing ty (#2288).
+    from autoware_carla_scenario.typecheck import check  # noqa: PLC0415
 
-    def no_codon() -> object:
-        raise ToolchainError("no Codon here")
+    def checked(*_: object, **__: object) -> object:
+        raise AssertionError("nothing is checked")
 
-    def compiled(*_: object, **__: object) -> object:
-        raise AssertionError("nothing is compiled")
-
-    monkeypatch.setattr(
-        cli, "find_supported_codon", _fake_toolchain if codon else no_codon
-    )
-    monkeypatch.setattr(cli, "typecheck_library", compiled)
-    code = main(["--library", module])
+    monkeypatch.setattr(check, "_check", checked)
+    code = main(["--library", "autoware_carla_scenario.nope"])
     captured = capsys.readouterr()
     assert code == 1
     assert captured.out.startswith("[FAILED] ")
-    assert message in captured.out
-    assert "no Codon here" not in captured.err
+    assert (
+        "autoware_carla_scenario.nope is not a module of autoware_carla_scenario"
+        in captured.out
+    )
 
 
 def test_ctrl_c_prints_one_line_and_exits_130(
@@ -500,10 +447,10 @@ def test_ctrl_c_prints_one_line_and_exits_130(
 ) -> None:
     from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
 
-    def library(modules: object, *, toolchain: object) -> object:
+    def library(modules: object) -> object:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli, "find_supported_codon", _fake_toolchain)
+    monkeypatch.setattr(cli, "ty_binary", _fake_ty)
     monkeypatch.setattr(cli, "typecheck_library", library)
     code = main(["--library"])
     captured = capsys.readouterr()

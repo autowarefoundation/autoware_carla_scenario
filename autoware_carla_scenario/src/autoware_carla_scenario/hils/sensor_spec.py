@@ -93,7 +93,14 @@ class SensorSpec:
     """
 
     blueprint: str
-    transform: Tuple[float, float, float, float, float, float] = (0.0,) * 6
+    transform: Tuple[float, float, float, float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
     attributes: Mapping[str, str] = field(default_factory=dict)
     encoding: str = "bgra"
     intensity_scale: float = 255.0

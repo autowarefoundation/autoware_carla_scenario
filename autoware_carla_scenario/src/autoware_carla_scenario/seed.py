@@ -46,7 +46,7 @@ This module imports nothing but the standard library and
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from .value_text import shown
 
@@ -92,7 +92,7 @@ def set_run_seed(seed: int) -> int:
     return previous
 
 
-def check_whole_number(key: str, value: int) -> int:
+def check_whole_number(key: str, value: Any) -> int:
     """*value*, a config's integer field as it holds it, checked and returned
     as an ``int``: a whole number (``2``, ``2.0`` or ``2e6`` read as an int,
     or a numpy integer).

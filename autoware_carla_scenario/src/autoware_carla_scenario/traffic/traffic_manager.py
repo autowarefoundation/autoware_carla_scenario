@@ -17,7 +17,16 @@ from __future__ import annotations
 import logging
 import math
 import random
-from typing import TYPE_CHECKING, Any, ClassVar, Collection, List, Optional, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Collection,
+    List,
+    Optional,
+    Tuple,
+    cast,
+)
 
 from ..constants import (
     LANE_CHANGE_CENTER_TOLERANCE_M,
@@ -2631,13 +2640,9 @@ def _percent(spread: Spread, rng: random.Random, name: str) -> float:
 def _actor_of(entity: DrivenEntity) -> Optional["carla.Actor"]:
     """Return *entity*'s actor, or ``None`` when it has none (yet).
 
-    ``hasattr`` rather than ``getattr`` with a default: Codon decides it when it
-    compiles (docs/typecheck.md), and the mixin itself declares no ``actor``.
+    The mixin itself declares no ``actor``; the entities it is mixed into do.
     """
-    actor: Optional["carla.Actor"] = None
-    if hasattr(entity, "actor"):
-        actor = entity.actor
-    return actor
+    return cast("Optional[carla.Actor]", getattr(entity, "actor", None))
 
 
 def _vehicle(actor: "carla.Actor") -> "carla.Vehicle":

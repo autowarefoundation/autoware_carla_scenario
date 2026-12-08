@@ -893,10 +893,11 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
     strict = bool(args.fail_on_regression)
     if strict and len(sets) == 1:
         parser.error("--fail-on-regression needs two sets (BASELINE CANDIDATE)")
+    payload: dict[str, Any]
     if len(sets) == 1:
         reports = judge_all(sets[0], gate, scenario)
         title = "# Logical scenario gates"
-        payload: dict[str, Any] = {"verdicts": [r.to_dict() for r in reports]}
+        payload = {"verdicts": [r.to_dict() for r in reports]}
     else:
         reports = compare_all(sets[0], sets[1], gate, scenario)
         title = f"# Logical scenario gates: {args.runs[1]} against {args.runs[0]}"

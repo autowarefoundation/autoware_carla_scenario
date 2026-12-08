@@ -1,4 +1,4 @@
-"""``scenario-check``: compile scenarios with Codon without running them.
+"""``scenario-check``: type-check scenarios with ty without running them.
 
     uv run scenario-check                                   # every scenario config
     uv run scenario-check scenario=intersection_passing/straight
@@ -12,26 +12,19 @@ the way the runner checks it before a run (docs/typecheck.md).  The exit
 status is 0 when every scenario passed, 1 when one failed (or its ``controls:`` are
 invalid, or the checker itself raised on it: ``[FAILED] <config>: checker
 error: ...``, with the traceback on stderr, and the other configs are still
-checked and reported), and 2 when there is
-no Codon compiler to compile a config with, a config could not be checked (``[SKIPPED]``
-says why) and none failed, or the command line does not compose: no config
-matches ``scenario=``, or an override names a key the config does not have
-(the message suggests the closest key; ``+key=value`` adds a new one; each
-config of a glob that does not compose is reported, named).  ``HYDRA_FULL_ERROR=1``
-shows the traceback of such an error.
+checked and reported), and 2 when ty is not installed, a config could not be
+checked (``[SKIPPED]`` says why) and none failed, or the command line does not
+compose: no config matches ``scenario=``, or an override names a key the
+config does not have (the message suggests the closest key; ``+key=value``
+adds a new one; each config of a glob that does not compose is reported,
+named).  ``HYDRA_FULL_ERROR=1`` shows the traceback of such an error.
 ``scenario='*'`` is every config, like ``scenario='*/*'`` or no ``scenario=``.
 A package author checks only theirs: ``scenario='my_package/*'``.
 
-``--library`` checks the framework's own modules instead: those
-``typecheck/library.py`` lists as checked, or the modules named after it with
-the checked modules they import (docs/typecheck.md, "Checking the framework
-itself").  A name that is not a module of the package, or that it EXCLUDES,
-is refused (``[FAILED]``, exit status 1) before Codon is looked for.
-Likewise, the configs are composed, their ``controls:`` validated and their
-scenario names looked up before Codon is looked for, and Codon is looked for
-only when a config is to be compiled: a wrong control or an unknown scenario
-name fails the command (exit status 1) with Codon or without, and configs
-whose scenarios all have a custom builder need no Codon.
+``--library`` checks the framework's own modules instead: every module of the
+package, or the modules named after it (docs/typecheck.md, "Checking the
+framework itself").  A name that is not a module of the package is refused
+(``[FAILED]``, exit status 1).
 
 The flags are ``-h``/``--help`` and ``--library``.  Any other argument that
 starts with ``-`` is refused with ``Error: scenario-check does not take
@@ -50,9 +43,8 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .check import find_supported_codon, refuse_library_modules, typecheck_library
+from .check import ty_binary, typecheck_library
 from .mode import typecheck_registered
-from .toolchain import Toolchain, ToolchainError
 
 __all__ = ["main"]
 
@@ -101,20 +93,12 @@ def _main(argv: list[str] | None) -> int:
             return 2
     library = "--library" in args
     modules = [a for a in args if a != "--library"]
-    if library and modules:
-        # Refused the same with Codon or without (#2288).
-        refusal = refuse_library_modules(modules)
-        if refusal is not None:
-            print(f"[FAILED] {refusal.format()}")  # noqa: T201
-            return 1
     if library:
         try:
-            library_toolchain = find_supported_codon()
-        except ToolchainError as exc:
-            print(f"scenario-check: {exc}", file=sys.stderr)  # noqa: T201
-            return 2
-        try:
-            result = typecheck_library(modules or None, toolchain=library_toolchain)
+            result = typecheck_library(modules or None)
+        except ValueError as exc:  # a name that is no module of the package
+            print(f"[FAILED] {exc}")  # noqa: T201
+            return 1
         except Exception as exc:  # noqa: BLE001 - reported as a failed check
             print(_checker_error("library check", exc))  # noqa: T201
             return 1
@@ -178,12 +162,6 @@ def _main(argv: list[str] | None) -> int:
         if errors:
             control_errors[config_name] = errors
 
-    # Composing the configs, validating their controls and telling which
-    # scenario names are unknown or have a custom builder needs no Codon: it
-    # is looked for only now, and only when a config is to be compiled, so
-    # what fails without compiling fails the command (exit status 1) with
-    # Codon or without (#2511, #2605), as a refused --library module does
-    # (#2288), and a run of custom builders only needs no Codon at all.
     unknown: set[str] = set()
     custom: set[str] = set()
     for config_name, cfg in zip(names, cfgs):
@@ -199,15 +177,11 @@ def _main(argv: list[str] | None) -> int:
         for n, c in zip(names, cfgs)
         if n not in control_errors and n not in unknown and n not in custom
     ]
-    toolchain: Toolchain | None = None
-    no_codon = False
-    if to_check:
-        try:
-            toolchain = find_supported_codon()
-        except ToolchainError as exc:
-            print(f"scenario-check: {exc}", file=sys.stderr)  # noqa: T201
-            no_codon = True
-            to_check = []
+    no_ty = False
+    if to_check and ty_binary() is None:
+        print("scenario-check: ty is not installed", file=sys.stderr)  # noqa: T201
+        no_ty = True
+        to_check = []
 
     def check(cfg: Any) -> Any:
         # An exception is this config's failure, not the command's: it is
@@ -215,14 +189,13 @@ def _main(argv: list[str] | None) -> int:
         # config's result (#2091).
         try:
             return typecheck_registered(
-                str(cfg.scenario.name), run._to_dict(cfg.scenario), toolchain=toolchain
+                str(cfg.scenario.name), run._to_dict(cfg.scenario)
             )
         except Exception as exc:  # noqa: BLE001 - reported as a failed check
             return exc
 
-    # Each check is a separate `codon build`: run a few side by side (each
-    # takes a CPU core and some memory of its own).
-    # A config whose controls are wrong is reported above, not compiled.
+    # Each check is a separate ty (and mypy) process: run a few side by side.
+    # A config whose controls are wrong is reported above, not checked.
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         checked = list(pool.map(check, [c for _, c in to_check]))
     results: dict[str, Any] = {n: r for (n, _), r in zip(to_check, checked)}
@@ -246,7 +219,7 @@ def _main(argv: list[str] | None) -> int:
             print(f"{config_name}: {scenario_name!r} has a custom builder: not checked")  # noqa: T201
             continue
         if config_name not in results:
-            continue  # no Codon to compile it with, said above
+            continue  # no ty to check it with, said above
         result = results[config_name]
         if isinstance(result, Exception):
             print(_checker_error(config_name, result))  # noqa: T201
@@ -268,7 +241,7 @@ def _main(argv: list[str] | None) -> int:
         print(f"{failed} of {len(names)} scenario config(s) failed the static check")  # noqa: T201
     if skipped:
         print(f"{skipped} of {len(names)} scenario config(s) could not be checked")  # noqa: T201
-    return 1 if failed else 2 if skipped or no_codon else 0
+    return 1 if failed else 2 if skipped or no_ty else 0
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ from __future__ import annotations
 import errno
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -155,7 +155,8 @@ def create_app(
     templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
     # The templates render primitives from their metadata rather than branching
     # on type, so the registry is the one global they genuinely need.
-    templates.env.globals.update(
+    # jinja types its globals as the values it ships with; any value works.
+    cast("dict[str, Any]", templates.env.globals).update(
         map_viewer_url=map_viewer_url,
         picker_matches_id=picker_matches_id,
         action_specs=registry.action_specs,

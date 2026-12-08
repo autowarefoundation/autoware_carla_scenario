@@ -2,7 +2,7 @@
 skipped (#587) and a declared attribute never assigned (#588).
 
 Pure Python: the modules are written, imported and given to the rules, with
-no Codon.
+no type checker.
 """
 
 from __future__ import annotations
@@ -696,22 +696,15 @@ def test_concurrent_checks_parse_the_framework_once(
 def test_the_framework_modules_pass_both_rules() -> None:
     # The library check gives the package's modules the same rules, with the
     # whole package as the framework: none of its classes may be refused.
-    from autoware_carla_scenario.typecheck.check import (
-        _class_problems,
-        _read_module,
-        _Sources,
-    )
-    from autoware_carla_scenario.typecheck.library import package_modules
+    from autoware_carla_scenario.typecheck import check
 
-    sources = _Sources()
-    for name, path in sorted(package_modules().items()):
-        try:
-            importlib.import_module(name)
-        except Exception:  # noqa: BLE001 - an optional dependency is missing
-            continue
-        sources.modules[name] = _read_module(path)
+    root = check.package_root()
+    files = [p for p in sorted(root.rglob("*.py")) if "_proto" not in p.parts]
+    sources = check._library_sources(files)
     assert len(sources.modules) > 100
-    assert _class_problems(sources, library=True) == []
+    assert [
+        d.format() for d in check._static_problems(sources, framework=check._of_package)
+    ] == []
 
 
 @pytest.mark.parametrize(

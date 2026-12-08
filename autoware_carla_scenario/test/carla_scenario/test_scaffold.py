@@ -868,7 +868,7 @@ class TestCreateScenarioPackage:
             # The package's own `empty_parameter_set_mark = "fail_at_collect"`
             # (#2784) stops the run at collection, before the guard runs.
             assert result.returncode == 2, output
-            assert "Empty parameter set in 'test_the_scenario_compiles'" in output
+            assert "Empty parameter set in 'test_the_scenario_type_checks'" in output
 
     def test_refuses_existing_without_force(self, tmp_path: Path) -> None:
         create_scenario_package("dup_pkg", output_dir=tmp_path)

@@ -245,19 +245,12 @@ def _template_imported_modules() -> frozenset[str]:
     Every absolute import of the Python templates :data:`_FILE_MANIFEST`
     writes inside the import package -- ``math`` and ``dataclasses``
     (``configs.py``), ``logging`` (``scenario.py``),
-    ``autoware_carla_scenario``, ... -- and of the prelude the static check
-    puts above every module it compiles (:data:`typecheck.transform.PRELUDE`:
-    ``enum``, ...).  Codon resolves an import to a module beside the importing
-    one first, so a scenario module named after one of these
-    (``<pkg>/math.py``, ``<pkg>/enum.py``) replaces it for every other module
-    of the package, and the package fails its own static check (#2031).  Read
-    off the rendered templates and the prelude, so it follows both.
+    ``autoware_carla_scenario``, ...  A scenario module named after one of
+    these (``<pkg>/math.py``, ``<pkg>/enum.py``) is confusing beside the
+    module it shadows in the package's own directory (#2031).  Read off the
+    rendered templates, so it follows them.
     """
-    # The checker's rewriter, imported here: scenario-new need not load it to
-    # write a package, only to know what the check will import.
-    from ..typecheck.transform import PRELUDE  # noqa: PLC0415
-
-    modules = _imported_modules(PRELUDE)
+    modules: set[str] = set()
     for template_name, out_template in _FILE_MANIFEST.items():
         if not (out_template.startswith(_PACKAGE_DIR) and out_template.endswith(".py")):
             continue

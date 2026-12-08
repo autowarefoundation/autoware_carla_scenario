@@ -26,7 +26,7 @@ import logging
 import math
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.  Its
 # `regulatory_elements` module is what registers the Autoware-specific ones
@@ -454,15 +454,19 @@ def make_projector(
 
     Every one of them is a ``lanelet::Projector`` in C++, which is what
     ``lanelet2.io.load()`` takes; Python's binding registers none as derived
-    from ``Projector`` (nor do lanelet2's stubs), hence the ignores.  The
-    check's lanelet2 model derives them as C++ does.
+    from ``Projector`` (nor do lanelet2's stubs), hence the casts.
     """
     if projector_type == "mgrs":
         return MGRSProjector(origin)
     if projector_type in ("utm", LOCAL_XY):
-        return lanelet2.projection.UtmProjector(origin)  # type: ignore[return-value]
+        return cast(
+            lanelet2.projection.Projector, lanelet2.projection.UtmProjector(origin)
+        )
     if projector_type == "local_cartesian":
-        return lanelet2.projection.LocalCartesianProjector(origin)  # type: ignore[return-value]
+        return cast(
+            lanelet2.projection.Projector,
+            lanelet2.projection.LocalCartesianProjector(origin),
+        )
     if projector_type == "transverse_mercator":
         return TransverseMercatorProjector(origin)
     raise ValueError(

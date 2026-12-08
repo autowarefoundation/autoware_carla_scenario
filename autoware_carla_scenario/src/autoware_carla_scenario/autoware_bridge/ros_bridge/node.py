@@ -103,7 +103,7 @@ from functools import partial
 import os
 import threading
 import time
-from typing import Optional
+from typing import Optional, cast
 
 from autoware_adapi_v1_msgs.msg import LocalizationInitializationState
 from autoware_adapi_v1_msgs.msg import OperationModeState
@@ -1201,7 +1201,7 @@ class ScenarioBridgeNode(Node):
                 if generation == self._session_generation:
                     self._booted_inflight = False
             self.get_logger().warning(
-                f"ReportReadiness (booted) failed ({error.code()}); will retry"
+                f"ReportReadiness (booted) failed ({cast(grpc.Call, error).code()}); will retry"
             )
             return
         with self._lock:
@@ -1259,7 +1259,7 @@ class ScenarioBridgeNode(Node):
                 if generation == self._session_generation:
                     self._readiness_inflight = False
             self.get_logger().warning(
-                f"ReportReadiness failed ({error.code()}); will retry"
+                f"ReportReadiness failed ({cast(grpc.Call, error).code()}); will retry"
             )
             return
         with self._lock:
@@ -1336,7 +1336,7 @@ class ScenarioBridgeNode(Node):
             if not self._turn_indicators_failing:
                 self._turn_indicators_failing = True
                 self.get_logger().warning(
-                    f"ReportTurnIndicators failed ({error.code()}); retrying"
+                    f"ReportTurnIndicators failed ({cast(grpc.Call, error).code()}); retrying"
                 )
             return
         if reported is None:

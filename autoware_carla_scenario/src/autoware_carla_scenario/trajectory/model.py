@@ -45,6 +45,7 @@ from typing import (
     Tuple,
     TypeVar,
     Union,
+    cast,
 )
 
 from ..entity_role import EntityRole
@@ -646,7 +647,7 @@ def _refusing_vertex_times(init: _Init) -> _Init:
     def __init__(self: Any, position: Any, *args: Any, **kwargs: Any) -> None:
         init(self, position, _vertex_advance(args, kwargs))
 
-    __init__.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+    cast(Any, __init__).__signature__ = inspect.Signature(
         [
             inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD),
             inspect.Parameter("position", inspect.Parameter.POSITIONAL_OR_KEYWORD),
@@ -655,7 +656,7 @@ def _refusing_vertex_times(init: _Init) -> _Init:
             ),
         ]
     )
-    return __init__  # type: ignore[return-value]
+    return cast(_Init, __init__)
 
 
 @dataclass(frozen=True)
@@ -767,10 +768,7 @@ def _is_post_run(condition: "BaseCondition") -> bool:
     :func:`~autoware_carla_scenario.conditions.base.is_post_run` reads (the
     ``IS_POST_RUN`` marker), here so the editor need not import the condition
     package (see ``TrajectoryVertex.__init__``)."""
-    if hasattr(type(condition), "IS_POST_RUN"):
-        if type(condition).IS_POST_RUN:  # type: ignore[attr-defined]
-            return True
-    return False
+    return bool(getattr(type(condition), "IS_POST_RUN", False))
 
 
 def _vertex_advance(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
@@ -819,12 +817,10 @@ def _trajectory_time(condition: "BaseCondition") -> Optional[float]:
 
     Recognised by the marker that class carries rather than by importing it:
     the condition package's import pulls CARLA in, and the editor process,
-    which builds and reads trajectories, has no simulator.  ``hasattr`` rather
-    than ``getattr`` with a default, which the static check cannot compile.
+    which builds and reads trajectories, has no simulator.
     """
-    if hasattr(type(condition), "IS_TRAJECTORY_TIME"):
-        if type(condition).IS_TRAJECTORY_TIME:  # type: ignore[attr-defined]
-            return float(condition.time)  # type: ignore[attr-defined]
+    if getattr(type(condition), "IS_TRAJECTORY_TIME", False):
+        return float(cast(Any, condition).time)
     return None
 
 

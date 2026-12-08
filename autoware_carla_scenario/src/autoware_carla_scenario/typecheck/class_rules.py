@@ -1,8 +1,8 @@
-"""Two class mistakes Codon compiles and Python refuses at run time.
+"""Two class mistakes a type checker passes and Python refuses at run time.
 
-Codon gives every field of a class its zero value when the object is built,
-so an attribute nothing assigns reads as ``0``, ``""`` or an empty list, where
-Python raises ``AttributeError``.  Two ways an author gets there:
+ty reads a bare class-level annotation as the attribute's declaration and an
+inherited ``__init__`` as called, so an attribute nothing assigns has its
+declared type to the checker, where Python raises ``AttributeError``.  Two ways an author gets there:
 
 * **A framework base's ``__init__`` skipped** (#587).  A class of the
   scenario's modules derives from a framework class whose ``__init__`` sets
@@ -58,7 +58,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 from .scopes import parse_string_annotation
 
@@ -268,7 +268,7 @@ def skipped_base_inits(
                 path,
                 init.lineno,
                 f"{node.name}.__init__ never calls {base.__name__}.__init__, "
-                f"which sets {shown} on self: Codon zero-initialises them, "
+                f"which sets {shown} on self, "
                 "and Python raises AttributeError where the framework reads "
                 f"them; call super().__init__(...) in {node.name}.__init__",
             )
@@ -480,7 +480,9 @@ def unassigned_attributes(
             continue
         if getattr(cls, "__getattr__", None) is not None:
             continue
-        if cls.__getattribute__ is not object.__getattribute__:
+        # The class's own function, unbound (not a bound method, as it would
+        # be on an instance).
+        if cast(Any, cls).__getattribute__ is not object.__getattribute__:
             continue
         inherited = _inherited_stores(cls, nodes)
         if inherited is None:
@@ -511,7 +513,8 @@ def unassigned_attributes(
                 continue
             inherited |= common
         for stmt in declared:
-            name = stmt.target.id  # type: ignore[union-attr]
+            # A Name: `declared` keeps only those.
+            name = cast(ast.Name, stmt.target).id
             if name in stored or name in inherited or hasattr(cls, name):
                 continue
             fields = getattr(cls, "__dataclass_fields__", {})
@@ -530,8 +533,8 @@ def unassigned_attributes(
                 ClassProblem(
                     path,
                     stmt.lineno,
-                    f"{node.name}.{name} is declared but never assigned: Codon "
-                    "zero-initialises it, and Python raises AttributeError "
+                    f"{node.name}.{name} is declared but never assigned, "
+                    "and Python raises AttributeError "
                     f"where a method reads self.{name}; assign self.{name} in "
                     f"{node.name}.__init__, or give it a default "
                     f"({name}: ... = <value>)",

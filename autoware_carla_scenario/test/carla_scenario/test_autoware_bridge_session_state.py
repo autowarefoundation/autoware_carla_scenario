@@ -29,7 +29,6 @@ import pytest
 
 from autoware_carla_scenario.autoware_bridge import _session_state as state
 from autoware_carla_scenario.autoware_bridge.base import BridgePose
-from autoware_carla_scenario.typecheck.library import CHECKED, EXCLUDED
 
 _LOGGER = "autoware_carla_scenario.autoware_bridge.grpc_server"
 logger = logging.getLogger(_LOGGER)
@@ -386,14 +385,6 @@ def test_the_time_since_the_mission_poll(clock: _Clock) -> None:
     session.poll_mission()
     clock.now += 2.5
     assert session.seconds_since_mission_poll() == 2.5
-
-
-def test_the_module_is_in_the_library_check() -> None:
-    assert "autoware_carla_scenario.autoware_bridge._session_state" in CHECKED
-    assert (
-        "autoware_bridge._session_state"
-        in EXCLUDED["autoware_carla_scenario.autoware_bridge.grpc_server"]
-    )
 
 
 def test_the_session_id_can_be_set_as_an_old_server_answers(clock: _Clock) -> None:

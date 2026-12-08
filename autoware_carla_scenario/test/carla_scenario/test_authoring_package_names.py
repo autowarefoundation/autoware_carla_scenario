@@ -24,7 +24,6 @@ from autoware_carla_scenario.authoring.validator import (
     validate_document,
 )
 from autoware_carla_scenario.scaffold import generator, names
-from autoware_carla_scenario.typecheck.library import CHECKED
 
 _ID = re.compile(r"^[a-z][a-z0-9_]*$")
 
@@ -90,9 +89,6 @@ _FIXED_IDS = [
 
 
 class TestNames:
-    def test_the_module_is_checked(self) -> None:
-        assert "autoware_carla_scenario.authoring.package_names" in CHECKED
-
     @pytest.mark.parametrize("scenario_id", _FIXED_IDS + _random_ids(300))
     def test_valid_ids_give_the_names_they_gave_before(self, scenario_id: str) -> None:
         """Only an id already ending in ``_scenario`` is renamed (#1358)."""

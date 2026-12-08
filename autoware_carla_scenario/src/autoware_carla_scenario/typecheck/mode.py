@@ -1,9 +1,9 @@
 """When the runner checks a scenario: the ``typecheck`` config key.
 
 ``typecheck: auto`` (the default) checks every scenario registered with
-:func:`~autoware_carla_scenario.register_scenario` when a Codon compiler is
-installed, and only warns when none is; ``required`` refuses to run without
-one; ``off`` does not check.  ``$AUTOWARE_CARLA_SCENARIO_TYPECHECK`` overrides
+:func:`~autoware_carla_scenario.register_scenario` when ty is installed (it is
+a dependency of the package), and only warns when it is not; ``required``
+refuses to run without it; ``off`` does not check.  ``$AUTOWARE_CARLA_SCENARIO_TYPECHECK`` overrides
 the config.
 """
 
@@ -14,7 +14,6 @@ import os
 from typing import Any, Literal, Mapping, cast, get_args
 
 from .check import ScenarioTypeError, TypeCheckResult, typecheck_odd, typecheck_scenario
-from .toolchain import Toolchain
 
 __all__ = [
     "TYPECHECK_ENV",
@@ -62,10 +61,8 @@ def typecheck_mode(cfg: Mapping[str, Any] | None = None) -> TypecheckMode:
 def typecheck_registered(
     name: str,
     scenario_dict: Mapping[str, Any],
-    *,
-    toolchain: Toolchain | None = None,
 ) -> TypeCheckResult | None:
-    """Compile the scenario registered as *name*, built with *scenario_dict*.
+    """Check the scenario registered as *name*, built with *scenario_dict*.
 
     Returns ``None`` when *name* was registered with a custom builder
     (:func:`~autoware_carla_scenario.register_scenario_builder`), which the
@@ -76,7 +73,7 @@ def typecheck_registered(
     classes = get_scenario_classes(name)
     if classes is None:
         return None
-    return typecheck_scenario(*classes, dict(scenario_dict), toolchain=toolchain)
+    return typecheck_scenario(*classes, dict(scenario_dict))
 
 
 def check_registered_scenario(
@@ -92,8 +89,8 @@ def check_registered_scenario(
     checker cannot drive.
 
     Raises:
-        ScenarioTypeError: The scenario does not compile, or *mode* is
-            ``required`` and there is no Codon compiler.
+        ScenarioTypeError: The scenario fails its check, or *mode* is
+            ``required`` and ty is not installed.
     """
     if mode == "off":
         return None
@@ -119,7 +116,7 @@ def _enforce(result: TypeCheckResult, mode: TypecheckMode) -> TypeCheckResult:
     elif not result.ok:
         raise ScenarioTypeError(result)
     elif result.warnings:
-        # Passed, with a function the check could not call on its own.
+        # Passed, with warnings.
         logger.warning("%s", result.format())
     else:
         logger.info("%s", result.format())
@@ -130,15 +127,15 @@ def check_odd(spec: str | None, mode: TypecheckMode = "auto") -> TypeCheckResult
     """Check the ODD *spec* names when it is written in Python.
 
     *spec* is what :func:`~autoware_carla_scenario.resolve_odd` takes.  The
-    built-in ODD and OpenODD YAML files are not compiled: the first is the
+    built-in ODD and OpenODD YAML files are not checked: the first is the
     framework's own, and the second is validated as it is read.
 
     Returns:
         The result, or ``None`` when nothing was checked.
 
     Raises:
-        ScenarioTypeError: The ODD does not compile, or *mode* is ``required``
-            and there is no Codon compiler.
+        ScenarioTypeError: The ODD fails its check, or *mode* is ``required``
+            and ty is not installed.
     """
     from ..odd.registry import odd_builder  # noqa: PLC0415
 

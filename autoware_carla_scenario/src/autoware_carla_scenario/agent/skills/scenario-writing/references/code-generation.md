@@ -36,7 +36,7 @@ How to generate CARLA test scenario code for `autoware_carla_scenario` once the 
    - Every attribute assigned on `self` declared at class level (`_config: MyScenarioConfig`)
 
 5. **Validate generated code:**
-   - `uv run scenario-check scenario='<name>/*'` compiles the scenario with Codon and reports type errors, misspelled config keys and bad values
+   - `uv run scenario-check scenario='<name>/*'` type-checks the scenario with ty and reports type errors, misspelled config keys and bad values
    - For a built-in module, also `uv run scenario-check --library autoware_carla_scenario.examples.<name>`
    - Check that dataclass field types match the YAML value types
    - For a package, its generated `tests/test_typecheck.py` runs the same check under pytest
@@ -76,7 +76,7 @@ When implementing a new Binding:
 - Add the `type:` string to `_BINDING_REGISTRY`
 - Export it from `sweeper/__init__.py`
 
-For any of these: export public classes from the top-level `__init__.py`, mirror public API changes in the typed model (`typecheck/codon/`; `test_typecheck_model.py` fails until it matches), list a new module in `typecheck/library.py`, and add tests under `autoware_carla_scenario/test/`.
+For any of these: export public classes from the top-level `__init__.py`, annotate the public API precisely (the static check types scenarios from it), make sure `uv run scenario-check --library` passes, and add tests under `autoware_carla_scenario/test/`.
 
 **Output Format:**
 For each file generated, show:

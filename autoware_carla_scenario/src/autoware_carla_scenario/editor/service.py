@@ -36,6 +36,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    cast,
     get_args,
 )
 
@@ -48,6 +49,7 @@ from ..authoring.models import (
     ConstraintNode,
     EgoDriver,
     Entity,
+    EntityKind,
     GoalSpec,
     LaneletMode,
     LaneletSlot,
@@ -1523,7 +1525,7 @@ class EditorService:
         entity = Entity(
             id=entity_id,
             # The blueprint follows from the kind; `Entity` fills it in.
-            kind=kind,  # type: ignore[arg-type]
+            kind=cast(EntityKind, kind),
             title="Ego" if kind == "ego" else entity_id.upper(),
             spawn=SpawnSpec(lanelet_id=document.entities[0].spawn.lanelet_id)
             if document.entities
@@ -1592,7 +1594,7 @@ class EditorService:
         if entity.kind == "ego" and "driven_by" in form:
             driven_by = str(form["driven_by"])
             if driven_by in get_args(EgoDriver):
-                entity.driven_by = driven_by  # type: ignore[assignment]
+                entity.driven_by = cast(EgoDriver, driven_by)
 
         self._update_goal(entity, form)
 
@@ -1700,7 +1702,7 @@ class EditorService:
             raise EditorError(f"Unknown lanelet mode {mode!r}.")
         slot = self.require_slot(document, slot_key)
         choice = slot.attach()
-        choice.mode = mode  # type: ignore[assignment]
+        choice.mode = cast(LaneletMode, mode)
         if mode == "derived" and choice.binding is None:
             choice.binding = BindingRef(type="matched")
         return slot.owner_id

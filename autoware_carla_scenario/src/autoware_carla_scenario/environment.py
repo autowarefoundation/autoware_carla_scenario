@@ -37,7 +37,7 @@ import sys
 from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 from urllib.parse import unquote, urlparse
 
 from .atomic_file import write_text_atomically
@@ -281,7 +281,7 @@ def _pin_source(record: dict[str, Any]) -> PinSource:
     """The :class:`PinSource` an environment record (:func:`_source_record`)
     describes; a key it lacks is a field the source does not have."""
     return PinSource(
-        kind=record.get("kind"),  # type: ignore[arg-type]
+        kind=cast(str, record.get("kind")),
         url=record.get("url", ""),
         vcs=record.get("vcs", ""),
         commit=record.get("commit") or "",

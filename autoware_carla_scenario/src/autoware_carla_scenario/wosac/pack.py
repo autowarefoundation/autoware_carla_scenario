@@ -32,7 +32,7 @@ import tarfile
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 from google.protobuf import json_format
 from google.protobuf.message import DecodeError
@@ -61,6 +61,9 @@ from .rollout_checks import shard_name as shard_name
 from .rollout_checks import trajectory_rows as trajectory_rows
 from .rollout_checks import _OPTIONAL as _OPTIONAL
 from .rollout_checks import _REQUIRED as _REQUIRED
+
+if TYPE_CHECKING:
+    from google.protobuf.descriptor import Descriptor
 
 __all__ = [
     "SHARD_PREFIX",
@@ -489,7 +492,7 @@ def build_submission(
             raise ValueError("the metadata cannot set scenario_rollouts")
         # A blank key of the message's own is left at its default; any other
         # key, blank or not, goes to ParseDict, which refuses it.
-        descriptor = pb.SimAgentsChallengeSubmission.DESCRIPTOR
+        descriptor = cast("Descriptor", pb.SimAgentsChallengeSubmission.DESCRIPTOR)
         fields = set(descriptor.fields_by_name) | set(
             descriptor.fields_by_camelcase_name
         )

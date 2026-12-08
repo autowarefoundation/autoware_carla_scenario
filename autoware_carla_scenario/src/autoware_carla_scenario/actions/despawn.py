@@ -11,7 +11,7 @@ it), so the NPC leaves where its route ends.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Callable, Optional, Union, cast
 
 from ..conditions.base import BaseCondition
 from ..constants import EGO_ROLE_NAME
@@ -148,15 +148,14 @@ def despawn_entity(
     actor: Optional["carla.Actor"] = None
     vehicle = find_vehicle_entity(name)
     if vehicle is not None:
-        if hasattr(vehicle, "actor"):
-            actor = vehicle.actor
+        actor = cast("Optional[carla.Actor]", getattr(vehicle, "actor", None))
         vehicle.release_from_traffic(world)
         _forget(actor)
         # BackendDriven, the mixin, declares no destroy(); the entities it
         # is mixed into do (docs/typecheck.md).
         if hasattr(vehicle, "destroy"):
             try:
-                vehicle.destroy()
+                cast("Callable[[], None]", getattr(vehicle, "destroy"))()
             except RuntimeError:
                 _already_gone(label, name)
     else:

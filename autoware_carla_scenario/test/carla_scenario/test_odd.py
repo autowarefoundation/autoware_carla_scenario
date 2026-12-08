@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import ast
-import inspect
 import json
 import os
 import re
@@ -14,7 +12,6 @@ from typing import Any
 import pytest
 from openodd import registry as openodd_registry
 
-import autoware_carla_scenario.odd as odd_pkg
 from autoware_carla_scenario.constants import EGO_ROLE_NAME
 from autoware_carla_scenario.coverage import (
     COVERAGE_SCHEMA,
@@ -51,7 +48,6 @@ from autoware_carla_scenario.odd.registry import odd_builder
 from autoware_carla_scenario.odd.traffic_probes import TRAFFIC_PROBES
 from autoware_carla_scenario.odd.traffic_ranges import _PREFIX
 from autoware_carla_scenario.odd.units import UnitError, convert
-from autoware_carla_scenario.typecheck import model_dir
 
 from ._fake_world import ActorsById, FakeActorList
 
@@ -1169,10 +1165,10 @@ class TestCli:
     @pytest.mark.parametrize(
         "reason",
         [
-            "no Codon compiler: not found",
+            "no ty: not found",
             "no CARLA API to check: typesafe-carla is not installed",
-            "only a module-level function can be compiled",
-            "the ODD has no source file to compile",
+            "only a module-level function can be checked",
+            "the ODD has no source file to check",
         ],
     )
     def test_a_skip_is_never_a_pass(
@@ -1196,7 +1192,7 @@ class TestCli:
         from autoware_carla_scenario.typecheck import TypeCheckResult  # noqa: PLC0415
 
         def skip(builder: Any) -> TypeCheckResult:
-            return TypeCheckResult("small", ok=True, skipped="no Codon compiler: x")
+            return TypeCheckResult("small", ok=True, skipped="no ty: x")
 
         monkeypatch.setattr(typecheck, "typecheck_odd", skip)
         bad = tmp_path / "x.yaml"
@@ -1230,54 +1226,6 @@ class TestCli:
         captured = capsys.readouterr()
         assert captured.out == ""
         assert captured.err == "scenario-odd: interrupted\n"
-
-
-# ---------------------------------------------------------------------------
-# The Codon model of autoware_carla_scenario.odd
-# ---------------------------------------------------------------------------
-
-
-def test_the_model_declares_the_probes_as_python_does() -> None:
-    tree = ast.parse(
-        (model_dir() / "autoware_carla_scenario" / "odd.codon").read_text()
-    )
-    functions = {
-        node.name: node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
-    }
-    constants = {
-        node.target.id: node.value
-        for node in tree.body
-        if isinstance(node, ast.AnnAssign)
-        and isinstance(node.target, ast.Name)
-        and node.value is not None
-    }
-    for name, node in functions.items():
-        python = getattr(odd_pkg, name)
-        # A keyword-only parameter follows the model's `*_kw` marker.
-        assert [a.arg for a in [*node.args.args, *node.args.kwonlyargs]] == list(
-            inspect.signature(python).parameters
-        ), name
-    # openodd's UNDECIDED is no literal: the model allocates its one instance
-    # of the sentinel's class, which prints as Python's does.
-    assert ast.unparse(constants.pop("UNDECIDED")) == "Undecided.__new__()"
-    assert repr(odd_pkg.UNDECIDED) == str(odd_pkg.UNDECIDED) == "UNDECIDED"
-    for name, value in constants.items():
-        assert getattr(odd_pkg, name) == ast.literal_eval(value), name
-    probe_names = {n for n in probes.__all__ if n not in ("reset_probes",)}
-    probe_functions = {n for n in probe_names if inspect.isfunction(getattr(probes, n))}
-    probe_functions -= {
-        "cloud_cover_level",
-        "drivable_area_of_subtype",
-        "road_surface_level",
-        "illumination_level",
-        "intensity_level",
-        "road_type_of_subtype",
-        "time_of_day_level",
-        "traffic_density_level",
-    }
-    assert probe_functions <= set(functions), probe_functions - set(functions)
 
 
 # ---------------------------------------------------------------------------
@@ -1678,7 +1626,7 @@ class TestSituations:
         assert set(doc["odd"]["module_ticks"]) == {"roads"}
 
 
-def test_the_unit_spellings_codon_checks_are_openodds() -> None:
+def test_the_unit_spellings_are_openodds() -> None:
     import openodd
 
     from autoware_carla_scenario.odd import unit_names

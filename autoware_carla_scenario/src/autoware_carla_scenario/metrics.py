@@ -534,8 +534,9 @@ class _Cache:
 _CACHE = _Cache()
 
 
-def _hold(world: "carla.World") -> None:
-    """Make *world* the one the cache holds, dropping another's."""
+def _hold(world: Optional["carla.World"]) -> None:
+    """Make *world* the one the cache holds, dropping another's (``None``
+    holds none)."""
     held = _CACHE.world
     if held is None or held is not world:
         _CACHE.world = world

@@ -128,7 +128,8 @@ class Image(IdlStruct, typename="sensor_msgs::msg::dds_::Image_"):
     encoding: str = ""
     is_bigendian: uint8 = 0
     step: uint32 = 0
-    data: sequence[uint8] = field(default_factory=list)
+    # An IDL annotation, which Cyclone reads; no typing generic.
+    data: sequence[uint8] = field(default_factory=list)  # ty: ignore[invalid-type-form]  # fmt: skip
 
     def serialize(
         self,
@@ -189,7 +190,8 @@ class PoseWithCovariance(
     IdlStruct, typename="geometry_msgs::msg::dds_::PoseWithCovariance_"
 ):
     pose: Pose = field(default_factory=Pose)
-    covariance: array[float64, 36] = field(default_factory=_zeros36)
+    # An IDL annotation, which Cyclone reads; no typing generic.
+    covariance: array[float64, 36] = field(default_factory=_zeros36)  # ty: ignore[invalid-type-form]  # fmt: skip
 
 
 @dataclass
@@ -203,7 +205,8 @@ class TwistWithCovariance(
     IdlStruct, typename="geometry_msgs::msg::dds_::TwistWithCovariance_"
 ):
     twist: Twist = field(default_factory=Twist)
-    covariance: array[float64, 36] = field(default_factory=_zeros36)
+    # An IDL annotation, which Cyclone reads; no typing generic.
+    covariance: array[float64, 36] = field(default_factory=_zeros36)  # ty: ignore[invalid-type-form]  # fmt: skip
 
 
 @dataclass
@@ -288,4 +291,5 @@ class TrajectoryPoint(
 @dataclass
 class Trajectory(IdlStruct, typename="autoware_planning_msgs::msg::dds_::Trajectory_"):
     header: Header = field(default_factory=Header)
-    points: sequence[TrajectoryPoint] = field(default_factory=list)
+    # An IDL annotation, which Cyclone reads; no typing generic.
+    points: sequence[TrajectoryPoint] = field(default_factory=list)  # ty: ignore[invalid-type-form]  # fmt: skip

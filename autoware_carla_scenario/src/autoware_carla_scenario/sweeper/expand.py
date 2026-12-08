@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import logging
 import random
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence, cast
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
@@ -2037,7 +2037,8 @@ def scenario_controls(cfg: DictConfig) -> dict[str, Any]:
     errors = [d for d in validate_controls(controls, cfg) if d.severity == "error"]
     if errors:
         raise ControlsError(errors)
-    return {str(k): v for k, v in controls.items()}  # type: ignore[union-attr]
+    # A mapping: validate_controls refuses anything else.
+    return {str(k): v for k, v in cast("dict[Any, Any]", controls).items()}
 
 
 def scenario_rules(cfg: DictConfig) -> dict[str, Any] | None:

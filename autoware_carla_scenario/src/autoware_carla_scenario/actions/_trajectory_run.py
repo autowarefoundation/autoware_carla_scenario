@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Callable, Optional, Union
+from typing import TYPE_CHECKING, Callable, Optional, Union, cast
 
 from ..action_state import ActionState
 from ..conditions import BaseCondition
@@ -625,12 +625,11 @@ class TrajectoryRun(BaseAction):
         self, world: "carla.World", entity: Union[BackendDriven, PedestrianEntity]
     ) -> None:
         """Move the *entity* :meth:`execute` found one tick along the trajectory."""
-        # `hasattr`, which Codon decides by the static type: BackendDriven, the
-        # mixin, declares no actor (the entities it is mixed into do).  At run
-        # time it reads the actor as getattr(entity, "actor", None) did.
-        maybe_actor: Optional[carla.Actor] = None
-        if hasattr(entity, "actor"):
-            maybe_actor = entity.actor
+        # BackendDriven, the mixin, declares no actor (the entities it is
+        # mixed into do), hence getattr.
+        maybe_actor: Optional[carla.Actor] = cast(
+            "Optional[carla.Actor]", getattr(entity, "actor", None)
+        )
         if maybe_actor is None:
             # Waited for -- an entity a backend keeps out of the world (a
             # mesoscopic one, far off) may get an actor later -- and said once
@@ -2174,11 +2173,8 @@ def _entity_actor(name: str) -> Optional["carla.Actor"]:
     vehicle = find_vehicle_entity(name)
     if vehicle is not None:
         driven: BackendDriven = vehicle
-        # Codon decides hasattr by the static type: BackendDriven declares no
-        # actor, the entities it is mixed into do.
-        if hasattr(driven, "actor"):
-            return driven.actor
-        return None
+        # BackendDriven declares no actor, the entities it is mixed into do.
+        return cast("Optional[carla.Actor]", getattr(driven, "actor", None))
     pedestrian = find_pedestrian_entity(name)
     if pedestrian is None:
         return None

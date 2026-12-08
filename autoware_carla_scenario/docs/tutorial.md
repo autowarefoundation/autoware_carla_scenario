@@ -217,23 +217,15 @@ A built-in's name also belongs in
 `scenario-new` refuses as a package's scenario name; `test_scaffold.py` checks
 the list against what `run.py` registers.
 
-### List the new module for the library check
+### Check the new module
 
-The framework's own source is compiled with Codon a module at a time
+The framework's own source is type-checked too
 (`uv run scenario-check --library`, [Checking the framework itself](typecheck.md#checking-the-framework-itself)),
-and `src/autoware_carla_scenario/typecheck/library.py` must name every module
-of the package, either in `CHECKED` or in `EXCLUDED` with a reason.
-`test_typecheck_library.py::test_every_module_is_either_checked_or_excluded`
-fails until `autoware_carla_scenario.examples.my_scenario` is in one of them.
-The other built-in scenario modules are in `CHECKED`, kept sorted; add yours
-there and check that it compiles:
+and a new module has to pass:
 
 ```bash
 uv run scenario-check --library autoware_carla_scenario.examples.my_scenario
 ```
-
-If it does not compile yet, list it in `EXCLUDED` as `NOT_YET_CHECKED`
-instead.
 
 !!! tip "Prefer a separate package for reusable scenarios"
     `register_scenario` (and `register_conf_dir`) are part of the public API:
@@ -531,16 +523,14 @@ names `__init__.py` defines (`register`, `register_scenario`,
 
 Nor can a scenario take the name of a module the generated package imports:
 `math` and `dataclasses` (`configs.py`), `logging` and `typesafe_carla`
-(`scenario.py`), `pathlib` (`__init__.py`), `autoware_carla_scenario`, and `enum`, which the static
-check's prelude (`typecheck.transform.PRELUDE`) imports into every module it
-compiles. Codon resolves an import to a module beside the importing one first,
-so a scenario module `math.py` would
-replace the standard library's `math` in `configs.py`, and the package would
-fail its own static check (`cannot import name 'isfinite' from
-'<pkg>.math'`). `scenario-new -s math` is refused with `Error: scenario name
-'math' is reserved: the generated package imports the module 'math' ...`. The
-list is read off the rendered templates and the prelude, so it follows them; other
-standard-library names (`signal`, `queue`, ...) are fine as scenario names.
+(`scenario.py`), `pathlib` (`__init__.py`) and `autoware_carla_scenario`. A
+scenario module `math.py` beside the `configs.py` that imports the standard
+library's `math` is a trap for a reader and for any tool that resolves an
+import to a module beside the importing one first (#2031).
+`scenario-new -s math` is refused with `Error: scenario name 'math' is
+reserved: the generated package imports the module 'math' ...`. The list is
+read off the rendered templates, so it follows them; other standard-library
+names (`signal`, `queue`, ...) are fine as scenario names.
 
 Nor can a scenario take the name of a built-in scenario (`adversity`,
 `cut_in`, `intersection_passing`, `lane_change`, `pedestrian_dart_out`,
@@ -609,7 +599,7 @@ uv run scenario scenario=reach_goal/default map=nishishinjuku
 uv run scenario-check scenario='reach_goal/*'
 ```
 
-`scenario-check` compiles the scenario with Codon and reports a type error, a
+`scenario-check` type-checks the scenario with ty and reports a type error, a
 misspelled config key or a bad value at its line; see [Static check](typecheck.md).
 The generated package has a `tests/test_typecheck.py` that runs it under pytest.
 

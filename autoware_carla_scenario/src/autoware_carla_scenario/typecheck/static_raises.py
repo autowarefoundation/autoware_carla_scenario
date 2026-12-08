@@ -1,13 +1,13 @@
 """Calls that raise when Python runs them, decided from the syntax alone.
 
-Codon checks types, not values, so a call it compiles may still raise in
-CPython.  Three kinds are decidable without running the scenario:
+A type checker checks types, not values, so a call it passes may still raise
+in CPython.  Three kinds are decidable without running the scenario:
 
 * ``isinstance`` / ``issubclass`` with a subscripted generic as the classes
   (``isinstance(v, list[int])``, ``issubclass(C, typing.Dict[str, int])``),
   also inside a tuple of classes, a ``|`` union or a ``typing.Union`` /
   ``Optional``: Python raises ``TypeError`` ("argument 2 cannot be a
-  parameterized generic"), while Codon compiles it (#603).  A plain
+  parameterized generic"), which a type checker may pass (#603).  A plain
   ``int | float`` union, an unsubscripted ``typing.List`` and an index into a
   tuple of classes (``TYPES[0]``) are left alone.
 * A call of a framework class whose arguments are all literals and that the
@@ -30,7 +30,7 @@ CPython.  Three kinds are decidable without running the scenario:
 * ``sum(xs, "")`` (a ``str`` start: a string literal, an f-string or a
   ``str(...)`` call, by position or as ``start=``; a ``bytes`` / ``bytearray``
   one too): CPython refuses it before it adds anything ("sum() can't sum
-  strings [use ''.join(seq) instead]"), while Codon concatenates (#625).
+  strings [use ''.join(seq) instead]"), which a type checker passes (#625).
   A start that is a variable holding a string is left to the run.
 """
 
@@ -282,7 +282,7 @@ def subscripted_isinstances(tree: ast.Module) -> list[StaticRaise]:
                 node.col_offset + 1,
                 f"{node.func.id}() cannot take the subscripted generic "
                 f"`{ast.unparse(subscript)}`: Python raises TypeError "
-                f"({says}) when it evaluates it, though Codon compiles it; "
+                f"({says}) when it evaluates it; "
                 f"{instead}",
             )
         )
@@ -376,7 +376,7 @@ def _literal(node: ast.expr) -> Any:
 
 def _fits(value: Any, hint: Any) -> bool:
     """Whether the literal *value* is of the type *hint* declares; a hint
-    this cannot read counts as not fitting, so the call is left to Codon."""
+    this cannot read counts as not fitting, so the call is left to ty."""
     if hint is Any:
         return True
     if hint is float:
@@ -408,12 +408,12 @@ def _fits(value: Any, hint: Any) -> bool:
 
 def _arguments_fit(cls: type, args: list[Any], kwargs: dict[str, Any]) -> bool:
     """Whether *args* and *kwargs* bind to *cls*'s constructor with each value
-    of its parameter's declared type: a type mismatch is Codon's to report,
+    of its parameter's declared type: a type mismatch is ty's to report,
     with its own message, not a ValueError the constructor happens to raise."""
     try:
         bound = inspect.signature(cls).bind(*args, **kwargs)
         hints = typing.get_type_hints(getattr(cls, "__init__"))
-    except Exception:  # noqa: BLE001 -- unreadable: leave the call to Codon
+    except Exception:  # noqa: BLE001 -- unreadable: leave the call to ty
         return False
     return all(
         name in hints and _fits(value, hints[name])
@@ -463,7 +463,7 @@ def literal_argument_refusals(tree: ast.Module) -> list[StaticRaise]:
                     f"raises ValueError when the scenario runs: {exc}",
                 )
             )
-        except Exception:  # noqa: BLE001 -- a type error is Codon's to report
+        except Exception:  # noqa: BLE001 -- a type error is ty's to report
             continue
     return sorted(set(found))
 
@@ -497,7 +497,7 @@ def _start_type(node: ast.expr, names: _Names) -> str | None:
 
 def str_sums(tree: ast.Module) -> list[StaticRaise]:
     """Each ``sum(values, start)`` of *tree* whose start is a ``str`` (or
-    ``bytes``), which CPython refuses with ``TypeError`` and Codon compiles."""
+    ``bytes``), which CPython refuses with ``TypeError`` and ty passes."""
     names = _Names(tree)
     found: list[StaticRaise] = []
     for node in ast.walk(tree):
@@ -521,7 +521,7 @@ def str_sums(tree: ast.Module) -> list[StaticRaise]:
                 node.lineno,
                 node.col_offset + 1,
                 f"sum() with a {kind} start raises TypeError when the scenario "
-                f"runs ({_SUM_REFUSALS[kind]}), though Codon compiles it",
+                f"runs ({_SUM_REFUSALS[kind]})",
             )
         )
     return sorted(set(found))

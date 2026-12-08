@@ -18,7 +18,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple, cast
 
 import numpy as np
 
@@ -414,18 +414,12 @@ def _wheel_point(wheel: "carla.WheelPhysicsControl") -> "Optional[carla.Location
     reports it in: :func:`rear_axle_offset` tries metres (CARLA 1.0), then
     centimetres (CARLA 0.9.x, mini_carla), and CARLA 0.10's zeros say nothing.
 
-    ``getattr(wheel, "position", None) or getattr(wheel, "location", None)``, with
-    ``hasattr``, which Codon decides when it compiles (docs/typecheck.md).
+    A false position gives way to the location, or to None without one.
     """
-    point: Optional[carla.Location] = None
-    if hasattr(wheel, "position"):
-        point = wheel.position
-    if not point:
-        # A false position gives way to the location, or to None without one.
-        point = None
-        if hasattr(wheel, "location"):
-            point = wheel.location
-    return point
+    return cast(
+        "Optional[carla.Location]",
+        getattr(wheel, "position", None) or getattr(wheel, "location", None),
+    )
 
 
 def _no_rear_axle_offset() -> float:

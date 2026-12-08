@@ -37,7 +37,7 @@ import bisect
 import enum
 import logging
 import math
-from typing import TYPE_CHECKING, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Optional, Sequence, Union, cast
 
 from ..carla_release import walker_max_speed_mps
 from ..conditions.base import BaseCondition
@@ -907,9 +907,9 @@ class RoutingAction(TrajectoryRun):
 
     def _drive_route(self, world: "carla.World", entity: BackendDriven) -> None:
         """One tick of ``driver`` mode for a vehicle."""
-        actor: Optional["carla.Actor"] = None
-        if hasattr(entity, "actor"):
-            actor = entity.actor
+        actor: Optional["carla.Actor"] = cast(
+            "Optional[carla.Actor]", getattr(entity, "actor", None)
+        )
         if self._begun:
             if actor is not None:
                 moving: "carla.Actor" = actor
@@ -1170,8 +1170,9 @@ class RoutingAction(TrajectoryRun):
         end = written.end()
         here = written.project(location.x, location.y)
         placed = _finish_points(written, self._path, location.x, location.y)
-        if hasattr(entity, "actor") and entity.actor is not None:
-            moving: "carla.Actor" = entity.actor
+        entity_actor = cast("Optional[carla.Actor]", getattr(entity, "actor", None))
+        if entity_actor is not None:
+            moving: "carla.Actor" = entity_actor
             placed = _kerb_free(world, moving, placed, location.x, location.y)
         points = [carla.Location(x=x, y=y, z=z) for x, y, z in placed]
         points.append(carla.Location(x=end.x, y=end.y, z=end.z))

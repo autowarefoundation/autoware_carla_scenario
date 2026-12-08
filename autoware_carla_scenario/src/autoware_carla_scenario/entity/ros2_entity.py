@@ -364,12 +364,7 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             transport = self._transport
             if transport is None or not self._open:
                 return
-            if TYPE_CHECKING:
-                # typesafe_carla's Codon raw_data is a view (as in
-                # CarlaCameraSensor.get_image).
-                bgra = image.raw_data.tobytes()
-            else:
-                bgra = bytes(image.raw_data)
+            bgra = bytes(image.raw_data)
             try:
                 transport.publish_image(
                     CameraFrame(

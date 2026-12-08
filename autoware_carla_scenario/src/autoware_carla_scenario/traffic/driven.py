@@ -28,7 +28,7 @@ something which is not driving them.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, List, Optional, Sequence, cast
 
 from ..constants import DEFAULT_TM_PORT
 from .base import DrivenEntity, LaneChangeDirection, TrafficBackend, TurnDirection
@@ -221,11 +221,10 @@ class BackendDriven(DrivenEntity):
 
         start = initial_pose
         if start is None:
-            # hasattr rather than getattr with a default (docs/typecheck.md):
-            # the mixin itself declares no actor; the entities do.
-            actor: Optional["carla.Actor"] = None
-            if hasattr(self, "actor"):
-                actor = self.actor
+            # The mixin itself declares no actor; the entities do.
+            actor: Optional["carla.Actor"] = cast(
+                "Optional[carla.Actor]", getattr(self, "actor", None)
+            )
             if actor is None:
                 logger.warning(
                     "%s: a route was asked for before the actor exists",

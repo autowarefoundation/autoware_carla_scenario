@@ -37,6 +37,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    cast,
 )
 
 from ..constants import FIXED_DELTA_SECONDS
@@ -819,7 +820,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     def _ego_observation(self, actor: "carla.Actor") -> EgoObservation:
         """Return the ego's state at the current simulation time."""
         if self._warmup is not None:
-            actor = _CarriedActor(actor, self._warmup, self._rear_axle_offset_m)
+            # Duck-typed as the actor it carries.
+            actor = cast(
+                "carla.Actor",
+                _CarriedActor(actor, self._warmup, self._rear_axle_offset_m),
+            )
         return self._acceleration(
             ego_observation(actor, self._sim_time_us, self._rear_axle_offset_m)
         )

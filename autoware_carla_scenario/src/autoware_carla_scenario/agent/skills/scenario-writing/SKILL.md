@@ -47,7 +47,7 @@ Create a Python class inheriting `BaseScenario` with Lanelet2 spawn coordinates.
 **Critical rules:**
 - **Always specify positions in the Lanelet2 coordinate system** (`Lanelet2Pose(lanelet_id=..., s=...)`, `ego.spawn_lanelet_id` / `ego.spawn_s` in YAML). OpenDRIVE road/lane IDs are generated and change with the map conversion.
 - **Use `self._setup_ego_spawn()` for the ego and `snap_to_carla_road(pose, world, ground_projection=self._ground_projection)` for NPCs.** Without ground projection, spawns clip into terrain or roadside objects.
-- **Declare every attribute assigned on `self` at class level** (`_config: MyScenarioConfig`): the static check (Codon) refuses one it has not seen declared.
+- **Declare every attribute assigned on `self` at class level** (`_config: MyScenarioConfig`): the static check (ty) types the attribute from that declaration.
 - **Register a `TimeoutCondition` fail condition.** Scenarios run as Python; termination is condition-driven and `is_done()` returns `False`.
 - **The scenario passes as soon as *any* pass condition fires.** To require several things, combine them in one `AndCondition`, wrapping each state that only has to be reached once in a `StickyCondition`.
 - **Prefer composing existing Conditions/Actions** over creating new ones. They leave structured logs (condition tree, labels) for debugging.
@@ -84,7 +84,7 @@ Then statically check it before CARLA is involved:
 uv run scenario-check scenario='<name>/*'
 ```
 
-It compiles the scenario with Codon and reports type errors, misspelled config keys and bad values at their line (`docs/typecheck.md`). A built-in module is also checked with `uv run scenario-check --library autoware_carla_scenario.examples.<name>`.
+It type-checks the scenario with ty and reports type errors, misspelled config keys and bad values at their line (`docs/typecheck.md`). A built-in module is also checked with `uv run scenario-check --library autoware_carla_scenario.examples.<name>`.
 
 ### Stage 2: Debug Concrete Scenario
 

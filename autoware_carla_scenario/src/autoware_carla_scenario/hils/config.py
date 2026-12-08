@@ -58,7 +58,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
 
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import canonical_role_name
@@ -601,9 +601,13 @@ def _sensor(value: Any, codec: str, where: str) -> SensorSpec:
     _only(transform, _TRANSFORM_KEYS, f"{where}.transform")
     spec = SensorSpec(
         blueprint=blueprint,
-        transform=tuple(  # type: ignore[arg-type]
-            _finite(_get(transform, k, 0.0), f"{where}.transform.{k}")
-            for k in _TRANSFORM_KEYS
+        # One value per key of _TRANSFORM_KEYS, six of them.
+        transform=cast(
+            Tuple[float, float, float, float, float, float],
+            tuple(
+                _finite(_get(transform, k, 0.0), f"{where}.transform.{k}")
+                for k in _TRANSFORM_KEYS
+            ),
         ),
         attributes=_attributes(section.get("attributes"), f"{where}.attributes"),
         encoding=_text(_get(section, "encoding", "bgra"), f"{where}.encoding"),

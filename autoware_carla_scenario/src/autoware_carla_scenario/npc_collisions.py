@@ -40,7 +40,7 @@ import logging
 import math
 import threading
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Optional, Union, cast
 
 from .constants import EGO_ROLE_NAME
 from .entity_role import canonical_role_name
@@ -487,7 +487,7 @@ class NpcCollisionMonitor:
         does the same).
         """
         if hasattr(data, "as_collision"):
-            self._on_event(parent, data.as_collision())
+            self._on_event(parent, cast("carla.SensorData", data).as_collision())
         else:
             self._on_event(parent, data)
 
@@ -651,9 +651,8 @@ def _entity_actor_id(role: str) -> int:
         vehicle = find_vehicle_entity(role)
         if vehicle is not None:
             # As despawn_entity reads it: BackendDriven, the mixin, declares
-            # no actor (docs/typecheck.md).
-            if hasattr(vehicle, "actor"):
-                actor = vehicle.actor
+            # no actor.
+            actor = cast("Optional[carla.Actor]", getattr(vehicle, "actor", None))
     if actor is None:
         return -1
     known: "carla.Actor" = actor

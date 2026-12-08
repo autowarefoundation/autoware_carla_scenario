@@ -31,7 +31,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 from .metric_frames import (
     ActorFrame,
@@ -49,6 +49,9 @@ from .metrics import (
     set_importance_sampling_weight,
     track_ego_motion,
 )
+
+if TYPE_CHECKING:
+    import typesafe_carla.carla as carla
 
 __all__ = [
     "ActorFrame",
@@ -198,17 +201,19 @@ def _replay(
     first_error: dict[str, str] = {}
     held_motion = _metrics._MOTION[0]  # noqa: SLF001
     held_weight = _metrics._RUN["weight"]  # noqa: SLF001
+    # The replay answers as the carla.World the metrics read.
+    as_world = cast("carla.World", world)
     try:
         reset_ego_motion()
-        _metrics._use_map(world, carla_map)  # type: ignore[arg-type]  # noqa: SLF001
+        _metrics._use_map(as_world, carla_map)  # noqa: SLF001
         for frame in frames:
             world.show(frame)
             set_importance_sampling_weight(frame.weight)
-            track_ego_motion(world, frame.t)  # type: ignore[arg-type]
+            track_ego_motion(as_world, frame.t)
             for key in keys:
                 value: Optional[float] = None
                 try:
-                    value = BUILT_IN_METRICS[key].read(world)  # type: ignore[arg-type]
+                    value = BUILT_IN_METRICS[key].read(as_world)
                 except Exception as error:  # noqa: BLE001 - counted, logged once
                     failed[key] = failed.get(key, 0) + 1
                     if key not in first_error:
@@ -226,7 +231,7 @@ def _replay(
         _metrics._RUN["weight"] = held_weight  # noqa: SLF001
         # Nor is the replay's world and map kept: a live world read next
         # reads its own (and the recorded frames are let go).
-        _metrics._hold(None)  # type: ignore[arg-type]  # noqa: SLF001
+        _metrics._hold(None)  # noqa: SLF001
     # A metric that raised in every frame read nothing at all: a fail
     # condition on it would pass the run without having judged it.
     always = [key for key in keys if frames and failed.get(key, 0) == len(frames)]

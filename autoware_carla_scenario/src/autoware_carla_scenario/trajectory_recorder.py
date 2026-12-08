@@ -125,7 +125,7 @@ import logging
 import math
 import os
 from pathlib import Path
-from typing import IO, Any, Optional, Union
+from typing import IO, Any, Optional, Union, cast
 
 import orjson
 import typesafe_carla.carla as carla
@@ -979,7 +979,9 @@ class TrajectoryRecorder:
             tf = s.get_transform()
             loc, rot = tf.location, tf.rotation
             if s.id in self._walker_ids:
-                v = self._walkers.walker(s, simulated, loc)
+                # The snapshot answers what walker() reads of an actor (its
+                # id and velocity), its location given.
+                v = self._walkers.walker(cast("carla.Actor", s), simulated, loc)
             else:
                 v = s.get_velocity()
             if s.id in self._egos:
@@ -1000,7 +1002,7 @@ class TrajectoryRecorder:
                     kept(v.z),
                 ]
             )
-        present = {row[0] for row in rows}
+        present = {int(row[0]) for row in rows}
         for actor_id in sorted(self._present - present):
             self._emit(
                 {
