@@ -197,12 +197,16 @@ class FinalApproach:
         # MKZ's throttle floor, as a FOLLOW run uses: a crawl needs it.
         # Its axle's track starts where its axle is, on the heading it has:
         # the path starts at its own place, and its next point may be
-        # beside it (#3116).
+        # beside it (#3116).  Only where it stands: a path that starts
+        # elsewhere (a vehicle still hidden below the map) has no heading of
+        # its own to start on.
         self._rig_offset = rear_axle_offset(actor)
+        here = actor.get_transform()
+        on_start = math.hypot(here.location.x - start.x, here.location.y - start.y)
         self._rear_track = rear_axle_track(
             self._path,
             self._rig_offset,
-            float(actor.get_transform().rotation.yaw),
+            float(here.rotation.yaw) if on_start < 1.0 else None,
         )
         base = wheelbase(actor)
         if base is None:

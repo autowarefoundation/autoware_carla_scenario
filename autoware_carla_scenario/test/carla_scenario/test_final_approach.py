@@ -11,6 +11,7 @@ from typing import Any, List
 import pytest
 import typesafe_carla.carla as carla
 
+from autoware_carla_scenario.actions._trajectory_run import FOLLOW_MIN_LOOKAHEAD_M
 from autoware_carla_scenario.driver.control import ControlConfig
 from autoware_carla_scenario.traffic.final_approach import FinalApproach
 
@@ -926,6 +927,9 @@ def test_a_long_vehicle_keeps_to_its_path_through_a_turn() -> None:
     assert approach.done
     assert bus.y > 20.0  # round the corner
     assert worst < 0.4
+    # As a FOLLOW run: its own wheelbase, FOLLOW's least lookahead.
+    assert approach._follower.config.wheelbase_m == pytest.approx(7.0)
+    assert approach._follower.config.min_lookahead_m == FOLLOW_MIN_LOOKAHEAD_M
 
 
 @pytest.mark.parametrize("first", [(0.0, 0.3), (-0.1, 0.3), (0.15, 0.25), (0.4, 0.3)])
