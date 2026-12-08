@@ -21,7 +21,7 @@ a chunk of its cases and the collector; only who runs the tasks differs.
 | Prepares the batch (expands, labels, builds, checks it, writes `slurm/manifest.json`) | `scenario ... launcher=slurm` | `scenario ... launcher=flyte` |
 | Starts the tasks | `sbatch --array` | nothing: the workflow's `map_task`, over `scenario-flyte tasks` |
 | Runs a task's cases, each task on a CARLA of its own | the job script, `slurm.worker` | `scenario-flyte run-task`, the same `slurm.worker` |
-| Follows, cancels | `scenario-slurm wait`, `cancel`, the viewer | the Flyte console |
+| Follows, cancels | `scenario-slurm wait`, `cancel`, the viewer | the Flyte console; the viewer follows it from its tasks' records |
 | Collects (`batch_results.json`, the summary) | `scenario-slurm collect` | `scenario-flyte collect`, the same collector |
 | Runs cases again | `scenario-slurm resubmit` | `scenario-flyte resubmit`, then the workflow's tasks over its new submission |
 
@@ -253,8 +253,13 @@ Each command refuses a SLURM batch, and `scenario-slurm` refuses a Flyte
 batch but for `collect`: a Flyte batch has no SLURM job to follow, resubmit or
 cancel. A batch directory that cannot be read is one `Error: ...` line, exit 1.
 The results viewer shows a Flyte batch's cases and results as it shows a SLURM
-batch's; its SLURM panel's *Collect* works on it, while *Resubmit* and
-*Cancel*, which run `scenario-slurm`, are refused.
+batch's. Its batch panel is titled *Flyte* and asks no `squeue`: each case is
+where its task's record says (`running`, or `pending` until its task starts;
+`missing` when the task ended `done`, `failed` or `cancelled` without its
+result), and the batch is running while a task runs or one of the latest
+submission's has not started. *Collect* works on it; *Resubmit* and *Cancel*,
+which `scenario-slurm` refuses for a Flyte batch, are not shown: run
+`scenario-flyte resubmit`, and stop the workflow in the Flyte console.
 
 ## Configuration
 

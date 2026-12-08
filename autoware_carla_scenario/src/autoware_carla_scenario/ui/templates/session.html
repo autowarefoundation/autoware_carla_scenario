@@ -80,14 +80,14 @@
 <!-- SLURM: the batch's jobs, tasks and cases, followed through squeue -->
 <div class="mb-6 bg-white rounded-lg shadow p-4" id="slurm-panel" data-status-url="/api/slurm/{{ date }}/{{ time }}/status" data-action-url="/api/slurm/{{ date }}/{{ time }}">
   <div class="flex items-center justify-between">
-    <h2 class="text-lg font-semibold text-gray-700">SLURM <span id="slurm-state" class="ml-2 text-sm font-normal text-gray-500">loading...</span></h2>
+    <h2 class="text-lg font-semibold text-gray-700"><span id="slurm-title">SLURM</span> <span id="slurm-state" class="ml-2 text-sm font-normal text-gray-500">loading...</span></h2>
     <div class="flex items-center gap-2 text-sm">
-      <label class="text-xs text-gray-500">parallelism <input id="slurm-re-parallelism" type="number" min="1" class="w-16 rounded border border-gray-300 px-1 py-0.5 text-xs"></label>
-      <label class="text-xs text-gray-500">cases/task <input id="slurm-re-cases" type="number" min="1" class="w-16 rounded border border-gray-300 px-1 py-0.5 text-xs"></label>
-      <button type="button" data-slurm-action="resubmit" class="slurm-btn px-3 py-1 rounded bg-amber-500 text-white hover:bg-amber-600">Resubmit missing</button>
-      <button type="button" data-slurm-action="resubmit" data-failed="1" class="slurm-btn px-3 py-1 rounded bg-amber-600 text-white hover:bg-amber-700">Resubmit failed too</button>
+      <label class="slurm-only text-xs text-gray-500">parallelism <input id="slurm-re-parallelism" type="number" min="1" class="w-16 rounded border border-gray-300 px-1 py-0.5 text-xs"></label>
+      <label class="slurm-only text-xs text-gray-500">cases/task <input id="slurm-re-cases" type="number" min="1" class="w-16 rounded border border-gray-300 px-1 py-0.5 text-xs"></label>
+      <button type="button" data-slurm-action="resubmit" class="slurm-btn slurm-only px-3 py-1 rounded bg-amber-500 text-white hover:bg-amber-600">Resubmit missing</button>
+      <button type="button" data-slurm-action="resubmit" data-failed="1" class="slurm-btn slurm-only px-3 py-1 rounded bg-amber-600 text-white hover:bg-amber-700">Resubmit failed too</button>
       <button type="button" data-slurm-action="collect" class="slurm-btn px-3 py-1 rounded bg-blue-600 text-white hover:bg-blue-700">Collect</button>
-      <button type="button" data-slurm-action="cancel" class="slurm-btn px-3 py-1 rounded bg-gray-200 text-gray-700 hover:bg-gray-300">Cancel jobs</button>
+      <button type="button" data-slurm-action="cancel" class="slurm-btn slurm-only px-3 py-1 rounded bg-gray-200 text-gray-700 hover:bg-gray-300">Cancel jobs</button>
     </div>
   </div>
   <div id="slurm-counts" class="mt-2 flex flex-wrap gap-2 text-xs"></div>
@@ -190,7 +190,12 @@
   function render(st) {
     var state = document.getElementById('slurm-state');
     state.textContent = st.active ? 'running' : (st.summary ? 'collected' : 'ended, not collected');
-    if (!st.slurm_available) state.textContent += ' (' + st.slurm_reason + ')';
+    // A Flyte batch has no SLURM job: no resubmit or cancel, which
+    // scenario-slurm refuses for it, nor sbatch to miss (#3150).
+    var flyte = st.scheduler === 'flyte';
+    document.getElementById('slurm-title').textContent = flyte ? 'Flyte' : 'SLURM';
+    panel.querySelectorAll('.slurm-only').forEach(function (e) { e.classList.toggle('hidden', flyte); });
+    if (!flyte && !st.slurm_available) state.textContent += ' (' + st.slurm_reason + ')';
     panel.dataset.active = st.active ? '1' : '0';
     var counts = document.getElementById('slurm-counts');
     var bar = document.getElementById('slurm-bar');
@@ -211,7 +216,12 @@
         jobs.appendChild(el('div', 'text-xs text-amber-700', sub.note));
         return;
       }
-      if (!sub.job_id) {
+      if (sub.scheduler === 'flyte') {
+        jobs.appendChild(el('div', 'font-medium text-gray-700 mt-1',
+          'Submission ' + sub.index + ': Flyte, ' + sub.cases + ' case(s)' +
+          (sub.active ? ' -- running' : ' -- ended')));
+        if (sub.note) jobs.appendChild(el('div', 'text-xs text-gray-500', sub.note));
+      } else if (!sub.job_id) {
         // No job id (sbatch in flight, timed out, or a stale record): say why,
         // never "job null ... ended" (#1791).
         jobs.appendChild(el('div', 'font-medium text-gray-700 mt-1',
@@ -219,12 +229,12 @@
           (sub.in_flight ? 'being submitted' : (sub.sbatch_timed_out ? 'sbatch timed out' : 'no job'))));
         if (sub.note) jobs.appendChild(el('div', 'text-xs text-amber-700', sub.note));
         return;
+      } else {
+        jobs.appendChild(el('div', 'font-medium text-gray-700 mt-1',
+          'Submission ' + sub.index + ': job ' + sub.job_id + ', ' + sub.cases + ' case(s)' +
+          (sub.collect_job_id ? ', collect job ' + sub.collect_job_id : '') +
+          (sub.squeue_unavailable ? ' (squeue unavailable)' : (sub.active ? ' -- in the queue' : ' -- ended'))));
       }
-      var head = el('div', 'font-medium text-gray-700 mt-1',
-        'Submission ' + sub.index + ': job ' + sub.job_id + ', ' + sub.cases + ' case(s)' +
-        (sub.collect_job_id ? ', collect job ' + sub.collect_job_id : '') +
-        (sub.squeue_unavailable ? ' (squeue unavailable)' : (sub.active ? ' -- in the queue' : ' -- ended')));
-      jobs.appendChild(head);
       if (sub.collect_error) jobs.appendChild(el('div', 'text-xs text-red-700', sub.collect_error));
       var table = el('table', 'text-xs mt-1');
       sub.tasks.forEach(function (t) {

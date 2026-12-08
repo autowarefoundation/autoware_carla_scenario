@@ -14,6 +14,11 @@ cancelling are ``scenario-slurm``'s commands, run on the batch's directory.
 
 Nothing here works without SLURM's ``sbatch`` on ``PATH``; :func:`availability`
 says why, and the viewer offers the local launcher only.
+
+A ``launcher=flyte`` batch (docs/flyte.md) has the same manifest and
+submission records, but no SLURM job: :func:`batch_status` says so
+(``scheduler``) and takes where its cases are from its tasks' records alone,
+as ``scenario-flyte`` does (#3150).
 """
 
 from __future__ import annotations
@@ -30,6 +35,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ..flyte.prepare import ENDED_STATES, unfinished_tasks
+from ..flyte.settings import FLYTE
 from ..slurm.collect import stale_reason
 from ..slurm.manifest import (
     BatchLayout,
@@ -52,7 +59,7 @@ from .case_paths import session_order
 # The end of a file a process wrote its output to, read back as the runner
 # reads a job's.
 from .runner import _tail
-from .slurm_case_state import case_state, no_job_case_state
+from .slurm_case_state import case_state, flyte_case_state, no_job_case_state
 
 # SLURM's command-line tools are run in slurm.queue (#1634):
 # whether SLURM is here, and its partitions, are re-exported from there.
@@ -495,8 +502,11 @@ def _case_states(
     layout: BatchLayout,
     manifest: Manifest,
     squeue: dict[int, dict[int, str] | None],
+    flyte: frozenset[int] = frozenset(),
 ) -> list[CaseState]:
-    """Each case: its record's outcome, or where its task is."""
+    """Each case: its record's outcome, or where its task is: for one given
+    to a submission of *flyte* (a Flyte workflow's, which has no job), its
+    task's record says (#3150)."""
     # The last submission (and task) each case was given to.
     given: dict[int, tuple[int, int, SubmissionRecord]] = {}
     for index in layout.submissions():
@@ -543,7 +553,23 @@ def _case_states(
         task, job_id, task_state = 0, "", ""
         task_error: str | None = None
         no_job: tuple[str, str] | None = None
-        if record is None and index in given and not given[index][2].has_job:
+        if record is None and index in given and given[index][0] in flyte:
+            # No job, so no sbatch in flight nor a stale record: the task's
+            # record is all there is (flyte.prepare.unfinished_tasks, #3150).
+            sub_index, task, _sub = given[index]
+            flyte_status = layout.read_task(sub_index, task)
+            started = flyte_status is not None
+            text = "" if flyte_status is None else flyte_status.state_text("")
+            no_job = flyte_case_state(
+                sub_index,
+                task,
+                started,
+                text in ENDED_STATES,
+                flyte_status is not None and flyte_status.is_at(index),
+                text,
+                None if flyte_status is None else flyte_status.error,
+            )
+        elif record is None and index in given and not given[index][2].has_job:
             # No job to ask squeue about, nor to name: never "job None" and
             # never missing while its sbatch is in flight or timed out (#1791).
             sub_index, _task, sub = given[index]
@@ -618,6 +644,14 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
     is one with no job id, which says why (``in_flight`` or
     ``sbatch_timed_out``, else a stale record; #1791).
 
+    ``scheduler`` is ``"flyte"`` for a ``launcher=flyte`` batch (its
+    manifest or a submission record says so), else ``"slurm"``, and each
+    submission names its own: a Flyte one has no job, so no ``squeue`` is
+    asked and none of the rules for a record without a job id apply; its
+    cases' states are its tasks' records' (``running``, ``done``,
+    ``failed``), and it is active while a task of it runs, or, for the
+    latest, has not started (as ``scenario-flyte resubmit`` refuses, #3150).
+
     No record is read through a symbolic link (the record's, or a directory's
     between it and *batch_dir*), which may name a file outside the viewer's
     base, as the session page reads none (``ui.cases._own_member``): such a
@@ -630,7 +664,10 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         return None
     squeue: dict[int, dict[int, str] | None] = {}
     submissions = []
-    for index in layout.submissions():
+    flyte_batch = manifest.is_flyte()
+    flyte: set[int] = set()
+    indices = layout.submissions()
+    for index in indices:
         sub = layout.submission_record(index)
         if sub is None:
             path = layout.submission(index)
@@ -654,15 +691,28 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
                         "active": False,
                         "squeue_unavailable": False,
                         "tasks": [],
+                        "scheduler": FLYTE if flyte_batch else "slurm",
                     }
                 )
             continue
         job = sub.get("job_id")
-        states = squeue_states(str(job)) if job else {}
+        is_flyte = flyte_batch or sub.get("scheduler") == FLYTE
+        never: list[int] = []
+        running: list[int] = []
+        if is_flyte:
+            # A Flyte workflow's: no job to ask squeue about (#3150).
+            flyte.add(index)
+            states: dict[int, str] | None = {}
+            try:
+                never, running = unfinished_tasks(layout, index)
+            except ValueError:
+                pass  # its record went since it was read: nothing runs
+        else:
+            states = squeue_states(str(job)) if job else {}
         squeue[index] = states
         # Its sbatch has not returned yet; one that timed out has (#1791).
-        timed_out = not job and sbatch_timed_out(sub)
-        in_flight = not job and not timed_out and sbatch_in_flight(sub)
+        timed_out = not is_flyte and not job and sbatch_timed_out(sub)
+        in_flight = not is_flyte and not job and not timed_out and sbatch_in_flight(sub)
         submitted = sub.get("cases")
         tasks = []
         # None when they are not a list, a chunk that is not one runs no case
@@ -687,6 +737,22 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
                     "peak_rss_mb": status.get("peak_rss_mb"),
                 }
             )
+        if is_flyte:
+            # Running, or the latest one's tasks not started yet: a task of
+            # an earlier one never started is one the workflow will not run
+            # (scenario-flyte resubmit's rule, #3150).
+            active = bool(running) or (index == indices[-1] and bool(never))
+            note: str | None = (
+                "run by a Flyte workflow: no SLURM job; its tasks' states are "
+                "their records' (follow it in the Flyte console)"
+            )
+        else:
+            # One being submitted is followed as a queued one is.
+            active = in_flight or (
+                states is not None and any(s in ACTIVE_STATES for s in states.values())
+            )
+            # Why it has no job id: in flight, timed out or stale (#1791).
+            note = None if job else no_job_note(sub)
         submissions.append(
             {
                 "index": index,
@@ -694,19 +760,14 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
                 "collect_job_id": sub.get("collect_job_id"),
                 "collect_error": sub.get("collect_error"),
                 "cases": len(submitted) if isinstance(submitted, list) else 0,
-                # One being submitted is followed as a queued one is.
-                "active": in_flight
-                or (
-                    states is not None
-                    and any(s in ACTIVE_STATES for s in states.values())
-                ),
+                "active": active,
                 "squeue_unavailable": states is None,
                 "tasks": tasks,
                 "unreadable": False,
-                # Why it has no job id: in flight, timed out or stale (#1791).
-                "note": None if job else no_job_note(sub),
+                "note": note,
                 "sbatch_timed_out": bool(timed_out),
                 "in_flight": bool(in_flight),
+                "scheduler": FLYTE if is_flyte else "slurm",
             }
         )
 
@@ -726,7 +787,7 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
             entry["job_id"] = case.job_id
         return entry
 
-    case_states = _case_states(layout, manifest, squeue)
+    case_states = _case_states(layout, manifest, squeue, frozenset(flyte))
     counts: dict[str, int] = {}
     for entry in case_states:
         counts[entry.state] = counts.get(entry.state, 0) + 1
@@ -738,6 +799,8 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         "created": manifest.get("created"),
         "scenario_names": manifest.get("scenario_names") or [],
         "launcher": manifest.get("launcher") or {},
+        # Flyte's batches have no job to resubmit or cancel (#3150).
+        "scheduler": FLYTE if flyte_batch or flyte else "slurm",
         "cases": cases,
         "counts": counts,
         "total": len(cases),

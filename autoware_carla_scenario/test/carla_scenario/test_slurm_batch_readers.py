@@ -428,6 +428,8 @@ def _old_batch_status(batch_dir: Path) -> dict[str, Any] | None:
                         "active": False,
                         "squeue_unavailable": False,
                         "tasks": [],
+                        # Added with Flyte's batches (#3150): these are SLURM's.
+                        "scheduler": "slurm",
                     }
                 )
             continue
@@ -472,6 +474,7 @@ def _old_batch_status(batch_dir: Path) -> dict[str, Any] | None:
                 "note": None if job else no_job_note(sub),
                 "sbatch_timed_out": bool(timed_out),
                 "in_flight": bool(in_flight),
+                "scheduler": "slurm",
             }
         )
     cases = _old_case_states(layout, manifest, squeue)
@@ -484,6 +487,7 @@ def _old_batch_status(batch_dir: Path) -> dict[str, Any] | None:
         "created": manifest.get("created"),
         "scenario_names": manifest.get("scenario_names") or [],
         "launcher": manifest.get("launcher") or {},
+        "scheduler": "slurm",
         "cases": cases,
         "counts": counts,
         "total": len(cases),

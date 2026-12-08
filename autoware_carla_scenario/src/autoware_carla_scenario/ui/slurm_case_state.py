@@ -6,7 +6,9 @@ as active, ``unknown`` when ``squeue`` could not be asked, and ``missing``
 when it was never submitted or its task is gone without a result.  A case
 whose submission has no job id (:func:`no_job_case_state`, #1791) is
 ``pending`` while its sbatch is in flight, ``unknown`` once that sbatch timed
-out (the job may exist), and ``missing`` when the record is stale.
+out (the job may exist), and ``missing`` when the record is stale.  A case of
+a ``launcher=flyte`` batch (:func:`flyte_case_state`, #3150) has no job at all:
+where it is comes from its task's record alone.
 
 Split out of ``ui.slurm_launch`` (#839).
 Reading the batch's JSON records (values of any type) and asking ``squeue``
@@ -18,7 +20,7 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
-__all__ = ["case_state", "no_job_case_state"]
+__all__ = ["case_state", "flyte_case_state", "no_job_case_state"]
 
 
 def case_state(
@@ -113,3 +115,40 @@ def no_job_case_state(
         f"no result: submission {submission} has no job id (its submitter "
         "stopped before sbatch returned)",
     )
+
+
+def flyte_case_state(
+    submission: int,
+    task: int,
+    started: bool,
+    ended: bool,
+    at_case: bool,
+    task_state: str,
+    task_error: Optional[str],
+) -> Tuple[str, str]:
+    """The state and message of a case with no result whose submission a
+    Flyte workflow runs (``launcher=flyte``, #3150): it has no SLURM job, so
+    no job id and nothing ``squeue`` lists; its task's record says where it
+    is, as ``flyte.prepare.unfinished_tasks`` reads it.
+
+    Args:
+        submission: The index of the submission the case was given to.
+        task: The case's task in that submission.
+        started: Whether the task has a record (its pod started it).
+        ended: Whether that record is in an ended state
+            (``flyte.prepare.ENDED_STATES``): ``done``, ``failed`` or
+            ``cancelled``.
+        at_case: Whether the record names this case as the one it is
+            running.
+        task_state: The state the task's record says.
+        task_error: The error the task's record says, if any.
+    """
+    where = f"task {task} of Flyte submission {submission}"
+    if not started:
+        return "pending", f"{where}: not started"
+    if not ended:
+        return ("running" if at_case else "pending"), f"{where}: {task_state}"
+    why = task_state
+    if task_error is not None:
+        why += f": {task_error}"
+    return "missing", f"no result: {where} {why}"
