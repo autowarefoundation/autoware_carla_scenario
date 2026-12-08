@@ -483,14 +483,14 @@ of the collisions.
 | `crime_ttc_s` | s | Until the ego hits a road user ahead in its lane, both holding their acceleration until they stop (CriMe TTC); `inf` when they never meet, however far off | min |
 | `crime_thw_s` | s | Until the ego reaches where the road user ahead is now (CriMe THW) | min |
 | `crime_hw_m` | m | From the ego's front to the rear of the road user ahead, along the lane (CriMe HW) | min |
-| `crime_ttb_s` | s | Left before the ego must brake at full to avoid a collision (CriMe TTB); `inf` when it hits no one, `0` when braking at full no longer avoids it even now | min |
+| `crime_ttb_s` | s | Left before the ego must brake at full to avoid a collision (CriMe TTB); `inf` when it hits no one within the horizon, `0` when braking at full no longer avoids it even now. Predicted in a straight line, like WTTR (see the straight-line predictions below) | min |
 | `crime_ttce_s` | s | Until the ego and a road user come closest (CriMe TTCE) | min |
 | `crime_dce_m` | m | Between the ego and a road user when they come closest; `0` when they would collide (CriMe DCE) | min |
 | `crime_a_long_req_mps2` | m/s^2 | The longitudinal acceleration the ego needs not to hit the road user ahead, negative to brake: the least deceleration that avoids it, counting a contact within the prediction horizon (`horizon_s`, 3 s) after the ego has stopped (CriMe ALongReq); `-inf` when braking alone cannot avoid a contact within it | min |
 | `crime_a_lat_req_mps2` | m/s^2 | The lateral acceleration the ego needs to steer clear of a road user (CriMe ALatReq) | max |
 | `crime_btn` | ratio | The deceleration the ego needs not to hit the road user ahead over the most it can brake (11.5 m/s^2); above `1` braking alone no longer avoids it, `inf` when no braking avoids a contact within the prediction horizon (`horizon_s`, 3 s) (CriMe BTN) | max |
 | `crime_stn` | ratio | The lateral acceleration the ego needs to steer clear of a road user over the most it can steer (8 m/s^2); above `1` steering alone no longer avoids it (CriMe STN) | max |
-| `crime_ttr_s` | s | How long the ego can go on as it goes before no evasive manoeuvre -- braking, kick-down, steering left or right, each simulated -- avoids the collision (CriMe TTR); at or under WTTR; `inf` when it hits no one, `0` when none does even now. Evaluated every 0.5 s by default | min |
+| `crime_ttr_s` | s | How long the ego can go on as it goes before no evasive manoeuvre -- braking, kick-down, steering left or right, each simulated -- avoids the collision (CriMe TTR); at or under WTTR; `inf` when it hits no one within the horizon, `0` when none does even now. Predicted in a straight line, like WTTR (see the straight-line predictions below). Evaluated every 0.5 s by default | min |
 | `crime_wttr_s` | s | How long the ego can go on as it goes before no way it can go is free of collisions to the end of the horizon, by CommonRoad-Reach's reachable set (CriMe WTTR); `inf` when it hits no one, `0` when no way is left even now. Every road user is predicted in a straight line along its velocity, so on a bend it can read `inf` with a lead closing fast (see the straight-line predictions below) | min |
 | `reach_drivable_area_m2` | m^2 | The road the ego can still reach without a collision at the end of the horizon (CommonRoad-Reach); `0` when every way it can go meets a road user: a collision it can no longer avoid | min |
 | `reach_drivable_area_sum_m2` | m^2 | The same, summed over the horizon's steps (CriMe's DA) | min |
@@ -504,9 +504,10 @@ STN `0`. The same frame with no one ahead thus reads nothing alone on the
 road and `inf` or `0` with a car in the next lane. TTCE and DCE read the
 closest road user within `radius_m`, in the ego's lane or not. TTB, TTR, WTTR
 and the drivable area read the ego's own way on: TTB and TTR `inf` when its
-predicted path hits nothing (CriMe's TTC\*, which counts the road's boundary
-as an obstacle too), whoever is around. Every measure reads nothing while the
-ego is on no lanelet. A run failed on a CommonRoad metric is a `safety_margin`
+predicted path hits no road user within the horizon (CriMe's TTC\*, without
+the road's boundary, which CriMe counts as an obstacle: the straight
+prediction leaves the lane on any bend), whoever is around. Every measure
+reads nothing while the ego is on no lanelet. A run failed on a CommonRoad metric is a `safety_margin`
 failure. They are watched like any other metric:
 
 ```python
@@ -614,14 +615,45 @@ The worker predicts every road user -- the ego's own trajectory too, though
 not its reachable set -- in a straight line along its velocity, each holding
 its acceleration until it stops; no prediction follows its lane. TTC, HW, THW
 and ALongReq (and BTN, ALatReq and STN) measure along the lane and follow a
-bend, but what is read from where the predictions meet does not: WTTR, the
-drivable area, TTCE and DCE. THW advances the ego along the lane by how far
-its prediction takes it, so it follows a bend as HW and TTC do. On a bend
+bend, but what is read from where the predictions meet does not: TTB, TTR,
+WTTR, the drivable area, TTCE and DCE. THW advances the ego along the lane by
+how far its prediction takes it, so it follows a bend as HW and TTC do. On a bend
 the two straight paths part sideways before the road users would touch: with
 the ego at 15 m/s 30 m behind a lead at 5 m/s round a 300 m bend, TTC is
-2.5 s but WTTR reads `inf` and DCE 0.7 m, where on a straight road WTTR is
-2.2 s and DCE `0`. A WTTR of `inf` on a curved road is not evidence that
-nothing closes in; watch TTC there.
+2.5 s but TTB, TTR and WTTR read `inf` and DCE 0.7 m, where on a straight
+road TTB and TTR are 1.9 s, WTTR 2.2 s and DCE `0`. A TTB, TTR or WTTR of
+`inf` on a curved road is not evidence that nothing closes in; there, pair a
+`crime_ttb_s` (or `crime_ttr_s`, `crime_wttr_s`) condition with a
+`crime_ttc_s` one, which reads along the lane:
+
+```python
+from autoware_carla_scenario import ComparisonRule, MetricCondition
+from autoware_carla_scenario.metrics import CRIME_TTB_S, CRIME_TTC_S
+
+self.register_fail_condition(
+    MetricCondition(CRIME_TTB_S, ComparisonRule.LESS_THAN, 0.5, label="TTB under 0.5 s")
+)
+self.register_fail_condition(
+    MetricCondition(CRIME_TTC_S, ComparisonRule.LESS_THAN, 1.5, label="TTC under 1.5 s")
+)
+```
+
+On a gentle bend, before the straight paths part for good, TTB and TTR can
+read somewhat less critical than the same gap on a straight road: with the
+ego at 15 m/s 25 m behind a lead at 5 m/s round a 300 m bend they read 1.5 s,
+against 1.3 s on a straight road. A lead close enough that the straight paths still meet -- one stopped
+or crawling 15 m ahead -- reads as on a straight road. The ego's straight path
+leaving the lane is no collision for any of them: TTB and TTR search it, and
+the ego's braking and kick-down, for road users only, where CriMe's TTC\*
+also counts the road's boundary (and read `0` round every bend with nobody
+ahead, #3131). So TTB and TTR no longer count the ego leaving the road at
+all: an ego heading 5 to 30 degrees toward the edge of a straight road with
+nobody ahead read TTB `0` (or near it) before and reads `inf` now. Watch a
+departure with `offroad` and `min_distance_to_lane_boundary_m` instead.
+Steering left or right, the rest of TTR, still counts the
+boundary: steering off the road is no evasion, and round a bend a straight
+steering path meets it sooner than a driver steering round the bend would,
+which can only lower TTR, never below TTB.
 
 A slow metric is evaluated less often than every `period_s` (0.1 s): at its
 own period, `metric_periods_s`, by default 0.5 s for `crime_ttr_s`
