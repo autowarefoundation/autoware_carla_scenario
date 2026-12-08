@@ -849,7 +849,7 @@ sweep:
 | `type` | Fields | Draws |
 |---|---|---|
 | `uniform` | `low`, `high` (`low < high`) | every value in `[low, high]` equally likely |
-| `normal` | `mean`, `std` (`> 0`), optional `low`, `high` | a normal, truncated to `[low, high]` when bounds are given: drawn from its shape inside them, never clipped |
+| `normal` | `mean`, `std` (`> 0`), optional `low`, `high` | a normal, truncated to `[low, high]` when bounds are given: drawn from its shape inside them, never clipped. A document's parameter with a `min` or `max` needs the bound on that side, so its draws stay inside the range ([What the validator checks](logical_scenarios.md#what-the-validator-checks)) |
 | `values` | `values` (a list of distinct finite numbers, at least one, no two that round alike to 1e-9 as their overrides write them) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
 
 Each case of the sweep -- a lanelet the constraints match, a route match, a

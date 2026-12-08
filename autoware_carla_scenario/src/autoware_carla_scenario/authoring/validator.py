@@ -2880,6 +2880,7 @@ def _check_document_sweep(
     """
     from ..sweeper.expand import check_constraint_keys  # noqa: PLC0415
     from ..sweeper.distributions import (  # noqa: PLC0415
+        NormalDistribution,
         ValuesDistribution,
         parse_distribution,
     )
@@ -2935,6 +2936,29 @@ def _check_document_sweep(
                 path,
                 f"{', '.join(f'{v:g}' for v in outside)} is outside {name}'s "
                 f"range {_range_shown(parameter)}.",
+            )
+        # A normal without a bound draws past it, so on a parameter with a
+        # range it is truncated to that range: a finite low under a min, a
+        # finite high under a max (#3124).  A uniform's bounds are required
+        # and a values list is finite, so only a normal can be unbounded.
+        unbounded = (
+            [
+                side
+                for side, bound, limit in (
+                    ("low", parsed.low, parameter.min),
+                    ("high", parsed.high, parameter.max),
+                )
+                if limit is not None and not math.isfinite(bound)
+            ]
+            if isinstance(parsed, NormalDistribution)
+            else []
+        )
+        if unbounded:
+            out.error(
+                path,
+                f"A normal has no {' or '.join(unbounded)}, so it draws values "
+                f"outside {name}'s range {_range_shown(parameter)}; truncate it "
+                f"to that range with {' and '.join(unbounded)}.",
             )
     derived_reads: set[str] = set()
     for name, text in sweep.derived.items():
