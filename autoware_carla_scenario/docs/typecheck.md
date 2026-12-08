@@ -2745,7 +2745,13 @@ mission `GetMission` serves and its version, the session each start draws,
 the latched readiness with its refusal of another session's report, the newest
 turn-indicator command, behind their lock (`autoware_bridge._session_state`;
 not `autoware_bridge.grpc_server`, which imports grpc, and holds it and
-delegates to it), the file names of a driver policy's map set and the
+delegates to it), which turn-indicator commands the `scenario_bridge` node
+reports to the scenario, and when -- a change at once, the command in force
+again every `resend_s`, `NO_COMMAND` never, one report at a time
+(`autoware_bridge.ros_bridge._turn_indicators`; not
+`autoware_bridge.ros_bridge.client`, which imports grpc, and whose
+`TurnIndicatorForwarder` derives it, adding the RPC), the file names of a
+driver policy's map set and the
 id it is written under (`driver.hdmap_files`, #1728; `driver.hdmap_export`,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which `vehicles` entry of `environment.rules` a vehicle follows
