@@ -26,10 +26,10 @@ import grpc
 
 
 __all__ = [
-    "LocalizationForwarder",
-    "Mission",
     "ScenarioBridgeClient",
+    "Mission",
     "TurnIndicatorForwarder",
+    "LocalizationForwarder",
 ]
 
 
