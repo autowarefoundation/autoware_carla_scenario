@@ -599,14 +599,19 @@ class LaneletConstraintSweeper(Sweeper):
         )
 
     def _plan_jobs(
-        self, batches: list[tuple[str, ...]], idx_offset: int
+        self,
+        batches: list[tuple[str, ...]],
+        idx_offset: int,
+        skipped: list[tuple[Path, Path, str | None] | None],
     ) -> list[tuple[Path, str | None] | None]:
         """The directory and job log of each of *batches* (job
         ``idx_offset + i``), as :meth:`_job_paths` gives them, after
         writing the sweep's plan of them (``sweep_plan.json``,
-        :mod:`..gate.sweep_plan`) into its sweep directory, merged into any
-        plan an earlier sweep left there (a ``--resume-from`` rerun into the
-        same ``hydra.sweep.dir`` keeps the jobs it skips).
+        :mod:`..gate.sweep_plan`) into its sweep directory.  Of a plan an
+        earlier sweep left there, only the entries of the jobs a
+        ``--resume-from`` rerun skips (*skipped*, as :meth:`_job_paths`
+        gives them; none when not resuming) are kept: any other entry is
+        not a job of this sweep (#3146).
 
         A job whose directory cannot be told is left out of the plan; a plan
         that cannot be written is logged, and the sweep runs anyway.
@@ -627,9 +632,13 @@ class LaneletConstraintSweeper(Sweeper):
                 "them if they never run.",
                 unplanned,
             )
+        keep: dict[Path, list[Path]] = {}
+        for paths in skipped:
+            if paths is not None:
+                keep.setdefault(paths[0], []).append(paths[1])
         for sweep_dir, jobs in plans.items():
             try:
-                path = write_sweep_plan(sweep_dir, jobs)
+                path = write_sweep_plan(sweep_dir, jobs, keep.get(sweep_dir, []))
             except OSError as exc:
                 logger.warning(
                     "Cannot write the sweep's plan in %s (%s); scenario-gate "
@@ -860,7 +869,7 @@ class LaneletConstraintSweeper(Sweeper):
         # -- 9. Plan the jobs, so that scenario-gate sees those a sweep killed
         # before it reached them never ran (#1833).  After every refusal
         # above: a sweep refused before it runs leaves no plan.
-        job_dirs = self._plan_jobs(batches, idx_offset)
+        job_dirs = self._plan_jobs(batches, idx_offset, skipped_dirs)
 
         # -- 10. Launch batches one-by-one via fork isolation --
         all_returns: list[Any] = []

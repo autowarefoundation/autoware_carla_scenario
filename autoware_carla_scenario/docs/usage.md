@@ -706,14 +706,20 @@ plan, `sweep_plan.json`, into the sweep directory (`hydra.sweep.dir`): each
 case's job directory and overrides. `scenario-gate` counts a planned case
 that left no gate record, no marker and no result as one that never ran, so
 a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. A sweep
-run again into the same directory (with `--resume-from` too) merges its plan
-into the one there, keeping the cases it skips. Each entry records when it
-was planned, and a marker, record or result older than that is an earlier
+run again into the same directory replaces the plan there; with
+`--resume-from` it keeps the entries of the cases it skips and, like a sweep
+without it, drops every other earlier case (#3146). Each entry records when
+it was planned, and a marker, record or result older than that is an earlier
 sweep's: a case the rerun never reached counts as never run (#2922). The
 time is the plan file's, on the file system's clock; a clock stepping back,
 or a file system whose clients set the times (NFS with skew, Lustre), can
 only make a case that ran count as never run, which refuses the set. The
-viewer lists the job directories and ignores the plan. Hydra's basic
+viewer reads the plan too: a planned case that left no job directory, or
+whose result is older than its entry, is listed without a result (pending)
+(#3147). An entry whose directory is not a numbered job directory of the
+sweep (`<sweep>/<n>`; a custom `hydra.sweep.subdir`) is not listed, as the
+viewer lists no such job, and a plan that cannot be read is ignored, the
+job directories alone counted. Hydra's basic
 sweeper creates each job directory only as it reaches the case and writes
 no plan: a basic sweep killed mid-run leaves no trace of the cases it never
 reached
@@ -2629,7 +2635,10 @@ The session list and a session's page count a session's cases the same way
 - **passed**: its result's `passed` is `true`;
 - **without a result** (*pending* on the session list): it has no result to
   read -- a multirun job's or a single run's result file is missing or
-  unreadable (a job still running, or one that crashed), a batch lists it as
+  unreadable (a job still running, or one that crashed), a lanelet sweep's
+  plan (`sweep_plan.json`) lists the job but it never started, or its result
+  is an earlier sweep's (older than its plan entry), as `scenario-gate`
+  counts it (#3147), a batch lists it as
   pending, or it is a SLURM case without an outcome yet or with a stale one,
   as `scenario-slurm status` and the SLURM panel count it;
 - **failed**: every other case, a result whose `passed` is `false` or no
