@@ -616,7 +616,8 @@ not its reachable set -- in a straight line along its velocity, each holding
 its acceleration until it stops; no prediction follows its lane. TTC, HW, THW
 and ALongReq (and BTN, ALatReq and STN) measure along the lane and follow a
 bend, but what is read from where the predictions meet does not: TTB, TTR,
-WTTR, the drivable area, TTCE and DCE. On a bend
+WTTR, the drivable area, TTCE and DCE. THW advances the ego along the lane by
+how far its prediction takes it, so it follows a bend as HW and TTC do. On a bend
 the two straight paths part sideways before the road users would touch: with
 the ego at 15 m/s 30 m behind a lead at 5 m/s round a 300 m bend, TTC is
 2.5 s but TTB, TTR and WTTR read `inf` and DCE 0.7 m, where on a straight
