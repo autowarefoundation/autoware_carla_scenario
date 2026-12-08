@@ -4295,7 +4295,8 @@ neither starts the other.</p>
 <p>Runs autonomous driving scenario tests in CARLA. Uses <a href="https://hydra.cc/">Hydra</a> for configuration management. Uses a CARLA server already listening on <code>server.host</code>/<code>server.port</code>, or, when <code>server.host</code> is a local host, launches one: <code>CARLA_EXECUTABLE</code>, else the one <code>scenario-setup</code> installed.</p>
 <h3 id="how-it-works">How It Works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h3>
 <ol>
-<li>Parses the <code>scenario=...</code> argument (supports glob patterns for batch execution)</li>
+<li>Parses the <code>scenario=...</code> argument (supports glob patterns for batch
+   execution; one <code>scenario=</code> only, see below)</li>
 <li>Composes a Hydra config from map, server, ego, entity, and scenario configs</li>
 <li>Type-checks the scenario with ty and refuses it if it does not pass
    (<a href="../typecheck/">Static Check</a>; <code>typecheck=off</code> skips it)</li>
@@ -4357,6 +4358,16 @@ so these flags are not refused where a run would refuse them.</p>
 <a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="c1"># Run every lane-change scenario, however deep below lane_change/</span>
 <a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'lane_change/**'</span>
 </code></pre></div>
+<p><code>scenario=</code> names the scenarios once: given more than once with different
+values (<code>scenario=cut_in/left scenario=lane_change/left</code>), it is refused with
+<code>Error: scenario= is given more than once (...)</code> and exit 2, rather than
+running one of them (#3144). Select them with one glob that matches them all
+(<code>scenario='**/left'</code>; brace lists such as <code>'{a,b}'</code> are not read), or with
+Hydra's own list, <code>--multirun scenario=cut_in/left,lane_change/left</code> (not
+with <code>launcher=slurm</code> or <code>flyte</code>, whose batch reads the list as one name),
+which runs each scenario once as configured, while a glob batch with
+<code>--multirun</code> runs every case of each scenario's sweep. <code>scenario-check</code> and
+<code>scenario-expand</code> refuse a repeated <code>scenario=</code> alike.</p>
 <p>The pattern is matched as <code>scenario/{pattern}.yaml</code> under each config
 directory: <code>*</code> stays within one path component, and a <code>**</code> component crosses
 them. A trailing <code>**</code> means everything below it and is read as <code>**/*</code>, so
@@ -4991,8 +5002,10 @@ a constraint or binding that does not parse, constraints for more than one
 key, a Lanelet2 map that is missing, unreadable or cannot be resolved (a
 <code>map.directory</code> that does not exist, a <code>map.source</code> that cannot be fetched or
 whose map cache root is not a directory), ...: <code>Error: &lt;scenario&gt;: &lt;why&gt;</code> (<code>HYDRA_FULL_ERROR=1</code> shows its traceback
-instead). As for <code>scenario</code>, the last <code>scenario=</code> wins when it is
-given more than once.</p>
+instead). As for <code>scenario</code> and <code>scenario-check</code>, a <code>scenario=</code> given more
+than once with different values is refused: <code>Error: scenario= is given more
+than once (...)</code> and exit 2 (#3144). Name the scenarios with one glob instead
+(<code>scenario='cut_in/*'</code>, <code>scenario='**/left'</code>).</p>
 <p>As with <code>scenario</code>, <code>scenario=</code> may be a glob. Each scenario it matches is
 expanded with the same overrides and printed as its own JSON object, one per
 line (JSON Lines), in the order a batch runs them (sorted by name). Each object
@@ -7338,7 +7351,7 @@ driver ending the run is <code>driver</code>, and a case that raised on every at
 </tr>
 <tr>
 <td>2</td>
-<td>Refused before anything ran: the scenario does not type-check, an extra it asks for (<code>rerun</code>, <code>t4</code>, the Rerun SDK <code>rerun.lidar</code> and <code>rerun.cameras</code> record with) is not installed, carla_canvas is not installed or the <code>canvas.config</code> file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a <code>scenario=</code> glob that matches no config or is not a valid pattern, a <code>--no-wait</code> without <code>launcher=slurm</code>, a <code>--resume-from</code> that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a <code>--resume-into</code> directory the batch cannot resume into, <code>launcher=slurm</code> without <code>scenario=</code>, a batch's command line that does not compose (an override of a key the config does not have: <code>Error: &lt;scenario&gt;: could not override ...</code>), a batch's <code>hydra.run.dir=</code> (<code>hydra.sweep.dir=</code>) that is not empty or is given with <code>--resume-into</code>, or (in a lanelet sweep) a config value its runs would refuse, such as a <code>t4scene.step_s</code> that is not a multiple of the tick or a <code>sweep.resume_from</code> that is not a whole number</td>
+<td>Refused before anything ran: the scenario does not type-check, an extra it asks for (<code>rerun</code>, <code>t4</code>, the Rerun SDK <code>rerun.lidar</code> and <code>rerun.cameras</code> record with) is not installed, carla_canvas is not installed or the <code>canvas.config</code> file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a <code>scenario=</code> glob that matches no config or is not a valid pattern, <code>scenario=</code> given more than once with different values, a <code>--no-wait</code> without <code>launcher=slurm</code>, a <code>--resume-from</code> that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a <code>--resume-into</code> directory the batch cannot resume into, <code>launcher=slurm</code> without <code>scenario=</code>, a batch's command line that does not compose (an override of a key the config does not have: <code>Error: &lt;scenario&gt;: could not override ...</code>), a batch's <code>hydra.run.dir=</code> (<code>hydra.sweep.dir=</code>) that is not empty or is given with <code>--resume-into</code>, or (in a lanelet sweep) a config value its runs would refuse, such as a <code>t4scene.step_s</code> that is not a multiple of the tick or a <code>sweep.resume_from</code> that is not a whole number</td>
 </tr>
 <tr>
 <td>130, 143</td>
@@ -8349,7 +8362,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 16:31:27 UTC"><span class="timeago" datetime="2026-12-08T16:31:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 16:31:27 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 20:49:13 UTC"><span class="timeago" datetime="2026-12-08T20:49:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 20:49:13 UTC">2026-12-08</span>
   </span>
 
     
