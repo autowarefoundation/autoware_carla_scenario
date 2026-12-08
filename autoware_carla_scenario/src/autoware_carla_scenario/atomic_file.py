@@ -27,9 +27,8 @@ from __future__ import annotations
 import os
 import shutil
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
-
-from typing import Iterable  # noqa: UP035
 
 __all__ = [
     "write_bytes_atomically",
@@ -58,8 +57,7 @@ def _scratch(path: str) -> str:
         os.path.dirname(path),
         f".{os.path.basename(path)[:_SCRATCH_NAME_CHARS]}.{uuid.uuid4().hex}.tmp",
     )
-    # 438 is 0o666.
-    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 438)
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o666)
     os.close(fd)
     return name
 

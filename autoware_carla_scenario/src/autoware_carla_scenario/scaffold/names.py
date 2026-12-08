@@ -278,8 +278,7 @@ def generated_module_names(
         if out_template.startswith(package_dir) or not out_template.endswith(".py"):
             continue
         stem = out_template.rsplit("/", 1)[-1]
-        # str.removesuffix(".py").
-        stem = stem[: len(stem) - len(".py")]
+        stem = stem.removesuffix(".py")
         if "{" not in stem:
             reserved.add(stem)
     return frozenset(reserved)
@@ -389,9 +388,7 @@ def reserved_scenario_names(
         if "{" in top:
             # Named after the scenario itself, so it cannot collide.
             continue
-        # str.removesuffix(".py").
-        if top.endswith(".py"):
-            top = top[: len(top) - len(".py")]
+        top = top.removesuffix(".py")
         reserved.add(top)
     reserved |= init_globals
     # A scenario name is lower case once normalised (``CONF_DIR`` and the

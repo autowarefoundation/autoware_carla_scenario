@@ -78,11 +78,10 @@ def _write_script(path: Path, text: str) -> None:
     when it creates the file.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    # 0o700.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 448)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(text)
-    path.chmod(448)
+    path.chmod(0o700)
 
 
 @dataclass(frozen=True)

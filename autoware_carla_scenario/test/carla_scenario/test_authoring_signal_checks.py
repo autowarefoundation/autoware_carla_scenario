@@ -749,16 +749,3 @@ def test_traffic_mean_bounds_are_unchanged() -> None:
     assert traffic_mean_bounds() == _old_traffic_mean_bounds()
     assert list(traffic_mean_bounds()) == list(_old_traffic_mean_bounds())
     assert validator._traffic_mean_bounds is traffic_mean_bounds
-
-
-def test_is_whole_is_float_is_integer() -> None:
-    """``_is_whole()`` is ``float.is_integer()`` of a finite value."""
-    from autoware_carla_scenario.authoring.field_bounds import _is_whole
-
-    rng = random.Random(11)
-    values = [0.0, -0.0, 1.0, -1.0, 0.5, -2.5, 1e300, -1e300, 2.0**53, 2.0**53 + 2]
-    values += [math.inf, -math.inf, math.nan, 5e-324, 1e15 + 0.5]
-    values += [rng.uniform(-1e3, 1e3) for _ in range(500)]
-    values += [float(rng.randint(-(10**18), 10**18)) for _ in range(500)]
-    for value in values:
-        assert _is_whole(value) == value.is_integer()

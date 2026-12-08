@@ -10,7 +10,6 @@ a field's spec and reports what these return.
 
 from __future__ import annotations
 
-import math
 from typing import Optional
 
 __all__ = ["bound_text", "bounds_text", "traffic_mean_bounds", "within_bounds"]
@@ -45,14 +44,9 @@ def bound_text(is_int: bool, bound: float) -> str:
         is_int: Whether the field is an ``int`` one.
         bound: The bound to print.
     """
-    if is_int and _is_whole(float(bound)):
+    if is_int and float(bound).is_integer():
         return str(int(bound))
     return f"{bound:g}"
-
-
-def _is_whole(value: float) -> bool:
-    """Whether *value* is finite and has no fractional part."""
-    return math.isfinite(value) and math.floor(value) == value
 
 
 def bounds_text(

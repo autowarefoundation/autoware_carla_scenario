@@ -126,8 +126,7 @@ def _private_dir_problem(path: Path) -> str:
     closed to them.
     """
     try:
-        # 0o700.
-        path.mkdir(mode=448)
+        path.mkdir(mode=0o700)
     except FileExistsError:
         pass  # checked below, whatever it is
     except OSError as error:
@@ -142,7 +141,7 @@ def _private_dir_problem(path: Path) -> str:
     if info.st_uid != uid:
         return f"is owned by uid {info.st_uid}, not {uid}"
     if info.st_mode & _S_IWGRP_IWOTH:
-        return f"is writable by others (mode {oct(info.st_mode & 511)})"
+        return f"is writable by others (mode {oct(info.st_mode & 0o777)})"
     if not os.access(path, os.W_OK | os.X_OK):
         return "is not writable"
     return ""
@@ -270,9 +269,8 @@ def _try_lock(path: Path) -> IO[bytes] | None:
     ``BlockingIOError`` means another process holds it; a lock that fails
     otherwise is skipped with a warning naming why.
     """
-    # 0o644.
     try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 420)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     except OSError as exc:
         if exc.errno not in (errno.EACCES, errno.EROFS):
             return None

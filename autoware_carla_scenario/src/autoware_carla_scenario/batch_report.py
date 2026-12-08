@@ -11,9 +11,9 @@ recording, and says nothing of why it failed).
 from __future__ import annotations
 
 import json
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
-
-from typing import Any, Collection, Mapping, Protocol, Sequence  # noqa: UP035
+from typing import Any, Protocol
 
 from .atomic_file import write_text_atomically
 from .failure import Failure

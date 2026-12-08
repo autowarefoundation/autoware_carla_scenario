@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Optional  # noqa: UP035
+from typing import Any, Optional
 
 from ..atomic_file import write_text_atomically
 

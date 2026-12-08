@@ -26,9 +26,10 @@ moving, standing still, or moving without reaching what the scenario asked.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any, Mapping, Optional  # noqa: UP035
+from typing import Any, Optional
 
 __all__ = [
     "Failure",

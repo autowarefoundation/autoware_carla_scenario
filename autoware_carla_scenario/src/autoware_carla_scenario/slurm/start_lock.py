@@ -46,8 +46,7 @@ def _server_now(path: Path) -> float:
     and the server's.
     """
     probe = _lock_sibling(path, "probe")
-    # 0o644.
-    fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 420)
+    fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     try:
         return os.fstat(fd).st_mtime
     finally:
@@ -107,8 +106,7 @@ def _create_lock(path: Path, token: str) -> bool:
     """Create *path* holding *token* with ``O_EXCL``; whether it was not
     there yet."""
     try:
-        # 0o644.
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 420)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     except FileExistsError:
         return False
     try:

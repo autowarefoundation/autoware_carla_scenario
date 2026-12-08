@@ -1479,8 +1479,7 @@ def _lock_file(path: Path) -> int:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with _FORK_GUARD:
-            # 420 is 0o644.
-            fd = os.open(key, flags, 420)
+            fd = os.open(key, flags, 0o644)
             _HELD_LOCK_FDS[fd] = 1
     except OSError as exc:
         _warn_unlocked(key, exc)

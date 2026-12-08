@@ -115,11 +115,6 @@ def divides_by_zero(symbol: str, right: float) -> bool:
     return symbol in ("/", "%") and right == 0
 
 
-def _is_whole(value: float) -> bool:
-    """Whether *value* is finite and has no fractional part."""
-    return math.isfinite(value) and math.floor(value) == value
-
-
 def binary_value(symbol: str, left: float, right: float, text: str) -> float:
     """*left* *symbol* *right*, for one of ``+ - * / % **`` (a division by
     zero is refused before, by :func:`divides_by_zero`).
@@ -134,7 +129,7 @@ def binary_value(symbol: str, left: float, right: float, text: str) -> float:
             raise ExpressionError(f"{text!r}: the exponent {right:g} is too large")
         if left == 0 and right < 0:
             raise ExpressionError(f"{text!r} divides by zero (0 ** {right:g})")
-        if left < 0 and not _is_whole(right):
+        if left < 0 and not float(right).is_integer():
             raise ExpressionError(f"{text!r}: a negative number to a fractional power")
     try:
         if symbol == "+":

@@ -514,8 +514,10 @@ class CarlaServerManager:
         if log is not None and self.backend == BACKEND_MINI_CARLA:
             # mini-carla's own output, which an error quotes (_log_hint).
             log_path: Path = log
-            # A descriptor rather than a file object.  420 is 0o644.
-            output = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 420)
+            # A descriptor rather than a file object.
+            output = os.open(
+                str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644
+            )
             try:
                 self._process = subprocess.Popen(  # noqa: S603 - the extra's simulator
                     _dying_with_this_process(cmd),

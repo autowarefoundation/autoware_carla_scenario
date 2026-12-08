@@ -18,15 +18,10 @@ __all__ = [
 ]
 
 
-def _is_whole(value: float) -> bool:
-    """Whether *value* is finite and has no fractional part."""
-    return math.isfinite(value) and math.floor(value) == value
-
-
 def number_text(value: float) -> str:
     """*value* as a Values cell shows it: a whole number without a decimal
     point, else its repr as a float."""
-    return str(int(value)) if _is_whole(float(value)) else repr(float(value))
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
 
 
 def parse_values(text: str, row: int) -> list[float]:

@@ -227,9 +227,8 @@ def _open_lock_file(path: Path) -> int:
     Raises:
         OSError: It can be opened neither way.
     """
-    # 420 is 0o644.
     try:
-        return os.open(path, os.O_RDWR | os.O_CREAT, 420)
+        return os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     except OSError as exc:
         if exc.errno not in (errno.EACCES, errno.EROFS):
             raise

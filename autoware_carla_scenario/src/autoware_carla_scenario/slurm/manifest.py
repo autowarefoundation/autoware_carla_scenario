@@ -313,8 +313,7 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
             if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
                 raise
             try:
-                # 0o600.
-                created = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)
+                created = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             except FileExistsError:
                 return False
             with os.fdopen(created, "w", encoding="utf-8") as stream:

@@ -16,8 +16,7 @@ and ``math`` (#1665).
 from __future__ import annotations
 
 import math
-
-from typing import Sequence  # noqa: UP035
+from collections.abc import Sequence
 
 import numpy as np
 
