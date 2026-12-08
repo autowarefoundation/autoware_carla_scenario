@@ -503,13 +503,19 @@ def _case_states(
     manifest: Manifest,
     squeue: dict[int, dict[int, str] | None],
     flyte: frozenset[int] = frozenset(),
+    indices: list[int] | None = None,
 ) -> list[CaseState]:
     """Each case: its record's outcome, or where its task is: for one given
     to a submission of *flyte* (a Flyte workflow's, which has no job), its
-    task's record says (#3150)."""
+    task's record says (#3150).
+
+    *indices* are the batch's submissions as :func:`batch_status` listed
+    them (``layout.submissions()`` when not given): a submission recorded
+    since is not taken for the latest in one status and not in the other."""
     # The last submission (and task) each case was given to.
     given: dict[int, tuple[int, int, SubmissionRecord]] = {}
-    indices = layout.submissions()
+    if indices is None:
+        indices = layout.submissions()
     for index in indices:
         read = layout.submission_record(index)
         if read is None:
@@ -571,7 +577,7 @@ def _case_states(
                 flyte_status is not None and flyte_status.is_at(index),
                 text,
                 None if flyte_status is None else flyte_status.error,
-                sub_index == indices[-1],
+                bool(indices) and sub_index == indices[-1],
             )
         elif record is None and index in given and not given[index][2].has_job:
             # No job to ask squeue about, nor to name: never "job None" and
@@ -653,8 +659,11 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
     it), else ``"slurm"``, and each submission names its own (a record may
     say ``"flyte"`` itself): a Flyte one has no job, so no ``squeue`` is
     asked and none of the rules for a record without a job id apply; its
-    cases' states are its tasks' records' (``running``, ``done``,
-    ``failed``), and it is active while a task of it runs, or, for the
+    cases are where its tasks' records say: ``running`` while their task
+    runs them, ``pending`` while it runs another case or has not started
+    (of the latest submission), ``missing`` once it ended (``done``,
+    ``failed`` or ``cancelled``) without their result or, of an earlier
+    submission, never started; and it is active while a task of it runs, or, for the
     latest, has not started (as ``scenario-flyte resubmit`` refuses, #3150).
 
     No record is read through a symbolic link (the record's, or a directory's
@@ -799,7 +808,7 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
             entry["job_id"] = case.job_id
         return entry
 
-    case_states = _case_states(layout, manifest, squeue, frozenset(flyte))
+    case_states = _case_states(layout, manifest, squeue, frozenset(flyte), indices)
     counts: dict[str, int] = {}
     for entry in case_states:
         counts[entry.state] = counts.get(entry.state, 0) + 1

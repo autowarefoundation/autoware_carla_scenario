@@ -254,11 +254,12 @@ batch but for `collect`: a Flyte batch has no SLURM job to follow, resubmit or
 cancel. A batch directory that cannot be read is one `Error: ...` line, exit 1.
 The results viewer shows a Flyte batch's cases and results as it shows a SLURM
 batch's. Its batch panel is titled *Flyte* and asks no `squeue`: each case is
-where its task's record says (`running`, or `pending` until its task starts
-when its submission is the latest; `missing` when the task ended `done`,
-`failed` or `cancelled` without its result, or never started and a later
-submission is the one the workflow runs), and the batch is running while a task runs or one of the latest
-submission's has not started. *Collect* works on it; *Resubmit* and *Cancel*,
+where its task's record says -- `running` while its task runs it; `pending`
+while its task runs another case, or until its task starts when its
+submission is the latest; `missing` when the task ended `done`, `failed` or
+`cancelled` without its result, or never started and a later submission is
+the one the workflow runs -- and the batch is running while a task runs or
+one of the latest submission's has not started. *Collect* works on it; *Resubmit* and *Cancel*,
 which `scenario-slurm` refuses for a Flyte batch, are not shown: run
 `scenario-flyte resubmit`, and stop the workflow in the Flyte console.
 

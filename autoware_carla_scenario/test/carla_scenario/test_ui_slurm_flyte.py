@@ -342,6 +342,21 @@ def test_a_case_of_an_earlier_submission_never_started_is_missing(
     assert [c["state"] for c in status["cases"]] == ["missing", "missing"]
 
 
+def test_case_states_take_the_submissions_batch_status_listed(
+    tmp_path: Path,
+) -> None:
+    """A resubmit recorded between batch_status's listing and the cases'
+    does not make submission 0 an earlier one for the cases alone: they
+    take the submissions batch_status listed."""
+    layout, first = _prepared(tmp_path / "batch")
+    manifest = layout.read_manifest()
+    add_submission(layout, FlyteSettings(), [0])  # recorded since
+    states = slurm_launch._case_states(
+        layout, manifest, {first: {}}, frozenset({first}), [first]
+    )
+    assert [c.state for c in states] == ["pending", "pending"]
+
+
 def test_the_batch_s_scheduler_is_its_first_record_s_as_the_clis_read_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
