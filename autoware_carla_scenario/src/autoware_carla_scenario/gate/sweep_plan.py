@@ -23,8 +23,10 @@ as the job's run (#2922).
 Each job's directory is written relative to the plan's when it lies under
 it, so a sweep directory moved or copied whole keeps its plan.  The name
 ends in neither a run output's suffix nor ``_result.json``, and the plan sits
-beside the job directories, not in one: the viewer, which lists a sweep's
-numbered job directories, and the coverage merge do not read it.
+beside the job directories, not in one: neither the coverage merge nor the
+viewer's listing of a sweep's numbered job directories takes it for a case's
+file.  The viewer reads it on purpose, to list a planned job that never
+started as pending (``ui.case_paths.planned_jobs``, #3147).
 
 Hydra's basic sweeper creates its job directories one at a time and has no
 plan: there, only the job running when the sweep died leaves a trace (its
