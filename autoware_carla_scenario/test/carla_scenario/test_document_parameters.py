@@ -621,6 +621,35 @@ def test_a_parameter_read_by_the_sweep_alone_is_read(
     assert not [(p, m) for p, m in _issues(document, "warning") if "max_speed_kmh" in m]
 
 
+@pytest.mark.parametrize(
+    "section",
+    [
+        {"relations": ["vut_speed_kmh > w"]},
+        {"tags": {"high_w": "w > 1"}},
+    ],
+    ids=["relation", "tag"],
+)
+def test_a_swept_parameter_read_by_the_sweep_alone_is_unread(
+    section: dict[str, Any],
+) -> None:
+    """A swept parameter only a relation or a tag reads changes no scenario:
+    each of its values repeats the same one, so it is still warned of."""
+
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"].append({"name": "w", "default": 2.0})
+        raw["sweep"]["constraints"]["w"] = [{"type": "values", "values": [1.0, 2.0]}]
+        raw["sweep"]["relations"] = []
+        raw["sweep"]["tags"] = {}
+        raw["sweep"].update(section)
+
+    document = _with(mutate)
+    assert not _issues(document)
+    assert (
+        "parameters[4]",
+        "Parameter 'w' is not read by any expression.",
+    ) in _issues(document, "warning")
+
+
 def test_sweep_checks() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         constraints = raw["sweep"]["constraints"]

@@ -2871,10 +2871,14 @@ def _check_document_sweep(
     """Check the document's sweep, and return the grid points it lays out
     (every enumerated combination the relations keep, its derived values
     worked out, the defaults standing in for the rest) with the parameters
-    the sweep reads: those a derived key, a relation or a tag reads (#3157).
-    A relation or a tag reads an unswept parameter at its default, so that
-    parameter decides which cases expand or carry the tag, and it is read
-    though no expression names it.
+    the sweep reads: those a derived key reads, and the unswept ones a
+    relation or a tag reads (#3157).  A relation or a tag reads an unswept
+    parameter at its default, so that parameter decides which cases expand
+    or carry the tag, and it is read though no expression names it.  A swept
+    one (a key of ``sweep.constraints``) a relation or a tag alone reads is
+    not counted: every value it takes makes the same scenario, and the
+    "not read by any expression" warning is what says the grid repeats
+    itself.
 
     The sweep's sections are read by the sweeper's own parsers
     (:mod:`~autoware_carla_scenario.sweeper.grid`), with the document's
@@ -2964,6 +2968,7 @@ def _check_document_sweep(
                 f"to that range with {' and '.join(unbounded)}.",
             )
     sweep_reads: set[str] = set()
+    swept = set(sweep.constraints)
     for name, text in sweep.derived.items():
         path = f"sweep.derived.{name}"
         if undeclared(path, [name], "The sweep"):
@@ -2988,7 +2993,7 @@ def _check_document_sweep(
             ok = False
             continue
         relations.append(relation)
-        sweep_reads |= set(relation.keys)
+        sweep_reads |= set(relation.keys) - swept
         if undeclared(path, relation.keys, "The relation"):
             ok = False
     for tag, text in sweep.tags.items():
@@ -2999,7 +3004,7 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
-        sweep_reads |= set(relation.keys)
+        sweep_reads |= set(relation.keys) - swept
         if undeclared(path, relation.keys, f"Tag {tag!r}"):
             ok = False
     if not ok:
