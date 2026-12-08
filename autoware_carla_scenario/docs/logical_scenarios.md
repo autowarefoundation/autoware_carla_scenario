@@ -1262,7 +1262,13 @@ a finite `high` for a `max`, since an untruncated normal draws past them),
 derived keys, relations and tags (they
 parse, and name declared parameters); every expression's syntax and names (an
 undeclared one is an error at the field, listing the declared ones). A
-parameter no expression reads is a warning.
+parameter no expression reads is a warning. A parameter a derived key reads
+counts as read, and so does an unswept one a relation or a tag reads (read at
+its default, it decides which cases expand or carry the tag); a swept one --
+a key of the constraints or of the derived keys, whose value each case sets --
+that only a relation or a tag reads is still warned of, since the value a case
+gives it changes nothing in the scenario (a constrained one makes the grid
+repeat the same scenario).
 
 Then the document is evaluated at the defaults and at **every combination of
 the grid** the relations keep (up to 5000): an expression with no value there
