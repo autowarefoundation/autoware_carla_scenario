@@ -380,8 +380,8 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   A `--resume-from` rerun keeps the entries of the jobs it skips, whose
   outputs are still there; every other earlier entry goes, so a new sweep
   into the directory, or a rerun that now expands to fewer jobs, is not
-  refused for the earlier sweep's jobs it no longer has. A job it runs replaces the earlier run's outputs
-  too: before the job's first attempt the sweeper removes the run outputs
+  refused for the earlier sweep's jobs it no longer has. A job the sweep runs
+  replaces the earlier run's outputs too: before the job's first attempt the sweeper removes the run outputs
   (result, gate record, coverage file, ...) the earlier sweep left in its job
   directory, so each job is judged on its new run alone, not counted twice
   ([Lanelet Constraint Sweeping](usage.md#lanelet-constraint-sweeping)). A
