@@ -84,6 +84,7 @@ and ``traceback.txt``, such a ``name=value`` or
 
 from __future__ import annotations
 
+import ast
 import collections
 import copy
 import dataclasses
@@ -329,16 +330,94 @@ def _scrubbed_context(context: Mapping[str, Any]) -> dict[str, Any]:
     return sent
 
 
+#: How a string value sentry-sdk wrote as a ``repr()`` starts: every frame
+#: local is one (its serializer's ``should_repr_strings``), a ``str``'s
+#: ``'...'``, a ``bytes``' ``b'...'`` or a ``bytearray``'s
+#: ``bytearray(b'...')``.
+_LITERAL_START = re.compile(r"""(?:bytearray\()?[bBuU]?(['"])""")
+
+#: What sentry-sdk ends a string it cut short with.
+_CUT = "..."
+
+#: The longest escape a cut can split (``\U0001f600``), plus one.
+_LONGEST_ESCAPE = 10
+
+
+def _literal_value(text: str) -> str | bytes | bytearray | None:
+    """The ``str``, ``bytes`` or ``bytearray`` whose ``repr()`` *text* is
+    exactly; ``None`` for any other text.  Nothing is run: only a string
+    literal, or ``bytearray(...)`` of a bytes literal, is read."""
+    try:
+        node = ast.parse(text, mode="eval").body
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "bytearray"
+        and len(node.args) == 1
+        and not node.keywords
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, bytes)
+    ):
+        return bytearray(node.args[0].value)
+    return None
+
+
+def _decoded_literal(text: str) -> tuple[str | bytes | bytearray | None, bool]:
+    """The value *text*, a ``repr()`` sentry-sdk wrote (:data:`_LITERAL_START`),
+    is of, and whether sentry-sdk cut it short (:data:`_CUT`, closed again
+    here, the escape it split dropped); ``(None, False)`` if it is none."""
+    value = _literal_value(text)
+    if value is not None or not text.endswith(_CUT):
+        return value, False
+    match = _LITERAL_START.match(text)
+    if match is None:
+        return None, False
+    closing = match.group(1) + (")" if text.startswith("bytearray(") else "")
+    body = text[: -len(_CUT)]
+    for cut in range(_LONGEST_ESCAPE):
+        if cut > len(body) - match.end():
+            break
+        value = _literal_value(body[: len(body) - cut] + closing)
+        if value is not None:
+            return value, True
+    return None, False
+
+
 def _scrub_string(text: str) -> str:
-    """*text*, a string value of an event, with its pairs named like a secret
-    filtered (:func:`_scrub_text`), and each line's secret-named
-    ``name=value`` to the next `` name=`` or the line's end
-    (:func:`_scrub_log_assignments`): a frame local holding an unquoted
-    override, ``db.password=correct horse battery``, which Hydra takes,
-    would otherwise keep all but its first word (#2937)."""
-    return "\n".join(
-        _scrub_log_assignments(line) for line in _scrub_text(text).split("\n")
-    )
+    """*text*, a string value of an event, scrubbed as the log is
+    (:func:`_scrub_log_text`): its ``repr()`` pairs and its lines'
+    ``name=value`` and ``name: value`` named like a secret filtered, an
+    unquoted override, ``db.password=correct horse battery``, which Hydra
+    takes, whole (#2937).
+
+    A frame local arrives as its ``repr()`` (:data:`_LITERAL_START`): that is
+    read back to the ``str``, ``bytes`` or ``bytearray`` it is of, scrubbed
+    -- its lines are real lines, its quotes no override's -- and written as
+    its ``repr()`` again, cut short if it was.  One that cannot be read back
+    has its escaped line breaks taken as line breaks."""
+    match = _LITERAL_START.match(text)
+    if match is None:
+        return _scrub_log_text(text)
+    value, cut = _decoded_literal(text)
+    if value is None:
+        if "\n" in text:
+            return _scrub_log_text(text)
+        return _scrub_log_text(text.replace("\\n", "\n")).replace("\n", "\\n")
+    plain = value if isinstance(value, str) else bytes(value).decode("latin-1")
+    scrubbed = _scrub_log_text(plain)
+    if scrubbed == plain:
+        return text
+    if isinstance(value, str):
+        written = repr(scrubbed)
+    elif isinstance(value, bytearray):
+        written = repr(bytearray(scrubbed.encode("latin-1")))
+    else:
+        written = repr(scrubbed.encode("latin-1"))
+    return written + (_CUT if cut else "")
 
 
 def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:

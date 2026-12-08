@@ -287,13 +287,6 @@ def _scrub_log_assignments(line: str) -> str:
         else:
             following = _NEXT_ASSIGN.search(line, name_end)
             end = len(line) if following is None else following.start()
-            # Filtered already as a ``repr()`` pair (:func:`_scrub_text`),
-            # ``password=[Filtered], user=...)``: keep the punctuation after.
-            kept = name_end + len(_FILTERED)
-            if line.startswith(_FILTERED, name_end) and all(
-                char in ",)]} \t" for char in line[kept:end]
-            ):
-                end = kept
         out.append(line[pos:name_end])
         out.append(_FILTERED)
         pos = end
