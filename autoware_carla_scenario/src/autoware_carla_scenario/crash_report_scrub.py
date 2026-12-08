@@ -44,10 +44,14 @@ _DENYLIST = frozenset(
 _DENYLIST_PARTS = ("token", "password", "passwd", "secret", "credential")
 
 #: A name and what binds a value to it in a ``repr()`` text: a dict's
-#: ``'name': `` or ``"name": `` (group 2), or a dataclass's or a call's
-#: ``name=`` (group 3; not ``==``).
+#: ``'name': `` or ``"name": `` (group 2), a dataclass's or a call's
+#: ``name=`` (group 3; not ``==``), or the unquoted ``name:`` of a Hydra
+#: dict right after its ``{`` or a ``,`` (group 4; not a URL's ``name://``),
+#: as a dict- or list-valued override writes it:
+#: ``+db={user:root,password:hunter2}`` (#3102).
 _REPR_NAME = re.compile(
     r"""(['"])([A-Za-z_][\w.-]*)\1[ \t]*:[ \t]*|\b([A-Za-z_]\w*)=(?!=)"""
+    r"""|(?<=[{,])[ \t]*([A-Za-z_][\w.-]*)[ \t]*:(?!//)[ \t]*"""
 )
 _OPENING = {"{": "}", "[": "]", "(": ")"}
 _FILTERED = "[Filtered]"
@@ -128,13 +132,54 @@ def _value_end(text: str, start: int) -> int:
     return n
 
 
+def _hydra_value_end(text: str, start: int) -> int:
+    """Where the value that starts at *start* of a Hydra dict's unquoted
+    ``name: value`` ends: a quoted one as :func:`_value_end` reads it;
+    anything else at the next ``,`` or closing bracket outside the brackets
+    it opens, or the line's end, the white space before it kept -- Hydra
+    takes an unquoted value with spaces in it (``{password: a b}``), of which
+    :func:`_value_end` would filter only the first word (#3102)."""
+    n = len(text)
+    opening = start + _string_prefix_length(text, start)
+    if opening < n and text[opening] in "'\"":
+        return _value_end(text, start)
+    depth = 0
+    quote = ""
+    i = start
+    while i < n:
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c == "\n":
+            break
+        elif depth > 0 and c in "'\"":
+            quote = c
+        elif c in _OPENING:
+            depth += 1
+        elif c in "}])":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and c == ",":
+            break
+        i += 1
+    while i > start and text[i - 1] in " \t":
+        i -= 1
+    return i
+
+
 def _scrub_text(text: str) -> str:
     """*text* with the value of every pair named like a secret
     (:func:`_name_is_secret`) in it ``[Filtered]``: a dict's
     ``'password': '...'`` (any quotes, any value) and a dataclass's or a
-    call's ``token='...'`` or ``token=...``.  The SDK writes a value deeper
-    than it serializes, or of a type it does not walk (a dataclass, a
-    pydantic model, a ``Namespace``), as its ``repr()`` (#2725)."""
+    call's ``token='...'`` or ``token=...``, and a Hydra dict's unquoted
+    ``{password:...}`` (:func:`_hydra_value_end`, #3102).  The SDK writes a
+    value deeper than it serializes, or of a type it does not walk (a
+    dataclass, a pydantic model, a ``Namespace``), as its ``repr()``
+    (#2725)."""
     if "=" not in text and ":" not in text:
         return text
     out: list[str] = []
@@ -142,10 +187,14 @@ def _scrub_text(text: str) -> str:
     for match in _REPR_NAME.finditer(text):
         if match.start() < pos:
             continue  # inside a value filtered already
-        name = match.group(2) or match.group(3)
+        hydra = match.group(4)
+        name = match.group(2) or match.group(3) or hydra
         if not _name_is_secret(name):
             continue
-        end = _value_end(text, match.end())
+        if hydra:
+            end = _hydra_value_end(text, match.end())
+        else:
+            end = _value_end(text, match.end())
         out.append(text[pos : match.end()])
         out.append(_FILTERED)
         pos = end
@@ -303,14 +352,30 @@ def _scrub_log_text(text: str) -> str:
     that logs its overrides or config would otherwise send (#2725).  A
     secret-named ``name=value`` runs to the next `` name=`` on the line, or
     its end: Hydra takes an unquoted value with spaces or commas in it, of
-    which :func:`_scrub_text` filtered only the first word (#2937)."""
+    which :func:`_scrub_text` filtered only the first word (#2937).  A
+    ``name: value`` inside a ``{`` or ``[`` whose value :func:`_scrub_text`
+    filtered already, a Hydra dict's (``{user: root, password: [Filtered]}``),
+    keeps what follows it, the dict's ``}`` (#3102)."""
     lines: list[str] = []
     for line in _scrub_text(text).split("\n"):
         line = _scrub_log_assignments(line)
+        # The brackets open before the match, counted once along the line.
+        depth = 0
+        counted = 0
         for match in _LOG_NAME.finditer(line):
-            if _log_name_is_secret(match.group(1)):
-                line = line[: match.end()] + _FILTERED
-                break
+            if not _log_name_is_secret(match.group(1)):
+                continue
+            if line.startswith(_FILTERED, match.end()):
+                for char in line[counted : match.start()]:
+                    if char in "{[":
+                        depth += 1
+                    elif char in "}]" and depth > 0:
+                        depth -= 1
+                counted = match.start()
+                if depth > 0:
+                    continue
+            line = line[: match.end()] + _FILTERED
+            break
         lines.append(line)
     return "\n".join(lines)
 

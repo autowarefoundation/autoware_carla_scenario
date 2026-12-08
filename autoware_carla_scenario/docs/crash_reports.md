@@ -251,6 +251,12 @@ The rule applies to:
 - the sent `context.json` and `repro.sh`: an argument or override whose key,
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
+  so does a secret-named key of a dict- or list-valued override:
+  `+db={user:root,password:hunter2}` is sent as
+  `+db={user:root,password:[Filtered]}`, and
+  `services=[{name:gh,token:...}]` as `services=[{name:gh,token:[Filtered]}]`
+  (such a value runs to the entry's `,` or the dict's `}`, spaces and all,
+  and the `}` is kept, in the log too; a URL's `name://` is no key) (#3102);
   the sent `repro.sh`, written again from that, says to put the values back;
 - the breadcrumbs' messages, the message of a captured log record, the
   event's exception messages, and the sent `log.txt` and `traceback.txt`

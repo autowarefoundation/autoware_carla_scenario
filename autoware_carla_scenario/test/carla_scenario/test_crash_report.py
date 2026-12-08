@@ -1820,6 +1820,93 @@ def test_a_secret_named_argument_is_filtered(text: str, want: str) -> None:
     assert crash_report._scrub_argument(text) == want
 
 
+#: Dict- and list-valued Hydra overrides holding a secret-named key, and
+#: what is sent of them (#3102).
+_HYDRA_DICT_OVERRIDES = [
+    ("+db={user:root,password:hunter2}", "+db={user:root,password:[Filtered]}"),
+    (
+        "db={user: root, password: hunter2}",
+        "db={user: root, password: [Filtered]}",
+    ),
+    (
+        "services=[{name:gh,token:ghp_SECRET}]",
+        "services=[{name:gh,token:[Filtered]}]",
+    ),
+    (
+        "db={password: correct horse battery, user: root}",
+        "db={password: [Filtered], user: root}",
+    ),
+    ("db={password:'a,b',user:root}", "db={password:[Filtered],user:root}"),
+    ("db={token:{a:1,b:[2,3]},user:root}", "db={token:[Filtered],user:root}"),
+    ("db={password:https://u:p@h/x}", "db={password:[Filtered]}"),
+]
+
+#: Text a Hydra dict's unquoted ``name:`` must leave as it is: no secret
+#: name, a URL, a port, a time (#3102).
+_KEPT_HYDRA_TEXT = [
+    "url=https://x/{a,b}",
+    "{host:example.com:8080}",
+    "db={host:example.com:8080,user:root}",
+    "map={lane_key:k,author:a}",
+    "at 12:30:45, done",
+    "{secret://x}",
+]
+
+
+@pytest.mark.parametrize(("text", "want"), _HYDRA_DICT_OVERRIDES)
+def test_a_secret_key_of_a_dict_valued_override_is_filtered(
+    text: str, want: str
+) -> None:
+    assert crash_report._scrub_argument(text) == want
+    assert crash_report._scrub_log_text("Overrides: " + text) == "Overrides: " + want
+    assert crash_report._scrub_log_text(text + " seed=3") == want + " seed=3"
+
+
+@pytest.mark.parametrize("text", _KEPT_HYDRA_TEXT)
+def test_a_dict_valued_override_without_a_secret_is_kept(text: str) -> None:
+    assert crash_report._scrub_argument(text) == text
+    assert crash_report._scrub_text(text) == text
+    assert crash_report._scrub_log_text(text) == text
+
+
+def test_a_dict_valued_override_is_sent_filtered() -> None:
+    texts = [text for text, _ in _HYDRA_DICT_OVERRIDES]
+    wants = [want for _, want in _HYDRA_DICT_OVERRIDES]
+    context = crash_report._scrubbed_context(
+        {
+            "argv": ["scenario", *texts],
+            "repro": ["scenario", *texts],
+            "overrides": texts,
+        }
+    )
+    assert context["argv"] == ["scenario", *wants]
+    assert context["repro"] == ["scenario", *wants]
+    assert context["overrides"] == wants
+    assert context["repro_filtered"] is True
+    event: dict[str, Any] = {"extra": {"sys.argv": ["scenario", *texts]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == ["scenario", *wants]
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        # Outside a dict, a secret-named `name: value` still runs to the
+        # line's end.
+        ("x: 1,password: a, b", "x: 1,password: [Filtered]"),
+        ("{a:1} ,password: x, y", "{a:1} ,password: [Filtered]"),
+        (
+            "{password: a, user: u} tail",
+            "{password: [Filtered], user: u} tail",
+        ),
+    ],
+)
+def test_a_log_s_name_colon_pair_is_cut_at_the_line_s_end_outside_a_dict(
+    text: str, want: str
+) -> None:
+    assert crash_report._scrub_log_text(text) == want
+
+
 def test_secret_named_pairs_of_the_log_are_sent_filtered_and_written_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
