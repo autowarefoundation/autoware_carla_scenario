@@ -832,10 +832,20 @@ class CollisionCondition(BaseCondition):
         blueprint_library = world.get_blueprint_library()
         sensor_bp = blueprint_library.find("sensor.other.collision")
         sensor = world.spawn_actor(sensor_bp, carla.Transform(), attach_to=ego)
-        self._sensor = sensor
         with self._lock:
             generation = self._generation
-        sensor.listen(lambda data: self._on_sensor_data(data, generation))
+        try:
+            sensor.listen(lambda data: self._on_sensor_data(data, generation))
+        except Exception:
+            # Not kept half attached: a sensor that does not listen would
+            # leave the condition deaf for the run, never attaching again.
+            # The next attempt starts over (#3122); the error still goes up.
+            try:
+                sensor.destroy()
+            except Exception:  # noqa: BLE001 - the listen error is the one raised
+                pass
+            raise
+        self._sensor = sensor
         self._listening = True
         self._ego = ego
 

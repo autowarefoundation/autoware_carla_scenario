@@ -369,7 +369,9 @@ tick has every vehicle held still, before any initial speed: a contact on
 the brake-release ticks is measured from it (at no speed, as the vehicles
 had), one on the first loop tick from the actors as they are, and the tick
 is let go once the first loop tick is kept, so no later contact is measured
-from it. An event with no other tick kept before it (an actor spawned the
+from it. A contact that begins on a brake-release tick and goes on into
+the first loop tick is reported with the speeds of its first contact, the
+held ones, at rest. An event with no other tick kept before it (an actor spawned the
 tick before) is measured from the actors as they are too. A
 collision with map geometry has the speeds (the other's `0`) and no face or
 location. Its `min_relative_speed_kmh` ignores an impact whose relative

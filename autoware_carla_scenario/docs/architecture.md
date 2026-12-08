@@ -266,7 +266,7 @@ The tick loop runs at a fixed 20 Hz (0.05 s per tick) in CARLA synchronous mode.
 After the loop: MetricConditions are judged on the recorded frames.
 ```
 
-No condition is checked before step 13 of the first tick, but the vehicles
+No pass or fail condition is checked before step 13 of the first tick, but the vehicles
 move from the brake-release ticks before the loop (two at 20 Hz): three
 ticks go by before the first check. So just before it releases
 the brakes the runner calls `prepare(world)` on every pass and fail

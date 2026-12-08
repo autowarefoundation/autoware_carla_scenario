@@ -290,6 +290,31 @@ class TestTheRunnerAttachesTheSensorBeforeTheVehiclesMove:
         assert details["relative_speed_magnitude_kmh"] == pytest.approx(36.0)
         assert details["relative_speed_kmh"] == pytest.approx(-36.0)
 
+    def test_a_listen_that_fails_in_prepare_is_retried_on_the_first_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A sensor that could not listen is not kept half attached: the
+        first check attaches another, and the contact latches."""
+        spawn = _World.spawn_actor
+        spawned: list[Any] = []
+
+        def failing_first(self: _World, *args: Any, **kwargs: Any) -> Any:
+            sensor = spawn(self, *args, **kwargs)
+            if not spawned:
+                sensor.listen.side_effect = RuntimeError("stream busy")
+            spawned.append(sensor)
+            return sensor
+
+        monkeypatch.setattr(_World, "spawn_actor", failing_first)
+        collision = CollisionCondition(label="hit", min_relative_speed_kmh=10.0)
+        result, world = _run(tmp_path, [collision], rear_end=12, loops=14)
+        assert len(spawned) == 2
+        spawned[0].destroy.assert_called_once()
+        assert result is not None and not result.passed
+        assert collision.get_details()["relative_speed_magnitude_kmh"] == (
+            pytest.approx(36.0)
+        )
+
     def test_a_wrapped_condition_hears_a_brake_release_contact(
         self, tmp_path: Path
     ) -> None:
@@ -406,6 +431,24 @@ class TestPrepare:
         world.spawned[1].destroy.assert_called_once()
         condition.prepare(world)  # type: ignore[arg-type]
         assert len(world.spawned) == 3
+
+    def test_a_failing_listen_keeps_no_sensor(self) -> None:
+        ego, npc = _actors()
+        world = _UnitWorld(ego, npc)
+        sensor = MagicMock()
+        sensor.listen.side_effect = RuntimeError("stream busy")
+        sensor.destroy.side_effect = RuntimeError("already gone")
+        world.spawn_actor = MagicMock(return_value=sensor)  # type: ignore[method-assign]
+        condition = CollisionCondition(label="hit")
+        # The listen error is the one raised, not the destroy's.
+        with pytest.raises(RuntimeError, match="stream busy"):
+            condition.prepare(world)  # type: ignore[arg-type]
+        assert condition._sensor is None and condition._ego is None
+        assert not condition._listening
+        world.spawn_actor = MagicMock(return_value=MagicMock())  # type: ignore[method-assign]
+        condition.check(world, 0.05)  # type: ignore[arg-type]
+        world.spawn_actor.assert_called_once()
+        assert condition._sensor is not None
 
     def test_without_an_ego_the_first_check_still_looks_for_it(self) -> None:
         ego, npc = _actors()
