@@ -19,6 +19,7 @@ __all__ = [
     "PORT_SLOT_WIDTH",
     "SlotPorts",
     "first_slot",
+    "flyte_first_slot",
     "lock_name",
     "slot_order",
     "watchdog_argv",
@@ -88,6 +89,23 @@ def first_slot(environ: Mapping[str, str], slots: int) -> int:
     except ValueError:
         start = os.getpid()
     return start % slots
+
+
+def flyte_first_slot(batch_dir: str, submission: int, task: int, slots: int) -> int:
+    """The slot a Flyte task tries first: a number made of its batch's
+    directory and its submission, plus its task index, as a SLURM task's is
+    its array job id plus its task id (#3118).
+
+    Not the process id, which each pod's PID namespace makes the same in
+    every pod: the tasks of one ``map_task`` start on consecutive slots.  The
+    number is FNV-1a (32 bits) of ``<batch_dir>:<submission>``, the same in
+    every process, unlike ``hash()``.
+    """
+    key = f"{batch_dir}:{submission}"
+    h = 2166136261
+    for c in key:
+        h = ((h ^ ord(c)) * 16777619) & 0xFFFFFFFF
+    return (h + task) % slots
 
 
 def slot_order(base: int, slots: int, start: int) -> list[tuple[int, int]]:
