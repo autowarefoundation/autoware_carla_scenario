@@ -1161,24 +1161,12 @@ class TrajectoryRun(BaseAction):
             return Pose.from_xyz_yaw(
                 sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
             )
-        from ._path_crossing import _SmoothPath  # noqa: PLC0415
-
         if self._rear_track is None:
             resolved = self._resolved
             assert resolved is not None
-            self._rear_track = _SmoothPath(
-                [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
-                -self._rig_offset,
-            )
+            self._rear_track = rear_axle_track(resolved, self._rig_offset)
         track: _SmoothPath = self._rear_track
-        if track.length <= 0.0 or len(track.points) < 3:
-            yaw = math.radians(sample.yaw)
-            hx, hy = math.cos(yaw), math.sin(yaw)
-        else:
-            _x, _y, hx, hy = track.body_pose(min(max(distance, 0.0), track.length))
-        x = sample.x + self._rig_offset * hx
-        y = sample.y + self._rig_offset * hy
-        return Pose.from_xyz_yaw(x, -y, sample.z, -math.atan2(hy, hx))
+        return rear_axle_pose(track, self._rig_offset, distance, sample)
 
     def _plan(self, here: float) -> "_Plan":
         """The path ahead of *here*, timed on the scenario clock, for the controller."""
@@ -2006,6 +1994,55 @@ def _spread(distances: list[float]) -> list[float]:
             continue
         out.append(distance)
     return out
+
+
+def rear_axle_track(
+    resolved: ResolvedTrajectory,
+    rig_offset: float,
+    start_heading_deg: Optional[float] = None,
+) -> "_SmoothPath":
+    """The track a rear axle *rig_offset* m (negative: behind) from the origin
+    runs along while the origin keeps to *resolved*, for
+    :func:`rear_axle_pose`: from behind its start on the path's first
+    tangent, or on *start_heading_deg* (deg, CARLA's yaw), the heading the
+    vehicle really has there, where given."""
+    from ._path_crossing import _SmoothPath  # noqa: PLC0415
+
+    return _SmoothPath(
+        [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
+        -rig_offset,
+        start_heading_deg,
+    )
+
+
+def rear_axle_pose(
+    track: "_SmoothPath",
+    rig_offset: float,
+    distance: float,
+    sample: TrajectorySample,
+) -> "_Pose":
+    """The controller's pose of a vehicle whose origin is *distance* m along
+    its path, at *sample*: its rig's, the rear axle *rig_offset* m (negative:
+    behind) from the origin, on its own *track* (:func:`rear_axle_track`),
+    heading from the axle to the origin; the origin's own pose for no
+    offset.  A ``FOLLOW`` run's plan (:meth:`TrajectoryRun._rig_pose`) and
+    :class:`~autoware_carla_scenario.traffic.final_approach.FinalApproach`'s
+    are posed so, for a :class:`~autoware_carla_scenario.driver.control.TrajectoryFollower`
+    given the rear axle's pose (``to_local_pose(transform, rig_offset)``)."""
+    from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+
+    if rig_offset == 0.0:
+        return Pose.from_xyz_yaw(
+            sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
+        )
+    if track.length <= 0.0 or (len(track.points) < 3 and not track.has_start_heading):
+        yaw = math.radians(sample.yaw)
+        hx, hy = math.cos(yaw), math.sin(yaw)
+    else:
+        _x, _y, hx, hy = track.body_pose(min(max(distance, 0.0), track.length))
+    x = sample.x + rig_offset * hx
+    y = sample.y + rig_offset * hy
+    return Pose.from_xyz_yaw(x, -y, sample.z, -math.atan2(hy, hx))
 
 
 def _stamped_plan(
