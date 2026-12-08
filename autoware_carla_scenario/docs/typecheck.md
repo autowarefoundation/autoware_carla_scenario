@@ -2761,8 +2761,8 @@ trajectory samples that controller reads -- the trajectory optimiser's stage
 poses and its previous solution at this cycle's stages, the speed and arc
 length ahead of the nearest point its stop handling reads
 (`driver._autoware_lateral_samples`; not `driver.autoware_lateral`, which
-re-exports them), the session, mission and readiness state of the gRPC Autoware bridge -- the
-mission `GetMission` serves and its version, the session each start draws,
+re-exports them), the session, mission and readiness state of the gRPC
+Autoware bridge -- the mission `GetMission` serves and its version, the session each start draws,
 the latched readiness with its refusal of another session's report, the newest
 turn-indicator command, behind their lock (`autoware_bridge._session_state`;
 not `autoware_bridge.grpc_server`, which imports grpc, and holds it and
