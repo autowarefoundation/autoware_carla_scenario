@@ -35,7 +35,16 @@ from typing import Any
 
 from .case_paths import _job_indices as _job_indices
 from .case_paths import _override_label as _override_label
-from .case_paths import display_text, own_file
+from .case_paths import (
+    STALE_MESSAGE,
+    UNSTARTED_MESSAGE,
+    PlannedCase,
+    display_text,
+    own_file,
+    planned_jobs,
+    stale_result,
+    unstarted_jobs,
+)
 from .cases import (
     CaseFiles,
     batch_entries,
@@ -384,6 +393,15 @@ def _job(
     return job_dir(base, date, time, index) if session_type == "multirun" else directory
 
 
+def _case_overrides(job: Path | None, planned: PlannedCase | None) -> list[str]:
+    """The overrides of a multirun or single session's case in *job*: its
+    ``.hydra/overrides.yaml``; for a job its sweep planned and never started
+    (no directory), its plan entry's (#3147)."""
+    if planned is not None and (job is None or not job.is_dir()):
+        return list(planned.overrides)
+    return _hydra_overrides(job) if job is not None else []
+
+
 def session_scenarios(base: Path, session_type: str, date: str, time: str) -> set[str]:
     """The scenarios a multirun or single session ran, named as
     :func:`load_results` names them (each case's :attr:`CaseResult.scenario`),
@@ -394,9 +412,11 @@ def session_scenarios(base: Path, session_type: str, date: str, time: str) -> se
     if session_type == "batch" or directory is None or not directory.is_dir():
         return set()
     out: set[str] = set()
-    for index in _job_indices(directory, session_type):
+    planned = planned_jobs(directory) if session_type == "multirun" else {}
+    for index in _job_indices(directory, session_type, planned):
         job = _job(base, directory, session_type, date, time, index)
-        label = _override_label(_hydra_overrides(job)) if job is not None else None
+        overrides = _case_overrides(job, planned.get(index))
+        label = _override_label(overrides)
         if label is None:
             files = case_files(base, session_type, date, time, index)
             label = display_text(files.stem) if files else "unknown"
@@ -448,10 +468,15 @@ def load_results(
                 )
             )
     else:
+        # A multirun session's sweep plan: the jobs it lists that never
+        # started are pending cases, as a batch's cases it has not run are
+        # (#1831, #3147).
+        planned = planned_jobs(directory) if session_type == "multirun" else {}
+        unstarted = set(unstarted_jobs(directory, planned))
         jobs: list[tuple[int, list[str]]] = []
-        for index in _job_indices(directory, session_type):
+        for index in _job_indices(directory, session_type, planned):
             job = _job(base, directory, session_type, date, time, index)
-            jobs.append((index, _hydra_overrides(job) if job is not None else []))
+            jobs.append((index, _case_overrides(job, planned.get(index))))
         # A case is told apart from the others by its sweep's overrides, not
         # by the session's command line (the Run panel's extra overrides, a
         # CLI multirun's fixed ones): two sessions that differ only there
@@ -460,6 +485,17 @@ def load_results(
         for index, overrides in jobs:
             files = case_files(base, session_type, date, time, index)
             document = _own_json(files.result) if files else None
+            message = ""
+            stale = False
+            plan = planned.get(index)
+            if index in unstarted:
+                # Planned, never started: no directory (#3147).
+                message = UNSTARTED_MESSAGE
+            elif files is not None and stale_result(files.result, plan):
+                # An earlier sweep's result, not this one's (#2922).
+                document = None
+                message = STALE_MESSAGE
+                stale = True
             # No result to read yet (a job still running, or one that
             # crashed): pending, as the session pages count it
             # (cases.has_result), not an error (#2543).
@@ -468,6 +504,10 @@ def load_results(
             label = _override_label(overrides) or (
                 display_text(files.stem) if files else "unknown"
             )
+            if stale:
+                # None of the earlier sweep's files is this case's: neither
+                # its coverage (the ODD views) nor its trajectory's metrics.
+                files = None
             out.append(
                 CaseResult(
                     index=index,
@@ -475,7 +515,7 @@ def load_results(
                     passed=_passed(result.get("passed")),
                     errored=False,
                     elapsed_seconds=_seconds(result.get("elapsed_seconds")),
-                    message=str(result.get("message") or ""),
+                    message=str(result.get("message") or message),
                     overrides=[
                         o
                         for o in overrides

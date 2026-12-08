@@ -2073,7 +2073,9 @@ class TestSweepPlan:
 
         self._sweep(tmp_path)
         write_sweep_plan(
-            tmp_path, [(tmp_path / str(i), [f"+case={i}", "+new"]) for i in (2, 3, 4)]
+            tmp_path,
+            [(tmp_path / str(i), [f"+case={i}", "+new"]) for i in (2, 3, 4)],
+            [tmp_path / "0", tmp_path / "1"],
         )
         jobs = read_sweep_plan(tmp_path / "sweep_plan.json")
         assert [(j.name, o) for j, o in jobs] == [
@@ -2086,6 +2088,55 @@ class TestSweepPlan:
         # Relative to the plan: a sweep directory moved whole keeps its plan.
         data = json_module.loads((tmp_path / "sweep_plan.json").read_text())
         assert [j["dir"] for j in data["jobs"]] == ["0", "1", "2", "3", "4"]
+
+    def test_a_sweep_planned_again_without_resuming_drops_the_earlier_jobs(
+        self, tmp_path: Path
+    ) -> None:
+        """#3146: a new sweep of 2 jobs into the directory of one of 5 that
+        stopped after job 2 plans its own jobs alone: run to the end, it is
+        judged, not refused for the earlier sweep's jobs 2-4."""
+        from autoware_carla_scenario.gate.sweep_plan import (
+            read_sweep_plan,
+            write_sweep_plan,
+        )
+
+        self._sweep(tmp_path, killed=False)
+        assert len(unrecorded_cases(tmp_path)) == 1
+        write_sweep_plan(tmp_path, [(tmp_path / str(i), ["+b"]) for i in range(2)])
+        jobs = read_sweep_plan(tmp_path / "sweep_plan.json")
+        assert [(j.name, o) for j, o in jobs] == [("0", ["+b"]), ("1", ["+b"])]
+        # Both jobs run again, replacing the earlier run's outputs.
+        for i in range(2):
+            job = tmp_path / str(i)
+            for stale in job.iterdir():
+                stale.unlink()
+            _write(job, "App", _record(gate={"min_success_rate": 0.5}))
+        assert unrecorded_cases(tmp_path) == []
+        assert main([str(tmp_path)]) == EXIT_PASSED
+
+    def test_a_resume_that_expands_to_fewer_jobs_drops_those_past_its_end(
+        self, tmp_path: Path
+    ) -> None:
+        """#3146: a ``--resume-from 2`` rerun of a sweep that now has 3 jobs
+        keeps job 0, which it skips, and drops the earlier plan's jobs 3-4,
+        which the sweep no longer has."""
+        from autoware_carla_scenario.gate.sweep_plan import (
+            read_sweep_plan,
+            write_sweep_plan,
+        )
+
+        self._sweep(tmp_path)
+        write_sweep_plan(
+            tmp_path,
+            [(tmp_path / str(i), [f"+case={i}", "+new"]) for i in (1, 2)],
+            [tmp_path / "0"],
+        )
+        jobs = read_sweep_plan(tmp_path / "sweep_plan.json")
+        assert [(j.name, o) for j, o in jobs] == [
+            ("0", ["+case=0"]),
+            ("1", ["+case=1", "+new"]),
+            ("2", ["+case=2", "+new"]),
+        ]
 
     def test_a_job_outside_the_sweep_directory_is_written_absolute(
         self, tmp_path: Path

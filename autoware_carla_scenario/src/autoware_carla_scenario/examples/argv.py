@@ -61,20 +61,65 @@ def _is_glob_pattern(value: str) -> bool:
     return is_scenario_glob(value)
 
 
-def _extract_scenario_override(argv: list[str]) -> tuple[str | None, list[str]]:
+#: The exit status of a bad ``--resume-from`` or ``--resume-into`` or of a
+#: repeated ``scenario=``: a usage error, refused before anything runs
+#: (docs/usage.md, "Exit Codes").
+_USAGE_EXIT_CODE = 2
+
+
+def _repeated_scenario_message(values: list[str], *, hydra_list: bool) -> str:
+    """The ``Error:`` line for ``scenario=`` given with each of *values*,
+    which are not all the same (:func:`_extract_scenario_override`).
+
+    It points to one ``scenario=`` that selects them all: a glob (no brace
+    lists: :func:`is_scenario_glob` reads ``*``, ``?`` and ``[``), or, with
+    *hydra_list*, a Hydra list with ``--multirun`` too -- only where one is
+    read: a ``scenario`` run through Hydra, not ``scenario-check``,
+    ``scenario-expand`` or a ``launcher=slurm`` (``flyte``) batch.
+    """
+    given = ", ".join(f"scenario={value}" for value in values)
+    alternative = ", or a Hydra list: --multirun scenario=a,b" if hydra_list else ""
+    return (
+        f"Error: scenario= is given more than once ({given}), and only one "
+        "would be used: name the scenarios in one scenario= argument -- a glob "
+        "that matches them all, such as scenario='cut_in/*' or "
+        f"scenario='**/left'{alternative}"
+    )
+
+
+def _extract_scenario_override(
+    argv: list[str], *, hydra_list: bool = False
+) -> tuple[str | None, list[str]]:
     """Parse *argv* to extract the ``scenario=…`` value.
+
+    ``scenario=`` given more than once with different values is a usage
+    error: an ``Error:`` line naming every value, and exit 2 (#3144).  Only
+    one of them could be used, so the others would be dropped without a
+    word -- ``scenario-check`` would check one scenario and exit 0.  The
+    same value given again is the one scenario.  ``+scenario=`` and
+    ``++scenario=`` are no ``scenario=``: they are left among the overrides.
+    *hydra_list* says whether the error may suggest a Hydra list
+    (``--multirun scenario=a,b``) too: only where one is read
+    (:func:`_repeated_scenario_message`).
 
     Returns:
         A 2-tuple of ``(scenario_value, remaining_overrides)``.
         *scenario_value* is ``None`` when no ``scenario=`` argument is found.
     """
-    scenario_value: str | None = None
+    values: list[str] = []
     remaining: list[str] = []
     for arg in argv[1:]:  # skip argv[0] (program name)
         if arg.startswith("scenario="):
-            scenario_value = arg[len("scenario=") :]
+            value = arg[len("scenario=") :]
+            if value not in values:
+                values.append(value)
         else:
             remaining.append(arg)
+    if len(values) > 1:
+        message = _repeated_scenario_message(values, hydra_list=hydra_list)
+        print(message, file=sys.stderr)  # noqa: T201
+        sys.exit(_USAGE_EXIT_CODE)
+    scenario_value: str | None = values[0] if values else None
     return scenario_value, remaining
 
 
@@ -90,11 +135,6 @@ def _case_labels(cases: list[BatchCase]) -> list[str]:
         seen[name] = seen.get(name, 0) + 1
         labels.append(f"{name}#{seen[name]}" if totals[name] > 1 else name)
     return labels
-
-
-#: The exit status of a bad ``--resume-from``: a usage error, refused before
-#: anything runs (docs/usage.md, "Exit Codes").
-_USAGE_EXIT_CODE = 2
 
 
 def _resume_from_value(text: str) -> int:

@@ -12,6 +12,8 @@
 - #2612: a batch naming two canvas files, a missing canvas, the flags a run
   reads under ``--help``, a failed ``~`` deletion, a glob matching nothing,
   ``--no-wait`` without SLURM and a launcher selected in a single run's config.
+- #3144: ``scenario=`` given more than once with different values, of which
+  only one would run.
 """
 
 from __future__ import annotations
@@ -59,6 +61,52 @@ def _main(
     except SystemExit as exc:
         return exc.code, calls
     return None, calls
+
+
+# ---------------------------------------------------------------------------
+# scenario= given more than once (#3144)
+# ---------------------------------------------------------------------------
+
+
+# A Hydra list is suggested only where one runs: a SLURM or Flyte batch reads
+# `scenario=a,b` as one name and refuses it.
+@pytest.mark.parametrize(
+    ("argv", "lists"),
+    [
+        (["scenario=cut_in/left", "scenario=lane_change/left"], True),
+        (["scenario=intersection_passing/*", "scenario=lane_change/*"], True),
+        (["--multirun", "scenario=cut_in/left", "scenario=lane_change/left"], True),
+        (
+            ["scenario=cut_in/left", "launcher=slurm", "scenario=lane_change/left"],
+            False,
+        ),
+        (
+            ["--multirun", "scenario=a", "+launcher.type=flyte", "scenario=b"],
+            False,
+        ),
+    ],
+)
+def test_a_repeated_scenario_argument_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, argv: list[str], lists: bool
+) -> None:
+    code, calls = _main(monkeypatch, argv)
+    assert code == 2
+    assert calls == []
+    err = capsys.readouterr().err
+    assert "Error: scenario= is given more than once (" in err
+    assert "scenario='**/left'" in err
+    assert ("--multirun scenario=a,b" in err) is lists
+
+
+def test_a_hydra_list_of_scenarios_still_reaches_hydra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    argv = ["--multirun", "scenario=cut_in/left,lane_change/left"]
+    code, calls = _main(
+        monkeypatch, argv, _select_backend_client=lambda first, remaining: None
+    )
+    assert code is None
+    assert calls == [("hydra", ["scenario", *argv])]
 
 
 # ---------------------------------------------------------------------------

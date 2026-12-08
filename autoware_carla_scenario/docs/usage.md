@@ -37,7 +37,8 @@ Runs autonomous driving scenario tests in CARLA. Uses [Hydra](https://hydra.cc/)
 
 ### How It Works
 
-1. Parses the `scenario=...` argument (supports glob patterns for batch execution)
+1. Parses the `scenario=...` argument (supports glob patterns for batch
+   execution; one `scenario=` only, see below)
 2. Composes a Hydra config from map, server, ego, entity, and scenario configs
 3. Type-checks the scenario with ty and refuses it if it does not pass
    ([Static Check](typecheck.md); `typecheck=off` skips it)
@@ -106,6 +107,17 @@ uv run scenario scenario='*/*'
 # Run every lane-change scenario, however deep below lane_change/
 uv run scenario scenario='lane_change/**'
 ```
+
+`scenario=` names the scenarios once: given more than once with different
+values (`scenario=cut_in/left scenario=lane_change/left`), it is refused with
+`Error: scenario= is given more than once (...)` and exit 2, rather than
+running one of them (#3144). Select them with one glob that matches them all
+(`scenario='**/left'`; brace lists such as `'{a,b}'` are not read), or with
+Hydra's own list, `--multirun scenario=cut_in/left,lane_change/left` (not
+with `launcher=slurm` or `flyte`, whose batch reads the list as one name),
+which runs each scenario once as configured, while a glob batch with
+`--multirun` runs every case of each scenario's sweep. `scenario-check` and
+`scenario-expand` refuse a repeated `scenario=` alike.
 
 The pattern is matched as `scenario/{pattern}.yaml` under each config
 directory: `*` stays within one path component, and a `**` component crosses
@@ -694,14 +706,20 @@ plan, `sweep_plan.json`, into the sweep directory (`hydra.sweep.dir`): each
 case's job directory and overrides. `scenario-gate` counts a planned case
 that left no gate record, no marker and no result as one that never ran, so
 a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. A sweep
-run again into the same directory (with `--resume-from` too) merges its plan
-into the one there, keeping the cases it skips. Each entry records when it
-was planned, and a marker, record or result older than that is an earlier
+run again into the same directory replaces the plan there; with
+`--resume-from` it keeps the entries of the cases it skips and, like a sweep
+without it, drops every other earlier case (#3146). Each entry records when
+it was planned, and a marker, record or result older than that is an earlier
 sweep's: a case the rerun never reached counts as never run (#2922). The
 time is the plan file's, on the file system's clock; a clock stepping back,
 or a file system whose clients set the times (NFS with skew, Lustre), can
 only make a case that ran count as never run, which refuses the set. The
-viewer lists the job directories and ignores the plan. Hydra's basic
+viewer reads the plan too: a planned case that left no job directory, or
+whose result is older than its entry, is listed without a result (pending)
+(#3147). An entry whose directory is not a numbered job directory of the
+sweep (`<sweep>/<n>`; a custom `hydra.sweep.subdir`) is not listed, as the
+viewer lists no such job, and a plan that cannot be read is ignored, the
+job directories alone counted. Hydra's basic
 sweeper creates each job directory only as it reaches the case and writes
 no plan: a basic sweep killed mid-run leaves no trace of the cases it never
 reached
@@ -790,8 +808,10 @@ a constraint or binding that does not parse, constraints for more than one
 key, a Lanelet2 map that is missing, unreadable or cannot be resolved (a
 `map.directory` that does not exist, a `map.source` that cannot be fetched or
 whose map cache root is not a directory), ...: `Error: <scenario>: <why>` (`HYDRA_FULL_ERROR=1` shows its traceback
-instead). As for `scenario`, the last `scenario=` wins when it is
-given more than once.
+instead). As for `scenario` and `scenario-check`, a `scenario=` given more
+than once with different values is refused: `Error: scenario= is given more
+than once (...)` and exit 2 (#3144). Name the scenarios with one glob instead
+(`scenario='cut_in/*'`, `scenario='**/left'`).
 
 As with `scenario`, `scenario=` may be a glob. Each scenario it matches is
 expanded with the same overrides and printed as its own JSON object, one per
@@ -2281,7 +2301,7 @@ driver ending the run is `driver`, and a case that raised on every attempt is
 |------|---------|
 | 0 | All scenarios passed |
 | 1 | One or more scenarios failed or errored, or configuration/runtime error (a batch refusing a config value a case would refuse prints `Error: <case>: <key> ...` before anything is built; so does a batch whose cases name two `canvas.config` files, and a single run whose scenario's config sets `launcher.type`, which only a glob batch reads) |
-| 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
+| 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, `scenario=` given more than once with different values, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
 | 130, 143 | Stopped by Ctrl-C (130) or `SIGTERM` (143), after the run stopped what it started (its CARLA server, its Autoware stack); a sweep first stops the case it is running. Ctrl-C prints `scenario: interrupted` rather than a traceback, and the process still dies by `SIGINT`, as Python's own does, so a parent sees the signal (a shell's 130) |
 
 The same codes hold however the cases run: a single run, a glob batch, a
@@ -2615,7 +2635,10 @@ The session list and a session's page count a session's cases the same way
 - **passed**: its result's `passed` is `true`;
 - **without a result** (*pending* on the session list): it has no result to
   read -- a multirun job's or a single run's result file is missing or
-  unreadable (a job still running, or one that crashed), a batch lists it as
+  unreadable (a job still running, or one that crashed), a lanelet sweep's
+  plan (`sweep_plan.json`) lists the job but it never started, or its result
+  is an earlier sweep's (older than its plan entry), as `scenario-gate`
+  counts it (#3147), a batch lists it as
   pending, or it is a SLURM case without an outcome yet or with a stale one,
   as `scenario-slurm status` and the SLURM panel count it;
 - **failed**: every other case, a result whose `passed` is `false` or no
