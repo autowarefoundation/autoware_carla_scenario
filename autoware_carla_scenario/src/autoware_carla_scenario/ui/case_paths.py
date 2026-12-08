@@ -41,6 +41,11 @@ from ..run_outputs import (
     TRAJECTORY_SUFFIX,
 )
 
+# How a text is shown, its lone surrogates replaced (#2767): the checked
+# value_text's, re-exported here, so that an application that must not import
+# the viewer shows a file name as the viewer does.
+from ..value_text import display_text
+
 __all__ = [
     "INDEX_DIGITS",
     "MAX_INDEX",
@@ -184,20 +189,6 @@ def own_file(path: Path) -> bool:
         return not path.is_symlink() and path.is_file()
     except OSError:
         return False
-
-
-def display_text(text: str) -> str:
-    """*text* with each lone surrogate replaced by U+FFFD, to be shown.
-
-    A file name that is not UTF-8 reads as a stem holding surrogate escapes
-    (``os.fsdecode``), and ``json.loads`` reads ``"\\udce9"`` as a lone
-    surrogate (what ``json.dumps`` writes of such a name); neither can be
-    encoded as UTF-8, so a page showing one failed (#2767). Only what is
-    shown is replaced: a stem a path is built with stays as it was read, so
-    that the path still names the file."""
-    if text.isascii():
-        return text
-    return "".join(["\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in text])
 
 
 def job_dir(base: Path, date: str, time: str, index: int) -> Optional[Path]:
