@@ -26,8 +26,9 @@ Scenarios that draw from one ODD (``sweep.odd_sample``) go on from each
 other's draws, as in a batch, so a scenario's listing in a glob can differ
 from its listing alone: each is the cases the batch run of the same glob runs.
 
-As for ``scenario`` (and Hydra), the last ``scenario=`` wins when it is
-given more than once.
+As for ``scenario`` and ``scenario-check``, ``scenario=`` given more than
+once with different values is refused with an ``Error:`` line naming them
+and exit 2 (#3144): name the scenarios with one glob instead.
 
 Of ``scenario``'s flags, ``--multirun`` (``-m``) is taken and ignored: the
 listing is the cases a ``--multirun`` batch runs, with it or without.  Any
@@ -101,8 +102,8 @@ def _main(argv: list[str] | None) -> int:
         stream=sys.stderr,
         format="%(levelname)s %(name)s: %(message)s",
     )
-    # Parsed as `scenario` parses it: the last `scenario=` wins, as in Hydra,
-    # and none of them is passed on as an override.
+    # Parsed as `scenario` parses it: a repeated `scenario=` is refused
+    # (exit 2), and it is not passed on as an override.
     scenario, overrides = _extract_scenario_override(["scenario-expand", *args])
     if not scenario:
         print(

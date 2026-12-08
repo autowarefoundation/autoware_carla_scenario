@@ -47,7 +47,9 @@ The exit status is:
   `scenario.name`, which no scenario is registered under (both are found
   before ty is looked for);
 - **2** when it could not check: ty is not installed, no config matches
-  `scenario=` (the message lists the configs), or an override names a key the
+  `scenario=` (the message lists the configs), `scenario=` is given more
+  than once with different values (only one would be checked: name them
+  with one glob, `scenario='**/left'`; #3144), or an override names a key the
   config does not have (`scenario.timout_seconds=3` is reported with the
   closest key; `+key=value` adds a new one; `HYDRA_FULL_ERROR=1` shows the
   traceback). A config the check could not check at all
@@ -147,6 +149,20 @@ mypy would take site-packages for the user's own code and stop on its
 mypy names each copy after the search path it lies under
 (`--explicit-package-bases`), as Python imports it, so a scenario package
 without `__init__.py` (a namespace package) is checked like a regular one.
+
+mypy keeps one cache for every check, under
+`$XDG_CACHE_HOME/autoware_carla_scenario/mypy` (`~/.cache/...`), so a check
+of a scenario whose modules have not changed takes a fraction of a second
+instead of several seconds (it follows the framework's imports). The cache is
+keyed by module name, and mypy replays an unchanged module's findings with
+the path as it printed it when they were cached: relative to its cwd (the
+check's scratch directory) if the file was under it, otherwise absolute --
+another check's scratch directory, removed since, or the same package in
+another checkout (#3137). So the named modules are checked as copies under
+`acs-mypy-src` and a reported path is read relative to that directory, which
+the module's name alone decides; the generated driver lies in mypy's cwd, so
+its cached relative path is the same in every check. A finding names this
+check's file whichever check cached it.
 
 When mypy stops without checking anyway -- it exits with a status other than
 0 or 1, or with 1 and no located error -- the check says so with a warning
