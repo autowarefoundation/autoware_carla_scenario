@@ -39,14 +39,15 @@ _MERGE_TAG = "tag:yaml.org,2002:merge"
 #: ``0o`` octal and ``0x`` hexadecimal.  No underscores, no ``0b``, no YAML 1.1
 #: octal (``010`` is 8 there) and no sexagesimal (``1:30`` is 90 there).
 _INT_PATTERN = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
-#: YAML 1.1's floats without the sexagesimal form (``1:30.5``) and without
-#: underscores, which YAML 1.2 does not have either.  The exponent still needs
-#: a dot and a sign (``1.0e+3``), as in YAML 1.1: a plain ``1e3`` stays text,
-#: which is what the dumper (1.1's resolvers) assumes when it writes one
-#: unquoted.
+#: YAML 1.2's core-schema floats: a dot, an exponent or both, the exponent's
+#: sign optional (``1e3``, ``2e-3``, ``5E2``, ``1.0e+3``, ``.5``, ``1.``), as
+#: OmegaConf reads them, so a sweep value reads the same in a document as in a
+#: Hydra config -- except with underscores (``1_0e3``), which OmegaConf reads
+#: as a number and this pattern leaves text.  No sexagesimal form
+#: (``1:30.5``) and no underscores, which YAML 1.1 has and YAML 1.2 does not.  A plain integer matches too, but
+#: :data:`_INT_PATTERN` is tried first.
 _FLOAT_PATTERN = re.compile(
-    r"""^(?:[-+]?[0-9]+\.[0-9]*(?:[eE][-+][0-9]+)?
-    |\.[0-9]+(?:[eE][-+][0-9]+)?
+    r"""^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?
     |[-+]?\.(?:inf|Inf|INF)
     |\.(?:nan|NaN|NAN))$""",
     re.X,
@@ -77,7 +78,11 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     so ``road_id: 010`` reached the run as ``"8"``, ``lanelet_id: 0123`` as
     83 and ``1:30`` as 90; here ``010`` is 10 and ``1:30`` is text, and so is
     a sexagesimal float (``1:30.5``) and a number written with underscores or
-    ``0b``.  Nulls and timestamps resolve as before.
+    ``0b``.  Floats are YAML 1.2's as well: an exponent needs neither a dot
+    nor a sign, so ``1e1`` is 10.0, as OmegaConf reads it, where YAML 1.1 read
+    it as text -- which reached a sweep's ``values`` unconverted.  Underscores
+    are the exception: OmegaConf reads ``1_0e3`` as a number, this loader as
+    text.  Nulls and timestamps resolve as before.
 
     A mapping that names a key twice is refused (#2771) with a
     :class:`DuplicateKeyError` that gives both places' lines and columns: PyYAML
@@ -157,15 +162,18 @@ DocumentLoader.add_constructor(_INT_TAG, DocumentLoader.construct_yaml_int)
 
 class DocumentDumper(_SafeDumper):  # type: ignore[misc,valid-type]
     """PyYAML's safe dumper, quoting the strings :class:`DocumentLoader` reads
-    as integers.
+    as integers or floats.
 
     The dumper quotes a string its resolvers -- YAML 1.1's -- would read as
-    something else, but YAML 1.2 reads a few strings 1.1 does not as integers:
-    ``09`` and ``0o17``.  Written plain, they would come back as 9 and 15.
+    something else, but YAML 1.2 reads a few strings 1.1 does not as numbers:
+    ``09``, ``0o17`` and ``1e3``.  Written plain, they would come back as 9,
+    15 and 1000.0.  A float is written as PyYAML writes it, with a dot before
+    any exponent (``1.0e-07``), which both rule sets read as a float.
     """
 
 
 DocumentDumper.add_implicit_resolver(_INT_TAG, _INT_PATTERN, list("-+0123456789"))
+DocumentDumper.add_implicit_resolver(_FLOAT_TAG, _FLOAT_PATTERN, list("-+0123456789."))
 
 
 #: How deep a document read by :func:`load_yaml` may nest its mappings and
@@ -196,7 +204,7 @@ def load_yaml(text: str) -> Any:
     """Return the YAML *text* as Python data, read as a document is read.
 
     See :class:`DocumentLoader`: only ``true`` / ``false`` are booleans,
-    integers are YAML 1.2's, and a mapping may not repeat a key.
+    integers and floats are YAML 1.2's, and a mapping may not repeat a key.
 
     Raises:
         yaml.YAMLError: If *text* is not YAML, repeats a key in a mapping

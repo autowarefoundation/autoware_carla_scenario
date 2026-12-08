@@ -1165,9 +1165,10 @@ case's `quantities`, which the flaky search moves). A condition the ODD only
 measures -- bound to a probe or a measure of its own, with no knob
 (`rainfall_rate: {probe: my_package.probes:rain_rate_mm_h}`) -- sets nothing:
 no case writes CARLA's rain, fog, wind or sky for it, so the scenario
-config's weather stands; nor does a case write a field that reads it beside
-a condition the ODD draws -- CARLA's cloudiness, which reads the sky and the
-rain, with the rainfall rate drawn and the cloud cover only measured, or the
+config's weather stands; nor does a case write a field that reads it, or a
+condition the ODD has no attribute of, beside a condition the ODD draws --
+CARLA's cloudiness, which reads the sky and the rain, with the rainfall rate
+drawn and the cloud cover only measured or not in the ODD at all, or the
 other way round -- which the runner works out from the config's
 (#2826). A config that names a
 condition gets the rest at its median

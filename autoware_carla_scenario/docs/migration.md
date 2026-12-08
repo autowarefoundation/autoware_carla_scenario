@@ -56,7 +56,7 @@ run's) still draw identically: give each its own `label` to draw apart.
 There is nothing to change in a config or a scenario; re-run a seed whose
 traffic a result was compared against to get its new reference.
 
-## Scenario documents read integers as YAML 1.2
+## Scenario documents read integers and floats as YAML 1.2
 
 A scenario document reads integers as YAML 1.2 does (#2771,
 [Save Draft vs Export Wheelhouse](scenario_editor.md#save-draft-vs-export-wheelhouse)):
@@ -64,6 +64,13 @@ an unquoted all-digit value with a leading zero, such as `09` or `0123`, is
 now a decimal integer, where YAML 1.1 read it as text (`09`) or octal
 (`0123` is 83), so a text parameter loses the leading zero; quote such values
 (`'09'`).
+
+Floats are YAML 1.2's too: an exponent without a dot or a sign, such as `1e1`,
+`2e-3` or `5E2`, is now a number (10.0, 0.002, 500.0), where YAML 1.1 read it
+as text, and a sweep's `values` refused it as not a number. A text value
+spelled that way, such as an id `1e3`, must now be quoted (`'1e3'`). The editor
+quotes such text from this release on, but drafts saved before it may hold it
+unquoted; quote it.
 
 A mapping that gives a key twice -- a second `trigger:` or `fail:`, which
 YAML 1.1 readers let replace the first without a word -- is now refused with
