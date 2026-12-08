@@ -503,6 +503,13 @@ _MAP_FEATURES = (
     "scenario reads the route's lanelets (lanelets, junction_way()) instead"
 )
 
+_RUN_PREPARE = (
+    "what the runner calls once, just before it releases the vehicles, to "
+    "let a condition attach a sensor before anything moves (#3122); a "
+    "scenario never calls it, and a condition that overrides it needs no "
+    "declaration in the model to do so"
+)
+
 _RUN_CLEANUP = (
     "what the runner's cleanup calls once the run is over, to stop and "
     "destroy a sensor a condition started listening through its own handle "
@@ -604,6 +611,7 @@ NOT_MODELLED_MEMBERS: dict[str, dict[str, str]] = {
     "BaseCondition": {
         **_members("get_details to_summary_dict", _CONDITION_DETAILS),
         "close": _RUN_CLEANUP,
+        "prepare": _RUN_PREPARE,
     },
     "BaseScenario": {
         "close_conditions": _RUN_CLEANUP,

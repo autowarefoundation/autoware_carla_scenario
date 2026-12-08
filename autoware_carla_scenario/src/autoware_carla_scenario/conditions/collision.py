@@ -206,9 +206,12 @@ class CollisionCondition(BaseCondition):
     """Fail condition that triggers when the ego vehicle collides with anything.
 
     Uses the CARLA ``sensor.other.collision`` sensor attached to the ego vehicle
-    (identified by ``role_name == EGO_ROLE_NAME``).  The sensor is attached lazily on the
-    first call to :meth:`check` so that it works even when the ego vehicle is
-    spawned after the condition is registered.
+    (identified by ``role_name == EGO_ROLE_NAME``).  The runner attaches it in
+    :meth:`prepare`, once the ego has spawned and just before the brakes that
+    held every vehicle still come off, so a contact on the brake-release tick
+    or the tick loop's first is heard (#3122).  A condition checked outside
+    the runner, never prepared, attaches it on its first call to :meth:`check`
+    instead (lazily: the ego may spawn after the condition is registered).
 
     By default it fires on a collision with *anything*, which is the honest
     reading of "did the ego crash" but a poor pass/fail assertion in a scenario
@@ -233,9 +236,12 @@ class CollisionCondition(BaseCondition):
     and :meth:`check` measures it on the main thread from the last tick kept
     before the event's frame, the boxes swept along their motion to the
     instant they first touch
-    (:func:`~autoware_carla_scenario.impact.first_contact`).  An event with no
-    tick kept before it (the other actor spawned the tick before, the
-    collision in the first tick) is measured from the actors as they are.
+    (:func:`~autoware_carla_scenario.impact.first_contact`).  The first tick
+    is kept where the sensor is attached: in :meth:`prepare`, the last tick
+    before the vehicles are released.  An event with no tick kept before it
+    (the other actor spawned the tick before; with a lazily attached sensor,
+    a collision in the tick it was attached on) is measured from the actors
+    as they are.
     Its details say what it found -- Euro NCAP's impact measurements:
 
     * ``ego_speed_mps`` and ``ego_speed_kmh``: the ego's speed (*Vimpact*);
@@ -800,6 +806,29 @@ class CollisionCondition(BaseCondition):
         sensor.listen(lambda data: self._on_sensor_data(data, generation))
         self._listening = True
         self._ego = ego
+
+    def prepare(self, world: "carla.World") -> None:
+        """Attach the collision sensor and keep the actors' current tick,
+        before the vehicles are released (:meth:`BaseCondition.prepare`).
+
+        What :meth:`check` does on its first call, done before the
+        brake-release tick and the tick loop's first, so a contact on either
+        is heard and measured from the tick kept here (#3122).  Nothing when
+        the sensor is already attached, the condition is closed or the ego
+        is not there yet; :meth:`check` then keeps looking for it as it would
+        have, its rate limit and the neighbours' listing left as they were.
+        """
+        if self._sensor is not None or self._closed or self._collided:
+            return
+        self._try_attach_sensor(world, 0.0)
+        # The first check looks for the ego again, and lists the actors near
+        # it again (one a pre-tick action spawns on the first tick): neither
+        # waits out _ATTACH_RETRY_INTERVAL from here.
+        self._last_attach_attempt = -math.inf
+        if self._sensor is None:
+            return
+        self._record_tick(world, 0.0)
+        self._neighbours_read_at = -math.inf
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a failure result if the ego vehicle has collided.
