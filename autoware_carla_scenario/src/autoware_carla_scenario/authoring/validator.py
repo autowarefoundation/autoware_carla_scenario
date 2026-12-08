@@ -3707,35 +3707,66 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 "A route pose is",
             )
 
-    for root in document.condition_roots():
-        for node in root.walk():
-            if node.type in ("place_clear", "distance") and node.params.get(
-                "route_pose"
-            ):
-                route_rows(
-                    node.id, node.id, node.params.get("route_pose"), "A route pose is"
-                )
+    conditions = _condition_nodes(document)
+    for path, node in conditions:
+        if node.type in ("place_clear", "distance") and node.params.get("route_pose"):
+            route_rows(
+                f"{path}.route_pose",
+                node.id,
+                node.params.get("route_pose"),
+                "A route pose is",
+            )
 
-    for root in document.condition_roots():
-        for node in root.walk():
-            if node.type != "route_progress":
-                continue
-            if route is None:
-                out.error(
-                    node.id,
-                    "Route progress is measured on the scenario's route, and "
-                    "this scenario has no route search.",
-                    node.id,
-                )
-                continue
-            problem = anchor_problem(node.params.get("anchor"), segments, junctions)
-            if problem is not None:
-                out.error(node.id, f"Route progress: {problem}.", node.id)
-                continue
-            unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
-            if unasked is not None:
-                out.warn(node.id, f"Route progress: {unasked}.", node.id)
-            _check_route_progress_bounds(out, node, route)
+    for path, node in conditions:
+        if node.type != "route_progress":
+            continue
+        if route is None:
+            out.error(
+                path,
+                "Route progress is measured on the scenario's route, and "
+                "this scenario has no route search.",
+                node.id,
+            )
+            continue
+        problem = anchor_problem(node.params.get("anchor"), segments, junctions)
+        if problem is not None:
+            out.error(f"{path}.anchor", f"Route progress: {problem}.", node.id)
+            continue
+        unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
+        if unasked is not None:
+            out.warn(f"{path}.anchor", f"Route progress: {unasked}.", node.id)
+        _check_route_progress_bounds(out, path, node, route)
+
+
+def _condition_nodes(
+    document: ScenarioDocument,
+) -> "list[tuple[str, ConditionNode]]":
+    """Every condition node in *document* with its dotted path (#3156).
+
+    The trees :meth:`ScenarioDocument.condition_roots` returns -- each
+    action's trigger and waypoint conditions, then the assertions -- walked
+    as :func:`_node_ids` walks them, so an issue about a condition is
+    reported at the path the rest of the validator uses for it
+    (``assertions.fail[2]``), its id going in ``object_id``.
+    """
+    found: "list[tuple[str, ConditionNode]]" = []
+
+    def walk(path: str, node: ConditionNode) -> None:
+        found.append((path, node))
+        for index, child in enumerate(node.children):
+            walk(f"{path}.children[{index}]", child)
+
+    for index, action in enumerate(document.actions):
+        path = f"actions[{index}]"
+        if action.trigger is not None:
+            walk(f"{path}.trigger", action.trigger)
+        for gate_index, gate in enumerate(action.advance_conditions):
+            walk(f"{path}.advance_conditions[{gate_index}].condition", gate.condition)
+    for index, condition in enumerate(document.assertions.pass_conditions):
+        walk(f"assertions.pass[{index}]", condition)
+    for index, condition in enumerate(document.assertions.fail_conditions):
+        walk(f"assertions.fail[{index}]", condition)
+    return found
 
 
 def _route_bound(anchor: Any, route: RouteSearch) -> Optional[str]:
@@ -3750,7 +3781,7 @@ def _route_bound(anchor: Any, route: RouteSearch) -> Optional[str]:
 
 
 def _check_route_progress_bounds(
-    out: _Collector, node: ConditionNode, route: RouteSearch
+    out: _Collector, path: str, node: ConditionNode, route: RouteSearch
 ) -> None:
     """Warn about a ``route_progress`` whose target lies off the route (#1385).
 
@@ -3775,7 +3806,7 @@ def _check_route_progress_bounds(
         EQUAL_TO_DEFAULT_TOLERANCE,
     )
     if message is not None:
-        out.warn(node.id, message, node.id)
+        out.warn(f"{path}.value", message, node.id)
 
 
 def _check_lanelet_slots(out: _Collector, document: ScenarioDocument) -> None:

@@ -154,7 +154,9 @@ def _old_route_bound(anchor: Any, route: Any) -> Optional[str]:
     return None
 
 
-def _old_check_route_progress_bounds(out: Any, node: Any, route: Any) -> None:
+def _old_check_route_progress_bounds(
+    out: Any, path: str, node: Any, route: Any
+) -> None:
     params = node.params
     value = validator._node_number(node, "value")
     if value is None:
@@ -204,7 +206,7 @@ def _old_check_route_progress_bounds(out: Any, node: Any, route: Any) -> None:
             "fires, and a waypoint never departs"
         )
     out.warn(
-        node.id,
+        f"{path}.value",
         f"Route progress: the target is {where}. Progress is clamped to the "
         f"route, from 0 to its length, so {verdict}. {hint}",
         node.id,
@@ -587,9 +589,9 @@ def test_route_progress_matches_the_old_check(seed: int) -> None:
         node = _progress_node(rng)
         route = _route(rng)
         old = _Collector()
-        _old_check_route_progress_bounds(old, node, route)
+        _old_check_route_progress_bounds(old, "assertions.fail[0]", node, route)
         new = _Collector()
-        validator._check_route_progress_bounds(new, node, route)
+        validator._check_route_progress_bounds(new, "assertions.fail[0]", node, route)
         assert _issues(new) == _issues(old)
 
 
@@ -609,9 +611,9 @@ def test_route_progress_matches_the_old_check_on_any_float(
         node = _progress_node(rng)
         route = _route(rng)
         old = _Collector()
-        _old_check_route_progress_bounds(old, node, route)
+        _old_check_route_progress_bounds(old, "assertions.fail[0]", node, route)
         new = _Collector()
-        validator._check_route_progress_bounds(new, node, route)
+        validator._check_route_progress_bounds(new, "assertions.fail[0]", node, route)
         assert _issues(new) == _issues(old)
 
 
