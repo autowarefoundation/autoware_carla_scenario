@@ -394,7 +394,7 @@ def test_each_backend_supports_what_the_table_says() -> None:
 
 
 def test_every_hand_written_field_list_names_every_field() -> None:
-    """Codon has no field reflection, so the methods spell the fields out."""
+    """The methods spell the fields out: a field added must be added there too."""
     fields = set(VehicleParameters.__dataclass_fields__)  # type: ignore[attr-defined]
     everything = VehicleParameters(
         speed_factor=Spread(1.0),
@@ -1189,7 +1189,7 @@ def test_the_pedestrian_parameters_are_recorded() -> None:
 
 
 def test_every_hand_written_bicycle_field_list_names_every_field() -> None:
-    """Codon has no field reflection, so the methods spell the fields out."""
+    """The methods spell the fields out: a field added must be added there too."""
     from autoware_carla_scenario.traffic.parameters import (
         BICYCLE_BOUNDS,
         BICYCLE_PARAMETER_BACKENDS,

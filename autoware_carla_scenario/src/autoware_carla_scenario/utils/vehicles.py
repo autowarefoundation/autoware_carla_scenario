@@ -129,10 +129,9 @@ def as_vehicle(actor: "carla.Actor") -> "carla.Vehicle":
     read from and applied to.
 
     At run time that is *actor* itself, which typesafe_carla's Python API
-    takes as it is.  Its Codon library has these on a ``carla.Vehicle`` only,
-    which the check gets with the checked conversion: Codon reads
-    ``TYPE_CHECKING`` as a compile-time true (docs/typecheck.md), and Python
-    as false.
+    takes as it is.  Its typed API has these on a ``carla.Vehicle`` only,
+    which the static check gets with the checked conversion: the type checker
+    reads ``TYPE_CHECKING`` as true (docs/typecheck.md), and Python as false.
     """
     if TYPE_CHECKING:
         return actor.as_vehicle()

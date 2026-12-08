@@ -8,8 +8,8 @@ constants below are ``t4_scene/route.py``'s ``_resample()``,
 library check, copied verbatim but for their names.  What
 ``t4_scene._route_geometry`` has now -- and ``t4_scene.route`` re-exports --
 must answer the same, bit for bit, dtype and shape included.  The only change
-in the code is the arc length's leading ``0`` written as an array, which
-Codon needs, and the annotations.
+in the code is the arc length's leading ``0`` written as an array, and the
+annotations.
 """
 
 from __future__ import annotations

@@ -5548,8 +5548,8 @@ def test_resubmit_refuses_an_out_of_range_option_with_nothing_to_resubmit(
 def test_now_iso_matches_aware_datetime_isoformat(
     monkeypatch: pytest.MonkeyPatch, stamp: int
 ) -> None:
-    """A Submission's start time is spelled out from time.gmtime() so the
-    Codon check compiles it; it must be exactly what
+    """A Submission's start time is spelled out from time.gmtime(); it must be
+    exactly what
     ``datetime.now(timezone.utc).isoformat(timespec="seconds")`` gives."""
     from datetime import datetime, timezone
 

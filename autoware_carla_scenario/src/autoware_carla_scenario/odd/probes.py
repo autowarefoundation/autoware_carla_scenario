@@ -57,7 +57,7 @@ from ..constants import EGO_ROLE_NAME
 from ..kinematics import Vector3
 from ..visibility import world_visibility
 
-# The levels the weather rules read: the checked weather_inputs's.
+# The levels the weather rules read: weather_inputs's.
 from ..weather_inputs import cloud_cover_level as cloud_cover_level
 from ..weather_inputs import time_of_day_level as time_of_day_level
 from ..world_reset import episode_of
@@ -390,8 +390,7 @@ def _lanelet2_loaded() -> bool:
 
 def _as_const(lanelet: ConstLanelet) -> ConstLanelet:
     """*lanelet* as a ``ConstLanelet``: what the lane count and the junction
-    read take (Codon widens a ``Lanelet`` passed as an argument, not one
-    stored in an ``Optional``)."""
+    read take."""
     return lanelet
 
 
@@ -845,9 +844,7 @@ def pedestrian_nearby(world: carla.World) -> Optional[bool]:
 
 
 #: What :func:`speed_limit_kph` reads off a lanelet: the tag's number, or
-#: :data:`~autoware_carla_scenario.odd.model.UNDECIDED`.  An alias, so the
-#: check keeps the union (it drops one written out in an annotation) and
-#: Codon converts each return to it.
+#: :data:`~autoware_carla_scenario.odd.model.UNDECIDED`.
 _SpeedLimitOnLanelet = Union[float, "Undecided"]
 
 
@@ -988,9 +985,9 @@ def _drivable_area_on_lanelet(
 
 
 # Each probe the map decides has the function reading it off a lanelet as its
-# ``on_lanelet`` attribute, which odd.route looks for.  A function attribute
-# is Python's alone (Codon has none), so the check compiles each reader on its
-# own, as it compiles every function of the module.
+# ``on_lanelet`` attribute, which odd.route looks for.  The attributes are
+# set at run time only; the static check checks each reader on its own, as it
+# checks every function of the module.
 if not TYPE_CHECKING:
     in_junction.on_lanelet = _in_junction_on_lanelet
     junction_type.on_lanelet = _junction_type_on_lanelet

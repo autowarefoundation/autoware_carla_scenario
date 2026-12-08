@@ -12,8 +12,7 @@ handshake -- the stack drives -- and
 :class:`~autoware_carla_scenario.entity.autoware_entity.AutowareEgoEntity` is the
 Autoware stack on top of it; an ego the framework drives itself, such as
 :class:`~autoware_carla_scenario.entity.carla_driver_entity.CarlaDriverEntity`,
-holds one alongside its own loop.  It is held rather than inherited because the
-static check takes single inheritance only (docs/typecheck.md).
+holds one alongside its own loop.
 
 What the handshake does around the bridge:
 
@@ -159,8 +158,7 @@ class BridgeHandshake:
         self._mission_taken_logged: bool = False
         self._base_link_offset_m: float = 0.0
         if TYPE_CHECKING:
-            # The node's parameters are a `Mapping[str, Any]`, which Codon
-            # cannot express (typecheck/library.py: UNCALLED).
+            # The launcher's bridge parameters are checked at run time only.
             pass
         elif launcher is not None:
             from ..autoware_stack.bridge_node import (  # noqa: PLC0415 - wanted only with a launcher
@@ -330,8 +328,6 @@ class BridgeHandshake:
 
         snapped_waypoints = [_snap(pose, "Routing via") for pose in waypoints]
         snapped_goal = _snap(goal, "Routing to")
-        # An if statement, not a conditional expression: Codon narrows no
-        # Optional, and unwraps one assigned to an annotated local.
         initial: Optional["BridgePose"] = None
         if initial_pose is not None:
             known: CarlaWorldPose = initial_pose
@@ -430,9 +426,7 @@ class BridgeHandshake:
         # Waypoints only when there are some, so a bridge implementing the
         # two-argument configure() it was written against keeps working for
         # every mission that names none.
-        # Codon calls configure(), which bridges override, through a dispatch
-        # thunk, which fills in no default and does not wrap a list in the
-        # Optional it takes (docs/typecheck.md): the check passes an Optional.
+        # The static check passes an Optional.
         if waypoint_poses:
             waypoints: Optional[list["BridgePose"]] = waypoint_poses
             self._bridge.configure(initial_pose, goal_pose, waypoints)
@@ -454,7 +448,7 @@ class BridgeHandshake:
         """
         offset = self._base_link_offset_m
         goal_pose = goal.moved_forward(offset)
-        # An Optional, as configure()'s is, for Codon's dispatch thunk (see start()).
+        # An Optional, as configure()'s is (see start()).
         moved: Optional[list["BridgePose"]] = [
             pose.moved_forward(offset) for pose in waypoints
         ]
@@ -526,7 +520,6 @@ class BridgeHandshake:
         actual = to_map_frame(
             CarlaWorldPose.from_carla_transform(actor.get_transform())
         )
-        # An annotated local unwraps the Optional for Codon, which narrows none.
         if self._initial_pose is None:
             logger.info(
                 "No initial pose was set; localizing at the ego's own pose "
@@ -537,8 +530,7 @@ class BridgeHandshake:
             )
             return actual
         expected: BridgePose = self._initial_pose
-        # math.hypot of the differences, which is math.dist's own computation:
-        # Codon's math has no dist().
+        # math.hypot of the differences, which is math.dist's own computation.
         offset = math.hypot(
             expected.position.x - actual.position.x,
             expected.position.y - actual.position.y,
@@ -684,7 +676,6 @@ class BridgeHandshake:
         age = self._bridge.seconds_since_mission_poll()
         if age is None:
             return None
-        # An annotated local: Codon unwraps the Optional there.
         silent_s: float = age
         if not self._liveness_armed:
             if time.monotonic() - silent_s <= self._ready_at:

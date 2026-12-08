@@ -46,9 +46,9 @@ from autoware_carla_scenario.editor.service import EditorError, EditorService
 T = TypeVar("T")
 
 #: How long a test waits on another thread before it calls that a hang. It
-#: bounds a hang and nothing else: on a loaded machine (a full ``-n auto`` run
-#: beside a Codon build) the thread it waits for can take tens of seconds to be
-#: scheduled, which must not fail the test.
+#: bounds a hang and nothing else: on a loaded machine (a full ``-n auto``
+#: run) the thread it waits for can take tens of seconds to be scheduled,
+#: which must not fail the test.
 _HANG_S = 120.0
 
 

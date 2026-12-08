@@ -10,8 +10,7 @@ an ODD spec names (:func:`own_package`).
 
 Split out of ``odd.cli``, which re-exports :func:`_format_buckets`, expands
 the scenario configs' globs (the registry, omegaconf) and reads openodd's
-route coverage into plain values, so that the library check compiles it
-(``docs/typecheck.md``, "Checking the framework itself").
+route coverage into plain values.
 """
 
 from __future__ import annotations

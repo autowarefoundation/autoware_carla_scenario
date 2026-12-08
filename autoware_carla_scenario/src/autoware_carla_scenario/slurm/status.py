@@ -5,8 +5,7 @@ which of its cases ``resubmit --cases`` names.
 Read from the batch's files (its manifest, submission records, task statuses
 and case outcomes, :mod:`.manifest`'s typed records) and from ``squeue``
 (:mod:`.queue`).  ``scenario-slurm`` (:mod:`.cli`, which parses the command
-line with argparse) runs them; split out of it so the library check
-compiles them.
+line with argparse) runs them; split out of it.
 """
 
 from __future__ import annotations
@@ -70,7 +69,6 @@ def active_jobs(
         if below is not None and index >= below:
             continue
         path = layout.submission(index)
-        # Annotated: Codon 0.19 refuses the call's value for the local without.
         submission: SubmissionRecord | None = None
         try:
             submission = layout.read_submission(index)
@@ -176,7 +174,6 @@ def print_status(layout: BatchLayout) -> int:
         record = layout.read_result(case.index())
         if record is None:
             continue
-        # Typed through a local: Codon 0.19 keeps the Optional otherwise.
         outcome: CaseOutcome = record
         if stale_reason(layout, case.index(), outcome) is not None:
             # Not the case's current outcome (#2247): counted as without one.

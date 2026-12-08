@@ -216,7 +216,7 @@ class _OldCommonRoadWorkerError(RuntimeError):
     ],
 )
 def test_an_error_is_built_as_before(args: tuple, kwargs: dict) -> None:
-    # The constructor Codon needs hands on what it is given: the same args,
+    # The explicit constructor hands on what it is given: the same args,
     # message, repr, pickle and copy as RuntimeError's, and the same
     # TypeError for a keyword.
     import copy

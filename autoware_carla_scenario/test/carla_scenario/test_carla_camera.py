@@ -152,10 +152,10 @@ def test_an_attribute_the_server_lacks_is_skipped(
     assert "bloom_intensity" in caplog.text
 
 
-def test_the_attributes_spelled_out_for_codon_are_the_blueprint_attributes() -> None:
+def test_the_attributes_spelled_out_are_the_blueprint_attributes() -> None:
     """configure_camera_blueprint() names each attribute in its
-    `if TYPE_CHECKING:` branch, which Codon compiles: the same ones, in the
-    same order, as the loop Python runs."""
+    `if TYPE_CHECKING:` branch, which the static check reads: the same ones,
+    in the same order, as the loop Python runs."""
     tree = ast.parse(inspect.getsource(carla_camera.configure_camera_blueprint))
     spelled = [
         (call.args[1].value, ast.unparse(call.args[2]))

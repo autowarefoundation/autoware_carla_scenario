@@ -185,7 +185,6 @@ class Range:
                 raise ValueError(f"{name} is a count, a whole number, got {value!r}")
             return exact
         if not isinstance(value, Mapping):
-            # Concatenated: Codon's parser rejects an escaped brace in an f-string.
             raise ValueError(
                 f"{name} must be a mapping " + "{min, max}" + f", got {value!r}"
             )
@@ -330,9 +329,7 @@ class JunctionSegmentSpec:
 
     def crossing(self, approach: str) -> str:
         """The wanted :data:`TRISTATE` for crossing traffic from *approach*."""
-        # Spelled out: Codon cannot compile getattr() with a name built at run
-        # time.  Any other approach still reaches getattr(), and raises as it
-        # did; Codon reads TYPE_CHECKING as true, so it never compiles that.
+        # Any other approach still reaches getattr(), and raises as it did.
         if approach == "left":
             return str(self.crossing_from_left)
         if approach == "right":
@@ -963,7 +960,7 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
             "segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, "
             "junction:K:centre or cross:K:<approach>[:<turn>[:<path>]]"
         )
-    # str(): Codon's group() is an Optional[str]; these groups always matched.
+    # These groups always matched.
     if match.group(1):
         return str(match.group(1)), -1, ""
     if match.group(2):

@@ -98,8 +98,6 @@ __all__ = [
 class TrafficBackendError(RuntimeError):
     """A traffic backend could not do what the run needs of it."""
 
-    # Spelled out: Codon 0.19 cannot raise an exception subclass that leaves
-    # its constructor to the built-in base (docs/typecheck.md).
     def __init__(self, message: str) -> None:
         super().__init__(message)
 
@@ -113,8 +111,6 @@ class TrafficBackendUnavailable(TrafficBackendError):
     problem, and it is raised before anything is spawned.
     """
 
-    # Spelled out: Codon 0.19 cannot raise an exception subclass that leaves
-    # its constructor to the built-in base (docs/typecheck.md).
     def __init__(self, message: str) -> None:
         super().__init__(message)
 
@@ -1198,8 +1194,7 @@ class TrafficBackend:
 
 def _entity_name(entity: DrivenEntity) -> str:
     """Return the most identifying name an entity has, for a log line."""
-    # hasattr rather than getattr with a default: Codon decides it when it
-    # compiles (docs/typecheck.md), and DrivenEntity itself has no role_name.
+    # DrivenEntity itself has no role_name.
     if hasattr(entity, "role_name"):
         role_name = entity.role_name
         if role_name is not None:

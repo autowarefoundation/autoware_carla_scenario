@@ -6,8 +6,7 @@ its overrides; whether a drawn case's buckets for the attributes the map
 decides fit a base case's; and, for each drawn case, the base case on a
 lanelet in the most of the buckets it drew, the one run least so far among
 equals.  A drawn case is given here by its buckets (``sample.buckets``), so
-nothing here reads the sampler, the map or a config, and the library check
-compiles it (docs/typecheck.md); :mod:`.expand` uses it.
+nothing here reads the sampler, the map or a config; :mod:`.expand` uses it.
 
 And the overrides a case is written as: the config key one names
 (:func:`override_key`), and a binding's write of one that must agree with
@@ -140,6 +139,5 @@ def write_override(
             "Give a stop_line_approach binding the offset of its spawn's "
             "stop_line_offset, or drop one of the two."
         )
-    # Typed, so that Codon takes the writer as the Optional the dict holds.
     written: Optional[str] = writer
     values[key] = (value, written)

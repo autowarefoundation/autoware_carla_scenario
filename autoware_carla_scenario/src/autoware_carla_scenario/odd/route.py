@@ -37,8 +37,7 @@ The planning itself (:class:`PlannedRoute`, :func:`plan_route` and
 and is re-exported here under the same names.  The metres per bucket --
 the two pseudo-buckets, summed over routes, in a cover item's label order,
 the labels no route reaches, rounded for a report -- live in
-:mod:`~autoware_carla_scenario.odd.route_buckets`, which the library check
-compiles, and are re-exported here.
+:mod:`~autoware_carla_scenario.odd.route_buckets`, and are re-exported here.
 """
 
 from __future__ import annotations

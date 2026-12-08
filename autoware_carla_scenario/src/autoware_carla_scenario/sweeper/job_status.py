@@ -5,8 +5,8 @@ gives each case a hard timeout, ``sweep.job_timeout_seconds`` in whole
 seconds (:func:`whole_job_seconds`), and reads the exit status of a case off
 its scenario's verdict (:func:`verdict_exit_code`).  This module is the
 numeric half of that: the sweeper reads the setting as YAML gave it, and the
-result JSON, and words what it refuses; nothing here needs Hydra, so the
-library check compiles it (docs/typecheck.md).  So are why a job given up
+result JSON, and words what it refuses; nothing here needs Hydra.  So are why
+a job given up
 was given up, in words (:func:`marker_reason`), the case
 ``--resume-from N`` starts at (:func:`resume_from_env`) and the job
 directories no other job of the sweep shares (:func:`owned_dirs`).  The

@@ -471,7 +471,6 @@ def lane_beside(lanelet_id: int, direction: str) -> Optional[int]:
     mm = MapManager.get_instance()
     lanelet = mm.lanelet_map.laneletLayer[lanelet_id]
     graph = mm.routing_graph
-    # One call per side: Codon cannot type a bound method held in a variable.
     if direction == "left":
         beside = graph.left(lanelet)
         if beside is None:
@@ -1560,7 +1559,7 @@ def _foot_on_segments(
 
     offsets = point - xy[:-1]
     # Fraction of each segment at the foot of the perpendicular, clamped.
-    # (Row-wise dot products written out: Codon's numpy has no einsum.)
+    # (Row-wise dot products written out.)
     dot = offsets[:, 0] * deltas[:, 0] + offsets[:, 1] * deltas[:, 1]
     u = np.clip(dot / np.where(has_length, lengths**2, 1.0), 0.0, 1.0)
     gap_x = offsets[:, 0] - u * deltas[:, 0]
@@ -1658,8 +1657,7 @@ def _lane_offset_at_s(road: Road, s: float) -> float:
     lanes_xml = road.road_xml.find("lanes")
     if lanes_xml is None:
         return 0.0
-    # The last record starting at or before s, if any: counted rather than
-    # held in a local that starts as None, which Codon cannot type.
+    # The last record starting at or before s, if any, found by counting.
     offsets = lanes_xml.findall("laneOffset")
     started = 0
     for elem in offsets:

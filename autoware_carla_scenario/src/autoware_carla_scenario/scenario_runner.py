@@ -425,8 +425,8 @@ def _condition_statuses(
     """The condition statuses a result records (:func:`_collect_condition_statuses`).
 
     A status holds its condition's details (``get_details()``, a
-    ``dict[str, Any]`` of mixed value types), which Codon cannot express, so
-    the check (docs/typecheck.md) does not compile how they are collected.
+    ``dict[str, Any]`` of mixed value types).  The static check, which reads
+    ``TYPE_CHECKING`` as true, does not see how they are collected.
     """
     if TYPE_CHECKING:
         statuses: list[ConditionStatus] = []
@@ -688,8 +688,7 @@ def _traffic_record(backend: TrafficBackend, scenario_name: str) -> Optional[Any
 
     Read before the backend closes, which forgets both.  ``None`` when the
     backend cannot say: a record must not end a run.  Dicts of mixed value
-    types, which Codon cannot express: the check (docs/typecheck.md) does not
-    compile it.
+    types.
     """
     try:
         record = dict(backend.describe())
@@ -716,8 +715,7 @@ def _follow_weather_rules(scenario: "BaseScenario") -> None:
     -- not its grip, its visibility, nor the ``rules`` its coverage file
     records.  :func:`~.weather_rules.use_weather_rules` reads rule files with
     openodd (a Rust extension) and takes ``environment.rules`` as
-    ``Mapping[str, Any]``, which Codon cannot express: the check
-    (docs/typecheck.md) does not compile it.
+    ``Mapping[str, Any]``.
 
     Raises:
         RulesError: When a rule file can no longer be read, or its rules are
@@ -746,10 +744,8 @@ def _write_result(
     What it ran with: the lock and the environment beside the result, and
     their summary (with the environment's id) in it, and what drove the
     traffic (*traffic*, :func:`_traffic_record`).  It merges values of mixed
-    types (the traffic record, ``Any``, and :mod:`.environment`'s record, a
-    module the check does not compile: platform, importlib.metadata) into the
-    result document, which Codon cannot express: the check (docs/typecheck.md)
-    does not compile it.
+    types (the traffic record, ``Any``, and :mod:`.environment`'s record:
+    platform, importlib.metadata) into the result document.
     """
     import json  # noqa: PLC0415
 
@@ -891,8 +887,6 @@ def _kept_by_role(actor: "carla.Actor", keep_role_names: "frozenset[str]") -> bo
     is one of *keep_role_names*, read the same way: an ego spawned as ``ego``
     or ``hero`` for CARLA's native Autoware interface is kept as ``"Ego"``,
     and a keep set naming the ego ``ego`` or ``hero`` keeps it too (#2046)."""
-    # Not attributes.get(): Codon's dict.get() requires a default of the
-    # value type, and no string means "absent".
     attributes = actor.attributes
     if "role_name" not in attributes:
         return False
@@ -1545,7 +1539,6 @@ class ScenarioRunner:
         """Load the runs' map again, the way it was loaded first, capturing
         the soft reset's baseline only when *capture_baseline*."""
         if self._batch_xodr is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             xodr: Path = self._batch_xodr
             self._overwrite_xodr_and_load(xodr, self._batch_map, capture_baseline)
         else:
@@ -1575,7 +1568,6 @@ class ScenarioRunner:
         if not self._batch_map:
             if self._world is None:
                 self._world = self._client.get_world()
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             held: "carla.World" = self._world
             return held
         world = self._client.get_world()
@@ -1978,8 +1970,7 @@ class ScenarioRunner:
         ego = scenario.create_ego()
         # Handed on as the vehicle it is (a typed local: the static check
         # upcasts there); anything else (a test double) goes through
-        # register_entity, which keeps it as it always has.  Codon resolves
-        # isinstance() by the static type, so it compiles the typed branch.
+        # register_entity, which keeps it as it always has.
         if isinstance(ego, EgoVehicle):
             driven: BackendDriven = ego
             register_vehicle_entity(EGO_ROLE_NAME, driven)
@@ -2076,8 +2067,7 @@ class ScenarioRunner:
             if TYPE_CHECKING:
                 # use_weather_rules() reads rule files with openodd (a Rust
                 # extension) and takes `environment.rules` as
-                # `Mapping[str, Any]`, which Codon cannot express
-                # (weather_rules is EXCLUDED in typecheck/library.py).
+                # `Mapping[str, Any]`.
                 pass
             else:
                 _follow_weather_rules(scenario)
@@ -2112,8 +2102,7 @@ class ScenarioRunner:
                 backend.bicycle_parameters,
             )
             if TYPE_CHECKING:
-                # describe() is a dict of mixed value types, which Codon
-                # cannot express (UNCALLED in typecheck/library.py).
+                # describe() is a dict of mixed value types.
                 pass
             else:
                 logger.info("[%s] Traffic: %s", scenario_name, backend.describe())
@@ -2171,8 +2160,7 @@ class ScenarioRunner:
                 ego_actor.id,
                 ego_actor.type_id,
             )
-            # A typed local: Codon passes a subclass to a method a backend
-            # overrides only once it is that type (docs/typecheck.md).
+            # A typed local of the type adopt() takes.
             adopted: DrivenEntity = ego
             backend.adopt(adopted)
 
@@ -2275,10 +2263,7 @@ class ScenarioRunner:
                     skip_ids.add(ego_actor.id)
 
                 if TYPE_CHECKING:
-                    # Codon 0.19 calls an overridden method through a dispatch
-                    # thunk, which takes no keyword argument (docs/typecheck.md):
-                    # the check calls TrafficBackend's own, and checks each
-                    # backend's start() on its own, through its class.
+                    # The static check calls TrafficBackend's own start().
                     TrafficBackend.start(backend, world, skip_actor_ids=skip_ids)
                 else:
                     backend.start(world, skip_actor_ids=skip_ids)
@@ -2775,8 +2760,7 @@ class ScenarioRunner:
 
             if TYPE_CHECKING:
                 # describe() and fidelity_census() are dicts of mixed value
-                # types, which Codon cannot express (UNCALLED in
-                # typecheck/library.py).
+                # types.
                 pass
             else:
                 # Before close(), which forgets what it counts.
@@ -2884,7 +2868,6 @@ def _brake_release_ticks(world: "carla.World") -> int:
     from .constants import tick_seconds  # noqa: PLC0415
 
     # A world whose tick cannot be read (a stand-in) ticks the default.
-    # One except per exception: Codon takes no tuple (docs/typecheck.md).
     try:
         dt = tick_seconds(world)
     except AttributeError:

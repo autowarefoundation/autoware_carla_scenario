@@ -55,7 +55,7 @@ def single_line(text: str) -> str:
     ``\\v``, ``\\f``, the separators ``\\x1c``-``\\x1e``, NEL (U+0085) and
     U+2028/U+2029 -- so every line break an editor's text area can produce is
     folded.  These are CPython's boundaries: the generators run this under
-    CPython, and the static check only type-checks it with Codon.  Each line
+    CPython.  Each line
     is stripped and blank lines dropped, so a paragraph break does not leave a
     run of spaces; a description without a line break only loses the
     whitespace around it.
@@ -69,8 +69,7 @@ def _escape_closing_quotes(text: str) -> str:
     ``\"\"\"`` docstring: one followed by another quote, or the last character
     (the template's closing quotes follow it).
 
-    What ``re.sub(r'"(?="|\\Z)', ...)`` did, which Codon's re (RE2) has
-    neither the lookahead nor ``\\Z`` for.
+    What ``re.sub(r'"(?="|\\Z)', ...)`` did.
     """
     parts: list[str] = []
     last = len(text) - 1

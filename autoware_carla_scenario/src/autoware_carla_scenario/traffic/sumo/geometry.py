@@ -18,8 +18,8 @@ conventions differ:
   clockwise from +x, in its left-handed frame.
 
 Pure functions of numbers, so they are tested without either simulator.
-The backends' small helpers that import neither simulator live here too,
-so that the library check compiles them (#2306): a driver's
+The backends' small helpers that import neither simulator live here too
+(#2306): a driver's
 speed in what it can see (:func:`_sight_cap`), a velocity in SUMO's frame
 (:func:`_sumo_velocity`), the lane index of a lane change
 (:func:`_lane_step`), the files beside a network

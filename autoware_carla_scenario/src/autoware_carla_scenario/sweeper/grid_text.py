@@ -2,9 +2,8 @@
 case's tags are written to, and what a tag's name looks like.
 
 Kept apart from :mod:`.grid` (which holds a sweep's sections as mappings of
-mixed value types and imports :mod:`.relations` and Hydra's override parser)
-so the library check compiles it (docs/typecheck.md); :mod:`.grid`
-re-exports it.
+mixed value types and imports :mod:`.relations` and Hydra's override parser);
+:mod:`.grid` re-exports it.
 """
 
 from __future__ import annotations
@@ -25,8 +24,7 @@ TAG_PATTERN = re.compile(r"^[a-z0-9_]+$")
 
 
 def _is_whole(value: float) -> bool:
-    """``value.is_integer()``, which Codon's float lacks: a finite value with
-    no fractional part."""
+    """``value.is_integer()``: a finite value with no fractional part."""
     return math.isfinite(value) and math.floor(value) == value
 
 

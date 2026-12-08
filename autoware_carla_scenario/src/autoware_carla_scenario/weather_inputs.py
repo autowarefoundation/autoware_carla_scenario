@@ -1,8 +1,8 @@
 """What the weather rules read and which vehicle entry a vehicle follows.
 
 The weather rules (:mod:`autoware_carla_scenario.weather_rules`) are read
-with openodd; this is the plain part behind them, in plain Python so that
-modules checked with Codon can use it: the quantities the framework reads
+with openodd; this is the plain part behind them, in plain Python: the
+quantities the framework reads
 (:data:`QUANTITIES`), the causes a rule may read (:data:`WEATHER_INPUTS`)
 and the settings that give them (:data:`CAUSE_SETTINGS`), the quantity each
 of CARLA's weather fields is (:data:`CARLA_QUANTITIES`), the values a rule

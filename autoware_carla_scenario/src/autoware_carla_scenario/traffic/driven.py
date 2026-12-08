@@ -130,8 +130,6 @@ class BackendDriven(DrivenEntity):
 
         self._tm_client = client
         self._tm_port = tm_port
-        # Through a local of the base type: Codon does not upcast and wrap in
-        # an Optional in one step (docs/typecheck.md).
         fallback: TrafficBackend = TrafficManagerBackend(
             TrafficManagerBackendConfig(port=tm_port), client=client
         )
@@ -140,10 +138,6 @@ class BackendDriven(DrivenEntity):
     # ------------------------------------------------------------------
     # Manoeuvres -- delegated, every one of them
     # ------------------------------------------------------------------
-
-    # Each manoeuvre hands the backend ``self`` through a local typed as the
-    # DrivenEntity the backend takes: Codon passes a subclass to a method a
-    # subclass overrides only once it is that type (docs/typecheck.md).
 
     def change_lane(
         self,
@@ -179,10 +173,8 @@ class BackendDriven(DrivenEntity):
     ) -> None:
         """Go *direction* at the next junction ahead."""
         if TYPE_CHECKING:
-            # Codon calls a method a subclass overrides through a dispatch
-            # thunk, which cannot call one that takes ``**kwargs``
-            # (docs/typecheck.md): the check resolves the backend and stops
-            # there, and checks each backend's turn_at_junction() on its own.
+            # The static check resolves the backend and stops there, and
+            # checks each backend's turn_at_junction() on its own.
             self._resolve_backend()
         else:
             self._resolve_backend().turn_at_junction(self, world, direction, **kwargs)
@@ -231,16 +223,12 @@ class BackendDriven(DrivenEntity):
                     type(self).__name__,
                 )
                 return
-            # A typed local: Codon unwraps the Optional here.
             vehicle: "carla.Actor" = actor
             start = CarlaWorldPose.from_carla_transform(vehicle.get_transform())
         here: CarlaWorldPose = start
         stops: List[Lanelet2Pose] = [reference_lane_pose_of(here)]
         stops.extend(waypoints)
         stops.append(goal)
-        # Through a local of the type that declares it: Codon calls a method a
-        # subclass overrides through a dispatch thunk, which does not upcast
-        # (docs/typecheck.md).
         driven: BackendDriven = self
         driven.follow_route(world, stops)
 

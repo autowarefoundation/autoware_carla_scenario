@@ -1,9 +1,8 @@
 """Failure.from_dict() reads back what to_dict() wrote as it always did.
 
-The library check compiles from_dict() through the checked readers that call
-it with a document json.loads() read (a ``JSONValue`` to Codon), so its body
-is written for Codon; these pin what it returns and raises against a copy of
-the reader as it was, for every JSON type in each field, and at the same
+from_dict()'s body was rewritten for the readers that call it with a
+document json.loads() read; these pin what it returns and raises against a
+copy of the reader as it was, for every JSON type in each field, and at the same
 depth of the stack for values nested deep enough to raise RecursionError.
 """
 

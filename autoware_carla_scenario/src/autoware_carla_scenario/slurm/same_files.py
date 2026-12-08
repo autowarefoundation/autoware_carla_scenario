@@ -4,8 +4,8 @@ The worker refuses a case whose config no longer resolves to the one it was
 submitted with; a path that differs still counts as the same when it is the
 submitting directory's seen from the job's working directory, or a file with
 the content it had where it was submitted (the manifest's ``files``, by
-SHA-256).  Split out of :mod:`.worker` so the library check compiles it
-(#1720); comparing the configs (values of any type) stays there.
+SHA-256).  Split out of :mod:`.worker` (#1720); comparing the configs (values
+of any type) stays there.
 """
 
 from __future__ import annotations

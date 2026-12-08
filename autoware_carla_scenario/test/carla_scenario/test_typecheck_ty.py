@@ -197,8 +197,8 @@ def test_the_carla_stubs_are_strict(tmp_path: Path) -> None:
 
 
 def test_the_actor_stub_has_the_compat_shortcuts(tmp_path: Path) -> None:
-    # Codon's Actor holds its subclasses' common methods; code calls them on
-    # an Actor the world returns, so the stub has them too.
+    # typesafe_carla's Actor holds its subclasses' common methods; code calls
+    # them on an Actor the world returns, so the stub has them too.
     stub = _carla_stub(tmp_path)
     actor = stub[stub.index("\nclass Actor:") :]
     actor = actor[: actor.index("\nclass ", 1)]

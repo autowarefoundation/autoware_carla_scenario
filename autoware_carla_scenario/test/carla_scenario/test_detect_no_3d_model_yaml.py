@@ -599,8 +599,7 @@ def test_a_comment_on_the_last_block_item_is_not_moved_to_the_key_line(
 #
 # The ``_old_*`` functions are what tools/detect_no_3d_model_lanelets.py ran
 # before #2364, verbatim but for the names: the comment split was a regex
-# with a lookbehind, which Codon's re lacks, and the key line's tail was read
-# off the YAML nodes.
+# with a lookbehind, and the key line's tail was read off the YAML nodes.
 
 
 def _old_key_line_tail(text: str, key_node: yaml.Node, value_node: yaml.Node) -> str:

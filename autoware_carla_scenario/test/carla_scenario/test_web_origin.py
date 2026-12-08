@@ -2,7 +2,7 @@
 :mod:`autoware_carla_scenario.web_origin` (#2364).
 
 ``web_guard`` decided on the ASGI scope; the decisions now take header values
-alone, rewritten for Codon (``port or default`` mixed an ``int`` with
+alone, rewritten (``port or default`` mixed an ``int`` with
 ``None``).  These tests hold them to the code they replace over many inputs,
 and check that ``web_guard`` still hands out the same objects.
 """

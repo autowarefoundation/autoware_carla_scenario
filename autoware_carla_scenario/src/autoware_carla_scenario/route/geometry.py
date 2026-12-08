@@ -735,7 +735,6 @@ class MapFeatures:
         neighbour = self.neighbour(lanelet, side)
         if neighbour is None:
             return False
-        # A typed local: Codon unwraps the Optional here, not at each use.
         beside: ConstLanelet = neighbour
         goes_on = {int(ll.id) for ll in self.graph.following(beside)}
         if not goes_on:

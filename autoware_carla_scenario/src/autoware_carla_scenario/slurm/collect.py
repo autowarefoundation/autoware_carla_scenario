@@ -68,9 +68,8 @@ class RecordedResult(_Result):
     ``dict`` did; :meth:`to_dict` gives back values equal to the record's, so
     the batch's summary (``batch_report``) is written as it was.
 
-    It derives from the result ``batch_report`` reads, a ``Protocol``, which
-    the library check matches by class name, not by shape (docs/typecheck.md);
-    every member is its own, so Python runs it as before."""
+    It derives from the result ``batch_report`` reads, a ``Protocol``; every
+    member is its own, so Python runs it as before."""
 
     members: JsonMembers
 
@@ -140,8 +139,6 @@ def _last_submission_of(
         read = layout.submission_record(index)
         if read is None:
             continue
-        # Typed through a local: Codon 0.19 keeps the Optional of the read
-        # record (and of its task) in the tuple returned.
         submission: SubmissionRecord = read
         found = submission.task_of(case)
         if found is not None:
@@ -200,7 +197,6 @@ def stale_reason(layout: BatchLayout, case: int, record: CaseOutcome) -> str | N
         read = layout.submission_record(index)
         if read is None:
             continue
-        # Typed through a local: Codon 0.19 keeps the Optional otherwise.
         submission: SubmissionRecord = read
         gave = submission.task_of(case)
         if gave is not None:
@@ -558,7 +554,6 @@ def unfinished_cases(layout: BatchLayout, *, failed: bool = False) -> list[int]:
         if record is None:
             chosen.append(index)
             continue
-        # Typed through a local: Codon 0.19 keeps the Optional otherwise.
         outcome: CaseOutcome = record
         verdict = recorded_verdict(outcome)
         if (

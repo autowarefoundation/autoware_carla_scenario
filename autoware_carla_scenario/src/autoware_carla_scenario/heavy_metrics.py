@@ -30,9 +30,6 @@ __all__ = [
 
 #: The CommonRoad metrics that take seconds a frame: CriMe's TTR simulates
 #: the ego's evasive manoeuvres, about 2 s a frame with a collision ahead.
-#: The library check reads ``CRIME_TTR_S`` through ``metrics``, as Codon 0.19
-#: can report a constant imported by name and read at module level as not
-#: defined (#1693, ``typecheck.transform.redirect_imports``).
 HEAVY_METRICS: frozenset[str] = frozenset({CRIME_TTR_S})
 
 #: The metrics evaluated less often than every

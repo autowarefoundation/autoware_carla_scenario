@@ -118,9 +118,7 @@ def read_projector_info(lanelet2_path: Path) -> Optional[dict[str, Any]]:
     (trajectory_recorder), so it records the descriptor the run read the map
     with.
 
-    yaml is imported here, the one place that reads it: the check
-    (docs/typecheck.md) compiles neither this nor its readers, which hand out
-    YAML values of any type.
+    yaml is imported here, the one place that reads it.
     """
     import yaml  # type: ignore[import-untyped]
 
@@ -265,8 +263,6 @@ def _parse_geo_reference(xodr_content: str) -> tuple[float, float, float]:
     if geo_ref_match is None:
         raise ValueError("No <geoReference> element found in XODR file.")
 
-    # str() of the str a matched group is: Codon 0.19 cannot settle the type
-    # of a group (`Optional[str]`) that is then used as a str.
     proj_string = str(geo_ref_match.group(1))
 
     lat_match = re.search(r"\+lat_0=" + _PROJ_NUMBER, proj_string)
@@ -432,9 +428,8 @@ def map_origin(
         ValueError: If a given OpenDRIVE file lacks a valid ``geoReference``.
     """
     if TYPE_CHECKING:
-        # read_map_origin() reads the descriptor's YAML values (`Any`), which
-        # Codon cannot express (UNCALLED in typecheck/library.py): the check
-        # takes a map that states no origin.
+        # The static check takes a map that states no origin: only the run
+        # reads the descriptor's YAML values (read_map_origin()).
         stated: Optional[tuple[float, float, float]] = None
     else:
         stated = read_map_origin(lanelet2_path)
@@ -488,9 +483,8 @@ def resolve_projector(
     if projector_type is not None:
         name: str = projector_type
     elif TYPE_CHECKING:
-        # read_projector_type() reads the descriptor's YAML values (`Any`),
-        # which Codon cannot express (UNCALLED in typecheck/library.py): the
-        # check takes a map without one.
+        # The static check takes a map without one: only the run reads the
+        # descriptor's YAML values (read_projector_type()).
         name = DEFAULT_PROJECTOR
     else:
         name = read_projector_type(lanelet2_path) or DEFAULT_PROJECTOR

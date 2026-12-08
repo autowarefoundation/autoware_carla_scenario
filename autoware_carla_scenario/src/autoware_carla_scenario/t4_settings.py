@@ -212,7 +212,7 @@ class T4Settings:
 _PINHOLE_MAX_ANGLE_RAD = np.radians(85.0)
 
 
-# numpy.polynomial, which Codon's NumPy lacks, evaluated as its polyval()
+# numpy.polynomial's polyval(), evaluated as it
 # does (Horner's scheme from the highest coefficient, starting at
 # ``c[-1] + x * 0``), so the fit's every operation, and so its result, is
 # unchanged (test_t4_settings.py compares the two).

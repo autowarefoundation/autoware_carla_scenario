@@ -499,7 +499,6 @@ class RunEnvironment:
         }
 
     def to_dict(self, scenario: Any = None) -> dict[str, Any]:
-        # Built, then updated: Codon parses no `**` in a dict display.
         document: dict[str, Any] = {"schema": ENVIRONMENT_SCHEMA}
         document.update(self.summary(scenario))
         document["implementation"] = self.implementation

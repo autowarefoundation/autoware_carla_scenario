@@ -53,9 +53,8 @@ case neither reuses the dying server nor launches one next to it (#717).  A
 server the case did not launch (one the user started, which it reused) is not
 waited for.
 
-The forking, signalling and waiting is :mod:`.isolation`'s, which the library
-check compiles (docs/typecheck.md); this module adds what a case is (a Hydra
-launch, and the exit status its result reads as).
+The forking, signalling and waiting is :mod:`.isolation`'s; this module adds
+what a case is (a Hydra launch, and the exit status its result reads as).
 """
 
 from __future__ import annotations
@@ -121,7 +120,7 @@ from .job_status import (
 )
 
 # What a job's directory is cleared of and given (an earlier run's or a
-# failed attempt's outputs, the markers) is the checked :mod:`.job_status`'s
+# failed attempt's outputs, the markers) is :mod:`.job_status`'s
 # (#2306); the names they had here stay importable from here.
 from .job_status import _remove_earlier_outputs as _remove_earlier_outputs
 from .job_status import _remove_marker as _remove_marker
@@ -131,7 +130,7 @@ from .job_status import _write_unfinished_marker as _write_unfinished_marker
 
 logger = logging.getLogger(__name__)
 
-# The case's timeout and exit statuses are the checked :mod:`.job_status`'s;
+# The case's timeout and exit statuses are :mod:`.job_status`'s;
 # the old private names stay, for what imports them from here.
 _owned_dirs = owned_dirs
 _DEFAULT_JOB_TIMEOUT = DEFAULT_JOB_TIMEOUT
@@ -191,7 +190,7 @@ def _job_timeout_seconds(value: Any) -> int:
 
 
 #: The environment variable ``scenario --resume-from N`` passes the sweeper
-#: *N* in: the checked :mod:`.job_status`'s.
+#: *N* in: :mod:`.job_status`'s.
 _RESUME_FROM_ENV = RESUME_FROM_ENV
 
 
@@ -226,7 +225,7 @@ def _resume_from(config_value: Any, env_value: str | None) -> int:
         raise ValueError(
             f"sweep.resume_from must be {expected}, got {shown(config_value)}"
         )
-    # The variable's text is read by the checked job_status.
+    # The variable's text is read by job_status.
     return resume_from_env(env_value, from_config)
 
 

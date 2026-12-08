@@ -719,7 +719,6 @@ class DriverConfig:
     #: takes :class:`~autoware_carla_scenario.AutowareBridgeConfig`'s fields,
     #: e.g. ``{address: "0.0.0.0:50052", ready_timeout_ticks: 1200}``, which
     #: the run checks when it builds the entity (docs/driver_interface.md).
-    #: Spelled with ``Optional``: Codon cannot take ``dict[...] | None``.
     bridge: Optional[Dict[str, Any]] = None
 
     #: Trajectory-following gains.

@@ -10,8 +10,7 @@ timeout, stopping a case (``SIGTERM``, then ``SIGKILL`` after
 reaped, and waiting, after one that could not stop the
 CARLA server it launched, until that server is gone
 (:func:`_wait_until_carla_gone`, #717).  What a case runs is the caller's
-(``run_case``); this module needs nothing of Hydra, so the library check
-compiles it (docs/typecheck.md).
+(``run_case``); this module needs nothing of Hydra.
 """
 
 from __future__ import annotations
@@ -192,9 +191,9 @@ def _wait_until_carla_gone(
 def _request_pdeathsig() -> None:
     """Ask the kernel for ``SIGTERM`` when the parent dies (``PR_SET_PDEATHSIG``).
 
-    Linux's ``prctl``, called through ctypes, which Codon has nothing for:
-    :func:`_die_with_parent` calls this in the ``else`` branch of
-    ``if TYPE_CHECKING:``.  Elsewhere (no ``prctl``) it does nothing.
+    Linux's ``prctl``, called through ctypes: :func:`_die_with_parent` calls
+    this in the ``else`` branch of ``if TYPE_CHECKING:``.  Elsewhere (no
+    ``prctl``) it does nothing.
     """
     try:
         import ctypes  # noqa: PLC0415
@@ -224,8 +223,7 @@ def _forget_inherited_exit_handlers() -> None:
 
     They are the sweep's: the CARLA server it started, the policy server it
     serves, the Docker containers it runs.  Run in the child, they would stop
-    them under the sweep (#1568).  CPython's own ``atexit._clear()``, which
-    the check's atexit shim declares (#1647).
+    them under the sweep (#1568).  CPython's own ``atexit._clear()`` (#1647).
     """
     import atexit  # noqa: PLC0415
 
@@ -240,8 +238,8 @@ def _run_own_exit_handlers() -> None:
     its policy on (``driver.transport=unix``), the Docker containers it
     started, its CommonRoad workers (#1568).  An exception a handler raises
     is reported and the next one runs, as at an exit; none may stop the
-    child before its ``os._exit``.  CPython's ``atexit._run_exitfuncs()``,
-    which the check's atexit shim declares (#1647).
+    child before its ``os._exit``.  CPython's ``atexit._run_exitfuncs()``
+    (#1647).
     """
     import atexit  # noqa: PLC0415
 
@@ -460,8 +458,6 @@ def _launch_isolated(
     _signal_job(child_pid, signal.SIGKILL)
     _wait_until_carla_gone(child_pid)
 
-    # One return of one `int | None`: Codon types a tuple by its values, and
-    # neither `(False, None)` nor `(False, -sig)` is the declared one.
     succeeded = False
     exit_code: int | None = None  # timed out
     if timed_out:

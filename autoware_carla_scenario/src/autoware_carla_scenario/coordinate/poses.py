@@ -14,7 +14,7 @@ from typing import ClassVar, Union
 import typesafe_carla.carla as carla  # noqa: F401
 
 # frames.py imports this module only for its annotations, so this import is
-# not circular at run time; frames.py imports it last for the static check.
+# not circular at run time; frames.py imports it last.
 from .frames import CoordinateFrame
 
 

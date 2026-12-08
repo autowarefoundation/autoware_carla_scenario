@@ -37,8 +37,8 @@ if TYPE_CHECKING:
     from .autoware_stack.launcher import AutowareLauncher
     from .prepare import BackendPreparer
 else:
-    # tqdm has no Codon model: the check (docs/typecheck.md), which reads
-    # TYPE_CHECKING as true, waits without the progress bar.
+    # The static check (docs/typecheck.md), which reads TYPE_CHECKING as
+    # true, does not see the tqdm import.
     from tqdm import tqdm
 
 logger = logging.getLogger(__name__)
@@ -1009,7 +1009,6 @@ class ScenarioQueue:
             return None
         if destination.is_file():
             return destination
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         runner: ScenarioRunner = self._runner
         world = runner._world
         if world is None:
@@ -1198,8 +1197,8 @@ def _use_log_stem(launcher: "AutowareLauncher", stem: Optional[str]) -> None:
     a launcher of one's own without it names its logs as it does.
     """
     if TYPE_CHECKING:
-        # Codon cannot look a method up by name on a protocol; the built-in
-        # launchers' use_log_stem() is compiled with them.
+        # use_log_stem() is looked up by name, not on the protocol; the static
+        # check checks the built-in launchers' with them.
         pass
     else:
         use = getattr(launcher, "use_log_stem", None)

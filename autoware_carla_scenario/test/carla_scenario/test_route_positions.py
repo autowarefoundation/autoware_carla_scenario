@@ -809,8 +809,7 @@ class TestReference:
 
 
 class TestLanePlace:
-    """route.active.lane_place: the lane a spawn shifts along (#2151 compiles
-    its route-pose path in the Codon check)."""
+    """route.active.lane_place: the lane a spawn shifts along (#2151)."""
 
     def test_a_lanelet2_pose_is_its_own_place(self) -> None:
         from autoware_carla_scenario.route.active import lane_place

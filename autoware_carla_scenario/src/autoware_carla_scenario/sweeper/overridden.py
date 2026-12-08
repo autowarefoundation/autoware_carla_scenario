@@ -5,8 +5,8 @@ each argument's key with the drawn keys it sets, and what draws each key
 (``(kind, name)``, as :func:`~autoware_carla_scenario.odd.sampler.case_settings`
 gives it), the error's text -- for each argument, what draws the keys it sets
 and how to hold them instead of overriding them.  Nothing here reads the
-sampler, the ODD or a config, so the library check compiles it
-(docs/typecheck.md); :mod:`.expand` finds the clashes and raises the error.
+sampler, the ODD or a config; :mod:`.expand` finds the clashes and raises the
+error.
 """
 
 from __future__ import annotations

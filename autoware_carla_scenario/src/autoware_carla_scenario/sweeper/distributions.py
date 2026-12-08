@@ -196,7 +196,6 @@ class ValuesDistribution:
     into its own case (:func:`enumerate_values`).
     """
 
-    #: A list: Codon types a tuple by its length.
     values: list[float]
 
     @property
@@ -258,7 +257,7 @@ def draw_case(distributions: Mapping[str, Any], h: int) -> dict[str, float]:
     }
 
 
-#: The fields each distribution takes (lists: Codon types a tuple by its length).
+#: The fields each distribution takes.
 _FIELDS: dict[str, list[str]] = {
     "uniform": ["type", "low", "high"],
     "normal": ["type", "mean", "std", "low", "high"],

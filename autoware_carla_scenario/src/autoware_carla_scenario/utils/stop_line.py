@@ -97,9 +97,8 @@ def regulatory_element_stop_lines(
     3. **Road marking RE**: ``refers`` parameter with ``type="stop_line"``
 
     Which pattern applies is asked of the element (``hasattr``, its
-    ``subtype``), whatever its class: the annotation lists the classes the
-    static check compiles this for, since Codon decides ``hasattr`` by the
-    static type (docs/typecheck.md).
+    ``subtype``), whatever its class: the annotation lists the classes it is
+    called with.
     """
     results: list[ConstLineString3d] = []
 
@@ -141,9 +140,9 @@ def regulatory_element_stop_lines(
     # Pattern 3: Road marking — refers with type="stop_line"
     if subtype == "road_marking":
         if TYPE_CHECKING:
-            # A `refers` parameter may be any of lanelet2's primitives, which
-            # the model types as what they all have; this pattern returns them
-            # as line strings, so Codon does not compile it (UNCALLED).
+            # A `refers` parameter may be any of lanelet2's primitives; this
+            # pattern returns them as line strings, so the static check leaves
+            # it out.
             pass
         else:
             results.extend(_road_marking_stop_lines(reg_elem, seen_ids))

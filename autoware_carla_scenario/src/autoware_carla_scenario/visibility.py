@@ -108,8 +108,7 @@ def driver_quantile(key: str) -> float:
     keys, so traffic keeps speeds of its own (:func:`sight_speed_at`) and a
     run repeats."""
     # FNV-1a, 32 bits, then murmur3's finalizer so that keys a character
-    # apart ("1", "2") land far apart: no hash() (salted per process) and no
-    # zlib (which Codon lacks).
+    # apart ("1", "2") land far apart: no hash() (salted per process).
     h = 2166136261
     for c in key:
         h = ((h ^ ord(c)) * 16777619) & 0xFFFFFFFF

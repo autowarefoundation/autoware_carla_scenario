@@ -113,9 +113,8 @@ def sets_hydra_key(argv: list[str], key: str) -> bool:
 def timestamped_dir(root: str, now: datetime) -> str:
     """``{root}/{date}/{time}`` of *now*: ``f"{root}/{now:%Y-%m-%d}/{now:%H-%M-%S}"``.
 
-    Spelled out from the fields, as Codon formats no datetime; the same string
-    for every year from 1000 on (strftime's ``%Y`` pads years before 1000
-    only on some Pythons).
+    Spelled out from the fields: the same string for every year from 1000 on
+    (strftime's ``%Y`` pads years before 1000 only on some Pythons).
     """
     date = f"{now.year:04d}-{now.month:02d}-{now.day:02d}"
     time = f"{now.hour:02d}-{now.minute:02d}-{now.second:02d}"
@@ -140,11 +139,11 @@ def reserve_timestamped_dir(
 
     A name is taken when ``mkdir`` fails and the path exists; with
     *dangling_links_taken* (the default), a symbolic link that resolves to
-    nothing takes it too, as a ``FileExistsError`` says, which Codon does not
-    name.  ``ui.runner`` passes ``False``: its copy raised there.  A
-    ``{root}/{date}`` that another run's clean-up (:func:`_remove_if_empty`)
-    removed between the two ``mkdir`` calls is made again (#2778).  Any
-    other failure (permissions, a full disk) is raised.
+    nothing takes it too, as a ``FileExistsError`` says.  ``ui.runner``
+    passes ``False``: its copy raised there.  A ``{root}/{date}`` that another
+    run's clean-up (:func:`_remove_if_empty`) removed between the two
+    ``mkdir`` calls is made again (#2778).  Any other failure (permissions, a
+    full disk) is raised.
     """
     name = timestamped_dir(root, now)
     (base / name).parent.mkdir(parents=True, exist_ok=True)

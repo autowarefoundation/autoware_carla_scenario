@@ -232,8 +232,7 @@ def fnv1a_32(text: str) -> int:
     """32-bit FNV-1a of *text*'s code points: the same in every process.
 
     Not ``hash()``, which CPython salts per process (``PYTHONHASHSEED``), so
-    a run would not repeat from its seed, and which Codon computes
-    differently.
+    a run would not repeat from its seed.
     """
     number = _FNV32_OFFSET
     for char in text:

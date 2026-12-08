@@ -29,8 +29,8 @@ from ..json_finite import finite_json
 from . import scripts
 
 # Following a submission, and what a submitter says of it once submitted,
-# are slurm.follow's, which the library check compiles; these are named here
-# as they were before, and called here as deep in the stack as they were.
+# are slurm.follow's; these are named here as they were before, and called
+# here as deep in the stack as they were.
 from .follow import after_submit as after_submit
 from .follow import follow as follow
 from .manifest import (
@@ -42,8 +42,8 @@ from .manifest import (
     write_json,
 )
 
-# SLURM's command-line tools are run in slurm.queue (#1634), which the library
-# check compiles; these are named here as they were before.
+# SLURM's command-line tools are run in slurm.queue (#1634); these are named
+# here as they were before.
 from .queue import ACTIVE_STATES as ACTIVE_STATES
 from .queue import CANCEL_WAIT_SECONDS as CANCEL_WAIT_SECONDS
 from .queue import SbatchTimedOut as SbatchTimedOut
@@ -55,8 +55,8 @@ from .queue import cancel_jobs as cancel_jobs
 from .queue import max_array_size as max_array_size
 from .queue import squeue_states as squeue_states
 
-# The job scripts and sbatch command lines are built in slurm.scripts (#732),
-# which the library check compiles; these are named here as they were before.
+# The job scripts and sbatch command lines are built in slurm.scripts (#732);
+# these are named here as they were before.
 from .scripts import CLI_MODULE as CLI_MODULE
 from .scripts import REMOTE_EARLY_OUTPUT_DIR as REMOTE_EARLY_OUTPUT_DIR
 from .scripts import WORKER_MODULE as WORKER_MODULE

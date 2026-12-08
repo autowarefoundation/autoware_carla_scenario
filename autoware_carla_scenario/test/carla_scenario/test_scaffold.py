@@ -256,7 +256,7 @@ class TestReservedPackageNames:
             )
         }
         assert companions
-        # ... and the Codon the static check runs, which typesafe-carla pulls in.
+        # ... and the Codon toolchain typesafe-carla pulls in.
         toolchain = {"typesafe-carla-toolchain"}
         assert _DEPENDENCY_DISTRIBUTION_NAMES == declared | companions | toolchain
         # The installed metadata covers the floor, extras' requirements too
@@ -822,9 +822,9 @@ class TestCreateScenarioPackage:
     ) -> None:
         """An empty conf dir fails the package's tests rather than skip them (#1214).
 
-        Only the guard is selected (``-k``): the compile test needs Codon and
-        takes minutes. With no config the empty parametrization of the compile
-        test fails collection first, under the package's own pytest config.
+        Only the guard is selected (``-k``), not the type-check test itself.
+        With no config the empty parametrization of the type-check test fails
+        collection first, under the package's own pytest config.
         """
         import os  # noqa: PLC0415
         import subprocess  # noqa: PLC0415

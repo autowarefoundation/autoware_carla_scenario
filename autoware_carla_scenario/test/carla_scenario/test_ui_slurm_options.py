@@ -374,8 +374,7 @@ def _quote_before(value: str) -> str:
 
 def _quote_always_before(value: str) -> str:
     """slurm_launch._quote_always as it was before the split: the trailing
-    run of backslashes doubled by ``(\\\\+)\\Z``, which Codon's re (RE2) has
-    no syntax for."""
+    run of backslashes doubled by ``(\\\\+)\\Z``."""
     body = slurm_launch._BEFORE_QUOTE.sub(lambda m: m[1] * 2 + "\\'", value)
     return "'" + slurm_launch._AT_END.sub(lambda m: m[1] * 2, body) + "'"
 
@@ -404,9 +403,9 @@ def test_the_quoting_is_the_regular_expressions_for_random_values() -> None:
         assert slurm_launch._quote(value) == _quote_before(value)
 
 
-def test_the_checked_patterns_are_ones_codon_s_re_compiles() -> None:
-    # Codon's re is RE2, which has no \Z (and no lookaround, no
-    # backreference): the checked module's patterns use none.
+def test_the_slurm_options_patterns_use_no_end_anchor_lookaround_or_backref() -> None:
+    # The module's patterns use no \Z, no lookaround and no backreference
+    # (the RE2 subset they were written to).
     from autoware_carla_scenario.ui import slurm_options
 
     patterns = [

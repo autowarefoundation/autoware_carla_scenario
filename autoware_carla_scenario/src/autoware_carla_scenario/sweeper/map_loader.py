@@ -69,8 +69,6 @@ def load_lanelet2_map(
         FileNotFoundError: If a named file does not exist.
         ValueError: If a given XODR file lacks a valid ``geoReference``.
     """
-    # New names rather than the parameters rebound: Codon types a variable
-    # once, and each parameter may be a str (docs/typecheck.md).
     osm_path = Path(lanelet2_path)
     xodr: Optional[Path] = None
     if xodr_path is not None:

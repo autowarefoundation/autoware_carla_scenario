@@ -35,8 +35,7 @@ def traffic_light_state_name(state: Union[carla.TrafficLightState, int]) -> str:
     except ValueError:
         return "Unknown"
     # The member of that value, by name: ``TrafficLightState(value).name``
-    # without calling the enumeration, which typesafe_carla's Codon library
-    # has as a value, not a type (docs/typecheck.md).
+    # without calling the enumeration.
     for name, member in carla.TrafficLightState.names.items():
         if int(member) == value:
             return name

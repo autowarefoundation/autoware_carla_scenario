@@ -13,7 +13,7 @@ process the test started -- the sweeper, its case, anything else -- can be
 found by that session and killed, whatever way the test ends.
 
 Time bounds (#750).  The machine running these may stall for tens of seconds
-(a full ``-n auto`` run beside Codon compiles), so no wall-clock bound below
+(a full ``-n auto`` run), so no wall-clock bound below
 is part of what a test verifies, except the one lower bound on the grace
 period.  The cases sleep :data:`_JOB_SECONDS`, so a case can never end by
 itself and pass for one that was stopped; the bounds that only guard

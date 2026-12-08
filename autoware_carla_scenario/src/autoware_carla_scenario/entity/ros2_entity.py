@@ -104,7 +104,7 @@ def plan_from_trajectory(
         offsets = [0]
         for previous, point in zip(points, points[1:]):
             # math.hypot of the differences, which is math.dist's own
-            # computation: Codon's math has no dist().
+            # computation.
             start = previous.pose.position
             end = point.pose.position
             length = math.hypot(
@@ -462,8 +462,6 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             return
         command = selection.command
         source = selection.source
-        # Each branch names the command as its class: Codon 0.19 reads no
-        # attribute of a union (docs/typecheck.md).
         if isinstance(command, TrajectoryCommand):
             trajectory: TrajectoryCommand = command
             self._follower.follow_wheel_grip(actor)

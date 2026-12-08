@@ -21,16 +21,13 @@ The records are written as ``dict[str, Any]``, and read into a
 :class:`Manifest` (its cases each a :class:`ManifestCase`), a
 :class:`SubmissionRecord`, a :class:`CaseOutcome` and a :class:`TaskStatus`:
 their members as their JSON text (:class:`.records.JsonMembers`), each read
-when it is asked for.  The library check (docs/typecheck.md) compiles this
-module, and Codon cannot hold a JSON document's values of mixed types beyond
-the function that parses it: the version a manifest names is checked as the
-JSON text of its value, and what creates a submission record exclusively is
-given the record's JSON text.  The readers the check leaves out
-(:mod:`.submit`, :mod:`.worker`, :mod:`.cli`, the viewer) read the manifest as
-they read the ``dict`` it was (:meth:`Manifest.get`, ``manifest[key]``);
-a :class:`Manifest` holds as JSON text only the members the checked readers
-read of it, so that a manifest of many cases costs little more than that
-``dict``.
+when it is asked for: the version a manifest names is checked as the JSON
+text of its value, and what creates a submission record exclusively is given
+the record's JSON text.  The other readers (:mod:`.submit`, :mod:`.worker`,
+:mod:`.cli`, the viewer) read the manifest as they read the ``dict`` it was
+(:meth:`Manifest.get`, ``manifest[key]``); a :class:`Manifest` holds as JSON
+text only the members its typed readers read of it, so that a manifest of
+many cases costs little more than that ``dict``.
 """
 
 from __future__ import annotations
@@ -316,7 +313,7 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
             if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
                 raise
             try:
-                # 0o600: Codon has no octal literal.
+                # 0o600.
                 created = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)
             except FileExistsError:
                 return False
@@ -361,7 +358,7 @@ class SubmissionRecord:
 
     :meth:`get` and ``record[key]`` read a member as ``dict.get(key)`` and
     ``dict[key]`` did, for the readers that pass its value on; the typed
-    accessors read what the checked readers ask of it.
+    accessors read what the typed readers ask of it.
 
     Made by :func:`submission_record_of`, which reads whether it has a job
     id, a number as ``submitted_at`` and says its sbatch timed out when the
@@ -554,10 +551,10 @@ class SubmissionRecord:
 
 
 #: The members of a manifest :class:`Manifest` holds as their JSON text: what
-#: the checked readers read of it (:meth:`.BatchLayout.read_manifest`'s
+#: the typed readers read of it (:meth:`.BatchLayout.read_manifest`'s
 #: version, :func:`resubmit_target`, :mod:`.collect`).  The others (its
 #: ``cases`` among them, read through :meth:`Manifest.cases`) are read as
-#: the readers the check leaves out read them (:meth:`Manifest.get`).
+#: the other readers read them (:meth:`Manifest.get`).
 _MANIFEST_MEMBERS: tuple[str, ...] = (
     "version",
     "expand",
@@ -567,7 +564,7 @@ _MANIFEST_MEMBERS: tuple[str, ...] = (
 )
 
 #: The members of a case :class:`ManifestCase` holds as their JSON text: what
-#: the checked readers read of it (:mod:`.collect`, and the gate's
+#: the typed readers read of it (:mod:`.collect`, and the gate's
 #: ``gate.unrecorded``).
 _CASE_MEMBERS: tuple[str, ...] = ("index", "label", "stem", "case_overrides")
 
@@ -579,7 +576,7 @@ def manifest_of_text(text: str) -> Manifest | None:
 
     Raises what ``json.loads()`` raises for text that is not JSON (a
     :class:`ValueError`, a :class:`RecursionError` for text nested too deep
-    for it), and nothing else.  The members the checked readers read
+    for it), and nothing else.  The members the typed readers read
     (``_MANIFEST_MEMBERS``, and ``_CASE_MEMBERS`` of each case) are
     written back here with the C encoder, as :class:`.records.JsonMembers`
     holds a value, so that nothing of the manifest is read again deeper in
@@ -616,9 +613,9 @@ def manifest_of_text(text: str) -> Manifest | None:
                         if str(name) in _CASE_MEMBERS:
                             case.put(str(name), json.dumps(field, ensure_ascii=False))
                         elif str(name) == "scenario" and TYPE_CHECKING:
-                            # For Codon alone, which cannot hold the case
-                            # (ManifestCase.name()): Python reads the
-                            # scenario from the case json.loads() read.
+                            # Never at run time: Python reads the scenario
+                            # from the case json.loads() read
+                            # (ManifestCase.name()).
                             scenario = json.dumps(field, ensure_ascii=False)
                 elif isinstance(item, list):
                     shape = "[]"
@@ -662,7 +659,7 @@ def _not_held(what: str, key: str) -> ValueError:
 
 class ManifestCase:
     """A case of a batch's manifest (:meth:`Manifest.cases`): the members
-    the checked readers read of it (``_CASE_MEMBERS``: its ``index``,
+    the typed readers read of it (``_CASE_MEMBERS``: its ``index``,
     ``label``, file ``stem`` and ``case_overrides``), each read when it is
     asked for, as the case read as a ``dict`` gave it.  The rest of the case
     (its resolved ``config``, the ``files`` it names, ...) is read through
@@ -679,17 +676,18 @@ class ManifestCase:
 
     A case :func:`manifest_of_text` read also keeps, for Python alone, the
     case as ``json.loads()`` read it, which the gate's :meth:`name` and
-    :meth:`case_repr` read as it read the case before (Codon cannot hold a
-    value of any type, so it is set and read where Codon compiles nothing,
-    and declared nowhere).  Codon reads the case's ``scenario`` from its
-    JSON text instead (*scenario*: ``null`` when it has none), which only
-    Codon is given, so that Python writes nothing more of the case.
+    :meth:`case_repr` read as it read the case before (set and read only
+    where ``TYPE_CHECKING`` is false, and declared nowhere).  The type
+    checker reads the case's ``scenario`` from its JSON text instead
+    (*scenario*: ``null`` when it has none), which is given only where
+    ``TYPE_CHECKING`` is true, so that Python writes nothing more of the
+    case.
     """
 
     members: JsonMembers
     _shape: str
     #: The JSON text of its ``scenario``, ``null`` when it has none: for
-    #: Codon, and for a case :func:`manifest_of_text` did not read.
+    #: the type checker, and for a case :func:`manifest_of_text` did not read.
     _scenario: str
 
     def __init__(
@@ -830,7 +828,7 @@ class ManifestCase:
 
 class Manifest:
     """A batch's manifest (``slurm/manifest.json``,
-    :meth:`BatchLayout.read_manifest`): the members the checked readers read
+    :meth:`BatchLayout.read_manifest`): the members the typed readers read
     of it, each read when it is asked for, and its cases
     (:class:`ManifestCase`).
 
@@ -845,10 +843,10 @@ class Manifest:
     ``cases`` -- or anything a hand or another version left there.
 
     :meth:`get`, ``manifest[key]`` and ``key in manifest`` read it as the
-    ``dict`` it was read as before, for the readers the library check leaves
-    out (:mod:`.submit`, :mod:`.worker`, :mod:`.cli`, the viewer):
-    the very values ``json.loads()`` read.  The typed accessors read what the
-    checked readers (:mod:`.collect`, :func:`resubmit_target`) ask of it,
+    ``dict`` it was read as before, for the other readers (:mod:`.submit`,
+    :mod:`.worker`, :mod:`.cli`, the viewer): the very values ``json.loads()``
+    read.  The typed accessors read what the typed readers (:mod:`.collect`,
+    :func:`resubmit_target`) ask of it,
     which the manifest holds as JSON text: ``_MANIFEST_MEMBERS``, and
     ``_CASE_MEMBERS`` of each case.
 
@@ -1250,7 +1248,6 @@ def recorded_verdict(record: CaseOutcome | None) -> bool | None:
     ``resubmit`` all agree that it did not pass."""
     if record is None:
         return None
-    # Annotated: Codon 0.19 refuses the call's value for the local without.
     members: JsonMembers | None = record.result()
     if members is None:
         return None
@@ -1295,8 +1292,8 @@ class BatchLayout(BatchPaths):
     they hold.
 
     The paths, and which submissions the batch holds (:meth:`submissions`,
-    :meth:`next_submission`), are :class:`~.scripts.BatchPaths`', which the
-    library check compiles (#732, #1648); this reads the files.
+    :meth:`next_submission`), are :class:`~.scripts.BatchPaths`' (#732,
+    #1648); this reads the files.
     """
 
     def reserve_submission(self, record: dict[str, Any]) -> int:

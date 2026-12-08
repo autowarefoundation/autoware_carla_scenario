@@ -176,7 +176,7 @@ from .geometry import (
     sumo_xy_to_carla,
 )
 
-# Re-exported: the backend's pure helpers live in the checked .geometry
+# Re-exported: the backend's pure helpers live in .geometry
 # (#2306); hybrid and the tests import them from here.
 from .geometry import (
     _lane_step as _lane_step,
@@ -188,7 +188,7 @@ from .geometry import (
 )
 
 # Re-exported: the lane change a vehicle was asked for, and the lateral
-# limits of a stretched crossing, are the checked .lane_change's.
+# limits of a stretched crossing, are .lane_change's.
 from .lane_change import (
     _CROSSING_LATERAL_ACCEL_MPS2 as _CROSSING_LATERAL_ACCEL_MPS2,
     _CROSSING_MAX_LATERAL_SPEED_MPS as _CROSSING_MAX_LATERAL_SPEED_MPS,
@@ -206,7 +206,7 @@ from .network import (
 )
 
 # Re-exported: what the backend's callers and tests import from it lives in
-# the checked .options (#1633).
+# .options (#1633).
 from .options import (
     EMERGENCY_TYPE as EMERGENCY_TYPE,
     LANE_CHANGE_DURATION_S as LANE_CHANGE_DURATION_S,

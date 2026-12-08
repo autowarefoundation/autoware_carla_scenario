@@ -81,7 +81,7 @@ def test_derived_seeds_are_one_to_one_and_past_every_other_seed() -> None:
     ]
     assert len(set(derived)) == len(derived)
     # Past every seed, NADE's streams and the triggers' streams, and held in
-    # a 64-bit signed integer (Codon's int).
+    # a 64-bit signed integer.
     highest_other = max(
         MAX_SEED,
         stream_seed(MAX_SEED, 2),

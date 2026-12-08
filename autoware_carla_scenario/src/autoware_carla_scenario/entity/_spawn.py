@@ -90,8 +90,6 @@ def _check_coordinate(name: str, value: float) -> None:
     Raises:
         ValueError: naming the coordinate.
     """
-    # One clause per exception type, for the static check (docs/typecheck.md):
-    # Codon 0.19 does not take a tuple.
     try:
         number = float(value)
     except TypeError:
@@ -375,7 +373,6 @@ def spawn_vehicle_actor(
     if actor is None:
         if spawn_points is None:
             spawn_points = run_carla_map(world).get_spawn_points()
-        # Codon does not narrow the Optional; an annotated local unwraps it.
         known_points: list[carla.Transform] = spawn_points
         suggestions = "\n".join(
             f"  [{i}] x={sp.location.x:.1f}, y={sp.location.y:.1f}, "

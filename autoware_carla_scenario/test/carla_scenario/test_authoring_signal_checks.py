@@ -3,7 +3,7 @@
 :mod:`~autoware_carla_scenario.authoring.field_bounds` (#2364).
 
 The validator read the document's pydantic models; the checks now take plain
-dataclasses (or the bounds alone), rewritten for Codon (an ``Optional``
+dataclasses (or the bounds alone), rewritten (an ``Optional``
 controller walked in a loop, ``dict.get()`` compared with an ``int``,
 ``(name or "")``).  These tests hold them to the code they replace over many
 generated inputs, finding for finding and in the same order.
@@ -752,7 +752,7 @@ def test_traffic_mean_bounds_are_unchanged() -> None:
 
 
 def test_is_whole_is_float_is_integer() -> None:
-    """The Codon spelling of ``float.is_integer()``."""
+    """``_is_whole()`` is ``float.is_integer()`` of a finite value."""
     from autoware_carla_scenario.authoring.field_bounds import _is_whole
 
     rng = random.Random(11)

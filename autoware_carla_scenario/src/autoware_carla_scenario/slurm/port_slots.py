@@ -5,8 +5,7 @@ its ports are free) and stops a CARLA left on it: how wide a slot is, which
 port of a slot serves what, the slot a task tries first, the order it tries
 the others in, the name of a slot's lock file, and the command line of the
 watchdog that guards a slot.  Nothing here touches a lock, a socket or a
-process, so the library check compiles it (docs/typecheck.md);
-:mod:`.ports` re-exports what it uses of it.
+process; :mod:`.ports` re-exports what it uses of it.
 """
 
 from __future__ import annotations

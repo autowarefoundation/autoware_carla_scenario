@@ -118,8 +118,8 @@ class MesoscopicTraffic:
             one road to the next now; ``None`` lets every one through.
     """
 
-    # Declared for the static check (docs/typecheck.md): Codon types an
-    # attribute from its declaration; to Python it is a bare annotation.
+    # Declared for the static check (docs/typecheck.md); to Python it is a
+    # bare annotation.
     _links: dict[str, MesoLink]
     _headway_s: float
     _jam_spacing_m: float

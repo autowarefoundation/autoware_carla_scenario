@@ -10,8 +10,7 @@ and ``take_turn_indicators()``, copied verbatim but for their names and the
 server they no longer touch.  What ``BridgeSessionState`` does now -- and the
 server delegates to -- must answer the same and log the same.  The only
 changes in the code are the mission's waypoints held as a list rather than a
-tuple, the variables a branch sets set before it, and the annotations, which
-Codon needs.
+tuple, the variables a branch sets set before it, and the annotations.
 """
 
 from __future__ import annotations

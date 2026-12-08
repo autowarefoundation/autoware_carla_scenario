@@ -89,7 +89,6 @@ def actor_vertical_span(
 def _height_of(actor: "carla.Actor") -> tuple[float, float]:
     """How far up *actor*'s bounding box is centred from its origin, and its
     half height (m): ``(0, 0)`` where it has no box to read."""
-    # Not getattr() with a default, which Codon lacks (docs/typecheck.md).
     try:
         box = actor.bounding_box
         return float(box.location.z), float(box.extent.z)
@@ -258,7 +257,6 @@ def _kind(world: "carla.World", actor_id: int) -> tuple[str, float]:
 def _offset_of(actor: "carla.Actor") -> tuple[float, float]:
     """*actor*'s bounding box offset from its origin, forward and to the
     right (m): ``(0, 0)`` where it has none to read."""
-    # Not getattr() with a default, which Codon lacks (docs/typecheck.md).
     try:
         location = actor.bounding_box.location
         return float(location.x), float(location.y)
@@ -374,7 +372,6 @@ def claim_spot(
         _CACHE.claims = []
         _CACHE.claims_z = []
         _CACHE.claims_frame = frame
-    # Branched: Codon types no conditional expression of a None and a float.
     road = math.nan
     if z is not None:
         road = float(z)
@@ -409,7 +406,6 @@ def overlaps(
     mine = (x, y, math.radians(yaw_deg), half_length + margin, half_width + margin)
     # Those it skips below for no kind are left out already.
     states = _road_users(world)
-    # Branched: Codon types no conditional expression of a None and a float.
     level = False
     road = 0.0
     if z is not None:
@@ -488,7 +484,6 @@ def _looking(
 ) -> tuple[bool, tuple[float, float]]:
     """Whether a height *z* of *self_id*'s origin is given, and the vertical
     span of its box there (:func:`_span_at`)."""
-    # Branched: Codon types no conditional expression of a None and a float.
     if z is None:
         return False, (0.0, 0.0)
     return True, _span_at(world, self_id, float(z), False)

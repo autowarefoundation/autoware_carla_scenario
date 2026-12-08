@@ -39,7 +39,7 @@ def huge_integer(value: int) -> str:
     sign = "-" if value < 0 else ""
     magnitude = abs(value)
     if TYPE_CHECKING:
-        # Codon's int has no bit_length(): the check counts the bits.  Python
+        # What the static check reads, counting the bits.  Python
         # never runs this (a loop a bit at a time is quadratic in the size of
         # Python's integers).
         bits = 0

@@ -7,9 +7,8 @@ package given as a local path, the lock file, how it is opened, and the room
 an install needs,
 the renames that put a complete download in place of an old install, and
 whether an install is current and the conditional request that asks the server
-so. It needs nothing Codon lacks, so the library check compiles it from its
-source (``docs/typecheck.md``); the downloading, the unpacking and the reading
-of the stamp's JSON stay in ``carla_install``.
+so. The downloading, the unpacking and the reading of the stamp's JSON stay
+in ``carla_install``.
 """
 
 from __future__ import annotations
@@ -133,7 +132,7 @@ def _open_lock(lock: Path) -> Optional[IO[str]]:
     """*lock* opened to ``flock``: for writing, else read-only, else nothing.
 
     ``lock.open(mode)`` is ``open(lock, mode)`` in Python, the same file
-    object; Codon's ``open()`` takes no ``Path`` and gives no ``IO``.
+    object.
 
     Raises:
         OSError: *lock* cannot be created for a reason other than permissions
@@ -203,14 +202,13 @@ def _content_range(
         return None, None
     if not (total.isascii() and total.isdigit()):
         return None, None
-    # Named Optionals: Codon types a tuple display of two ints as tuple[int, int].
     start: Optional[int] = int(first)
     size: Optional[int] = int(total)
     return start, size
 
 
 def _stamped(stamp: dict[str, Optional[str]], key: str) -> Optional[str]:
-    """``stamp.get(key)``: Codon's ``dict.get`` takes no default of ``None``."""
+    """``stamp.get(key)``."""
     return stamp[key] if key in stamp else None
 
 

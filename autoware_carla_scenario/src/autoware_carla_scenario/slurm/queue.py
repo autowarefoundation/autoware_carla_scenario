@@ -1,8 +1,8 @@
 """SLURM's command-line tools, as the submitting side and the viewer run them:
 ``sbatch``, ``squeue``, ``scancel``, ``scontrol`` and ``sinfo`` (docs/slurm.md).
 
-What :mod:`.submit` and ``ui.slurm_launch`` ask SLURM, split out of them so
-that the library check compiles it (#1634); both re-export these names.  The
+What :mod:`.submit` and ``ui.slurm_launch`` ask SLURM, split out of them
+(#1634); both re-export these names.  The
 command lines and what is read of the tools' output are :mod:`.scripts`' and
 :mod:`.settings`'.
 
@@ -85,8 +85,6 @@ class SbatchTimedOut(RuntimeError):
     stopped (#1786).  Unlike a refusal, the controller may have taken the job
     all the same, so the submission record its tasks read is kept."""
 
-    # Spelled out: Codon 0.19 cannot raise an exception subclass that leaves
-    # its constructor to the built-in base (docs/typecheck.md).
     def __init__(self, message: str) -> None:
         super().__init__(message)
 
@@ -227,8 +225,6 @@ def squeue_states(job: str) -> dict[int, str] | None:
 
 def _any_active(states: dict[int, str]) -> bool:
     """Whether any of *states* is one of :data:`ACTIVE_STATES`."""
-    # A function of its own: Codon 0.19 crashes (exit status -11) on this
-    # generator over an Optional local tested for None in the caller (#1634).
     return any(state in ACTIVE_STATES for state in states.values())
 
 

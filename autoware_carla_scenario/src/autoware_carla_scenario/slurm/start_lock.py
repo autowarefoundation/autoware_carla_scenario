@@ -46,7 +46,7 @@ def _server_now(path: Path) -> float:
     and the server's.
     """
     probe = _lock_sibling(path, "probe")
-    # 0o644: Codon has no octal literal.
+    # 0o644.
     fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 420)
     try:
         return os.fstat(fd).st_mtime
@@ -94,7 +94,7 @@ def _lock_identity(path: Path) -> tuple[_LockId, float] | None:
     try:
         # Read as text decoded with "replace" and no newline translated
         # (newline=""): the str bytes.decode("utf-8", "replace") makes of
-        # the whole file, which Codon, whose bytes is a str, cannot spell.
+        # the whole file.
         with path.open(encoding="utf-8", errors="replace", newline="") as stream:
             token = stream.read()
             st = os.fstat(stream.fileno())
@@ -107,7 +107,7 @@ def _create_lock(path: Path, token: str) -> bool:
     """Create *path* holding *token* with ``O_EXCL``; whether it was not
     there yet."""
     try:
-        # 0o644: Codon has no octal literal.
+        # 0o644.
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 420)
     except FileExistsError:
         return False

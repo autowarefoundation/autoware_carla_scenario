@@ -3,7 +3,7 @@
 
 The validator walked the document for them; the checks now take the
 references, the stuck actions, the columns and the titles it reads off it,
-rewritten for Codon (``dict.get()`` with a ``()`` default as a membership
+rewritten (``dict.get()`` with a ``()`` default as a membership
 test, a list built without ``*`` unpacking).  These tests hold them to the
 code they replace over many generated graphs, issue for issue and in the
 same order, exceptions included.

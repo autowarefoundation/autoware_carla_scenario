@@ -3,11 +3,10 @@
 Every numeric traffic parameter has a probe for the mean and one for the
 standard deviation of its spread
 (:mod:`autoware_carla_scenario.odd.traffic_probes`).  This is the plain table
-behind them, in plain Python so that modules checked with Codon can use it:
-the unit and the ranges of each parameter (:data:`PARAMETER_RANGES`), what a
-probe is called (:func:`probe_name`), the key its knob writes
-(:func:`knob_key`), and the limits that knob keeps a value within
-(:func:`knob_limits`).
+behind them: the unit and the ranges of each parameter
+(:data:`PARAMETER_RANGES`), what a probe is called (:func:`probe_name`), the
+key its knob writes (:func:`knob_key`), and the limits that knob keeps a value
+within (:func:`knob_limits`).
 """
 
 from __future__ import annotations

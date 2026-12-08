@@ -87,9 +87,6 @@ class TrafficManagerBackendConfig:
         group -- is the default, as every null setting of the ``sumo`` and
         ``hybrid`` backends that does not take null is.
         """
-        # Imported here: utils.config reads a dataclass's fields from its class,
-        # which Codon cannot express, and the library check compiles no import
-        # in a function it does not call (typecheck/library.py, UNCALLED).
         from ..utils.config import checked_options, null_as_default  # noqa: PLC0415
 
         return cls(**null_as_default(cls, checked_options(cls, mapping)))

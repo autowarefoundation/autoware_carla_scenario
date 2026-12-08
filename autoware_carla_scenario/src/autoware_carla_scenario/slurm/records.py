@@ -1,8 +1,7 @@
 """A SLURM batch's JSON record as the text of each of its members.
 
 A record of a batch (:mod:`.manifest`: a manifest, a submission, a task's
-status, a case's outcome) is a JSON object whose values are of mixed types,
-which Codon cannot hold beyond the function that parses it.
+status, a case's outcome) is a JSON object whose values are of mixed types.
 :class:`JsonMembers` holds such an object as its members, in their order, each
 as its value's JSON text (``json.dumps(value, ensure_ascii=False)``), which
 reads back as the value with ``json.loads()``; the members give back, byte for

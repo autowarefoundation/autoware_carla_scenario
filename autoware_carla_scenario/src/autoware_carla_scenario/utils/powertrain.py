@@ -192,7 +192,7 @@ class ChaosPowertrain:
         step = np.float32(max_rpm / _TORQUE_SAMPLES)
         x = np.float32(0.0)
         # numpy 2 compares a float32 with a Python float in float32 (NEP 50);
-        # spelled out, as Codon compares no float32 with a float.
+        # spelled out.
         while x <= np.float32(max_rpm):
             graph.append(_rich_curve(keys, float(x)) / peak if peak else 0.0)
             x = np.float32(x + step)
@@ -407,7 +407,6 @@ def follow_wheel_grip(
         return powertrain
     try:
         physics = as_vehicle(actor).get_physics_control()
-    # One `except` per exception: Codon takes no tuple (docs/typecheck.md).
     except RuntimeError:
         return powertrain
     except AttributeError:  # a carried or fake actor has no physics control
