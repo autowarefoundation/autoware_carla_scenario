@@ -1124,7 +1124,7 @@ The sweeper's sections over the parameters' names
 | `derived` | parameter -> an expression (the relations' grammar: `+ - * /`, `abs`, `min`, `max`) over the enumerated parameters, earlier derived ones and the defaults, worked out per combination: Euro NCAP CCRm's target speed tied to the VUT's, `{gvt_speed_kmh: "vut_speed_kmh / 2"}`. Not over a drawn one. |
 | `relations` | conditions every case meets; a combination they do not hold for is dropped (an N/A cell). |
 | `tags` | tag -> condition; a case carries every tag that holds for it, `scenario.case_tags=[standard]`. |
-| `samples`, `seed` | as `sweep.samples` / `sweep.seed`. |
+| `samples`, `seed` | as `sweep.samples` / `sweep.seed`. A `seed` is refused without a drawn (`uniform` / `normal`) parameter, the only values it seeds (#3125). |
 
 An export renders it into the config's `sweep`, each parameter spelled as its
 key, `scenario.params.<name>`, with the parameters' defaults as

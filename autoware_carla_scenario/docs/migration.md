@@ -1,5 +1,18 @@
 # Migrating
 
+## `sweep.seed` without a distribution is refused
+
+`sweep.seed` seeds only the values drawn from the distributions in
+`sweep.constraints` (`type: uniform` / `type: normal`), but a sweep without
+one took it and ignored it: a grid of `type: values` enumerates its values,
+and an ODD sample's draws follow `sweep.odd_sample.seed` (else the run's
+`seed`), so `sweep: {odd_sample: {count: 2}, seed: 7}` drew the same cases as
+no seed at all (#3125). Such a sweep, or a scenario document's, is now
+refused, as an unread `sweep.samples` is (#2607,
+[Usage](usage.md#drawing-scalar-parameters-from-distributions)). Drop
+`sweep.seed`, or, to draw other ODD cases, move it to
+`sweep.odd_sample.seed`.
+
 ## The default rain rules have more points
 
 The default weather rules' rain parts are written at more points (#2826,

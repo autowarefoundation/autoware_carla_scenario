@@ -617,6 +617,35 @@ def test_sweep_checks() -> None:
     assert "'zero'" in errors["sweep.derived.target_distance_m"]
 
 
+@pytest.mark.parametrize("keep_grid", [True, False])
+def test_a_document_sweep_seed_without_a_distribution_is_an_error(
+    keep_grid: bool,
+) -> None:
+    # #3125: the export wrote it, and the sweep ignored it (a grid enumerates
+    # its values); a document with no other sweep section dropped it unread.
+    def mutate(raw: dict[str, Any]) -> None:
+        if not keep_grid:
+            raw["sweep"] = {}
+            del raw["route"]
+        raw["sweep"]["seed"] = 7
+
+    errors = _issues(_with(mutate))
+    assert any(
+        path == "sweep" and "sweep.seed seeds the values drawn" in message
+        for path, message in errors
+    ), errors
+
+
+def test_a_document_sweep_seed_with_a_distribution_is_taken() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["sweep"]["constraints"]["target_distance_m"] = [
+            {"type": "uniform", "low": 80, "high": 120}
+        ]
+        raw["sweep"]["seed"] = 7
+
+    assert not [p for p, _ in _issues(_with(mutate)) if p == "sweep"]
+
+
 def test_relations_that_drop_every_combination_are_an_error() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         raw["sweep"]["relations"] = ["vut_speed_kmh > 100"]
