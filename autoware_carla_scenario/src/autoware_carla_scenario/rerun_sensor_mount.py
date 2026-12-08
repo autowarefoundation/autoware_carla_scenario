@@ -10,8 +10,7 @@ a sweep's points by height; :data:`SENSOR_ENTITIES` and
 ``rerun rrd print``; and :func:`carries_sensors` scans a recording's bytes for
 the sensors' entity paths.  rerun_lidar re-exports every name and keeps what
 needs the Rerun SDK (held as ``Any``) and its CLI; this module is pure numpy,
-``re``, file reads and :mod:`.sensor.base`'s focal length, so the library check compiles it (``docs/typecheck.md``, "Checking
-the framework itself", #1688, #1697).
+``re``, file reads and :mod:`.sensor.base`'s focal length (#1688, #1697).
 """
 
 from __future__ import annotations

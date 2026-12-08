@@ -72,7 +72,7 @@ from email.message import Message
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Callable, Iterator, Optional, cast
 
-# The path logic, which the library check compiles from its own module; every
+# The path logic, in its own module; every
 # name of it is re-exported here, where it has always been imported from.
 from .carla_install_paths import (
     _LAUNCHER,

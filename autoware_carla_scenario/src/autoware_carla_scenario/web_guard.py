@@ -53,8 +53,7 @@ from fastapi.responses import PlainTextResponse
 
 from . import web_origin
 
-# The decisions on header values, which the library check compiles from their
-# own module; every name of it is re-exported here, where it has always been
+# The decisions on header values, in their own module; every name of it is re-exported here, where it has always been
 # imported from (the same objects), and so are serve_bind's.
 from .serve_bind import DEFAULT_HOST as DEFAULT_HOST
 from .serve_bind import is_loopback as is_loopback

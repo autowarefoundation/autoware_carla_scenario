@@ -64,8 +64,7 @@ __all__ = [
 ]
 
 #: OmegaConf's mandatory-value marker (``omegaconf.MISSING``), spelled out so
-#: that this module does not import omegaconf, which the library check
-#: (docs/typecheck.md) cannot compile.  OmegaConf recognises the marker by
+#: that this module does not import omegaconf.  OmegaConf recognises the marker by
 #: value (``value == "???"``), not by identity.
 MISSING: Any = "???"
 

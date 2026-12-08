@@ -9,8 +9,7 @@ for a run, a run's alone (:func:`reserve_timestamped_dir`, #1223, #1359).
 Shared by ``examples.run``, which reserves the directory of a ``scenario``
 run, sweep or batch before Hydra starts, and ``ui.runner``, which reserves
 the ``multirun/...`` directory of the viewer's grouped runs.  Split out of
-``examples.run``, which needs Hydra and omegaconf, so that the library check
-compiles it (``docs/typecheck.md``, "Checking the framework itself").  The
+``examples.run``, which needs Hydra and omegaconf.  The
 callers read the clock (``datetime.now()``) and pass it in.  So are why a
 directory a batch is told to write to cannot be its own
 (:func:`_batch_output_dir_refusal`, #2294) and the removal of a reserved

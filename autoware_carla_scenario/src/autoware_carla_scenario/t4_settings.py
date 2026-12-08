@@ -9,8 +9,7 @@ actor's category (:func:`category_of`), a sweep's points on T4's intensity
 scale (:func:`t4_lidar_points`) and the fit of OpenCV's rational camera model
 to an F-theta lens (:func:`opencv_of_ftheta`), and which of what a driver
 entity fed is written, on which key frame (:func:`fed_key_frame`).  ``t4``
-re-exports every name, and the library check compiles this module
-(docs/typecheck.md, #731).
+re-exports every name (#731).
 """
 
 from __future__ import annotations

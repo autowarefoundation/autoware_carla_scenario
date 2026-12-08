@@ -16,14 +16,6 @@ next to its result:
 and its ``_result.json`` carries a summary (``environment``) with the lock's
 **id** -- the SHA-256 of what it pins -- so runs on one environment can be
 found by it, and a run on another stands out.
-
-The library check compiles what reads the environment (docs/typecheck.md):
-where each distribution was installed from (:func:`_source_members`, which
-holds what its ``direct_url.json`` gives as JSON text, of whatever type it
-is), the distributions themselves (:func:`_installed`), the id and the lock's
-text.  What holds and writes them as ``dict[str, Any]`` records -- the
-public :class:`RunEnvironment`, :func:`capture` and :func:`write` -- reads
-those values back and is left out.
 """
 
 from __future__ import annotations

@@ -7,7 +7,7 @@ and :func:`evaluates` says whether a metric is evaluated.
 
 The plain environment parsing and checks of
 :class:`~autoware_carla_scenario.commonroad.session.CommonRoadSettings`, kept
-apart from its workers so that the library check compiles them;
+apart from its workers;
 ``commonroad.session`` re-exports every name here.
 """
 

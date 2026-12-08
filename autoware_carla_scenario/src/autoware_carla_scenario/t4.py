@@ -28,7 +28,7 @@ and hands it over; what the dataset holds (:class:`T4Settings`), its names
 and categories, the OpenCV model of an F-theta camera and which of what a
 driver entity fed is written are
 :mod:`autoware_carla_scenario.t4_settings`'s, which this module re-exports
-and the library check compiles (#731).
+(#731).
 
 Frames (docs/t4_dataset.md): the map frame is Autoware's (the Lanelet2 map's:
 CARLA's with ``y`` flipped, plus the map's MGRS and elevation offsets); the
