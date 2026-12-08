@@ -1,6 +1,8 @@
 """Filtering secrets out of the text a crash report keeps: the value of
 every pair named like a secret in a ``repr()`` text, a log line (its
-``name=value`` and ``name: value``) and a command-line argument (#2725).
+``name=value`` and ``name: value``) and a command-line argument (#2725),
+and of every key named like one in a Hydra dict- or list-valued override
+(#3102).
 
 Split out of :mod:`~autoware_carla_scenario.crash_report`, which re-exports
 every name here: that module imports sentry_sdk, which the static check does
@@ -128,16 +130,138 @@ def _value_end(text: str, start: int) -> int:
     return n
 
 
-def _scrub_text(text: str) -> str:
+#: The characters a ``\\`` escapes in a Hydra dict key (its grammar's
+#: ``ESC``): ``\\(``, ``\\,``, ``\\:``, ``\\ ``, ``\\\\``, ...
+_HYDRA_ESCAPED = frozenset("()[]{}:=, \t\\")
+
+#: The characters, besides word characters, a Hydra dict key is made of
+#: (its grammar's ``UNQUOTED_CHAR``); a ``\\`` that escapes none of
+#: :data:`_HYDRA_ESCAPED` is one too.
+_HYDRA_KEY_PUNCTUATION = frozenset("/+.$%*@?|-")
+
+
+def _past_blanks(text: str, i: int) -> int:
+    """Where the run of spaces and tabs from *i* of *text* ends."""
+    size = len(text)
+    while i < size and text[i] in " \t":
+        i += 1
+    return i
+
+
+def _hydra_key_unit(text: str, i: int) -> int:
+    """The length of the piece of a Hydra dict key at *i* of *text*: 2 for
+    an escape (``\\(``), 3 for one as a ``repr()`` writes it (``\\\\(``), 1
+    for a key character, 0 for none.  A ``\\`` is read as an escape whenever
+    it can be, the longer first, so a key is read one way only."""
+    char = text[i]
+    size = len(text)
+    if char == "\\":
+        if (
+            i + 2 < size
+            and text[i + 1] == "\\"
+            and text[i + 2] != "\\"
+            and text[i + 2] in _HYDRA_ESCAPED
+        ):
+            return 3
+        return 2 if i + 1 < size and text[i + 1] in _HYDRA_ESCAPED else 1
+    return 1 if _is_word(char) or char in _HYDRA_KEY_PUNCTUATION else 0
+
+
+def _next_hydra_key(text: str, i: int) -> tuple[int, int, int, int]:
+    """The next unquoted key of a Hydra dict entry in *text* from *i*, as a
+    dict- or list-valued override writes it (``+db={user:root,password:x}``,
+    #3102), as ``(start, end, value, resume)``: the key's start and end,
+    where its value starts and where to look for the next one; ``start`` is
+    -1 when there is none.  A key follows a ``{`` or a ``,`` and the blanks
+    after it, and is made of what Hydra's ``dictKey`` is, in any order: word
+    characters, ``/+.$%*@?|-``, escapes (:data:`_HYDRA_ESCAPED`, also as a
+    ``repr()`` writes them) and blanks inside it (``{db password:...}``,
+    ``{aws/secret_key:...}``, ``{\\(token:...}``); then ``:``.  Quotes,
+    interpolations and values are not read: a key inside a value is found
+    too, its value filtered if anything more than it should be.
+
+    In linear time and memory: the search goes on past the key's last
+    piece, so a key is read once, not again from each ``,`` inside it
+    (``\\,``) -- :func:`_hydra_key_is_secret` reads the names after those."""
+    size = len(text)
+    while i < size:
+        char = text[i]
+        i += 1
+        if char != "{" and char != ",":
+            continue
+        start = _past_blanks(text, i)
+        if start >= size or _hydra_key_unit(text, start) == 0:
+            continue
+        end = start
+        # Where the key ends if its first escaped `:` is none: Hydra reads
+        # `{password\\\\:x}` as the key `password\\` (#3102).
+        colon_escaped = -1
+        while end < size:
+            unit = _hydra_key_unit(text, end)
+            if unit > 1 and colon_escaped < 0 and text[end + unit - 1] == ":":
+                colon_escaped = end + unit - 1
+            if unit > 0:
+                end = min(end + unit, size)
+                continue
+            after = _past_blanks(text, end)
+            if after < size and _hydra_key_unit(text, after) > 0:
+                end = after
+                continue
+            break
+        colon = _past_blanks(text, end)
+        if colon < size and text[colon] == ":":
+            return start, end, _past_blanks(text, colon + 1), end
+        if colon_escaped >= 0:
+            value = _past_blanks(text, colon_escaped + 1)
+            return start, colon_escaped, value, end
+        i = end
+    return -1, -1, -1, size
+
+
+def _hydra_key_is_secret(key: str) -> bool:
+    """Whether the Hydra dict key *key* (:func:`_next_hydra_key`) is named
+    like a secret: as a whole, or a part of it between characters other
+    than word characters and ``-`` (``aws/secret_key``, ``db password``,
+    ``x.auth``, ``\\(token``, a ``repr()``'s ``\\tauth``), as an override key
+    is (:func:`_key_named_like_a_secret`); or what follows a ``\\,`` of it
+    (``a\\,connect.sid``), the key Hydra's grammar would read from there
+    if that ``,`` ended the entry before."""
+    if _name_is_secret(key):
+        return True
+    if all(_is_word(char) or char == "-" for char in key):
+        return False  # one part, the whole
+    plain = key.replace("\\t", " ")
+    parts = re.split(r"[^\w-]+", plain) + re.split(r"[^\w.-]+", plain)
+    return any(_name_is_secret(part) for part in parts if part)
+
+
+def _may_name_a_secret(text: str) -> bool:
+    """Whether *text* holds, lowercased, a name of :data:`_DENYLIST` or a
+    part of :data:`_DENYLIST_PARTS`, as every name :func:`_name_is_secret`
+    takes does: no key of it can be named like a secret otherwise."""
+    lowered = text.lower()
+    return any(part in lowered for part in _DENYLIST_PARTS) or any(
+        name in lowered for name in _DENYLIST
+    )
+
+
+def _scrub_text(text: str, whole: bool = False) -> str:
     """*text* with the value of every pair named like a secret
     (:func:`_name_is_secret`) in it ``[Filtered]``: a dict's
     ``'password': '...'`` (any quotes, any value) and a dataclass's or a
     call's ``token='...'`` or ``token=...``.  The SDK writes a value deeper
     than it serializes, or of a type it does not walk (a dataclass, a
-    pydantic model, a ``Namespace``), as its ``repr()`` (#2725)."""
+    pydantic model, a ``Namespace``), as its ``repr()`` (#2725).
+
+    And every key named like a secret of a Hydra dict- or list-valued
+    override (:func:`_next_hydra_key`, :func:`_hydra_key_is_secret`), its
+    value to the end of the line -- of *text*, when *whole*, an argument:
+    no end of it is read, which a value Hydra rejects, an escape or a quote
+    can put in the wrong place (#3102).  What either filters is filtered:
+    never less than the ``repr()`` pairs alone."""
     if "=" not in text and ":" not in text:
         return text
-    out: list[str] = []
+    pairs: list[tuple[int, int]] = []
     pos = 0
     for match in _REPR_NAME.finditer(text):
         if match.start() < pos:
@@ -146,12 +270,49 @@ def _scrub_text(text: str) -> str:
         if not _name_is_secret(name):
             continue
         end = _value_end(text, match.end())
-        out.append(text[pos : match.end()])
-        out.append(_FILTERED)
+        pairs.append((match.end(), end))
         pos = end
-    if not out:
+    keys: list[tuple[int, int]] = []
+    pos = 0
+    first_key = 0 if _may_name_a_secret(text) else len(text)
+    start, end, value, resume = _next_hydra_key(text, first_key)
+    while start >= 0:
+        if start >= pos and _hydra_key_is_secret(text[start:end]):
+            stop = len(text)
+            if not whole:
+                line_end = text.find("\n", value)
+                stop = stop if line_end < 0 else line_end
+            keys.append((value, stop))
+            pos = stop
+        start, end, value, resume = _next_hydra_key(text, max(resume, pos))
+    if not pairs and not keys:
         return text
-    out.append(text[pos:])
+    # The two, merged in order, overlapping ones as one.
+    out: list[str] = []
+    pos = 0
+    i = 0
+    k = 0
+    first = -1
+    last = -1
+    while i < len(pairs) or k < len(keys):
+        if k >= len(keys) or (i < len(pairs) and pairs[i][0] <= keys[k][0]):
+            span = pairs[i]
+            i += 1
+        else:
+            span = keys[k]
+            k += 1
+        if first >= 0 and span[0] < last:
+            last = max(last, span[1])
+            continue
+        if first >= 0:
+            out.append(text[pos:first])
+            out.append(_FILTERED)
+            pos = last
+        first = span[0]
+        last = span[1]
+    out.append(text[pos:first])
+    out.append(_FILTERED)
+    out.append(text[last:])
     return "".join(out)
 
 
@@ -325,8 +486,11 @@ def _scrub_argument(text: str) -> str:
     """*text*, an argument or override (or a command line of them), with the
     value of every one whose key, or a ``.``-separated part of it, is named
     like a secret ``[Filtered]``: ``db.password=[Filtered]``,
-    ``+api_token=[Filtered]`` (#2725)."""
+    ``+api_token=[Filtered]`` (#2725); and, of a dict- or list-valued one,
+    from the value of the first key named like a secret to the argument's
+    end: ``+db={user:root,password:[Filtered]`` (:func:`_scrub_text`,
+    #3102)."""
     match = _ARGUMENT.match(text)
     if match is not None and _key_named_like_a_secret(match.group(2)):
         return match.group(0) + _FILTERED
-    return _scrub_text(text)
+    return _scrub_text(text, whole=True)
