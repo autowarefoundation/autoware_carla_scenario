@@ -849,7 +849,7 @@ sweep:
 | `type` | Fields | Draws |
 |---|---|---|
 | `uniform` | `low`, `high` (`low < high`) | every value in `[low, high]` equally likely |
-| `normal` | `mean`, `std` (`> 0`), optional `low`, `high` | a normal, truncated to `[low, high]` when bounds are given: drawn from its shape inside them, never clipped |
+| `normal` | `mean`, `std` (`> 0`), optional `low`, `high` | a normal, truncated to `[low, high]` when bounds are given: drawn from its shape inside them, never clipped. A document's parameter with a `min` or `max` needs the bound on that side, so its draws stay inside the range ([What the validator checks](logical_scenarios.md#what-the-validator-checks)) |
 | `values` | `values` (a list of distinct finite numbers, at least one, no two that round alike to 1e-9 as their overrides write them) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
 
 Each case of the sweep -- a lanelet the constraints match, a route match, a
@@ -874,7 +874,9 @@ sample's number and the key. So:
 - two scenarios drawing the same key (`ego.initial_speed_kmh`) do not draw the
   same values;
 - `sweep.seed` draws another set of values without moving the run's other
-  randomness (the traffic, the pedestrians), which follows the run's `seed`.
+  randomness (the traffic, the pedestrians), which follows the run's `seed`. It seeds
+  only these draws: the ODD sample's follow `sweep.odd_sample.seed`, so a
+  `sweep.seed` in a sweep with no distribution is refused (#3125).
 
 `sweep.case_index` counts the drawn cases.
 
@@ -893,7 +895,10 @@ a mapping without it, which Hydra merges around it, nor a config group's
 selection (`scenario=cut_in/left`). Keys are compared by dotted segments
 (`scenario.stop_line_distance_m_max` is another key).
 A setting nothing in the sweep would read is refused rather than ignored
-(#2607): `sweep.samples` above 1 without a distribution, `sweep.bindings`
+(#2607): `sweep.samples` above 1 without a distribution, `sweep.seed`
+without one (#3125, a grid's values are enumerated and an ODD sample's draws
+follow `sweep.odd_sample.seed`; refused in a sweep that expands nothing too),
+`sweep.bindings`
 without a lanelet constraint (whose pick they derive from), and
 `sweep.exclude` without a lanelet constraint or a route search (whose cases it
 drops), and `sweep.derived`, `sweep.tags` and `sweep.case_tags_filter` in a
