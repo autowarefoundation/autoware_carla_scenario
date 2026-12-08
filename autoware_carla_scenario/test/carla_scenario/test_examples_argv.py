@@ -161,8 +161,10 @@ def test_extract_resume_from_refuses_a_missing_non_integer_or_below_1_value(
         # Quotes the shell left are kept.
         (["scenario", "scenario='a/*'"], ("'a/*'", [])),
         (["scenario", 'scenario="a/b"'], ('"a/b"', [])),
-        # Repeated: the last one wins; the others are dropped.
-        (["scenario", "scenario=a", "scenario=b", "x=1"], ("b", ["x=1"])),
+        # Repeated with the same value: the one scenario (#3144).
+        (["scenario", "scenario=a", "x=1", "scenario=a"], ("a", ["x=1"])),
+        # A Hydra list is one value, for --multirun to sweep.
+        (["scenario", "-m", "scenario=a,b"], ("a,b", ["-m"])),
         (["scenario", "scenario="], ("", [])),
         (["scenario", "scenario=a=b"], ("a=b", [])),
         (["scenario", "scenario"], (None, ["scenario"])),
@@ -179,6 +181,50 @@ def test_extract_scenario_override(
     given: list[str], expected: tuple[str | None, list[str]]
 ) -> None:
     assert argv._extract_scenario_override(given) == expected
+
+
+# A repeated `scenario=` with different values: only one could be used, so
+# it is refused, naming every value, rather than dropping the others (#3144).
+@pytest.mark.parametrize(
+    ("given", "values"),
+    [
+        (
+            ["scenario-check", "scenario=cut_in/left", "scenario=lane_change/left"],
+            ["cut_in/left", "lane_change/left"],
+        ),
+        (
+            ["scenario", "scenario=a", "x=1", "scenario=b=c", "scenario=a"],
+            ["a", "b=c"],
+        ),
+        (["scenario", "scenario='a/*'", "scenario=b", "scenario="], ["'a/*'", "b", ""]),
+    ],
+)
+def test_a_repeated_scenario_override_is_refused(
+    capsys: pytest.CaptureFixture[str], given: list[str], values: list[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        argv._extract_scenario_override(given)
+    assert exc_info.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err = captured.err.strip()
+    assert err.startswith("Error: scenario= is given more than once (")
+    given_text = ", ".join(f"scenario={value}" for value in values)
+    assert f"({given_text})" in err
+    assert "scenario='**/left'" in err
+    assert "\n" not in err
+
+
+@pytest.mark.parametrize(
+    ("program", "lists"),
+    [("scenario", True), ("scenario-check", False), ("scenario-expand", False)],
+)
+def test_the_refusal_names_a_hydra_list_only_where_one_is_read(
+    capsys: pytest.CaptureFixture[str], program: str, lists: bool
+) -> None:
+    with pytest.raises(SystemExit):
+        argv._extract_scenario_override([program, "scenario=a", "scenario=b"])
+    assert ("--multirun scenario=a,b" in capsys.readouterr().err) is lists
 
 
 @pytest.mark.parametrize(

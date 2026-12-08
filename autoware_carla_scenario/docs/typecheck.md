@@ -47,7 +47,9 @@ The exit status is:
   `scenario.name`, which no scenario is registered under (both are found
   before ty is looked for);
 - **2** when it could not check: ty is not installed, no config matches
-  `scenario=` (the message lists the configs), or an override names a key the
+  `scenario=` (the message lists the configs), `scenario=` is given more
+  than once with different values (only one would be checked: name them
+  with one glob, `scenario='**/left'`; #3144), or an override names a key the
   config does not have (`scenario.timout_seconds=3` is reported with the
   closest key; `+key=value` adds a new one; `HYDRA_FULL_ERROR=1` shows the
   traceback). A config the check could not check at all

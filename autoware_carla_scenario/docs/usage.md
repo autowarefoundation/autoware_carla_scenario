@@ -37,7 +37,8 @@ Runs autonomous driving scenario tests in CARLA. Uses [Hydra](https://hydra.cc/)
 
 ### How It Works
 
-1. Parses the `scenario=...` argument (supports glob patterns for batch execution)
+1. Parses the `scenario=...` argument (supports glob patterns for batch
+   execution; one `scenario=` only, see below)
 2. Composes a Hydra config from map, server, ego, entity, and scenario configs
 3. Type-checks the scenario with ty and refuses it if it does not pass
    ([Static Check](typecheck.md); `typecheck=off` skips it)
@@ -106,6 +107,14 @@ uv run scenario scenario='*/*'
 # Run every lane-change scenario, however deep below lane_change/
 uv run scenario scenario='lane_change/**'
 ```
+
+`scenario=` names the scenarios once: given more than once with different
+values (`scenario=cut_in/left scenario=lane_change/left`), it is refused with
+`Error: scenario= is given more than once (...)` and exit 2, rather than
+running one of them (#3144). Select them with one glob that matches them all
+(`scenario='**/left'`; brace lists such as `'{a,b}'` are not read), or with
+Hydra's own list, `--multirun scenario=cut_in/left,lane_change/left`.
+`scenario-check` and `scenario-expand` refuse it alike.
 
 The pattern is matched as `scenario/{pattern}.yaml` under each config
 directory: `*` stays within one path component, and a `**` component crosses
@@ -790,8 +799,10 @@ a constraint or binding that does not parse, constraints for more than one
 key, a Lanelet2 map that is missing, unreadable or cannot be resolved (a
 `map.directory` that does not exist, a `map.source` that cannot be fetched or
 whose map cache root is not a directory), ...: `Error: <scenario>: <why>` (`HYDRA_FULL_ERROR=1` shows its traceback
-instead). As for `scenario`, the last `scenario=` wins when it is
-given more than once.
+instead). As for `scenario` and `scenario-check`, a `scenario=` given more
+than once with different values is refused: `Error: scenario= is given more
+than once (...)` and exit 2 (#3144). Name the scenarios with one glob instead
+(`scenario='cut_in/*'`, `scenario='**/left'`).
 
 As with `scenario`, `scenario=` may be a glob. Each scenario it matches is
 expanded with the same overrides and printed as its own JSON object, one per
@@ -2281,7 +2292,7 @@ driver ending the run is `driver`, and a case that raised on every attempt is
 |------|---------|
 | 0 | All scenarios passed |
 | 1 | One or more scenarios failed or errored, or configuration/runtime error (a batch refusing a config value a case would refuse prints `Error: <case>: <key> ...` before anything is built; so does a batch whose cases name two `canvas.config` files, and a single run whose scenario's config sets `launcher.type`, which only a glob batch reads) |
-| 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
+| 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, `scenario=` given more than once with different values, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
 | 130, 143 | Stopped by Ctrl-C (130) or `SIGTERM` (143), after the run stopped what it started (its CARLA server, its Autoware stack); a sweep first stops the case it is running. Ctrl-C prints `scenario: interrupted` rather than a traceback, and the process still dies by `SIGINT`, as Python's own does, so a parent sees the signal (a shell's 130) |
 
 The same codes hold however the cases run: a single run, a glob batch, a
