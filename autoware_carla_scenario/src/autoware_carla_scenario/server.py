@@ -433,6 +433,11 @@ class CarlaServerManager:
         """Launch (or reuse) the CARLA server.
 
         Behaviour:
+        0. If the process an earlier :meth:`start` launched is still running,
+           return: starting a started manager does nothing, so it stays the
+           server's owner and :meth:`stop` still stops it (a queue handed the
+           server, ``ScenarioQueue(server=...)``, starts it again).  One that
+           has exited is launched again, by the steps below.
         1. If *reuse_if_running* is ``True`` and the server is already
            reachable, record that we are reusing it and return immediately.
         2. If *host* is not this machine, raise: a server launched here would
@@ -466,6 +471,11 @@ class CarlaServerManager:
                 the executable does not exist, or the server does not become
                 reachable within *timeout* seconds.
         """
+        process = self._process
+        if process is not None and process.poll() is None:
+            # Its own server, still running: pinged, it would answer and be
+            # marked reused, which stop() and atexit never stop (#56).
+            return
         remote = not _is_local_host(self.host)
         # A remote server is the one there or none: never launched here, so
         # reuse_if_running=False has nothing to launch instead of it.
