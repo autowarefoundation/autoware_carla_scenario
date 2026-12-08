@@ -463,10 +463,13 @@ class PedestrianEntity(WalkedEntity):
     def destroy(self) -> None:
         """Destroy the pedestrian actor and release resources (its walker
         controller, first)."""
-        if self._walker is not None:
-            _release_walker_ai(self._walker)
-            self._walker.destroy()
+        walker = self._walker
+        if walker is not None:
+            _release_walker_ai(walker)
+            # Forgotten before the RPC: a destroy that raises (the server
+            # gone) must not leave a dead handle for the next spawn() (#3119).
             self._walker = None
+            walker.destroy()
 
     # ------------------------------------------------------------------
     # Motion
