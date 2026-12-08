@@ -262,3 +262,74 @@ def test_a_value_python_cannot_encode_is_a_yaml_error() -> None:
     cannot read is the loader's YAMLError too (#1963)."""
     with pytest.raises(yaml.YAMLError):
         load_yaml("a: \ud800\n")
+
+
+@pytest.mark.parametrize(
+    ("text", "raised"),
+    [
+        ("k: !!bool maybe", KeyError),
+        ("k: !!int ''", IndexError),
+        ("k: !!int", IndexError),
+        ("k: !!float ''", IndexError),
+        ("k: !!float", IndexError),
+        ("k: !!timestamp foo", AttributeError),
+    ],
+)
+def test_an_explicit_tag_its_value_does_not_fit_is_a_yaml_error(
+    text: str, raised: type[Exception]
+) -> None:
+    """PyYAML's constructors index, look up and call on a tagged value without
+    checking it; what they raise is the loader's YAMLError, not a 500
+    (#3112)."""
+    with pytest.raises(yaml.YAMLError, match="tagged value") as caught:
+        load_yaml(text)
+    assert isinstance(caught.value.__cause__, raised)
+
+
+@pytest.mark.parametrize("error", [LookupError, KeyError, AttributeError, TypeError])
+def test_every_error_a_constructor_raises_is_a_yaml_error(
+    error: type[Exception], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _boom(loader: Any, node: Any) -> Any:
+        raise error("boom")
+
+    monkeypatch.setitem(persistence.DocumentLoader.yaml_constructors, "!boom", _boom)
+    with pytest.raises(yaml.YAMLError, match="boom"):
+        load_yaml("k: !boom x")
+
+
+def test_a_repeated_key_is_still_a_duplicate_key_error() -> None:
+    with pytest.raises(DuplicateKeyError):
+        load_yaml("a: 1\na: 2\n")
+
+
+def test_a_draft_with_a_badly_tagged_value_is_skipped(tmp_path: Path) -> None:
+    store = DraftStore(tmp_path)
+    good = store.create(new_document())
+    bad = store.create(new_document())
+    path = store.path_for(bad.id)
+    path.write_text(
+        "notes: !!bool maybe\n" + path.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="not a draft"):
+        store.get(bad.id)
+    assert [d.id for d in store.list()] == [good.id]
+
+
+def test_a_draft_whose_document_is_invalid_is_skipped_and_says_so(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A typo'd key, refused by the models, is most likely a hand edit: the
+    list skips the draft with a warning, as for a repeated key (#3112)."""
+    store = DraftStore(tmp_path)
+    good = store.create(new_document())
+    bad = store.create(new_document())
+    path = store.path_for(bad.id)
+    text = path.read_text(encoding="utf-8")
+    assert "timeout_seconds:" in text
+    path.write_text(text.replace("timeout_seconds:", "timeout_secs:", 1), "utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert [d.id for d in store.list()] == [good.id]
+    assert path.name in caplog.text
+    assert "timeout_secs" in caplog.text
+    assert path.exists()

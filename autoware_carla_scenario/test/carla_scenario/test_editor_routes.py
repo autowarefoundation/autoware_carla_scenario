@@ -1941,6 +1941,11 @@ class TestScenarioMetadata:
             "segments: [{kind: junction, turn: " + "9" * 5000 + "}]",
             # Not a date, though it reads as one: also a ValueError.
             "segments: 2001-13-45",
+            # An explicit tag its value does not fit: a KeyError, an
+            # IndexError and an AttributeError in PyYAML (#3112).
+            "segments: []\nseed: !!bool maybe",
+            "segments: []\nseed: !!int",
+            "segments: []\nseed: !!timestamp foo",
         ],
     )
     def test_a_route_yaml_python_cannot_build_is_reported_not_stored(
@@ -1969,6 +1974,29 @@ class TestScenarioMetadata:
             store.get(draft_id)
         assert client.get(f"/draft/{draft_id}").status_code == 404
         assert client.get("/").status_code == 200
+
+    def test_a_badly_tagged_draft_file_hides_no_other_draft(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        other = (
+            client.post(
+                "/new",
+                data={"kind": "cut_in", "title": "Other"},
+                follow_redirects=False,
+            )
+            .headers["location"]
+            .rsplit("/", 1)[-1]
+        )
+        path = store.path_for(draft_id)
+        path.write_text(
+            "notes: !!bool maybe\n" + path.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        assert client.get(f"/draft/{draft_id}").status_code == 404
+        index = client.get("/")
+        assert index.status_code == 200
+        assert other in index.text
+        assert draft_id not in index.text
 
     def test_an_invalid_value_a_model_refuses_is_reported(
         self,
