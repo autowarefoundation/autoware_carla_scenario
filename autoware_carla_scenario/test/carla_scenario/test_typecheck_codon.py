@@ -11563,7 +11563,8 @@ def test_a_build_killed_by_the_oom_killer_is_compiled_again(
     # A verdict Codon did reach is kept as before.
     assert typecheck_scenario(scenario, config).ok
     assert len(builds) == 2
-    assert len(list(cache.glob("*.json"))) == 1
+    # The verdict, and the passed compile alone (#457).
+    assert len(list(cache.glob("*.json"))) == 2
 
 
 # ---------------------------------------------------------------------------

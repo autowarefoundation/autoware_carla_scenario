@@ -12,6 +12,7 @@ import ast
 import dataclasses
 import enum
 import logging
+import os
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -371,7 +372,57 @@ def test_the_disk_cache_is_keyed_by_the_shape(
         check, "run_none_check", lambda paths, timeout, started=None: []
     )
     assert _check(timeout_seconds=5.0).ok
-    assert len(list(tmp_path.glob("*.json"))) == 1
+    # The verdict, and the passed compile alone (#457).
+    assert len(list(tmp_path.glob("*.json"))) == 2
     check._CACHE.clear()  # as a fresh process has it
     assert _check(timeout_seconds=6.0).ok
     assert len(compiles) == 1
+
+
+def test_a_scenario_reuses_its_passed_compile_after_an_edit_to_the_framework(
+    compiles: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#457: an edit to the framework's Python misses the full key; the
+    passed compile is kept under a key of its own, so only mypy runs again.
+    A full hit touches that entry too, so that CI's prune keeps it."""
+    monkeypatch.setenv(CACHE_DIR_ENV, str(tmp_path))
+    none_checks: list[object] = []
+
+    def none_check(paths: Any, timeout: float, started: Any = None) -> list[Any]:
+        none_checks.append(paths)
+        return []
+
+    monkeypatch.setattr(check, "run_none_check", none_check)
+    monkeypatch.setattr(check, "_python_digest", lambda: "framework v1")
+    assert _check(timeout_seconds=5.0).ok
+    entries = list(tmp_path.glob("*.json"))
+    for entry in entries:
+        os.utime(entry, ns=(0, 0))
+    check._CACHE.clear()  # as a fresh process has it
+    assert _check(timeout_seconds=5.0).ok
+    assert all(entry.stat().st_mtime_ns > 0 for entry in entries)
+    monkeypatch.setattr(check, "_python_digest", lambda: "framework v2")
+    check._CACHE.clear()
+    again = _check(timeout_seconds=5.0)
+    assert again.ok and again.cached
+    assert (len(compiles), len(none_checks)) == (1, 2)
+
+
+def test_a_failed_scenario_compile_is_compiled_again_after_an_edit_to_the_framework(
+    compiles: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its hints read the framework's Python classes, so only the full key
+    keeps it."""
+    monkeypatch.setenv(CACHE_DIR_ENV, str(tmp_path))
+    monkeypatch.setattr(
+        check, "run_none_check", lambda paths, timeout, started=None: []
+    )
+    monkeypatch.setattr(check, "_python_digest", lambda: "framework v1")
+    assert not _check(timeout_seconds="fast").ok
+    check._CACHE.clear()
+    assert not _check(timeout_seconds="fast").ok
+    assert len(compiles) == 1
+    monkeypatch.setattr(check, "_python_digest", lambda: "framework v2")
+    check._CACHE.clear()
+    assert not _check(timeout_seconds="fast").ok
+    assert len(compiles) == 2

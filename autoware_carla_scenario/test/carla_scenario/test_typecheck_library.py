@@ -2304,8 +2304,10 @@ def test_a_none_check_that_did_not_run_warns_and_is_not_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Without Codon: the compile passes, mypy has no verdict.  The library
-    # check keeps Codon's verdict with a warning, and does not keep it beyond
-    # the process, so the next run gives the None check another go (#277).
+    # check keeps Codon's verdict with a warning, and does not keep the full
+    # verdict beyond the process, so the next run gives the None check another
+    # go (#277).  Codon's part is kept under the compile key (#457): the next
+    # run compiles nothing and runs only the None check.
     from autoware_carla_scenario.typecheck.none_check import (  # noqa: PLC0415
         NoneCheckSkipped,
     )
@@ -2317,25 +2319,47 @@ def test_a_none_check_that_did_not_run_warns_and_is_not_kept(
     monkeypatch.setattr(check, "_framework_digest", lambda codon_path: "fw")
     monkeypatch.setattr(check, "_library_imports", lambda *args: None)
 
+    compiles: list[str] = []
+    none_checks: list[object] = []
+
     def compile_(name: str, *args: object, **kwargs: object) -> TypeCheckResult:
+        compiles.append(name)
         return TypeCheckResult(name, ok=True)
 
     def no_mypy(paths: object, timeout: float, started: object = None) -> object:
+        none_checks.append(paths)
         raise NoneCheckSkipped("mypy is not installed")
 
     monkeypatch.setattr(check, "_compile", compile_)
     monkeypatch.setattr(check, "run_none_check", no_mypy)
-    result = typecheck_library(
-        [f"{_PACKAGE}.kinematics.vector"],
-        toolchain=SimpleNamespace(),  # type: ignore[arg-type]
-    )
+
+    def run() -> TypeCheckResult:
+        return typecheck_library(
+            [f"{_PACKAGE}.kinematics.vector"],
+            toolchain=SimpleNamespace(),  # type: ignore[arg-type]
+        )
+
+    result = run()
 
     assert result.ok, result.format()
     assert [w.message for w in result.warnings] == [
         "the None check did not run (mypy is not installed), so an Optional "
         "used without a test for None is not reported"
     ]
-    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert len(compiles) == 1
+    assert len(none_checks) == 1
+    # Only Codon's verdict is on disk, not the full one.
+    assert len([p for p in tmp_path.rglob("*") if p.is_file()]) == 1
+
+    # The next run, in a new process: the compile is reused and the None
+    # check gets another go.
+    monkeypatch.setattr(check, "_CACHE", {})
+    again = run()
+
+    assert again.ok, again.format()
+    assert again.cached
+    assert len(compiles) == 1
+    assert len(none_checks) == 2
 
 
 _INIT_AND_SETTER = """
