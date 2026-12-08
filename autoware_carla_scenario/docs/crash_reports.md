@@ -251,27 +251,14 @@ The rule applies to:
 - the sent `context.json` and `repro.sh`: an argument or override whose key,
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
-  so does a secret-named key of a dict- or list-valued override:
-  `+db={user:root,password:hunter2}` is sent as
-  `+db={user:root,password:[Filtered]}`, and
-  `services=[{name:gh,token:...}]` as `services=[{name:gh,token:[Filtered]}]`
-  (#3102):
-  - a key is any key Hydra takes (`{aws/secret_key:...}`, `{2fa_token:...}`,
-    `{db password:...}`, `{\(token:...}`), checked a part at a time, so
-    `{db.auth:...}` is filtered as `db.auth=...` is;
-  - in an argument, `sys.argv` and `context.json`, a well-formed value is
-    filtered to its end as Hydra reads it -- to the entry's `,` or the
-    dict's `}`, spaces, an interpolation `${...}`, Hydra's escapes (`\,`,
-    `\}`, also as a `repr()` writes them, `\\,`) and a quoted value with
-    line breaks in it, such as a key's PEM, included -- and the `}` and the
-    entries after it are kept;
-  - a value not followed by what a well-formed override has there (the
-    next entry's `key:`, or the closing `}` or `]`), as in an override Hydra
-    rejects (`+db={user:root,password:my,pass}`), runs to the argument's
-    end;
-  - in the log and the event's other strings, a secret-named `name: value`
-    still runs to the line's end, as before;
   the sent `repro.sh`, written again from that, says to put the values back;
+- in a dict- or list-valued override, a key that looks like a secret
+  (any key Hydra takes, checked a part at a time: `{password:...}`,
+  `{db.auth:...}`, `{aws/secret_key:...}`) has its value filtered to the end
+  of the argument in `context.json`, `repro.sh` and the event's `sys.argv`,
+  and to the end of the line in the log and the event's other strings:
+  `+db={user:root,password:hunter2,port:5432}` is sent as
+  `+db={user:root,password:[Filtered]` (#3102);
 - the breadcrumbs' messages, the message of a captured log record, the
   event's exception messages, and the sent `log.txt` and `traceback.txt`
   (an exception's message can quote an override; a traceback line naming an
