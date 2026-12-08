@@ -4664,6 +4664,33 @@ class TestTheJunctionEditor:
             ("west", None, "green"),
         ]
 
+    def test_the_panel_names_the_undeclared_groups_it_keeps(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """The form keeps them (#3159), so the panel says they are there."""
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(
+            store, draft_id, ns="green", south="yellow", west="red"
+        )
+
+        body = client.get(f"/draft/{draft_id}/inspector/environment").text
+        text = " ".join(re.sub(r"<[^>]+>", " ", body).split())
+        assert (
+            "Also sets groups south, west, which map.signal_groups does not "
+            "declare. Left untouched by this form."
+        ) in text
+
+    def test_the_panel_has_no_undeclared_group_note_when_all_are_declared(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        self._groups(client, draft_id, "ns", "ew")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(store, draft_id, ns="green", ew="red")
+
+        body = client.get(f"/draft/{draft_id}/inspector/environment").text
+        assert "map.signal_groups does not declare" not in body
+
     def test_moving_a_phase_reorders_the_cycle(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:
