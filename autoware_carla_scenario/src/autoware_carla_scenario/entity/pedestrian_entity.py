@@ -463,10 +463,13 @@ class PedestrianEntity(WalkedEntity):
     def destroy(self) -> None:
         """Destroy the pedestrian actor and release resources (its walker
         controller, first)."""
-        if self._walker is not None:
-            _release_walker_ai(self._walker)
-            self._walker.destroy()
+        walker = self._walker
+        if walker is not None:
+            _release_walker_ai(walker)
+            # Forgotten before the RPC: a destroy that raises (the server
+            # gone) must not leave a dead handle for the next spawn() (#3119).
             self._walker = None
+            walker.destroy()
 
     # ------------------------------------------------------------------
     # Motion
@@ -739,8 +742,8 @@ class PedestrianEntity(WalkedEntity):
             blueprint.set_attribute("is_invincible", "false")
         old_id = int(walker.id)
         _release_walker_ai(walker)
+        self._walker = None  # Forgotten even if the destroy raises (#3119).
         walker.destroy()
-        self._walker = None
         revived: "Optional[carla.Actor]" = None
         for lift in (0.0,) + _SPAWN_LIFTS_M:
             spot = carla.Transform(

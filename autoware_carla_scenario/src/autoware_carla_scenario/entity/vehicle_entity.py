@@ -319,9 +319,12 @@ class VehicleEntity(BackendDriven):
         """Destroy the vehicle actor and release resources."""
         self.forget_lane_change()
         self._left_as = None
-        if self._vehicle is not None:
-            self._vehicle.destroy()
-            self._vehicle = None
+        # Forgotten before the RPC: a destroy that raises (the server gone)
+        # must not leave a dead handle for the next spawn() to trip on (#3119).
+        vehicle = self._vehicle
+        self._vehicle = None
+        if vehicle is not None:
+            vehicle.destroy()
 
 
 #: The ``base_type`` CARLA gives a motorcycle's blueprint
