@@ -418,16 +418,30 @@ def _scrub_string(text: str) -> str:
     A frame local arrives as its ``repr()`` (:data:`_LITERAL_START`): that is
     read back to the ``str``, ``bytes`` or ``bytearray`` it is of, scrubbed
     -- its lines are real lines, its quotes no override's -- and written as
-    its ``repr()`` again, cut short if it was.  One that cannot be read back
-    has its escaped line breaks taken as line breaks."""
+    its ``repr()`` again, cut short if it was.  One left unclosed, as an
+    argument's filter leaves one it cut short (#3102), is read as if closed,
+    then scrubbed as one that cannot be read back is
+    (:func:`_scrub_unread_literal`)."""
     match = _LITERAL_START.match(text)
     if match is None:
         return _scrub_log_text(text)
     value, cut = _decoded_literal(text)
+    if value is None and not text.endswith(_CUT):
+        # One an argument's filter cut short (#3102): read as if closed,
+        # then as it is, so that it loses no less than it did whole.
+        closer = match.group(1) + (")" if text.startswith("bytearray(") else "")
+        closed = _scrub_literal(text + closer, closer)
+        return _scrub_unread_literal(closed[: len(closed) - len(closer)])
+    return _scrub_literal(text, "")
+
+
+def _scrub_literal(text: str, closer: str) -> str:
+    """*text*, a literal's ``repr()`` (ending in *closer* when that was
+    added to close it), scrubbed as what it stands for where it reads back
+    whole."""
+    value, cut = _decoded_literal(text)
     if value is None:
-        if "\n" in text:
-            return _scrub_log_text(text)
-        return _scrub_log_text(text.replace("\\n", "\n")).replace("\n", "\\n")
+        return text if closer else _scrub_unread_literal(text)
     plain = (
         value
         if isinstance(value, str)
@@ -435,11 +449,28 @@ def _scrub_string(text: str) -> str:
     )
     if not _accounts_for(text, _written(value, plain), cut):
         # Not all of the text was read back: scrubbed as it is.
-        return _scrub_log_text(text)
+        return text if closer else _scrub_log_text(text)
     scrubbed = _scrub_log_text(plain)
     if scrubbed == plain:
         return text
     return _written(value, scrubbed) + (_CUT if cut else "")
+
+
+def _scrub_unread_literal(text: str) -> str:
+    """*text*, a literal's ``repr()`` that cannot be read back, scrubbed as
+    it is, then with its escaped line breaks and tabs as what they stand
+    for (when it holds none itself), one pass on the other's output."""
+    scrubbed = _scrub_log_text(text)
+    if "\n" in text:
+        return scrubbed
+    plain = scrubbed.replace("\\n", "\n")
+    tabs = "\t" not in plain
+    if tabs:
+        plain = plain.replace("\\t", "\t")
+    scrubbed = _scrub_log_text(plain)
+    if tabs:
+        scrubbed = scrubbed.replace("\t", "\\t")
+    return scrubbed.replace("\n", "\\n")
 
 
 def _accounts_for(text: str, written: str, cut: bool) -> bool:
@@ -553,18 +584,16 @@ def _scrub_event(event: Any) -> None:
     if isinstance(request, dict):
         for part in ("headers", "cookies", "data"):
             _scrub_dict(request.get(part))
+    _scrub_dict(event.get("extra"))
     extra = event.get("extra")
-    argv = extra.get("sys.argv") if isinstance(extra, dict) else None
-    given = list(argv) if isinstance(argv, list) else None
-    _scrub_dict(extra)
-    if isinstance(extra, dict) and given is not None:
-        # Each argument as given, filtered whole as context.json sends it
-        # (the dict scrub filtered only the first word of
-        # `db.password=correct horse`, #2937; and a secret in a dict-valued
-        # override only to its line's end, #3102), then as the log is.
+    if isinstance(extra, dict) and isinstance(extra.get("sys.argv"), list):
+        # Each argument whole, as context.json sends it: the dict scrub
+        # filtered only the first word of `db.password=correct horse` (#2937),
+        # and a secret in a dict-valued override only to its line's end; then
+        # as the log is again, for what that filter cut short (#3102).
         extra["sys.argv"] = [
             _scrub_string(_scrub_argument(a)) if isinstance(a, str) else a
-            for a in given
+            for a in extra["sys.argv"]
         ]
     if isinstance(extra, dict) and isinstance(extra.get("message"), str):
         # The message of a captured log record, scrubbed as the log is.

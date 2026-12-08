@@ -193,8 +193,13 @@ def _next_hydra_key(text: str, i: int) -> tuple[int, int, int, int]:
         if start >= size or _hydra_key_unit(text, start) == 0:
             continue
         end = start
+        # Where the key ends if its first escaped `:` is none: Hydra reads
+        # `{password\\\\:x}` as the key `password\\` (#3102).
+        colon_escaped = -1
         while end < size:
             unit = _hydra_key_unit(text, end)
+            if unit > 1 and colon_escaped < 0 and text[end + unit - 1] == ":":
+                colon_escaped = end + unit - 1
             if unit > 0:
                 end = min(end + unit, size)
                 continue
@@ -206,6 +211,9 @@ def _next_hydra_key(text: str, i: int) -> tuple[int, int, int, int]:
         colon = _past_blanks(text, end)
         if colon < size and text[colon] == ":":
             return start, end, _past_blanks(text, colon + 1), end
+        if colon_escaped >= 0:
+            value = _past_blanks(text, colon_escaped + 1)
+            return start, colon_escaped, value, end
         i = end
     return -1, -1, -1, size
 
@@ -485,4 +493,4 @@ def _scrub_argument(text: str) -> str:
     match = _ARGUMENT.match(text)
     if match is not None and _key_named_like_a_secret(match.group(2)):
         return match.group(0) + _FILTERED
-    return _scrub_text(text, True)
+    return _scrub_text(text, whole=True)

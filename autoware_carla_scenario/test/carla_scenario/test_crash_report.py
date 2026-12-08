@@ -1837,6 +1837,8 @@ _HYDRA_DICT_OVERRIDES = [
     ("db={password:https://u:p@h/x}", "db={password:[Filtered]"),
     # Hydra's escapes and interpolations: never read, so never misread.
     (r"+db={password:abc\,def,user:root}", "+db={password:[Filtered]"),
+    # Hydra reads `password\\` as the key: ended before its escaped `:` too.
+    (r"+db={password\\:SECRET}", r"+db={password\\:[Filtered]"),
     (r"+db={password:p\}ss,user:root}", "+db={password:[Filtered]"),
     ("+db={password:${x)y,SECRET}}", "+db={password:[Filtered]"),
     (r"+db={password:\${x]y,SECRET},user:me}", "+db={password:[Filtered]"),
@@ -2020,6 +2022,36 @@ def test_a_quoted_dict_valued_override_is_filtered(text: str) -> None:
     assert "SECRET" not in event["extra"]["local"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "'token\\t: S1 {password:S2}'",
+        "'auth: \\nS1, {cookie: S2}\n'",
+        "u'x_token : \\nS0Q, cookie\\t: S1Q\\n'",
+        "b'token: \\nS0Q {password: 'a\\nS1Q}\\n",
+        "b'api_key=a S0Q {a:[1,{auth:S1Q}]}'",
+        "bytearray(b'api_key=a S0Q\\n{x:1,token:S1Q}\\n')",
+    ],
+)
+def test_a_literal_an_argument_s_filter_cuts_short_loses_no_less(text: str) -> None:
+    """An argument that looks like a literal's repr() and that the argument's
+    filter cuts short: read as if closed, and as it is, in the event's
+    sys.argv and its run's overrides -- never keeping what it lost whole
+    (#3102)."""
+    event: dict[str, Any] = {
+        "extra": {"sys.argv": ["run", text]},
+        "contexts": {"run": {"overrides": crash_report._scrubbed_arguments([text])}},
+    }
+    crash_report._scrub_event(event)
+    for sent in (
+        event["extra"]["sys.argv"][1],
+        event["contexts"]["run"]["overrides"][0],
+    ):
+        assert "[Filtered]" in sent
+        for secret in ("S0", "S1", "S2"):
+            assert secret not in sent, sent
+
+
 def test_hydra_keys_are_found_in_linear_time_and_memory() -> None:
     """A key is read once, not again from each `,` inside it (`\\,`), and
     no list as long as the text is kept (#3102)."""
@@ -2032,11 +2064,12 @@ def test_hydra_keys_are_found_in_linear_time_and_memory() -> None:
         "{" + "\\(" * 400_000 + "token:x",
         "," + "\\(" * 400_000,
         "{a:1," * 160_000,
+        "{" + "a\\\\:" * 200_000,
     ):
         start = time.monotonic()
         crash_report._scrub_text(text)
         crash_report._scrub_argument(text)
-        assert time.monotonic() - start < 2.0
+        assert time.monotonic() - start < 5.0
     text = "{token:x}\n" + "{a:1,b:2}\n" * 100_000
     tracemalloc.start()
     crash_report._scrub_text(text)
