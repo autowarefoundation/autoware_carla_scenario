@@ -584,6 +584,68 @@ def test_a_repository_mounts_nothing_when_the_server_has_the_map(
     assert seen[0][2]["sha256"] is None
 
 
+class _ServerWithPacks(_FakeCarlaClient):
+    """A CARLA client whose server lists *packs* (``ContentPackInfo``s), or
+    cannot list any when *packs* is ``None``."""
+
+    packs: Optional[list[Any]] = []
+
+    def get_content_packs(self) -> list[Any]:
+        if self.packs is None:
+            raise RuntimeError("Client.get_content_packs needs CARLA 0.10.0")
+        return list(self.packs)
+
+
+def _pack_info(name: str, version: str, mounted: bool = True) -> Any:
+    return SimpleNamespace(
+        name=name, version=version, mounted=mounted, maps=[f"/{name}/Maps/Town"]
+    )
+
+
+def _deploy_on_a_server_with_the_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: Optional[list[Any]]
+) -> None:
+    """Deploy ``acme/carla-packs``, resolved to TownPack 1.2.0, on a server
+    that already has Town (ensure_map mounts nothing) and lists *packs*."""
+    _deploying(monkeypatch, ensure_map=lambda *a, **k: None)
+    monkeypatch.setattr(_ServerWithPacks, "packs", packs)
+    monkeypatch.setattr("typesafe_carla.carla.Client", _ServerWithPacks)
+    MapPack(
+        "acme/carla-packs", sha256=SHA, packs_dir=tmp_path, resolved=f"{REF}@1.2.0"
+    ).deploy("localhost", 2000, "Town")
+
+
+@pytest.mark.parametrize(
+    "mounted", [_pack_info("TownPack", "1.1.0"), _pack_info("OtherPack", "1.2.0")]
+)
+def test_a_repository_refuses_the_map_from_another_mounted_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mounted: Any
+) -> None:
+    # The run would read TownPack 1.2.0's map files on another world (#3149).
+    with pytest.raises(MapPackError) as excinfo:
+        _deploy_on_a_server_with_the_map(tmp_path, monkeypatch, [mounted])
+    message = str(excinfo.value)
+    assert f"{mounted.name}@{mounted.version}" in message
+    assert f"{REF}@1.2.0" in message
+    assert "restart the server" in message
+    assert f"acme/carla-packs/{mounted.name}@{mounted.version}" in message
+
+
+@pytest.mark.parametrize(
+    "packs",
+    [
+        pytest.param([_pack_info("TownPack", "1.2.0")], id="the-resolved-pack"),
+        pytest.param([], id="a-built-in-map"),
+        pytest.param([_pack_info("TownPack", "1.1.0", mounted=False)], id="unmounted"),
+        pytest.param(None, id="no-content-pack-api"),
+    ],
+)
+def test_a_repository_uses_the_servers_map_when_it_is_the_resolved_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: Optional[list[Any]]
+) -> None:
+    _deploy_on_a_server_with_the_map(tmp_path, monkeypatch, packs)
+
+
 def test_a_failed_deploy_is_a_map_pack_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -639,8 +701,17 @@ def test_the_run_deploys_a_repository_as_a_repository(tmp_path: Path) -> None:
         pack=f"{REF}@1.2.0", pack_sha256=SHA, pack_repository="acme/carla-packs"
     )
     map_pack = run.build_map_pack(cfg, paths)
-    assert map_pack == MapPack("acme/carla-packs", sha256=SHA, packs_dir=tmp_path)
+    assert map_pack == MapPack(
+        "acme/carla-packs", sha256=SHA, packs_dir=tmp_path, resolved=f"{REF}@1.2.0"
+    )
     assert map_pack is not None and map_pack.is_repository
+    # Not fetched: nothing resolved to check a mounted pack against.
+    unfetched = SimpleNamespace(
+        pack="acme/carla-packs", pack_sha256=None, pack_repository="acme/carla-packs"
+    )
+    assert run.build_map_pack(cfg, unfetched) == MapPack(
+        "acme/carla-packs", packs_dir=tmp_path
+    )
 
 
 @pytest.mark.parametrize("server_has_map", [True, False])

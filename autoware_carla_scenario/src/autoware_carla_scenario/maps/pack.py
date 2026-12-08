@@ -134,14 +134,21 @@ class MapPack:
             file would.
         packs_dir: Where the pack is installed for the server; ``None`` is
             :func:`packs_dir`'s default.
+        resolved: For a pack repository, the pack the search resolved
+            (``OWNER/REPO/PACK@VERSION``, :attr:`~...maps.config.MapPaths.pack`),
+            whose map files the run reads: :meth:`deploy` refuses a server
+            that has the map from another pack, or another version of it.
     """
 
     reference: str
     sha256: Optional[str] = None
     packs_dir: Optional[Path] = None
+    resolved: Optional[str] = None
 
     def __post_init__(self) -> None:
         check_reference(self.reference, self.sha256)
+        if self.resolved is not None:
+            check_reference(self.resolved, None)
 
     @property
     def is_repository(self) -> bool:
@@ -278,7 +285,15 @@ class MapPack:
         the server already lists *map_name*; otherwise the newest readable
         pack providing it is installed and mounted.  A named pack is
         installed and mounted unless it is already; another version of it
-        mounted is refused (unmount it, or restart the server).
+        mounted is refused (unmount it, or restart the server).  Either way,
+        with :attr:`sha256` set the pack is pinned to that artifact.
+
+        A repository whose map the server already has is checked against
+        :attr:`resolved`: when a mounted pack provides *map_name* and is
+        another pack, or another version of it, the run would read one
+        pack's map files on another's world, so it is refused (#3149).  A
+        map the server ships, or one mounted from the resolved pack, is used
+        as it is.
 
         Raises:
             MapPackError: carla-pack or the CARLA client is not installed,
@@ -312,6 +327,7 @@ class MapPack:
                     client=client,
                 )
                 if pack is None:
+                    self._check_mounted(carla_client, host, port, map_name)
                     logger.info(
                         "The CARLA server at %s:%d already has %s: no pack "
                         "mounted from %s",
@@ -351,3 +367,38 @@ class MapPack:
             port,
             pack.get("path"),
         )
+
+    def _check_mounted(
+        self, carla_client: Any, host: str, port: int, map_name: str
+    ) -> None:
+        """Refuse a server whose *map_name* comes from a mounted pack that is
+        not :attr:`resolved` (:meth:`deploy`).  Nothing to check without
+        :attr:`resolved`, or on a server that cannot list its content packs
+        (one that predates them)."""
+        if self.resolved is None or self.resolved.count("/") != 2:
+            return
+        try:
+            packs = list(carla_client.get_content_packs())
+        except Exception:  # noqa: BLE001 -- a server without content packs
+            logger.debug("Cannot list the content packs of %s:%d", host, port)
+            return
+        name, _, version = self.resolved.split("/", 2)[2].partition("@")
+        wanted = _short(map_name)
+        for info in packs:
+            if not getattr(info, "mounted", False):
+                continue
+            maps = [str(m) for m in getattr(info, "maps", None) or []]
+            if not any(m == map_name or _short(m) == wanted for m in maps):
+                continue
+            mounted_name = str(getattr(info, "name", ""))
+            mounted_version = str(getattr(info, "version", ""))
+            if mounted_name == name and (not version or mounted_version == version):
+                return
+            raise MapPackError(
+                f"The CARLA server at {host}:{port} has {wanted} from the "
+                f"mounted pack {mounted_name}@{mounted_version}, but "
+                f"map.pack={self.reference} resolved to {self.resolved}, whose "
+                "map files the run reads: restart the server (or unmount "
+                f"{mounted_name}), or set map.pack to the mounted pack "
+                f"({_repository(self.reference)}/{mounted_name}@{mounted_version})"
+            )

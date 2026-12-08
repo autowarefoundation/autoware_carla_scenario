@@ -62,8 +62,12 @@ repository).
 | `OWNER/REPO` | The newest pack in the repository providing `map.name` |
 
 `map.pack_sha256` pins the pack to one artifact, as a lock file would. Without
-it, the run still mounts exactly the artifact its map files were read from:
-the reference is resolved once, before the run, and its SHA-256 carried on.
+it, a pack the run mounts is still exactly the artifact its map files were
+read from: the reference is resolved once, before the run, and its SHA-256
+carried on. With `map.pack=OWNER/REPO` and a server that already has
+`map.name`, nothing is mounted (see [What happens](#what-happens)), so the
+server's own copy is checked instead: one from another mounted pack, or
+another version of the resolved pack, is refused.
 
 A map group can name it once for every scenario:
 
@@ -95,12 +99,18 @@ map:
    server, before the map is loaded. A pack already installed is not
    downloaded again (the install is made from the same cached tarball), and
    one already mounted is left as it is. A server the queue restarts after it
-   died mounts it again.
+   died mounts it again. With `map.pack=OWNER/REPO`, a server that already
+   has the map mounts nothing (below).
 3. The map is loaded by `map.name` and the scenario runs as on any other map.
 
 With `map.pack=OWNER/REPO`, a server that already has `map.name` (built in,
 or mounted earlier) is used as it is, and nothing is mounted; otherwise the
-pack the search resolved is mounted, pinned by its SHA-256.
+pack the search resolved is mounted, pinned by its SHA-256. When the server
+has `map.name` from a mounted pack that is not the one resolved -- another
+pack, or another version of it -- the run is refused, since it would read the
+resolved pack's map files on another world: restart the server, or set
+`map.pack` to the mounted pack's `OWNER/REPO/PACK@VERSION`. A server that
+cannot list its content packs is not checked.
 
 ## Precedence
 
@@ -178,7 +188,11 @@ queue = ScenarioQueue(
     map_name=paths.name,
     xodr_path=paths.xodr_path,
     lanelet2_path=paths.lanelet2_path,
-    map_pack=MapPack(paths.deploy_reference, sha256=paths.pack_sha256),
+    map_pack=MapPack(
+        paths.deploy_reference,
+        sha256=paths.pack_sha256,
+        resolved=paths.pack if paths.pack_repository else None,
+    ),
 )
 queue.add(MyScenario(ego_config))
 with queue:  # starts CARLA, mounts the pack, loads the map

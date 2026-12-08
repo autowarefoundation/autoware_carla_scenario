@@ -1907,13 +1907,16 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
     or ``None`` when the config names none.
 
     The pack is the one *map_paths* (:func:`resolve_map_paths`) read the map
-    files from -- its resolved reference and SHA-256 -- so the server mounts
-    the very artifact the files came from; it is installed into
-    ``server.packs_dir`` (:func:`~autoware_carla_scenario.maps.pack.packs_dir`).
-    A ``map.pack`` naming a pack repository is deployed as one
+    files from -- its resolved reference and SHA-256 -- so a server that
+    mounts it mounts the very artifact the files came from; it is installed
+    into ``server.packs_dir``
+    (:func:`~autoware_carla_scenario.maps.pack.packs_dir`).  A ``map.pack``
+    naming a pack repository is deployed as one
     (:attr:`~autoware_carla_scenario.maps.config.MapPaths.deploy_reference`),
-    pinned to that SHA-256: a server that already has the map is used as it
-    is, and nothing is mounted (#3149).
+    pinned to that SHA-256 and carrying the pack resolved: a server that
+    already has the map is used as it is, and nothing is mounted, unless it
+    has the map from another mounted pack or version, which is refused
+    (#3149).
 
     Raises:
         ValueError: ``map.pack`` or ``map.pack_sha256`` is malformed, or
@@ -1922,8 +1925,12 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
     reference = getattr(map_paths, "pack", None)
     if not isinstance(reference, str) or not reference:
         return None
+    resolved: str | None = None
     repository = getattr(map_paths, "pack_repository", None)
     if isinstance(repository, str) and repository:
+        # The pack the search resolved, whose files the run reads; it names
+        # one pack only once fetched (allow_fetch).
+        resolved = reference if reference != repository else None
         reference = repository
     sha256 = getattr(map_paths, "pack_sha256", None)
     configured = (cfg.get("server") or {}).get("packs_dir")
@@ -1933,6 +1940,7 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
         reference,
         sha256=sha256 if isinstance(sha256, str) and sha256 else None,
         packs_dir=packs_dir(configured),
+        resolved=resolved,
     )
 
 
