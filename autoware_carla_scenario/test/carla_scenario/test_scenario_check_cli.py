@@ -22,6 +22,23 @@ def test_a_misspelled_override_key_is_named_with_a_suggestion(
     assert "Traceback" not in err
 
 
+# Two `scenario=`: it used to check the last alone and exit 0, as if both
+# had passed (#3144).  Refused before anything is composed or checked.
+def test_a_repeated_scenario_argument_is_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(["scenario=cut_in/left", "scenario=lane_change/left"])
+    assert exc_info.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (
+        "Error: scenario= is given more than once "
+        "(scenario=cut_in/left, scenario=lane_change/left)" in captured.err
+    )
+    assert "scenario='**/left'" in captured.err
+
+
 def test_an_unknown_scenario_config_lists_the_existing_ones(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
