@@ -136,6 +136,18 @@ least critical reading for what may be the most critical frame: HW and the
 measures built on it (TTC, ALongReq, BTN, ALatReq, STN) fail with an
 `EgoProjectionError` instead.
 
+CriMe's THW projects each of the ego's predicted positions onto the frame
+and reads the first step where its front is past where the lead's rear is
+now. The prediction runs straight on, so round a bend it leaves the lane: its
+projection falls ever further behind the distance driven, or out of the
+projection domain. With the ego at 15 m/s 40 m behind a lead round a 40 m
+bend, CriMe's THW read `inf` (at 30 m it failed) where HW read 34.5 m and TTC
+3.45 s. The worker's THW advances the ego along the lane instead, by its
+predicted displacement along the lane's tangent where it is now: on a straight
+lane what CriMe's projection reads, round a bend the distance driven (2.4 s
+for that lead). A lead the ego does not pass within the horizon still reads
+`inf`.
+
 A lanelet is kept when its centre line comes within `radius_m` of the ego
 anywhere along it, not only at a vertex (a straight lanelet is just its two end
 points), and always when the ego is on it. The reachable set is that of the

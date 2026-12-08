@@ -96,6 +96,10 @@ MEASURES: tuple[str, ...] = (*CRIME_MEASURES, *REACH_MEASURES)
 #: (ALongReq) take a lane heading of exactly 0 for one they could not read.
 _TILT = 1e-3
 
+#: How far past the lead's rear the ego's front must be for THW to read it
+#: passed (m): a float's rounding, not a distance anyone would measure.
+_THW_TIE_M = 1e-6
+
 #: The least length and width a box is given (m): CommonRoad's shapes and
 #: Reach's discs need a positive extent.  Obstacles and the ego alike.
 _MIN_EXTENT_M = 0.1
@@ -1322,14 +1326,64 @@ def _signed_crime_measures() -> dict[str, type]:
             return headway
 
     class SignedTHW(THW):
-        # CriMe's THW, but 0 rather than inf for a road user overlapping the
-        # ego from ahead, as SignedHW: the ego's front is already past its rear.
-        # (CriMe's inf also means not reached within the horizon.)
+        # CriMe's THW -- when the ego's front bumper, along its predicted
+        # trajectory, first passes where the other's rear bumper is now -- but
+        # with the ego advanced along the lane rather than each predicted
+        # position projected onto it, and 0 rather than inf for a road user
+        # overlapping the ego from ahead, as SignedHW: the ego's front is
+        # already past its rear.  (CriMe's inf also means not reached within
+        # the horizon.)
         def cal_headway(self, verbose: bool = True) -> Any:
-            headway = super().cal_headway(verbose=verbose)
+            headway = self._along_lane_headway(verbose)
             if headway == math.inf and overlapping_ahead(self, bumpers=True):
                 return 0.0
             return headway
+
+        def _along_lane_headway(self, verbose: bool) -> Any:
+            # CriMe projects every predicted ego position onto the lane's
+            # curvilinear frame.  The prediction runs straight on
+            # (Evaluator._obstacle), so on a bend it leaves the lane: its
+            # projection falls ever further behind the distance driven (THW
+            # inf at R=40 m for a lead 40 m ahead) or out of the frame's
+            # domain (an error at R=30 m).  Here the ego advances along the
+            # lane by its predicted displacement along the lane's tangent
+            # where it is now: what its projection advances by on a straight
+            # lane, so a straight road reads what CriMe reads, and the
+            # distance driven along a bend.  The lead's position, the add-ons,
+            # the strict comparison and the rounding are CriMe's; a front
+            # bumper within _THW_TIE_M of the lead's rear is not yet past it,
+            # so a gap of a whole number of steps' travel (25.5 m at 15 m/s)
+            # reads the same step whichever way the frame is turned, rather
+            # than one or the other by rounding.
+            time_step = self.time_step
+            try:
+                other_position = self.other_vehicle.state_at_time(time_step).position
+                other_s, _ = self.clcs.convert_to_curvilinear_coords(*other_position)
+            except ValueError as exc:
+                logger.debug(
+                    "THW: the other road user %s is out of the frame at step %s: %s",
+                    self.other_vehicle.obstacle_id,
+                    time_step,
+                    exc,
+                )
+                return math.inf  # out of the projection's domain: far away
+            try:
+                ego_start = np.asarray(self.ego_vehicle.state_at_time(time_step).position)
+                ego_s, _ = self.clcs.convert_to_curvilinear_coords(*ego_start)
+                tangent = np.asarray(self.clcs.tangent(ego_s), dtype=float)
+            except ValueError as exc:
+                logger.debug("THW: the ego is out of its frame at step %s: %s", time_step, exc)
+                return math.nan  # the reference path is at fault, as CriMe reads it
+            ego_s += self._compute_vehicle_add_on(self.ego_vehicle)
+            other_s -= self._compute_vehicle_add_on(self.other_vehicle)
+            if ego_s > other_s:
+                return math.inf
+            digits = str(self.dt)[::-1].find(".")
+            for ts in range(time_step + 1, self.ego_vehicle.prediction.final_time_step + 1):
+                position = np.asarray(self.ego_vehicle.state_at_time(ts).position)
+                if ego_s + float(np.dot(position - ego_start, tangent)) > other_s + _THW_TIE_M:
+                    return utils_gen.int_round((ts - time_step) * self.dt, digits)
+            return math.inf
 
     class SignedTTC(TTC):
         def __init__(self, config: Any) -> None:
