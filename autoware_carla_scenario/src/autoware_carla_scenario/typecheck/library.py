@@ -229,6 +229,7 @@ CHECKED: tuple[str, ...] = (
     "autoware_carla_scenario.editor.revisions",
     "autoware_carla_scenario.editor.sweep_cells",
     "autoware_carla_scenario.ego_base_link",
+    "autoware_carla_scenario.ego_localization",
     "autoware_carla_scenario.ego_plan",
     "autoware_carla_scenario.entity",
     "autoware_carla_scenario.entity._policy_warmup",

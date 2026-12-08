@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from .base import AutowareBridge, BridgePose
+from .base import AutowareBridge, BridgePose, LocalizationReport
 
 
 @dataclass
@@ -44,6 +44,8 @@ class FakeAutowareBridge(AutowareBridge):
     closed: bool = False
     #: The turn-indicator command :meth:`take_turn_indicators` hands over next.
     turn_indicators: Optional[int] = None
+    #: What :meth:`latest_localization` says.
+    localization: Optional[LocalizationReport] = None
 
     _ready_polls: int = 0
 
@@ -87,6 +89,13 @@ class FakeAutowareBridge(AutowareBridge):
         command = self.turn_indicators
         self.turn_indicators = None
         return command
+
+    def report_localization(self, stamp_s: float, pose: BridgePose) -> None:
+        """Keep *pose* as if the stack had just reported it, stamped *stamp_s*."""
+        self.localization = LocalizationReport(stamp_s, pose)
+
+    def latest_localization(self) -> Optional[LocalizationReport]:
+        return self.localization
 
     @property
     def client_connected(self) -> bool:

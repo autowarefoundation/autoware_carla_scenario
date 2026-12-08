@@ -273,6 +273,9 @@ def test_the_metrics_are_alpasim_s() -> None:
         "speed_reduction_kmh",
         "impact_location_pct",
         "impact_face",
+        # Not AlpaSim's: the ego's stack's localization estimate against the
+        # ground truth (test_ego_localization.py).
+        *metrics.LOCALIZATION_METRICS,
         # Not AlpaSim's: CriMe's and CommonRoad-Reach's, by the worker.
         *metrics.COMMONROAD_METRICS,
     }
@@ -293,6 +296,8 @@ def test_the_metrics_are_alpasim_s() -> None:
             continue  # test_impact.py
         if key == "speed_reduction_kmh":
             continue
+        if key in metrics.LOCALIZATION_METRICS:
+            continue  # test_ego_localization.py
         if metric.unit not in ("ratio", "count") and metric is not wobble:
             assert metric.aggregation == ("min" if metric.unit == "m" else "max")
     assert read_metric("no_such_metric", _world()) is None  # type: ignore[arg-type]
