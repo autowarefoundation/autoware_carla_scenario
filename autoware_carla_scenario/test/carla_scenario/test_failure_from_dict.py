@@ -276,7 +276,7 @@ def test_a_value_nested_deep_raises_recursion_error_at_the_same_depth(
     assert kinds == {"returns", "RecursionError"}
 
 
-# -- The checked readers that call it ----------------------------------------------
+# -- The typed readers that call it ----------------------------------------------
 
 
 def _old_kept_failure(members: dict[str, str]) -> Optional[Failure]:

@@ -1046,7 +1046,7 @@ def test_a_case_s_stem_name_and_repr_are_as_the_dict_gave_them() -> None:
                 partial_of(case.name, index),
             )
         assert case.case_repr() == repr(raw)
-        # The members the checked readers read stay what they were: the
+        # The members the typed readers read stay what they were: the
         # scenario is not one of them.
         if isinstance(raw, dict):
             assert "scenario" not in case.members.keys()

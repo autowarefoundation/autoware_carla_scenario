@@ -653,7 +653,7 @@ def _not_held(what: str, key: str) -> ValueError:
     does not hold (``_MANIFEST_MEMBERS``, ``_CASE_MEMBERS``)."""
     return ValueError(
         f"a {what} read by read_manifest() holds no {key!r} as JSON text: "
-        "only what the checked readers read of it"
+        "only what the typed readers read of it"
     )
 
 

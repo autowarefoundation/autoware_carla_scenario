@@ -18,7 +18,7 @@ Each is compared with what the readers of a batch made of the manifest when
 it was read as a ``dict`` (the ``_old_*`` oracles below, the code that read
 it): what ``read_manifest`` gives for each key, as ``manifest[key]``,
 ``manifest.get(key)`` and ``key in manifest``; and, with the manifest read as
-a ``dict`` and the oracles in place of its checked readers, what ``status``,
+a ``dict`` and the oracles in place of its typed readers, what ``status``,
 ``collect``, ``resubmit --dry-run``, ``unfinished_cases``,
 ``resubmit_target``, the gate, the scripts' inputs, a task's start
 (``worker.run_task``, up to building its cases) and the viewer's batch status
@@ -122,7 +122,7 @@ def _case(index: int) -> dict[str, str]:
 _CASE_KEYS = tuple(_case(0))
 
 #: What read_manifest holds as JSON text of a manifest and of each case: what
-#: the checked readers read (the rest is read from the document json.loads()
+#: the typed readers read (the rest is read from the document json.loads()
 #: read, through Manifest.get() and manifest[key]).
 _HELD = ("version", "expand", "batch_dir", "batch_dir_relative")
 _CASE_HELD = ("index", "label", "stem", "case_overrides")
@@ -864,7 +864,7 @@ def test_the_gate_names_a_case_without_an_index_as_python_shows_it(
 def test_the_typed_accessors_of_each_manifest(
     tmp_path: Path, name: str, content: bytes
 ) -> None:
-    """What the checked readers ask of a manifest, as they asked it of the
+    """What the typed readers ask of a manifest, as they asked it of the
     manifest read as a dict."""
     layout = BatchLayout(tmp_path / "batch")
     layout.manifest.parent.mkdir(parents=True)
@@ -875,7 +875,7 @@ def test_the_typed_accessors_of_each_manifest(
         assert new == old
         return
     document, manifest = old[1], new[1]
-    # The members the checked readers read, and only those, held as text.
+    # The members the typed readers read, and only those, held as text.
     assert manifest.keys() == list(document)
     assert manifest.members.keys() == [k for k in document if k in _HELD]
     for key in manifest.members.keys():
@@ -942,7 +942,7 @@ def test_the_typed_accessors_of_each_manifest(
 
 
 def test_a_member_not_held_as_text_is_refused_not_misread() -> None:
-    """What the manifest holds as text is what the checked readers read; a
+    """What the manifest holds as text is what the typed readers read; a
     typed accessor asked for another member it has refuses, rather than
     read it as missing."""
     manifest = manifest_of_text(
