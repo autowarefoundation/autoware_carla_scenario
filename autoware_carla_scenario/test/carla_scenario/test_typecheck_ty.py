@@ -6,13 +6,16 @@ and that the copy without the mistake passes. The mistakes are the kinds the
 check exists for: a misspelled framework or CARLA method, a value of the
 wrong type for a framework or CARLA parameter, a YAML value of the wrong type
 or an unknown YAML key, a comparison that is always false and a ``%`` format
-Python fails on.
+Python fails on.  The mypy pass behind the last two is checked on its own
+too: a scenario package without ``__init__.py`` is checked, and a mypy that
+stops on a blocking error is reported, not read as "nothing found" (#3136).
 """
 
 from __future__ import annotations
 
 import importlib
 import re
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -26,7 +29,9 @@ from autoware_carla_scenario.typecheck import (
     typecheck_library,
     typecheck_scenario,
 )
+from autoware_carla_scenario.typecheck import mypy_pass
 from autoware_carla_scenario.typecheck.carla_stubs import carla_stub_root
+from autoware_carla_scenario.typecheck.mypy_pass import MypyFailed, mypy_findings
 
 pytestmark = pytest.mark.skipif(ty_binary() is None, reason="ty is not installed")
 
@@ -103,7 +108,10 @@ def scenario_copy(
     (root / "__init__.py").write_text("")
     monkeypatch.syspath_prepend(str(tmp_path))
 
-    def load(old: str | None = None, new: str = "") -> type:
+    def load(old: str | None = None, new: str = "", *, namespace: bool = False) -> type:
+        """The scenario class, from a namespace package if *namespace*."""
+        if namespace:
+            (root / "__init__.py").unlink(missing_ok=True)
         source = _absolute(_SOURCE)
         if old is not None:
             assert source.count(old) == 1, old
@@ -175,6 +183,141 @@ def test_good_yaml_values_pass(scenario_copy: Any) -> None:
         {"timeout_seconds": 3, "turn_direction": "left", "min_speed_kmh": 5.0},
     )
     assert result.ok, _errors(result)
+
+
+# ---------------------------------------------------------------------------
+# The mypy pass (#3136)
+# ---------------------------------------------------------------------------
+
+_MYPY_CODES = {
+    "always_false_comparison": "comparison-overlap",
+    "percent_format_arity": "str-format",
+}
+
+
+@pytest.mark.parametrize("namespace", [False, True], ids=["package", "namespace"])
+@pytest.mark.parametrize("name", sorted(_MYPY_CODES))
+def test_mypy_reports_its_codes_in_a_package_and_a_namespace_package(
+    name: str, namespace: bool, scenario_copy: Any
+) -> None:
+    # Without --explicit-package-bases, mypy finds a namespace package's
+    # module twice (as "scenario" and as "<package>.scenario") and stops.
+    old, new = _MUTANTS[name]
+    result = typecheck_scenario(
+        scenario_copy(old, new, namespace=namespace),
+        configs.IntersectionPassingConfig,
+    )
+    assert not result.ok, _errors(result)
+    assert any(
+        f"[{_MYPY_CODES[name]}]" in d.message
+        and d.path is not None
+        and d.path.endswith("scenario.py")
+        for d in result.diagnostics
+    ), _errors(result)
+    assert not result.warnings, _errors(result)
+
+
+def test_an_unchanged_namespace_package_passes(scenario_copy: Any) -> None:
+    result = typecheck_scenario(
+        scenario_copy(namespace=True), configs.IntersectionPassingConfig
+    )
+    assert result.ok, _errors(result)
+    assert not result.warnings, _errors(result)
+
+
+def test_a_mypy_that_stops_is_reported_not_silent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario_copy: Any
+) -> None:
+    # A directory on sys.path holding typing_extensions.py (pip install
+    # --target does that) makes mypy stop with exit status 2 before it
+    # checks anything; ty is not affected.
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    (shadow / "typing_extensions.py").write_text("")
+    monkeypatch.syspath_prepend(str(shadow))
+    old, new = _MUTANTS["always_false_comparison"]
+    result = typecheck_scenario(
+        scenario_copy(old, new), configs.IntersectionPassingConfig
+    )
+    assert not any("[comparison-overlap]" in d.message for d in result.diagnostics)
+    assert any(
+        "mypy failed (exit status 2)" in w.message
+        and 'shadows library module "typing_extensions"' in w.message
+        and "always-False comparison" in w.message
+        for w in result.warnings
+    ), _errors(result)
+    # A warning, as for a mypy timeout: it does not fail the check by itself.
+    clean = typecheck_scenario(scenario_copy(), configs.IntersectionPassingConfig)
+    assert clean.ok, _errors(clean)
+    assert any("mypy failed" in w.message for w in clean.warnings), _errors(clean)
+    assert "mypy failed (exit status 2)" in clean.format()
+
+
+def _fake_mypy(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str, stderr: str = ""
+) -> None:
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+    monkeypatch.setattr(mypy_pass.subprocess, "run", run)
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "stderr"),
+    [
+        (2, "x.py: error: Source file found twice under different module names", ""),
+        (2, "", "mypy: error: unrecognized arguments"),
+        (1, "x.py: error: something without a line\n", ""),
+        (1, "", ""),
+        (-11, "", ""),
+    ],
+)
+def test_mypy_findings_raises_when_mypy_did_not_check(
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fake_mypy(monkeypatch, returncode, stdout, stderr)
+    with pytest.raises(MypyFailed, match=rf"exit status {returncode}\b"):
+        mypy_findings([tmp_path / "x.py"], stub_root=None, cwd=tmp_path, timeout=5)
+
+
+def test_mypy_findings_trims_mypy_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_mypy(monkeypatch, 2, "".join(f"x.py: error: line {i}\n" for i in range(50)))
+    with pytest.raises(MypyFailed) as info:
+        mypy_findings([tmp_path / "x.py"], stub_root=None, cwd=tmp_path, timeout=5)
+    assert "line 0" in str(info.value)
+    assert "line 49" not in str(info.value)
+    assert "more lines" in str(info.value)
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "kept"),
+    [
+        (0, "", 0),
+        # A located error of a code ty reports: mypy checked, nothing kept.
+        (1, "x.py:3:5: error: Incompatible return value  [return-value]\n", 0),
+        (
+            1,
+            "x.py:3:5: error: Non-overlapping equality check  [comparison-overlap]\n",
+            1,
+        ),
+    ],
+)
+def test_mypy_findings_reads_a_mypy_that_checked(
+    returncode: int,
+    stdout: str,
+    kept: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fake_mypy(monkeypatch, returncode, stdout)
+    found = mypy_findings([tmp_path / "x.py"], stub_root=None, cwd=tmp_path, timeout=5)
+    assert len(found) == kept
 
 
 # ---------------------------------------------------------------------------

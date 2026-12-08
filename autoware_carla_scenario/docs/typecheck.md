@@ -138,6 +138,18 @@ keeping mypy's diagnostics of these two codes only:
 - **A `%` format Python fails on** (#589): `"%d %d" % (x,)`, `"%d" % "s"`
   (`str-format`).
 
+mypy names a module after the search path it lies under
+(`--explicit-package-bases`), as Python imports it, so a scenario package
+without `__init__.py` (a namespace package) is checked like a regular one.
+
+When mypy stops without checking -- it exits with a status other than 0 or 1,
+or with 1 and no located error, as it does on a blocking error such as a
+directory on `PYTHONPATH` that holds its own `typing_extensions.py` -- the
+check says so with a warning that carries mypy's message, trimmed, instead of
+reading the silence as "nothing found" (#3136). Like a mypy that runs out of
+time, it is a warning, not an error: these two codes are what mypy adds to
+ty, and ty's own findings still decide the check.
+
 Two syntactic passes of the framework's own run on the scenario's modules
 too:
 

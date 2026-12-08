@@ -13,6 +13,13 @@ when it runs:
 everything else mypy says is ty's to say.  mypy is given the stubs of
 typesafe_carla (:mod:`.carla_stubs`) and keeps its cache under the user's
 cache directory, so a second check of the same scenario is fast.
+
+mypy names a module by the search path it lies under
+(``--explicit-package-bases``), as Python does, so a scenario package without
+``__init__.py`` (a namespace package) is checked like any other.  A mypy that
+stops without checking -- a blocking error such as a module found twice, or
+a shadowed ``typing_extensions`` -- raises :class:`MypyFailed` rather than
+reading as "nothing found" (#3136).
 """
 
 from __future__ import annotations
@@ -26,7 +33,7 @@ from pathlib import Path
 
 from ..utils.cache_dir import user_cache_dir
 
-__all__ = ["KEPT_CODES", "MypyFinding", "mypy_findings"]
+__all__ = ["KEPT_CODES", "MypyFailed", "MypyFinding", "mypy_findings"]
 
 #: The error codes kept: what ty does not report.
 KEPT_CODES = frozenset({"comparison-overlap", "str-format"})
@@ -36,6 +43,28 @@ _LINE = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): error: (?P<message>.*?)"
     r"\s+\[(?P<code>[a-z-]+)\]$"
 )
+
+#: Any located error, kept or not: an exit status of 1 without one is a
+#: failure, not a finding.
+_LOCATED = re.compile(r"^.+?:\d+:\d+: error: ")
+
+#: How much of mypy's output a :class:`MypyFailed` carries.
+_MESSAGE_LINES = 8
+_MESSAGE_CHARS = 1500
+
+
+class MypyFailed(RuntimeError):
+    """mypy stopped without checking the files (or its output is unreadable)."""
+
+
+def _trimmed(text: str) -> str:
+    lines = [line for line in text.strip().splitlines() if line.strip()]
+    shown = "\n".join(lines[:_MESSAGE_LINES])
+    if len(lines) > _MESSAGE_LINES:
+        shown += f"\n... ({len(lines) - _MESSAGE_LINES} more lines)"
+    if len(shown) > _MESSAGE_CHARS:
+        shown = shown[:_MESSAGE_CHARS] + " ..."
+    return shown or "(no output)"
 
 
 class MypyFinding:
@@ -71,6 +100,9 @@ def mypy_findings(
 
     Raises:
         subprocess.TimeoutExpired: mypy took longer than *timeout* seconds.
+        MypyFailed: mypy did not check the files: its exit status is neither
+            0 nor 1 (a blocking error, a crash), or it is 1 without a located
+            error to show for it.
     """
     files = [str(p) for p in paths]
     if not files:
@@ -87,6 +119,11 @@ def mypy_findings(
         "--no-pretty",
         "--follow-imports=silent",
         "--ignore-missing-imports",
+        # Name a module after the MYPYPATH entry (or cwd) it lies under, not
+        # after its nearest directory without __init__.py: a namespace
+        # package's module is otherwise also found by its bare name, and
+        # mypy stops ("Source file found twice under different module names").
+        "--explicit-package-bases",
         "--python-version",
         f"{sys.version_info[0]}.{sys.version_info[1]}",
         *(["--cache-dir", str(cache)] if cache is not None else ["--no-incremental"]),
@@ -108,9 +145,17 @@ def mypy_findings(
         cwd=cwd,
         check=False,
     )
+    lines = [raw.strip() for raw in done.stdout.splitlines()]
+    if done.returncode not in (0, 1) or (
+        done.returncode == 1 and not any(_LOCATED.match(raw) for raw in lines)
+    ):
+        raise MypyFailed(
+            f"mypy failed (exit status {done.returncode}): "
+            + _trimmed(f"{done.stderr}\n{done.stdout}")
+        )
     found: list[MypyFinding] = []
-    for raw in done.stdout.splitlines():
-        match = _LINE.match(raw.strip())
+    for raw in lines:
+        match = _LINE.match(raw)
         if match is None or match["code"] not in KEPT_CODES:
             continue
         found.append(

@@ -40,7 +40,7 @@ from typing import Any, Literal
 from .carla_stubs import carla_stub_root, mypy_stub_root
 from .class_rules import skipped_base_inits, unassigned_attributes
 from .driver import DRIVER_MODULE, Driver, render_driver, render_odd_driver
-from .mypy_pass import MypyFinding, mypy_findings
+from .mypy_pass import MypyFailed, MypyFinding, mypy_findings
 from .static_raises import (
     literal_argument_refusals,
     str_sums,
@@ -512,6 +512,15 @@ def _check(
                 Diagnostic(
                     f"mypy did not finish within {timeout:.0f}s, so an always-False "
                     "comparison or a failing % format is not reported",
+                    severity="warning",
+                )
+            )
+        except MypyFailed as exc:
+            # Like the timeout: mypy's two codes are unchecked, not clean.
+            warnings.append(
+                Diagnostic(
+                    "an always-False comparison or a failing % format is not "
+                    f"reported: {exc}",
                     severity="warning",
                 )
             )
