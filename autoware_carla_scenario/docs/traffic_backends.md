@@ -1156,7 +1156,8 @@ spawn point then.
   the path, which goes on, to there. Then, since the TrafficManager plans past a
   path's end into the dead end beyond it, the vehicle is not held short of its
   goal but taken off autopilot and drives the rest of its path itself, with the
-  controller a `RoutingAction` in `follow` mode drives with
+  controller a `RoutingAction` in `follow` mode drives with, steering its rear
+  axle along the axle's own track with the vehicle's own wheelbase
   (`traffic.final_approach.FinalApproach`, at 4 m/s, slowing onto the end), and
   is stopped and held braking on the path's last point, logged once. Off
   autopilot, the TrafficManager cannot destroy it; a new route puts it back on.

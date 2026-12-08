@@ -603,3 +603,31 @@ def test_settings_give_the_task_what_the_worker_reads() -> None:
     assert FlyteSettings.from_mapping(settings.to_dict()) == settings
     assert settings.replace(cases_per_task=None) == settings
     assert settings.replace(cases_per_task=4).cases_per_task == 4
+
+
+def test_a_flyte_task_starts_on_a_slot_of_its_own_not_of_its_pid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Two tasks of one map_task, each in a pod of its own with the same pid
+    and no SLURM variables, start on different slots (#3118); a SLURM task
+    still starts from its array job and task ids."""
+    from autoware_carla_scenario.slurm import worker
+    from autoware_carla_scenario.slurm.port_slots import first_slot
+
+    for name in ("SLURM_ARRAY_JOB_ID", "SLURM_JOB_ID", "SLURM_ARRAY_TASK_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("os.getpid", lambda: 17)
+    flyte = {"type": "flyte"}
+    settings = FlyteSettings().task_settings()
+    starts = [worker._first_slot(flyte, settings, tmp_path, 0, t) for t in (0, 1)]
+    assert starts[0] != starts[1]
+
+    slurm = {"type": "slurm"}
+    assert worker._first_slot(slurm, settings, tmp_path, 0, 1) == 17
+    monkeypatch.setenv("SLURM_ARRAY_JOB_ID", "120")
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "3")
+    assert worker._first_slot(slurm, settings, tmp_path, 0, 1) == 123
+    assert (
+        first_slot({"SLURM_ARRAY_JOB_ID": "120", "SLURM_ARRAY_TASK_ID": "3"}, 1000)
+        == 123
+    )
