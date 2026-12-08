@@ -77,10 +77,7 @@ class _Exhausted(Exception):
     """The search ran out of steps."""
 
     def __init__(self) -> None:
-        if TYPE_CHECKING:
-            super().__init__("")
-        else:
-            super().__init__()
+        super().__init__()
 
 
 def lane_shape(heading_change_rad: float) -> str:

@@ -56,7 +56,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import Optional, Sequence
 
 from ..atomic_file import write_text_atomically
 from ..git_env import git_environment
@@ -1537,14 +1537,13 @@ def _forget_locks() -> None:
     _FORK_GUARD.release()
 
 
-if not TYPE_CHECKING:
-    # os.register_at_fork() is POSIX only, like the lock.
-    if hasattr(os, "register_at_fork"):
-        os.register_at_fork(
-            before=_hold_fork_guard,
-            after_in_parent=_release_fork_guard,
-            after_in_child=_forget_locks,
-        )
+# os.register_at_fork() is POSIX only, like the lock.
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=_hold_fork_guard,
+        after_in_parent=_release_fork_guard,
+        after_in_child=_forget_locks,
+    )
 
 
 def _discard_stale_entry(entry: Path, source: MapSource) -> None:

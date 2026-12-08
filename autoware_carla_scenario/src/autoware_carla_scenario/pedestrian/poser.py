@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Optional
+from typing import Optional, cast
 
 import typesafe_carla.carla as carla
 
@@ -246,7 +246,4 @@ class WalkerPoser:
 
 def _as_walker(actor: carla.Actor) -> carla.Walker:
     """*actor* as the walker whose bones are set (a spawned walker is one)."""
-    if TYPE_CHECKING:
-        return actor.as_walker()
-    else:
-        return actor
+    return cast(carla.Walker, actor)

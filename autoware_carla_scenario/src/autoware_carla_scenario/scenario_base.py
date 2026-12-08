@@ -262,10 +262,7 @@ class BaseScenario(ABC):
         # writes are its own, not those of the next scenario built from the
         # same config (#2747).
         self.ego_config = _own_ego_config(ego_config)
-        if not TYPE_CHECKING:
-            # The static check, which reads TYPE_CHECKING as true, sees the
-            # rest of the constructor, with no `ego_type`.
-            self.ego_type = ego_type or _EgoVehicle
+        self.ego_type = ego_type or _EgoVehicle
         self.ego_entity = ego_entity
         self._spawn_pose = spawn_pose
         self._ground_projection = ground_projection or GroundProjectionConfig()
@@ -339,12 +336,7 @@ class BaseScenario(ABC):
         """
         if self.ego_entity is not None:
             return self.ego_entity
-        if TYPE_CHECKING:
-            # The static check sees no `ego_type` assigned: it builds a plain
-            # EgoVehicle.
-            return EgoVehicle()
-        else:
-            return self.ego_type()
+        return self.ego_type()
 
     # ------------------------------------------------------------------
     # Client injection
@@ -669,14 +661,7 @@ class BaseScenario(ABC):
             waypoints=self.waypoint_poses,
             label="route_ego_to_goal",
         )
-        if TYPE_CHECKING:
-            # register_init() takes a Union and dispatches on isinstance: the
-            # static check does for this action what register_init() does for
-            # one.
-            self._init_actions.append(action)
-            self._hand_backend_to(action)
-        else:
-            self.register_init(action)
+        self.register_init(action)
 
     @abstractmethod
     def setup(self) -> None:

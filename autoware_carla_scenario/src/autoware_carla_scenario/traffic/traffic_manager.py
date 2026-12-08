@@ -2636,15 +2636,10 @@ def _actor_of(entity: DrivenEntity) -> Optional["carla.Actor"]:
 def _vehicle(actor: "carla.Actor") -> "carla.Vehicle":
     """Return *actor* as the vehicle a TrafficManager call takes.
 
-    At run time that is *actor* itself, which typesafe_carla's Python API takes
-    as it is.  Its typed API takes a ``carla.Vehicle``, which the static check
-    gets with the checked conversion: the type checker reads ``TYPE_CHECKING``
-    as true (docs/typecheck.md), and Python as false.
+    That is *actor* itself, which typesafe_carla's Python API takes as it is;
+    the cast only tells the type checker so.
     """
-    if TYPE_CHECKING:
-        return actor.as_vehicle()
-    else:
-        return actor
+    return cast("carla.Vehicle", actor)
 
 
 def _actor_id(actor: "carla.Actor") -> int:

@@ -143,9 +143,7 @@ def _number(owner: str, name: str, value: float) -> float:
     """
     if isinstance(value, bool) or isinstance(value, str):
         raise ValueError(f"{owner}.{name} must be a number, got {value!r}")
-    if TYPE_CHECKING:
-        pass
-    elif (
+    if (
         getattr(getattr(value, "dtype", None), "kind", None) == "b"
         # numpy's ndim is an int; a stand-in's (a mock's) is not (#1906).
         or (

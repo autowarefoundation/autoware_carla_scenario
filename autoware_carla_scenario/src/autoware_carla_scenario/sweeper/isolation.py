@@ -20,7 +20,7 @@ import os
 import signal
 import sys
 import time
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 
 from ..server import _WATCHDOG, _WATCHDOG_GRACE_S
 
@@ -191,9 +191,8 @@ def _wait_until_carla_gone(
 def _request_pdeathsig() -> None:
     """Ask the kernel for ``SIGTERM`` when the parent dies (``PR_SET_PDEATHSIG``).
 
-    Linux's ``prctl``, called through ctypes: :func:`_die_with_parent` calls
-    this in the ``else`` branch of ``if TYPE_CHECKING:``.  Elsewhere (no
-    ``prctl``) it does nothing.
+    Linux's ``prctl``, called through ctypes, for :func:`_die_with_parent`.
+    Elsewhere (no ``prctl``) it does nothing.
     """
     try:
         import ctypes  # noqa: PLC0415
@@ -210,10 +209,7 @@ def _die_with_parent(parent_pid: int) -> None:
     as ``autoware_stack/launcher.py`` does for the Autoware stack.  Exits at
     once if the sweep is already gone.
     """
-    if TYPE_CHECKING:
-        pass
-    else:
-        _request_pdeathsig()
+    _request_pdeathsig()
     if os.getppid() != parent_pid:
         os._exit(128 + int(signal.SIGTERM))
 

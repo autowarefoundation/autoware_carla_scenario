@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from .number_settings import finite_number_setting
 from .value_text import shown
@@ -137,23 +137,19 @@ class PerceptionFault:
         length_m = _check_size("length_m", self.length_m)
         width_m = _check_size("width_m", self.width_m)
         height_m = _check_size("height_m", self.height_m)
-        if TYPE_CHECKING:
-            # The check types every field as it is annotated (#2621).
-            pass
-        else:
-            # A category spelt as text (``"car"``) would raise as the
-            # renderer and the T4Scene read it, every tick, and ``"actual"``
-            # would be stored as a fault that changes nothing; a size of
-            # ``True`` would read as 1 m, and ``visible="false"`` as True.
-            object.__setattr__(self, "category", _category(self.category))
-            object.__setattr__(self, "length_m", length_m)
-            object.__setattr__(self, "width_m", width_m)
-            object.__setattr__(self, "height_m", height_m)
-            if not isinstance(self.visible, bool):
-                raise ValueError(
-                    "PerceptionFault: visible must be True or False, "
-                    f"got {shown(self.visible)}"
-                )
+        # A category spelt as text (``"car"``) would raise as the
+        # renderer and the T4Scene read it, every tick, and ``"actual"``
+        # would be stored as a fault that changes nothing; a size of
+        # ``True`` would read as 1 m, and ``visible="false"`` as True.
+        object.__setattr__(self, "category", _category(self.category))
+        object.__setattr__(self, "length_m", length_m)
+        object.__setattr__(self, "width_m", width_m)
+        object.__setattr__(self, "height_m", height_m)
+        if not isinstance(self.visible, bool):
+            raise ValueError(
+                "PerceptionFault: visible must be True or False, "
+                f"got {shown(self.visible)}"
+            )
 
     @property
     def is_none(self) -> bool:
@@ -187,21 +183,17 @@ def _check_size(name: str, value: float) -> float:
 def _category(category: PerceivedCategory) -> PerceivedCategory:
     """*category*, or the member a string names, by its name (``"CAR"``) or
     its value (``"car"``); refused if it is neither."""
-    if TYPE_CHECKING:
-        # The check types *category* as the member it is annotated with.
+    if isinstance(category, PerceivedCategory):
         return category
-    else:
-        if isinstance(category, PerceivedCategory):
-            return category
-        if isinstance(category, str):
-            for member in PerceivedCategory:
-                if category in (member.name, member.value):
-                    return member
-        names = ", ".join(member.name for member in PerceivedCategory)
-        raise ValueError(
-            "PerceptionFault: category must be a PerceivedCategory or the name "
-            f"of one ({names}), got {shown(category)}"
-        )
+    if isinstance(category, str):
+        for member in PerceivedCategory:
+            if category in (member.name, member.value):
+                return member
+    names = ", ".join(member.name for member in PerceivedCategory)
+    raise ValueError(
+        "PerceptionFault: category must be a PerceivedCategory or the name "
+        f"of one ({names}), got {shown(category)}"
+    )
 
 
 _FAULTS: dict[int, PerceptionFault] = {}

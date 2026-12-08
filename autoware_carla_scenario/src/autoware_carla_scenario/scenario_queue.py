@@ -33,13 +33,12 @@ from .server import (
 from .traffic.base import TrafficBackend
 from .world_reset import RESET_RELOAD, check_world_reset
 
+from tqdm import tqdm
+
 if TYPE_CHECKING:
     from .autoware_stack.launcher import AutowareLauncher
     from .prepare import BackendPreparer
-else:
-    # The static check (docs/typecheck.md), which reads TYPE_CHECKING as
-    # true, does not see the tqdm import.
-    from tqdm import tqdm
+
 
 logger = logging.getLogger(__name__)
 
@@ -1196,14 +1195,9 @@ def _use_log_stem(launcher: "AutowareLauncher", stem: Optional[str]) -> None:
     :class:`~autoware_carla_scenario.autoware_stack.AutowareLauncher` protocol:
     a launcher of one's own without it names its logs as it does.
     """
-    if TYPE_CHECKING:
-        # use_log_stem() is looked up by name, not on the protocol; the static
-        # check checks the built-in launchers' with them.
-        pass
-    else:
-        use = getattr(launcher, "use_log_stem", None)
-        if use is not None:
-            use(stem)
+    use = getattr(launcher, "use_log_stem", None)
+    if use is not None:
+        use(stem)
 
 
 def _last_rerun_recording(runner: Optional[ScenarioRunner]) -> Optional[str]:
@@ -1212,22 +1206,15 @@ def _last_rerun_recording(runner: Optional[ScenarioRunner]) -> Optional[str]:
     runner of one's own that does not say."""
     if runner is None:
         return None
-    if TYPE_CHECKING:
-        return runner.last_rerun_recording
-    else:
-        recording = getattr(runner, "last_rerun_recording", None)
-        return recording if isinstance(recording, str) else None
+    recording = getattr(runner, "last_rerun_recording", None)
+    return recording if isinstance(recording, str) else None
 
 
 def _wait_with_progress(seconds: float, *, desc: str = "Waiting") -> None:
     """Sleep for *seconds* with a tqdm progress bar (0.1 s resolution)."""
     steps = max(1, int(seconds * _COOLDOWN_STEPS_PER_SECOND))
     interval = seconds / steps
-    if TYPE_CHECKING:
-        for _ in range(steps):
-            time.sleep(interval)
-    else:
-        for _ in tqdm(
-            range(steps), desc=desc, bar_format="{desc}: {bar}| {elapsed}<{remaining}"
-        ):
-            time.sleep(interval)
+    for _ in tqdm(
+        range(steps), desc=desc, bar_format="{desc}: {bar}| {elapsed}<{remaining}"
+    ):
+        time.sleep(interval)

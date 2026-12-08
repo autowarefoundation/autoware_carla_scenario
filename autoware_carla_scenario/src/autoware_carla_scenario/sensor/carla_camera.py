@@ -252,93 +252,10 @@ def configure_camera_blueprint(
 
     # -- Post-processing, exposure, lens: only what the config overrides, and
     # only what this server's camera has (CARLA versions add and drop them)
-    if TYPE_CHECKING:
-        # The static check cannot type a getattr() of a name known only at
-        # run time: the BLUEPRINT_ATTRIBUTES, in their order, spelled out.
+    for name in BLUEPRINT_ATTRIBUTES:
         override_blueprint_attribute(
-            blueprint, "bloom_intensity", cfg.bloom_intensity, cfg.sensor_type
+            blueprint, name, getattr(cfg, name), cfg.sensor_type
         )
-        override_blueprint_attribute(blueprint, "fstop", cfg.fstop, cfg.sensor_type)
-        override_blueprint_attribute(blueprint, "iso", cfg.iso, cfg.sensor_type)
-        override_blueprint_attribute(blueprint, "gamma", cfg.gamma, cfg.sensor_type)
-        override_blueprint_attribute(
-            blueprint, "lens_flare_intensity", cfg.lens_flare_intensity, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "motion_blur_intensity",
-            cfg.motion_blur_intensity,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "motion_blur_max_distortion",
-            cfg.motion_blur_max_distortion,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "motion_blur_min_object_screen_size",
-            cfg.motion_blur_min_object_screen_size,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_mode", cfg.exposure_mode, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "exposure_compensation",
-            cfg.exposure_compensation,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_min_bright", cfg.exposure_min_bright, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_max_bright", cfg.exposure_max_bright, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_speed_up", cfg.exposure_speed_up, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_speed_down", cfg.exposure_speed_down, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "chromatic_aberration_intensity",
-            cfg.chromatic_aberration_intensity,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "chromatic_aberration_offset",
-            cfg.chromatic_aberration_offset,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint, "lens_circle_falloff", cfg.lens_circle_falloff, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "lens_circle_multiplier",
-            cfg.lens_circle_multiplier,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(blueprint, "lens_k", cfg.lens_k, cfg.sensor_type)
-        override_blueprint_attribute(
-            blueprint, "lens_kcube", cfg.lens_kcube, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "lens_x_size", cfg.lens_x_size, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "lens_y_size", cfg.lens_y_size, cfg.sensor_type
-        )
-    else:
-        for name in BLUEPRINT_ATTRIBUTES:
-            override_blueprint_attribute(
-                blueprint, name, getattr(cfg, name), cfg.sensor_type
-            )
 
 
 class CarlaCameraSensor(CameraSensorBase):

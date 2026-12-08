@@ -284,10 +284,7 @@ class FrameRecorder:
                     # The steer and the light state are a vehicle's; the ego
                     # is one.  An actor without them (a stand-in) has neither
                     # read, as when the call raises.
-                    if TYPE_CHECKING:
-                        vehicle = actor.as_vehicle()
-                    else:
-                        vehicle = actor
+                    vehicle = actor
                     steer = float(vehicle.get_control().steer)
                     light = int(vehicle.get_light_state())
                 except Exception:

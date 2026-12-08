@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 from ..entity_role import find_actor_in_world
 from ..lanelet_junction import is_junction_lanelet
@@ -289,10 +289,7 @@ def _frame(world: carla.World) -> _Frame:
 
 def _alive(actor: carla.Actor) -> bool:
     """Whether *actor* is still in the world (one that cannot tell is)."""
-    if TYPE_CHECKING:
-        return actor.is_alive
-    else:
-        return bool(getattr(actor, "is_alive", True))
+    return bool(getattr(actor, "is_alive", True))
 
 
 def _ego(world: carla.World) -> Optional[carla.Actor]:
@@ -573,10 +570,7 @@ def speed_limit_kph(world: carla.World) -> Optional[float]:
     if ego is None:
         return None
     # The speed limit is a vehicle's: a plain carla.Actor does not have it.
-    if TYPE_CHECKING:
-        vehicle = ego.as_vehicle()
-    else:
-        vehicle = ego.as_vehicle() if hasattr(ego, "as_vehicle") else ego
+    vehicle = ego.as_vehicle() if hasattr(ego, "as_vehicle") else ego
     carla_limit = float(vehicle.get_speed_limit() or 0.0)
     if carla_limit > 0.0:
         return carla_limit
@@ -985,16 +979,14 @@ def _drivable_area_on_lanelet(
 
 
 # Each probe the map decides has the function reading it off a lanelet as its
-# ``on_lanelet`` attribute, which odd.route looks for.  The attributes are
-# set at run time only; the static check checks each reader on its own, as it
-# checks every function of the module.
-if not TYPE_CHECKING:
-    in_junction.on_lanelet = _in_junction_on_lanelet
-    junction_type.on_lanelet = _junction_type_on_lanelet
-    lanelet_speed_limit_kph.on_lanelet = _lanelet_speed_limit_on_lanelet
-    speed_limit_kph.on_lanelet = _speed_limit_on_lanelet
-    lane_count.on_lanelet = _lane_count_on_lanelet
-    lanelet_location.on_lanelet = _location_on_lanelet
-    lanelet_subtype.on_lanelet = _subtype_on_lanelet
-    road_type.on_lanelet = _road_type_on_lanelet
-    drivable_area_type.on_lanelet = _drivable_area_on_lanelet
+# ``on_lanelet`` attribute, which odd.route looks for (set through ``Any``:
+# a function has no such attribute to the type checker).
+cast(Any, in_junction).on_lanelet = _in_junction_on_lanelet
+cast(Any, junction_type).on_lanelet = _junction_type_on_lanelet
+cast(Any, lanelet_speed_limit_kph).on_lanelet = _lanelet_speed_limit_on_lanelet
+cast(Any, speed_limit_kph).on_lanelet = _speed_limit_on_lanelet
+cast(Any, lane_count).on_lanelet = _lane_count_on_lanelet
+cast(Any, lanelet_location).on_lanelet = _location_on_lanelet
+cast(Any, lanelet_subtype).on_lanelet = _subtype_on_lanelet
+cast(Any, road_type).on_lanelet = _road_type_on_lanelet
+cast(Any, drivable_area_type).on_lanelet = _drivable_area_on_lanelet

@@ -139,13 +139,7 @@ def regulatory_element_stop_lines(
 
     # Pattern 3: Road marking — refers with type="stop_line"
     if subtype == "road_marking":
-        if TYPE_CHECKING:
-            # A `refers` parameter may be any of lanelet2's primitives; this
-            # pattern returns them as line strings, so the static check leaves
-            # it out.
-            pass
-        else:
-            results.extend(_road_marking_stop_lines(reg_elem, seen_ids))
+        results.extend(_road_marking_stop_lines(reg_elem, seen_ids))
 
     return results
 

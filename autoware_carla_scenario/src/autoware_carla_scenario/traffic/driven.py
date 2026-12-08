@@ -172,12 +172,7 @@ class BackendDriven(DrivenEntity):
         self, world: "carla.World", direction: TurnDirection, **kwargs: Any
     ) -> None:
         """Go *direction* at the next junction ahead."""
-        if TYPE_CHECKING:
-            # The static check resolves the backend and stops there, and
-            # checks each backend's turn_at_junction() on its own.
-            self._resolve_backend()
-        else:
-            self._resolve_backend().turn_at_junction(self, world, direction, **kwargs)
+        self._resolve_backend().turn_at_junction(self, world, direction, **kwargs)
 
     def follow_route(self, world: "carla.World", stops: List["Lanelet2Pose"]) -> None:
         """Drive along the route through *stops* (where it is, waypoints, goal)."""

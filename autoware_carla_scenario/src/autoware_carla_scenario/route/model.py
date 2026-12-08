@@ -29,7 +29,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..value_text import shown
@@ -336,10 +336,7 @@ class JunctionSegmentSpec:
             return str(self.crossing_from_right)
         if approach == "opposite":
             return str(self.crossing_from_opposite)
-        if TYPE_CHECKING:
-            raise AttributeError(f"crossing_from_{approach}")
-        else:
-            return str(getattr(self, f"crossing_from_{approach}"))
+        return str(getattr(self, f"crossing_from_{approach}"))
 
 
 _LANE_KEYS = {
@@ -626,9 +623,7 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         raise ValueError(f"{name} must be a whole number, got {shown(value)}")
     if isinstance(value, int):
         return value
-    if TYPE_CHECKING:
-        pass
-    elif getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
+    if getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
         # numpy's ndim is an int; a stand-in's (a mock's) is not (#1906).
         isinstance(getattr(value, "ndim", 0), int) and getattr(value, "ndim", 0) != 0
     ):
