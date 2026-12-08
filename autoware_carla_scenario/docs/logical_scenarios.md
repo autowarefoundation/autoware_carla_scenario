@@ -1257,8 +1257,8 @@ constant name, not a Python keyword such as `lambda` or `in`, which no
 expression could read), range (`min <= max`, the default inside it); the
 sweep's constraints (a declared parameter, a well-formed distribution, every
 value and every bound inside the parameter's range, and a `normal` on a
-parameter with a `min` or `max` truncated to it: a finite `low` under a `min`,
-a finite `high` under a `max`, since an untruncated normal draws past them),
+parameter with a `min` or `max` truncated to it: a finite `low` for a `min`,
+a finite `high` for a `max`, since an untruncated normal draws past them),
 derived keys, relations and tags (they
 parse, and name declared parameters); every expression's syntax and names (an
 undeclared one is an error at the field, listing the declared ones). A
