@@ -1120,7 +1120,7 @@ The sweeper's sections over the parameters' names
 
 | Key | Meaning |
 |-----|---------|
-| `constraints` | parameter -> `[{type: values, values: [...]}]` (each value a case; several such parameters, their product), `[{type: uniform, low, high}]` or `[{type: normal, mean, std, low?, high?}]` (drawn `samples` times per case). |
+| `constraints` | parameter -> `[{type: values, values: [...]}]` (each value a case; several such parameters, their product), `[{type: uniform, low, high}]` or `[{type: normal, mean, std, low?, high?}]` (drawn `samples` times per case; a normal on a parameter with a `min` needs a `low`, with a `max` a `high`, inside the range). |
 | `derived` | parameter -> an expression (the relations' grammar: `+ - * /`, `abs`, `min`, `max`) over the enumerated parameters, earlier derived ones and the defaults, worked out per combination: Euro NCAP CCRm's target speed tied to the VUT's, `{gvt_speed_kmh: "vut_speed_kmh / 2"}`. Not over a drawn one. |
 | `relations` | conditions every case meets; a combination they do not hold for is dropped (an N/A cell). |
 | `tags` | tag -> condition; a case carries every tag that holds for it, `scenario.case_tags=[standard]`. |
@@ -1256,7 +1256,10 @@ As written: each parameter's name (pattern, uniqueness, not a function or
 constant name, not a Python keyword such as `lambda` or `in`, which no
 expression could read), range (`min <= max`, the default inside it); the
 sweep's constraints (a declared parameter, a well-formed distribution, every
-value inside the parameter's range), derived keys, relations and tags (they
+value and every bound inside the parameter's range, and a `normal` on a
+parameter with a `min` or `max` truncated to it: a finite `low` for a `min`,
+a finite `high` for a `max`, since an untruncated normal draws past them),
+derived keys, relations and tags (they
 parse, and name declared parameters); every expression's syntax and names (an
 undeclared one is an error at the field, listing the declared ones). A
 parameter no expression reads is a warning.

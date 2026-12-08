@@ -90,6 +90,10 @@ class PersistentCondition(BaseCondition):
         self._duration = duration
         self._true_start: Optional[float] = None
 
+    def prepare(self, world: "carla.World") -> None:
+        """Prepare the child (:meth:`BaseCondition.prepare`)."""
+        self._condition.prepare(world)
+
     def close(self) -> None:
         """Close the child (:meth:`BaseCondition.close`)."""
         self._condition.close()

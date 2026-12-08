@@ -646,6 +646,58 @@ def test_a_document_sweep_seed_with_a_distribution_is_taken() -> None:
     assert not [p for p, _ in _issues(_with(mutate)) if p == "sweep"]
 
 
+def _normal_sweep_errors(
+    normal: dict[str, Any], parameter: str = "vut_speed_kmh", **bounds: Any
+) -> list[str]:
+    """The errors on ``sweep.constraints.<parameter>`` when it draws from
+    *normal*, the parameter's ``min``/``max`` replaced by *bounds* (None
+    removes one)."""
+
+    def mutate(raw: dict[str, Any]) -> None:
+        (declared,) = [p for p in raw["parameters"] if p["name"] == parameter]
+        for key, value in bounds.items():
+            declared.pop(key, None)
+            if value is not None:
+                declared[key] = value
+        raw["sweep"]["constraints"][parameter] = [{"type": "normal", **normal}]
+
+    path = f"sweep.constraints.{parameter}"
+    return [m for p, m in _issues(_with(mutate)) if p == path]
+
+
+def test_an_untruncated_normal_on_a_ranged_parameter_is_an_error() -> None:
+    # A normal of mean 50, std 30 draws -16 or 132 km/h (#3124).
+    (message,) = _normal_sweep_errors({"mean": 50, "std": 30})
+    assert message == (
+        "A normal has no low or high, so it draws values outside "
+        "vut_speed_kmh's range [10, 80]; truncate it to that range with low "
+        "and high."
+    )
+
+
+def test_a_normal_truncated_on_one_side_is_an_error() -> None:
+    (message,) = _normal_sweep_errors({"mean": 50, "std": 30, "low": 10})
+    assert message.startswith("A normal has no high, so it draws values outside")
+    assert message.endswith("truncate it to that range with high.")
+    (message,) = _normal_sweep_errors({"mean": 50, "std": 30, "high": 80})
+    assert message.startswith("A normal has no low,")
+    # A one-sided range needs only that side.
+    assert not _normal_sweep_errors({"mean": 50, "std": 30, "low": 10}, max=None)
+    assert _normal_sweep_errors({"mean": 50, "std": 30, "high": 80}, max=None)
+
+
+def test_a_normal_truncated_to_the_range_is_accepted() -> None:
+    assert not _normal_sweep_errors({"mean": 50, "std": 30, "low": 10, "high": 80})
+    # A bound outside the range is still refused, as a uniform's is.
+    (message,) = _normal_sweep_errors({"mean": 50, "std": 30, "low": 5, "high": 80})
+    assert message == "5 is outside vut_speed_kmh's range [10, 80]."
+
+
+def test_an_untruncated_normal_on_an_unranged_parameter_is_accepted() -> None:
+    assert not _normal_sweep_errors({"mean": 1.8, "std": 0.1}, "vut_width_m")
+    assert not _normal_sweep_errors({"mean": 50, "std": 30}, min=None, max=None)
+
+
 def test_relations_that_drop_every_combination_are_an_error() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         raw["sweep"]["relations"] = ["vut_speed_kmh > 100"]
