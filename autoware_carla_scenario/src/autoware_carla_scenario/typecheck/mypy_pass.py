@@ -24,14 +24,6 @@ it lies under (``--explicit-package-bases``), as Python does, so a scenario
 package without ``__init__.py`` (a namespace package) is checked like any
 other.  A mypy that stops without checking anyway raises :class:`MypyFailed`
 rather than reading as "nothing found" (#3136).
-
-The cache is shared by every check and keyed by module name, and mypy replays
-the findings of an unchanged module at the path it had when they were cached
-(#3137): another check's scratch directory, removed since, or another copy of
-the same package.  Every file mypy is given is therefore a copy, the driver
-and any other file without a module name too (as a top-level module), and a
-reported path is read relative to its :data:`COPY_DIR`, which a module's name
-alone decides, so it names this check's original whichever check cached it.
 """
 
 from __future__ import annotations
@@ -169,9 +161,9 @@ def mypy_findings(
 
     *modules* names the module of each of *paths* it holds; mypy checks a
     copy of those under *cwd* (the module docstring says why) and the
-    findings name the originals.  A path without a name (the driver) is
-    copied as the top-level module its file name makes, unless that is the
-    copy of a named one, and is then checked where it is.
+    findings name the originals.  A path without a name (the driver, which
+    is written into *cwd* already) is checked where it is; one outside
+    *cwd* can come back at the path of the check that cached it (#3137).
 
     Raises:
         subprocess.TimeoutExpired: mypy took longer than *timeout* seconds.
@@ -185,19 +177,6 @@ def mypy_findings(
     named = {p: modules[p] for p in targets if modules is not None and p in modules}
     copy_root = cwd / COPY_DIR
     copies = _copy_modules(named, copy_root)
-    # The rest too, or a finding mypy replays from its cache names the file of
-    # the check that cached it (#3137).
-    for path in targets:
-        if (
-            path in named
-            or path.name == "__init__.py"
-            or not path.stem.isidentifier()
-            or not path.is_file()
-        ):
-            continue
-        copy = copy_root / path.name
-        if copy not in copies:
-            copies.update(_copy_modules({path: path.stem}, copy_root))
     by_original = {original: copy for copy, original in copies.items()}
     files = [str(by_original.get(p, p)) for p in targets]
     originals = {

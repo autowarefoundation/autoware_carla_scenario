@@ -152,12 +152,15 @@ mypy keeps one cache for every check, under
 `$XDG_CACHE_HOME/autoware_carla_scenario/mypy` (`~/.cache/...`), so a check
 of a scenario whose modules have not changed takes a fraction of a second
 instead of several seconds (it follows the framework's imports). The cache is
-keyed by module name, and mypy replays an unchanged module's findings at the
-path it had when they were cached -- another check's scratch directory,
-removed since, or the same package in another checkout (#3137). So every file
-mypy is given is a copy, the generated driver too, and a reported path is
-read relative to the copies' directory, which the module's name alone
-decides: a finding names this check's file whichever check cached it.
+keyed by module name, and mypy replays an unchanged module's findings with
+the path as it printed it when they were cached: relative to its cwd (the
+check's scratch directory) if the file was under it, otherwise absolute --
+another check's scratch directory, removed since, or the same package in
+another checkout (#3137). So the named modules are checked as copies under
+`acs-mypy-src` and a reported path is read relative to that directory, which
+the module's name alone decides; the generated driver lies in mypy's cwd, so
+its cached relative path is the same in every check. A finding names this
+check's file whichever check cached it.
 
 When mypy stops without checking anyway -- it exits with a status other than
 0 or 1, or with 1 and no located error -- the check says so with a warning

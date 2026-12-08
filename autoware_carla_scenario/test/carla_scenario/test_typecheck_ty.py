@@ -33,6 +33,7 @@ from autoware_carla_scenario.typecheck import (
 )
 from autoware_carla_scenario.typecheck import check, mypy_pass
 from autoware_carla_scenario.typecheck.carla_stubs import carla_stub_root
+from autoware_carla_scenario.typecheck.driver import Driver
 from autoware_carla_scenario.typecheck.mypy_pass import (
     COPY_DIR,
     MypyFailed,
@@ -342,53 +343,43 @@ def test_a_copy_path_maps_back_to_its_original(tmp_path: Path) -> None:
     )
 
 
-def _check_mypy_at(root: Path, scratch: Path) -> set[tuple[str, str, int]]:
-    """mypy's findings of the files under *root*, and of a driver written
-    into *scratch*, as a check makes them: (code, path, line)."""
-    scratch.mkdir()
-    driver = scratch / "_acs_check_main.py"
-    driver.write_text('x: int = 1\nok = x == "s"\n')
-    mod, plain = root / "cachepkg" / "scenario.py", root / "plain.py"
-    return {
-        (f.code, f.path, f.line)
-        for f in mypy_findings(
-            [mod, plain, driver],
-            stub_root=None,
-            cwd=scratch,
-            timeout=300,
-            modules={mod: "cachepkg.scenario"},
-        )
-    }
-
-
-def test_a_finding_mypy_replays_from_its_cache_names_this_checks_file(
+def test_a_replayed_driver_finding_names_this_checks_driver(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # mypy's cache is keyed by module name and replays an unchanged module's
-    # findings at the path it had when they were cached (#3137): check the
-    # same files in A, delete A, check them in B, and every finding must name
-    # B's file (and B's driver), not A's.  The driver and plain.py have no
-    # module name.
+    # The driver is no copy: it lies in mypy's cwd, the check's scratch
+    # directory, so mypy prints, caches and replays its path relative to it,
+    # the same in every check, and check.py resolves it against this check's
+    # scratch directory (#3137).
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    for side in ("A", "B"):
-        (tmp_path / side / "cachepkg").mkdir(parents=True)
-        (tmp_path / side / "cachepkg" / "__init__.py").write_text("")
-        (tmp_path / side / "cachepkg" / "scenario.py").write_text(
-            'def probe(speed: float) -> bool:\n    return speed == "3"\n'
-        )
-        (tmp_path / side / "plain.py").write_text(
-            'def f(x: int) -> bool:\n    return x == "a"\n'
-        )
-    _check_mypy_at(tmp_path / "A", tmp_path / "scratch-a")
+
+    def run(scratch: Path) -> list[tuple[str, str, int]]:
+        scratch.mkdir()
+        driver = scratch / check.DRIVER_MODULE
+        driver.write_text('x: int = 1\nok = x == "s"\n')
+        return [
+            (f.code, f.path, f.line)
+            for f in mypy_findings([driver], stub_root=None, cwd=scratch, timeout=300)
+        ]
+
+    expected = [("comparison-overlap", check.DRIVER_MODULE, 2)]
+    assert run(tmp_path / "a") == expected
     assert any((tmp_path / "cache" / "autoware_carla_scenario" / "mypy").iterdir())
-    shutil.rmtree(tmp_path / "A")
-    shutil.rmtree(tmp_path / "scratch-a")
-    b = tmp_path / "B"
-    assert _check_mypy_at(b, tmp_path / "scratch-b") == {
-        ("comparison-overlap", str(b / "cachepkg" / "scenario.py"), 2),
-        ("comparison-overlap", str(b / "plain.py"), 2),
-        ("comparison-overlap", str(tmp_path / "scratch-b" / "_acs_check_main.py"), 2),
+    shutil.rmtree(tmp_path / "a")
+    b = tmp_path / "b"
+    replayed = run(b)
+    assert replayed == expected
+    entry = {
+        "check_name": "comparison-overlap",
+        "description": "Non-overlapping equality check",
+        "location": {
+            "path": replayed[0][1],
+            "positions": {"begin": {"line": 2, "column": 6}},
+        },
     }
+    # A driver line is named by the config key whose value is on it.
+    driver = Driver('x: int = 1\nok = x == "s"\n', {2: "scenario.ok"})
+    located = check._located(entry, b / check.DRIVER_MODULE, driver, b)
+    assert (located.path, located.line) == ("scenario.ok", None)
 
 
 def test_a_scenario_checked_from_a_second_place_names_its_own_file(
@@ -403,6 +394,8 @@ def test_a_scenario_checked_from_a_second_place_names_its_own_file(
         (tmp_path / side / package).mkdir(parents=True)
         (tmp_path / side / package / "__init__.py").write_text("")
         (tmp_path / side / package / "scenario.py").write_text(source)
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
 
     def check_from(side: str) -> list[tuple[str | None, int | None]]:
         monkeypatch.syspath_prepend(str(tmp_path / side))
