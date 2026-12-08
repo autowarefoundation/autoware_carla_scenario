@@ -1230,10 +1230,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#list-the-new-module-for-the-library-check" class="md-nav__link">
+  <a href="#check-the-new-module" class="md-nav__link">
     <span class="md-ellipsis">
       
-        List the new module for the library check
+        Check the new module
       
     </span>
   </a>
@@ -2721,10 +2721,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#list-the-new-module-for-the-library-check" class="md-nav__link">
+  <a href="#check-the-new-module" class="md-nav__link">
     <span class="md-ellipsis">
       
-        List the new module for the library check
+        Check the new module
       
     </span>
   </a>
@@ -3160,19 +3160,12 @@ A built-in's name also belongs in
 <code>autoware_carla_scenario.scaffold.names.BUILTIN_SCENARIO_NAMES</code> (sorted), which
 <code>scenario-new</code> refuses as a package's scenario name; <code>test_scaffold.py</code> checks
 the list against what <code>run.py</code> registers.</p>
-<h3 id="list-the-new-module-for-the-library-check">List the new module for the library check<a class="headerlink" href="#list-the-new-module-for-the-library-check" title="Permanent link">&para;</a></h3>
-<p>The framework's own source is compiled with Codon a module at a time
+<h3 id="check-the-new-module">Check the new module<a class="headerlink" href="#check-the-new-module" title="Permanent link">&para;</a></h3>
+<p>The framework's own source is type-checked too
 (<code>uv run scenario-check --library</code>, <a href="../typecheck/#checking-the-framework-itself">Checking the framework itself</a>),
-and <code>src/autoware_carla_scenario/typecheck/library.py</code> must name every module
-of the package, either in <code>CHECKED</code> or in <code>EXCLUDED</code> with a reason.
-<code>test_typecheck_library.py::test_every_module_is_either_checked_or_excluded</code>
-fails until <code>autoware_carla_scenario.examples.my_scenario</code> is in one of them.
-The other built-in scenario modules are in <code>CHECKED</code>, kept sorted; add yours
-there and check that it compiles:</p>
+and a new module has to pass:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-check<span class="w"> </span>--library<span class="w"> </span>autoware_carla_scenario.examples.my_scenario
 </code></pre></div>
-<p>If it does not compile yet, list it in <code>EXCLUDED</code> as <code>NOT_YET_CHECKED</code>
-instead.</p>
 <div class="admonition tip">
 <p class="admonition-title">Prefer a separate package for reusable scenarios</p>
 <p><code>register_scenario</code> (and <code>register_conf_dir</code>) are part of the public API:
@@ -3416,16 +3409,14 @@ names <code>__init__.py</code> defines (<code>register</code>, <code>register_sc
 (including when they come from the package name, as in <code>configs_package</code>).</p>
 <p>Nor can a scenario take the name of a module the generated package imports:
 <code>math</code> and <code>dataclasses</code> (<code>configs.py</code>), <code>logging</code> and <code>typesafe_carla</code>
-(<code>scenario.py</code>), <code>pathlib</code> (<code>__init__.py</code>), <code>autoware_carla_scenario</code>, and <code>enum</code>, which the static
-check's prelude (<code>typecheck.transform.PRELUDE</code>) imports into every module it
-compiles. Codon resolves an import to a module beside the importing one first,
-so a scenario module <code>math.py</code> would
-replace the standard library's <code>math</code> in <code>configs.py</code>, and the package would
-fail its own static check (<code>cannot import name 'isfinite' from
-'&lt;pkg&gt;.math'</code>). <code>scenario-new -s math</code> is refused with <code>Error: scenario name
-'math' is reserved: the generated package imports the module 'math' ...</code>. The
-list is read off the rendered templates and the prelude, so it follows them; other
-standard-library names (<code>signal</code>, <code>queue</code>, ...) are fine as scenario names.</p>
+(<code>scenario.py</code>), <code>pathlib</code> (<code>__init__.py</code>) and <code>autoware_carla_scenario</code>. A
+scenario module <code>math.py</code> beside the <code>configs.py</code> that imports the standard
+library's <code>math</code> is a trap for a reader and for any tool that resolves an
+import to a module beside the importing one first (#2031).
+<code>scenario-new -s math</code> is refused with <code>Error: scenario name 'math' is
+reserved: the generated package imports the module 'math' ...</code>. The list is
+read off the rendered templates, so it follows them; other standard-library
+names (<code>signal</code>, <code>queue</code>, ...) are fine as scenario names.</p>
 <p>Nor can a scenario take the name of a built-in scenario (<code>adversity</code>,
 <code>cut_in</code>, <code>intersection_passing</code>, <code>lane_change</code>, <code>pedestrian_dart_out</code>,
 <code>temporary_stop</code>, <code>traffic_light_compliance</code>): once installed, the package's
@@ -3486,7 +3477,7 @@ folds a scenario's description the same way.</p>
 <a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Static check, before CARLA starts: only this package's scenarios.</span>
 <a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-check<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'reach_goal/*'</span>
 </code></pre></div>
-<p><code>scenario-check</code> compiles the scenario with Codon and reports a type error, a
+<p><code>scenario-check</code> type-checks the scenario with ty and reports a type error, a
 misspelled config key or a bad value at its line; see <a href="../typecheck/">Static check</a>.
 The generated package has a <code>tests/test_typecheck.py</code> that runs it under pytest.</p>
 <p>The same generator is available programmatically:</p>
@@ -3666,7 +3657,7 @@ is only what lets the stock <code>scenario</code> CLI find you automatically.</p
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 14:21:29 UTC"><span class="timeago" datetime="2026-12-02T14:21:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 14:21:29 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 16:31:27 UTC"><span class="timeago" datetime="2026-12-08T16:31:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 16:31:27 UTC">2026-12-08</span>
   </span>
 
     
