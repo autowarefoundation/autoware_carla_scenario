@@ -195,8 +195,15 @@ class FinalApproach:
         # junction ran 1.2 m off its path (#3116) -- and pursued no nearer
         # than a FOLLOW run's FOLLOW_MIN_LOOKAHEAD_M, a path to keep to.  The
         # MKZ's throttle floor, as a FOLLOW run uses: a crawl needs it.
+        # Its axle's track starts where its axle is, on the heading it has:
+        # the path starts at its own place, and its next point may be
+        # beside it (#3116).
         self._rig_offset = rear_axle_offset(actor)
-        self._rear_track = rear_axle_track(self._path, self._rig_offset)
+        self._rear_track = rear_axle_track(
+            self._path,
+            self._rig_offset,
+            float(actor.get_transform().rotation.yaw),
+        )
         base = wheelbase(actor)
         if base is None:
             config = ControlConfig(

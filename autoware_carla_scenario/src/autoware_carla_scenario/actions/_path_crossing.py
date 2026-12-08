@@ -30,6 +30,7 @@ body's points move continuously.
 from __future__ import annotations
 
 import math
+from typing import Optional
 
 __all__ = [
     "MIN_CROSSING_SINE",
@@ -339,23 +340,46 @@ class _SmoothPath:
     body ``atan(rear_axle_m * curvature)`` short of the tangent; out of a
     turn it is still turning in after the origin has straightened).
     :meth:`reference` poses the body so.
+
+    *start_heading_deg* is the body's heading (deg, CARLA's yaw) at the
+    start, where its axle starts :attr:`rear_axle_m` behind it: the path's
+    own first tangent for none.  A vehicle that is not lined up with its
+    path's first piece -- one whose path starts at its own place, the next
+    point beside it -- starts its axle where it really is.
     """
 
     points: list[tuple[float, float]]
     arcs: list[float]
     tangents: list[tuple[float, float]]
     rear_axle_m: float
+    # The body's heading at the start (unit vector), where it is given
+    # (has_start_heading): the first tangent's otherwise.
+    _start_hx: float
+    _start_hy: float
+    has_start_heading: bool
     # The rear axle along the path, every _TRACTRIX_STEP_M of the origin's
     # distance (its heading from the axle to the origin), once worked out.
     _axle_headings: list[tuple[float, float]]
 
     def __init__(
-        self, points: list[tuple[float, float]], rear_axle_m: float = 0.0
+        self,
+        points: list[tuple[float, float]],
+        rear_axle_m: float = 0.0,
+        start_heading_deg: Optional[float] = None,
     ) -> None:
         self.points = points
         self.arcs = _arcs(points)
         self.tangents = _tangents(points)
         self.rear_axle_m = max(0.0, float(rear_axle_m))
+        self._start_hx = 1.0
+        self._start_hy = 0.0
+        self.has_start_heading = False
+        if start_heading_deg is not None:
+            heading = math.radians(float(start_heading_deg))
+            if math.isfinite(heading):
+                self._start_hx = math.cos(heading)
+                self._start_hy = math.sin(heading)
+                self.has_start_heading = True
         self._axle_headings = []
 
     @property
@@ -401,9 +425,12 @@ class _SmoothPath:
         :meth:`pose`, heading from the rear axle :attr:`rear_axle_m` behind
         to the origin, the axle trailing the origin along the path (a
         tractrix from the start, where the body heads the tangent); the
-        tangent for none."""
+        tangent for none, or for a path of two points (on which it heads
+        the tangent) unless it starts at a heading of its own."""
         x, y, hx, hy = self.pose(distance)
-        if self.rear_axle_m <= 0.0 or len(self.points) < 3:
+        if self.rear_axle_m <= 0.0 or (
+            len(self.points) < 3 and not self.has_start_heading
+        ):
             return (x, y, hx, hy)
         headings = self._axle_heading_table()
         k = min(max(distance, 0.0), self.length) / _TRACTRIX_STEP_M
@@ -420,12 +447,14 @@ class _SmoothPath:
     def _axle_heading_table(self) -> list[tuple[float, float]]:
         """The body's heading every :data:`_TRACTRIX_STEP_M` of the origin's
         distance: the rear axle, from :attr:`rear_axle_m` behind the start
-        on its tangent, moved each step to the point :attr:`rear_axle_m`
+        on its tangent (or its given start heading), moved each step to the point :attr:`rear_axle_m`
         from the origin's new place along the line to it."""
         if self._axle_headings:
             return self._axle_headings
         rear = self.rear_axle_m
         x, y, hx, hy = self.pose(0.0)
+        if self.has_start_heading:
+            hx, hy = self._start_hx, self._start_hy
         ax, ay = x - rear * hx, y - rear * hy
         out = [(hx, hy)]
         steps = max(1, int(math.ceil(self.length / _TRACTRIX_STEP_M)))

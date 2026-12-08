@@ -1996,15 +1996,22 @@ def _spread(distances: list[float]) -> list[float]:
     return out
 
 
-def rear_axle_track(resolved: ResolvedTrajectory, rig_offset: float) -> "_SmoothPath":
+def rear_axle_track(
+    resolved: ResolvedTrajectory,
+    rig_offset: float,
+    start_heading_deg: Optional[float] = None,
+) -> "_SmoothPath":
     """The track a rear axle *rig_offset* m (negative: behind) from the origin
     runs along while the origin keeps to *resolved*, for
-    :func:`rear_axle_pose`."""
+    :func:`rear_axle_pose`: from behind its start on the path's first
+    tangent, or on *start_heading_deg* (deg, CARLA's yaw), the heading the
+    vehicle really has there, where given."""
     from ._path_crossing import _SmoothPath  # noqa: PLC0415
 
     return _SmoothPath(
         [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
         -rig_offset,
+        start_heading_deg,
     )
 
 
@@ -2028,7 +2035,7 @@ def rear_axle_pose(
         return Pose.from_xyz_yaw(
             sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
         )
-    if track.length <= 0.0 or len(track.points) < 3:
+    if track.length <= 0.0 or (len(track.points) < 3 and not track.has_start_heading):
         yaw = math.radians(sample.yaw)
         hx, hy = math.cos(yaw), math.sin(yaw)
     else:
