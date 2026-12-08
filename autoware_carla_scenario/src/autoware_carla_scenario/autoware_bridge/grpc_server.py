@@ -58,17 +58,18 @@ from the tick loop.
 from __future__ import annotations
 
 import logging
-import threading
-import time
-import uuid
 from concurrent import futures
 from collections.abc import Sequence
-from typing import Optional, Tuple
+from typing import Optional
 
 import grpc
 
 from ._proto import autoware_bridge_pb2 as pb2
 from ._proto import autoware_bridge_pb2_grpc as pb2_grpc
+
+# The session, mission and readiness state (and its lock) is the checked
+# autoware_bridge._session_state's, which the server holds and delegates to.
+from ._session_state import BridgeSessionState
 from .base import AutowareBridge, AutowareBridgeConfig, BridgePose
 
 logger = logging.getLogger(__name__)
@@ -157,24 +158,10 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         autostart: bool = True,
     ) -> None:
         self._config = config or AutowareBridgeConfig()
-        self._lock = threading.Lock()
-        self._mission: Optional[
-            Tuple[BridgePose, BridgePose, Tuple[BridgePose, ...]]
-        ] = None
-        #: Bumped by every configure() and reroute(); never reset, so a version
-        #: is never handed out twice by one bridge, even across a restart.
-        self._mission_version: int = 0
-        #: Drawn afresh by every start(); empty before the first.
-        self._session_id: str = ""
-        #: The other sessions a refused ReportReadiness named in this session,
-        #: each warned about once; cleared by every start().
-        self._stale_sessions_warned: set[str] = set()
-        self._ready: bool = False
-        self._contacted: bool = False
-        #: time.monotonic() of the newest GetMission; None before the first.
-        self._last_mission_poll: Optional[float] = None
-        #: The newest turn-indicator command not yet taken.
-        self._turn_indicators: Optional[int] = None
+        #: The mission, its version, the session, the latched readiness and the
+        #: newest turn-indicator command, behind their lock; start() begins a
+        #: new session of it.
+        self._session = BridgeSessionState()
         self._closed: bool = False
         self._max_workers = max_workers
         self._server: Optional[grpc.Server] = None
@@ -213,14 +200,7 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         """
         if self._port is not None and not self._closed:
             return
-        with self._lock:
-            self._session_id = uuid.uuid4().hex
-            self._stale_sessions_warned = set()
-            self._mission = None
-            self._ready = False
-            self._contacted = False
-            self._last_mission_poll = None
-            self._turn_indicators = None
+        self._session.new_session()
         self._closed = False
         self._port = None
         self._server = self._new_server()
@@ -276,22 +256,26 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         return self._port
 
     @property
+    def _session_id(self) -> str:
+        """The current session's id; empty before the first :meth:`start`."""
+        return self._session.session_id
+
+    @_session_id.setter
+    def _session_id(self, value: str) -> None:
+        self._session.session_id = value
+
+    @property
     def client_connected(self) -> bool:
         """Whether the client has reported its readiness yet, ready or not.
 
         Neither ``GetMission`` nor a turn-indicator report counts (see the
         module docstring).
         """
-        with self._lock:
-            return self._contacted
+        return self._session.client_connected
 
     def seconds_since_mission_poll(self) -> Optional[float]:
         """Seconds since the newest ``GetMission``; ``None`` before the first."""
-        with self._lock:
-            last = self._last_mission_poll
-        if last is None:
-            return None
-        return time.monotonic() - last
+        return self._session.seconds_since_mission_poll()
 
     @property
     def client_address(self) -> Optional[str]:
@@ -319,11 +303,7 @@ class GrpcAutowareBridgeServer(AutowareBridge):
 
     def _mission_response(self) -> pb2.GetMissionResponse:
         """Build the ``GetMission`` response from the current mission state."""
-        with self._lock:
-            mission = self._mission
-            version = self._mission_version
-            session_id = self._session_id
-            self._last_mission_poll = time.monotonic()
+        mission, version, session_id = self._session.poll_mission()
         if mission is None:
             return pb2.GetMissionResponse(available=False, session_id=session_id)
         initial, goal, waypoints = mission
@@ -339,53 +319,15 @@ class GrpcAutowareBridgeServer(AutowareBridge):
     def _record_readiness(self, ready: bool, session_id: str = "") -> Optional[str]:
         """Latch the readiness the client reported: once ready, stay ready.
 
-        A report carrying another session's ``session_id`` is refused -- neither
-        readiness nor contact: a client that outlives a session (a node started
-        by hand) can still report for the last session's mission after
-        :meth:`start` has begun the next, when its ``GetMission`` failed in the
-        gap (#2715).  The servicer fails that RPC with ``FAILED_PRECONDITION``,
-        so the client does not take it as reported: it reports again, and polls
-        the mission, on its next tick, where it meets this session.  It is
-        warned about once per session it names.  An empty ``session_id`` is a
-        client that predates the field, and is accepted.
-
-        Reporting is order-tolerant: a transient ``ready=False`` arriving after a
-        ``True`` (e.g. the Autoware readiness aggregator briefly regressing) must
-        not clear a readiness the tick loop may not have observed yet.  The entity
-        already treats ``is_ready()`` as sticky, so latching here keeps the two
-        sides consistent and robust to report ordering.
+        A report carrying another session's ``session_id`` is refused (#2715);
+        see :meth:`BridgeSessionState.record_readiness
+        <autoware_carla_scenario.autoware_bridge._session_state.BridgeSessionState.record_readiness>`.
 
         Returns:
             Why the report was refused, for the RPC's status details, or
             ``None`` when it was taken.
         """
-        with self._lock:
-            current = self._session_id
-            if session_id and session_id != current:
-                warn = session_id not in self._stale_sessions_warned
-                self._stale_sessions_warned.add(session_id)
-                refusal = (
-                    f"ReportReadiness for bridge session {session_id}, but this "
-                    f"is session {current}: poll GetMission for its mission"
-                )
-            else:
-                refusal = None
-                first = not self._contacted
-                self._contacted = True
-                if self._ready:
-                    return None
-                self._ready = ready
-        if refusal is not None:
-            if warn:
-                logger.warning("Refused a stale report: %s", refusal)
-            return refusal
-        if ready:
-            logger.info("Autoware reported ready via ReportReadiness")
-        elif first:
-            logger.info(
-                "Autoware reported in via ReportReadiness (localized, not ready yet)"
-            )
-        return None
+        return self._session.record_readiness(ready, session_id)
 
     def _record_turn_indicators(self, command: int) -> None:
         """Keep the newest turn-indicator command for the tick loop to take.
@@ -393,8 +335,7 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         Not contact (:attr:`client_connected`): Autoware's control publishes
         the command before the AD API is up.
         """
-        with self._lock:
-            self._turn_indicators = command
+        self._session.record_turn_indicators(command)
 
     # ------------------------------------------------------------------
     # AutowareBridge contract (driven by the entity / tick loop)
@@ -406,20 +347,7 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         goal: BridgePose,
         waypoints: Optional[Sequence[BridgePose]] = None,
     ) -> None:
-        with self._lock:
-            self._mission = (
-                initial_pose,
-                goal,
-                tuple(waypoints) if waypoints is not None else (),
-            )
-            self._mission_version += 1
-            count, version = len(self._mission[2]), self._mission_version
-        logger.info(
-            "AutowareBridge mission %d configured (%d waypoint(s)); "
-            "awaiting Autoware readiness",
-            version,
-            count,
-        )
+        self._session.configure(initial_pose, goal, waypoints)
 
     def reroute(
         self,
@@ -433,32 +361,13 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         Raises:
             RuntimeError: If no mission was configured to re-route.
         """
-        with self._lock:
-            if self._mission is None:
-                raise RuntimeError(
-                    "AutowareBridge.reroute() before configure(): there is no "
-                    "mission to re-route"
-                )
-            self._mission = (
-                self._mission[0],
-                goal,
-                tuple(waypoints) if waypoints is not None else (),
-            )
-            self._mission_version += 1
-            count, version = len(self._mission[2]), self._mission_version
-        logger.info(
-            "AutowareBridge mission %d: re-routed (%d waypoint(s))", version, count
-        )
+        self._session.reroute(goal, waypoints)
 
     def is_ready(self) -> bool:
-        with self._lock:
-            return self._ready
+        return self._session.is_ready()
 
     def take_turn_indicators(self) -> Optional[int]:
-        with self._lock:
-            command = self._turn_indicators
-            self._turn_indicators = None
-        return command
+        return self._session.take_turn_indicators()
 
     def close(self) -> None:
         if self._closed:
