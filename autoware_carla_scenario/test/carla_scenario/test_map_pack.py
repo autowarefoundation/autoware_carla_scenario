@@ -19,7 +19,7 @@ from omegaconf import OmegaConf
 from autoware_carla_scenario import ScenarioQueue, ScenarioRunner
 from autoware_carla_scenario.examples import run
 from autoware_carla_scenario.maps import pack as pack_module
-from autoware_carla_scenario.maps import resolve_map_paths
+from autoware_carla_scenario.maps import MapPaths, resolve_map_paths
 from autoware_carla_scenario.maps.pack import (
     PACKS_DIR_ENV,
     MapPack,
@@ -238,7 +238,7 @@ def test_a_blank_packs_dir_is_refused(configured: str) -> None:
         packs_dir(configured)
     cfg = OmegaConf.create({"map": {"pack": REF}, "server": {"packs_dir": configured}})
     with pytest.raises(ValueError, match=r"server\.packs_dir"):
-        run.build_map_pack(cfg, SimpleNamespace(pack=f"{REF}@1.2.0", pack_sha256=SHA))
+        run.build_map_pack(cfg, MapPaths(pack=f"{REF}@1.2.0", pack_sha256=SHA))
 
 
 def test_a_pack_sha256_without_a_pack_is_refused() -> None:
@@ -483,6 +483,24 @@ def test_a_directory_and_explicit_files_win_over_the_pack(
     assert paths.pack == f"{REF}@1.2.0"
 
 
+def test_a_repository_is_kept_next_to_the_pack_it_resolved_to(
+    town: FakeClient,
+) -> None:
+    # The log names the pack resolved (#2198); the deploy, the repository
+    # (#3149).
+    paths = resolve_map_paths({"name": "Town", "pack": "acme/carla-packs"})
+    assert (paths.pack, paths.pack_sha256) == (f"{REF}@1.2.0", SHA)
+    assert paths.pack_repository == "acme/carla-packs"
+    assert paths.deploy_reference == "acme/carla-packs"
+    named = resolve_map_paths({"name": "Town", "pack": REF})
+    assert named.pack_repository is None
+    assert named.deploy_reference == f"{REF}@1.2.0"
+    unfetched = resolve_map_paths(
+        {"name": "Town", "pack": "acme/carla-packs"}, allow_fetch=False
+    )
+    assert unfetched.deploy_reference == "acme/carla-packs"
+
+
 def test_without_fetching_only_the_reference_is_kept(town: FakeClient) -> None:
     paths = resolve_map_paths(
         {"name": "Town", "pack": REF, "pack_sha256": SHA}, allow_fetch=False
@@ -566,6 +584,86 @@ def test_a_repository_mounts_nothing_when_the_server_has_the_map(
     assert seen[0][2]["sha256"] is None
 
 
+class _ServerWithPacks(_FakeCarlaClient):
+    """A CARLA client whose server lists *packs* (``ContentPackInfo``s), or
+    cannot list any when *packs* is ``None``."""
+
+    packs: Optional[list[Any]] = []
+
+    def get_content_packs(self) -> list[Any]:
+        if self.packs is None:
+            raise RuntimeError("Client.get_content_packs needs CARLA 0.10.0")
+        return list(self.packs)
+
+
+def _pack_info(name: str, version: str, mounted: bool = True) -> Any:
+    return SimpleNamespace(
+        name=name, version=version, mounted=mounted, maps=[f"/{name}/Maps/Town"]
+    )
+
+
+@pytest.mark.parametrize(
+    "packs",
+    [
+        [_pack_info("TownPack", "1.2.0"), _pack_info("OtherPack", "2.0.0")],
+        [_pack_info("OtherPack", "2.0.0"), _pack_info("TownPack", "1.2.0")],
+    ],
+    ids=["resolved-first", "resolved-last"],
+)
+def test_two_mounted_packs_providing_the_map_are_refused_in_any_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: list[Any]
+) -> None:
+    # The map is loaded by its short name: whose world loads is not known.
+    with pytest.raises(MapPackError, match="ambiguous") as excinfo:
+        _deploy_on_a_server_with_the_map(tmp_path, monkeypatch, packs)
+    assert "TownPack@1.2.0" in str(excinfo.value)
+    assert "OtherPack@2.0.0" in str(excinfo.value)
+
+
+def _deploy_on_a_server_with_the_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: Optional[list[Any]]
+) -> None:
+    """Deploy ``acme/carla-packs``, resolved to TownPack 1.2.0, on a server
+    that already has Town (ensure_map mounts nothing) and lists *packs*."""
+    _deploying(monkeypatch, ensure_map=lambda *a, **k: None)
+    monkeypatch.setattr(_ServerWithPacks, "packs", packs)
+    monkeypatch.setattr("typesafe_carla.carla.Client", _ServerWithPacks)
+    MapPack(
+        "acme/carla-packs", sha256=SHA, packs_dir=tmp_path, resolved=f"{REF}@1.2.0"
+    ).deploy("localhost", 2000, "Town")
+
+
+@pytest.mark.parametrize(
+    "mounted", [_pack_info("TownPack", "1.1.0"), _pack_info("OtherPack", "1.2.0")]
+)
+def test_a_repository_refuses_the_map_from_another_mounted_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mounted: Any
+) -> None:
+    # The run would read TownPack 1.2.0's map files on another world (#3149).
+    with pytest.raises(MapPackError) as excinfo:
+        _deploy_on_a_server_with_the_map(tmp_path, monkeypatch, [mounted])
+    message = str(excinfo.value)
+    assert f"{mounted.name}@{mounted.version}" in message
+    assert f"{REF}@1.2.0" in message
+    assert "restart the server" in message
+    assert f"acme/carla-packs/{mounted.name}@{mounted.version}" in message
+
+
+@pytest.mark.parametrize(
+    "packs",
+    [
+        pytest.param([_pack_info("TownPack", "1.2.0")], id="the-resolved-pack"),
+        pytest.param([], id="a-built-in-map"),
+        pytest.param([_pack_info("TownPack", "1.1.0", mounted=False)], id="unmounted"),
+        pytest.param(None, id="no-content-pack-api"),
+    ],
+)
+def test_a_repository_uses_the_servers_map_when_it_is_the_resolved_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: Optional[list[Any]]
+) -> None:
+    _deploy_on_a_server_with_the_map(tmp_path, monkeypatch, packs)
+
+
 def test_a_failed_deploy_is_a_map_pack_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -604,11 +702,73 @@ def test_the_run_builds_the_pack_the_files_came_from(tmp_path: Path) -> None:
     cfg = OmegaConf.create(
         {"map": {"pack": REF}, "server": {"packs_dir": str(tmp_path)}}
     )
-    paths = SimpleNamespace(pack=f"{REF}@1.2.0", pack_sha256=SHA)
+    paths = MapPaths(pack=f"{REF}@1.2.0", pack_sha256=SHA)
     assert run.build_map_pack(cfg, paths) == MapPack(
         f"{REF}@1.2.0", sha256=SHA, packs_dir=tmp_path
     )
-    assert run.build_map_pack(cfg, SimpleNamespace(pack=None)) is None
+    assert run.build_map_pack(cfg, MapPaths()) is None
+
+
+def test_the_run_deploys_a_repository_as_a_repository(tmp_path: Path) -> None:
+    # Pinned to the artifact resolved, but deployed through ensure_map so a
+    # server that already has the map is used as it is (#3149).
+    cfg = OmegaConf.create(
+        {"map": {"pack": "acme/carla-packs"}, "server": {"packs_dir": str(tmp_path)}}
+    )
+    paths = MapPaths(
+        pack=f"{REF}@1.2.0", pack_sha256=SHA, pack_repository="acme/carla-packs"
+    )
+    map_pack = run.build_map_pack(cfg, paths)
+    assert map_pack == MapPack(
+        "acme/carla-packs", sha256=SHA, packs_dir=tmp_path, resolved=f"{REF}@1.2.0"
+    )
+    assert map_pack is not None and map_pack.is_repository
+    # Not fetched: nothing resolved to check a mounted pack against.
+    unfetched = MapPaths(
+        pack="acme/carla-packs", pack_sha256=None, pack_repository="acme/carla-packs"
+    )
+    assert run.build_map_pack(cfg, unfetched) == MapPack(
+        "acme/carla-packs", packs_dir=tmp_path
+    )
+
+
+@pytest.mark.parametrize("server_has_map", [True, False])
+def test_a_run_on_a_repository_asks_the_server_for_the_map_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_has_map: bool
+) -> None:
+    # resolve_map_paths, build_map_pack, then deploy, as a run does (#3149).
+    client = _town(tmp_path / "pack")
+    calls: list[tuple[Any, ...]] = []
+
+    def ensure_map(carla: Any, map_name: str, target: str, **kw: Any) -> Any:
+        calls.append(("ensure_map", map_name, kw["repos"], kw["sha256"]))
+        if server_has_map:
+            return None
+        return {"name": "TownPack", "mounted": True, "maps": ["Town"], "path": target}
+
+    def deploy_pack(ref: str, *_: Any, **__: Any) -> Any:
+        calls.append(("deploy_pack", ref))
+        return {"name": "TownPack", "mounted": True, "maps": ["Town"], "path": ""}
+
+    monkeypatch.setattr("typesafe_carla.carla.Client", _FakeCarlaClient)
+    monkeypatch.setattr(
+        pack_module,
+        "_registry",
+        lambda: _registry(client, ensure_map=ensure_map, deploy_pack=deploy_pack),
+    )
+    cfg = OmegaConf.create(
+        {
+            "map": {"name": "Town", "pack": "acme/carla-packs"},
+            "server": {"packs_dir": str(tmp_path / "packs")},
+        }
+    )
+    paths = resolve_map_paths(cfg.map)
+    map_pack = run.build_map_pack(cfg, paths)
+    assert map_pack is not None
+    map_pack.deploy("localhost", 2000, "Town")
+    assert calls == [("ensure_map", "Town", ["acme/carla-packs"], SHA)]
+    # The log still names the pack the search resolved (#2198).
+    assert run._map_source(cfg, paths) == f"carla-pack:{REF}@1.2.0"
 
 
 def test_the_trajectory_log_names_the_pack_as_resolved() -> None:

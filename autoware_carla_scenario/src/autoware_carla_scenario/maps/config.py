@@ -107,6 +107,12 @@ class MapPaths:
             ``OWNER/REPO/PACK@VERSION`` once resolved, or ``None``.
         pack_sha256: That pack's artifact, so the pack the run mounts is the
             one its map files were read from.
+        pack_repository: The pack repository ``map.pack`` names
+            (``OWNER/REPO``), searched for the pack providing the map, or
+            ``None`` when it names one pack.  :attr:`pack` is the pack the
+            search resolved, which the log names; the run deploys the
+            repository (:attr:`deploy_reference`), so a server that already
+            has the map is used as it is (#3149).
     """
 
     name: str = ""
@@ -118,6 +124,15 @@ class MapPaths:
     overwrite_xodr: bool = False
     pack: Optional[str] = None
     pack_sha256: Optional[str] = None
+    pack_repository: Optional[str] = None
+
+    @property
+    def deploy_reference(self) -> Optional[str]:
+        """The reference the run deploys the pack by: :attr:`pack_repository`
+        when ``map.pack`` names a repository -- the server is asked for the
+        map first, and only without it is the pack mounted, pinned by
+        :attr:`pack_sha256` to the one resolved -- else :attr:`pack`."""
+        return self.pack_repository or self.pack
 
     @property
     def derived_xodr(self) -> Optional[Path]:
@@ -202,6 +217,7 @@ def resolve_map_paths(
     pack = map_setting(map_config, "pack")
     pack_sha256 = map_setting(map_config, "pack_sha256")
     pack_xodr: Optional[Path] = None
+    pack_repository: Optional[str] = None
     if pack is None and pack_sha256 is not None:
         # Nothing to pin: the run would go ahead unpinned (#2198).
         raise ValueError(
@@ -214,6 +230,10 @@ def resolve_map_paths(
         from .pack import MapPack  # noqa: PLC0415
 
         map_pack = MapPack(pack, sha256=pack_sha256)
+        if map_pack.is_repository:
+            # Kept for the deploy, which asks the server for the map before it
+            # mounts anything; *pack* becomes the pack resolved, for the log.
+            pack_repository = pack
         if allow_fetch or refresh:
             files = map_pack.files(name)
             pack, pack_sha256 = files.reference, files.sha256 or pack_sha256
@@ -244,7 +264,9 @@ def resolve_map_paths(
         # The OpenDRIVE the pack's map was cooked from: what CARLA runs, so
         # it is read rather than one read back out of the loaded world.
         paths = replace(paths, xodr_path=pack_xodr, xodr_is_derived=False)
-    return replace(paths, pack=pack, pack_sha256=pack_sha256)
+    return replace(
+        paths, pack=pack, pack_sha256=pack_sha256, pack_repository=pack_repository
+    )
 
 
 def _resolve(
