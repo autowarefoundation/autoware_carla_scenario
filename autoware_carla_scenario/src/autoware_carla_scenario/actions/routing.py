@@ -236,22 +236,26 @@ def _finish_from(
     if written is not None:
         # And from before where its trajectory as written leaves its lanes'
         # middle (vehicle_96, moved over early to pass a bus's corner, which
-        # its driver -- keeping to the middle -- ran into).
-        off = _leaves_lanes(path, written)
-        if off is not None and path.length - off <= _OFF_LANE_WITHIN_M:
+        # its driver -- keeping to the middle -- ran into): the first such
+        # waypoint within _OFF_LANE_WITHIN_M of the goal, however many lie
+        # off the middle before it (a recording starting at the kerb).
+        off = _leaves_lanes(path, written, path.length - _OFF_LANE_WITHIN_M)
+        if off is not None:
             finish = max(finish, path.length - off + _BEFORE_LANE_CHANGE_M)
     return finish
 
 
 def _leaves_lanes(
-    path: ResolvedTrajectory, written: ResolvedTrajectory
+    path: ResolvedTrajectory, written: ResolvedTrajectory, from_s: float = 0.0
 ) -> Optional[float]:
     """How far (m) along *path* the first of *written*'s waypoints more than
-    :data:`_OFF_LANE_M` off it lies, or ``None``."""
+    :data:`_OFF_LANE_M` off it lies, of those projecting at or past *from_s*
+    m along it, or ``None``.  Every waypoint still moves the projection on,
+    so one before *from_s* keeps the next from snapping back."""
     near = 0.0
     for x, y in zip(written.xs, written.ys):
         near = path.project(x, y, near=near)
-        if abs(_side(path, near, x, y)) > _OFF_LANE_M:
+        if near >= from_s and abs(_side(path, near, x, y)) > _OFF_LANE_M:
             return near
     return None
 
