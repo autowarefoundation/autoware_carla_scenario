@@ -252,6 +252,36 @@ def test_every_run_of_a_key_a_session_repeats_is_kept_and_tallied() -> None:
     assert _cell_sums(compared) == compared.totals
 
 
+def test_a_case_whose_baseline_run_errored_undrawn_is_in_the_cell_drawn_later() -> None:
+    """#3109: a baseline run that errored before it was drawn has no buckets;
+    the case is placed by the first run drawn, so it keeps its cell and the
+    cells still add up to the totals."""
+    base = [
+        _case(0, "s#1", True, buckets={GAP: "[0, 5)", SPEED: "dry"}, key="k1"),
+        _case(1, "s#2", None, errored=True, key="k2"),
+    ]
+    new = [
+        _case(0, "s#1", True, buckets={GAP: "[0, 5)", SPEED: "dry"}, key="k1"),
+        _case(1, "s#2", True, buckets={GAP: "[5, 10)", SPEED: "dry"}, key="k2"),
+    ]
+    compared = comparison.compare([("a", base), ("b", new)], x=GAP, y=SPEED)
+    assert compared.x_labels == ["[0, 5)", "[5, 10)"]
+    assert compared.cells[("[5, 10)", "dry")].keys == ["k2"]
+    assert compared.cells[("[5, 10)", "dry")].tallies == [(0, 1), (1, 1)]
+    assert _cell_sums(compared) == compared.totals
+
+
+def test_a_case_is_placed_on_each_axis_by_the_first_run_drawn_on_it() -> None:
+    """#3109: a run drawn on one axis alone (an attribute the ODD of its
+    session did not have) places the case on that axis; the other axis is
+    the first run's drawn on it."""
+    base = [_case(0, "s#1", False, buckets={GAP: "[0, 5)"}, key="k1")]
+    new = [_case(0, "s#1", True, buckets={GAP: "[5, 10)", SPEED: "wet"}, key="k1")]
+    compared = comparison.compare([("a", base), ("b", new)], x=GAP, y=SPEED)
+    assert list(compared.cells) == [("[0, 5)", "wet")]
+    assert _cell_sums(compared) == compared.totals
+
+
 def test_results_re_exports_the_comparison() -> None:
     for name in (
         "METRICS",
