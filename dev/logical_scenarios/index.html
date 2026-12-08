@@ -4436,13 +4436,14 @@ entities that only some cases have.</p>
   expression beside its title.</li>
 </ul>
 <h3 id="what-the-validator-checks">What the validator checks<a class="headerlink" href="#what-the-validator-checks" title="Permanent link">&para;</a></h3>
-<p>As written: each parameter's name (pattern, uniqueness, not a function name),
-range (<code>min &lt;= max</code>, the default inside it); the sweep's constraints (a
-declared parameter, a well-formed distribution, every value inside the
-parameter's range), derived keys, relations and tags (they parse, and name
-declared parameters); every expression's syntax and names (an undeclared one
-is an error at the field, listing the declared ones). A parameter no
-expression reads is a warning.</p>
+<p>As written: each parameter's name (pattern, uniqueness, not a function or
+constant name, not a Python keyword such as <code>lambda</code> or <code>in</code>, which no
+expression could read), range (<code>min &lt;= max</code>, the default inside it); the
+sweep's constraints (a declared parameter, a well-formed distribution, every
+value inside the parameter's range), derived keys, relations and tags (they
+parse, and name declared parameters); every expression's syntax and names (an
+undeclared one is an error at the field, listing the declared ones). A
+parameter no expression reads is a warning.</p>
 <p>Then the document is evaluated at the defaults and at <strong>every combination of
 the grid</strong> the relations keep (up to 5000): an expression with no value there
 (a division by zero, the square root of a negative number) is an error at its
@@ -4450,8 +4451,11 @@ field, naming the combination (<code>At vut_speed_kmh=40, impact_location_pct=-5
 '10 / (vut_speed_kmh - 40)' divides by zero ...</code>), and the concrete scenario
 each of the first 200 combinations makes is validated as any document is (a
 negative speed, an <code>all</code> with one child), an error the defaults' scenario does
-not have named with its combination. A relation that drops every combination
-is an error.</p>
+not have named with its combination. Each derived key's value at every
+combination the relations keep, as the case writes it (rounded to 1e-9), must
+be inside its parameter's range: one outside is an error at
+<code>sweep.derived.&lt;key&gt;</code>, naming the first such combination. A relation that
+drops every combination is an error.</p>
 <h2 id="matching-semantics">Matching semantics<a class="headerlink" href="#matching-semantics" title="Permanent link">&para;</a></h2>
 <p>A <strong>match</strong> is a sequence of lanelets, each following the one before in the
 routing graph (vehicle participant, German traffic rules -- the same graph the
@@ -4758,7 +4762,7 @@ so a hand-written scenario using them passes the <a href="../typecheck/">static 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 7, 2026 18:13:22 UTC"><span class="timeago" datetime="2026-12-07T18:13:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 7, 2026 18:13:22 UTC">2026-12-07</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 00:33:46 UTC"><span class="timeago" datetime="2026-12-08T00:33:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 00:33:46 UTC">2026-12-08</span>
   </span>
 
     
