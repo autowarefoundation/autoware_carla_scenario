@@ -1847,6 +1847,22 @@ _HYDRA_DICT_OVERRIDES = [
     ("+db={db.auth:x,user:y}", "+db={db.auth:[Filtered],user:y}"),
     ("+db={db.session:x,user:y}", "+db={db.session:[Filtered],user:y}"),
     ("+db={svc.cookie:x,user:y}", "+db={svc.cookie:[Filtered],user:y}"),
+    # Any key Hydra's `dictKey` takes, a part of it named like a secret.
+    ("+db={2fa_token:SECRET}", "+db={2fa_token:[Filtered]}"),
+    ("{user:x,1password:SECRET}", "{user:x,1password:[Filtered]}"),
+    ("+db={aws/secret_key:SECRET}", "+db={aws/secret_key:[Filtered]}"),
+    ("{$password:SECRET}", "{$password:[Filtered]}"),
+    ("{-password:SECRET}", "{-password:[Filtered]}"),
+    ("{api+token:SECRET}", "{api+token:[Filtered]}"),
+    ("{x@token:SECRET}", "{x@token:[Filtered]}"),
+    ("{db password:SECRET}", "{db password:[Filtered]}"),
+    (r"{x\ password:SECRET}", r"{x\ password:[Filtered]}"),
+    ("{x auth:SECRET,user:y}", "{x auth:[Filtered],user:y}"),
+    # A value starting with `//` is no URL's scheme.
+    ("+db={password://SECRET}", "+db={password:[Filtered]}"),
+    # An interpolation is the value's to its first `}`.
+    ("+db={password:${x)y,SECRET}}", "+db={password:[Filtered]}"),
+    ("+db={password:${x]y,SECRET}}", "+db={password:[Filtered]}"),
 ]
 
 #: Text a Hydra dict's unquoted ``name:`` must leave as it is: no secret
@@ -1857,7 +1873,7 @@ _KEPT_HYDRA_TEXT = [
     "db={host:example.com:8080,user:root}",
     "map={lane_key:k,author:a}",
     "at 12:30:45, done",
-    "{secret://x}",
+    '{"overrides": ["seed=3"], "host": "example.com:8080"}',
 ]
 
 
@@ -1887,6 +1903,12 @@ def test_a_dict_valued_override_without_a_secret_is_kept(text: str) -> None:
         ("+db={db.auth:LEAKauth,user:y}", "LEAKauth"),
         ("+db={db.session:LEAKsid,user:y}", "LEAKsid"),
         ("+db={svc.cookie:LEAKcookie,user:y}", "LEAKcookie"),
+        ("+db={2fa_token:LEAKfa,user:y}", "LEAKfa"),
+        ("+db={aws/secret_key:LEAKaws,user:y}", "LEAKaws"),
+        ("+db={db password:LEAKsp,user:y}", "LEAKsp"),
+        ("+db={password://LEAKurl,user:y}", "LEAKurl"),
+        ("+db={password:${x)y,LEAKinterp},user:y}", "LEAKinterp"),
+        ("+db={password:${x]y,LEAKinterp},user:y}", "LEAKinterp"),
     ],
 )
 def test_no_part_of_a_dict_valued_override_s_secret_is_sent(
@@ -1902,6 +1924,54 @@ def test_no_part_of_a_dict_valued_override_s_secret_is_sent(
     assert leaked not in json.dumps(event)
     assert leaked not in crash_report._scrub_log_text("Overrides: " + text)
     assert "user" in crash_report._scrub_argument(text)
+
+
+@pytest.mark.parametrize(
+    ("override", "leaked"),
+    [
+        # A repr() writes Hydra's `\,` as `\\,`: still the value's.
+        ("+db={user:root,password:abc\\,LEAK}", "LEAK"),
+        ("+db={user:root,password:abc\\}LEAK}", "LEAK"),
+        ("+db={user:root,password:abc\\]LEAK}", "LEAK"),
+        # ... and a tab as `\t`.
+        ("+db={\tpassword\t:\tLEAK\t}", "LEAK"),
+        ("+db={\tauth\t:\tLEAK\t}", "LEAK"),
+    ],
+)
+def test_a_dict_valued_override_in_a_repr_or_an_exception_is_sent_filtered(
+    override: str, leaked: str
+) -> None:
+    text = str(["scenario", override])
+    event: dict[str, Any] = {
+        "extra": {"argv": text},
+        "exception": {"values": [{"value": "bad override " + text}]},
+    }
+    crash_report._scrub_event(event)
+    assert leaked not in json.dumps(event)
+    assert "[Filtered]" in event["extra"]["argv"]
+    assert "[Filtered]" in event["exception"]["values"][0]["value"]
+    assert leaked not in crash_report._scrub_log_text(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        # A value never runs past its line's end: an open quote, bracket
+        # or interpolation is cut there, the lines after it kept.
+        (
+            "WARN got 3, token: [can't parse]\nline2 ok\nline3 ok",
+            "WARN got 3, token: [Filtered]\nline2 ok\nline3 ok",
+        ),
+        ("cfg {a: 1, secret: (don't)}\nline2", "cfg {a: 1, secret: [Filtered]\nline2"),
+        ("x,password:${x'y}\nline2", "x,password:[Filtered]\nline2"),
+        ("x,password:${x\nline2", "x,password:[Filtered]\nline2"),
+        ("{password:'unclosed\nline2", "{password:[Filtered]\nline2"),
+        # A secret-named scheme's value is filtered; the URL before is kept.
+        ("ws://x,token://y", "ws://x,token:[Filtered]"),
+    ],
+)
+def test_a_dict_valued_override_s_value_ends_on_its_line(text: str, want: str) -> None:
+    assert crash_report._scrub_log_text(text) == want
 
 
 def test_a_dict_valued_override_is_sent_filtered() -> None:
