@@ -32,7 +32,10 @@ ROS 2 / rclpy.  Tests use
 
 Ego pose/velocity for scenario conditions is NOT part of this contract: it is
 read directly from the shared CARLA world (see :class:`AutowareEgoEntity`), so
-the bridge carries only the readiness handshake.
+the bridge carries only the readiness handshake.  What Autoware *believes* the
+ego's pose is -- its localization estimate -- does flow back
+(:meth:`AutowareBridge.latest_localization`): the run's localization metrics
+compare it with the CARLA ground truth (``docs/metrics.md``, "Localization").
 """
 
 from __future__ import annotations
@@ -380,6 +383,22 @@ class BridgePose:
         )
 
 
+@dataclass(frozen=True)
+class LocalizationReport:
+    """Autoware's localization estimate, as the stack reported it.
+
+    Attributes:
+        stamp_s: The estimate's stamp, in seconds of the stack's clock: with
+            ``use_sim_time``, the ``/clock`` the interface node publishes,
+            which is CARLA's simulated time (the world snapshot's
+            ``elapsed_seconds``).
+        pose: Where the stack estimates its ``base_link`` is, in the map frame.
+    """
+
+    stamp_s: float
+    pose: BridgePose
+
+
 class AutowareBridge(ABC):
     """Interface to the ``autoware_carla_interface`` node.
 
@@ -458,6 +477,16 @@ class AutowareBridge(ABC):
         An ``autoware_vehicle_msgs/TurnIndicatorsCommand`` value
         (``ReportTurnIndicators``), or ``None`` when none arrived; the ego lights
         its indicators from it.  A bridge whose stack reports none returns
+        ``None``.  Must be non-blocking, as :meth:`is_ready`.
+        """
+        return None
+
+    def latest_localization(self) -> Optional[LocalizationReport]:
+        """The newest localization estimate the stack reported, or ``None``.
+
+        Kept, not taken: every tick reads the newest one again until a newer
+        arrives, so how old it is at a tick is a measure of its own
+        (``localization_age_s``).  A bridge whose stack reports none returns
         ``None``.  Must be non-blocking, as :meth:`is_ready`.
         """
         return None

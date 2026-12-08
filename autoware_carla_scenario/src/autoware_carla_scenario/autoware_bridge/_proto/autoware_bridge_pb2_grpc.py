@@ -38,6 +38,11 @@ class AutowareBridgeStub(object):
                 request_serializer=autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportTurnIndicatorsRequest.SerializeToString,
                 response_deserializer=autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportTurnIndicatorsResponse.FromString,
                 )
+        self.ReportLocalization = channel.unary_unary(
+                '/autoware_carla_scenario.autoware_bridge.v0.AutowareBridge/ReportLocalization',
+                request_serializer=autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportLocalizationRequest.SerializeToString,
+                response_deserializer=autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportLocalizationResponse.FromString,
+                )
 
 
 class AutowareBridgeServicer(object):
@@ -76,6 +81,17 @@ class AutowareBridgeServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReportLocalization(self, request, context):
+        """Push Autoware's localization estimate (its base_link pose in the map
+        frame, with the stamp it is for). The framework keeps the newest and
+        records it with every tick, so the run's localization metrics compare it
+        with where the ego actually was at that stamp. A client that never calls
+        it leaves those metrics unread.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AutowareBridgeServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -93,6 +109,11 @@ def add_AutowareBridgeServicer_to_server(servicer, server):
                     servicer.ReportTurnIndicators,
                     request_deserializer=autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportTurnIndicatorsRequest.FromString,
                     response_serializer=autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportTurnIndicatorsResponse.SerializeToString,
+            ),
+            'ReportLocalization': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReportLocalization,
+                    request_deserializer=autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportLocalizationRequest.FromString,
+                    response_serializer=autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportLocalizationResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -156,5 +177,22 @@ class AutowareBridge(object):
         return grpc.experimental.unary_unary(request, target, '/autoware_carla_scenario.autoware_bridge.v0.AutowareBridge/ReportTurnIndicators',
             autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportTurnIndicatorsRequest.SerializeToString,
             autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportTurnIndicatorsResponse.FromString,
+            options, channel_credentials,
+            insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
+
+    @staticmethod
+    def ReportLocalization(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(request, target, '/autoware_carla_scenario.autoware_bridge.v0.AutowareBridge/ReportLocalization',
+            autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportLocalizationRequest.SerializeToString,
+            autoware__bridge_dot_v0_dot_autoware__bridge__pb2.ReportLocalizationResponse.FromString,
             options, channel_credentials,
             insecure, call_credentials, compression, wait_for_ready, timeout, metadata)

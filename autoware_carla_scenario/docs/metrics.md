@@ -52,6 +52,11 @@ value with the aggregation in the last column (`Metric.aggregation`).
 | `speed_reduction_kmh` | km/h | Not AlpaSim's: the ego's highest speed up to its first impact less its speed at it, Euro NCAP's Vreduction; nothing until it hits one ([Impact](#impact)) | last |
 | `impact_location_pct` | % | Not AlpaSim's: where the road user hit the ego, Euro NCAP's impact location; nothing until it hits one ([Impact](#impact)) | last |
 | `impact_face` | | Not AlpaSim's: the face of the ego hit, `1` front, `2` rear, `3` left, `4` right; nothing until it hits one ([Impact](#impact)) | last |
+| `localization_error_m` | m | Not AlpaSim's: how far the ego's stack's localization estimate puts its `base_link` from where it really was at the estimate's stamp, horizontally; nothing without an estimate ([Localization](#localization)) | max |
+| `localization_lateral_error_m` | m | Not AlpaSim's: that error across the ego's heading ([Localization](#localization)) | max |
+| `localization_longitudinal_error_m` | m | Not AlpaSim's: that error along the ego's heading ([Localization](#localization)) | max |
+| `localization_yaw_error_deg` | deg | Not AlpaSim's: how far the estimated heading is from the ego's at the stamp ([Localization](#localization)) | max |
+| `localization_age_s` | s | Not AlpaSim's: how old the newest estimate is: the frame's simulated time less its stamp ([Localization](#localization)) | max |
 
 Where AlpaSim's geometry is not CARLA's, the reading follows CARLA: AlpaSim
 asks whether the union of the lane polygons around the ego covers its box,
@@ -376,6 +381,74 @@ assertions:
 
 A collision that cannot be measured (no ego on the event, an actor no
 longer readable) counts whatever the threshold.
+
+### Localization
+
+Five metrics read how well the stack driving the ego knows where it is: its
+localization estimate against the CARLA ground truth. An Autoware ego
+(`AutowareEgoEntity`, and any `BridgedEgoEntity`) gets the estimate over the
+bridge: the `scenario_bridge` node forwards `/localization/kinematic_state`
+with `ReportLocalization` ([Autoware](autoware.md)), the entity converts the
+newest one from Autoware's `map` frame into CARLA's every tick
+(`autoware_carla_scenario.ego_localization`), and the run's frames record it
+with CARLA's own simulated time, the clock Autoware's stamps are on. An ego
+whose stack reports no estimate -- any other ego, or a node whose
+`localization_topic` is empty -- reads nothing in these metrics.
+
+Each estimate is compared with where the ego really was **at the estimate's
+stamp**, not in the frame that holds it: the ego's recorded positions are
+interpolated at the stamp (the heading the short way round), so a stack
+whose estimate arrives a tick late is not charged the 0.5 m the ego drove
+meanwhile at 36 km/h. How late it is reads apart, as `localization_age_s`. A
+stamp more than 25 ms outside the frames recorded has no ground truth, and
+the errors read nothing there.
+
+The comparison is at `base_link`, where the stack localizes, and horizontal:
+the ground truth is the ego actor's origin moved along its heading by the
+`base_link` offset the bridge hands the stack (`autoware.base_link_offset_m`,
+by default the rear axle), so a heading error is not also counted as a
+position error. Heights are not compared: the actor's origin is not at the
+height of the road, where Autoware puts `base_link`.
+
+- `localization_error_m` is the distance between the two, and
+  `localization_lateral_error_m` and `localization_longitudinal_error_m` its
+  parts across and along the ego's true heading, unsigned.
+- `localization_yaw_error_deg` is the heading error, unsigned, in degrees.
+- `localization_age_s` is how old the newest estimate is in the frame. It
+  grows by a tick a tick when the stack's localization stops publishing,
+  while the errors keep reading that last estimate against the ego at its
+  stamp.
+
+Like the weight, they are read off the recorded frames when the run is over:
+`read_metric` reads nothing of them off a live world. They have no failure
+category of their own: a condition on them says `other` unless it is given
+one.
+
+```python
+from autoware_carla_scenario import ComparisonRule, MetricCondition
+from autoware_carla_scenario.metrics import (
+    LOCALIZATION_AGE_S,
+    LOCALIZATION_LATERAL_ERROR_M,
+)
+
+self.register_fail_condition(
+    MetricCondition(
+        LOCALIZATION_LATERAL_ERROR_M,
+        ComparisonRule.GREATER_THAN,
+        0.3,
+        max_ng_seconds=0.5,
+        label="localization off by more than 0.3 m across the lane",
+    )
+)
+self.register_fail_condition(
+    MetricCondition(
+        LOCALIZATION_AGE_S,
+        ComparisonRule.GREATER_THAN,
+        0.5,
+        label="localization stalled",
+    )
+)
+```
 
 ### CommonRoad metrics
 
@@ -765,8 +838,8 @@ metric `collision`, `offroad` and `min_distance_to_lane_boundary_m`
 `lane_keeping`, `wrong_lane` `traffic_rule`, `min_distance_to_obstacle_m` and
 the CommonRoad metrics `safety_margin`, and the weaving metrics and
 `turn_indicator_changes` `stability`. `offroad_or_collision` and its at-fault
-twin read two things and say neither, nor does the importance-sampling weight:
-register a condition on them with its `category`.
+twin read two things and say neither, nor do the importance-sampling weight
+and the localization metrics: register a condition on them with its `category`.
 
 ### How metrics are computed
 

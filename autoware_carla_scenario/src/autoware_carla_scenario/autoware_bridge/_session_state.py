@@ -7,7 +7,8 @@ grpc and concurrent.futures, which the static check does not compile, and
 this state never touches either.  It is what the server's module docstring
 describes -- the mission served by ``GetMission`` and its version, the
 session each :meth:`~BridgeSessionState.new_session` draws, the readiness the
-client reports, latched, and the newest turn-indicator command -- behind one
+client reports, latched, the newest turn-indicator command and the newest
+localization estimate -- behind one
 lock, since the RPCs are handled on the server's thread pool while the entity
 drives :meth:`~BridgeSessionState.configure` /
 :meth:`~BridgeSessionState.is_ready` from the tick loop.
@@ -22,7 +23,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Optional
 
-from .base import BridgePose
+from .base import BridgePose, LocalizationReport
 
 # The gRPC server's logger: the messages these log were its own.
 logger = logging.getLogger("autoware_carla_scenario.autoware_bridge.grpc_server")
@@ -49,6 +50,7 @@ class BridgeSessionState:
     _contacted: bool
     _last_mission_poll: Optional[float]
     _turn_indicators: Optional[int]
+    _localization: Optional[LocalizationReport]
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -67,6 +69,8 @@ class BridgeSessionState:
         self._last_mission_poll = None
         #: The newest turn-indicator command not yet taken.
         self._turn_indicators = None
+        #: The newest localization estimate reported, by its stamp.
+        self._localization = None
 
     def new_session(self) -> None:
         """Begin a new bridge session: a new ``session_id``, no mission, not
@@ -79,6 +83,7 @@ class BridgeSessionState:
             self._contacted = False
             self._last_mission_poll = None
             self._turn_indicators = None
+            self._localization = None
 
     @property
     def session_id(self) -> str:
@@ -175,6 +180,24 @@ class BridgeSessionState:
         """
         with self._lock:
             self._turn_indicators = command
+
+    def record_localization(self, stamp_s: float, pose: BridgePose) -> None:
+        """Keep *pose*, stamped *stamp_s*, unless a newer estimate is kept.
+
+        The RPCs are handled on a thread pool, so two reports can land out of
+        order: the one with the later stamp wins.  Not contact
+        (:attr:`client_connected`), as the turn indicators are not.
+        """
+        with self._lock:
+            held = self._localization
+            if held is not None and stamp_s < held.stamp_s:
+                return
+            self._localization = LocalizationReport(stamp_s, pose)
+
+    def latest_localization(self) -> Optional[LocalizationReport]:
+        """The newest localization estimate reported, or ``None``."""
+        with self._lock:
+            return self._localization
 
     def configure(
         self,

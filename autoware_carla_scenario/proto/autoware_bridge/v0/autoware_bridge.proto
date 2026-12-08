@@ -29,8 +29,9 @@
 //
 // Because only the client initiates, the three RPCs are direction-inverted
 // from a "framework pushes" contract: the client PULLS the mission
-// (GetMission) and PUSHES its readiness (ReportReadiness) and Autoware's
-// turn-indicator command (ReportTurnIndicators). The framework holds the
+// (GetMission) and PUSHES its readiness (ReportReadiness), Autoware's
+// turn-indicator command (ReportTurnIndicators) and its localization
+// estimate (ReportLocalization). The framework holds the
 // mission and latches the reported readiness so AutowareEgoEntity can poll it
 // per tick.
 //
@@ -149,6 +150,17 @@ message ReportTurnIndicatorsRequest {
 }
 message ReportTurnIndicatorsResponse {}
 
+message ReportLocalizationRequest {
+  // The stamp of Autoware's localization output (header.stamp of
+  // /localization/kinematic_state), in seconds of the stack's clock: with
+  // use_sim_time, the /clock the interface node publishes, which is CARLA's
+  // simulated time (the world snapshot's elapsed_seconds).
+  double stamp_s = 1;
+  // Where Autoware estimates its base_link is, in the map frame.
+  Pose pose = 2;
+}
+message ReportLocalizationResponse {}
+
 // -- Service ----------------------------------------------------------------
 
 // Hosted by the scenario library; the scenario_bridge node is the client (see
@@ -171,4 +183,12 @@ service AutowareBridge {
   // them from this. A client that never calls it leaves them to the scenario.
   rpc ReportTurnIndicators(ReportTurnIndicatorsRequest)
       returns (ReportTurnIndicatorsResponse);
+
+  // Push Autoware's localization estimate (its base_link pose in the map
+  // frame, with the stamp it is for). The framework keeps the newest and
+  // records it with every tick, so the run's localization metrics compare it
+  // with where the ego actually was at that stamp. A client that never calls
+  // it leaves those metrics unread.
+  rpc ReportLocalization(ReportLocalizationRequest)
+      returns (ReportLocalizationResponse);
 }

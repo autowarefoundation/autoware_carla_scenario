@@ -677,7 +677,8 @@ NOT_MODELLED_MEMBERS: dict[str, dict[str, str]] = {
     ),
     "GitMapCache": _members("entry_dir listed_file tip_file", _MAP_CACHE),
     "GrpcAutowareBridgeServer": _members(
-        "client_address client_connected close config configure is_ready port "
+        "client_address client_connected close config configure is_ready "
+        "latest_localization port "
         "reroute seconds_since_mission_poll start take_turn_indicators",
         _BY_NAME,
     ),
