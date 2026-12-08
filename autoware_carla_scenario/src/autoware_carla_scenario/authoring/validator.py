@@ -10,11 +10,12 @@ neither CARLA nor lanelet2 -- the editor validates on every keystroke.
 
 from __future__ import annotations
 
+import functools
 import keyword
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional, get_args, get_origin
 
 from .models import (
     AUTO_MODEL,
@@ -3117,13 +3118,85 @@ def _resolved(
             if error["type"] == "string_type":
                 # The expression branch of a number-or-expression field.
                 continue
-            path = ".".join(
-                f"[{part}]" if isinstance(part, int) else str(part)
-                for part in error["loc"]
-                if part not in ("constrained-float", "str")
-            ).replace(".[", "[")
-            out.error(path, f"{label}: {error['msg']}.")
+            out.error(_loc_path(error["loc"]), f"{label}: {error['msg']}.")
         return None
+
+
+@functools.cache
+def _union_tags() -> dict[str, frozenset[str]]:
+    """The tags pydantic puts in an error's ``loc`` for a discriminated
+    union, by the field holding it: each member's discriminator value --
+    ``segments`` to ``lane`` and ``junction``.  Read off the models
+    reachable from :class:`ScenarioDocument`, so a new union or member
+    needs no change here."""
+    from pydantic import BaseModel  # noqa: PLC0415
+    from pydantic.fields import FieldInfo  # noqa: PLC0415
+
+    unions: dict[str, frozenset[str]] = {}
+    seen: set[type[BaseModel]] = set()
+    pending: list[type[BaseModel]] = [ScenarioDocument]
+
+    def tags(annotation: Any) -> frozenset[str]:
+        # The members' discriminator values of a discriminated union in
+        # *annotation*, at any depth (``list[Annotated[Union[...], ...]]``).
+        found: set[str] = set()
+        args = get_args(annotation)
+        if get_origin(annotation) is Annotated:
+            infos = [a for a in args[1:] if isinstance(a, FieldInfo)]
+            key = next((i.discriminator for i in infos if i.discriminator), None)
+            if isinstance(key, str):
+                for member in get_args(args[0]):
+                    if isinstance(member, type) and issubclass(member, BaseModel):
+                        literal = member.model_fields[key].annotation
+                        found.update(str(v) for v in get_args(literal))
+        for arg in args:
+            if isinstance(arg, type) and issubclass(arg, BaseModel):
+                pending.append(arg)
+            elif get_args(arg):
+                found.update(tags(arg))
+        return frozenset(found)
+
+    while pending:
+        model = pending.pop()
+        if model in seen:
+            continue
+        seen.add(model)
+        for name, info in model.model_fields.items():
+            annotation: Any = info.annotation
+            if info.discriminator is not None:
+                annotation = Annotated[annotation, info]
+            if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+                pending.append(annotation)
+                continue
+            found = tags(annotation)
+            if found:
+                unions[info.alias or name] = found
+    return unions
+
+
+def _loc_path(loc: tuple[int | str, ...]) -> str:
+    """The issue path of a pydantic error at *loc*: without the tags pydantic
+    adds for a union's member -- a discriminated union's (``lane`` in
+    ``route.segments[0].lane.length``) and a number-or-expression field's
+    (``constrained-float``, ``str``) -- as every other check names the
+    field."""
+    unions = _union_tags()
+    parts: list[int | str] = []
+    holder: Optional[str] = None  # the field the last indices are under
+    for part in loc:
+        if isinstance(part, int):
+            parts.append(part)
+            continue
+        if part in ("constrained-float", "str"):
+            continue
+        if holder is not None and part in unions.get(holder, ()):
+            holder = None
+            continue
+        parts.append(part)
+        holder = part
+    return ".".join(
+        f"[{part}]" if isinstance(part, int) else part for part in parts
+    ).replace(".[", "[")
 
 
 def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
