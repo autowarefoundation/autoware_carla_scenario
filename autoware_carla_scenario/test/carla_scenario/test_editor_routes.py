@@ -6738,6 +6738,88 @@ class TestAMapPathNoFileCanHave:
         assert getattr(_document(store, draft_id).map, field) is None
 
 
+def _name_not_utf8(directory: Path, name: bytes) -> Path:
+    """*directory*/*name*, a name that is not UTF-8, as Python reads it: with
+    its bytes that are no UTF-8 as lone surrogates (``os.fsdecode``)."""
+    return Path(os.fsdecode(os.fsencode(directory) + b"/" + name))
+
+
+class TestAFileNameNotUtf8IsShownReplaced:
+    """A file name that is not UTF-8 is shown with U+FFFD, not a 500 (#2767).
+
+    The viewer was fixed for it; the editor rendered such a name (the drafts
+    directory, a map's file) into a page Starlette could not encode, and
+    offered the map's ``.osm`` under a name it could not quote.  Only what is
+    shown is replaced: the path stays as read, so the file is still found.
+    """
+
+    def test_a_drafts_directory_not_utf8(
+        self, tmp_path: Path, at_repo_root: Path
+    ) -> None:
+        drafts = _name_not_utf8(tmp_path, b"brouillons_\xe9")
+        try:
+            drafts.mkdir()
+        except (OSError, UnicodeEncodeError):
+            pytest.skip("the file system refuses a file name that is not UTF-8")
+        client = TestClient(
+            create_app(draft_dir=drafts, export_dir=tmp_path / "packages"),
+            base_url="http://127.0.0.1",
+        )
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "brouillons_\ufffd" in html.unescape(page.text)
+        made = client.post(
+            "/new", data={"kind": "cut_in", "title": "Cut in"}, follow_redirects=False
+        )
+        assert made.status_code == 303
+        draft_id = made.headers["location"].rsplit("/", 1)[-1]
+        assert client.get(f"/draft/{draft_id}").status_code == 200
+        saved = client.post(f"/draft/{draft_id}/save", data={"title": "Saved"})
+        assert saved.status_code == 200
+        message = html.unescape(saved.text)
+        assert "Draft saved to" in message
+        assert "brouillons_\ufffd" in message
+        # The draft is written where the directory is, as its name was read.
+        assert _document(DraftStore(drafts), draft_id).title == "Saved"
+        assert client.get("/").status_code == 200
+
+    def test_a_map_file_not_utf8(
+        self,
+        client: TestClient,
+        store: DraftStore,
+        draft_id: str,
+        tmp_path: Path,
+        at_repo_root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from autoware_carla_scenario.editor import map_preview
+
+        map_dir = tmp_path / "maps" / "mymap"
+        map_dir.mkdir(parents=True)
+        osm = _name_not_utf8(map_dir, b"carte_\xe9.osm")
+        content = (at_repo_root / "data" / "nishishinjuku.osm").read_bytes()
+        try:
+            osm.write_bytes(content)
+        except (OSError, UnicodeEncodeError):
+            pytest.skip("the file system refuses a file name that is not UTF-8")
+        monkeypatch.setenv(map_preview.MAP_ROOTS_ENV, str(tmp_path / "maps"))
+        draft = _draft(store, draft_id)
+        draft.document.map.directory = str(map_dir)
+        draft.document.map.lanelet2_path = None
+        draft.document.map.xodr_path = None
+        draft.document.map.source = None
+        store.save(draft)
+
+        page = client.get(f"/draft/{draft_id}")
+        assert page.status_code == 200
+        assert "carte_\ufffd.osm" in html.unescape(page.text)
+        assert client.get(f"/draft/{draft_id}/inspector/scenario").status_code == 200
+        served = client.get(f"/draft/{draft_id}/map.osm")
+        assert served.status_code == 200
+        assert served.content == content
+        assert "carte_%EF%BF%BD.osm" in served.headers["content-disposition"]
+
+
 class TestAnEditThatChangesNothingKeepsTheRevision:
     """An edit that leaves the draft as it was saves nothing (#2759).
 
