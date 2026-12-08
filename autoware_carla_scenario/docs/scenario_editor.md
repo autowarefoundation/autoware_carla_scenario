@@ -1271,12 +1271,12 @@ Hydra config. Underscores are the exception: Hydra (OmegaConf) reads `1_0e3`
 as a number, a document keeps it as text. A mapping may not give a key twice:
 a second `trigger:` or `fail:` would otherwise replace the first without a
 word, so the document is refused with both places' lines and columns, and the
-editor's draft list skips such a file with a warning in the server log. An
-explicit tag its value does not fit (`!!bool maybe`, `!!int ''`, a bare
-`!!float`, `!!timestamp foo`) is refused too: the route search reports it
-inline, and the draft list skips the file with a warning. The list also skips, with a
-warning, a draft whose document the models refuse (a typo'd key such as
-`timeout_secs:`). Opening or deleting such a draft answers "not found" while
+editor's draft list skips such a file with a warning in the server log. A
+value Python cannot build (an impossible date, or an explicit tag its value
+does not fit: `!!bool maybe`, `!!int ''`, a bare `!!float`, `!!timestamp foo`)
+is refused too: the route search reports it inline, and the draft list skips
+the file with a warning. The list also skips, with a warning, a draft whose
+document the models refuse (a typo'd key such as `timeout_secs:`). Opening or deleting such a draft answers "not found" while
 its file stays; fix it by hand.
 
 **Export Wheelhouse** produces a `.zip` **the browser downloads**, holding every

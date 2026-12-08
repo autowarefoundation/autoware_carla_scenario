@@ -492,9 +492,10 @@ class DraftStore:
                 if isinstance(
                     cause, (OSError, UnicodeDecodeError, DuplicateKeyError)
                 ) or (
-                    # A value Python cannot build (a tag its value does not
-                    # fit): load_yaml chains the original error.  Other YAML
-                    # errors mean the file is not YAML, so not a draft.
+                    # A value Python cannot build (an impossible date, a tag
+                    # its value does not fit): load_yaml chains the original
+                    # error.  Other YAML errors (bad syntax, a tag PyYAML
+                    # refuses itself) are skipped silently, as before.
                     isinstance(cause, yaml.YAMLError) and cause.__cause__ is not None
                 ):
                     logger.warning("Skipping %s", exc)
