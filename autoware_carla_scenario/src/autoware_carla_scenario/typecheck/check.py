@@ -893,12 +893,14 @@ def _build_workspace(
             Diagnostic(message, str(module.path), line) for line, message in refused
         ]
         # What Python raises for when it runs, decided from the syntax
-        # (#602, #603, #625): Codon checks types, so it compiles these.
+        # (#603, #625): Codon checks types, so it compiles these. A literal
+        # argument a framework constructor refuses (#602) is decided by the
+        # framework's Python, so it is found before the keys
+        # (:func:`_literal_refusals`).
         problems += [
             Diagnostic(r.message, str(module.path), r.line, r.column)
             for r in [
                 *subscripted_isinstances(module.tree),
-                *literal_argument_refusals(module.tree),
                 *str_sums(module.tree),
             ]
         ]
@@ -3095,7 +3097,10 @@ def _compile_key(
     Codon reads the model, the CARLA library and the workspace the checker
     writes from the modules: not the rest of the framework's Python, which
     only mypy and the hints of a failed compile read, and which
-    :func:`_cache_key` covers whole (#457).
+    :func:`_cache_key` covers whole (#457). What Python finds by running the
+    framework's code before the compile (a constructor refusing a literal
+    argument, an import the framework lacks) is in ``sources.problems``,
+    which :func:`_program_digest` adds (#3095).
     """
     digest = hashlib.sha256(b"compile\0")
     digest.update(_toolchain_digest(tc).encode())
@@ -3222,6 +3227,23 @@ def typecheck_scenario(
             result, ok=False, diagnostics=[*result.diagnostics, error]
         )
     return result
+
+
+def _literal_refusals(sources: _Sources) -> list[Diagnostic]:
+    """Each call in the scenario's (or the ODD's) modules of a framework class
+    of :data:`.static_raises.LITERAL_CHECKED` that raises ``ValueError`` with
+    its literal arguments (#602).
+
+    The framework's Python decides it (the constructor runs), which the
+    compile key leaves out (:func:`_compile_key`): in ``sources.problems``,
+    both keys hold it and a passed compile is not reused once a constructor
+    starts refusing (#3095).
+    """
+    return [
+        Diagnostic(r.message, str(module.path), r.line, r.column)
+        for _name, module in sorted(sources.modules.items())
+        for r in literal_argument_refusals(module.tree)
+    ]
 
 
 def _returns_not_kept(sources: _Sources) -> list[Diagnostic]:
@@ -3355,6 +3377,7 @@ def _typecheck(
             name, ok=True, skipped=f"the {what} has no source file to compile"
         )
     sources = _collect(roots, toolchain, codon_path)
+    sources.problems += _literal_refusals(sources)
     if refuse is not None:
         sources.problems += refuse(sources)
     rendered = driver()

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import functools
 import json
 import os
 import shutil
@@ -827,6 +828,83 @@ def test_a_full_hit_marks_the_compile_as_used(
         os.utime(entry, ns=(0, 0))
     assert library_run.run().cached
     assert all(entry.stat().st_mtime_ns > 0 for entry in entries)
+
+
+def test_a_passed_compile_is_not_reused_once_a_constructor_refuses_a_literal(
+    cache_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#3095: whether a literal argument is refused is the framework's
+    constructor's to say, which the compile key leaves out: a framework that
+    starts refusing it must fail the check, not reuse the passed compile."""
+    from autoware_carla_scenario import TimeoutCondition  # noqa: PLC0415
+
+    monkeypatch.setattr(check, "codon_path_dir", lambda: Path("/codon"))
+    monkeypatch.setattr(check, "_toolchain_digest", lambda tc: "tc")
+    monkeypatch.setattr(check, "_framework_digest", lambda codon_path: "fw")
+    monkeypatch.setattr(check, "_python_digest", lambda: "framework v1")
+    monkeypatch.setattr(check, "_outside_digest", lambda sources: "outside")
+    monkeypatch.setattr(
+        check, "run_none_check", lambda paths, timeout, started=None: []
+    )
+    call = 'TimeoutCondition(5.0, label="t")'
+    text = f"from autoware_carla_scenario import TimeoutCondition\n\nLIMIT = {call}\n"
+    path = tmp_path / "acs_tc3095.py"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(check, "_module_file", lambda name: path)
+    monkeypatch.setattr(
+        check,
+        "_collect",
+        lambda roots, tc, codon_path: _Sources(
+            {"acs_tc3095": _Module(path, False, text, ast.parse(text))}
+        ),
+    )
+    compiled: list[str] = []
+    real_compile = check._compile
+
+    def compile_(
+        name: str, sources: _Sources, *args: object, **kwargs: object
+    ) -> TypeCheckResult | None:
+        if sources.problems:  # fails before Codon runs
+            return real_compile(name, sources, *args, **kwargs)  # type: ignore[arg-type]
+        compiled.append(name)
+        return TypeCheckResult(name, ok=True, seconds=13.2)
+
+    monkeypatch.setattr(check, "_compile", compile_)
+    rendered = SimpleNamespace(shape="driver", source="driver", trailer="", case={})
+
+    def run() -> TypeCheckResult:
+        check._CACHE.clear()  # as a fresh process has it
+        return check._typecheck(
+            "acs_tc3095.Scenario",
+            ["acs_tc3095"],
+            lambda: rendered,
+            SimpleNamespace(),  # type: ignore[arg-type]
+            60.0,
+            what="scenario",
+        )
+
+    assert run().ok
+    assert compiled == ["acs_tc3095.Scenario"]
+    assert len(list(cache_dir.glob("*.json"))) == 2  # the verdict and the compile
+
+    # The framework starts refusing the literal, its model unchanged.
+    original = TimeoutCondition.__init__
+
+    @functools.wraps(original)
+    def refusing(self: object, *args: object, **kwargs: object) -> None:
+        raise ValueError("TimeoutCondition: refused")
+
+    monkeypatch.setattr(TimeoutCondition, "__init__", refusing)
+    monkeypatch.setattr(check, "_python_digest", lambda: "framework v2")
+    again = run()
+    assert not again.ok and not again.cached
+    (error,) = again.diagnostics
+    assert "raises ValueError when the scenario runs" in error.message
+    assert "TimeoutCondition: refused" in error.message
+    assert (error.path, error.line) == (str(path), 3)
+    assert error.column is not None
+    assert text.splitlines()[2][error.column - 1 :].startswith(call)
+    assert len(compiled) == 1, "refused before Codon runs"
 
 
 def test_a_reused_scenario_verdict_is_named_for_the_check_it_answers(
