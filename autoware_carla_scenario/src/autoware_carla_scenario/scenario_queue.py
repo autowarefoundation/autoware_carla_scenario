@@ -866,10 +866,11 @@ class ScenarioQueue:
 
         :meth:`CarlaServerManager.start` is called unconditionally so that
         the server is always reachable by the time the map is loaded.
-        When the server is already running (``reuse_if_running=True``, the
-        default) the call is effectively a no-op — it just records that the
-        server was reused and returns immediately.  Only the queue that
-        *owns* its server will stop it in :meth:`stop`.
+        On a manager whose own launched server is still running (a borrowed
+        server its owner started) the call does nothing, so the server stays
+        its owner's to stop; a server found running that the manager did not
+        launch is reused (``reuse_if_running=True``, the default).  Only the
+        queue that *owns* its server will stop it in :meth:`stop`.
 
         If it fails (the runner cannot connect, the map name is unknown, the
         Lanelet2 map does not load, Ctrl-C), it calls :meth:`stop` before the
