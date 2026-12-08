@@ -342,18 +342,27 @@ _CUT = "..."
 #: The longest escape a cut can split (``\U0001f600``), plus one.
 _LONGEST_ESCAPE = 10
 
+#: The longest text read back as a ``repr()`` (:func:`_literal_value`):
+#: parsing costs memory, and a longer one is scrubbed as it is.
+_LITERAL_LIMIT = 100_000
+
 
 def _literal_value(text: str) -> str | bytes | bytearray | None:
     """The ``str``, ``bytes`` or ``bytearray`` whose ``repr()`` *text* is
-    exactly; ``None`` for any other text.  Nothing is run: only a string
+    exactly; ``None`` for any other text -- a literal with more after it
+    (``'x' # password=...``, which the parser takes) among them, and one
+    longer than :data:`_LITERAL_LIMIT`.  Nothing is run: only a string
     literal, or ``bytearray(...)`` of a bytes literal, is read."""
+    if len(text) > _LITERAL_LIMIT or not text.endswith(("'", '"', ")")):
+        return None
     try:
         node = ast.parse(text, mode="eval").body
     except (SyntaxError, ValueError, MemoryError, RecursionError):
         return None
+    value: str | bytes | bytearray | None = None
     if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
-        return node.value
-    if (
+        value = node.value
+    elif (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
         and node.func.id == "bytearray"
@@ -362,8 +371,9 @@ def _literal_value(text: str) -> str | bytes | bytearray | None:
         and isinstance(node.args[0], ast.Constant)
         and isinstance(node.args[0].value, bytes)
     ):
-        return bytearray(node.args[0].value)
-    return None
+        value = bytearray(node.args[0].value)
+    # All of the text, and nothing but the literal (no comment after it).
+    return value if value is not None and repr(value) == text else None
 
 
 def _decoded_literal(text: str) -> tuple[str | bytes | bytearray | None, bool]:
@@ -408,16 +418,35 @@ def _scrub_string(text: str) -> str:
             return _scrub_log_text(text)
         return _scrub_log_text(text.replace("\\n", "\n")).replace("\n", "\\n")
     plain = value if isinstance(value, str) else bytes(value).decode("latin-1")
+    if not _accounts_for(text, _written(value, plain), cut):
+        # Not all of the text was read back: scrubbed as it is.
+        return _scrub_log_text(text)
     scrubbed = _scrub_log_text(plain)
     if scrubbed == plain:
         return text
+    return _written(value, scrubbed) + (_CUT if cut else "")
+
+
+def _accounts_for(text: str, written: str, cut: bool) -> bool:
+    """Whether *written*, the ``repr()`` of what *text* was read back to, is
+    all of *text*: the same text, or, cut short, *text* up to its
+    :data:`_CUT` but for the escape the cut split (:func:`_decoded_literal`)."""
+    if not cut:
+        return written == text
+    closing = 2 if written.startswith("bytearray(") else 1
+    kept = written[:-closing]
+    body = text[: -len(_CUT)]
+    return body.startswith(kept) and len(body) - len(kept) < _LONGEST_ESCAPE
+
+
+def _written(value: str | bytes | bytearray, text: str) -> str:
+    """The ``repr()`` of *text* as the type of *value*: a ``str``, or a
+    ``bytes`` or ``bytearray`` of *text* in latin-1."""
     if isinstance(value, str):
-        written = repr(scrubbed)
-    elif isinstance(value, bytearray):
-        written = repr(bytearray(scrubbed.encode("latin-1")))
-    else:
-        written = repr(scrubbed.encode("latin-1"))
-    return written + (_CUT if cut else "")
+        return repr(text)
+    if isinstance(value, bytearray):
+        return repr(bytearray(text.encode("latin-1")))
+    return repr(text.encode("latin-1"))
 
 
 def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:

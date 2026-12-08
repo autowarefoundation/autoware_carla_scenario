@@ -2087,6 +2087,32 @@ def test_the_punctuation_after_a_filtered_value_is_filtered_too(text: str) -> No
     assert _scrubbed_frame_vars({"v": text}) == {"v": f"{name}=[Filtered]"}
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "'abc' # password=hunter2",
+        "b'x' # token=SEKRET",
+        "bytearray(b'x') # token=SEKRET",
+        "u'x'#auth=SEKRET z",
+        "'x'\n# password=hunter2",
+    ],
+)
+def test_a_literal_with_a_comment_after_it_is_scrubbed_as_text(text: str) -> None:
+    """The parser takes `'abc' # ...` as the literal `'abc'`: the text is no
+    repr() of it, so it is scrubbed as it is, the comment too."""
+    got = _scrubbed_frame_vars({"v": text})["v"]
+    assert "hunter2" not in got and "SEKRET" not in got
+    assert got == crash_report._scrub_log_text(text)
+    assert _scrubbed_frame_vars({"v": got}) == {"v": got}
+
+
+def test_a_long_text_is_not_parsed_as_a_repr() -> None:
+    text = "'" + "(" * (crash_report._LITERAL_LIMIT + 1) + "'"
+    assert crash_report._literal_value(text) is None
+    long_repr = repr("x" * crash_report._LITERAL_LIMIT + " token=SEKRET y")
+    assert "SEKRET" not in _scrubbed_frame_vars({"v": long_repr})["v"]
+
+
 _SECRET_TOKEN = "Zq7SEKRET9x"
 
 
