@@ -342,6 +342,11 @@ _CUT = "..."
 #: The longest escape a cut can split (``\U0001f600``), plus one.
 _LONGEST_ESCAPE = 10
 
+#: What a cut leaves of an escape it split: a strict prefix of the
+#: ``\xhh``, ``\uhhhh`` or ``\Uhhhhhhhh`` a ``repr()`` writes, or a lone
+#: ``\``.  Only that is dropped to close a cut ``repr()`` again.
+_SPLIT_ESCAPE = re.compile(r"\\(?:x[0-9a-fA-F]?|u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})?")
+
 #: The longest text read back as a ``repr()`` (:func:`_literal_value`):
 #: parsing costs memory, and a longer one is scrubbed as it is.
 _LITERAL_LIMIT = 100_000
@@ -388,9 +393,15 @@ def _decoded_literal(text: str) -> tuple[str | bytes | bytearray | None, bool]:
         return None, False
     closing = match.group(1) + (")" if text.startswith("bytearray(") else "")
     body = text[: -len(_CUT)]
+    # Closed already: what this scrub writes for a cut value.
+    value = _literal_value(body)
+    if value is not None:
+        return value, True
     for cut in range(_LONGEST_ESCAPE):
         if cut > len(body) - match.end():
             break
+        if cut and _SPLIT_ESCAPE.fullmatch(body, len(body) - cut) is None:
+            continue
         value = _literal_value(body[: len(body) - cut] + closing)
         if value is not None:
             return value, True
@@ -417,7 +428,11 @@ def _scrub_string(text: str) -> str:
         if "\n" in text:
             return _scrub_log_text(text)
         return _scrub_log_text(text.replace("\\n", "\n")).replace("\n", "\\n")
-    plain = value if isinstance(value, str) else bytes(value).decode("latin-1")
+    plain = (
+        value
+        if isinstance(value, str)
+        else bytes(value).decode("ascii", "surrogateescape")
+    )
     if not _accounts_for(text, _written(value, plain), cut):
         # Not all of the text was read back: scrubbed as it is.
         return _scrub_log_text(text)
@@ -433,20 +448,28 @@ def _accounts_for(text: str, written: str, cut: bool) -> bool:
     :data:`_CUT` but for the escape the cut split (:func:`_decoded_literal`)."""
     if not cut:
         return written == text
+    if text == written + _CUT:
+        return True
     closing = 2 if written.startswith("bytearray(") else 1
     kept = written[:-closing]
     body = text[: -len(_CUT)]
-    return body.startswith(kept) and len(body) - len(kept) < _LONGEST_ESCAPE
+    if not body.startswith(kept):
+        return False
+    return len(body) == len(kept) or (
+        _SPLIT_ESCAPE.fullmatch(body, len(kept)) is not None
+    )
 
 
 def _written(value: str | bytes | bytearray, text: str) -> str:
     """The ``repr()`` of *text* as the type of *value*: a ``str``, or a
-    ``bytes`` or ``bytearray`` of *text* in latin-1."""
+    ``bytes`` or ``bytearray`` of *text* in ASCII, its other bytes as the
+    surrogates they were read back to: no word character, so a name after
+    one keeps its boundary (``b'\\xe9password=...'``)."""
     if isinstance(value, str):
         return repr(text)
     if isinstance(value, bytearray):
-        return repr(bytearray(text.encode("latin-1")))
-    return repr(text.encode("latin-1"))
+        return repr(bytearray(text.encode("ascii", "surrogateescape")))
+    return repr(text.encode("ascii", "surrogateescape"))
 
 
 def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:

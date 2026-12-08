@@ -2163,6 +2163,59 @@ def test_a_secret_never_survives_in_any_syntax(name: str) -> None:
         assert _SECRET_TOKEN not in crash_report._scrub_log_text(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A cut repr is closed again dropping only a split escape.
+        "'x'auth=abc...",
+        "'x'token=ab...",
+        "b'x'auth=abc...",
+        "'x'\nauth=ab...",
+        "bytearray(b'x')auth=a...",
+        # A byte read back as a letter took the name's word boundary.
+        repr(b"\xe9password=SEKRET z"),
+        repr(bytearray(b"\xb5token=SEKRET z")),
+        repr(b"\xffpassword=SEKRET z"),
+        repr("\u00ea token=SEKRET z".encode() + b"\xaatoken=SEKRET z"),
+    ],
+)
+def test_a_cut_window_or_a_high_byte_hides_no_secret(text: str) -> None:
+    got = _scrubbed_frame_vars({"v": text})["v"]
+    for secret in ("abc", "=ab", "=a.", "SEKRET"):
+        assert secret not in got
+    assert _scrubbed_frame_vars({"v": got}) == {"v": got}
+
+
+def test_bytes_read_back_are_written_back_byte_for_byte() -> None:
+    every = bytes(range(256))
+    for value in (every, bytearray(every)):
+        text = repr(value) + "token=x"
+        assert _scrubbed_frame_vars({"v": repr(value)}) == {"v": repr(value)}
+        got = _scrubbed_frame_vars({"v": repr(value + b" token=S z")})["v"]
+        assert got == repr(value + b" token=[Filtered]"), text
+
+
+@pytest.mark.parametrize(
+    "name", ["password", "auth", "token", "cookie", "session", "db.password"]
+)
+def test_a_secret_never_survives_a_high_byte_or_a_cut_window(name: str) -> None:
+    values: list[str] = []
+    for high in range(0x80, 0x100):
+        encoded = bytes([high]) + f"{name}={_SECRET_TOKEN} z".encode()
+        values += [repr(encoded), repr(bytearray(encoded))]
+        values.append(repr(b"a\n" + encoded))
+    token = "Zq9"
+    for start in ("'x'", '"x"', "b'x'", "bytearray(b'x')", "'x'\n", "'x\\\\"):
+        for tail in range(1, len(token) + 1):
+            values.append(f"{start}{name}={token[:tail]}...")
+            values.append(f"{start} {name}={token[:tail]}...")
+    got = _scrubbed_frame_vars({"vs": list(values)})
+    dumped = json.dumps(got)
+    assert _SECRET_TOKEN not in dumped
+    assert f"={token[:1]}" not in dumped
+    assert _scrubbed_frame_vars({"vs": list(got["vs"])}) == got
+
+
 def test_a_config_that_is_no_mapping_has_its_secret_lines_filtered() -> None:
     text = "- password: leak\n- author: kept\n"
     assert crash_report._scrubbed_config_yaml(text) == (
