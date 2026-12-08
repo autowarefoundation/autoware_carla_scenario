@@ -157,10 +157,7 @@ class BridgeHandshake:
         #: Whether the booting stack's first ask for the mission was logged.
         self._mission_taken_logged: bool = False
         self._base_link_offset_m: float = 0.0
-        if TYPE_CHECKING:
-            # The launcher's bridge parameters are checked at run time only.
-            pass
-        elif launcher is not None:
+        if launcher is not None:
             from ..autoware_stack.bridge_node import (  # noqa: PLC0415 - wanted only with a launcher
                 launcher_bridge_parameters,
                 liveness_timeout_problem,
@@ -426,13 +423,8 @@ class BridgeHandshake:
         # Waypoints only when there are some, so a bridge implementing the
         # two-argument configure() it was written against keeps working for
         # every mission that names none.
-        # The static check passes an Optional.
         if waypoint_poses:
-            waypoints: Optional[list["BridgePose"]] = waypoint_poses
-            self._bridge.configure(initial_pose, goal_pose, waypoints)
-        elif TYPE_CHECKING:
-            no_waypoints: Optional[list["BridgePose"]] = None
-            self._bridge.configure(initial_pose, goal_pose, no_waypoints)
+            self._bridge.configure(initial_pose, goal_pose, waypoint_poses)
         else:
             self._bridge.configure(initial_pose, goal_pose)
         self._configured = True

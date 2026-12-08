@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, cast
 
 import numpy as np
 
@@ -247,10 +247,7 @@ class RendererDataBuilder:
                 Tuple["carla.TrafficLight", str, List[carla_driver_pb2.StopPoint]]
             ] = []
             for actor in self._world.get_actors().filter("traffic.traffic_light*"):
-                if TYPE_CHECKING:
-                    light = actor.as_traffic_light()
-                else:
-                    light = actor
+                light = cast("carla.TrafficLight", actor)
                 lights.append(
                     (
                         light,

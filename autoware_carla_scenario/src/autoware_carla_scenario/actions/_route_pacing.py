@@ -442,11 +442,6 @@ def _per_tick(share: float, seconds: float) -> float:
 
 def _progress_gate(condition: BaseCondition) -> Optional[RouteProgressCondition]:
     """*condition* as a rising ``route_progress``, or ``None``."""
-    if TYPE_CHECKING:
-        # The static check needs no prediction.
-        none: Optional[RouteProgressCondition] = None
-        return none
-    else:
-        if isinstance(condition, RouteProgressCondition) and condition.rises:
-            return condition
-        return None
+    if isinstance(condition, RouteProgressCondition) and condition.rises:
+        return condition
+    return None

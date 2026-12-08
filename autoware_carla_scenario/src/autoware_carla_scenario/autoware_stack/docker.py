@@ -49,7 +49,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Literal, Mapping, Optional, Sequence
+from typing import IO, Any, Literal, Mapping, Optional, Sequence
 
 from ..constants import MAX_ROS_DOMAIN_ID
 from ..utils.cache_dir import user_cache_dir
@@ -821,14 +821,11 @@ class DockerAutowareLauncher:
         assert self._container is not None  # noqa: S101 - set by prepare()
         container = f"{self._container_stem()}-{episode.index:03d}"
         launch = [fill_placeholders(arg, episode) for arg in self._config.launch]
-        if TYPE_CHECKING:
-            bridge = _BRIDGE_PYTHON_ROOT
-        else:
-            bridge = bridge_command(
-                _BRIDGE_PYTHON_ROOT,
-                episode.bridge_address,
-                self._config.bridge_parameters,
-            )
+        bridge = bridge_command(
+            _BRIDGE_PYTHON_ROOT,
+            episode.bridge_address,
+            self._config.bridge_parameters,
+        )
         log_path = episode_log_path(self._log_dir, episode, self._log_stem)
         mount = f"{_BRIDGE_PYTHON_ROOT}/autoware_carla_scenario/autoware_bridge"
         volumes = {str(bridge_package_dir()): f"{mount}:ro"}

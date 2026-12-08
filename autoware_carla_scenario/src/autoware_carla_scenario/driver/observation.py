@@ -255,11 +255,7 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
     # CARLA versions differ in what physics control exposes, and a vehicle
     # blueprint without wheel data is not an error worth aborting a scenario for.
     try:
-        if TYPE_CHECKING:
-            # typesafe_carla has the physics control on a carla.Vehicle only.
-            physics = actor.as_vehicle().get_physics_control()
-        else:
-            physics = actor.get_physics_control()
+        physics = actor.get_physics_control()
         wheels = list(physics.wheels)
     except AttributeError:
         wheels = []
@@ -346,10 +342,7 @@ def wheelbase(actor: "carla.Actor") -> Optional[float]:
     or ``None`` where they say nothing (CARLA 0.10's zero locations, no wheel
     physics, an implausible result)."""
     try:
-        if TYPE_CHECKING:
-            physics = actor.as_vehicle().get_physics_control()
-        else:
-            physics = actor.get_physics_control()
+        physics = actor.get_physics_control()
         wheels = list(physics.wheels)
     except AttributeError:
         return None

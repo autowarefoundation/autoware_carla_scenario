@@ -90,7 +90,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 
 from ..constants import tick_seconds_or_fixed
 from ..kinematics import Vector3
@@ -418,10 +418,7 @@ def drive(
                 )
         blueprint = world.get_blueprint_library().find("controller.ai.walker")
         spawned = world.spawn_actor(blueprint, carla.Transform(), attach_to=walker)
-        if TYPE_CHECKING:
-            controller = spawned.as_walker_ai_controller()
-        else:
-            controller = spawned
+        controller = cast("carla.WalkerAIController", spawned)
         created = _Driven(controller, targets, cross_factor)
         if cross_factor is not None and cross_factor >= STEP_CROSSING_FROM:
             try:
@@ -863,10 +860,7 @@ def _nearest_light(
         stops: list[tuple["carla.TrafficLight", float, float, float]] = []
         try:
             for actor in world.get_actors().filter("traffic.traffic_light"):
-                if TYPE_CHECKING:
-                    light = actor.as_traffic_light()
-                else:
-                    light = actor
+                light = cast("carla.TrafficLight", actor)
                 for waypoint in light.get_stop_waypoints():
                     at = waypoint.transform.location
                     stops.append((light, at.x, at.y, at.z))

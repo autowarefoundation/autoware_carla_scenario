@@ -19,7 +19,7 @@ policy that brakes too late and stops too early.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, cast
 
 import numpy as np
 
@@ -270,10 +270,7 @@ class StopLines:
         if self._stop_lines is None:
             index: Dict[Tuple[int, int], List["carla.TrafficLight"]] = {}
             for actor in self._world.get_actors().filter("traffic.traffic_light*"):
-                if TYPE_CHECKING:
-                    light = actor.as_traffic_light()
-                else:
-                    light = actor
+                light = cast("carla.TrafficLight", actor)
                 for waypoint in stop_waypoints(light):
                     key = (waypoint.road_id, waypoint.lane_id)
                     index.setdefault(key, []).append(light)

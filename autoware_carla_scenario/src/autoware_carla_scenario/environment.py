@@ -37,7 +37,7 @@ import sys
 from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import Any, Optional, cast
 from urllib.parse import unquote, urlparse
 
 from .atomic_file import write_text_atomically
@@ -184,11 +184,8 @@ def _source_members(raw: Optional[str]) -> list[tuple[str, str]]:
     if url.startswith("file:"):
         path = Path(unquote(urlparse(url).path))
     if path is not None and subdirectory:
-        if TYPE_CHECKING:
-            path = path / str(subdirectory)
-        else:
-            # As the file gives it: a subdirectory that is no str raises.
-            path = path / subdirectory
+        # As the file gives it: a subdirectory that is no str raises.
+        path = path / subdirectory
     commit = ""
     # As JSON text: true, false, or null when git could not tell (#2729).
     dirty_json = "false"

@@ -206,13 +206,7 @@ class LaneletRegion:
                 find_matching_lanelets,
             )
 
-            if TYPE_CHECKING:
-                # The constraints were parsed by __init__ (parse_constraints,
-                # which takes Hydra nodes); the check sees the parsed list
-                # they became.
-                parsed: list[Constraint] = []
-            else:
-                parsed = list(self._constraints)
+            parsed: list[Constraint] = list(self._constraints)
             manager = MapManager.get_instance()
             lanelet_map = manager.lanelet_map
             # Vehicle lanelets only: find_matching_lanelets keeps no other.
@@ -543,21 +537,12 @@ class TrafficSourceAction(_BackendAction):
             if _too_near(pose.x, pose.y, pose.z, occupied, self._min_gap):
                 continue
             handle: Optional[str] = None
-            if TYPE_CHECKING:
-                handle = TrafficBackend.spawn_background(
-                    backend,
-                    world,
-                    pose.to_carla_transform(),
-                    speed_kmh=self._speed_kmh,
-                    blueprint=self._blueprint,
-                )
-            else:
-                handle = backend.spawn_background(
-                    world,
-                    pose.to_carla_transform(),
-                    speed_kmh=self._speed_kmh,
-                    blueprint=self._blueprint,
-                )
+            handle = backend.spawn_background(
+                world,
+                pose.to_carla_transform(),
+                speed_kmh=self._speed_kmh,
+                blueprint=self._blueprint,
+            )
             if handle is not None:
                 placed_z: Optional[float] = pose.z  # the list's type
                 occupied.append((pose.x, pose.y, placed_z))

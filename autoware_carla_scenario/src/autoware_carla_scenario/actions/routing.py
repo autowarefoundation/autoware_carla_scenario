@@ -986,23 +986,13 @@ class RoutingAction(TrajectoryRun):
         """Give *entity* the route through *stops*, the last the goal."""
         goal = stops[-1]
         via = stops[:-1]
-        if TYPE_CHECKING:
-            BackendDriven.route_to(
-                entity,
-                world,
-                goal,
-                initial_pose=initial,
-                ground_projection=self._ground_projection,
-                waypoints=via,
-            )
-        else:
-            entity.route_to(
-                world,
-                goal,
-                initial_pose=initial,
-                ground_projection=self._ground_projection,
-                waypoints=via,
-            )
+        entity.route_to(
+            world,
+            goal,
+            initial_pose=initial,
+            ground_projection=self._ground_projection,
+            waypoints=via,
+        )
 
     def _plan_vehicle_pacing(
         self, start: CarlaWorldPose, stops: list[Lanelet2Pose], actor: "carla.Actor"

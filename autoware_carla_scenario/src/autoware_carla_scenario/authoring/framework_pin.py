@@ -29,7 +29,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import Any, Literal, Optional
 
 from ..git_env import git_environment
 from .requirements_pin import canonical_name
@@ -318,10 +318,7 @@ def _is_framework_project(source_root: Path) -> bool:
     pyproject = source_root / "pyproject.toml"
     if not pyproject.is_file():
         return False
-    if TYPE_CHECKING:
-        name: Optional[str] = None
-    else:
-        name = _project_name(pyproject)
+    name = _project_name(pyproject)
     if name is None:
         return False
     return canonical_name(name) == DISTRIBUTION

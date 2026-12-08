@@ -16,8 +16,6 @@ from .base import BaseAction, TickTiming
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
-    from ..traffic.driven import BackendDriven
-
 logger = logging.getLogger(__name__)
 
 
@@ -138,20 +136,10 @@ class TurnAction(BaseAction):
                 )
             return
 
-        if TYPE_CHECKING:
-            BackendDriven.turn_at_junction(
-                entity,
-                world,
-                self._direction,
-                search_distance=self._search_distance,
-                waypoint_step=self._waypoint_step,
-                post_junction_distance=self._post_junction_distance,
-            )
-        else:
-            entity.turn_at_junction(
-                world,
-                self._direction,
-                search_distance=self._search_distance,
-                waypoint_step=self._waypoint_step,
-                post_junction_distance=self._post_junction_distance,
-            )
+        entity.turn_at_junction(
+            world,
+            self._direction,
+            search_distance=self._search_distance,
+            waypoint_step=self._waypoint_step,
+            post_junction_distance=self._post_junction_distance,
+        )

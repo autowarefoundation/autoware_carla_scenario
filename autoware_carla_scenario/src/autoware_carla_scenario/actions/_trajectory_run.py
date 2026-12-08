@@ -670,16 +670,11 @@ class TrajectoryRun(BaseAction):
         """Take *entity* from its traffic backend, once for the action."""
         if self._released:
             return
-        if TYPE_CHECKING:
-            # A vehicle has the method, a pedestrian does not.
-            if hasattr(entity, "release_from_traffic"):
-                entity.release_from_traffic(world)
-        else:
-            # At run time an entity may also have it as None, which
-            # releases nothing.
-            release = getattr(entity, "release_from_traffic", None)
-            if release is not None:
-                release(world)
+        # A vehicle has the method, a pedestrian does not; an entity may
+        # also have it as None, which releases nothing.
+        release = getattr(entity, "release_from_traffic", None)
+        if release is not None:
+            release(world)
         self._released = True
 
     def _stopped(self, world: "carla.World") -> None:
@@ -2144,10 +2139,7 @@ def _is_walker(actor: "carla.Actor") -> bool:
 
 def _as_walker(actor: "carla.Actor") -> "carla.Walker":
     """*actor* as the walker a ``WalkerControl`` is applied to (:func:`~autoware_carla_scenario.utils.vehicles.as_vehicle`)."""
-    if TYPE_CHECKING:
-        return actor.as_walker()
-    else:
-        return actor
+    return cast("carla.Walker", actor)
 
 
 def _entity_actor(name: str) -> Optional["carla.Actor"]:

@@ -26,7 +26,7 @@ import logging
 import math
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import Any, Optional, cast
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.  Its
 # `regulatory_elements` module is what registers the Autoware-specific ones
@@ -427,12 +427,7 @@ def map_origin(
     Raises:
         ValueError: If a given OpenDRIVE file lacks a valid ``geoReference``.
     """
-    if TYPE_CHECKING:
-        # The static check takes a map that states no origin: only the run
-        # reads the descriptor's YAML values (read_map_origin()).
-        stated: Optional[tuple[float, float, float]] = None
-    else:
-        stated = read_map_origin(lanelet2_path)
+    stated = read_map_origin(lanelet2_path)
     if stated is not None:
         origin: tuple[float, float, float] = stated
         return origin, PROJECTOR_INFO_FILENAME
@@ -482,10 +477,6 @@ def resolve_projector(
     """
     if projector_type is not None:
         name: str = projector_type
-    elif TYPE_CHECKING:
-        # The static check takes a map without one: only the run reads the
-        # descriptor's YAML values (read_projector_type()).
-        name = DEFAULT_PROJECTOR
     else:
         name = read_projector_type(lanelet2_path) or DEFAULT_PROJECTOR
     return make_projector(name, origin), name

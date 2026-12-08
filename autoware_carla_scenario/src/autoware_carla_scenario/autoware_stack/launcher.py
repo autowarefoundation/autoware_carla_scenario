@@ -39,7 +39,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     IO,
-    TYPE_CHECKING,
     Any,
     Mapping,
     Optional,
@@ -86,11 +85,7 @@ class AutowareStackError(RuntimeError):
 #: The ``scenario_bridge`` node's ROS parameters besides its address: CARLA
 #: drives the clock in a scenario, so the poses and routes it stamps carry
 #: simulation time like everything else it talks to.
-if TYPE_CHECKING:
-    # The static check sees an empty dict of the declared type.
-    DEFAULT_BRIDGE_PARAMETERS: Mapping[str, Any] = dict[str, Any]()
-else:
-    DEFAULT_BRIDGE_PARAMETERS = {"use_sim_time": True}
+DEFAULT_BRIDGE_PARAMETERS: Mapping[str, Any] = {"use_sim_time": True}
 
 
 @dataclass(frozen=True)
@@ -264,15 +259,11 @@ def _check_argument_list(name: str, value: Sequence[str]) -> None:
     Raises:
         ValueError: ``<name> must be a sequence of arguments, not a str ...``.
     """
-    if not TYPE_CHECKING:
-        # The static check takes `value` as the list it declares, so the test
-        # would be statically false there (docs/typecheck.md); Python can be
-        # handed a str.
-        if isinstance(value, (str, bytes)):
-            raise ValueError(
-                f"{name} must be a sequence of arguments (a list or a tuple), "
-                f"not a {type(value).__name__}: {value!r}"
-            )
+    if isinstance(value, (str, bytes)):
+        raise ValueError(
+            f"{name} must be a sequence of arguments (a list or a tuple), "
+            f"not a {type(value).__name__}: {value!r}"
+        )
 
 
 def _start_session(
@@ -514,10 +505,7 @@ def _finish_topic_rates(rates: _TopicRatesRun) -> None:
 
     Never raises.
     """
-    if TYPE_CHECKING:
-        pass
-    else:
-        write_summary(rates.directory, rates.summary, rates.stack)
+    write_summary(rates.directory, rates.summary, rates.stack)
 
 
 @dataclass
@@ -619,12 +607,9 @@ class CommandAutowareLauncher:
         extra: dict[str, str] = {}
         if _uses_scenario_bridge(self.argv):
             root = _bridge_root()
-            if TYPE_CHECKING:
-                bridge = root
-            else:
-                bridge = bridge_command(
-                    root, episode.bridge_address, self.bridge_parameters
-                )
+            bridge = bridge_command(
+                root, episode.bridge_address, self.bridge_parameters
+            )
             extra["scenario_bridge"] = bridge
         self._episodes += 1
         argv = [fill_placeholders(arg, episode, extra) for arg in self.argv]
