@@ -24,9 +24,13 @@ had before: the plan read on its own clock (where the plan has the vehicle *now*
 trajectories with.
 
 All geometry in this module is in the **rig frame**: x forward, y left, z up,
-right-handed.  Steering angles follow the same convention (positive = left), and the flip
-to CARLA's left-handed steering (positive = right) happens exactly once, in
-:meth:`VehicleCommand.to_carla_control`.
+right-handed.  Steering angles follow the same convention (positive = left).
+:class:`VehicleCommand` already holds CARLA's left-handed steering (``steer`` positive =
+right), and :meth:`VehicleCommand.to_carla_control` passes it through unchanged: the flip
+from a rig-frame angle happens where the steer is computed, in
+:meth:`TrajectoryFollower._lateral`, and in
+:class:`~..entity.carla_driver_entity.CarlaDriverEntity` where the MPC's angle replaces
+the follower's.  A command built from a rig-frame angle must negate it.
 """
 
 from __future__ import annotations

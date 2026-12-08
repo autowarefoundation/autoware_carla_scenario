@@ -523,8 +523,9 @@ class TypeCheckResult:
     #: What the check left unchecked and why; none fails it.  Last, so the
     #: fields before it keep their positions.
     warnings: list[Diagnostic] = field(default_factory=list)
-    #: The verdict is one an earlier run kept (the library check's cache
-    #: hit); :attr:`seconds` is then the time this run took, not the compile's.
+    #: The verdict, or Codon's part of it, is one an earlier run kept (a cache
+    #: hit); in the library check, :attr:`seconds` is then the time this run
+    #: took, not the compile's.
     cached: bool = False
     #: Codon was killed from outside (SIGKILL: the out-of-memory killer), with
     #: :attr:`crashed`: no verdict at all, so, like a compile that timed out,
@@ -3063,6 +3064,18 @@ def _toolchain_digest(tc: Toolchain) -> str:
     return digest.hexdigest()
 
 
+@lru_cache(maxsize=1)
+def _checker_digest() -> str:
+    """The checker's own Python (this subpackage): what writes the workspace
+    Codon compiles and reads its output. It imports nothing else of the
+    package that a verdict depends on. What else the library check's rewrite
+    reads is in its keys by :func:`_library_inputs`."""
+    root = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    _tree_digest(digest, [*root.rglob("*.py"), *root.rglob("*.pyi")], root)
+    return digest.hexdigest()
+
+
 def _cache_key(
     tc: Toolchain, codon_path: Path, sources: _Sources, driver_source: str
 ) -> str:
@@ -3070,6 +3083,32 @@ def _cache_key(
     digest.update(_framework_digest(codon_path).encode())
     digest.update(_python_digest().encode())
     digest.update(_outside_digest(sources).encode())
+    _program_digest(digest, sources, driver_source)
+    return digest.hexdigest()
+
+
+def _compile_key(
+    tc: Toolchain, codon_path: Path, sources: _Sources, driver_source: str
+) -> str:
+    """The key of Codon's verdict alone (:func:`_compiled_once`).
+
+    Codon reads the model, the CARLA library and the workspace the checker
+    writes from the modules: not the rest of the framework's Python, which
+    only mypy and the hints of a failed compile read, and which
+    :func:`_cache_key` covers whole (#457).
+    """
+    digest = hashlib.sha256(b"compile\0")
+    digest.update(_toolchain_digest(tc).encode())
+    digest.update(_framework_digest(codon_path).encode())
+    digest.update(_checker_digest().encode())
+    digest.update(f"\0python {sys.version_info[0]}.{sys.version_info[1]}".encode())
+    _program_digest(digest, sources, driver_source)
+    return digest.hexdigest()
+
+
+def _program_digest(digest: Any, sources: _Sources, driver_source: str) -> None:
+    """Add the program to *digest*: each module by its name and text, what
+    Python found wrong with them, and the driver."""
     for name, module in sorted(sources.modules.items()):
         digest.update(name.encode())
         digest.update(module.text.encode())
@@ -3086,7 +3125,40 @@ def _cache_key(
     for path in sorted(markers, key=len, reverse=True):
         driver_source = driver_source.replace(path, markers[path])
     digest.update(driver_source.encode())
-    return digest.hexdigest()
+
+
+def _touch(key: str) -> None:
+    """Mark the entry kept under *key* as used, as a hit on it does, so that
+    a cache pruned by modification time keeps it."""
+    path = _cache_file(key)
+    if path is None:
+        return
+    try:
+        os.utime(path)
+    except OSError:  # not there, or a read-only cache
+        pass
+
+
+def _compiled_once(
+    name: str,
+    compile_key: str,
+    sources: _Sources,
+    compile: Callable[[], TypeCheckResult | None],
+) -> TypeCheckResult | None:
+    """Codon's verdict on *sources*: the one kept under *compile_key*, or
+    *compile()*'s, kept there when it passed.
+
+    A check that misses its full key (:func:`_cache_key`) after an edit to
+    the framework's Python then runs only the None check again (#457). A
+    failed compile is not kept here: its hints read the framework's classes.
+    """
+    kept = _cached(compile_key, sources)
+    if kept is not None:
+        return dataclasses.replace(kept, scenario=name, cached=True)
+    result = compile()
+    if result is not None and result.ok and not result.diagnostics:
+        _store(compile_key, result, sources)
+    return result
 
 
 def typecheck_scenario(
@@ -3289,17 +3361,15 @@ def _typecheck(
     # Keyed by the driver's shape, each config value replaced by its type
     # (Driver.shape): Codon types the program statically, so a sweep's cases
     # that differ only in their values are one program, compiled once.
+    program = (rendered.shape or rendered.source) + rendered.trailer
     try:
-        key = _cache_key(
-            toolchain,
-            codon_path,
-            sources,
-            (rendered.shape or rendered.source) + rendered.trailer,
-        )
+        key = _cache_key(toolchain, codon_path, sources, program)
+        compile_key = _compile_key(toolchain, codon_path, sources, program)
     except ToolchainError as exc:  # its version no longer answers (#2249)
         return TypeCheckResult(name, ok=True, skipped=f"no Codon compiler: {exc}")
     cached = _cached(key, sources)
     if cached is not None:
+        _touch(compile_key)
         return _reused(name, key, rendered.case, cached)
     # scenario-check runs configs side by side: one of the same shape that is
     # being compiled right now is waited for rather than compiled again. A
@@ -3324,7 +3394,14 @@ def _typecheck(
         _CHECKED_FOR[key] = rendered.case
         none_check = _none_check_started(sources, timeout)
         try:
-            result = _compile(name, sources, rendered, toolchain, codon_path, timeout)
+            result = _compiled_once(
+                name,
+                compile_key,
+                sources,
+                lambda: _compile(
+                    name, sources, rendered, toolchain, codon_path, timeout
+                ),
+            )
             if result is not None:
                 result = _none_checked(key, result, sources, none_check)
         finally:
@@ -4237,6 +4314,25 @@ def _library_dependencies(
     return sorted(found)
 
 
+def _library_inputs(names: list[str], every: dict[str, Path]) -> str:
+    """What :func:`_library_files` and the library workspace read besides
+    the modules' text and the checker's code, for the keys of the library
+    check (#457): the package's module names, which tell a submodule from a
+    name in an import, and the :mod:`.library` lists of the modules, which
+    tests change at run time."""
+    return json.dumps(
+        {
+            "package": sorted(every),
+            "uncalled": {name: _uncalled(name) for name in names},
+            "modelled": {
+                name: sorted(MODELLED_IMPORTS.get(name, ())) for name in names
+            },
+            "replaced": {model: sorted(m) for model, m in REPLACED_MODELS.items()},
+        },
+        sort_keys=True,
+    )
+
+
 def _library_files(
     names: list[str], sources: _Sources, every: dict[str, Path]
 ) -> list[_LibraryFile]:
@@ -4598,19 +4694,20 @@ def typecheck_library(
         except Exception:  # noqa: BLE001 - its classes are then left alone
             logger.debug("%s does not import: its classes are not checked", name)
     sources.problems += _class_problems(sources, library=True)
-    files = _library_files(names, sources, every)
     driver = render_library_driver(names)
+    # Keyed by the driver, which names every module, and what the rewrite
+    # reads besides the modules and the checker (_library_inputs), not by the
+    # rewritten modules (_library_files): the rewrite takes longer than a
+    # hit (#457).
+    program = driver.source + _library_inputs(names, every)
     try:
-        key = _cache_key(
-            toolchain,
-            codon_path,
-            sources,
-            driver.source + "".join(f.text for f in files),
-        )
+        key = _cache_key(toolchain, codon_path, sources, program)
+        compile_key = _compile_key(toolchain, codon_path, sources, program)
     except ToolchainError as exc:  # its version no longer answers (#2249)
         return TypeCheckResult(title, ok=True, skipped=f"no Codon compiler: {exc}")
     cached = _cached(key, sources)
     if cached is not None:
+        _touch(compile_key)
         # The key is the compiled program, every module of the closure: other
         # named modules with the same closure are the same program (#652).  The
         # verdict is the program's; the title and the time are this run's.
@@ -4620,9 +4717,12 @@ def typecheck_library(
             seconds=time.monotonic() - started,
             cached=True,
         )
-    none_check = _none_check_started(sources, timeout)
-    try:
-        result = _compile(
+
+    def compile_() -> TypeCheckResult | None:
+        # The problems the rewrite finds go into sources.problems, which
+        # _compile reports before it runs Codon.
+        files = _library_files(names, sources, every)
+        return _compile(
             title,
             sources,
             driver,
@@ -4633,10 +4733,17 @@ def typecheck_library(
                 root, sources, files, driver, codon_path, toolchain
             ),
         )
+
+    none_check = _none_check_started(sources, timeout)
+    try:
+        result = _compiled_once(title, compile_key, sources, compile_)
         if result is None:
             return _timed_out(title, timeout)
         # Codon unwraps an Optional in the framework's modules as it does in a
         # scenario's, so they get the scenario's None check too (#277).
-        return _none_checked(key, result, sources, none_check)
+        checked = _none_checked(key, result, sources, none_check)
+        if checked.cached:  # the compile was kept: the time is this run's
+            checked = dataclasses.replace(checked, seconds=time.monotonic() - started)
+        return checked
     finally:
         none_check.stop()  # read, or not wanted (#2193)

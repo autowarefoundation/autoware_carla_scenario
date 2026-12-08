@@ -2739,13 +2739,19 @@ with Lanelet2's routing graph, and re-exports it), the NumPy maths of the
 Autoware lateral controller -- the MPC's zero-order-hold table lookup and
 three-point curvature, the trajectory optimiser's kinematic model, its RK4
 step and their finite-difference Jacobians (`driver._autoware_lateral_numerics`;
-not `driver.autoware_lateral`, which imports scipy, and re-exports them),
-which turn-indicator commands the `scenario_bridge` node reports to the
-scenario, and when -- a change at once, the command in force again every
-`resend_s`, `NO_COMMAND` never, one report at a time
+not `driver.autoware_lateral`, which imports scipy, and re-exports them), the
+session, mission and readiness state of the gRPC Autoware bridge -- the
+mission `GetMission` serves and its version, the session each start draws,
+the latched readiness with its refusal of another session's report, the newest
+turn-indicator command, behind their lock (`autoware_bridge._session_state`;
+not `autoware_bridge.grpc_server`, which imports grpc, and holds it and
+delegates to it), which turn-indicator commands the `scenario_bridge` node
+reports to the scenario, and when -- a change at once, the command in force
+again every `resend_s`, `NO_COMMAND` never, one report at a time
 (`autoware_bridge.ros_bridge._turn_indicators`; not
 `autoware_bridge.ros_bridge.client`, which imports grpc, and whose
-`TurnIndicatorForwarder` derives it, adding the RPC), the file names of a driver policy's map set and the
+`TurnIndicatorForwarder` derives it, adding the RPC), the file names of a
+driver policy's map set and the
 id it is written under (`driver.hdmap_files`, #1728; `driver.hdmap_export`,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which `vehicles` entry of `environment.rules` a vehicle follows
@@ -3166,9 +3172,9 @@ annotation of the value it takes:
 ```
 
 An error is reported at its line, through `<library check:
-ScenarioRunner.xodr_path (setter)>`. That is 3 assignments, for the 3
-setters of 2 modules (`scenario_base` and `scenario_runner`), at the time of
-writing; none failed when it came in. A deleter is not called. The scenario
+ScenarioRunner.xodr_path (setter)>`. That is 4 assignments, for the 4
+setters of 3 modules (`scenario_base`, `scenario_runner` and
+`autoware_bridge._session_state`), at the time of writing; none failed when it came in. A deleter is not called. The scenario
 check appends the same calls to a scenario's own modules (#197), so a setter
 of a scenario nothing assigns is compiled too.
 

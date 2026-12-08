@@ -45,10 +45,14 @@ concurrency:
 # own code -- the library check, the built-in scenarios, the template, a
 # scaffolded package -- run on every pull request.
 #
-# A Codon verdict is cached under a key of everything the compile reads
-# (typecheck/check.py's _cache_key), the whole package source included: a pull
-# request that changes the package's source compiles everything again, and one
-# that does not reuses the verdicts of the nightly run or of its own previous
+# A Codon verdict is cached under a key of everything the check reads
+# (typecheck/check.py's _cache_key), the whole package source included, which
+# mypy reads. A passed compile is cached under a second key too, of what Codon
+# alone reads (_compile_key): the checker, the model and the compiled modules.
+# A pull request that changes other modules of the package runs only mypy
+# again. One that changes a compiled module compiles the programs that hold
+# it, and one that changes the checker or the model compiles everything again
+# (#457). Each reuses the verdicts of the nightly run or of its own previous
 # push.
 
 jobs:
