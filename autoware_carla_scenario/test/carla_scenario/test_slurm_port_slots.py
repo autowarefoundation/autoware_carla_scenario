@@ -69,8 +69,7 @@ def test_first_slot(environ: dict[str, str], expected: int) -> None:
 def test_flyte_tasks_of_one_map_start_on_different_slots() -> None:
     """Two Flyte tasks of one map_task, in pods whose worker has the same pid,
     start on different slots: from their index, not their pid (#3118)."""
-    with mock.patch("os.getpid", return_value=17):
-        starts = [flyte_first_slot("/mnt/acs/run-1", 0, t, 1000) for t in range(4)]
+    starts = [flyte_first_slot("/mnt/acs/run-1", 0, t, 1000) for t in range(4)]
     assert len(set(starts)) == 4
     assert [(s - starts[0]) % 1000 for s in starts] == [0, 1, 2, 3]
     # The same task, in another pod or a retry, starts on the same slot.
