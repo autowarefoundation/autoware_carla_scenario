@@ -358,6 +358,14 @@ class BridgePose:
             Quaternion(w=math.cos(half), x=0.0, y=0.0, z=math.sin(half)),
         )
 
+    def yaw(self) -> float:
+        """The heading about the map Z axis (radians): the inverse of
+        :meth:`from_yaw`, and the yaw of :meth:`from_rpy`."""
+        q = self.rotation
+        return math.atan2(
+            2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
+        )
+
     def moved_forward(self, distance: float) -> "BridgePose":
         """The same orientation, *distance* metres along its own forward (+X) axis.
 

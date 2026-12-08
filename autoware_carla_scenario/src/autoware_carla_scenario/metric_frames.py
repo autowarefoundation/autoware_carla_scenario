@@ -217,6 +217,24 @@ class Frame:
             return self._actors
         return tuple(recorded.actors())
 
+    def ego_pose(self) -> Optional[tuple[float, float, float]]:
+        """The ego's ``(x, y, yaw)`` in the frame, read without making the
+        :class:`ActorFrame` values of its road users; ``None`` without an
+        ego."""
+        ego = canonical_role_name(str(EGO_ROLE_NAME))
+        recorded = self._recorded
+        if recorded is None:
+            for actor in self._actors:
+                if canonical_role_name(actor.role) == ego:
+                    return (actor.x, actor.y, actor.yaw)
+            return None
+        held: _Recorded = recorded
+        for index, static in enumerate(held.statics):
+            if static.role == ego:
+                k = _MOTION * index
+                return (held.motion[k], held.motion[k + 1], held.motion[k + 5])
+        return None
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Frame):
             return NotImplemented

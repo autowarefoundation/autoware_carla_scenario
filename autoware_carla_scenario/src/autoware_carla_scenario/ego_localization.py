@@ -32,6 +32,8 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
+from .kinematics.angle import normalize_angle_deg
+
 __all__ = [
     "LocalizationEstimate",
     "LocalizationReading",
@@ -117,14 +119,6 @@ def clear_ego_localization() -> None:
     _ESTIMATE[0] = None
 
 
-def _wrap_deg(angle: float) -> float:
-    """*angle* in ``(-180, 180]`` degrees."""
-    wrapped = math.fmod(angle + 180.0, 360.0)
-    if wrapped <= 0.0:
-        wrapped += 360.0
-    return wrapped - 180.0
-
-
 def truth_at(
     track: list[tuple[float, float, float, float]], stamp_s: float
 ) -> Optional[tuple[float, float, float]]:
@@ -168,7 +162,7 @@ def truth_at(
     if span <= 0.0:
         return (before[1], before[2], before[3])
     k = (stamp_s - before[0]) / span
-    yaw = before[3] + k * _wrap_deg(after[3] - before[3])
+    yaw = before[3] + k * normalize_angle_deg(after[3] - before[3])
     return (
         before[1] + k * (after[1] - before[1]),
         before[2] + k * (after[2] - before[2]),
@@ -210,6 +204,6 @@ def localization_reading(
         math.hypot(dx, dy),
         abs(across),
         abs(along),
-        abs(_wrap_deg(estimate.yaw - true_yaw)),
+        abs(normalize_angle_deg(estimate.yaw - true_yaw)),
         age,
     )

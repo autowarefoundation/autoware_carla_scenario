@@ -51,7 +51,12 @@ if TYPE_CHECKING:
     from ..autoware_stack.launcher import AutowareLauncher
     from ..coordinate import GroundProjectionConfig, Lanelet2Pose
 
-from ..autoware_bridge.base import AutowareBridgeConfig, BridgePose, Vector3
+from ..autoware_bridge.base import (
+    AutowareBridgeConfig,
+    BridgePose,
+    LocalizationReport,
+    Vector3,
+)
 from ..constants import EGO_ROLE_NAME
 from ..coordinate.poses import CarlaWorldPose
 from ..coordinate.map_manager import MapManager
@@ -793,6 +798,10 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
     #: the first.
     _turn_command: Optional[int]
 
+    #: The stack's localization report published last; ``None`` before the
+    #: first.
+    _localization_report: Optional[LocalizationReport]
+
     def __init__(
         self,
         config: Optional["AutowareBridgeConfig"] = None,
@@ -814,6 +823,7 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             episode_name,
         )
         self._turn_command = None
+        self._localization_report = None
 
     # ------------------------------------------------------------------
     # Mission
@@ -891,6 +901,7 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             )
         actor: "carla.Actor" = self.actor
         self._reset_termination()
+        self._localization_report = None
         # A new attempt applies the stack's command afresh, even one the last
         # attempt applied: the interface node reports it again for that.
         self._turn_command = None
@@ -923,22 +934,22 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
         """
         report = self._handshake.bridge.latest_localization()
         if report is None:
+            self._localization_report = None
             publish_ego_localization(None)
             return
+        if report is self._localization_report:
+            return  # the estimate published last tick still stands
+        self._localization_report = report
         pose = report.pose
         mm = MapManager.get_instance()
         x, y = map_xy_to_carla(pose.position.x, pose.position.y, mm.mgrs_offset)
-        q = pose.rotation
-        map_yaw = math.atan2(
-            2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
-        )
         publish_ego_localization(
             LocalizationEstimate(
                 report.stamp_s,
                 x,
                 y,
                 pose.position.z - mm.z_offset,
-                -math.degrees(map_yaw),
+                -math.degrees(pose.yaw()),
                 self._handshake.base_link_offset_m,
             )
         )

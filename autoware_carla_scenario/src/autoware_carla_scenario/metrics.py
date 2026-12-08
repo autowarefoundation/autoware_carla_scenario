@@ -54,8 +54,8 @@ Five more read the ego's stack's localization estimate against where the
 ego really was at the estimate's stamp (:data:`LOCALIZATION_METRICS`): how
 far off it is (:data:`LOCALIZATION_ERROR_M`), across and along the ego's
 heading, in heading, and how old it is.  Like the weight, the replay of a
-run's frames publishes them (:func:`set_localization_reading`), from the
-estimates the run recorded (:mod:`autoware_carla_scenario.ego_localization`).
+run's frames publishes them, from the estimates the run recorded
+(:mod:`autoware_carla_scenario.ego_localization`).
 
 Fourteen read the criticality of the frame with TU Munich's CommonRoad tools:
 eleven CriMe measures (:data:`CRIME_TTC_S`, :data:`CRIME_HW_M`,
@@ -82,7 +82,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Optional
 
 from .constants import EGO_ROLE_NAME
-from .ego_localization import LocalizationReading
 from .entity_role import find_actor_in_world
 from .failure import FailureCategory
 from .impact import (
@@ -234,7 +233,7 @@ LOCALIZATION_YAW_ERROR_DEG = "localization_yaw_error_deg"
 #: growing.
 LOCALIZATION_AGE_S = "localization_age_s"
 #: The localization metrics, read from the estimates a run recorded once it
-#: is over (:func:`set_localization_reading`).
+#: is over (:mod:`autoware_carla_scenario.metric_batch`).
 LOCALIZATION_METRICS: tuple[str, str, str, str, str] = (
     LOCALIZATION_ERROR_M,
     LOCALIZATION_LATERAL_ERROR_M,
@@ -853,7 +852,8 @@ def _collision_at_fault(world: "carla.World") -> Optional[float]:
 
 
 #: The importance-sampling weight of the frame read, which the replay of a
-#: run's frames publishes every frame (:func:`set_importance_sampling_weight`);
+#: run's frames publishes every frame (:func:`set_importance_sampling_weight`),
+#: and the localization metrics' values, which it publishes under their keys;
 #: None outside one.  Published rather than read off the scenario, which this
 #: module, imported by everything that reads a metric, cannot import.
 _RUN: dict[str, Optional[float]] = {"weight": None}
@@ -871,53 +871,36 @@ def _importance_sampling_weight(world: "carla.World") -> Optional[float]:
     return _RUN["weight"]
 
 
-#: How far the localization estimate of the frame read was off, which the
-#: replay of a run's frames publishes every frame
-#: (:func:`set_localization_reading`); None outside one, and in a frame
-#: without an estimate.
-_LOCALIZATION: list[Optional[LocalizationReading]] = [None]
+# The localization metrics read the frame's values the replay publishes into
+# _RUN under their keys (metric_batch), as the weight is; None outside one.
 
 
-def set_localization_reading(reading: Optional[LocalizationReading]) -> None:
-    """Publish how far the localization estimate of the frame read was off
-    (:func:`~autoware_carla_scenario.ego_localization.localization_reading`),
-    or None for a frame without one, and when the replay ends."""
-    _LOCALIZATION[0] = reading
+def _published(key: str) -> Optional[float]:
+    """The value the replay published under *key*, or None.  Not
+    ``_RUN.get(key)``: Codon types that an Optional of the Optional."""
+    if key in _RUN:
+        return _RUN[key]
+    return None
 
 
 def _localization_error_m(world: "carla.World") -> Optional[float]:
-    reading = _LOCALIZATION[0]
-    if reading is None:
-        return None
-    return reading.position_m
+    return _published(LOCALIZATION_ERROR_M)
 
 
 def _localization_lateral_error_m(world: "carla.World") -> Optional[float]:
-    reading = _LOCALIZATION[0]
-    if reading is None:
-        return None
-    return reading.lateral_m
+    return _published(LOCALIZATION_LATERAL_ERROR_M)
 
 
 def _localization_longitudinal_error_m(world: "carla.World") -> Optional[float]:
-    reading = _LOCALIZATION[0]
-    if reading is None:
-        return None
-    return reading.longitudinal_m
+    return _published(LOCALIZATION_LONGITUDINAL_ERROR_M)
 
 
 def _localization_yaw_error_deg(world: "carla.World") -> Optional[float]:
-    reading = _LOCALIZATION[0]
-    if reading is None:
-        return None
-    return reading.yaw_deg
+    return _published(LOCALIZATION_YAW_ERROR_DEG)
 
 
 def _localization_age_s(world: "carla.World") -> Optional[float]:
-    reading = _LOCALIZATION[0]
-    if reading is None:
-        return None
-    return reading.age_s
+    return _published(LOCALIZATION_AGE_S)
 
 
 class _Reversals:

@@ -33,6 +33,7 @@ from autoware_carla_scenario.autoware_stack.bridge_node import (
     DOUBLE_PARAMETERS,
     INTEGER_PARAMETERS,
     POSITIVE_PARAMETERS,
+    ZERO_MEANS_PARAMETERS,
     bridge_command,
     bridge_package_dir,
     bridge_ros_args,
@@ -3924,11 +3925,10 @@ def test_a_wait_or_period_that_is_not_positive_is_refused_naming_it(
 
 
 def test_the_positive_parameters_are_double_parameters() -> None:
-    # 0 turns the re-route watch off, and forwards every localization estimate.
-    assert set(POSITIVE_PARAMETERS) == set(DOUBLE_PARAMETERS) - {
-        "route_watch_period_s",
-        "localization_report_period_s",
-    }
+    assert not set(POSITIVE_PARAMETERS) & set(ZERO_MEANS_PARAMETERS)
+    assert set(POSITIVE_PARAMETERS) | set(ZERO_MEANS_PARAMETERS) == set(
+        DOUBLE_PARAMETERS
+    )
 
 
 @pytest.mark.parametrize("value", [0, -1.0])

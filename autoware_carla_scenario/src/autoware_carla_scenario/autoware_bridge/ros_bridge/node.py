@@ -1396,7 +1396,7 @@ class ScenarioBridgeNode(Node):
             rotation=pb2.Quaternion(w=q.w, x=q.x, y=q.y, z=q.z),
         )
         try:
-            self._localization.observe(stamp_s, pose)
+            reported = self._localization.observe(stamp_s, pose)
         except grpc.RpcError as error:
             # Once per outage: the next estimate retries.
             if not self._localization_failing:
@@ -1405,7 +1405,8 @@ class ScenarioBridgeNode(Node):
                     f"ReportLocalization failed ({error.code()}); retrying"
                 )
             return
-        if self._localization_failing:
+        # Only a report that went over says the scenario is reached again.
+        if reported and self._localization_failing:
             self._localization_failing = False
             self.get_logger().info("ReportLocalization reaches the scenario again")
 

@@ -1332,8 +1332,7 @@ def _in_map_frame(
     except Exception:  # noqa: BLE001 - a scene goes on without its goal
         logger.debug("Could not place the goal in the map frame", exc_info=True)
         return None
-    q = placed.rotation
-    yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+    yaw = placed.yaw()
     return (
         float(placed.position.x),
         float(placed.position.y),

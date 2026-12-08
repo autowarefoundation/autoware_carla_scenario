@@ -22,6 +22,7 @@ from autoware_carla_scenario.autoware_bridge._proto import autoware_bridge_pb2 a
 from autoware_carla_scenario.autoware_bridge._proto import (
     autoware_bridge_pb2_grpc as pb2_grpc,
 )
+from autoware_carla_scenario.autoware_bridge.grpc_server import _pose_to_proto
 from autoware_carla_scenario.autoware_bridge.ros_bridge.client import (
     LocalizationForwarder,
     ScenarioBridgeClient,
@@ -231,7 +232,8 @@ def test_the_replay_leaves_no_reading_behind() -> None:
     estimate = LocalizationEstimate(100.0, -1.5, 0.0, 0.0, 0.0, -1.5)
     evaluate_metrics(_drive({0: estimate}), None, [LOCALIZATION_ERROR_M])
 
-    assert metrics._LOCALIZATION[0] is None  # noqa: SLF001
+    for key in LOCALIZATION_METRICS:
+        assert metrics._RUN.get(key) is None  # noqa: SLF001
 
 
 # ---------------------------------------------------------------------------
@@ -283,12 +285,7 @@ def bridge() -> Iterator[GrpcAutowareBridgeServer]:
 
 
 def _wire_pose(x: float, y: float, yaw: float) -> pb2.Pose:
-    pose = BridgePose.from_yaw(x=x, y=y, z=0.0, yaw=yaw)
-    q = pose.rotation
-    return pb2.Pose(
-        position=pb2.Vector3(x=x, y=y, z=0.0),
-        rotation=pb2.Quaternion(w=q.w, x=q.x, y=q.y, z=q.z),
-    )
+    return _pose_to_proto(BridgePose.from_yaw(x=x, y=y, z=0.0, yaw=yaw))
 
 
 def test_the_server_keeps_the_newest_estimate(
@@ -307,9 +304,7 @@ def test_the_server_keeps_the_newest_estimate(
     assert report is not None
     assert report.stamp_s == 3.0
     assert (report.pose.position.x, report.pose.position.y) == (1.0, 2.0)
-    assert 2.0 * math.atan2(report.pose.rotation.z, report.pose.rotation.w) == (
-        pytest.approx(0.5)
-    )
+    assert report.pose.yaw() == pytest.approx(0.5)
 
 
 def test_a_new_session_forgets_the_estimate(
@@ -378,3 +373,51 @@ def test_a_failed_estimate_report_is_not_taken_as_sent(
     finally:
         live.close()
     assert servicer.stamps == pytest.approx([1.1])
+
+
+def _vec(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> SimpleNamespace:
+    return SimpleNamespace(x=x, y=y, z=z)
+
+
+class _Car:
+    def __init__(self, actor_id: int, role: str, x: float, yaw: float) -> None:
+        self.id = actor_id
+        self.type_id = "vehicle.car"
+        self.attributes = {"role_name": role}
+        self.bounding_box = SimpleNamespace(
+            extent=_vec(2.4, 1.0, 0.8),
+            location=_vec(),
+            rotation=SimpleNamespace(yaw=0.0),
+        )
+        self._transform = SimpleNamespace(
+            location=_vec(x, 2.0 * x, 0.0),
+            rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=yaw),
+        )
+
+    def get_transform(self) -> Any:
+        return self._transform
+
+    def get_velocity(self) -> Any:
+        return _vec()
+
+    def get_control(self) -> Any:
+        return SimpleNamespace(steer=0.0)
+
+    def get_light_state(self) -> int:
+        return 0
+
+
+class _CarWorld(_World):
+    def get_actors(self) -> list[Any]:
+        return [_Car(2, "npc", 50.0, 10.0), _Car(1, "ego", 3.0, 45.0)]
+
+
+def test_the_ego_pose_is_read_off_a_recorded_frame_as_off_its_actors() -> None:
+    recorder = FrameRecorder()
+    recorder.record(_CarWorld(), 0.0, None)  # type: ignore[arg-type]
+    (frame,) = recorder.frames
+
+    assert frame.ego_pose() == (3.0, 6.0, 45.0)
+    held = Frame(frame.frame, frame.t, None, frame.actors)
+    assert held.ego_pose() == (3.0, 6.0, 45.0)
+    assert Frame(0, 0.0, None, ()).ego_pose() is None
