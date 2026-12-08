@@ -27,6 +27,7 @@ from .server import (
     BACKEND_CARLA,
     BACKEND_MINI_CARLA,
     CarlaServerManager,
+    _host_port,
     _unbracketed_host,
     check_backend,
 )
@@ -210,8 +211,13 @@ class ScenarioQueue:
 
         Args:
             server: An externally-managed :class:`CarlaServerManager`.  When
-                provided the queue borrows it (does not start/stop it).  When
-                *None* a new manager is created and owned by this queue.
+                provided the queue borrows it: it never stops it, nor restarts
+                it when it dies, and its :meth:`~CarlaServerManager.start` is
+                called only to start one not started yet (on a started one it
+                does nothing, so its owner still stops it).  The queue
+                connects to the server's ``host`` and ``port``, not to its own
+                *host* and *port*.  When *None* a new manager is created and
+                owned by this queue.
             xodr_path: OpenDRIVE map file path (optional).  Read for the
                 coordinate transforms; it is written into the CARLA
                 installation only when *overwrite_xodr* is set.
@@ -235,8 +241,11 @@ class ScenarioQueue:
                 OpenDRIVE) work.
             map_name: Built-in CARLA map name to load on start (optional).
                 Used alone or together with *xodr_path*.
-            host: CARLA RPC host (an IPv6 address bracketed or not).
-            port: CARLA RPC port.
+            host: CARLA RPC host (an IPv6 address bracketed or not).  With a
+                *server*, its ``host`` is used instead; one other than the
+                default and the server's raises.
+            port: CARLA RPC port.  With a *server*, its ``port`` is used
+                instead; one other than the default and the server's raises.
             tm_port: CARLA TrafficManager port.
             timeout_seconds: Default per-scenario timeout, for a scenario
                 that registers no timeout of its own.
@@ -337,7 +346,9 @@ class ScenarioQueue:
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
                 *map_name*, or *server_backend* is unknown, or
-                *max_tick_rate_hz* is positive but below 1e-9 Hz.
+                *max_tick_rate_hz* is positive but below 1e-9 Hz,
+                or *server* is given with a *host* or *port* that is neither
+                the default nor the server's.
         """
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).
@@ -378,6 +389,20 @@ class ScenarioQueue:
             server_backend, map_name, xodr_path, map_pack
         )
         if server is not None:
+            # The server's address is the one to connect to (#56): the queue's
+            # own host and port, defaults unless given, name no server.  Only
+            # one given, other than the default, can be told apart from them.
+            bad_host = host != "localhost" and _unbracketed_host(host) != server.host
+            if bad_host or (port != 2000 and port != server.port):
+                raise ValueError(
+                    f"ScenarioQueue: host={host!r}, port={port} name another "
+                    f"server than the one given, at "
+                    f"{_host_port(server.host, server.port)}. The queue "
+                    "connects to the server it is given: leave host and port "
+                    "out, or set them on the CarlaServerManager."
+                )
+            host = server.host
+            port = server.port
             self._server = server
             self._owns_server = False
         else:
@@ -841,10 +866,11 @@ class ScenarioQueue:
 
         :meth:`CarlaServerManager.start` is called unconditionally so that
         the server is always reachable by the time the map is loaded.
-        When the server is already running (``reuse_if_running=True``, the
-        default) the call is effectively a no-op — it just records that the
-        server was reused and returns immediately.  Only the queue that
-        *owns* its server will stop it in :meth:`stop`.
+        On a manager whose own launched server is still running (a borrowed
+        server its owner started) the call does nothing, so the server stays
+        its owner's to stop; a server found running that the manager did not
+        launch is reused (``reuse_if_running=True``, the default).  Only the
+        queue that *owns* its server will stop it in :meth:`stop`.
 
         If it fails (the runner cannot connect, the map name is unknown, the
         Lanelet2 map does not load, Ctrl-C), it calls :meth:`stop` before the
