@@ -311,7 +311,9 @@ def _installed() -> list[_Package]:
     ``sys.path``), the first, which is the one imported."""
     packages: dict[str, _Package] = {}
     for dist in metadata.distributions():
-        name = dist.metadata.get("Name")
+        # PackageMetadata has get() at run time (an email Message); typeshed
+        # declares it only from Python 3.12.
+        name = dist.metadata.get("Name")  # ty: ignore[missing-attribute]
         if not name:
             continue
         key = _normalize(name)

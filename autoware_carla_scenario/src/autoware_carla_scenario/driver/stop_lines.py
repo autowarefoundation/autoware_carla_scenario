@@ -22,6 +22,7 @@ import logging
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from .base import DriverClientConfig
 from .geometry import Pose
@@ -96,7 +97,7 @@ class StopLines:
     _map: "carla.Map"
     _config: DriverClientConfig
     _stop_lines: Optional[Dict[Tuple[int, int], List["carla.TrafficLight"]]]
-    _stop_line_points: Dict[int, List[np.ndarray[tuple[int], np.dtype[np.float64]]]]
+    _stop_line_points: Dict[int, List[npt.NDArray[np.float64]]]
     _stop_line_lanes: Dict[int, List[Tuple[int, int]]]
     _lanes: List[Tuple[int, int]]
 
@@ -324,7 +325,7 @@ class StopLines:
 
     def stop_line_points(
         self, light: "carla.TrafficLight"
-    ) -> List[np.ndarray[tuple[int], np.dtype[np.float64]]]:
+    ) -> List[npt.NDArray[np.float64]]:
         """Where a vehicle should stop for *light*, in the local frame.
 
         Not the stop waypoints themselves, which sit further back than the line

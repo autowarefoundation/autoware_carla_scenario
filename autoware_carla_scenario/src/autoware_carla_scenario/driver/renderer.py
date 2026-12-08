@@ -30,6 +30,7 @@ import math
 from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from ..coordinate.map_manager import run_carla_map
 from ..kinematics.walker_motion import WalkerVelocities, is_walker
@@ -461,6 +462,6 @@ class RendererDataBuilder:
         return states
 
 
-def _vec3(values: np.ndarray[tuple[int], np.dtype[np.float64]]) -> common_pb2.Vec3:
+def _vec3(values: npt.NDArray[np.float64]) -> common_pb2.Vec3:
     """Return *values* as a protobuf ``Vec3``."""
     return common_pb2.Vec3(x=values[0], y=values[1], z=values[2])

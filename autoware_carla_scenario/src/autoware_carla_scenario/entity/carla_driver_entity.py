@@ -84,6 +84,7 @@ from .externally_driven import tire_steering_angle as _tire_steering_angle
 
 if TYPE_CHECKING:
     import numpy as np
+    import numpy.typing as npt
     import typesafe_carla.carla as carla
 
     from ..autoware_bridge.base import AutowareBridge, AutowareBridgeConfig
@@ -802,7 +803,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         recorder: "SensorRecorder",
         logical_id: str,
         frame: int,
-        points: "np.ndarray[tuple[int, int], np.dtype[np.float32]]",
+        points: "npt.NDArray[np.float32]",
         pose: Pose,
     ) -> None:
         """Write a sweep into the run's LiDAR recording, once (a sweep is read

@@ -51,6 +51,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
+import numpy.typing as npt
 from carla_driver_interface.geometry import body_to_optical
 
 from .constants import FIXED_DELTA_SECONDS
@@ -239,7 +240,7 @@ class _FrameCamera:
         self.config = config
         self._interval_ticks = interval_ticks
         self._sensor: Optional[Any] = None
-        self._frames: dict[int, np.ndarray[Any, np.dtype[np.uint8]]] = {}
+        self._frames: dict[int, npt.NDArray[np.uint8]] = {}
         self._arrived = threading.Condition()
 
     def attach(self, world: Any, actor: Any) -> None:
@@ -284,7 +285,7 @@ class _FrameCamera:
 
     def image_at(
         self, frame: int, timeout_s: float = _FRAME_TIMEOUT_S
-    ) -> Optional[np.ndarray[Any, np.dtype[np.uint8]]]:
+    ) -> Optional[npt.NDArray[np.uint8]]:
         """The frame taken on *frame*, waiting up to *timeout_s* for it."""
         deadline = time.monotonic() + timeout_s
         with self._arrived:

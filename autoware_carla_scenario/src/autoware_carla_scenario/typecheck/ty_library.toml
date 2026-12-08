@@ -6,7 +6,8 @@ possibly-unresolved-reference = "warn"
 [analysis]
 # Optional dependencies a module imports only where they are installed: ROS 2
 # and its messages (the Autoware bridge), Ansible (the HILS host setup), the
-# CARLA canvas plugin, and lxml, which ships no type information.
+# CARLA canvas plugin, Cyclone DDS and Rerun (neither installed on Python 3.14),
+# and lxml, which ships no type information.
 allowed-unresolved-imports = [
     "rclpy",
     "rclpy.**",
@@ -16,5 +17,8 @@ allowed-unresolved-imports = [
     "autoware_vehicle_msgs.**",
     "ansible_runner",
     "carla_canvas.**",
+    "cyclonedds.**",
+    "rerun",
+    "rerun.**",
     "lxml.**",
 ]

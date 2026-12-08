@@ -26,6 +26,6 @@ def number_text(value: float) -> str:
     """*value* as an override writes it: a whole number without a decimal
     point; else rounded to 1e-9, as a drawn value is."""
     rounded = round(float(value), 9)
-    if rounded.is_integer():
+    if float(rounded).is_integer():
         return str(int(rounded))
     return repr(rounded)

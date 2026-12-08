@@ -21,6 +21,7 @@ import math
 from typing import TYPE_CHECKING, List, Optional, Tuple, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from ..utils.vehicles import WHEEL_UNIT_SCALES, wheel_unit_scale
 from .base import EgoObservation
@@ -86,16 +87,12 @@ _ROUTE_LINE_SAME_M: float = 1e-3
 _JUNCTION_LANE_STEP_M: float = 1.0
 
 
-def to_local_vector(
-    x: float, y: float, z: float
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+def to_local_vector(x: float, y: float, z: float) -> npt.NDArray[np.float64]:
     """Return a CARLA world *polar* vector in the right-handed local frame."""
     return np.array([x, -y, z], dtype=np.float64)
 
 
-def _to_local_axial(
-    x: float, y: float, z: float
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+def _to_local_axial(x: float, y: float, z: float) -> npt.NDArray[np.float64]:
     """Return a CARLA world *axial* vector (e.g. angular velocity) in the local frame.
 
     The handedness flip is a reflection, so pseudovectors pick up an extra sign change
@@ -216,9 +213,9 @@ def sensor_pose_in_rig(
 
 
 def lidar_points_to_rig(
-    points_xyzi_in_sensor: np.ndarray[tuple[int, int], np.dtype[np.float32]],
+    points_xyzi_in_sensor: npt.NDArray[np.float32],
     pose_in_rig: Pose,
-) -> np.ndarray[tuple[int, int], np.dtype[np.float32]]:
+) -> npt.NDArray[np.float32]:
     """Return a raw ``sensor.lidar.ray_cast`` buffer as ``[N, 4]`` rig-frame points.
 
     CARLA reports the points in the sensor's own frame, which is left-handed like the
@@ -385,7 +382,7 @@ def wheelbase(actor: "carla.Actor") -> Optional[float]:
 
 def _axle_offset(
     transform: "carla.Transform",
-    world_m: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    world_m: npt.NDArray[np.float64],
 ) -> float:
     """The mean forward offset (m) from *transform*'s origin of points in world
     metres: an axle's, from its wheels."""
@@ -550,7 +547,7 @@ class AccelerationEstimate:
     _gain: float
     _rate_hz: float
     _last: Optional[EgoObservation]
-    _acceleration: np.ndarray[tuple[int], np.dtype[np.float64]]
+    _acceleration: npt.NDArray[np.float64]
 
     def __init__(self, gain: float = 0.9, rate_hz: float = 50.0) -> None:
         self._gain = gain
@@ -582,7 +579,7 @@ class AccelerationEstimate:
 
 
 def encode_frame_jpeg(
-    image_bgr: np.ndarray[tuple[int, int, int], np.dtype[np.uint8]], quality: int = 90
+    image_bgr: npt.NDArray[np.uint8], quality: int = 90
 ) -> Optional[bytes]:
     """Return *image_bgr* encoded as JPEG bytes.
 
@@ -686,9 +683,7 @@ def _on_the_route_through_a_junction(
     return best
 
 
-def _in_rig(
-    waypoint: "carla.Waypoint", to_rig: Pose
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+def _in_rig(waypoint: "carla.Waypoint", to_rig: Pose) -> npt.NDArray[np.float64]:
     """*waypoint*'s location in the rig frame (*to_rig* maps local into it)."""
     location = waypoint.transform.location
     return to_rig.transform_points(
@@ -856,7 +851,7 @@ def route_waypoints_in_rig(
     resolution_m: float = 2.0,
     route_roads: Optional[set[str]] = None,
     route_line: Optional[RouteLine] = None,
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+) -> npt.NDArray[np.float64]:
     """Return the road ahead of *actor* as waypoints in the rig frame.
 
     With a *route_line* the road ahead is that route's lanes, from level with
@@ -904,7 +899,7 @@ def route_waypoints_in_rig(
     waypoint, back_m = _back_to_the_rig(waypoint, ego_pose)
 
     step = max(resolution_m, 0.1)
-    points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
+    points: List[npt.NDArray[np.float64]] = []
     current = waypoint
     travelled = 0.0
     while travelled < horizon_m:
@@ -943,7 +938,7 @@ def _along_the_route_line(
     horizon_m: float,
     resolution_m: float,
     route_roads: Optional[set[str]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+) -> npt.NDArray[np.float64]:
     """:func:`route_waypoints_in_rig` along *route_line*: its points from
     level with the rig for *horizon_m*, walked on from its end when it ends
     sooner.  Once the ego is within a step of its end, or past it, the lane is
@@ -956,7 +951,7 @@ def _along_the_route_line(
     if end is not None and here >= route_line.length_m - step:
         return _rolled_on(route_line, here, end, ego_pose, horizon_m, step, route_roads)
     route_line.past_end = None
-    points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = [
+    points: List[npt.NDArray[np.float64]] = [
         np.array([x, y, z])
         for x, y, z in route_line.between(here, here + horizon_m, step)
     ]
@@ -976,7 +971,7 @@ def _rolled_on(
     horizon_m: float,
     step: float,
     route_roads: Optional[set[str]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+) -> npt.NDArray[np.float64]:
     """The road ahead of an ego at or past *route_line*'s end, in the rig
     frame: the lane on from *end*, walked up to level with the rig, then on for
     *horizon_m* from there, taking the way onto *route_roads* at a fork.
@@ -1007,7 +1002,7 @@ def _rolled_on(
         level = _nearest_on(current, behind, to_rig)
         if level is not None:
             current = level
-    points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
+    points: List[npt.NDArray[np.float64]] = []
     if behind < -_ALREADY_LEVEL_M:
         x, y, z = route_line.at(here)
         points.append(np.array([x, y, z]))
@@ -1061,11 +1056,11 @@ def _walked_on(
     length_m: float,
     step: float,
     route_roads: Optional[set[str]],
-) -> List[np.ndarray[tuple[int], np.dtype[np.float64]]]:
+) -> List[npt.NDArray[np.float64]]:
     """The road on from *start*, the end of a route line: local-frame points
     every *step* for *length_m* past it, taking the way onto *route_roads* at
     a fork, else the first."""
-    points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
+    points: List[npt.NDArray[np.float64]] = []
     current = start
     travelled = 0.0
     while travelled < length_m:
@@ -1080,7 +1075,7 @@ def _walked_on(
 
 
 def route_reference_trajectory(
-    waypoints_in_rig: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    waypoints_in_rig: npt.NDArray[np.float64],
     start_us: int,
     step_us: int,
 ) -> Trajectory:

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
+import numpy.typing as npt
 
 from .constants import tick_multiple
 from .driver.base import DriverCameraLens, DriverClientConfig
@@ -91,8 +92,8 @@ def _checked_max_distance(value: Optional[float]) -> Optional[float]:
 
 
 def t4_lidar_points(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float32]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float32]]:
+    points: npt.NDArray[np.float32],
+) -> npt.NDArray[np.float32]:
     """``[N, 4]`` x, y, z and CARLA's intensity in ``[0, 1]`` as a T4 sweep's
     first four columns: float32, intensity on T4's 0-255 scale
     (:data:`INTENSITY_SCALE`).  A new array: *points* (the sweep a driver
@@ -217,7 +218,7 @@ _PINHOLE_MAX_ANGLE_RAD = np.radians(85.0)
 # unchanged (test_t4_settings.py compares the two).
 
 
-def _polyval_at(x: float, coef: np.ndarray[tuple[int], np.dtype[np.float64]]) -> float:
+def _polyval_at(x: float, coef: npt.NDArray[np.float64]) -> float:
     """``numpy.polynomial.polynomial.polyval(x, coef)`` at a scalar *x*."""
     value = 0.0
     for k in range(len(coef) - 1, -1, -1):
@@ -226,9 +227,9 @@ def _polyval_at(x: float, coef: np.ndarray[tuple[int], np.dtype[np.float64]]) ->
 
 
 def _polyval_on(
-    x: np.ndarray[tuple[int], np.dtype[np.float64]],
-    coef: np.ndarray[tuple[int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+    x: npt.NDArray[np.float64],
+    coef: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """``numpy.polynomial.polynomial.polyval(x, coef)`` on an array *x*."""
     value = np.zeros(len(x))
     for k in range(len(coef) - 1, -1, -1):
@@ -236,7 +237,7 @@ def _polyval_on(
     return value
 
 
-def _polyder_at_zero(coef: np.ndarray[tuple[int], np.dtype[np.float64]]) -> float:
+def _polyder_at_zero(coef: npt.NDArray[np.float64]) -> float:
     """``numpy.polynomial.polynomial.polyder(coef)[0]``, the derivative at 0:
     ``1 * coef[1]``, or ``coef[0] * 0`` of a constant (``-0.0`` of a negative
     one, NaN of an infinite one), as numpy answers."""

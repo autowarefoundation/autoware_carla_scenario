@@ -19,6 +19,7 @@ import math
 from collections.abc import Sequence
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = [
     "FLIP_Y",
@@ -40,25 +41,25 @@ def xyz(values: Sequence[float]) -> tuple[float, float, float]:
 
 
 def map_positions(
-    xyz: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    offset: np.ndarray[tuple[int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    xyz: npt.NDArray[np.float64],
+    offset: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """(N, 3) CARLA locations as map-frame positions, *offset* (the map's
     ``(x, y, z)`` offsets) added.  A single (3,) location broadcasts too."""
     return xyz * FLIP_Y + offset
 
 
 def map_angles(
-    rpy_deg: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    rpy_deg: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """(N, 3) CARLA rotations (roll, pitch, yaw; degrees) as map-frame
     Euler angles (radians)."""
     return np.radians(rpy_deg) * np.array([1.0, -1.0, -1.0])
 
 
 def rotations(
-    angles: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int, int], np.dtype[np.float64]]:
+    angles: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """(N, 3, 3) body-to-map rotations of (N, 3) roll/pitch/yaw (ZYX)."""
     # The columns taken one by one.
     c = np.cos(angles)
@@ -80,8 +81,8 @@ def rotations(
 
 
 def quaternions(
-    angles: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    angles: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """(N, 4) unit quaternions ``(x, y, z, w)`` of (N, 3) roll/pitch/yaw (ZYX)."""
     c = np.cos(angles / 2)
     s = np.sin(angles / 2)

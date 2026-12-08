@@ -74,6 +74,7 @@ from typing import (
 )
 
 import numpy as np
+import numpy.typing as npt
 
 from ..canvas import use_canvas
 from ..constants import FIXED_DELTA_SECONDS
@@ -621,7 +622,7 @@ class _SensorDevice:
             # keeps the rows as they come, whatever their float type.
             revolution = self._revolution.add(
                 timestamp,
-                cast("np.ndarray[tuple[int, int], np.dtype[np.float32]]", points),
+                cast("npt.NDArray[np.float32]", points),
             )
             if revolution is None:
                 return None

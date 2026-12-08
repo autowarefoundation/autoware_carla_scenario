@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
+import numpy.typing as npt
 
 from .constants import FIXED_DELTA_SECONDS
 from .rerun import RerunUnavailableError
@@ -277,9 +278,7 @@ def extract_sensors(recording: Path, sensors: Path) -> bool:
     return True
 
 
-def ego_tilt(
-    roll_deg: float, pitch_deg: float
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+def ego_tilt(roll_deg: float, pitch_deg: float) -> npt.NDArray[np.float64]:
     """The ego's rotation without its yaw, in the recording's right-handed
     frame, from CARLA's roll and pitch (degrees): the full rotation is the
     yaw-only one (``world/ego/pose``) times this.  CARLA's ``yaw * pitch *
@@ -362,9 +361,9 @@ class SensorRecorder:
         self,
         lidar_id: str,
         frame: int,
-        points_in_rig: np.ndarray[tuple[int, int], np.dtype[np.float32]],
-        rig_rotation: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-        rig_position: np.ndarray[tuple[int], np.dtype[np.float64]],
+        points_in_rig: npt.NDArray[np.float32],
+        rig_rotation: npt.NDArray[np.float64],
+        rig_position: npt.NDArray[np.float64],
     ) -> bool:
         """Write one sweep, ``[N, >=3]`` in the rig frame, at *frame*.
 

@@ -9,6 +9,7 @@ there; this module is pure numpy.
 from __future__ import annotations
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = [
     "_DISTANCE_BLOCK",
@@ -28,8 +29,8 @@ _DISTANCE_BLOCK = 1 << 20
 
 
 def _resample(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    points: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """*points* at :data:`_STATIONS` stations of equal arc length; a degenerate
     polyline repeats its first point."""
     s = np.concatenate(
@@ -42,12 +43,12 @@ def _resample(
 
 
 def _segment_distance(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    lines: np.ndarray[tuple[int, int, int], np.dtype[np.float64]],
+    points: npt.NDArray[np.float64],
+    lines: npt.NDArray[np.float64],
     block: int = _DISTANCE_BLOCK,
 ) -> tuple[
-    np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    np.ndarray[tuple[int, int], np.dtype[np.intp]],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.intp],
 ]:
     """Distance from each of ``[R, 2]`` *points* to each of ``[L, P, 2]``
     *lines*, and the segment it falls on.  To the segments, not the stations:
@@ -72,11 +73,11 @@ def _segment_distance(
 
 
 def _segment_distance_dense(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    lines: np.ndarray[tuple[int, int, int], np.dtype[np.float64]],
+    points: npt.NDArray[np.float64],
+    lines: npt.NDArray[np.float64],
 ) -> tuple[
-    np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    np.ndarray[tuple[int, int], np.dtype[np.intp]],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.intp],
 ]:
     """:func:`_segment_distance` for every point at once."""
     start, step = lines[:, :-1], np.diff(lines, axis=1)  # [L, S, 2]
@@ -89,8 +90,8 @@ def _segment_distance_dense(
 
 
 def _unit_tangents(
-    lines: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    lines: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """Unit tangents of ``[..., P, 2]`` polylines, by central differences."""
     tangent = np.gradient(lines, axis=-2)
     return tangent / np.maximum(np.linalg.norm(tangent, axis=-1, keepdims=True), 1e-9)

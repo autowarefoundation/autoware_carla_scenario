@@ -129,7 +129,9 @@ _SEEN = PerceptionFault()
 
 def _finite_rows(values: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
     """Which rows of the (N, K) *values* are finite throughout."""
-    return np.isfinite(values).all(axis=1)
+    # The ufunc's reduce, which ndarray.all() is: numpy < 2.3 types all()
+    # along an axis as a bool or an array.
+    return np.logical_and.reduce(np.isfinite(values), axis=1)
 
 
 @dataclass(frozen=True)

@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Dict, Tuple
 
 import numpy as np
+import numpy.typing as npt
 
 from .lidar_revolution import LidarRevolution
 from .lidar_spin import ray_times, spin_lidar_points
@@ -34,7 +35,7 @@ __all__ = [
     "spin_lidar_points",
 ]
 
-FloatPoints = np.ndarray[tuple[int, int], np.dtype[np.float32]]
+FloatPoints = npt.NDArray[np.float32]
 
 #: How a camera device takes its frames:
 #:

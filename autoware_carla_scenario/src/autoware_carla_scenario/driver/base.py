@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+import numpy.typing as npt
 
 from ..config_flags import check_flag
 from ..constants import FIXED_DELTA_SECONDS, tick_multiple
@@ -896,9 +897,9 @@ class EgoObservation:
 
     timestamp_us: int
     pose: Pose
-    linear_velocity: np.ndarray[tuple[int], np.dtype[np.float64]]
-    angular_velocity: np.ndarray[tuple[int], np.dtype[np.float64]]
-    linear_acceleration: np.ndarray[tuple[int], np.dtype[np.float64]]
+    linear_velocity: npt.NDArray[np.float64]
+    angular_velocity: npt.NDArray[np.float64]
+    linear_acceleration: npt.NDArray[np.float64]
     speed_mps: float
 
 
@@ -976,7 +977,7 @@ class BaseEgoDriverClient(ABC):
     def submit_route(
         self,
         timestamp_us: int,
-        waypoints_in_rig: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+        waypoints_in_rig: npt.NDArray[np.float64],
     ) -> None:
         """Send the route the ego should follow.
 

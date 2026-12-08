@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Tuple
 
 import numpy as np
+import numpy.typing as npt
 
 from ..carla_release import default_max_steer_angle_deg, default_steer_exponent
 from ..utils.powertrain import ChaosPowertrain, follow_wheel_grip
@@ -690,9 +691,9 @@ class VehicleCommand:
 
 
 def plan_velocities(
-    positions: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    positions: npt.NDArray[np.float64],
     timestamps_us: List[int],
-    base: np.ndarray[tuple[int], np.dtype[np.float64]],
+    base: npt.NDArray[np.float64],
     base_time_us: int,
     velocity_smoothing_window: int,
     enable_force_stop: bool,
@@ -1497,9 +1498,7 @@ class TrajectoryFollower:
             )
         )
 
-    def _pursued(
-        self, points: np.ndarray[tuple[int, int], np.dtype[np.float64]]
-    ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    def _pursued(self, points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """*points* (the plan in the rig frame) seen from where pure pursuit
         steers from (:attr:`_pursuit_origin_m` along the rig's axis)."""
         if self._pursuit_origin_m == 0.0 or points.shape[0] == 0:
@@ -1510,8 +1509,8 @@ class TrajectoryFollower:
 
     @staticmethod
     def _lookahead_point(
-        points: np.ndarray[tuple[int, int], np.dtype[np.float64]], lookahead_m: float
-    ) -> Optional[np.ndarray[tuple[int], np.dtype[np.float64]]]:
+        points: npt.NDArray[np.float64], lookahead_m: float
+    ) -> Optional[npt.NDArray[np.float64]]:
         """Return the first plan point at least *lookahead_m* ahead of the rig origin.
 
         Falls back to the farthest point when the plan is shorter than the lookahead,
@@ -1534,7 +1533,7 @@ class TrajectoryFollower:
 
     def _lateral(
         self,
-        target: np.ndarray[tuple[int], np.dtype[np.float64]],
+        target: npt.NDArray[np.float64],
         speed_mps: float,
         dt_s: float,
         yaw_rate_rps: Optional[float],
@@ -2324,7 +2323,7 @@ def _reference(
     return speed, acceleration, float(np.interp(now_s, times_s, arc)) - along
 
 
-def _reach_m(points: np.ndarray[tuple[int, int], np.dtype[np.float64]]) -> float:
+def _reach_m(points: npt.NDArray[np.float64]) -> float:
     """How far a plan's ``(N, 3)`` rig-frame points get from the vehicle."""
     if len(points) == 0:
         return 0.0

@@ -13,13 +13,14 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = ["ray_times", "spin_lidar_points", "steady_revolution_start"]
 
 
 def ray_times(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float32]], period: float
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+    points: npt.NDArray[np.float32], period: float
+) -> npt.NDArray[np.float64]:
     """Seconds after a revolution's start a turning sensor fires each point's ray.
 
     hilspy dates the ray of azimuth ``atan2(y, x)`` (CARLA's sensor frame,
@@ -73,12 +74,12 @@ def steady_revolution_start(
 
 
 def spin_lidar_points(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float32]],
-    measured: np.ndarray[tuple[int], np.dtype[np.float64]],
-    motion: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    points: npt.NDArray[np.float32],
+    measured: npt.NDArray[np.float64],
+    motion: npt.NDArray[np.float64],
     timestamp: float,
-    rays: np.ndarray[tuple[int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float32]]:
+    rays: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float32]:
     """Re-observe a revolution's points as a spinning sensor would have seen them.
 
     CARLA casts each tick's arc at once, from where the sensor was then

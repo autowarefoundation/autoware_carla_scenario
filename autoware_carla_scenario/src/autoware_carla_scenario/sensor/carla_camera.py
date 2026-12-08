@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple, Union, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from ..constants import FIXED_DELTA_SECONDS
 from .base import (
@@ -426,9 +427,7 @@ class CarlaCameraSensor(CameraSensorBase):
         ticks, rounded up."""
         return self._interval_ticks
 
-    def latest_image(
-        self, frame: int
-    ) -> Optional[Tuple[int, np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]]]:
+    def latest_image(self, frame: int) -> Optional[Tuple[int, npt.NDArray[np.uint8]]]:
         """The newest frame as of simulator frame *frame*: ``(the frame it was
         rendered on, HxWx3 BGR pixels)``.
 
@@ -488,7 +487,7 @@ class CarlaCameraSensor(CameraSensorBase):
 
     def get_image(
         self,
-    ) -> Optional[np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]]:
+    ) -> Optional[npt.NDArray[np.uint8]]:
         """Return the *newest* captured frame as an HxWx3 BGR NumPy array.
 
         Frames arrive asynchronously into a bounded FIFO, and at the default
@@ -520,7 +519,7 @@ class CarlaCameraSensor(CameraSensorBase):
 
 def _bgr(
     image: "carla.Image",
-) -> np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]:
+) -> npt.NDArray[np.uint8]:
     """*image*'s pixels as an HxWx3 BGR array (CARLA's BGRA, alpha dropped)."""
     # raw_data supports the buffer protocol, which its stub does not say.
     array = np.frombuffer(cast(Any, image.raw_data), dtype=np.uint8)
