@@ -386,6 +386,19 @@ def test_a_missing_relative_xodr_path_names_the_directory(
     assert "relative path" in message
 
 
+def test_a_home_relative_xodr_path_is_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "~" is expanded, as serve_map and the served maps directory expand it.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "m.xodr").write_text("<OpenDRIVE/>")
+    served = _mini_carla_xodr(BACKEND_MINI_CARLA, "Map", Path("~/m.xodr"), None)
+    assert served == tmp_path / "m.xodr"
+    with pytest.raises(FileNotFoundError, match="xodr_path") as raised:
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "Map", Path("~/missing.xodr"), None)
+    assert str((tmp_path / "missing.xodr").resolve()) in str(raised.value)
+
+
 def test_the_queue_refuses_a_missing_xodr_path(tmp_path: Path) -> None:
     from autoware_carla_scenario.scenario_queue import ScenarioQueue
 
@@ -413,7 +426,7 @@ def test_serve_map_refuses_a_missing_file(tmp_path: Path) -> None:
     missing = tmp_path / "missing.xodr"
     with pytest.raises(FileNotFoundError, match="xodr_path") as raised:
         manager.serve_map("NishishinjukuMap", str(missing))
-    assert str(missing) in str(raised.value)
+    assert str(missing.resolve()) in str(raised.value)
     assert manager._maps == {}
 
 

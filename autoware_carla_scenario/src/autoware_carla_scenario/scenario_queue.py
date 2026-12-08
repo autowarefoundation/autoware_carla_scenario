@@ -95,14 +95,20 @@ def _mini_carla_xodr(
         return None
     if map_name is None or xodr_path is None:
         return None
+    # Expanded as serve_map and the served maps directory expand it.
+    xodr_path = xodr_path.expanduser()
     if not xodr_path.is_file():
-        message = (
-            f"xodr_path is not an existing file: {xodr_path.resolve()} "
-            f"(mini_carla would serve it as the map {map_name!r})"
-        )
-        if not xodr_path.is_absolute():
-            # Where it was looked for, and the default it fell back to.
-            message += ". " + missing_map_file("OpenDRIVE", xodr_path, "xodr_path")
+        # The framework's missing-map message (as MapManager's on CARLA),
+        # behind the key; a relative path also gets where it resolves to.
+        if xodr_path.is_absolute():
+            message = "xodr_path: " + missing_map_file(
+                "OpenDRIVE", xodr_path.resolve(), "xodr_path"
+            )
+        else:
+            message = "xodr_path: " + missing_map_file(
+                "OpenDRIVE", xodr_path, "xodr_path"
+            )
+            message += f"; it resolves to {xodr_path.resolve()}"
         raise FileNotFoundError(message)
     return xodr_path
 
