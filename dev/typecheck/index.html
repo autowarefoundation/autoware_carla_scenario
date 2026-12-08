@@ -5293,9 +5293,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-401 of the package's 543
-modules (74%; about 137,900 of
-229,000 lines) are <code>CHECKED</code>: the kinematics, the
+402 of the package's 544
+modules (74%; about 138,400 of
+229,700 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5508,7 +5508,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 401 CHECKED modules</summary>
+<summary>The 402 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -6212,6 +6212,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>ego_base_link</code></td>
 <td>Where the running scenario's ego has its <code>base_link</code>, as the run uses it.</td>
+</tr>
+<tr>
+<td><code>ego_localization</code></td>
+<td>Where the running ego's stack believes the ego is, and how far that is off.</td>
 </tr>
 <tr>
 <td><code>ego_plan</code></td>

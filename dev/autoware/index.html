@@ -2693,6 +2693,13 @@ itself. The node also reports an unchanged command again every second, so that a
 scenario started over learns the command in force; the entity applies a command
 only when it differs from the last one it applied in this attempt, so indicators
 a scenario set (<code>TurnIndicatorAction</code>) stay until Autoware asks for others.</p>
+<p>So does Autoware's localization estimate. <code>scenario_bridge</code> forwards
+<code>/localization/kinematic_state</code> (<code>nav_msgs/Odometry</code>, its <code>localization_topic</code>
+parameter; empty turns it off) with the bridge's <code>ReportLocalization</code>, at most
+one estimate every <code>localization_report_period_s</code> of their stamps (0.05 s, a
+tick at 20 Hz; 0 forwards every one). The entity records the newest with every
+tick, and the run's localization metrics compare it with where the ego really
+was at the estimate's stamp (<a href="../metrics/#localization">Localization</a>).</p>
 <p>The route Autoware is given is the scenario's: the goal and, when the scenario
 names them (a <code>RoutingAction</code>'s waypoints, or the route it asserts), the
 waypoints on the way there, in order. <code>scenario_bridge</code> puts both in the
@@ -3034,7 +3041,8 @@ is checked the same way.</p>
 <p><code>timeout_s</code> is still accepted but deprecated: it never had an effect, and
 setting it only logs a warning. The <code>scenario_bridge</code> node's RPC timeouts are
 its own ROS parameters, <code>rpc_timeout_s</code> (5 s, <code>ReportReadiness</code>) and
-<code>mission_poll_timeout_s</code> (1 s, <code>GetMission</code> and <code>ReportTurnIndicators</code>): set
+<code>mission_poll_timeout_s</code> (1 s, <code>GetMission</code>, <code>ReportTurnIndicators</code> and
+<code>ReportLocalization</code>): set
 them in <code>autoware.launcher.bridge_parameters</code>, or on the node you start
 yourself.</p>
 <p><code>autoware.launcher</code> is checked the same way. It holds the keys of both launcher
@@ -3606,7 +3614,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 7, 2026 12:44:23 UTC"><span class="timeago" datetime="2026-12-07T12:44:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 7, 2026 12:44:23 UTC">2026-12-07</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 12:37:33 UTC"><span class="timeago" datetime="2026-12-08T12:37:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 12:37:33 UTC">2026-12-08</span>
   </span>
 
     
