@@ -199,6 +199,43 @@ class TestSpawning:
         entity.destroy()
         second.destroy.assert_called_once()
 
+    def test_a_destroy_that_raises_still_forgets_the_walker(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The server gone, the walker's destroy() raises: the handle is
+        forgotten all the same (its walker AI released first), so the next
+        spawn() spawns rather than raising again (#3119)."""
+        from autoware_carla_scenario.entity import pedestrian_entity
+
+        order = MagicMock()
+        monkeypatch.setattr(
+            pedestrian_entity, "_release_walker_ai", order.release_walker_ai
+        )
+        dead = MagicMock(name="dead")
+        dead.destroy.side_effect = RuntimeError("rpc: timeout (server gone)")
+        order.attach_mock(dead.destroy, "destroy")
+        entity = PedestrianEntity(
+            PedestrianEntityConfig(
+                role_name="walker1",
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=1.0, y=2.0, z=0.0))
+                ),
+            )
+        )
+        entity._walker = dead
+        with pytest.raises(RuntimeError, match="server gone"):
+            entity.destroy()
+        assert entity.actor is None
+        assert [c[0] for c in order.mock_calls] == ["release_walker_ai", "destroy"]
+
+        world = MagicMock()
+        world.get_blueprint_library.return_value.find.return_value = MagicMock()
+        fresh = MagicMock(name="fresh")
+        world.try_spawn_actor.return_value = fresh
+        assert entity.spawn(world) is fresh
+        world.try_spawn_actor.assert_called_once()
+        dead.destroy.assert_called_once()
+
     def test_a_spawn_refused_in_the_kerb_is_tried_higher(self) -> None:
         """A walker at the roadside starts inside the kerb unless it is lifted clear."""
         world = MagicMock()
