@@ -35,6 +35,18 @@ RELATIVE_IMPACT_SPEED_KMH: str = "relative_impact_speed_kmh"
 SPEED_REDUCTION_KMH: str = "speed_reduction_kmh"
 IMPACT_LOCATION_PCT: str = "impact_location_pct"
 IMPACT_FACE: str = "impact_face"
+LOCALIZATION_ERROR_M: str = "localization_error_m"
+LOCALIZATION_LATERAL_ERROR_M: str = "localization_lateral_error_m"
+LOCALIZATION_LONGITUDINAL_ERROR_M: str = "localization_longitudinal_error_m"
+LOCALIZATION_YAW_ERROR_DEG: str = "localization_yaw_error_deg"
+LOCALIZATION_AGE_S: str = "localization_age_s"
+LOCALIZATION_METRICS: Tuple[str, str, str, str, str] = (
+    "localization_error_m",
+    "localization_lateral_error_m",
+    "localization_longitudinal_error_m",
+    "localization_yaw_error_deg",
+    "localization_age_s",
+)
 IMPACT_FACE_FRONT: float = 1.0
 IMPACT_FACE_REAR: float = 2.0
 IMPACT_FACE_LEFT: float = 3.0
@@ -291,6 +303,52 @@ BUILT_IN_METRICS: Dict[str, Metric] = {
         text="The face of the ego hit at its first impact: 1 front, 2 "
         "rear, 3 left, 4 right; unread until it hits a road user",
         aggregation="last",
+    ),
+    LOCALIZATION_ERROR_M: Metric(
+        LOCALIZATION_ERROR_M,
+        _acs_unread,
+        title="Localization error",
+        unit="m",
+        text="How far the ego's stack's localization estimate puts its "
+        "base_link from where it was at the estimate's stamp, "
+        "horizontally; unread without an estimate",
+        aggregation="max",
+    ),
+    LOCALIZATION_LATERAL_ERROR_M: Metric(
+        LOCALIZATION_LATERAL_ERROR_M,
+        _acs_unread,
+        title="Localization error (lateral)",
+        unit="m",
+        text="The localization error across the ego's heading; unread "
+        "without an estimate",
+        aggregation="max",
+    ),
+    LOCALIZATION_LONGITUDINAL_ERROR_M: Metric(
+        LOCALIZATION_LONGITUDINAL_ERROR_M,
+        _acs_unread,
+        title="Localization error (longitudinal)",
+        unit="m",
+        text="The localization error along the ego's heading; unread "
+        "without an estimate",
+        aggregation="max",
+    ),
+    LOCALIZATION_YAW_ERROR_DEG: Metric(
+        LOCALIZATION_YAW_ERROR_DEG,
+        _acs_unread,
+        title="Localization error (heading)",
+        unit="deg",
+        text="How far the estimated heading is from the ego's at the "
+        "estimate's stamp; unread without an estimate",
+        aggregation="max",
+    ),
+    LOCALIZATION_AGE_S: Metric(
+        LOCALIZATION_AGE_S,
+        _acs_unread,
+        title="Localization age",
+        unit="s",
+        text="How old the newest localization estimate is: the frame's "
+        "simulated time less its stamp; unread before the first",
+        aggregation="max",
     ),
     CRIME_TTC_S: Metric(
         CRIME_TTC_S,

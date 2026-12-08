@@ -28,6 +28,9 @@ class BridgePose:
     position: Vector3
     rotation: Quaternion
 
+    def yaw(self) -> float:
+        raise NotImplementedError()
+
     def moved_forward(self, distance: float) -> BridgePose:
         raise NotImplementedError()
 

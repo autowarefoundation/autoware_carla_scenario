@@ -40,6 +40,7 @@ import json
 import logging
 import math
 import importlib.util
+import itertools
 import os
 import signal
 import sys
@@ -5266,33 +5267,84 @@ def client_environment(ref: str) -> dict[str, str]:
     return env
 
 
-def _configured_backend(scenario: str | None, overrides: list[str]) -> str:
-    """``server.backend`` of *scenario* (the default one when ``None``)
-    composed with the command line's *overrides*; when they do not compose,
-    the one they set (``server.backend=`` or ``server=``), else ``carla``
-    (the run reports what is wrong itself)."""
-    plain = _plain_overrides(overrides)
+def _composed_backend(overrides: list[str]) -> str:
+    """``server.backend`` of the config composed with *overrides*; raises
+    what composing (or reading the setting) raises."""
     try:
         GlobalHydra.instance().clear()
         with initialize_config_dir(config_dir=str(_CONF_DIR), version_base=None):
-            cfg = compose(
-                config_name="config",
-                overrides=(
-                    [f"scenario={scenario}", *plain] if scenario is not None else plain
-                ),
-            )
+            cfg = compose(config_name="config", overrides=overrides)
         return server_backend(cfg)
-    except Exception:  # noqa: BLE001 -- the run reports it
-        # A sweep's overrides (seed=1,2) do not compose: what the command
-        # line says itself, then.
-        logger.debug("Cannot read server.backend", exc_info=True)
-        for arg in reversed(plain):
-            name, _, value = arg.lstrip("+").partition("=")
-            if name in ("server.backend", "server") and value in BACKENDS:
-                return value
-        return BACKEND_CARLA
     finally:
         GlobalHydra.instance().clear()
+
+
+#: What decides a run's ``server.backend``: a sweep over one of these may
+#: give its cases different backends.
+_BACKEND_KEYS = ("scenario", "server", "server.backend")
+
+
+def _swept_backends(overrides: list[str]) -> set[str] | None:
+    """The ``server.backend`` values of the cases *overrides*' sweeps make
+    (#3114): the config composed with the sweeps over what does not decide
+    the backend (``seed=1,2``) left out, once per value of those over what
+    does (``scenario``, ``server``, ``server.backend``).  ``None`` when the
+    overrides do not parse, a sweep over a deciding key cannot be listed,
+    or a case does not compose."""
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    try:
+        parsed = OverridesParser.create().parse_overrides(overrides)
+        # One list of choices per override kept, in the command line's order
+        # (the last of a repeated key wins, as in Hydra's own cases).
+        slots: list[list[str]] = []
+        for text, override in zip(overrides, parsed):
+            if not override.is_sweep_override():
+                slots.append([text])
+            elif override.key_or_group in _BACKEND_KEYS:
+                key = override.get_key_element()
+                slots.append(
+                    [f"{key}={value}" for value in override.sweep_string_iterator()]
+                )
+        backends: set[str] = set()
+        for case in itertools.product(*slots):
+            backends.add(_composed_backend(list(case)))
+            if len(backends) > 1:
+                break  # The cases differ: no need to compose the rest.
+        return backends
+    except Exception:  # noqa: BLE001 -- the run reports it
+        logger.debug("Cannot read server.backend of the sweep", exc_info=True)
+        return None
+
+
+def _configured_backend(scenario: str | None, overrides: list[str]) -> str:
+    """``server.backend`` of *scenario* (the default one when ``None``)
+    composed with the command line's *overrides*.
+
+    A sweep (``seed=1,2``) does not compose: its cases' backend then, the
+    config composed without the sweeps that do not decide it, and once per
+    value of those that do (``server=carla,mini_carla``, ``scenario=a,b``)
+    when they agree (#3114).  Otherwise what the command line sets itself
+    (``server.backend=`` or ``server=``), else ``carla`` (the run reports
+    what is wrong itself)."""
+    plain = _plain_overrides(overrides)
+    given = [f"scenario={scenario}", *plain] if scenario is not None else plain
+    try:
+        return _composed_backend(given)
+    except Exception:  # noqa: BLE001 -- the run reports it
+        logger.debug("Cannot read server.backend", exc_info=True)
+    backends = _swept_backends(given)
+    if backends is not None and len(backends) == 1:
+        return backends.pop()
+    # Cases on different backends, or overrides that do not compose: what
+    # the command line says itself.
+    for arg in reversed(plain):
+        name, _, value = arg.lstrip("+").partition("=")
+        if name in ("server.backend", "server") and value in BACKENDS:
+            return value
+    return BACKEND_CARLA
 
 
 def _select_backend_client(scenario: str | None, overrides: list[str]) -> None:

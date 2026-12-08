@@ -15,6 +15,7 @@ what lets a test say when Autoware accepted or rejected a request.
 from __future__ import annotations
 
 import importlib
+import math
 import logging
 import sys
 import time
@@ -286,6 +287,8 @@ def _fake_ros_modules() -> dict[str, types.ModuleType]:
             Pose=_Pose,
             PoseWithCovarianceStamped=_PoseWithCovarianceStamped,
         ),
+        "nav_msgs": _module("nav_msgs"),
+        "nav_msgs.msg": _module("nav_msgs.msg", Odometry=object),
     }
 
 
@@ -1819,3 +1822,38 @@ def test_ready_waits_out_the_transition_and_a_fallback_engages_again(
     _tick_until(node, lambda: _watching_now(node))
     assert bridge.is_ready()
     assert len(engage) == 2
+
+
+def test_autoware_s_localization_reaches_the_scenario(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    """``/localization/kinematic_state`` goes over with its stamp, the
+    quaternion turned from ROS's xyzw to the wire's wxyz."""
+    node = _node(node_module, bridge, localization_report_period_s=0.0)
+    try:
+        half = 0.25  # half of a 0.5 rad heading
+        msg = SimpleNamespace(
+            header=SimpleNamespace(stamp=SimpleNamespace(sec=12, nanosec=500_000_000)),
+            pose=SimpleNamespace(
+                pose=SimpleNamespace(
+                    position=SimpleNamespace(x=1.0, y=2.0, z=3.0),
+                    orientation=SimpleNamespace(
+                        x=0.0, y=0.0, z=math.sin(half), w=math.cos(half)
+                    ),
+                )
+            ),
+        )
+        node._on_localization(msg)  # noqa: SLF001
+    finally:
+        node.destroy_node()
+
+    report = bridge.latest_localization()
+    assert report is not None
+    assert report.stamp_s == pytest.approx(12.5)
+    assert (report.pose.position.x, report.pose.position.y, report.pose.position.z) == (
+        1.0,
+        2.0,
+        3.0,
+    )
+    assert report.pose.rotation.w == pytest.approx(math.cos(0.25))
+    assert report.pose.rotation.z == pytest.approx(math.sin(0.25))

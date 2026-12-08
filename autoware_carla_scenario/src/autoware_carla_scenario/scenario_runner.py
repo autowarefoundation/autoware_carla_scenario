@@ -58,6 +58,7 @@ from .coordinate.transform import _clear_clamped_s_warnings, to_opendrive
 from .entity.vehicle_entity import _clear_entry_speeds, _set_warmup_done
 from .entity_role import canonical_role_name
 from .ego_base_link import clear_ego_base_link
+from .ego_localization import clear_ego_localization
 from .scenario_base import BaseScenario
 from .signals.registry import clear_signal_controllers
 from .run_timeout import check_run_timeout
@@ -1963,8 +1964,10 @@ class ScenarioRunner:
         # again in this run's log.
         _clear_clamped_s_warnings()
         # And where the last run's ego had its base_link: this run's ego says
-        # where its own is when its scenario starts.
+        # where its own is when its scenario starts.  Nor is its stack's
+        # localization estimate this run's.
         clear_ego_base_link()
+        clear_ego_localization()
 
         # The ego is built before the cleanup, not after it: an entity that
         # attaches to an actor someone else spawned has to be able to say so
@@ -2656,7 +2659,10 @@ class ScenarioRunner:
             # The ego's base_link was this run's: the ego forgets it in its
             # on_scenario_end, which may have failed before it did.  Right
             # here, before any later step of the cleanup can raise past it.
+            # So is its stack's localization estimate, which the frames the
+            # metrics are judged on hold already.
             clear_ego_base_link()
+            clear_ego_localization()
 
             # Stop and destroy the sensors the conditions started listening,
             # through their own handles, while the world is still the run's:

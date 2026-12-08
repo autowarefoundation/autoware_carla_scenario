@@ -1329,3 +1329,37 @@ class TestReRouting:
         entity.set_mission(None, _GOAL)
 
         assert "reroute" not in bridge.calls
+
+
+def test_the_stack_s_localization_is_published_in_carla_s_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The map-frame estimate the stack reports is published every tick in
+    CARLA's frame, with the base_link offset, for the metric frames."""
+    from types import SimpleNamespace
+
+    from autoware_carla_scenario.ego_localization import ego_localization
+
+    monkeypatch.setattr(
+        "autoware_carla_scenario.entity.bridged_ego.MapManager.get_instance",
+        lambda: SimpleNamespace(mgrs_offset=(100.0, 200.0), z_offset=5.0),
+    )
+    bridge = FakeAutowareBridge()
+    entity, world = _ready_entity(bridge, base_link_offset_m=-1.4)
+    entity.on_tick(world, 0.0)
+    assert ego_localization() is None  # nothing reported yet
+
+    # Map (110, 197), heading +30 deg (to the left, right-handed).
+    bridge.report_localization(
+        12.5, BridgePose.from_yaw(x=110.0, y=197.0, z=6.0, yaw=math.radians(30.0))
+    )
+    entity.on_tick(world, 0.05)
+    estimate = ego_localization()
+    assert estimate is not None
+    assert estimate.stamp_s == 12.5
+    assert (estimate.x, estimate.y, estimate.z) == pytest.approx((10.0, 3.0, 1.0))
+    assert estimate.yaw == pytest.approx(-30.0)  # CARLA's is left-handed
+    assert estimate.base_link_offset_m == pytest.approx(-1.4)
+
+    entity.on_scenario_end(world)
+    assert ego_localization() is None

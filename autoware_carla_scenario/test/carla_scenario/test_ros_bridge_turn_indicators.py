@@ -179,6 +179,7 @@ def test_client_keeps_its_public_names() -> None:
         "ScenarioBridgeClient",
         "Mission",
         "TurnIndicatorForwarder",
+        "LocalizationForwarder",
     ]
     assert issubclass(TurnIndicatorForwarder, _turn_indicators.TurnIndicatorGate)
     assert TurnIndicatorForwarder.NO_COMMAND == _OldTurnIndicatorForwarder.NO_COMMAND
