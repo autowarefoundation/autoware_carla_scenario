@@ -505,6 +505,39 @@ def test_undefined_names_and_syntax_errors_name_their_field() -> None:
     assert not any(".params." in path for path, _ in errors)
 
 
+def test_a_failing_expression_leaves_its_siblings_substituted() -> None:
+    # Only the expression that does not evaluate is kept as written: a valid
+    # one beside it in the same params is not reported as a word (#3106).
+    # Its route_vertices, an expression text, stays valid beside it.
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["actions"][1]["params"]["speed_ms"] = "${10 / (vut_speed_kmh - 50)}"
+
+    errors = _issues(_with(mutate))
+    assert [path for path, _ in errors] == ["actions[1].speed_ms"], errors
+    assert errors[0][1].startswith("At the defaults: ")
+    assert "divides by zero" in errors[0][1]
+
+
+def test_not_strict_substitutes_a_mapping_item_by_item() -> None:
+    document = ScenarioDocument.model_validate(yaml.safe_load(ROUTED))
+    document.actions = []
+    raw = document.model_dump(mode="python", by_alias=True)
+    raw["assertions"]["pass"][0]["params"] = {
+        "value": "${run_up_s}",
+        "nested": {"bad": "${1 / 0}", "good": "${run_up_s * 2}"},
+        "listed": ["${nope}", "${run_up_s + 1}", "at ${run_up_s}"],
+    }
+    document = ScenarioDocument.model_validate(raw)
+    params = resolve_document(document, strict=False).assertions.pass_conditions[0]
+    assert params.params == {
+        "value": 6,
+        "nested": {"bad": "${1 / 0}", "good": 12},
+        "listed": ["${nope}", 7, "at 6"],
+    }
+    with pytest.raises(ExpressionError):
+        resolve_document(document)
+
+
 def test_a_division_by_zero_at_a_grid_point_is_named_with_its_values() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         raw["actions"][1]["params"]["speed_ms"] = "${10 / (vut_speed_kmh - 40)}"
@@ -875,6 +908,33 @@ def test_a_route_bound_min_above_max_is_named_with_its_grid_point() -> None:
     raw["route"]["segments"][0]["length"]["max"] = 60
     errors = _issues(ScenarioDocument.model_validate(raw))
     assert any(m.startswith("At vut_speed_kmh=54") for _, m in errors), errors
+
+
+def test_a_route_bound_its_field_refuses_is_named_without_the_segment_kind() -> None:
+    # Pydantic puts the segment union's tag ("lane", "junction") in the
+    # error's loc; the issue names the field as every other check does (#3106).
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][0]["length"]["min"] = "${20 - vut_speed_kmh}"
+    raw["route"]["segments"][1] = {
+        "kind": "junction",
+        "paths": [
+            {
+                "approach": "left",
+                "turn": "straight",
+                "before": {"max": "${vut_speed_kmh - 30}"},
+            }
+        ],
+    }
+    errors = _issues(ScenarioDocument.model_validate(raw))
+    assert (
+        "route.segments[0].length.min",
+        "At the defaults: Input should be greater than or equal to 0.",
+    ) in errors
+    assert (
+        "route.segments[1].paths[0].before.max",
+        "At the defaults: Input should be greater than 0.",
+    ) in errors
+    assert not any(".lane." in path or ".junction." in path for path, _ in errors)
 
 
 def test_a_route_expression_naming_no_parameter_is_an_error() -> None:
