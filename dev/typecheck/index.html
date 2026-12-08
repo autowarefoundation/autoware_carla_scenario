@@ -5277,9 +5277,9 @@ typecheck/library.py when the docs are built
 lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
-397 of the package's 539
-modules (74%; about 137,200 of
-228,200 lines) are <code>CHECKED</code>: the kinematics, the
+398 of the package's 540
+modules (74%; about 137,500 of
+228,300 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -5430,7 +5430,13 @@ with Lanelet2's routing graph, and re-exports it), the NumPy maths of the
 Autoware lateral controller -- the MPC's zero-order-hold table lookup and
 three-point curvature, the trajectory optimiser's kinematic model, its RK4
 step and their finite-difference Jacobians (<code>driver._autoware_lateral_numerics</code>;
-not <code>driver.autoware_lateral</code>, which imports scipy, and re-exports them), the file names of a driver policy's map set and the
+not <code>driver.autoware_lateral</code>, which imports scipy, and re-exports them), the
+session, mission and readiness state of the gRPC Autoware bridge -- the
+mission <code>GetMission</code> serves and its version, the session each start draws,
+the latched readiness with its refusal of another session's report, the newest
+turn-indicator command, behind their lock (<code>autoware_bridge._session_state</code>;
+not <code>autoware_bridge.grpc_server</code>, which imports grpc, and holds it and
+delegates to it), the file names of a driver policy's map set and the
 id it is written under (<code>driver.hdmap_files</code>, #1728; <code>driver.hdmap_export</code>,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which <code>vehicles</code> entry of <code>environment.rules</code> a vehicle follows
@@ -5472,7 +5478,7 @@ the parts of the tooling around a run that need nothing Codon lacks. A checked p
 a checked package only re-exports</em> below). Each checked module is listed here
 with the first paragraph of its docstring:</p>
 <details class="note">
-<summary>The 397 CHECKED modules</summary>
+<summary>The 398 CHECKED modules</summary>
 <table>
 <thead>
 <tr>
@@ -5756,6 +5762,10 @@ with the first paragraph of its docstring:</p>
 <tr>
 <td><code>autoware_bridge._proto</code></td>
 <td>Generated protobuf modules for the <code>AutowareBridge</code> contract.</td>
+</tr>
+<tr>
+<td><code>autoware_bridge._session_state</code></td>
+<td>The session, mission and readiness state of the gRPC Autoware bridge.</td>
 </tr>
 <tr>
 <td><code>autoware_bridge.base</code></td>
@@ -7361,7 +7371,7 @@ the first:</p>
 <li><code>authoring.wheelhouse</code>: imports jinja2, packaging.specifiers (which the packaging model does not declare), tomllib, tomli and, at module level, <code>ThreadPoolExecutor</code> from concurrent.futures; its requirements pinning is checked as authoring.requirements_pin</li>
 <li><code>autoware_bridge._proto.autoware_bridge_pb2</code>: imports google.protobuf</li>
 <li><code>autoware_bridge._proto.autoware_bridge_pb2_grpc</code>: imports grpc</li>
-<li><code>autoware_bridge.grpc_server</code>: imports grpc, concurrent.futures</li>
+<li><code>autoware_bridge.grpc_server</code>: imports grpc, concurrent.futures; its session, mission and readiness state -- the mission <code>GetMission</code> serves and its version, the session each start() draws, the latched readiness with its refusal of another session's report, and the newest turn-indicator command, behind their lock (<code>BridgeSessionState</code>) -- is the checked autoware_bridge._session_state's, which it holds and delegates to</li>
 <li><code>autoware_bridge.ros_bridge.__main__</code>: runs the scenario_bridge node: imports autoware_bridge.ros_bridge.node (rclpy), which is neither checked nor modelled</li>
 <li><code>autoware_bridge.ros_bridge.client</code>: imports grpc</li>
 <li><code>autoware_bridge.ros_bridge.node</code>: imports rclpy, autoware_adapi_v1_msgs, autoware_vehicle_msgs, geometry_msgs, grpc</li>
@@ -7784,9 +7794,9 @@ annotation of the value it takes:</p>
 <a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>    <span class="n">_acs_value</span><span class="p">(</span><span class="n">ScenarioRunner</span><span class="p">)</span><span class="o">.</span><span class="n">xodr_path</span> <span class="o">=</span> <span class="n">_acs_value</span><span class="p">(</span><span class="n">Optional</span><span class="p">[</span><span class="n">Path</span><span class="p">])</span>
 </code></pre></div>
 <p>An error is reported at its line, through <code>&lt;library check:
-ScenarioRunner.xodr_path (setter)&gt;</code>. That is 3 assignments, for the 3
-setters of 2 modules (<code>scenario_base</code> and <code>scenario_runner</code>), at the time of
-writing; none failed when it came in. A deleter is not called. The scenario
+ScenarioRunner.xodr_path (setter)&gt;</code>. That is 4 assignments, for the 4
+setters of 3 modules (<code>scenario_base</code>, <code>scenario_runner</code> and
+<code>autoware_bridge._session_state</code>), at the time of writing; none failed when it came in. A deleter is not called. The scenario
 check appends the same calls to a scenario's own modules (#197), so a setter
 of a scenario nothing assigns is compiled too.</p>
 <h3 id="checked-modules-and-the-model">Checked modules and the model<a class="headerlink" href="#checked-modules-and-the-model" title="Permanent link">&para;</a></h3>
@@ -9658,7 +9668,7 @@ module too (<code>SetSpeedAction</code>'s default <code>SpeedCondition</code> fr
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 7, 2026 12:44:23 UTC"><span class="timeago" datetime="2026-12-07T12:44:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 7, 2026 12:44:23 UTC">2026-12-07</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 03:12:59 UTC"><span class="timeago" datetime="2026-12-08T03:12:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 03:12:59 UTC">2026-12-08</span>
   </span>
 
     
