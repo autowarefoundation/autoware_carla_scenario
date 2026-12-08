@@ -742,8 +742,8 @@ class PedestrianEntity(WalkedEntity):
             blueprint.set_attribute("is_invincible", "false")
         old_id = int(walker.id)
         _release_walker_ai(walker)
+        self._walker = None  # Forgotten even if the destroy raises (#3119).
         walker.destroy()
-        self._walker = None
         revived: "Optional[carla.Actor]" = None
         for lift in (0.0,) + _SPAWN_LIFTS_M:
             spot = carla.Transform(
