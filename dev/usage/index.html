@@ -4914,9 +4914,10 @@ plan, <code>sweep_plan.json</code>, into the sweep directory (<code>hydra.sweep.
 case's job directory and overrides. <code>scenario-gate</code> counts a planned case
 that left no gate record, no marker and no result as one that never ran, so
 a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. A sweep
-run again into the same directory (with <code>--resume-from</code> too) merges its plan
-into the one there, keeping the cases it skips. Each entry records when it
-was planned, and a marker, record or result older than that is an earlier
+run again into the same directory replaces the plan there; with
+<code>--resume-from</code> it keeps the entries of the cases it skips and, like a sweep
+without it, drops every other earlier case (#3146). Each entry records when
+it was planned, and a marker, record or result older than that is an earlier
 sweep's: a case the rerun never reached counts as never run (#2922). The
 time is the plan file's, on the file system's clock; a clock stepping back,
 or a file system whose clients set the times (NFS with skew, Lustre), can
@@ -8362,7 +8363,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 20:49:13 UTC"><span class="timeago" datetime="2026-12-08T20:49:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 20:49:13 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 21:12:42 UTC"><span class="timeago" datetime="2026-12-08T21:12:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 21:12:42 UTC">2026-12-08</span>
   </span>
 
     
