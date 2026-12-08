@@ -7,13 +7,17 @@ integer can hand a config validator ``10**400``: ``float()`` and
 A validator that refuses such a value with its keyed ``ValueError`` shows it
 through :func:`shown`, which never raises (#1652); one that knows it holds
 such an integer shows it through :func:`huge_integer` (``hils.config`` does).
+
+And a text as a page shows it (:func:`display_text`): a file name that is not
+UTF-8, with its lone surrogates replaced, which both web applications, the
+viewer and the editor, show through it (#2767), neither importing the other.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-__all__ = ["huge_integer", "shown"]
+__all__ = ["display_text", "huge_integer", "shown"]
 
 
 def shown(value: Any) -> str:
@@ -49,3 +53,17 @@ def huge_integer(value: int) -> str:
     else:
         bits = magnitude.bit_length()
     return f"an integer of about {sign}10**{int(bits * 0.30103)}"
+
+
+def display_text(text: str) -> str:
+    """*text* with each lone surrogate replaced by U+FFFD, to be shown.
+
+    A file name that is not UTF-8 reads as a stem holding surrogate escapes
+    (``os.fsdecode``), and ``json.loads`` reads ``"\\udce9"`` as a lone
+    surrogate (what ``json.dumps`` writes of such a name); neither can be
+    encoded as UTF-8, so a page showing one failed (#2767). Only what is
+    shown is replaced: a stem a path is built with stays as it was read, so
+    that the path still names the file."""
+    if text.isascii():
+        return text
+    return "".join(["\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in text])
