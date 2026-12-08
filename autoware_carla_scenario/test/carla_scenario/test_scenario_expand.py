@@ -1322,16 +1322,39 @@ def test_hydra_full_error_raises_a_missing_map(
     assert isinstance(caught.value.__cause__, FileNotFoundError)
 
 
-# `scenario=` given twice: the last wins, as for `scenario` and Hydra (#1412);
-# it used to take the first.
-def test_the_cli_takes_the_last_scenario_argument(
+# `scenario=` given twice with different values: refused, naming both, and
+# exit 2 (#3144); it used to take the first, then the last (#1412).
+def test_the_cli_refuses_a_repeated_scenario_argument(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from autoware_carla_scenario.examples.expand import main
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(
+            [
+                "scenario=intersection_passing/straight",
+                "scenario=intersection_passing/straight_3npc",
+            ]
+        )
+    assert exc_info.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (
+        "Error: scenario= is given more than once "
+        "(scenario=intersection_passing/straight, "
+        "scenario=intersection_passing/straight_3npc)" in captured.err
+    )
+    assert "--multirun" not in captured.err
+
+
+def test_the_cli_takes_a_scenario_argument_given_twice_alike(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     from autoware_carla_scenario.examples.expand import main
 
     code = main(
         [
-            "scenario=intersection_passing/straight",
+            "scenario=intersection_passing/straight_3npc",
             "scenario=intersection_passing/straight_3npc",
         ]
     )

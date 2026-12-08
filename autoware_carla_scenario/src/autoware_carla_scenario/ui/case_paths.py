@@ -9,7 +9,8 @@ of the cases in a directory, in the order a runner hands them out
 (whose result :func:`result_path` finds); what a batch's caches are kept by
 (:func:`batch_stamp`) and whether its summary is current; and the job indices
 of a session (a job directory's name read by :func:`job_index`, the one rule
-every reader of a multirun session uses), whether a case's file is its own
+every reader of a multirun session uses, and the jobs its sweep plan lists,
+:func:`planned_jobs`), whether a case's file is its own
 (:func:`own_file`: not a symbolic link, which could name a file outside the
 viewer's base) and the ``scenario=`` override among a case's overrides, or
 the one a batch case's label gives (:func:`scenario_overrides`); and the
@@ -22,6 +23,7 @@ batch leaves.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +42,9 @@ from ..run_outputs import (
     TRAJECTORY_SUFFIX,
 )
 
+# The plan a lanelet sweep writes of its jobs (#1833): read, never written.
+from ..gate.sweep_plan import SWEEP_PLAN, read_sweep_plan_since
+
 # How a text is shown, its lone surrogates replaced (#2767): the checked
 # value_text's, re-exported here, so that an application that must not import
 # the viewer shows a file name as the viewer does.
@@ -50,6 +55,9 @@ __all__ = [
     "MAX_INDEX",
     "SESSION_TYPES",
     "CaseFiles",
+    "PlannedCase",
+    "STALE_MESSAGE",
+    "UNSTARTED_MESSAGE",
     "is_index",
     "batch_session_url",
     "batch_stamp",
@@ -58,7 +66,10 @@ __all__ = [
     "job_dir",
     "job_index",
     "own_file",
+    "planned_jobs",
     "scenario_overrides",
+    "stale_result",
+    "unstarted_jobs",
     "last_result_path",
     "result_path",
     "session_dir",
@@ -356,11 +367,91 @@ def _job_of(directory: Path, path: Path) -> Optional[int]:
     return index
 
 
-def _job_indices(directory: Path, session_type: str) -> list[int]:
+#: The message of a job its sweep planned and never started (#3147), as a
+#: batch's case it has not run says ``batch_report.PENDING_MESSAGE`` (#1831).
+UNSTARTED_MESSAGE = "No result yet (the sweep has not run this job)"
+#: The message of a planned job whose result is older than its plan entry:
+#: an earlier sweep's into the same directory, not this one's (#2922).
+STALE_MESSAGE = "No result from this sweep yet (the result here is an earlier sweep's)"
+
+
+@dataclass(frozen=True)
+class PlannedCase:
+    """A job of a multirun session's sweep plan (``sweep_plan.json``): the
+    overrides it is to run with, and when it was planned (``None`` for a
+    plan written before entries recorded it)."""
+
+    overrides: list[str]
+    since: Optional[float]
+
+
+def planned_jobs(directory: Path) -> dict[int, PlannedCase]:
+    """The jobs the sweep plan of the multirun session in *directory* lists
+    (``gate.sweep_plan``, written by the lanelet sweeper before its first
+    job starts, #1833), by job index.
+
+    An entry counts only when its directory is a numbered job directory of
+    the session (``<session>/<n>``, :func:`job_index`), the jobs the viewer
+    lists. One that is not (a custom ``hydra.sweep.subdir`` such as
+    ``${hydra.job.num}_${x}``, a nested or an absolute directory) is left
+    out: the viewer lists no such job either, and ``scenario-gate`` still
+    counts it. Empty when the session has no plan, or one that cannot be
+    read or is a symbolic link (:func:`own_file`): the jobs on disk alone,
+    as before (#3147)."""
+    path = directory / SWEEP_PLAN
+    if not own_file(path):
+        return {}
+    try:
+        entries = read_sweep_plan_since(path)
+    except (OSError, ValueError):
+        return {}
+    jobs: dict[int, PlannedCase] = {}
+    for job, overrides, since in entries:
+        try:
+            parts = job.relative_to(directory).parts
+        except ValueError:
+            continue
+        index = job_index(parts[0]) if len(parts) == 1 else None
+        if index is not None and index <= MAX_INDEX:
+            jobs[index] = PlannedCase(overrides, since)
+    return jobs
+
+
+def unstarted_jobs(directory: Path, planned: dict[int, PlannedCase]) -> list[int]:
+    """The jobs of *planned* (:func:`planned_jobs`) that never started: no
+    entry of their name in *directory* at all. They are pending, as a
+    batch's cases it has not run are (#1831, #3147). A job whose name is
+    taken by something that is no job directory (a symbolic link out of the
+    viewer's base, a file) is not added: it is no case, as before (#2667)."""
+    return sorted(i for i in planned if not os.path.lexists(directory / str(i)))
+
+
+def stale_result(path: Path, planned: Optional[PlannedCase]) -> bool:
+    """Whether *path*, a planned job's result, is older than its plan entry
+    (:class:`PlannedCase`): an earlier sweep's in the same directory, which a
+    rerun planned again and has not run yet, so not this sweep's result, as
+    ``scenario-gate`` reads it (#2922). ``False`` without an entry, for one
+    that records no time, or when *path* cannot be read."""
+    if planned is None or planned.since is None:
+        return False
+    try:
+        return path.stat().st_mtime < planned.since
+    except OSError:
+        return False
+
+
+def _job_indices(
+    directory: Path,
+    session_type: str,
+    planned: Optional[dict[int, PlannedCase]] = None,
+) -> list[int]:
     """The case indices of a multirun or single session in *directory*: a
-    multirun session's jobs (:func:`_job_of`); a single run's one case, 0,
-    when the directory holds one (:func:`_only_case`), none otherwise, as the
-    session list and the session page list it (#2667)."""
+    multirun session's jobs (:func:`_job_of`) and those its sweep plan lists
+    that never started (:func:`unstarted_jobs`, #3147); a single run's one
+    case, 0, when the directory holds one (:func:`_only_case`), none
+    otherwise, as the session list and the session page list it (#2667).
+    *planned* is the session's :func:`planned_jobs`, read here when not
+    given."""
     if session_type != "multirun":
         return [0] if _only_case(directory) is not None else []
     indices: list[int] = []
@@ -374,6 +465,9 @@ def _job_indices(directory: Path, session_type: str) -> list[int]:
         index = _job_of(directory, p)
         if index is not None:
             indices.append(index)
+    if planned is None:
+        planned = planned_jobs(directory)
+    indices.extend(unstarted_jobs(directory, planned))
     return sorted(indices)
 
 

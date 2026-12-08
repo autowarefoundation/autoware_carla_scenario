@@ -5635,7 +5635,13 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
 
     from ..slurm.settings import launcher_requested_in_argv  # noqa: PLC0415
 
-    scenario_value, remaining = _extract_scenario_override(sys.argv)
+    # A repeated scenario= is refused (exit 2); the refusal suggests a Hydra
+    # list only where one runs: not in a SLURM or Flyte batch, which reads
+    # the value as one scenario name (#3144).
+    scenario_value, remaining = _extract_scenario_override(
+        sys.argv,
+        hydra_list=launcher_requested_in_argv(sys.argv) not in _REMOTE_LAUNCHERS,
+    )
     # A SLURM launcher runs a batch, so a single scenario selected with it runs
     # as one too: --multirun's cases, or the scenario once, as SLURM tasks.
     # So does a Flyte launcher (docs/flyte.md), which prepares one.
