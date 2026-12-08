@@ -445,8 +445,10 @@ def _outline(
         at_last = grid.values[row][last]
         right.append((u_low, v_low, at_first))
         right.append((u_high, v_low, at_first))
-        left.append((u_high, v_high, at_last))
+        # Appended low to high so that, reversed, the left side runs back
+        # from the last cross section's high edge to the first's low one.
         left.append((u_low, v_high, at_last))
+        left.append((u_high, v_high, at_last))
     left.reverse()
     points: list[tuple[float, float, float]] = []
     for point in right + left:
