@@ -874,7 +874,9 @@ sample's number and the key. So:
 - two scenarios drawing the same key (`ego.initial_speed_kmh`) do not draw the
   same values;
 - `sweep.seed` draws another set of values without moving the run's other
-  randomness (the traffic, the pedestrians), which follows the run's `seed`.
+  randomness (the traffic, the pedestrians), which follows the run's `seed`. It seeds
+  only these draws: the ODD sample's follow `sweep.odd_sample.seed`, so a
+  `sweep.seed` in a sweep with no distribution is refused (#3125).
 
 `sweep.case_index` counts the drawn cases.
 
@@ -893,7 +895,10 @@ a mapping without it, which Hydra merges around it, nor a config group's
 selection (`scenario=cut_in/left`). Keys are compared by dotted segments
 (`scenario.stop_line_distance_m_max` is another key).
 A setting nothing in the sweep would read is refused rather than ignored
-(#2607): `sweep.samples` above 1 without a distribution, `sweep.bindings`
+(#2607): `sweep.samples` above 1 without a distribution, `sweep.seed`
+without one (#3125, a grid's values are enumerated and an ODD sample's draws
+follow `sweep.odd_sample.seed`; refused in a sweep that expands nothing too),
+`sweep.bindings`
 without a lanelet constraint (whose pick they derive from), and
 `sweep.exclude` without a lanelet constraint or a route search (whose cases it
 drops), and `sweep.derived`, `sweep.tags` and `sweep.case_tags_filter` in a

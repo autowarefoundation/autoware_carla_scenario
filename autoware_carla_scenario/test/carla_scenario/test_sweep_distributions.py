@@ -461,6 +461,66 @@ def test_a_setting_nothing_in_the_sweep_reads_is_refused(
         check_constraint_keys(sweep)
 
 
+@pytest.mark.parametrize(
+    "sweep",
+    [
+        # A grid enumerates its values: nothing is drawn to seed.
+        {"constraints": {_DIST: [{"type": "values", "values": [1, 2]}]}, "seed": 7},
+        {"constraints": {_PICK: [{"type": "is_junction"}]}, "seed": 7},
+        {"route": {"pattern": "x"}, "seed": 7},
+        # A sweep that expands nothing draws nothing either.
+        {"seed": 7},
+        # seed: 0 is a seed, not an unset one.
+        {"constraints": {_DIST: [{"type": "values", "values": [1, 2]}]}, "seed": 0},
+    ],
+)
+def test_a_seed_without_a_distribution_is_refused(sweep: dict[str, Any]) -> None:
+    # #3125: it was silently ignored, as sweep.samples was (#2607).
+    with pytest.raises(ValueError, match="sweep.seed seeds the values drawn"):
+        check_constraint_keys(sweep)
+    with pytest.raises(ValueError, match="sweep.seed"):
+        expand_sweep(sweep, None, [], scenario="s", seed=1)
+
+
+def test_a_seed_beside_an_odd_sample_only_is_refused_naming_its_seed() -> None:
+    # #3125: the ODD draws follow odd_sample.seed (else the run's), never
+    # sweep.seed, so this drew the same cases as no seed at all.
+    sweep = {"odd_sample": {"count": 2}, "seed": 7}
+    with pytest.raises(ValueError, match=r"sweep\.odd_sample\.seed") as info:
+        check_constraint_keys(sweep)
+    assert "drop sweep.seed" in str(info.value)
+    with pytest.raises(ValueError, match=r"sweep\.odd_sample\.seed"):
+        expand_sweep(sweep, None, [], scenario="s", seed=1)
+    # Where the ODD draws' seed goes.
+    check_constraint_keys({"odd_sample": {"count": 2, "seed": 7}})
+
+
+def test_a_seed_with_a_distribution_is_taken_and_moves_the_draws() -> None:
+    drawn = {"constraints": {_DIST: [{"type": "uniform", "low": 0.0, "high": 1.0}]}}
+    for extra in ({}, {"odd_sample": {"count": 2}}):
+        check_constraint_keys({**drawn, **extra, "seed": 7})
+    # Beside a grid too: the uniform key is what it seeds.
+    check_constraint_keys(
+        {
+            "constraints": {
+                **drawn["constraints"],
+                "scenario.other": [{"type": "values", "values": [1, 2]}],
+            },
+            "seed": 7,
+        }
+    )
+
+    def values(**extra: Any) -> list[float]:
+        cases = expand_sweep(
+            {**drawn, "samples": 3, **extra}, None, [], scenario="s", seed=1
+        )
+        return [_value(case, _DIST) for case in cases]
+
+    assert values(seed=7) == values(seed=7)
+    assert values(seed=7) != values(seed=8)
+    assert values(seed=7) != values()
+
+
 def test_the_settings_the_sweep_reads_are_still_taken() -> None:
     pick = {_PICK: [{"type": "is_junction"}]}
     check_constraint_keys(
