@@ -74,6 +74,15 @@ from ._autoware_lateral_numerics import _tso_rk4 as _tso_rk4
 from ._autoware_lateral_numerics import _tso_step_jac as _tso_step_jac
 from ._autoware_lateral_numerics import _zoh_interp as _zoh_interp
 
+# The TSO's stage poses and previous solution at this cycle's stages, and the
+# MPC stop handling's look ahead of the nearest point, are the checked
+# driver._autoware_lateral_samples's, re-exported here under their old names.
+from ._autoware_lateral_samples import _previous_at as _previous_at
+from ._autoware_lateral_samples import (
+    _remaining_after_nearest as _remaining_after_nearest,
+)
+from ._autoware_lateral_samples import _stage_samples as _stage_samples
+
 __all__ = [
     "LATERAL_CONTROLLERS",
     "TRAJECTORY_OPTIMIZERS",
@@ -684,34 +693,6 @@ def tso_optimize(
     return X, U, int(sol.status)
 
 
-def _stage_samples(pts: np.ndarray, q: TsoParams) -> Tuple[np.ndarray, np.ndarray]:
-    """The trajectory's poses at stages t = dt k (k = 1 .. horizon), as far as it
-    reaches (sampled by time_from_start, a t = 0 point is the start, a shorter
-    trajectory is tracked to its own end)."""
-    t = pts[:, 5]
-    yaw = np.unwrap(pts[:, 2])
-    ts = q.dt * np.arange(1, q.horizon + 1)
-    ts = ts[ts <= t[-1] + 1e-6]
-    return (
-        np.c_[
-            np.interp(ts, t, pts[:, 0]),
-            np.interp(ts, t, pts[:, 1]),
-            np.interp(ts, t, yaw),
-        ],
-        ts,
-    )
-
-
-def _previous_at(prev_X: np.ndarray, age_s: float, N: int, dt: float) -> np.ndarray:
-    """The previous solution (states [M + 1, 6], stage 0 = its x0) at this cycle's
-    stages 1 .. N: index k + age/dt, clamped to its horizon end."""
-    idx = np.clip(np.arange(1, N + 1) + age_s / dt, 0, len(prev_X) - 1)
-    out = np.empty((N, 4))
-    for j in range(4):
-        out[:, j] = np.interp(idx, np.arange(len(prev_X)), prev_X[:, j])
-    return out
-
-
 def tso_optimized_points(
     q: TsoParams,
     pts: np.ndarray,
@@ -1221,18 +1202,3 @@ class AutowareLateralChain:
                         self.mpc.reset(cmd)
         self._cmd_prev = cmd
         return cmd
-
-
-def _remaining_after_nearest(
-    pts: np.ndarray, pose: Tuple[float, float, float]
-) -> Tuple[float, float]:
-    """(min target speed within 1 m after the nearest point, arc length from it to the
-    end): getMinTargetVelocityAhead, getReferenceRemainingArcLength (nearest without
-    the soft yaw constraint)."""
-    d = np.hypot(pts[:, 0] - pose[0], pts[:, 1] - pose[1])
-    i = int(np.argmin(d))
-    seg = np.hypot(np.diff(pts[i:, 0]), np.diff(pts[i:, 1]))
-    covered = np.cumsum(seg)
-    j = i + 1 + int(np.searchsorted(covered, 1.0, side="right")) if len(seg) else i
-    min_v = float(np.min(pts[i : min(j + 1, len(pts)), 3]))
-    return min_v, float(seg.sum())

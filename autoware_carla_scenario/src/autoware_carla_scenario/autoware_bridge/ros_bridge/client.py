@@ -21,6 +21,7 @@ from typing import Callable, Optional
 
 from .._proto import autoware_bridge_pb2 as pb2
 from .._proto import autoware_bridge_pb2_grpc as pb2_grpc
+from ._turn_indicators import TurnIndicatorGate
 import grpc
 
 
@@ -173,7 +174,7 @@ class ScenarioBridgeClient:
             self._channel = None  # type: ignore[assignment]
 
 
-class TurnIndicatorForwarder:
+class TurnIndicatorForwarder(TurnIndicatorGate):
     """Forwards Autoware's turn-indicator command to the scenario.
 
     Autoware publishes ``TurnIndicatorsCommand`` every control cycle.  A change is
@@ -186,15 +187,15 @@ class TurnIndicatorForwarder:
     not queued behind it, so a server that stops answering holds one executor
     thread, not one per message.
 
+    The decision and its state are the Codon-checked
+    :class:`~._turn_indicators.TurnIndicatorGate`'s; this adds the RPC.
+
     Args:
         client: The bridge client to report through.
         timeout: Per-RPC timeout in seconds.
         resend_s: Seconds after which an unchanged command is reported again.
         clock: Monotonic seconds; tests substitute their own.
     """
-
-    #: ``TurnIndicatorsCommand.NO_COMMAND``.
-    NO_COMMAND = 0
 
     def __init__(
         self,
@@ -206,11 +207,7 @@ class TurnIndicatorForwarder:
     ) -> None:
         self._client = client
         self._timeout = timeout
-        self._resend_s = resend_s
-        self._clock = clock
-        self._sent: Optional[int] = None
-        self._sent_at = 0.0
-        self._lock = threading.Lock()
+        super().__init__(resend_s, clock)
 
     def observe(self, command: int) -> Optional[bool]:
         """Take one published command.
@@ -222,20 +219,10 @@ class TurnIndicatorForwarder:
         Raises:
             grpc.RpcError: If reporting it failed; a later message retries.
         """
-        if command == self.NO_COMMAND:
-            return None
-        if not self._lock.acquire(blocking=False):
-            return None
-        try:
-            now = self._clock()
-            changed = command != self._sent
-            if not changed and now - self._sent_at < self._resend_s:
-                return None
-            self._client.report_turn_indicators(command, timeout=self._timeout)
-            self._sent, self._sent_at = command, now
-            return changed
-        finally:
-            self._lock.release()
+        return self._observe(command, self._report)
+
+    def _report(self, command: int) -> None:
+        self._client.report_turn_indicators(command, timeout=self._timeout)
 
 
 class LocalizationForwarder:

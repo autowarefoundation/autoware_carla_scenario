@@ -252,6 +252,13 @@ The rule applies to:
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
   the sent `repro.sh`, written again from that, says to put the values back;
+- in a dict- or list-valued override, a key that looks like a secret
+  (any key Hydra takes, checked a part at a time: `{password:...}`,
+  `{db.auth:...}`, `{aws/secret_key:...}`) has its value filtered to the end
+  of the argument in `context.json`, `repro.sh` and the event's `sys.argv`,
+  and to the end of the line in the log and the event's other strings:
+  `+db={user:root,password:hunter2,port:5432}` is sent as
+  `+db={user:root,password:[Filtered]` (#3102);
 - the breadcrumbs' messages, the message of a captured log record, the
   event's exception messages, and the sent `log.txt` and `traceback.txt`
   (an exception's message can quote an override; a traceback line naming an
