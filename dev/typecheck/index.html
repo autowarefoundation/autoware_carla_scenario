@@ -5294,8 +5294,8 @@ lists here. -->
 
 <p>Every module now has an entry other than <code>"not yet checked (#45)"</code>.
 401 of the package's 543
-modules (74%; about 137,700 of
-228,500 lines) are <code>CHECKED</code>: the kinematics, the
+modules (74%; about 137,900 of
+228,700 lines) are <code>CHECKED</code>: the kinematics, the
 coordinate frames and poses and the conversions between Lanelet2, OpenDRIVE
 and CARLA world poses, the map manager and the map sources, the route search,
 the trajectories, the conditions, the actions and the entities, the scenario
@@ -6119,7 +6119,7 @@ with the first paragraph of its docstring:</p>
 </tr>
 <tr>
 <td><code>crash_report_scrub</code></td>
-<td>Filtering secrets out of the text a crash report keeps: the value of every pair named like a secret in a <code>repr()</code> text, a log line (its <code>name=value</code> and <code>name: value</code>) and a command-line argument (#2725).</td>
+<td>Filtering secrets out of the text a crash report keeps: the value of every pair named like a secret in a <code>repr()</code> text, a log line (its <code>name=value</code> and <code>name: value</code>) and a command-line argument (#2725), and of every key named like one in a Hydra dict- or list-valued override (#3102).</td>
 </tr>
 <tr>
 <td><code>crash_report_settings</code></td>
