@@ -4922,7 +4922,12 @@ sweep's: a case the rerun never reached counts as never run (#2922). The
 time is the plan file's, on the file system's clock; a clock stepping back,
 or a file system whose clients set the times (NFS with skew, Lustre), can
 only make a case that ran count as never run, which refuses the set. The
-viewer lists the job directories and ignores the plan. Hydra's basic
+viewer reads the plan too: a planned case that left no job directory, or
+whose result is older than its entry, is listed without a result (pending)
+(#3147). An entry whose directory is not a numbered job directory of the
+sweep (<code>&lt;sweep&gt;/&lt;n&gt;</code>; a custom <code>hydra.sweep.subdir</code>) is not listed, as the
+viewer lists no such job, and a plan that cannot be read is ignored, the
+job directories alone counted. Hydra's basic
 sweeper creates each job directory only as it reaches the case and writes
 no plan: a basic sweep killed mid-run leaves no trace of the cases it never
 reached
@@ -7751,7 +7756,10 @@ refuses them:</p>
 <li><strong>passed</strong>: its result's <code>passed</code> is <code>true</code>;</li>
 <li><strong>without a result</strong> (<em>pending</em> on the session list): it has no result to
   read -- a multirun job's or a single run's result file is missing or
-  unreadable (a job still running, or one that crashed), a batch lists it as
+  unreadable (a job still running, or one that crashed), a lanelet sweep's
+  plan (<code>sweep_plan.json</code>) lists the job but it never started, or its result
+  is an earlier sweep's (older than its plan entry), as <code>scenario-gate</code>
+  counts it (#3147), a batch lists it as
   pending, or it is a SLURM case without an outcome yet or with a stale one,
   as <code>scenario-slurm status</code> and the SLURM panel count it;</li>
 <li><strong>failed</strong>: every other case, a result whose <code>passed</code> is <code>false</code> or no
@@ -8363,7 +8371,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 21:12:42 UTC"><span class="timeago" datetime="2026-12-08T21:12:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 21:12:42 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 21:30:50 UTC"><span class="timeago" datetime="2026-12-08T21:30:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 21:30:50 UTC">2026-12-08</span>
   </span>
 
     
