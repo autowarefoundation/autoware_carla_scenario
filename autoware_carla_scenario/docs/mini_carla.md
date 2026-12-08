@@ -56,8 +56,10 @@ composed without the sweep, so a backend a scenario's YAML or a server group
 of its own selects is still found; a sweep over what selects the backend
 (`scenario=a,b`, `server=...`, `server.backend=...`) is composed once per
 value, and when the cases' backends differ only a literal
-`server.backend=`/`server=` on the command line is read. A program that drives the framework itself,
-or a pytest suite, sets the variable before anything imports typesafe_carla:
+`server.backend=`/`server=` on the command line is read. A glob
+(`scenario=cut_in/*`) is decided by its first match, as without a sweep. A
+program that drives the framework itself, or a pytest suite, sets the variable
+before anything imports typesafe_carla:
 
 ```bash
 TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run pytest ...

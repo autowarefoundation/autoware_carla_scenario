@@ -5297,19 +5297,23 @@ def _swept_backends(overrides: list[str]) -> set[str] | None:
 
     try:
         parsed = OverridesParser.create().parse_overrides(overrides)
-        kept: list[str] = []
-        deciding: list[list[str]] = []
+        # One list of choices per override kept, in the command line's order
+        # (the last of a repeated key wins, as in Hydra's own cases).
+        slots: list[list[str]] = []
         for text, override in zip(overrides, parsed):
             if not override.is_sweep_override():
-                kept.append(text)
+                slots.append([text])
             elif override.key_or_group in _BACKEND_KEYS:
                 key = override.get_key_element()
-                deciding.append(
+                slots.append(
                     [f"{key}={value}" for value in override.sweep_string_iterator()]
                 )
-        return {
-            _composed_backend([*kept, *case]) for case in itertools.product(*deciding)
-        }
+        backends: set[str] = set()
+        for case in itertools.product(*slots):
+            backends.add(_composed_backend(list(case)))
+            if len(backends) > 1:
+                break  # The cases differ: no need to compose the rest.
+        return backends
     except Exception:  # noqa: BLE001 -- the run reports it
         logger.debug("Cannot read server.backend of the sweep", exc_info=True)
         return None
