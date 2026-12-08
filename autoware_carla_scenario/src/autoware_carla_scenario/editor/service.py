@@ -1174,7 +1174,10 @@ class EditorService:
         States naming a bare regulatory element are left exactly as they are:
         they are the escape hatch for a junction the groups cannot describe,
         they are written by hand, and a form that does not show them must not
-        be able to delete them either.
+        be able to delete them either.  States naming a group the map does not
+        declare are kept as written for the same reason: the form shows only
+        the declared groups, and the state may be for a group not declared
+        yet, or one the validator is reporting (#3159).
 
         A rename carries into every card naming this controller and the old
         phase name.  A card names a phase by the pair, so while another phase
@@ -1213,7 +1216,12 @@ class EditorService:
                 form["duration_seconds"], "Duration", phase.duration_seconds
             )
 
-        kept = [state for state in phase.states if not state.group]
+        declared = set(_signal_group_names(document))
+        kept = [
+            state
+            for state in phase.states
+            if not state.group or state.group not in declared
+        ]
         by_group = {state.group: state for state in phase.states if state.group}
         rebuilt: list[Any] = []
         for group in document.map.signal_groups:
