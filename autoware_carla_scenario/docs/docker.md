@@ -194,10 +194,11 @@ adds to these totals):
   shared object (64 MB) — the manylinux wheels for scipy, numpy and OpenCV
   ship unstripped. Stripping leaves the dynamic symbol table intact. The
   stubs of mypy's bundled typeshed (`mypy/typeshed/`, about 3 MB) are kept:
-  the image runs mypy for the scenario check's None check, and without the
-  standard library's stubs mypy stops with *"Failed to find builtin module
-  'typing', perhaps typeshed is broken?"*, which the check reports only as
-  skipped. The build checks a small program with mypy and fails if mypy does
+  the image runs mypy for the scenario check's always-false comparisons and
+  failing `%` formats, and without the standard library's stubs mypy stops
+  with *"Failed to find builtin module 'typing', perhaps typeshed is
+  broken?"*, which the check reports only as a warning that those two were
+  not checked (docs/typecheck.md). The build checks a small program with mypy and fails if mypy does
   not report its error.
 
     GNU binutils up to 2.40 — the version in Debian bookworm — rewrites some

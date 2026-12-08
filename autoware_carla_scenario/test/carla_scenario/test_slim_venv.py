@@ -149,7 +149,7 @@ def test_prune_keeps_mypys_typeshed(slim: ModuleType, tmp_path: Path) -> None:
 
     Pruning those stubs leaves mypy stopping with "Failed to find builtin
     module 'typing', perhaps typeshed is broken?", and the scenario check's
-    None check skipped (#1542).  The whole tree stays -- stubs, the
+    mypy codes unchecked, with only a warning (#1542, #3136).  The whole tree stays -- stubs, the
     ``VERSIONS`` table, and directories with pruned names alike -- while the
     rest of mypy is pruned like any other package.
     """

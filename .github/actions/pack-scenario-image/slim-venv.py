@@ -60,11 +60,12 @@ PRUNE_SUFFIXES = (".pyx", ".pxd", ".a")
 #: ``__init__.py``; the one file is enough for the import to resolve.
 PRUNE_KEEP = frozenset({"numpy/_core/tests/_natype.py"})
 #: Directories, relative to site-packages, that neither pass touches.  The
-#: image runs mypy (the scenario check's None check), and mypy reads the
-#: standard library from the typeshed it bundles -- ``.pyi`` stubs plus the
-#: ``stdlib/VERSIONS`` table.  Without the stubs every mypy run stops with
-#: "Failed to find builtin module 'typing', perhaps typeshed is broken?", which
-#: the check reports as skipped rather than failed (#1542).
+#: image runs mypy (the scenario check's always-false comparisons and failing
+#: ``%`` formats), and mypy reads the standard library from the typeshed it
+#: bundles -- ``.pyi`` stubs plus the ``stdlib/VERSIONS`` table.  Without the
+#: stubs every mypy run stops with "Failed to find builtin module 'typing',
+#: perhaps typeshed is broken?", which the check reports only as a warning
+#: rather than a failure (#1542, #3136).
 PRUNE_KEEP_TREES = frozenset({"mypy/typeshed"})
 #: The page sizes a Linux kernel maps segments at, smallest first: x86-64 has
 #: 4 KiB pages, while an aarch64 kernel may be built for 4, 16 or 64 KiB, and

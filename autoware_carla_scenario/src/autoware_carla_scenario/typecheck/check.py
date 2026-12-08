@@ -40,7 +40,7 @@ from typing import Any, Literal
 from .carla_stubs import carla_stub_root, mypy_stub_root
 from .class_rules import skipped_base_inits, unassigned_attributes
 from .driver import DRIVER_MODULE, Driver, render_driver, render_odd_driver
-from .mypy_pass import MypyFinding, mypy_findings
+from .mypy_pass import MypyFailed, MypyFinding, mypy_findings
 from .static_raises import (
     literal_argument_refusals,
     str_sums,
@@ -467,11 +467,16 @@ def _check(
     driver: Driver | None,
     problems: list[Diagnostic],
     *,
+    modules: dict[Path, str],
     config: Path,
     timeout: float,
     started: float,
 ) -> TypeCheckResult:
-    """Run ty, then mypy's two codes, on *targets* (and *driver*)."""
+    """Run ty, then mypy's two codes, on *targets* (and *driver*).
+
+    *modules* names the module of each of *targets*: mypy checks copies laid
+    out by those names (:mod:`.mypy_pass`).
+    """
     if ty_binary() is None:
         return TypeCheckResult(name, ok=True, skipped="ty is not installed")
     with tempfile.TemporaryDirectory(prefix="acs-typecheck-") as tmp:
@@ -505,6 +510,7 @@ def _check(
                 stub_root=None if stub_root is None else mypy_stub_root(stub_root),
                 cwd=scratch,
                 timeout=timeout,
+                modules=modules,
             ):
                 found.append(_located_mypy(f, driver_path, driver, scratch))
         except subprocess.TimeoutExpired:
@@ -512,6 +518,15 @@ def _check(
                 Diagnostic(
                     f"mypy did not finish within {timeout:.0f}s, so an always-False "
                     "comparison or a failing % format is not reported",
+                    severity="warning",
+                )
+            )
+        except MypyFailed as exc:
+            # Like the timeout: mypy's two codes are unchecked, not clean.
+            warnings.append(
+                Diagnostic(
+                    "an always-False comparison or a failing % format is not "
+                    f"reported: {exc}",
                     severity="warning",
                 )
             )
@@ -592,6 +607,7 @@ def typecheck_scenario(
         [m.path for m in sources.modules.values()],
         driver,
         problems,
+        modules={m.path: name for name, m in sources.modules.items()},
         config=SCENARIO_TY_CONFIG,
         timeout=timeout,
         started=started,
@@ -630,6 +646,7 @@ def typecheck_odd(
         [m.path for m in sources.modules.values()],
         render_odd_driver(module, qualname),
         _static_problems(sources),
+        modules={m.path: name for name, m in sources.modules.items()},
         config=SCENARIO_TY_CONFIG,
         timeout=timeout,
         started=started,
@@ -681,6 +698,7 @@ def typecheck_library(
         # Not the code protoc generated from the vendored .proto files.
         files = sorted(p for p in root.rglob("*.py") if "_proto" not in p.parts)
         targets = files
+        names_of = {p: _package_module(p, root) for p in files}
         title = f"{_PACKAGE} (every module)"
     else:
         names = list(modules)
@@ -693,6 +711,7 @@ def typecheck_library(
                 raise ValueError(f"{module} is not a module of {_PACKAGE}")
             files.append(path)
         targets = files
+        names_of = dict(zip(files, names))
         title = ", ".join(names)
     try:
         sources = _library_sources(files)
@@ -707,6 +726,7 @@ def typecheck_library(
         targets,
         None,
         _static_problems(sources, framework=_of_package),
+        modules=names_of,
         config=LIBRARY_TY_CONFIG,
         timeout=timeout,
         started=started,

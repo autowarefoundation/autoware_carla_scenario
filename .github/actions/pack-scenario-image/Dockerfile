@@ -170,10 +170,10 @@ RUN set -eu; \
 # ImportError here, not a 15-minute compile), or that slimming broke an
 # extension module.
 #
-# mypy is checked too, by checking a program it has to report: the image runs
-# the scenario check's None check, and a mypy that cannot read its bundled
-# typeshed exits with "perhaps typeshed is broken?", which that check only
-# reports as skipped (#1542).
+# mypy is checked too, by checking a program it has to report: the scenario
+# check runs mypy for its always-false comparisons and failing % formats, and
+# a mypy that cannot read its bundled typeshed exits with "perhaps typeshed is
+# broken?", which that check only reports as a warning (#1542, #3136).
 #
 # It is built on a tmpfs over the virtualenv the installs left behind: at the
 # path the venv expects, since that is what its scripts and pyvenv.cfg name,

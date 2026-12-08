@@ -138,6 +138,27 @@ keeping mypy's diagnostics of these two codes only:
 - **A `%` format Python fails on** (#589): `"%d %d" % (x,)`, `"%d" % "s"`
   (`str-format`).
 
+mypy checks copies of the scenario's modules (or, for the library check, of
+the package), laid out by module name in the check's scratch directory, and
+the findings name the original files. Given a file in site-packages -- an
+installed scenario package or framework, as in the packed scenario image --
+mypy would take site-packages for the user's own code and stop on its
+`typing_extensions.py` and `mypy_extensions.py` ("shadows library module").
+mypy names each copy after the search path it lies under
+(`--explicit-package-bases`), as Python imports it, so a scenario package
+without `__init__.py` (a namespace package) is checked like a regular one.
+
+When mypy stops without checking anyway -- it exits with a status other than
+0 or 1, or with 1 and no located error -- the check says so with a warning
+that carries mypy's message, trimmed (the cause first, mypy's complaints about
+the CARLA stubs last), instead of reading the silence as "nothing found"
+(#3136). Causes left are a directory the check adds as a search path (one on
+`PYTHONPATH`, a plugin's) that holds its own `typing_extensions.py` or
+`mypy_extensions.py`, or a mypy that cannot read its bundled typeshed
+("perhaps typeshed is broken?"). Like a mypy that runs out of time, it is a
+warning, not an error: these two codes are what mypy adds to ty, and ty's own
+findings still decide the check.
+
 Two syntactic passes of the framework's own run on the scenario's modules
 too:
 
