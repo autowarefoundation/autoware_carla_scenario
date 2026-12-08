@@ -19,7 +19,7 @@ from omegaconf import OmegaConf
 from autoware_carla_scenario import ScenarioQueue, ScenarioRunner
 from autoware_carla_scenario.examples import run
 from autoware_carla_scenario.maps import pack as pack_module
-from autoware_carla_scenario.maps import resolve_map_paths
+from autoware_carla_scenario.maps import MapPaths, resolve_map_paths
 from autoware_carla_scenario.maps.pack import (
     PACKS_DIR_ENV,
     MapPack,
@@ -238,7 +238,7 @@ def test_a_blank_packs_dir_is_refused(configured: str) -> None:
         packs_dir(configured)
     cfg = OmegaConf.create({"map": {"pack": REF}, "server": {"packs_dir": configured}})
     with pytest.raises(ValueError, match=r"server\.packs_dir"):
-        run.build_map_pack(cfg, SimpleNamespace(pack=f"{REF}@1.2.0", pack_sha256=SHA))
+        run.build_map_pack(cfg, MapPaths(pack=f"{REF}@1.2.0", pack_sha256=SHA))
 
 
 def test_a_pack_sha256_without_a_pack_is_refused() -> None:
@@ -602,6 +602,24 @@ def _pack_info(name: str, version: str, mounted: bool = True) -> Any:
     )
 
 
+@pytest.mark.parametrize(
+    "packs",
+    [
+        [_pack_info("TownPack", "1.2.0"), _pack_info("OtherPack", "2.0.0")],
+        [_pack_info("OtherPack", "2.0.0"), _pack_info("TownPack", "1.2.0")],
+    ],
+    ids=["resolved-first", "resolved-last"],
+)
+def test_two_mounted_packs_providing_the_map_are_refused_in_any_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: list[Any]
+) -> None:
+    # The map is loaded by its short name: whose world loads is not known.
+    with pytest.raises(MapPackError, match="ambiguous") as excinfo:
+        _deploy_on_a_server_with_the_map(tmp_path, monkeypatch, packs)
+    assert "TownPack@1.2.0" in str(excinfo.value)
+    assert "OtherPack@2.0.0" in str(excinfo.value)
+
+
 def _deploy_on_a_server_with_the_map(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: Optional[list[Any]]
 ) -> None:
@@ -684,11 +702,11 @@ def test_the_run_builds_the_pack_the_files_came_from(tmp_path: Path) -> None:
     cfg = OmegaConf.create(
         {"map": {"pack": REF}, "server": {"packs_dir": str(tmp_path)}}
     )
-    paths = SimpleNamespace(pack=f"{REF}@1.2.0", pack_sha256=SHA)
+    paths = MapPaths(pack=f"{REF}@1.2.0", pack_sha256=SHA)
     assert run.build_map_pack(cfg, paths) == MapPack(
         f"{REF}@1.2.0", sha256=SHA, packs_dir=tmp_path
     )
-    assert run.build_map_pack(cfg, SimpleNamespace(pack=None)) is None
+    assert run.build_map_pack(cfg, MapPaths()) is None
 
 
 def test_the_run_deploys_a_repository_as_a_repository(tmp_path: Path) -> None:
@@ -697,7 +715,7 @@ def test_the_run_deploys_a_repository_as_a_repository(tmp_path: Path) -> None:
     cfg = OmegaConf.create(
         {"map": {"pack": "acme/carla-packs"}, "server": {"packs_dir": str(tmp_path)}}
     )
-    paths = SimpleNamespace(
+    paths = MapPaths(
         pack=f"{REF}@1.2.0", pack_sha256=SHA, pack_repository="acme/carla-packs"
     )
     map_pack = run.build_map_pack(cfg, paths)
@@ -706,7 +724,7 @@ def test_the_run_deploys_a_repository_as_a_repository(tmp_path: Path) -> None:
     )
     assert map_pack is not None and map_pack.is_repository
     # Not fetched: nothing resolved to check a mounted pack against.
-    unfetched = SimpleNamespace(
+    unfetched = MapPaths(
         pack="acme/carla-packs", pack_sha256=None, pack_repository="acme/carla-packs"
     )
     assert run.build_map_pack(cfg, unfetched) == MapPack(

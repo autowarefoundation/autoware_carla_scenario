@@ -372,33 +372,58 @@ class MapPack:
         self, carla_client: Any, host: str, port: int, map_name: str
     ) -> None:
         """Refuse a server whose *map_name* comes from a mounted pack that is
-        not :attr:`resolved` (:meth:`deploy`).  Nothing to check without
-        :attr:`resolved`, or on a server that cannot list its content packs
-        (one that predates them)."""
+        not :attr:`resolved` (:meth:`deploy`).  Every mounted pack providing
+        the map must be the resolved one: the map is loaded by its short
+        name, so with several mounted nothing says whose world CARLA loads.
+        Nothing to check without :attr:`resolved`, or on a server that cannot
+        list its content packs (one that predates them)."""
         if self.resolved is None or self.resolved.count("/") != 2:
             return
         try:
             packs = list(carla_client.get_content_packs())
         except Exception:  # noqa: BLE001 -- a server without content packs
-            logger.debug("Cannot list the content packs of %s:%d", host, port)
+            logger.info(
+                "Cannot list the content packs of %s:%d: not checking that its "
+                "%s comes from %s",
+                host,
+                port,
+                map_name,
+                self.resolved,
+            )
             return
         name, _, version = self.resolved.split("/", 2)[2].partition("@")
         wanted = _short(map_name)
+        providers: list[tuple[str, str]] = []
         for info in packs:
             if not getattr(info, "mounted", False):
                 continue
             maps = [str(m) for m in getattr(info, "maps", None) or []]
-            if not any(m == map_name or _short(m) == wanted for m in maps):
-                continue
-            mounted_name = str(getattr(info, "name", ""))
-            mounted_version = str(getattr(info, "version", ""))
-            if mounted_name == name and (not version or mounted_version == version):
-                return
+            if any(m == map_name or _short(m) == wanted for m in maps):
+                providers.append(
+                    (str(getattr(info, "name", "")), str(getattr(info, "version", "")))
+                )
+        others = [
+            (n, v) for n, v in providers if n != name or (version and v != version)
+        ]
+        if not others:
+            return
+        mounted = ", ".join(f"{n}@{v}" for n, v in providers)
+        repository = _repository(self.reference)
+        if len(providers) > 1:
             raise MapPackError(
-                f"The CARLA server at {host}:{port} has {wanted} from the "
-                f"mounted pack {mounted_name}@{mounted_version}, but "
-                f"map.pack={self.reference} resolved to {self.resolved}, whose "
-                "map files the run reads: restart the server (or unmount "
-                f"{mounted_name}), or set map.pack to the mounted pack "
-                f"({_repository(self.reference)}/{mounted_name}@{mounted_version})"
+                f"The CARLA server at {host}:{port} has {wanted} from "
+                f"{len(providers)} mounted packs ({mounted}), so which world "
+                f"loads is ambiguous, and map.pack={self.reference} resolved to "
+                f"{self.resolved}, whose map files the run reads: restart the "
+                "server, or unmount every pack providing it but "
+                f"{name}@{version or 'any version'}"
             )
+        other_name, other_version = others[0]
+        raise MapPackError(
+            f"The CARLA server at {host}:{port} has {wanted} from the "
+            f"mounted pack {other_name}@{other_version}, but "
+            f"map.pack={self.reference} resolved to {self.resolved}, whose "
+            "map files the run reads: restart the server (or unmount "
+            f"{other_name}), or set map.pack to the mounted pack "
+            f"({repository}/{other_name}@{other_version})"
+        )

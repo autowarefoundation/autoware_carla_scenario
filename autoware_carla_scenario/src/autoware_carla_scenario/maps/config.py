@@ -111,8 +111,8 @@ class MapPaths:
             (``OWNER/REPO``), searched for the pack providing the map, or
             ``None`` when it names one pack.  :attr:`pack` is the pack the
             search resolved, which the log names; the run deploys the
-            repository (:attr:`deploy_reference`), so a server that already has the
-            map is used as it is (#3149).
+            repository (:attr:`deploy_reference`), so a server that already
+            has the map is used as it is (#3149).
     """
 
     name: str = ""

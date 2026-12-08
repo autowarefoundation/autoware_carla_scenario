@@ -1922,16 +1922,13 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
         ValueError: ``map.pack`` or ``map.pack_sha256`` is malformed, or
             ``server.packs_dir`` is not text or is blank (#2198).
     """
-    reference = getattr(map_paths, "pack", None)
-    if not isinstance(reference, str) or not reference:
+    pack = getattr(map_paths, "pack", None)
+    if not isinstance(pack, str) or not pack:
         return None
-    resolved: str | None = None
-    repository = getattr(map_paths, "pack_repository", None)
-    if isinstance(repository, str) and repository:
-        # The pack the search resolved, whose files the run reads; it names
-        # one pack only once fetched (allow_fetch).
-        resolved = reference if reference != repository else None
-        reference = repository
+    reference: str = map_paths.deploy_reference
+    # For a repository, the pack the search resolved, whose files the run
+    # reads (none when it was not fetched: pack is the repository then).
+    resolved = pack if reference != pack else None
     sha256 = getattr(map_paths, "pack_sha256", None)
     configured = (cfg.get("server") or {}).get("packs_dir")
     if configured is not None and not isinstance(configured, str):

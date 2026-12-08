@@ -109,8 +109,11 @@ pack the search resolved is mounted, pinned by its SHA-256. When the server
 has `map.name` from a mounted pack that is not the one resolved -- another
 pack, or another version of it -- the run is refused, since it would read the
 resolved pack's map files on another world: restart the server, or set
-`map.pack` to the mounted pack's `OWNER/REPO/PACK@VERSION`. A server that
-cannot list its content packs is not checked.
+`map.pack` to the mounted pack's `OWNER/REPO/PACK@VERSION`. Every mounted
+pack providing `map.name` must be the resolved one: with several mounted
+(the resolved pack among them or not), the map is loaded by its short name
+and which world CARLA loads is ambiguous, so the run is refused too. A server
+that cannot list its content packs is not checked.
 
 ## Precedence
 
