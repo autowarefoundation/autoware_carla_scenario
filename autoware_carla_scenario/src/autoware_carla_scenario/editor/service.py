@@ -807,10 +807,18 @@ class EditorService:
         Raises:
             EditorError: If a submitted value is not usable.
         """
+        # The fields show a text as stored, and post it back stripped -- and a
+        # browser posts a textarea's line breaks as CRLF -- so a text whose
+        # stripped form is what was posted is kept as stored: posting the form
+        # unchanged must not rewrite it (#3126).
         if "title" in form:
-            document.title = str(form["title"]).strip() or document.title
+            title = str(form["title"]).strip()
+            if title and title != document.title.strip():
+                document.title = title
         if "description" in form:
-            document.description = str(form["description"]).strip()
+            description = str(form["description"]).replace("\r\n", "\n").strip()
+            if description != document.description.replace("\r\n", "\n").strip():
+                document.description = description
         if "scenario_id" in form:
             new_id = str(form["scenario_id"]).strip()
             if new_id and new_id != document.id:
@@ -825,7 +833,12 @@ class EditorService:
         if "parameters_form" in form:
             document.parameters = _parse_parameters(form)
         if "sweep_form" in form:
-            document.sweep = _parse_sweep(document, form)
+            sweep = _parse_sweep(document, form)
+            # The tables show every number as a float, so the sweep a form
+            # posts back unchanged holds 20.0 where the file says 20: equal,
+            # and kept, so the save stores nothing new (#3126, as #2759).
+            if sweep != document.sweep:
+                document.sweep = sweep
         if "route_yaml" in form:
             document.route = parse_route_yaml(str(form["route_yaml"]))
         if "gate_form" in form:

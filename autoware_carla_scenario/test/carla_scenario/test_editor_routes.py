@@ -28,6 +28,8 @@ from autoware_carla_scenario.authoring.models import (
     AUTO_MODEL,
     ActionNode,
     ConditionNode,
+    DocumentParameter,
+    DocumentSweep,
     Entity,
     EntitySize,
     ScenarioDocument,
@@ -7054,6 +7056,137 @@ class TestAnEditThatChangesNothingKeepsTheRevision:
         assert response.status_code == 200
         assert _action(store, draft_id, action.id).params["route_junction"] is None
         assert _draft(store, draft_id).revision == before
+
+    @staticmethod
+    def _scenario_form(client: TestClient, draft_id: str, field: str) -> dict[str, Any]:
+        """What the one Scenario inspector form holding *field* posts as
+        rendered; the panel has several forms posting to the same URL."""
+        target = f"/draft/{draft_id}/scenario"
+        page = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        chunks = [
+            "<form" + chunk.split("</form>")[0] + "</form>"
+            for chunk in page.split("<form")[1:]
+            if f'name="{field}"' in chunk.split("</form>")[0]
+        ]
+        assert len(chunks) == 1, f"{len(chunks)} Scenario forms hold {field}"
+        form = _FormPost(target)
+        form.feed(chunks[0])
+        assert form.found, f"the form holding {field} posts elsewhere"
+        return form.data
+
+    @pytest.mark.parametrize(
+        "sweep",
+        [
+            pytest.param(
+                {
+                    "constraints": {
+                        "speed_kmh": [{"type": "values", "values": [20, 30, 40]}]
+                    }
+                },
+                id="values",
+            ),
+            pytest.param(
+                {
+                    "constraints": {
+                        "speed_kmh": [{"type": "uniform", "low": 20, "high": 40}]
+                    },
+                    "samples": 5,
+                },
+                id="uniform",
+            ),
+            pytest.param(
+                {
+                    "constraints": {
+                        "speed_kmh": [
+                            {
+                                "type": "normal",
+                                "mean": 30,
+                                "std": 5,
+                                "low": 10,
+                                "high": 50,
+                            }
+                        ]
+                    },
+                    "samples": 7,
+                    "seed": 3,
+                },
+                id="normal",
+            ),
+        ],
+    )
+    def test_the_sweep_form_posted_unchanged_keeps_whole_numbers(
+        self,
+        client: TestClient,
+        store: DraftStore,
+        draft_id: str,
+        sweep: dict[str, Any],
+    ) -> None:
+        """The tables post every number back as a float; a sweep whose file
+        says ``20`` was rewritten as ``20.0`` and saved (#3126)."""
+        draft = _draft(store, draft_id)
+        draft.document.parameters = [
+            DocumentParameter(name="speed_kmh", default=30, min=0, max=120)
+        ]
+        draft.document.sweep = DocumentSweep.model_validate(sweep)
+        store.save(draft)
+        before = _draft(store, draft_id)
+        content = EditorService.content(before)
+        form = self._scenario_form(client, draft_id, "sweep_form")
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        after = _draft(store, draft_id)
+        assert after.revision == before.revision
+        assert EditorService.content(after) == content
+        assert after.document.to_yaml_dict()["sweep"] == sweep
+
+        # A value changed in the same form is still saved.
+        if sweep["constraints"]["speed_kmh"][0]["type"] == "values":
+            form["sweep_grid.0.values"] = "20, 30, 50"
+        else:
+            form["sweep_grid.0.high"] = "45"
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        changed = _draft(store, draft_id)
+        assert changed.revision == before.revision + 1
+        (item,) = changed.document.to_yaml_dict()["sweep"]["constraints"]["speed_kmh"]
+        if item["type"] == "values":
+            assert item["values"] == [20, 30, 50]
+        else:
+            assert item["high"] == 45
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            pytest.param("A block scalar.\n", id="trailing-newline"),
+            pytest.param("Two\nlines", id="crlf"),
+            pytest.param("  padded  ", id="padded"),
+        ],
+    )
+    def test_the_scenario_form_posted_unchanged_keeps_the_description(
+        self, client: TestClient, store: DraftStore, draft_id: str, description: str
+    ) -> None:
+        """The field posts the description stripped, and a browser posts a
+        textarea's line breaks as CRLF: neither is an edit (#3126)."""
+        draft = _draft(store, draft_id)
+        draft.document.description = description
+        store.save(draft)
+        before = _draft(store, draft_id)
+        content = EditorService.content(before)
+        form = self._scenario_form(client, draft_id, "description")
+        # What a browser sends: CRLF line breaks, no surrounding whitespace
+        # once the author's own is trimmed by the field.
+        form["description"] = form["description"].replace("\n", "\r\n")
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        after = _draft(store, draft_id)
+        assert after.revision == before.revision
+        assert EditorService.content(after) == content
+
+        form["description"] = "Rewritten\r\nby hand"
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        assert _document(store, draft_id).description == "Rewritten\nby hand"
+        assert _draft(store, draft_id).revision == before.revision + 1
 
     def test_an_edit_that_changes_something_still_saves(
         self, client: TestClient, store: DraftStore, draft_id: str
