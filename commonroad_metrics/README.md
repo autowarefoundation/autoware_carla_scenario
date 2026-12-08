@@ -184,13 +184,20 @@ straight line along its velocity, so round any bend that path leaves the lane
 and both read `0` with nobody ahead (#3131). While the worker evaluates them,
 TTC\* -- the step they search up to -- and the paths of the ego braking at
 full and kicking down count the other road users alone, as WTTR's does:
-`Infinity` when the ego hits no one within the horizon. Steering left or
+`Infinity` when the ego hits no one within the horizon. The ego leaving the
+road is thus no collision for them at all: heading 5 to 30 degrees toward the
+edge of a straight road with nobody ahead, TTB read `0` (or near it) and now
+reads `Infinity`. Steering left or
 right, the rest of TTR, still counts the boundary: steering off the road is no
 evasion. Round a bend a straight steering path meets it sooner than a driver
 steering round the bend would, which can only lower TTR, never below TTB. As
 for WTTR, a lead round a bend that the straight predictions part from before
-they touch reads `Infinity` while TTC, measured along the lane, is finite;
-watch TTC there.
+they touch reads `Infinity` while TTC, measured along the lane, is finite:
+on a curved road, judge on `crime_ttc_s` alongside `crime_ttb_s` or
+`crime_ttr_s`. On a gentle bend, before the paths part for good, TTB and TTR
+can read somewhat less critical than on a straight road: the ego at 15 m/s
+25 m behind a lead at 5 m/s reads 1.5 s round a 300 m bend, 1.3 s on a
+straight road.
 
 A measure of the road user ahead in the ego's lane reads `null` when the
 frame has no other road user at all. With road users around but none ahead in

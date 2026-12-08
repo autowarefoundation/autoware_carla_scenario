@@ -506,8 +506,8 @@ closest road user within `radius_m`, in the ego's lane or not. TTB, TTR, WTTR
 and the drivable area read the ego's own way on: TTB and TTR `inf` when its
 predicted path hits no road user within the horizon (CriMe's TTC\*, without
 the road's boundary, which CriMe counts as an obstacle: the straight
-prediction leaves the lane on any bend), whoever is around. Every measure reads nothing while the
-ego is on no lanelet. A run failed on a CommonRoad metric is a `safety_margin`
+prediction leaves the lane on any bend), whoever is around. Every measure
+reads nothing while the ego is on no lanelet. A run failed on a CommonRoad metric is a `safety_margin`
 failure. They are watched like any other metric:
 
 ```python
@@ -621,13 +621,35 @@ the two straight paths part sideways before the road users would touch: with
 the ego at 15 m/s 30 m behind a lead at 5 m/s round a 300 m bend, TTC is
 2.5 s but TTB, TTR and WTTR read `inf` and DCE 0.7 m, where on a straight
 road TTB and TTR are 1.9 s, WTTR 2.2 s and DCE `0`. A TTB, TTR or WTTR of
-`inf` on a curved road is not evidence that nothing closes in; watch TTC
-there. A lead close enough that the straight paths still meet -- one stopped
+`inf` on a curved road is not evidence that nothing closes in; there, pair a
+`crime_ttb_s` (or `crime_ttr_s`, `crime_wttr_s`) condition with a
+`crime_ttc_s` one, which reads along the lane:
+
+```python
+from autoware_carla_scenario import ComparisonRule, MetricCondition
+from autoware_carla_scenario.metrics import CRIME_TTB_S, CRIME_TTC_S
+
+self.register_fail_condition(
+    MetricCondition(CRIME_TTB_S, ComparisonRule.LESS_THAN, 0.5, label="TTB under 0.5 s")
+)
+self.register_fail_condition(
+    MetricCondition(CRIME_TTC_S, ComparisonRule.LESS_THAN, 1.5, label="TTC under 1.5 s")
+)
+```
+
+On a gentle bend, before the straight paths part for good, TTB and TTR can
+read somewhat less critical than the same gap on a straight road: with the
+ego at 15 m/s 25 m behind a lead at 5 m/s round a 300 m bend they read 1.5 s,
+against 1.3 s on a straight road. A lead close enough that the straight paths still meet -- one stopped
 or crawling 15 m ahead -- reads as on a straight road. The ego's straight path
 leaving the lane is no collision for any of them: TTB and TTR search it, and
 the ego's braking and kick-down, for road users only, where CriMe's TTC\*
 also counts the road's boundary (and read `0` round every bend with nobody
-ahead, #3131). Steering left or right, the rest of TTR, still counts the
+ahead, #3131). So TTB and TTR no longer count the ego leaving the road at
+all: an ego heading 5 to 30 degrees toward the edge of a straight road with
+nobody ahead read TTB `0` (or near it) before and reads `inf` now. Watch a
+departure with `offroad` and `min_distance_to_lane_boundary_m` instead.
+Steering left or right, the rest of TTR, still counts the
 boundary: steering off the road is no evasion, and round a bend a straight
 steering path meets it sooner than a driver steering round the bend would,
 which can only lower TTR, never below TTB.
