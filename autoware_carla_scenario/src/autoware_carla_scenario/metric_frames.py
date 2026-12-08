@@ -3,7 +3,8 @@ metrics are read into once the run is over.
 
 :class:`FrameRecorder` records a run's road users every tick (each vehicle's
 and walker's place, velocity, acceleration and box, the ego's steering and
-light state, the run's importance-sampling weight) as :class:`Frame` values;
+light state, the run's importance-sampling weight, CARLA's simulated time and
+the ego's stack's newest localization estimate) as :class:`Frame` values;
 :mod:`~autoware_carla_scenario.metric_batch` replays them once the run is over
 into one :class:`MetricSeries` a metric.
 """
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
 from .constants import EGO_ROLE_NAME
+from .ego_localization import LocalizationEstimate, ego_localization
 from .entity_role import canonical_role_name
 from .kinematics.walker_motion import WalkerVelocities
 
@@ -171,6 +173,12 @@ class Frame:
     """One tick of a run: its CARLA frame, simulated time, the run's
     importance-sampling weight then, and its road users.
 
+    :attr:`world_t` is CARLA's own simulated time of the tick (the world
+    snapshot's ``elapsed_seconds``), the clock a stack's stamps are on, where
+    :attr:`t` is the run's; :attr:`localization` the ego's stack's newest
+    localization estimate then (:mod:`~autoware_carla_scenario.ego_localization`).
+    Either is ``None`` when it is not known.
+
     A frame :class:`FrameRecorder` records keeps its road users compactly
     and makes their :class:`ActorFrame` values each time :attr:`actors` is
     read (#2338); a frame made with its actors holds those.
@@ -179,6 +187,8 @@ class Frame:
     frame: int
     t: float
     weight: Optional[float]
+    world_t: Optional[float]
+    localization: Optional[LocalizationEstimate]
     _actors: tuple[ActorFrame, ...]
     _recorded: Optional[_Recorded]
 
@@ -188,10 +198,14 @@ class Frame:
         t: float,
         weight: Optional[float],
         actors: tuple[ActorFrame, ...],
+        world_t: Optional[float] = None,
+        localization: Optional[LocalizationEstimate] = None,
     ) -> None:
         self.frame = frame
         self.t = t
         self.weight = weight
+        self.world_t = world_t
+        self.localization = localization
         self._actors = actors
         self._recorded = None
 
@@ -203,6 +217,24 @@ class Frame:
             return self._actors
         return tuple(recorded.actors())
 
+    def ego_pose(self) -> Optional[tuple[float, float, float]]:
+        """The ego's ``(x, y, yaw)`` in the frame, read without making the
+        :class:`ActorFrame` values of its road users; ``None`` without an
+        ego."""
+        ego = canonical_role_name(str(EGO_ROLE_NAME))
+        recorded = self._recorded
+        if recorded is None:
+            for actor in self._actors:
+                if canonical_role_name(actor.role) == ego:
+                    return (actor.x, actor.y, actor.yaw)
+            return None
+        held: _Recorded = recorded
+        for index, static in enumerate(held.statics):
+            if static.role == ego:
+                k = _MOTION * index
+                return (held.motion[k], held.motion[k + 1], held.motion[k + 5])
+        return None
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Frame):
             return NotImplemented
@@ -210,10 +242,19 @@ class Frame:
             # A frame equals itself, NaN readings and all, as the dataclass
             # did (its actors were one tuple; these are made afresh).
             return True
-        return (self.frame, self.t, self.weight, self.actors) == (
+        return (
+            self.frame,
+            self.t,
+            self.weight,
+            self.world_t,
+            self.localization,
+            self.actors,
+        ) == (
             other.frame,
             other.t,
             other.weight,
+            other.world_t,
+            other.localization,
             other.actors,
         )
 
@@ -311,13 +352,21 @@ class FrameRecorder:
                     angular[2],
                 )
             )
+        world_t: Optional[float] = None
         try:
-            frame = int(world.get_snapshot().frame)
+            snapshot = world.get_snapshot()
+            frame = int(snapshot.frame)
+            try:
+                world_t = float(snapshot.timestamp.elapsed_seconds)
+            except Exception:
+                world_t = None
         except Exception:
             frame = len(self.frames)
         # Its actors are the recorded ones, not these.
         held: list[ActorFrame] = []
-        recorded_frame = Frame(frame, float(elapsed), weight, tuple(held))
+        recorded_frame = Frame(
+            frame, float(elapsed), weight, tuple(held), world_t, ego_localization()
+        )
         recorded_frame._recorded = recorded
         self.frames.append(recorded_frame)
 

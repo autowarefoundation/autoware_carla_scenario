@@ -196,6 +196,19 @@ failed workflow; `collect` fails only when the batch cannot be collected.
 - **Backends run as docker containers** (`backends.*`, `autoware.launcher.type:
   docker`) need a docker daemon, which a pod does not have: a batch that uses
   them runs under SLURM or locally.
+- **Ports on the host's network.** A pod on the host's network
+  (`hostNetwork: true`) shares the node's ports with every other such pod, so
+  each task takes a slot of ports, as a SLURM task does (`port_base`,
+  `port_slots`, `port_lock_dir`). The slot it tries first is made of its
+  batch's directory, its submission and its task index, so the tasks of one
+  `map_task` start on consecutive slots (wrapping round after `port_slots`
+  tasks, as SLURM's do). The slot locks -- and the ROS domains, which share
+  them -- coordinate the tasks on a node only when `port_lock_dir` is a
+  directory every such pod on the node shares: a `hostPath` volume mounted at
+  the same path in each pod. The default, under `/dev/shm`, is the pod's own,
+  so two tasks that start on one slot (two batches, say) may both take it, and
+  co-located pods that ask for one ROS domain all get it. A pod on its own
+  network needs none of this.
 
 ## `scenario-flyte`
 
@@ -255,7 +268,7 @@ resources, retries and timeout are the workflow's.
 | `max_tasks` | `5000` | without `cases_per_task`, the cases spread over no more tasks than this: set it to your Flyte deployment's limit on a `map_task`'s size |
 | `headless` | `true` | unset `DISPLAY` in the task, so CARLA renders off-screen |
 | `start_stagger_seconds` | `0` | no task of the batch starts sooner than this after another did (a lock in the batch's directory) |
-| `port_base`, `port_slots`, `port_lock_dir` | `20000`, `1000`, `null` | each task's ports, as [SLURM's](slurm.md#ports): they matter only to pods on the host's network |
+| `port_base`, `port_slots`, `port_lock_dir` | `20000`, `1000`, `null` | each task's ports, as [SLURM's](slurm.md#ports): they matter only to pods on the host's network, which want `port_lock_dir` on a `hostPath` the node's pods share ([Pods and nodes](#pods-and-nodes)) |
 
 Each value is checked as the SLURM launcher checks it, before anything is
 built, and an unknown key is refused, naming it. `--no-wait` and

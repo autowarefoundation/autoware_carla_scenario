@@ -4,7 +4,8 @@ A run with a :class:`~autoware_carla_scenario.conditions.MetricCondition`
 records its road users every tick
 (:class:`~autoware_carla_scenario.metric_frames.FrameRecorder`, re-exported
 here): each vehicle's and walker's place, velocity, acceleration and box, the
-ego's steering and light state, the run's importance-sampling weight.  When the run ends, while its
+ego's steering and light state, the run's importance-sampling weight, CARLA's
+simulated time and the ego's stack's localization estimate.  When the run ends, while its
 CARLA map is still loaded, :func:`evaluate_metrics` replays those frames:
 
 * AlpaSim's metrics, and the run's own, by the very code that reads them off a
@@ -12,7 +13,9 @@ CARLA map is still loaded, :func:`evaluate_metrics` replays those frames:
   stand-in world (:class:`ReplayWorld`) that answers with the recorded actors
   and the run's map -- every tick, in order, so the weaving metrics see the
   run as it went -- a metric that raises in every frame failing the
-  evaluation (:class:`MetricEvaluationError`);
+  evaluation (:class:`MetricEvaluationError`); the localization metrics
+  read each frame's estimate against the ego interpolated at the estimate's
+  stamp, from every frame recorded;
 * CriMe's and CommonRoad-Reach's (:data:`~autoware_carla_scenario.metrics.COMMONROAD_METRICS`)
   by the CommonRoad workers, every
   :attr:`~autoware_carla_scenario.commonroad.CommonRoadSettings.period_s` of
@@ -42,6 +45,7 @@ from .metric_frames import (
     sampled,
 )
 from . import metrics as _metrics
+from .ego_localization import localization_reading, truth_at
 from .metrics import (
     BUILT_IN_METRICS,
     COMMONROAD_METRICS,
@@ -181,6 +185,40 @@ class ReplayWorld:
 # ---------------------------------------------------------------------------
 
 
+def _ego_track(frames: list[Frame]) -> list[tuple[float, float, float, float]]:
+    """The ego's ``(time, x, y, yaw)`` in every frame whose CARLA simulated
+    time is known, in recorded order: the ground truth a localization
+    estimate is compared with at its stamp."""
+    track: list[tuple[float, float, float, float]] = []
+    for frame in frames:
+        pose = frame.ego_pose()
+        if frame.world_t is not None and pose is not None:
+            track.append((frame.world_t, *pose))
+    return track
+
+
+def _publish_localization(
+    frame: Frame, track: list[tuple[float, float, float, float]]
+) -> None:
+    """Publish, under their keys, how far *frame*'s localization estimate was
+    off from the ego in *track* at its stamp; nothing for a frame without
+    one."""
+    run = _metrics._RUN  # noqa: SLF001
+    estimate = frame.localization
+    if estimate is None:
+        for key in _metrics.LOCALIZATION_METRICS:
+            run[key] = None
+        return
+    reading = localization_reading(
+        estimate, truth_at(track, estimate.stamp_s), frame.world_t
+    )
+    run[_metrics.LOCALIZATION_ERROR_M] = reading.position_m
+    run[_metrics.LOCALIZATION_LATERAL_ERROR_M] = reading.lateral_m
+    run[_metrics.LOCALIZATION_LONGITUDINAL_ERROR_M] = reading.longitudinal_m
+    run[_metrics.LOCALIZATION_YAW_ERROR_DEG] = reading.yaw_deg
+    run[_metrics.LOCALIZATION_AGE_S] = reading.age_s
+
+
 def _replay(
     frames: list[Frame],
     world: ReplayWorld,
@@ -191,7 +229,8 @@ def _replay(
     """Read the world metrics *keys* in every one of *frames*, in order, on
     *world* replaying them on *carla_map*, into *series*.
 
-    The ego's motion and the weight read are the replay's own, and what the
+    The ego's motion and the values it publishes (the weight, the
+    localization errors) are the replay's own, and what the
     module held before is put back after: the live run's state survives it.
 
     Raises:
@@ -200,7 +239,9 @@ def _replay(
     failed: dict[str, int] = {}
     first_error: dict[str, str] = {}
     held_motion = _metrics._MOTION[0]  # noqa: SLF001
-    held_weight = _metrics._RUN["weight"]  # noqa: SLF001
+    held_run = dict(_metrics._RUN)  # noqa: SLF001
+    wants_localization = any(key in _metrics.LOCALIZATION_METRICS for key in keys)
+    track = _ego_track(frames) if wants_localization else []
     # The replay answers as the carla.World the metrics read.
     as_world = cast("carla.World", world)
     try:
@@ -209,6 +250,8 @@ def _replay(
         for frame in frames:
             world.show(frame)
             set_importance_sampling_weight(frame.weight)
+            if wants_localization:
+                _publish_localization(frame, track)
             track_ego_motion(as_world, frame.t)
             for key in keys:
                 value: Optional[float] = None
@@ -228,7 +271,8 @@ def _replay(
                 series[key].values.append(_not_nan(value))
     finally:
         _metrics._MOTION[0] = held_motion  # noqa: SLF001
-        _metrics._RUN["weight"] = held_weight  # noqa: SLF001
+        _metrics._RUN.clear()  # noqa: SLF001
+        _metrics._RUN.update(held_run)  # noqa: SLF001
         # Nor is the replay's world and map kept: a live world read next
         # reads its own (and the recorded frames are let go).
         _metrics._hold(None)  # noqa: SLF001

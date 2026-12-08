@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+from pydantic import ValidationError
 
 try:  # The C parser when PyYAML was built with libyaml -- ~10x on a draft.
     from yaml import CSafeDumper as _SafeDumper
@@ -211,16 +212,37 @@ def load_yaml(text: str) -> Any:
         yaml.YAMLError: If *text* is not YAML, repeats a key in a mapping
             (#2771), or holds a value Python cannot build: an integer longer
             than ``sys.get_int_max_str_digits()`` allows, a date that is no
-            date, nesting deeper than the recursion limit, or than
-            :data:`MAX_YAML_NESTING` (#2957).  The constructors
-            raise ``ValueError`` (or ``RecursionError``) for those, which
-            every caller here -- the editor's forms, the draft store -- would
-            otherwise let escape as a 500 (#1963).
+            date, an explicit tag its value does not fit (``!!bool maybe``,
+            ``!!int ''``, a bare ``!!float``, ``!!timestamp foo``), nesting
+            deeper than the recursion limit, or than
+            :data:`MAX_YAML_NESTING` (#2957).  The constructors raise
+            ``ValueError``, ``LookupError``, ``AttributeError``,
+            ``TypeError`` (or ``RecursionError``) for those, which every
+            caller here -- the editor's forms, the draft store -- would
+            otherwise let escape as a 500 (#1963, #3112).
     """
     try:
         too_deep = _nests_too_deep(text)
         if not too_deep:
-            return yaml.load(text, Loader=DocumentLoader)  # noqa: S506 - a SafeLoader
+            # yaml.load()'s steps, so that only building the values -- not
+            # the parser or the composer -- has its lookup, attribute and
+            # type errors read as the document's fault.
+            loader = DocumentLoader(text)
+            try:
+                node = loader.get_single_node()
+                if node is None:
+                    return None
+                try:
+                    return loader.construct_document(node)
+                except (LookupError, AttributeError, TypeError) as exc:
+                    # An explicit tag its value does not fit: PyYAML's
+                    # constructors index, look up and call on the text
+                    # without checking it (#3112).
+                    raise yaml.YAMLError(
+                        f"cannot be read: a tagged value cannot be built ({exc!r})"
+                    ) from exc
+            finally:
+                loader.dispose()
     except (ValueError, RecursionError) as exc:
         raise yaml.YAMLError(f"cannot be read: {exc}") from exc
     raise yaml.YAMLError(
@@ -445,7 +467,9 @@ class DraftStore:
         lacks the permission to open -- so one bad file never hides the rest
         (#1747).  A file that repeats a key is skipped with a warning too: it
         is most likely a draft edited by hand, which would otherwise vanish
-        from the list without a word (#2771).
+        from the list without a word (#2771), and so is one whose document
+        fails validation (a typo'd key) or holds a value Python cannot build
+        (a tag its value does not fit, #3112).
         """
         if not self.root.is_dir():
             return []
@@ -459,9 +483,21 @@ class DraftStore:
                 # or turns unreadable mid-listing.
                 logger.warning("Skipping %s: cannot be read (%s)", path, exc)
                 continue
+            except ValidationError as exc:
+                # A document the models refuse -- a typo'd key, a value of the
+                # wrong type -- is most likely a draft edited by hand, too.
+                logger.warning("Skipping %s: not a valid document (%s)", path, exc)
+                continue
             except (ValueError, yaml.YAMLError) as exc:
+                cause = exc.__cause__
                 if isinstance(
-                    exc.__cause__, (OSError, UnicodeDecodeError, DuplicateKeyError)
+                    cause, (OSError, UnicodeDecodeError, DuplicateKeyError)
+                ) or (
+                    # A value Python cannot build (an impossible date, a tag
+                    # its value does not fit): load_yaml chains the original
+                    # error.  Other YAML errors (bad syntax, a tag PyYAML
+                    # refuses itself) are skipped silently, as before.
+                    isinstance(cause, yaml.YAMLError) and cause.__cause__ is not None
                 ):
                     logger.warning("Skipping %s", exc)
                 continue

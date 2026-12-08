@@ -279,7 +279,9 @@ class EgoVehicle(BackendDriven):
     def destroy(self) -> None:
         """Destroy the vehicle actor -- or, when it is not this entity's
         (:attr:`attaches_to_existing_actor`), only let go of it."""
-        if self._vehicle is not None:
-            if not self.attaches_to_existing_actor:
-                self._vehicle.destroy()
-            self._vehicle = None
+        # Forgotten before the RPC: a destroy that raises (the server gone)
+        # must not leave a dead handle for the next spawn() to trip on (#3119).
+        vehicle = self._vehicle
+        self._vehicle = None
+        if vehicle is not None and not self.attaches_to_existing_actor:
+            vehicle.destroy()

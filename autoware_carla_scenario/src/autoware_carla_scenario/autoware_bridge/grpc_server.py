@@ -5,7 +5,7 @@ framework's own ``scenario_bridge`` ROS 2 node
 (:mod:`~autoware_carla_scenario.autoware_bridge.ros_bridge.node`) is the
 **client** that dials it (see the topology note in
 ``proto/autoware_bridge/v0/autoware_bridge.proto``).  Because only the client
-initiates, the three RPCs are direction-inverted from a "framework pushes" model:
+initiates, the RPCs are direction-inverted from a "framework pushes" model:
 
 * ``GetMission`` - the client pulls the scenario's mission (initial pose, goal,
   waypoints).  It returns ``available=False`` until :meth:`configure` has been
@@ -31,6 +31,9 @@ initiates, the three RPCs are direction-inverted from a "framework pushes" model
 * ``ReportTurnIndicators`` - the client pushes Autoware's turn-indicator command
   when it changes; :meth:`take_turn_indicators` hands the newest to the entity,
   which lights the ego's indicators.
+* ``ReportLocalization`` - the client pushes Autoware's localization estimate
+  (``/localization/kinematic_state``); :meth:`latest_localization` hands the
+  newest to the entity, which records it for the localization metrics.
 
 The stack has reached the bridge (:attr:`client_connected`) once the client
 reports its readiness, ready or not, which the ``scenario_bridge`` node first
@@ -70,7 +73,14 @@ from ._proto import autoware_bridge_pb2_grpc as pb2_grpc
 # The session, mission and readiness state (and its lock) is
 # autoware_bridge._session_state's, which the server holds and delegates to.
 from ._session_state import BridgeSessionState
-from .base import AutowareBridge, AutowareBridgeConfig, BridgePose
+from .base import (
+    AutowareBridge,
+    AutowareBridgeConfig,
+    BridgePose,
+    LocalizationReport,
+    Quaternion,
+    Vector3,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +114,19 @@ def _pose_to_proto(pose: BridgePose) -> pb2.Pose:
     )
 
 
+def _pose_from_proto(pose: pb2.Pose) -> BridgePose:
+    """Convert a wire ``Pose`` to a :class:`BridgePose` (both ``wxyz``)."""
+    return BridgePose(
+        Vector3(pose.position.x, pose.position.y, pose.position.z),
+        Quaternion(
+            w=pose.rotation.w,
+            x=pose.rotation.x,
+            y=pose.rotation.y,
+            z=pose.rotation.z,
+        ),
+    )
+
+
 class _AutowareBridgeServicer(pb2_grpc.AutowareBridgeServicer):
     """Serves the three RPCs by delegating to the owning bridge (thread-safe)."""
 
@@ -124,6 +147,12 @@ class _AutowareBridgeServicer(pb2_grpc.AutowareBridgeServicer):
     def ReportTurnIndicators(self, request, context):  # noqa: N802, ANN001 - gRPC signature
         self._bridge._record_turn_indicators(int(request.command))
         return pb2.ReportTurnIndicatorsResponse()
+
+    def ReportLocalization(self, request, context):  # noqa: N802, ANN001 - gRPC signature
+        self._bridge._record_localization(
+            float(request.stamp_s), _pose_from_proto(request.pose)
+        )
+        return pb2.ReportLocalizationResponse()
 
 
 class GrpcAutowareBridgeServer(AutowareBridge):
@@ -337,6 +366,10 @@ class GrpcAutowareBridgeServer(AutowareBridge):
         """
         self._session.record_turn_indicators(command)
 
+    def _record_localization(self, stamp_s: float, pose: BridgePose) -> None:
+        """Keep the newest localization estimate for the tick loop to read."""
+        self._session.record_localization(stamp_s, pose)
+
     # ------------------------------------------------------------------
     # AutowareBridge contract (driven by the entity / tick loop)
     # ------------------------------------------------------------------
@@ -368,6 +401,9 @@ class GrpcAutowareBridgeServer(AutowareBridge):
 
     def take_turn_indicators(self) -> Optional[int]:
         return self._session.take_turn_indicators()
+
+    def latest_localization(self) -> Optional[LocalizationReport]:
+        return self._session.latest_localization()
 
     def close(self) -> None:
         if self._closed:

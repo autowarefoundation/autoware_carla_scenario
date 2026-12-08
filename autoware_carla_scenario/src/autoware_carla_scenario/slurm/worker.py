@@ -63,6 +63,7 @@ from .ports import (
 )
 from .ports import _env_domain_id as _env_domain_id
 from .ports import _take_domain as _take_domain
+from .port_slots import flyte_first_slot
 from .same_files import SameFiles
 from .settings import SlurmSettings, launcher_type
 from .start_lock import _NO_FLOCK_ERRNOS as _NO_FLOCK_ERRNOS
@@ -714,6 +715,20 @@ def repro_overrides(case: dict[str, Any], cfg: Any = None) -> list[str]:
     )
 
 
+def _first_slot(
+    launcher: Any, settings: SlurmSettings, batch_dir: Path, submission: int, task: int
+) -> int:
+    """The slot task *task* of submission *submission* tries first: a SLURM
+    task's from its array job and task ids, a Flyte task's from its batch,
+    submission and index (``flyte_first_slot``), not from its process id,
+    the same in every pod (#3118)."""
+    from ..flyte.settings import is_flyte_launcher  # noqa: PLC0415
+
+    if is_flyte_launcher(launcher):
+        return flyte_first_slot(str(batch_dir), submission, task, settings.port_slots)
+    return first_slot(os.environ, settings.port_slots)
+
+
 def _task_settings(launcher: Any) -> SlurmSettings:
     """What a task reads of the batch's ``launcher`` settings: a SLURM
     batch's as they are, a Flyte batch's (``launcher.type: flyte``,
@@ -801,7 +816,13 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         slot = acquire_slot(
             settings.port_base,
             settings.port_slots,
-            start=first_slot(os.environ, settings.port_slots),
+            start=_first_slot(
+                manifest["launcher"],
+                settings,
+                batch_dir,
+                submission_index,
+                task_index,
+            ),
             lock_dir=lock_dir,
         )
         # Taken as the configs ask for them (worker_overrides), beside the

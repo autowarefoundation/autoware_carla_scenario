@@ -1331,6 +1331,78 @@ def test_a_bracketed_ipv6_host_reaches_the_runner_unbracketed() -> None:
     assert queue._server.host == "::1"
 
 
+def test_a_borrowed_servers_address_is_the_one_connected_to() -> None:
+    """A queue given a server connects its runner and its map pack to the
+    server's host and port, not to its own defaults (#56)."""
+    from autoware_carla_scenario.server import CarlaServerManager
+
+    server = CarlaServerManager(host="127.0.0.1", port=3000)
+    map_pack = MagicMock()
+    with (
+        patch.object(server, "start"),
+        patch("autoware_carla_scenario.scenario_queue.ScenarioRunner") as runner_cls,
+        patch("autoware_carla_scenario.scenario_queue.MapManager"),
+    ):
+        queue = ScenarioQueue(server=server, map_name="Town", map_pack=map_pack)
+        queue.start()
+    assert runner_cls.call_args.kwargs["host"] == "127.0.0.1"
+    assert runner_cls.call_args.kwargs["port"] == 3000
+    assert map_pack.deploy.call_args.args[:2] == ("127.0.0.1", 3000)
+
+
+def test_a_borrowed_servers_own_address_may_be_repeated() -> None:
+    from autoware_carla_scenario.server import CarlaServerManager
+
+    server = CarlaServerManager(host="::1", port=3000)
+    queue = ScenarioQueue(server=server, host="[::1]", port=3000)
+    assert (queue._host, queue._port) == ("::1", 3000)
+
+
+@pytest.mark.parametrize(
+    "address", [{"host": "192.0.2.10"}, {"port": 3001}, {"host": "[::1]"}]
+)
+def test_an_address_other_than_the_borrowed_servers_is_refused(
+    address: dict[str, object],
+) -> None:
+    from autoware_carla_scenario.server import CarlaServerManager
+
+    server = CarlaServerManager(host="127.0.0.1", port=3000)
+    with pytest.raises(ValueError, match="127.0.0.1:3000"):
+        ScenarioQueue(server=server, **address)  # type: ignore[arg-type]
+
+
+def test_a_borrowed_server_stays_its_owners_to_stop() -> None:
+    """The queue's start() of a server its owner launched leaves it the
+    owner's: not marked reused, so the owner's stop() kills it (#56)."""
+    import os
+    import signal
+    import subprocess
+
+    from autoware_carla_scenario.server import CarlaServerManager
+
+    server = CarlaServerManager()
+    process = subprocess.Popen(["sleep", "300"], start_new_session=True)
+    server._process = process
+    try:
+        with (
+            patch.object(server, "_ping", return_value=True),
+            patch.object(server, "_check_client_matches"),
+            patch("autoware_carla_scenario.scenario_queue.ScenarioRunner"),
+            patch("autoware_carla_scenario.scenario_queue.MapManager"),
+        ):
+            queue = ScenarioQueue(server=server)
+            queue.start()
+            queue.stop()
+            assert not server.reused
+            assert process.poll() is None
+            server.stop()
+        assert process.poll() is not None
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
 def _fixture_queue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: object, runner: object
 ) -> tuple[ScenarioQueue, list[str]]:

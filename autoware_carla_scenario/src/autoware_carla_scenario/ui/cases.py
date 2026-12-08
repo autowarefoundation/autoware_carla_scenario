@@ -6,16 +6,19 @@ A run names every file it writes after one stem (``scenario_runner``'s
 A multirun job directory and a single run's directory hold one case; a batch
 directory holds all of its cases side by side (``CutInScenario``,
 ``CutInScenario-1``, ...), and ``batch_results.json`` lists their results.
-Since #1957 a batch's summary names each case's stem (``stem``) too; this
-module does not read it yet, and matches the stems as it does for a summary
-written before, which names none.  A SLURM batch's manifest names them
-(``slurm/manifest.json``); for a local batch they are matched here: each entry
-takes the first stem, in the order the runner hands them out, whose result is
-the entry's (the same verdict, elapsed time and message) and whose recorded
-case (its coverage file's ``case.overrides``) is among the entry's overrides.
-A case that raised before it opened its trajectory log left its stem to the
+Since #1957 a batch's summary names each case's stem (``stem``), and an
+entry takes the stem it names when that is a single safe path component
+(:func:`_safe`), short enough for its files' names (``_MAX_STEM``), and a
+stem the directory holds a result or a trajectory log of (#3108).  A SLURM
+batch's manifest names them (``slurm/manifest.json``).  An entry of a local
+batch that names none -- a summary written before #1957 -- or names one it
+cannot take is matched here instead, among the stems no entry names: it takes
+the first stem, in the order the runner hands them out, whose result is the
+entry's (the same verdict, elapsed time and message) and whose recorded case
+(its coverage file's ``case.overrides``) is among the entry's overrides.  A
+case that raised before it opened its trajectory log left its stem to the
 next one, and one retried took a second stem, so a position alone is not
-enough.
+enough; nor is a result alone, which two cases of a batch can share.
 
 The path guard every directory the viewer builds from a request goes
 through (``contained``, ``session_dir``, ``job_dir``), ``CaseFiles``, the
@@ -291,40 +294,73 @@ def _same_case(entry: dict[str, Any], coverage: Any) -> bool:
     return all(str(o).lstrip("+") in given for o in own)
 
 
+def _own_stem(directory: Path, entry: Any) -> str | None:
+    """The stem *entry*, of a local batch's ``batch_results.json``, names
+    (``stem``, written since #1957), when it is a stem of the directory's: a
+    string that is a single safe path component (:func:`_safe`: no
+    separator, no ``..``), no longer than ``_MAX_STEM``, with a result or a
+    trajectory log of its own (:func:`~.case_paths.own_file`) there.
+    ``None`` otherwise, and the entry's stem is matched by its result."""
+    if not isinstance(entry, dict):
+        return None
+    stem = entry.get("stem")
+    if not isinstance(stem, str) or not _safe(stem) or len(stem) > _MAX_STEM:
+        return None
+    for suffix in (_RESULT, _TRAJECTORY):
+        if own_file(directory / f"{stem}{suffix}"):
+            return stem
+    return None
+
+
 def match_batch_stems(
     directory: Path, entries: list[dict[str, Any]]
 ) -> list[str | None]:
     """The stem of each entry of a local batch's ``batch_results.json``.
 
-    Each entry takes the first unused stem, in :func:`stem_order`, whose
-    ``_result.json`` is the entry's result and whose coverage case is among
-    the entry's overrides; ``None`` when none is (an errored case, which wrote
-    no result), and for a pending one (a case the batch has not run, #1831),
-    which takes no stem: one its run is still writing belongs to no entry
-    yet.
+    An entry takes the stem it names (:func:`_own_stem`, #3108) -- the first
+    entry to name one, should two name the same -- and an entry that names
+    none it can take, the first stem no entry names and none took before, in
+    :func:`stem_order`, whose ``_result.json`` is the entry's result and whose
+    coverage case is among the entry's overrides; ``None`` when none is (an
+    errored case, which wrote no result).  A pending entry (a case the batch
+    has not run, #1831) takes no stem: one its run is still writing belongs
+    to no entry yet; but the stem it names is no other entry's either.
     """
     stems = _stems_in(directory)
-    results = {stem: _member_json(directory, f"{stem}{_RESULT}") for stem in stems}
-    coverages: dict[str, Any] = {}
-    used: set[str] = set()
-    out: list[str | None] = []
+    own: list[str | None] = []
+    claimed: set[str] = set()
     for entry in entries:
+        stem = _own_stem(directory, entry)
+        if stem is not None and stem in claimed:
+            stem = None
+        if stem is not None:
+            claimed.add(stem)
+        own.append(stem)
+    results: dict[str, Any] = {}
+    coverages: dict[str, Any] = {}
+    used: set[str] = set(claimed)
+    out: list[str | None] = []
+    for entry, named in zip(entries, own):
         chosen: str | None = None
-        if (
-            isinstance(entry, dict)
-            and entry.get("error") is not True
-            and entry.get("pending") is not True
-        ):
+        if not isinstance(entry, dict) or entry.get("pending") is True:
+            pass
+        elif named is not None:
+            chosen = named
+        elif entry.get("error") is not True:
             for stem in stems:
-                if stem in used or not _same_result(entry, results.get(stem)):
+                if stem in used:
+                    continue
+                if stem not in results:
+                    results[stem] = _member_json(directory, f"{stem}{_RESULT}")
+                if not _same_result(entry, results[stem]):
                     continue
                 if stem not in coverages:
                     coverages[stem] = _member_json(directory, f"{stem}{_COVERAGE}")
                 if _same_case(entry, coverages[stem]):
                     chosen = stem
                     break
-        if chosen is not None:
-            used.add(chosen)
+            if chosen is not None:
+                used.add(chosen)
         out.append(chosen)
     return out
 

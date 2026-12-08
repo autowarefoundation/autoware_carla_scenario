@@ -2732,7 +2732,10 @@ session's page) compares two or more sessions of the same scenarios
   session passes fewer of them, green where more; and openodd's matrix of
   each session beside the others. Every run is counted, a repeated case's
   each run, so a session's cells add up to its pass rate's runs (but for the
-  cases drawn in no bucket of the attributes picked).
+  cases drawn in no bucket of the attributes picked). A case's runs are all
+  in one cell: along each attribute, the bucket of the first run drawn in
+  one, so a case whose baseline run errored before it was drawn is in the
+  cell a later session drew it in.
 - **Pass rates** of each session.
 
 A session can be compared before all of its cases have a result, as the

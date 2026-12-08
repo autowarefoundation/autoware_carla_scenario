@@ -1,14 +1,10 @@
 """Package-wide constants for autoware_carla_scenario."""
 
 import math
-import typing
+
+import typesafe_carla.carla as carla
 
 from .entity_role import EntityRole
-
-# typing.TYPE_CHECKING, not an imported TYPE_CHECKING: every upper-case name
-# of this module is a constant the model holds (test_typecheck_model.py).
-if typing.TYPE_CHECKING:
-    import typesafe_carla.carla as carla
 
 # CARLA role_name attribute value assigned to the ego vehicle actor.
 EGO_ROLE_NAME: EntityRole = EntityRole.ego()

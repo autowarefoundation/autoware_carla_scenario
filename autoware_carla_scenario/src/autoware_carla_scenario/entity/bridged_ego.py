@@ -50,11 +50,22 @@ if TYPE_CHECKING:
     from ..autoware_stack.launcher import AutowareLauncher
     from ..coordinate import GroundProjectionConfig, Lanelet2Pose
 
-from ..autoware_bridge.base import AutowareBridgeConfig, BridgePose, Vector3
+from ..autoware_bridge.base import (
+    AutowareBridgeConfig,
+    BridgePose,
+    LocalizationReport,
+    Vector3,
+)
 from ..constants import EGO_ROLE_NAME
 from ..coordinate.poses import CarlaWorldPose
-from ..coordinate.transform import to_map_frame
+from ..coordinate.map_manager import MapManager
+from ..coordinate.transform import map_xy_to_carla, to_map_frame
 from ..ego_base_link import clear_ego_base_link, set_ego_base_link
+from ..ego_localization import (
+    LocalizationEstimate,
+    clear_ego_localization,
+    publish_ego_localization,
+)
 from ..utils.turn_indicator import show_autoware_command
 from .externally_driven import ExternallyDrivenEgo
 
@@ -770,6 +781,10 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
     #: the first.
     _turn_command: Optional[int]
 
+    #: The stack's localization report published last; ``None`` before the
+    #: first.
+    _localization_report: Optional[LocalizationReport]
+
     def __init__(
         self,
         config: Optional["AutowareBridgeConfig"] = None,
@@ -791,6 +806,7 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             episode_name,
         )
         self._turn_command = None
+        self._localization_report = None
 
     # ------------------------------------------------------------------
     # Mission
@@ -868,6 +884,7 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             )
         actor: "carla.Actor" = self.actor
         self._reset_termination()
+        self._localization_report = None
         # A new attempt applies the stack's command afresh, even one the last
         # attempt applied: the interface node reports it again for that.
         self._turn_command = None
@@ -879,12 +896,46 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
         set_ego_base_link(self._handshake.base_link_offset_m)
 
     def on_tick(self, world: "carla.World", elapsed: float) -> None:
-        """Poll the stack's readiness and turn indicators; end the run if it fails."""
+        """Poll the stack's readiness and turn indicators, publish its
+        localization estimate; end the run if it fails."""
         reason = self._handshake.poll()
         if reason is not None:
             known: str = reason
             self._terminate(known)
         self._show_turn_indicators()
+        self._publish_localization()
+
+    def _publish_localization(self) -> None:
+        """Publish the stack's newest localization estimate, in CARLA's
+        world frame, for the run's metric frames to record
+        (:mod:`~autoware_carla_scenario.ego_localization`).
+
+        The stack reports its ``base_link`` in Autoware's ``map`` frame; this
+        undoes :func:`~autoware_carla_scenario.coordinate.transform.to_map_frame`:
+        the projector offset and the y flip, the map's height offset, and the
+        heading's sign (radians to CARLA's degrees).
+        """
+        report = self._handshake.bridge.latest_localization()
+        if report is None:
+            self._localization_report = None
+            publish_ego_localization(None)
+            return
+        if report is self._localization_report:
+            return  # the estimate published last tick still stands
+        self._localization_report = report
+        pose = report.pose
+        mm = MapManager.get_instance()
+        x, y = map_xy_to_carla(pose.position.x, pose.position.y, mm.mgrs_offset)
+        publish_ego_localization(
+            LocalizationEstimate(
+                report.stamp_s,
+                x,
+                y,
+                pose.position.z - mm.z_offset,
+                -math.degrees(pose.yaw()),
+                self._handshake.base_link_offset_m,
+            )
+        )
 
     def _show_turn_indicators(self) -> None:
         """Light the ego's indicators when the stack's command changes.
@@ -923,4 +974,5 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
     def on_scenario_end(self, world: "carla.World") -> None:
         """Stop this scenario's stack, then close the bridge.  Never raises."""
         clear_ego_base_link()
+        clear_ego_localization()
         self._handshake.close(type(self).__name__)

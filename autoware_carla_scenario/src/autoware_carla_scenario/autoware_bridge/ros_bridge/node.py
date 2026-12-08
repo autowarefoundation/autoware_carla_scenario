@@ -80,6 +80,13 @@ Throughout the run it also forwards Autoware's turn-indicator command
 ``ReportTurnIndicators`` whenever it changes, so the framework lights the CARLA
 ego's indicators, which its scenarios read; an empty topic turns that off.
 
+And it forwards Autoware's localization estimate (``localization_topic``,
+``/localization/kinematic_state``, a ``nav_msgs/Odometry``) with
+``ReportLocalization``, at most one every ``localization_report_period_s`` of
+the estimates' stamps (0.05 s by default), so the framework's localization
+metrics compare it with the CARLA ground truth (docs/metrics.md,
+"Localization"); an empty topic turns that off.
+
 Given a ``parent_pid`` (the launcher passes the pid of the shell that starts
 the stack, which ``exec``s ``ros2 launch``), it shuts itself down once that
 process is gone.  Started in the background with ``(... &)``, it is not the
@@ -129,11 +136,13 @@ from .ad_api import ReadinessAggregator
 from .ad_api import check_enum_values
 from .client import Mission
 from .client import ScenarioBridgeClient
+from .client import LocalizationForwarder
 from .client import TurnIndicatorForwarder
 from .._proto import autoware_bridge_pb2 as pb2
 from autoware_vehicle_msgs.msg import TurnIndicatorsCommand
 from geometry_msgs.msg import Pose
 from geometry_msgs.msg import PoseWithCovarianceStamped
+from nav_msgs.msg import Odometry
 import grpc
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -325,6 +334,21 @@ class ScenarioBridgeNode(Node):
                 callback_group=group,
             )
 
+        self._localization = LocalizationForwarder(
+            self._client,
+            self._mission_poll_timeout_s,
+            period_s=self._localization_report_period_s,
+        )
+        self._localization_failing = False
+        if self._localization_topic:
+            self.create_subscription(
+                Odometry,
+                self._localization_topic,
+                self._on_localization,
+                1,
+                callback_group=group,
+            )
+
         # Reconciliation tick: polls GetMission until one arrives, then re-drives
         # the outstanding startup step on every pass.  It keeps ticking (rather
         # than cancelling once the mission arrives) so any step whose service is
@@ -406,6 +430,22 @@ class ScenarioBridgeNode(Node):
             )
             .get_parameter_value()
             .string_value
+        )
+        # Autoware's localization estimate, forwarded to the scenario for its
+        # localization metrics; empty turns that off.
+        self._localization_topic = (
+            self.declare_parameter(
+                "localization_topic", "/localization/kinematic_state"
+            )
+            .get_parameter_value()
+            .string_value
+        )
+        # The least stamp interval between two forwarded estimates (simulated
+        # seconds); 0 forwards every one.
+        self._localization_report_period_s = (
+            self.declare_parameter("localization_report_period_s", 0.05)
+            .get_parameter_value()
+            .double_value
         )
         # Once Autoware is ready, how often GetMission is polled for a re-route;
         # 0 or less stops polling then, as the node did before re-routing.
@@ -1346,6 +1386,29 @@ class ScenarioBridgeNode(Node):
             self.get_logger().info("ReportTurnIndicators reaches the scenario again")
         if reported:
             self.get_logger().info(f"turn indicators: command {msg.command}")
+
+    def _on_localization(self, msg: Odometry) -> None:
+        stamp_s = float(msg.header.stamp.sec) + float(msg.header.stamp.nanosec) * 1e-9
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        pose = pb2.Pose(
+            position=pb2.Vector3(x=p.x, y=p.y, z=p.z),
+            # ROS is xyzw; the wire is wxyz.
+            rotation=pb2.Quaternion(w=q.w, x=q.x, y=q.y, z=q.z),
+        )
+        try:
+            reported = self._localization.observe(stamp_s, pose)
+        except grpc.RpcError as error:
+            # Once per outage: the next estimate retries.
+            if not self._localization_failing:
+                self._localization_failing = True
+                self.get_logger().warning(
+                    f"ReportLocalization failed ({cast(grpc.Call, error).code()}); retrying"
+                )
+            return
+        # Only a report that went over says the scenario is reached again.
+        if reported and self._localization_failing:
+            self._localization_failing = False
+            self.get_logger().info("ReportLocalization reaches the scenario again")
 
     def destroy_node(self) -> bool:
         """Close the gRPC channel on shutdown."""

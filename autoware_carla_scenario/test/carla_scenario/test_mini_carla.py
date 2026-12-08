@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import textwrap
+from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
@@ -182,6 +183,100 @@ def test_a_sweep_that_does_not_compose_reads_the_command_line() -> None:
         )
         == BACKEND_MINI_CARLA
     )
+
+
+@pytest.fixture
+def mini_conf(tmp_path: Path) -> Iterator[Path]:
+    """A package's conf dir: a server group of its own on mini-carla, and a
+    scenario whose YAML selects mini-carla (#3114)."""
+    from autoware_carla_scenario.registry import (
+        register_conf_dir,
+        unregister_conf_dir,
+    )
+
+    conf = tmp_path / "conf"
+    (conf / "server").mkdir(parents=True)
+    (conf / "server" / "my_mini.yaml").write_text(
+        "# @package _global_\ndefaults:\n  - mini_carla\nserver:\n  port: 2010\n"
+    )
+    (conf / "scenario" / "probe").mkdir(parents=True)
+    (conf / "scenario" / "probe" / "mini.yaml").write_text(
+        "# @package _global_\ndefaults:\n  - /scenario/cut_in/left@_here_\n"
+        "  - override /server: mini_carla\n"
+    )
+    register_conf_dir(conf)
+    try:
+        yield conf
+    finally:
+        unregister_conf_dir(conf)
+
+
+@pytest.mark.parametrize("sweep", ["seed=1,2", "seed=range(0,32)"])
+def test_a_sweep_keeps_the_backend_of_a_server_group_of_its_own(
+    mini_conf: Path, sweep: str
+) -> None:
+    # server=my_mini (defaults: [mini_carla]) names no backend itself: the
+    # sweep is left out of the composed config, not read off the text (#3114).
+    assert run._configured_backend(None, ["server=my_mini"]) == BACKEND_MINI_CARLA
+    assert (
+        run._configured_backend(None, ["server=my_mini", sweep]) == BACKEND_MINI_CARLA
+    )
+
+
+@pytest.mark.parametrize("sweep", ["seed=1,2", "seed=range(0,32)"])
+def test_a_sweep_keeps_the_backend_of_the_scenario_yaml(
+    mini_conf: Path, sweep: str
+) -> None:
+    assert run._configured_backend("probe/mini", []) == BACKEND_MINI_CARLA
+    assert run._configured_backend("probe/mini", [sweep]) == BACKEND_MINI_CARLA
+
+
+@pytest.mark.parametrize(
+    ("scenario", "overrides", "expected"),
+    [
+        # Every case agrees: that backend.
+        (None, ["server=mini_carla,my_mini", "seed=1,2"], BACKEND_MINI_CARLA),
+        ("probe/mini,cut_in/left", ["server=my_mini"], BACKEND_MINI_CARLA),
+        ("cut_in/left", ["server.backend=mini_carla,mini_carla"], BACKEND_MINI_CARLA),
+        # Cases on different backends: what the command line says itself.
+        (None, ["server=localhost,my_mini", "seed=1,2"], BACKEND_CARLA),
+        ("probe/mini,cut_in/left", ["seed=1,2"], BACKEND_CARLA),
+        ("cut_in/left", ["server.backend=carla,mini_carla"], BACKEND_CARLA),
+        (
+            "probe/mini,cut_in/left",
+            ["seed=1,2", "server.backend=mini_carla"],
+            BACKEND_MINI_CARLA,
+        ),
+    ],
+)
+def test_a_sweep_over_the_backend_composes_each_of_its_values(
+    mini_conf: Path, scenario: str | None, overrides: list[str], expected: str
+) -> None:
+    assert run._configured_backend(scenario, overrides) == expected
+
+
+def test_a_sweep_that_does_not_parse_reads_the_command_line() -> None:
+    assert (
+        run._configured_backend("cut_in/left", ["seed=[1,", "server=mini_carla"])
+        == BACKEND_MINI_CARLA
+    )
+
+
+def test_a_sweep_of_the_scenario_yaml_starts_again_with_the_client(
+    mini_conf: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    monkeypatch.delenv(run._BACKEND_CLIENT_ENV, raising=False)
+    argv = ["scenario", "--multirun", "scenario=probe/mini", "seed=1,2"]
+    monkeypatch.setattr(run, "_process_argv", argv)
+    monkeypatch.setattr(
+        sys, "orig_argv", ["/venv/bin/python3", "/venv/bin/scenario", *argv[1:]]
+    )
+    calls: list[tuple[str, list[str], dict[str, str]]] = []
+    monkeypatch.setattr(os, "execve", lambda *args: calls.append(args))
+    run._select_backend_client("probe/mini", ["--multirun", "seed=1,2"])
+    ((_, _, env),) = calls
+    assert env[CARLA_REF_ENV] == MINI_CARLA_CLIENT_REF
 
 
 # --- the client -------------------------------------------------------------

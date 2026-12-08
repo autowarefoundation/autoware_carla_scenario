@@ -51,7 +51,7 @@ How to generate CARLA test scenario code for `autoware_carla_scenario` once the 
 **Registering a built-in scenario** (only when it ships with the framework):
 - `_register_builtin_scenario("<name>", MyScenario, MyScenarioConfig)` in `examples/run.py`, after the others
 - The name in `autoware_carla_scenario.scaffold.names.BUILTIN_SCENARIO_NAMES` (sorted; `test_scaffold.py` checks the list against `run.py`)
-- The module in `typecheck/library.py`'s `CHECKED` (sorted), or `EXCLUDED` as `NOT_YET_CHECKED` if it does not compile yet (`test_typecheck_library.py` fails until it is listed)
+- The module passes `uv run scenario-check --library` (`test_typecheck_ty.py` runs it)
 - A page under `docs/scenarios/` and in `mkdocs.yml`'s nav, as the other built-ins have
 
 **New Condition/Action/Constraint/Binding Implementation:**

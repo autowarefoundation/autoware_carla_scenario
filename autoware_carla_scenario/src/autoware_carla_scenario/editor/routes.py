@@ -32,6 +32,7 @@ from ..authoring.package_export import PackageExportError
 from ..authoring.persistence import Draft, DraftStore, dump_document_yaml
 from ..authoring.registry import TRUTHY_VALUES, is_checked
 from ..maps import opendrive
+from ..value_text import display_text
 from ..web_guard import refuse_cross_site
 from . import map_preview, scenario_map
 from .revisions import row_is_shown
@@ -400,7 +401,10 @@ def map_source(request: Request, draft_id: str) -> FileResponse:
     return FileResponse(
         source,
         media_type="application/xml",
-        filename=source.name,
+        # The path is kept as read, so that it names the file; only the name
+        # the download is offered under has a non-UTF-8 byte replaced, which
+        # Starlette could not quote (#2767).
+        filename=display_text(source.name),
         headers={"Cache-Control": "no-cache"},
     )
 
@@ -446,7 +450,8 @@ async def _map_action(
                 else str(exc)
             )
             if bare_error:
-                return PlainTextResponse(message, status_code=422)
+                # A reason may name a file whose name is not UTF-8 (#2767).
+                return PlainTextResponse(display_text(message), status_code=422)
             fresh = service.require_draft(draft_id)
             return _body(request, _context(request, fresh, "scenario", error=message))
         message = result if isinstance(result, str) else ""
@@ -1334,7 +1339,9 @@ _DOWNLOAD_CHUNK = 1024 * 1024
 
 def _attachment(filename: str) -> str:
     """Return the ``content-disposition`` naming a download *filename*, as
-    Starlette's ``FileResponse`` writes it."""
+    Starlette's ``FileResponse`` writes it, a name that is not UTF-8 with its
+    lone surrogates replaced, which ``quote()`` could not encode (#2767)."""
+    filename = display_text(filename)
     quoted = quote(filename)
     if quoted != filename:
         return f"attachment; filename*=utf-8''{quoted}"

@@ -3,7 +3,8 @@
 This is the Autoware side of the (deliberately tiny) contract: pull the mission
 once it is available (``GetMission``) -- and again later, to follow a re-route --
 push a single readiness flag (``ReportReadiness``), and forward Autoware's
-turn-indicator command (``ReportTurnIndicators``).  The scenario framework
+turn-indicator command (``ReportTurnIndicators``) and localization estimate
+(``ReportLocalization``).  The scenario framework
 hosts the server
 (:class:`~autoware_carla_scenario.autoware_bridge.grpc_server.GrpcAutowareBridgeServer`);
 the ``scenario_bridge`` node (:mod:`.node`) is the client and dials it,
@@ -20,10 +21,16 @@ from typing import Callable, Optional
 
 from .._proto import autoware_bridge_pb2 as pb2
 from .._proto import autoware_bridge_pb2_grpc as pb2_grpc
+from ._turn_indicators import TurnIndicatorGate
 import grpc
 
 
-__all__ = ["ScenarioBridgeClient", "Mission", "TurnIndicatorForwarder"]
+__all__ = [
+    "ScenarioBridgeClient",
+    "Mission",
+    "TurnIndicatorForwarder",
+    "LocalizationForwarder",
+]
 
 
 @dataclass(frozen=True)
@@ -142,6 +149,24 @@ class ScenarioBridgeClient:
             pb2.ReportTurnIndicatorsRequest(command=command), timeout=timeout
         )
 
+    def report_localization(
+        self, stamp_s: float, pose: pb2.Pose, timeout: Optional[float] = None
+    ) -> None:
+        """Push Autoware's localization estimate to the scenario framework.
+
+        Args:
+            stamp_s: The estimate's stamp, in seconds of the stack's clock.
+            pose: Where Autoware estimates its ``base_link`` is, map frame.
+            timeout: Per-RPC timeout in seconds.
+
+        Raises:
+            grpc.RpcError: If the server cannot be reached.
+        """
+        self._stub.ReportLocalization(
+            pb2.ReportLocalizationRequest(stamp_s=stamp_s, pose=pose),
+            timeout=timeout,
+        )
+
     def close(self) -> None:
         """Close the channel.  Idempotent; a no-op for an injected channel."""
         if self._owns_channel and self._channel is not None:
@@ -149,7 +174,7 @@ class ScenarioBridgeClient:
             self._channel = None  # type: ignore[assignment]
 
 
-class TurnIndicatorForwarder:
+class TurnIndicatorForwarder(TurnIndicatorGate):
     """Forwards Autoware's turn-indicator command to the scenario.
 
     Autoware publishes ``TurnIndicatorsCommand`` every control cycle.  A change is
@@ -162,15 +187,15 @@ class TurnIndicatorForwarder:
     not queued behind it, so a server that stops answering holds one executor
     thread, not one per message.
 
+    The decision and its state are
+    :class:`~._turn_indicators.TurnIndicatorGate`'s; this adds the RPC.
+
     Args:
         client: The bridge client to report through.
         timeout: Per-RPC timeout in seconds.
         resend_s: Seconds after which an unchanged command is reported again.
         clock: Monotonic seconds; tests substitute their own.
     """
-
-    #: ``TurnIndicatorsCommand.NO_COMMAND``.
-    NO_COMMAND = 0
 
     def __init__(
         self,
@@ -182,11 +207,7 @@ class TurnIndicatorForwarder:
     ) -> None:
         self._client = client
         self._timeout = timeout
-        self._resend_s = resend_s
-        self._clock = clock
-        self._sent: Optional[int] = None
-        self._sent_at = 0.0
-        self._lock = threading.Lock()
+        super().__init__(resend_s, clock)
 
     def observe(self, command: int) -> Optional[bool]:
         """Take one published command.
@@ -198,17 +219,67 @@ class TurnIndicatorForwarder:
         Raises:
             grpc.RpcError: If reporting it failed; a later message retries.
         """
-        if command == self.NO_COMMAND:
-            return None
+        return self._observe(command, self._report)
+
+    def _report(self, command: int) -> None:
+        self._client.report_turn_indicators(command, timeout=self._timeout)
+
+
+class LocalizationForwarder:
+    """Forwards Autoware's localization estimate to the scenario.
+
+    Autoware publishes ``/localization/kinematic_state`` at its EKF's rate
+    (50 Hz by default), faster than a scenario ticks.  An estimate is
+    reported when its stamp is at least ``period_s`` after the last one
+    reported -- simulated time, the stamps', so a world slower than real time
+    is sampled as densely as one that keeps up -- and the framework keeps the
+    newest.  A stamp that goes back (the simulation restarted) is reported at
+    once.
+
+    One report at a time, as :class:`TurnIndicatorForwarder`'s: an estimate
+    arriving while one is in flight is skipped, not queued.
+
+    Args:
+        client: The bridge client to report through.
+        timeout: Per-RPC timeout in seconds.
+        period_s: Least stamp interval between two reports; ``0`` reports
+            every estimate.
+    """
+
+    def __init__(
+        self,
+        client: ScenarioBridgeClient,
+        timeout: Optional[float],
+        *,
+        period_s: float = 0.05,
+    ) -> None:
+        self._client = client
+        self._timeout = timeout
+        self._period_s = max(0.0, float(period_s))
+        self._sent_stamp: Optional[float] = None
+        self._lock = threading.Lock()
+
+    def observe(self, stamp_s: float, pose: pb2.Pose) -> bool:
+        """Take one published estimate.
+
+        Returns:
+            Whether it was reported.
+
+        Raises:
+            grpc.RpcError: If reporting it failed; a later estimate retries.
+        """
         if not self._lock.acquire(blocking=False):
-            return None
+            return False
         try:
-            now = self._clock()
-            changed = command != self._sent
-            if not changed and now - self._sent_at < self._resend_s:
-                return None
-            self._client.report_turn_indicators(command, timeout=self._timeout)
-            self._sent, self._sent_at = command, now
-            return changed
+            last = self._sent_stamp
+            if (
+                last is not None
+                and stamp_s >= last
+                and stamp_s - last < self._period_s - 1e-9
+            ):
+                return False
+            self._client.report_localization(stamp_s, pose, timeout=self._timeout)
+            self._sent_stamp = stamp_s
+            return True
         finally:
             self._lock.release()

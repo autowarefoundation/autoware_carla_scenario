@@ -20,6 +20,9 @@ from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.coordinate.poses import OpenDrivePose
 from autoware_carla_scenario.coordinate.transform import to_carla_world
 from autoware_carla_scenario.maps.opencrg import (
+    CrgGrid,
+    _components,
+    _outline,
     crg_references,
     read_crg,
     relief_regions,
@@ -160,6 +163,39 @@ class TestReading:
         (groove,) = relief_regions(surface, raised=False)[0]
         assert groove.kind == "grooved" and groove.extreme_m == pytest.approx(-0.03)
         assert len(relief_regions(surface)[0]) == 2
+
+    def test_a_block_region_is_outlined_by_its_four_corners(
+        self, surface: Path
+    ) -> None:
+        """Not a bounding box that hides cut corners: the outline itself."""
+        hump, _groove = relief_regions(surface)[0]
+        assert hump.outline == [
+            (pytest.approx(19.975), pytest.approx(-1.025)),
+            (pytest.approx(24.025), pytest.approx(-1.025)),
+            (pytest.approx(24.025), pytest.approx(1.025)),
+            (pytest.approx(19.975), pytest.approx(1.025)),
+        ]
+
+    def test_a_region_whose_edge_steps_is_outlined_around_every_cell(self) -> None:
+        """Row ``r`` raised from the first column to column ``r``: the
+        outline steps with it, never crossing itself."""
+        axis = [0.0, 1.0, 2.0, 3.0]
+        values = [[0.05 if c <= r else 0.0 for c in range(4)] for r in range(4)]
+        grid = CrgGrid(u=axis, v=axis, values=values)
+        (component,) = _components(grid, 1.0, 0.01)
+        outline = [(u, v) for u, v, _ in _outline(grid, component)]
+        assert outline == [
+            (0.0, 0.0),
+            (3.0, 0.0),
+            (3.0, 3.0),
+            (2.5, 3.0),
+            (2.5, 2.5),
+            (1.5, 2.5),
+            (1.5, 1.5),
+            (0.5, 1.5),
+            (0.5, 0.5),
+            (0.0, 0.5),
+        ]
 
     def test_every_point_of_an_outline_has_the_grid_s_value_there(
         self, surface: Path

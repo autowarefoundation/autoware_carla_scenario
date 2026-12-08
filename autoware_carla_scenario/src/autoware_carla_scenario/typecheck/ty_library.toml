@@ -11,6 +11,7 @@ allowed-unresolved-imports = [
     "rclpy",
     "rclpy.**",
     "geometry_msgs.**",
+    "nav_msgs.**",
     "autoware_adapi_v1_msgs.**",
     "autoware_vehicle_msgs.**",
     "ansible_runner",
