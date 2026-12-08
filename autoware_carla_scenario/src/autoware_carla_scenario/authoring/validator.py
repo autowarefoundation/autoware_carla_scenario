@@ -2871,7 +2871,10 @@ def _check_document_sweep(
     """Check the document's sweep, and return the grid points it lays out
     (every enumerated combination the relations keep, its derived values
     worked out, the defaults standing in for the rest) with the parameters
-    a derived key reads.
+    the sweep reads: those a derived key, a relation or a tag reads (#3157).
+    A relation or a tag reads an unswept parameter at its default, so that
+    parameter decides which cases expand or carry the tag, and it is read
+    though no expression names it.
 
     The sweep's sections are read by the sweeper's own parsers
     (:mod:`~autoware_carla_scenario.sweeper.grid`), with the document's
@@ -2960,7 +2963,7 @@ def _check_document_sweep(
                 f"outside {name}'s range {_range_shown(parameter)}; truncate it "
                 f"to that range with {' and '.join(unbounded)}.",
             )
-    derived_reads: set[str] = set()
+    sweep_reads: set[str] = set()
     for name, text in sweep.derived.items():
         path = f"sweep.derived.{name}"
         if undeclared(path, [name], "The sweep"):
@@ -2972,7 +2975,7 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
-        derived_reads |= set(term.keys)
+        sweep_reads |= set(term.keys)
         if undeclared(path, term.keys, f"Derived {name}"):
             ok = False
     relations: list[Relation] = []
@@ -2985,6 +2988,7 @@ def _check_document_sweep(
             ok = False
             continue
         relations.append(relation)
+        sweep_reads |= set(relation.keys)
         if undeclared(path, relation.keys, "The relation"):
             ok = False
     for tag, text in sweep.tags.items():
@@ -2995,10 +2999,11 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
+        sweep_reads |= set(relation.keys)
         if undeclared(path, relation.keys, f"Tag {tag!r}"):
             ok = False
     if not ok:
-        return [], derived_reads
+        return [], sweep_reads
     raw = sweep.to_dict()
     try:
         # The export adds the cases the grid applies to -- the route search,
@@ -3012,14 +3017,14 @@ def _check_document_sweep(
         grid = parse_grid(raw, distributions)
     except ValueError as exc:
         out.error("sweep", str(exc))
-        return [], derived_reads
+        return [], sweep_reads
     if math.prod(len(d.values) for d in grid.enumerated.values()) > _GRID_POINTS:
         out.warn(
             "sweep.constraints",
             f"The grid has more than {_GRID_POINTS} combinations; only the "
             "defaults are checked.",
         )
-        return [], derived_reads
+        return [], sweep_reads
     drawn = {
         k for k, d in distributions.items() if not isinstance(d, ValuesDistribution)
     }
@@ -3028,7 +3033,7 @@ def _check_document_sweep(
         combos = grid.combinations(lambda key: defaults.get(key))
     except ValueError as exc:
         out.error("sweep.derived", str(exc))
-        return [], derived_reads
+        return [], sweep_reads
     # A derived key reads only enumerated values, earlier derived keys and
     # the defaults -- never a drawn one, which parse_grid refuses -- so the
     # combinations hold every value it takes: each, as the case writes it,
@@ -3066,14 +3071,14 @@ def _check_document_sweep(
             "The relations hold for none of the grid's combinations: the sweep "
             "expands to no case.",
         )
-    return points, derived_reads
+    return points, sweep_reads
 
 
 def _check_expressions(
     out: _Collector,
     document: ScenarioDocument,
     points: list[_GridPoint],
-    derived_reads: set[str],
+    sweep_reads: set[str],
 ) -> set[str]:
     """Check every expression: its syntax, its names, and its value at the
     defaults and at each grid point.  Returns the paths an expression error
@@ -3082,7 +3087,7 @@ def _check_expressions(
     declared = {p.name for p in document.parameters}
     shown = ", ".join(sorted(declared)) or "none"
     bad: set[str] = set()
-    used: set[str] = set(derived_reads)
+    used: set[str] = set(sweep_reads)
     sound: list[tuple[str, Any]] = []
     for path, value in document_expression_sites(document):
         if not has_expression(value):
@@ -3236,8 +3241,8 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
     """
     out = _Collector()
     _check_parameters(out, document)
-    points, derived_reads = _check_document_sweep(out, document)
-    bad = _check_expressions(out, document, points, derived_reads)
+    points, sweep_reads = _check_document_sweep(out, document)
+    bad = _check_expressions(out, document, points, sweep_reads)
 
     def follows(issue: Issue) -> bool:
         return any(

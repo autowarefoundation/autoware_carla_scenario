@@ -595,6 +595,32 @@ def test_parameter_checks() -> None:
     ) in warnings
 
 
+@pytest.mark.parametrize(
+    "section",
+    [
+        {"relations": ["vut_speed_kmh < max_speed_kmh"]},
+        {"tags": {"fast": "max_speed_kmh > 50"}},
+    ],
+    ids=["relation", "tag"],
+)
+def test_a_parameter_read_by_the_sweep_alone_is_read(
+    section: dict[str, Any],
+) -> None:
+    """#3157: a relation or a tag reads an unswept parameter at its default,
+    so it decides which cases expand or carry a tag: no expression need
+    name it."""
+
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"].append({"name": "max_speed_kmh", "default": 90})
+        raw["sweep"]["relations"] = []
+        raw["sweep"]["tags"] = {}
+        raw["sweep"].update(section)
+
+    document = _with(mutate)
+    assert not _issues(document)
+    assert not [(p, m) for p, m in _issues(document, "warning") if "max_speed_kmh" in m]
+
+
 def test_sweep_checks() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         constraints = raw["sweep"]["constraints"]
