@@ -182,8 +182,15 @@ adds to these totals):
   carries no apt layer (the `with-ffmpeg` input went with the video in
   15.0.0).
 - **The `slim` pass** (on by default, `slim: "false"` to disable) drops
-  byte-code caches, vendored test suites, C headers, Cython sources and type
-  stubs (about 26 MB), then runs `strip --strip-unneeded` over every bundled
+  byte-code caches, vendored test suites, C headers and Cython sources (about
+  23 MB). It keeps every type stub (`.pyi`, a few MB): the scenario check's ty
+  resolves imports from them, and some packages ship their API only as stubs
+  -- simple-lanelet2's `lanelet2.core`, `lanelet2.geometry` and the rest sit
+  beside its extension module as `.pyi` alone, and OpenCV's API is only in
+  `cv2/__init__.pyi`. Without them the check refuses the built-in `cut_in`
+  with *"Cannot resolve imported module `lanelet2.geometry`"* (#3139), so the
+  build also runs ty on a program that imports both and fails if ty reports
+  anything. The pass then runs `strip --strip-unneeded` over every bundled
   shared object (64 MB) — the manylinux wheels for scipy, numpy and OpenCV
   ship unstripped. Stripping leaves the dynamic symbol table intact. The
   stubs of mypy's bundled typeshed (`mypy/typeshed/`, about 3 MB) are kept:
