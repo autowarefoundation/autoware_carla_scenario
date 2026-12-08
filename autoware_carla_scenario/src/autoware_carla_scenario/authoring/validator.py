@@ -10,6 +10,7 @@ neither CARLA nor lanelet2 -- the editor validates on every keystroke.
 
 from __future__ import annotations
 
+import keyword
 import math
 import re
 from dataclasses import dataclass, field
@@ -2791,6 +2792,12 @@ def _check_parameters(out: _Collector, document: ScenarioDocument) -> None:
                 f"{path}.name",
                 f"Parameter name {name!r} is the name of an expression constant.",
             )
+        elif keyword.iskeyword(name):
+            out.error(
+                f"{path}.name",
+                f"Parameter name {name!r} is a Python keyword, which no "
+                "expression can read.",
+            )
         if name in seen:
             out.error(
                 f"{path}.name",
@@ -2876,6 +2883,7 @@ def _check_document_sweep(
         parse_distribution,
     )
     from ..sweeper.grid import parse_grid  # noqa: PLC0415
+    from ..sweeper.grid_text import number_text  # noqa: PLC0415
     from ..sweeper.relations import (  # noqa: PLC0415
         Relation,
         parse_relation,
@@ -2996,6 +3004,12 @@ def _check_document_sweep(
     except ValueError as exc:
         out.error("sweep.derived", str(exc))
         return [], derived_reads
+    # A derived key reads only enumerated values, earlier derived keys and
+    # the defaults -- never a drawn one, which parse_grid refuses -- so the
+    # combinations hold every value it takes: each, as the case writes it,
+    # is checked against its parameter's range, as a constraint's values
+    # are, once per key.
+    outside_derived: set[str] = set()
     for pairs in combos:
         point = dict(defaults)
         point.update(pairs)
@@ -3005,6 +3019,22 @@ def _check_document_sweep(
             continue
         label = ", ".join(f"{k}={v:g}" for k, v in pairs) or "the defaults"
         points.append(_GridPoint(f"At {label}", point))
+        inputs = ", ".join(f"{k}={v:g}" for k, v in pairs if k not in grid.derived)
+        for key, value in pairs:
+            if key not in grid.derived or key in outside_derived:
+                continue
+            parameter = document.parameter(key)
+            # The value the case's override writes, rounded to 1e-9: 3.3,
+            # not 3.3000000000000003 (sweeper.expand).
+            written = number_text(value)
+            if parameter is None or _in_range(parameter, float(written)):
+                continue
+            outside_derived.add(key)
+            out.error(
+                f"sweep.derived.{key}",
+                f"At {inputs or 'the defaults'}: {written} is outside {key}'s "
+                f"range {_range_shown(parameter)}.",
+            )
     if grid.enumerated and not points:
         out.error(
             "sweep.relations",
