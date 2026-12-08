@@ -44,24 +44,11 @@ _DENYLIST = frozenset(
 _DENYLIST_PARTS = ("token", "password", "passwd", "secret", "credential")
 
 #: A name and what binds a value to it in a ``repr()`` text: a dict's
-#: ``'name': `` or ``"name": `` (group 2), a dataclass's or a call's
-#: ``name=`` (group 3; not ``==``), or the unquoted key of a Hydra dict
-#: right after its ``{`` or a ``,`` (group 4), as a dict- or list-valued
-#: override writes it: ``+db={user:root,password:hunter2}`` (#3102).  A
-#: Hydra key is made of what its grammar's ``dictKey`` is, in any order:
-#: word characters, ``/-\+.$%*@?|``, an escaped ``\:`` or ``\=`` and white
-#: space inside it (``{db password:...}``, ``{aws/secret_key:...}``); a
-#: ``repr()``'s escaped tab, ``\t``, is a ``\`` and a ``t`` of it.  No
-#: character of a key is read two ways, so a long run of them is matched in
-#: linear time.
-_HYDRA_KEY_CHAR = r"""(?:\\[:=]|[\w/\\+.$%*@?|-])"""
+#: ``'name': `` or ``"name": `` (group 2), or a dataclass's or a call's
+#: ``name=`` (group 3; not ``==``).  A Hydra dict's unquoted key is found
+#: by :func:`_hydra_keys`.
 _REPR_NAME = re.compile(
     r"""(['"])([A-Za-z_][\w.-]*)\1[ \t]*:[ \t]*|\b([A-Za-z_]\w*)=(?!=)"""
-    r"""|(?<=[{,])[ \t]*("""
-    + _HYDRA_KEY_CHAR
-    + r"""(?:[ \t]*"""
-    + _HYDRA_KEY_CHAR
-    + r""")*)[ \t]*:[ \t]*"""
 )
 _OPENING = {"{": "}", "[": "]", "(": ")"}
 _FILTERED = "[Filtered]"
@@ -142,30 +129,60 @@ def _value_end(text: str, start: int, stop: int = -1) -> int:
     return n
 
 
-def _hydra_value_end(text: str, start: int) -> int:
+def _escaped_quote_end(text: str, start: int, stop: int) -> int:
+    """Where the value that starts at *start* of *text* with an escaped
+    quote ends, the Hydra value quoted within a quoted text: a JSON dump's
+    ``\\"...\\"``, a ``repr()``'s ``\\'...\\'``.  At the quote that closes it,
+    read from the text's escapes (``\\\\`` a ``\\``, ``\\"`` a ``"``) and then
+    from Hydra's (a ``\\`` escaping the character after it), so a quote the
+    value holds, ``\\\\\\"``, does not end it; unclosed, at *stop*."""
+    quote = text[start + 1]
+    escaped = False
+    i = start + 2
+    while i < stop:
+        step = 2 if text[i] == "\\" and i + 1 < stop else 1
+        char = text[i + step - 1]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == quote:
+            return i + step
+        i += step
+    return stop
+
+
+def _hydra_value_end(text: str, start: int, whole: bool = False) -> int:
     """Where the value that starts at *start* of a Hydra dict's unquoted
-    ``name: value`` ends: a quoted one as :func:`_value_end` reads it;
+    ``name: value`` ends: a quoted one as :func:`_value_end` reads it, one
+    quoted with escaped quotes as :func:`_escaped_quote_end` does;
     anything else at the next ``,`` or closing bracket outside the brackets
     it opens, the white space before it kept -- Hydra takes an unquoted value
     with spaces in it (``{password: a b}``), of which :func:`_value_end`
-    would filter only the first word (#3102).  Never past the line's end: a
-    quote or bracket left open runs to it.
+    would filter only the first word (#3102).  In log text, never past the
+    line's end, where a quote, bracket or interpolation left open runs to;
+    in a *whole* argument, whose quoted value can hold a line break (a
+    key's PEM), to the argument's end.
 
     A character after a ``\\`` is the value's, never its end, whatever the
     ``\\`` before it: Hydra reads ``{password:abc\\,def}`` as ``abc,def``,
     and a ``repr()`` writes that ``\\`` as ``\\\\``.  An interpolation,
     ``${...}``, is the value's to its first ``}``, as Hydra's grammar reads
     it (``${x)y,z}``)."""
-    n = text.find("\n", start)
-    if n < 0:
-        n = len(text)
+    n = len(text)
+    if not whole:
+        line_end = text.find("\n", start)
+        if line_end >= 0:
+            n = line_end
+    if start + 1 < n and text[start] == "\\" and text[start + 1] in "'\"":
+        return _escaped_quote_end(text, start, n)
     opening = start + _string_prefix_length(text, start)
     if opening < n and text[opening] in "'\"":
         end = _value_end(text, start, n)
         if end > opening + 1 and text[end - 1] == text[opening]:
             return end
-        # Unclosed: Hydra closes every quote, so to the line's end -- which
-        # also keeps a line of them from being read again and again (#3103).
+        # Unclosed: Hydra closes every quote, so to the end -- which also
+        # keeps a line of them from being read again and again (#3103).
         return n
     depth = 0
     quote = ""
@@ -202,47 +219,127 @@ def _hydra_value_end(text: str, start: int) -> int:
     return i
 
 
+#: The characters a ``\\`` escapes in a Hydra dict key (its grammar's
+#: ``ESC``): ``\\(``, ``\\,``, ``\\:``, ``\\ ``, ``\\\\``, ...
+_HYDRA_ESCAPED = frozenset("()[]{}:=, \t\\")
+
+#: The characters, besides word characters, a Hydra dict key is made of
+#: (its grammar's ``UNQUOTED_CHAR``); a ``\\`` that escapes none of
+#: :data:`_HYDRA_ESCAPED` is one too.
+_HYDRA_KEY_PUNCTUATION = frozenset("/+.$%*@?|-")
+
+
+def _hydra_key_unit(text: str, i: int) -> int:
+    """The length of the piece of a Hydra dict key at *i* of *text*: 2 for
+    an escape (``\\(``), 1 for a key character, 0 for none.  A ``\\`` is
+    read as an escape whenever it can be, so a key is read one way only."""
+    char = text[i]
+    if char == "\\":
+        return 2 if i + 1 < len(text) and text[i + 1] in _HYDRA_ESCAPED else 1
+    return 1 if _is_word(char) or char in _HYDRA_KEY_PUNCTUATION else 0
+
+
+def _hydra_keys(text: str) -> list[tuple[int, int, int]]:
+    """The unquoted key of every Hydra dict entry in *text*, as a dict- or
+    list-valued override writes it (``+db={user:root,password:hunter2}``,
+    #3102), as ``(start, end, value)``: the key's start and end and where
+    its value starts.  A key follows a ``{`` or a ``,`` and the white space
+    after it, and is made of what Hydra's ``dictKey`` is, in any order:
+    word characters, ``/+.$%*@?|-``, escapes (:data:`_HYDRA_ESCAPED`) and
+    white space inside it (``{db password:...}``, ``{aws/secret_key:...}``,
+    ``{\\(token:...}``); then ``:``.  A ``repr()``'s escaped tab, ``\\t``, is
+    a ``\\`` and a ``t`` of it.
+
+    In linear time: where the run of key pieces from each position ends is
+    measured once, from the text's end, and a key is found once, not again
+    from each ``,`` inside it (``\\,``): :func:`_hydra_key_is_secret` reads
+    the names after those."""
+    size = len(text)
+    units = [0] * (size + 1)
+    past_blank = [size] * (size + 1)
+    past_key = [size] * (size + 1)
+    for i in range(size - 1, -1, -1):
+        past_blank[i] = past_blank[i + 1] if text[i] in " \t" else i
+        unit = _hydra_key_unit(text, i)
+        units[i] = unit
+        if unit > 0:
+            after = past_blank[min(i + unit, size)]
+            more = after < size and units[after] > 0
+            past_key[i] = past_key[after] if more else min(i + unit, size)
+    found: list[tuple[int, int, int]] = []
+    for i in range(1, size):
+        if text[i - 1] not in "{,":
+            continue
+        start = past_blank[i]
+        if start >= size or units[start] == 0:
+            continue
+        end = past_key[start]
+        if found and found[-1][1] == end:
+            continue  # the end of a key found already (after its `\,`)
+        colon = past_blank[end]
+        if colon < size and text[colon] == ":":
+            found.append((start, end, past_blank[colon + 1]))
+    return found
+
+
 def _hydra_key_is_secret(key: str) -> bool:
-    """Whether the Hydra dict key *key* (group 4 of :data:`_REPR_NAME`) is
-    named like a secret: as a whole, or a part of it between characters
-    other than word characters and ``-`` (``aws/secret_key``,
-    ``db password``, ``x.auth``, a ``repr()``'s ``\\tauth``), as an
-    override key is (:func:`_key_named_like_a_secret`)."""
+    """Whether the Hydra dict key *key* (:func:`_hydra_keys`) is named like
+    a secret: as a whole, or a part of it between characters other than
+    word characters and ``-`` (``aws/secret_key``, ``db password``,
+    ``x.auth``, ``\\(token``, a ``repr()``'s ``\\tauth``), as an override key
+    is (:func:`_key_named_like_a_secret`); or what follows a ``\\,`` of it
+    (``a\\,connect.sid``), the key Hydra's grammar would read from there
+    if that ``,`` ended the entry before."""
     if _name_is_secret(key):
         return True
-    parts = re.split(r"[^\w-]+", key.replace("\\t", " "))
+    plain = key.replace("\\t", " ")
+    parts = re.split(r"[^\w-]+", plain) + re.split(r"[^\w.-]+", plain)
     return any(_name_is_secret(part) for part in parts if part)
 
 
-def _scrub_text(text: str) -> str:
+def _scrub_text(text: str, whole: bool = False) -> str:
     """*text* with the value of every pair named like a secret
     (:func:`_name_is_secret`) in it ``[Filtered]``: a dict's
     ``'password': '...'`` (any quotes, any value) and a dataclass's or a
     call's ``token='...'`` or ``token=...``, and a Hydra dict's unquoted
-    ``{password:...}``, whose key, or a part of it, is named like a secret (``{db.auth:...}``, :func:`_hydra_key_is_secret`,
-    :func:`_hydra_value_end`, #3102).  The SDK writes a
-    value deeper than it serializes, or of a type it does not walk (a
-    dataclass, a pydantic model, a ``Namespace``), as its ``repr()``
-    (#2725)."""
+    ``{password:...}`` (:func:`_hydra_keys`), whose key, or a part of it,
+    is named like a secret (``{db.auth:...}``, :func:`_hydra_key_is_secret`;
+    its value read as :func:`_hydra_value_end` does, to the line's end at
+    most unless *whole*, #3102).  The SDK writes a value deeper than it
+    serializes, or of a type it does not walk (a dataclass, a pydantic
+    model, a ``Namespace``), as its ``repr()`` (#2725)."""
     if "=" not in text and ":" not in text:
         return text
+    # (start, where the value starts, name, whether a Hydra dict's key), in
+    # the order they start: the repr() pairs and the Hydra keys merged.
+    pairs: list[tuple[int, int, str, bool]] = []
+    keys = _hydra_keys(text)
+    k = 0
+    for match in _REPR_NAME.finditer(text):
+        while k < len(keys) and keys[k][0] < match.start():
+            key_start, key_end, value = keys[k]
+            pairs.append((key_start, value, text[key_start:key_end], True))
+            k += 1
+        name = match.group(2) or match.group(3)
+        pairs.append((match.start(), match.end(), name, False))
+    while k < len(keys):
+        key_start, key_end, value = keys[k]
+        pairs.append((key_start, value, text[key_start:key_end], True))
+        k += 1
     out: list[str] = []
     pos = 0
-    for match in _REPR_NAME.finditer(text):
-        if match.start() < pos:
+    for start, value, name, hydra in pairs:
+        if start < pos:
             continue  # inside a value filtered already
-        hydra = match.group(4)
-        name = match.group(2) or match.group(3) or hydra
         if hydra:
             if not _hydra_key_is_secret(name):
                 continue
-        elif not _name_is_secret(name):
-            continue
-        if hydra:
-            end = _hydra_value_end(text, match.end())
+            end = _hydra_value_end(text, value, whole)
         else:
-            end = _value_end(text, match.end())
-        out.append(text[pos : match.end()])
+            if not _name_is_secret(name):
+                continue
+            end = _value_end(text, value)
+        out.append(text[pos:value])
         out.append(_FILTERED)
         pos = end
     if not out:
@@ -458,8 +555,11 @@ def _scrub_argument(text: str) -> str:
     """*text*, an argument or override (or a command line of them), with the
     value of every one whose key, or a ``.``-separated part of it, is named
     like a secret ``[Filtered]``: ``db.password=[Filtered]``,
-    ``+api_token=[Filtered]`` (#2725)."""
+    ``+api_token=[Filtered]`` (#2725); and the secret-named values of a
+    dict-valued one, read whole: a quoted value can hold a line break
+    (``+tls={private_key:'-----BEGIN...'}``, :func:`_hydra_value_end`,
+    #3102)."""
     match = _ARGUMENT.match(text)
     if match is not None and _key_named_like_a_secret(match.group(2)):
         return match.group(0) + _FILTERED
-    return _scrub_text(text)
+    return _scrub_text(text, True)

@@ -1863,6 +1863,19 @@ _HYDRA_DICT_OVERRIDES = [
     # An interpolation is the value's to its first `}`.
     ("+db={password:${x)y,SECRET}}", "+db={password:[Filtered]}"),
     ("+db={password:${x]y,SECRET}}", "+db={password:[Filtered]}"),
+    # Hydra's escapes in a key: `\(`, `\)`, `\[`, `\]`, `\}`, `\,`, `\\`.
+    (r"+db={\(token:SECRET}", r"+db={\(token:[Filtered]}"),
+    (r"+db={a\)token:SECRET}", r"+db={a\)token:[Filtered]}"),
+    (r"+db={\[token:SECRET}", r"+db={\[token:[Filtered]}"),
+    (r"+db={a\]token:SECRET}", r"+db={a\]token:[Filtered]}"),
+    (r"+db={a\}token:SECRET}", r"+db={a\}token:[Filtered]}"),
+    (r"+db={password\(x:SECRET}", r"+db={password\(x:[Filtered]}"),
+    (r"+db={my_token\):SECRET}", r"+db={my_token\):[Filtered]}"),
+    (r"+db={token\,:SECRET}", r"+db={token\,:[Filtered]}"),
+    (r"+db={x:1,\(password:SECRET}", r"+db={x:1,\(password:[Filtered]}"),
+    (r"+db={a:[1,{b\(token:SECRET}]}", r"+db={a:[1,{b\(token:[Filtered]}]}"),
+    (r"+db={a\\\(password:SECRET}", r"+db={a\\\(password:[Filtered]}"),
+    (r"+db={a\,connect.sid:SECRET}", r"+db={a\,connect.sid:[Filtered]}"),
 ]
 
 #: Text a Hydra dict's unquoted ``name:`` must leave as it is: no secret
@@ -1909,6 +1922,9 @@ def test_a_dict_valued_override_without_a_secret_is_kept(text: str) -> None:
         ("+db={password://LEAKurl,user:y}", "LEAKurl"),
         ("+db={password:${x)y,LEAKinterp},user:y}", "LEAKinterp"),
         ("+db={password:${x]y,LEAKinterp},user:y}", "LEAKinterp"),
+        (r"+db={\(token:LEAKesc,user:y}", "LEAKesc"),
+        (r"+db={token\,:LEAKesc,user:y}", "LEAKesc"),
+        (r"+db={x:1,\(password:LEAKesc,user:y}", "LEAKesc"),
     ],
 )
 def test_no_part_of_a_dict_valued_override_s_secret_is_sent(
@@ -1972,6 +1988,58 @@ def test_a_dict_valued_override_in_a_repr_or_an_exception_is_sent_filtered(
 )
 def test_a_dict_valued_override_s_value_ends_on_its_line(text: str, want: str) -> None:
     assert crash_report._scrub_log_text(text) == want
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (
+            "+tls={private_key:'-----BEGIN KEY-----\nMIIEvQIBADANBg\n"
+            "-----END KEY-----',port:443}",
+            "+tls={private_key:[Filtered],port:443}",
+        ),
+        ('+db={password:"line1\nSECRET"}', "+db={password:[Filtered]}"),
+        ("+db={password:'a\r\nSECRET',u:1}", "+db={password:[Filtered],u:1}"),
+        ("+db={password:${x\nSECRET}}", "+db={password:[Filtered]}"),
+        # Left open: to the argument's end.
+        ("+db={password:'a\nSECRET", "+db={password:[Filtered]"),
+    ],
+)
+def test_a_dict_valued_override_s_value_is_read_past_its_line_s_end(
+    override: str, want: str
+) -> None:
+    """An argument's quoted value can hold a line break, a key's PEM: it
+    is filtered whole in context.json, repro.sh and sys.argv (#3102)."""
+    assert crash_report._scrub_argument(override) == want
+    context = crash_report._scrubbed_context({"overrides": [override]})
+    assert context["overrides"] == [want]
+    event: dict[str, Any] = {"extra": {"sys.argv": ["scenario", override]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == ["scenario", want]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps({"overrides": ['+db={password:"a,SECRET"}']}),
+        json.dumps({"overrides": ['+db={password:"a b}SECRET"}']}),
+        json.dumps({"overrides": ['+db={password:"it\'s,SECRET"}']}),
+        json.dumps({"overrides": ['+db={password:"x\\"y,SECRET"}']}),
+        # A repr() escapes the quote it is quoted with.
+        str(['+db={password:\'a",SECRET\',x:"y"}']),
+    ],
+)
+def test_a_dict_valued_override_quoted_with_escaped_quotes_is_filtered(
+    text: str,
+) -> None:
+    """A JSON dump writes a double-quoted Hydra value as `\\"...\\"`, a
+    repr() a single-quoted one holding both quotes as `\\'...\\'` (#3102)."""
+    logged = crash_report._scrub_log_text("got " + text)
+    assert "SECRET" not in logged and "[Filtered]" in logged
+    event: dict[str, Any] = {"extra": {"local": text}}
+    crash_report._scrub_event(event)
+    assert "SECRET" not in event["extra"]["local"]
+    assert "[Filtered]" in event["extra"]["local"]
 
 
 def test_a_dict_valued_override_is_sent_filtered() -> None:

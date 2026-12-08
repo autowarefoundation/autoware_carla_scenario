@@ -256,13 +256,17 @@ The rule applies to:
   `+db={user:root,password:[Filtered]}`, and
   `services=[{name:gh,token:...}]` as `services=[{name:gh,token:[Filtered]}]`
   (a key is any Hydra takes -- `{aws/secret_key:...}`, `{2fa_token:...}`,
-  `{db password:...}` -- and is checked a part at a time, so
-  `{db.auth:...}` is filtered as `db.auth=...` is; such a value runs to the
-  entry's `,` or the dict's `}`, spaces, an interpolation `${...}` and
+  `{db password:...}`, `{\(token:...}` -- and is checked a part at a time,
+  so `{db.auth:...}` is filtered as `db.auth=...` is; such a value runs to
+  the entry's `,` or the dict's `}`, spaces, an interpolation `${...}` and
   Hydra's escapes such as `\,` and `\}` included (a character after a `\`
-  never ends it, as a `repr()` writes `\,` as `\\,`), but never past the
-  line's end; the `}` is kept, in the log too when a bracket opened before
-  the value closes after it) (#3102);
+  never ends it, as a `repr()` writes `\,` as `\\,`); a quoted value runs
+  to its closing quote, also when the quotes are escaped, as a JSON dump
+  writes them (`\"...\"`); in an argument, `sys.argv` and `context.json`,
+  to the argument's end at most, so a quoted value with line breaks in it,
+  such as a key's PEM, is filtered whole, and in the log and the event's
+  other strings to the line's end at most; the `}` is kept, in the log too
+  when a bracket opened before the value closes after it) (#3102);
   the sent `repro.sh`, written again from that, says to put the values back;
 - the breadcrumbs' messages, the message of a captured log record, the
   event's exception messages, and the sent `log.txt` and `traceback.txt`

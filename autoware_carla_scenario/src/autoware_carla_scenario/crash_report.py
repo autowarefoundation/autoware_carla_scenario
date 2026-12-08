@@ -553,13 +553,18 @@ def _scrub_event(event: Any) -> None:
     if isinstance(request, dict):
         for part in ("headers", "cookies", "data"):
             _scrub_dict(request.get(part))
-    _scrub_dict(event.get("extra"))
     extra = event.get("extra")
-    if isinstance(extra, dict) and isinstance(extra.get("sys.argv"), list):
+    argv = extra.get("sys.argv") if isinstance(extra, dict) else None
+    given = list(argv) if isinstance(argv, list) else None
+    _scrub_dict(extra)
+    if isinstance(extra, dict) and given is not None:
         # Each argument whole, as context.json sends it: the dict scrub
-        # filtered only the first word of `db.password=correct horse` (#2937).
+        # filtered only the first word of `db.password=correct horse` (#2937),
+        # and a dict-valued override's quoted value only to its line's end
+        # (#3102); then as the string it is, as before.
         extra["sys.argv"] = [
-            _scrub_argument(a) if isinstance(a, str) else a for a in extra["sys.argv"]
+            _scrub_string(_scrub_argument(a)) if isinstance(a, str) else a
+            for a in given
         ]
     if isinstance(extra, dict) and isinstance(extra.get("message"), str):
         # The message of a captured log record, scrubbed as the log is.
