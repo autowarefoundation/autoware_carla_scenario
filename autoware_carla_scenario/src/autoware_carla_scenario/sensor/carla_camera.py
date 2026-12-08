@@ -253,8 +253,8 @@ def configure_camera_blueprint(
     # -- Post-processing, exposure, lens: only what the config overrides, and
     # only what this server's camera has (CARLA versions add and drop them)
     if TYPE_CHECKING:
-        # Codon has no getattr() of a name known only at run time: the
-        # BLUEPRINT_ATTRIBUTES, in their order, spelled out.
+        # The static check cannot type a getattr() of a name known only at
+        # run time: the BLUEPRINT_ATTRIBUTES, in their order, spelled out.
         override_blueprint_attribute(
             blueprint, "bloom_intensity", cfg.bloom_intensity, cfg.sensor_type
         )

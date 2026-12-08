@@ -40,7 +40,5 @@ class NeverCondition(BaseCondition):
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Never a result."""
-        # Through a typed local: Codon 0.19 cannot type a bare `return None`
-        # that is a function's only return.
         never: Optional[ScenarioResult] = None
         return never

@@ -140,7 +140,6 @@ class AccelerationCondition(CompositionCondition):
             # Not measured yet, or teleported: nothing to differentiate from.
             self._walker_reads.pop(key, None)
             return None
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         velocity: Vector3 = read
         acceleration = Vector3(0.0, 0.0, 0.0)
         known = False

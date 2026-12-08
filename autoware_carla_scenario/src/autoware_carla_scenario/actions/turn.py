@@ -139,10 +139,6 @@ class TurnAction(BaseAction):
             return
 
         if TYPE_CHECKING:
-            # Codon calls a method a subclass overrides (AutowareEgoEntity's)
-            # through a dispatch thunk, which takes no keyword argument
-            # (docs/typecheck.md): the check calls BackendDriven's own, and
-            # checks each override on its own, through its class.
             BackendDriven.turn_at_junction(
                 entity,
                 world,

@@ -135,7 +135,6 @@ class RelativeSpeedCondition(CompositionCondition):
         reference_read = self._velocities.velocity(reference, elapsed)
         if subject_read is None or reference_read is None:
             return None  # a walker not measured yet
-        # Annotated, so Codon unwraps the Optionals (docs/typecheck.md).
         subject: Vector3 = subject_read
         referenced: Vector3 = reference_read
         subject_velocity = AbsoluteVelocity(subject, CoordinateFrame.CARLA_WORLD)

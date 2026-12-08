@@ -158,9 +158,6 @@ class ScenarioResult:
             **kwargs: Forwarded to :func:`json.dumps`
                 (e.g. ``indent=2``, ``ensure_ascii=False``).
         """
-        # The library check leaves this method out (typecheck/library.py):
-        # to_dict() is a dict of mixed value types and **kwargs is Any, which
-        # Codon cannot express (json itself has a Codon shim).
         import json  # noqa: PLC0415
 
         # Any float that is not finite, at any depth, as null: a TTC or a
@@ -327,8 +324,6 @@ class BaseCondition(ABC):
         :meth:`get_details` into a single dict suitable for nesting
         inside parent conditions.
         """
-        # update() rather than `**` in the display: Codon's parser fails on
-        # that, even in a function it does not compile.
         summary: dict[str, Any] = {
             "condition_type": type(self).__name__,
             "label": self.label,

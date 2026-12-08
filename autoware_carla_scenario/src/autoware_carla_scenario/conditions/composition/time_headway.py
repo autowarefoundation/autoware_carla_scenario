@@ -199,7 +199,6 @@ class TimeHeadwayCondition(CompositionCondition):
         read = self._velocities.velocity(source, elapsed)
         if read is None:
             return None  # a walker not measured yet
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         velocity: Vector3 = read
         travel = Vector3(velocity.x, velocity.y, 0.0)
         speed = travel.magnitude()
@@ -228,7 +227,6 @@ class TimeHeadwayCondition(CompositionCondition):
             rate = _along_s(src_pose, travel.x, travel.y)
             if rate is None:
                 return None
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             along: float = rate
             covering = abs(along)
         else:

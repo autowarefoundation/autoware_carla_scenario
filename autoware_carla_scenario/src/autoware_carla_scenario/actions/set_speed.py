@@ -436,7 +436,6 @@ class SetSpeedAction(BaseAction):
         read = self._velocities.velocity(reference, simulated_seconds(world))
         if read is None:
             return None
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         velocity: Vector3 = read
         speed_kmh = velocity.magnitude() * _KMH_PER_MS
         target = max(0.0, speed_kmh * self._factor + self._delta_kmh)

@@ -42,7 +42,7 @@ from ..seed import SMART_PEDESTRIAN_STREAM, check_seed, derived_seed, resolve_se
 from .base import BaseAction, TickTiming
 
 # A keyframes file's poses, the walk to the waypoints and the frame number
-# each falls on are the checked actions._smart_pedestrian_frames'.
+# each falls on are actions._smart_pedestrian_frames', which has no grpc.
 from ._smart_pedestrian_frames import _MAX_FRAME as _MAX_FRAME  # noqa: F401
 from ._smart_pedestrian_frames import _frame_at as _frame_at
 from ._smart_pedestrian_frames import _Keyframe as _Keyframe

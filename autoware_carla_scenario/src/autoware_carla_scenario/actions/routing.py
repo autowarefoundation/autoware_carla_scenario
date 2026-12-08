@@ -643,7 +643,6 @@ class RoutingAction(TrajectoryRun):
         (:meth:`TrajectoryRun._stopped`)."""
         self._stop_walk()
         self._end_route(world)
-        # Named, not super(): Codon 0.19 cannot dispatch super() two classes up.
         TrajectoryRun._stopped(self, world)
 
     def close(self) -> None:
@@ -988,10 +987,6 @@ class RoutingAction(TrajectoryRun):
         goal = stops[-1]
         via = stops[:-1]
         if TYPE_CHECKING:
-            # Codon calls a method subclasses override (ExternallyDrivenEgo's,
-            # BridgedEgoEntity's) through a dispatch thunk, which takes no
-            # keyword argument (docs/typecheck.md): the check calls
-            # BackendDriven's own, and each override through its class.
             BackendDriven.route_to(
                 entity,
                 world,
@@ -1419,8 +1414,6 @@ class RoutingAction(TrajectoryRun):
                     continue  # the vertex it stands on
             position = vertex.position
             if isinstance(position, Lanelet2Pose):
-                # Named as the class: Codon does not narrow a union by
-                # isinstance() (docs/typecheck.md).
                 lane: Lanelet2Pose = position
                 stops.append(lane)
                 self._mark_lanes.append((index, lane))

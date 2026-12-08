@@ -206,12 +206,10 @@ class TimeToCollisionCondition(CompositionCondition):
         src_read = self._velocities.velocity(source, elapsed)
         tgt_read: Optional[Vector3] = Vector3.zero()
         if target is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             found: "carla.Actor" = target
             tgt_read = self._velocities.velocity(found, elapsed)
         if src_read is None or tgt_read is None:
             return None
-        # Annotated, so Codon unwraps the Optionals (docs/typecheck.md).
         src_vel: Vector3 = src_read
         tgt_vel: Vector3 = tgt_read
         return src_vel, tgt_vel
@@ -248,7 +246,6 @@ class TimeToCollisionCondition(CompositionCondition):
             moving = self._velocities_of(source, target, elapsed)
             if moving is None:
                 return None  # a walker not measured yet
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             pair: tuple[Vector3, Vector3] = moving
             src_vel, tgt_vel = pair
             return self._lane_ttc(src_loc, tgt, src_vel, tgt_vel)
@@ -281,7 +278,6 @@ class TimeToCollisionCondition(CompositionCondition):
         moving = self._velocities_of(source, target, elapsed)
         if moving is None:
             return None  # a walker not measured yet
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         velocities: tuple[Vector3, Vector3] = moving
         src_vel, tgt_vel = velocities
         relative = Vector3(src_vel.x - tgt_vel.x, src_vel.y - tgt_vel.y, 0.0)

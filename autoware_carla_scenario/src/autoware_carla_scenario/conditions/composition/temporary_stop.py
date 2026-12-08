@@ -132,7 +132,7 @@ class TemporaryStopCondition(CompositionCondition):
         refuse_unknown_reference_point(reference_point)
 
         # list[BaseCondition], not list[PersistentCondition]: OrCondition takes
-        # a list of BaseCondition, and Codon does not upcast a list.
+        # a list of BaseCondition, and a list is invariant.
         persistent_conditions: list[BaseCondition] = []
         for pose in stop_positions:
             # In the frame the position was given in: a lanelet is a lane, with
@@ -153,8 +153,8 @@ class TemporaryStopCondition(CompositionCondition):
             if len(position_conds) == 1:
                 position_cond: BaseCondition = position_conds[0]
             else:
-                # Upcast for the static check: Codon does not take a
-                # list[EntityLanePositionCondition] as a list[BaseCondition].
+                # Upcast for the static check: a list is invariant, so a
+                # list[EntityLanePositionCondition] is no list[BaseCondition].
                 position_members: list[BaseCondition] = []
                 for member in position_conds:
                     position_members.append(member)

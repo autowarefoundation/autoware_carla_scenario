@@ -176,7 +176,6 @@ class OffRoadFractionCondition(BaseCondition):
             # one fetched here would stay with the scenario.
             held = run_carla_map(world)
             self._carla_map = held
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         carla_map: carla.Map = held
 
         off_fraction = self._off_points(actor, carla_map) / (_ALONG * _ACROSS)

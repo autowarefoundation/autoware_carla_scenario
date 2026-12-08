@@ -151,8 +151,6 @@ class AdversarialAction(BaseAction):
             seed=seed,
             thresholds=thresholds,
         )
-        # If statements, not conditional expressions: Codon does not take a
-        # subclass for an Optional of its base there (docs/typecheck.md).
         trigger: Optional[BaseCondition] = condition
         if trigger is None:
             gate: BaseCondition = feasible

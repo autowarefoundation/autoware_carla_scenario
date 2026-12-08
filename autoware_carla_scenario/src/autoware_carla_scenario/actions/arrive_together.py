@@ -395,8 +395,7 @@ class ArriveTogetherAction(BaseAction):
     # The partner's velocity, measured from its moves where it is a walker
     # (one on CARLA's controller is placed, so reports standing).
     _velocities: WalkerVelocities
-    # The points, held as vertices: Codon types an attribute of a union
-    # through it (docs/typecheck.md).
+    # The points, held as vertices.
     _at: Optional[TrajectoryVertex]
     _partner_at: Optional[TrajectoryVertex]
     _final_speed: Optional[float]
@@ -555,7 +554,6 @@ class ArriveTogetherAction(BaseAction):
                     f"{max_speed_ms}"
                 )
         outcome = _Outcome()
-        # Typed as the base: Codon passes no subclass for an Optional of it.
         over: BaseCondition = _Over(outcome, label=f"{label}_arrived")
         super().__init__(
             label=label,
