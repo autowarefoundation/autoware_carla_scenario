@@ -113,8 +113,11 @@ values (`scenario=cut_in/left scenario=lane_change/left`), it is refused with
 `Error: scenario= is given more than once (...)` and exit 2, rather than
 running one of them (#3144). Select them with one glob that matches them all
 (`scenario='**/left'`; brace lists such as `'{a,b}'` are not read), or with
-Hydra's own list, `--multirun scenario=cut_in/left,lane_change/left`.
-`scenario-check` and `scenario-expand` refuse it alike.
+Hydra's own list, `--multirun scenario=cut_in/left,lane_change/left` (not
+with `launcher=slurm` or `flyte`, whose batch reads the list as one name),
+which runs each scenario once as configured, while a glob batch with
+`--multirun` runs every case of each scenario's sweep. `scenario-check` and
+`scenario-expand` refuse a repeated `scenario=` alike.
 
 The pattern is matched as `scenario/{pattern}.yaml` under each config
 directory: `*` stays within one path component, and a `**` component crosses

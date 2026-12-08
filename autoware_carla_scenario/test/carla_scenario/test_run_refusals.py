@@ -68,24 +68,34 @@ def _main(
 # ---------------------------------------------------------------------------
 
 
+# A Hydra list is suggested only where one runs: a SLURM or Flyte batch reads
+# `scenario=a,b` as one name and refuses it.
 @pytest.mark.parametrize(
-    "argv",
+    ("argv", "lists"),
     [
-        ["scenario=cut_in/left", "scenario=lane_change/left"],
-        ["scenario=intersection_passing/*", "scenario=lane_change/*"],
-        ["--multirun", "scenario=cut_in/left", "scenario=lane_change/left"],
-        ["scenario=cut_in/left", "launcher=slurm", "scenario=lane_change/left"],
+        (["scenario=cut_in/left", "scenario=lane_change/left"], True),
+        (["scenario=intersection_passing/*", "scenario=lane_change/*"], True),
+        (["--multirun", "scenario=cut_in/left", "scenario=lane_change/left"], True),
+        (
+            ["scenario=cut_in/left", "launcher=slurm", "scenario=lane_change/left"],
+            False,
+        ),
+        (
+            ["--multirun", "scenario=a", "+launcher.type=flyte", "scenario=b"],
+            False,
+        ),
     ],
 )
 def test_a_repeated_scenario_argument_is_refused(
-    monkeypatch: pytest.MonkeyPatch, capsys: Any, argv: list[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, argv: list[str], lists: bool
 ) -> None:
     code, calls = _main(monkeypatch, argv)
     assert code == 2
     assert calls == []
     err = capsys.readouterr().err
     assert "Error: scenario= is given more than once (" in err
-    assert "--multirun scenario=a,b" in err
+    assert "scenario='**/left'" in err
+    assert ("--multirun scenario=a,b" in err) is lists
 
 
 def test_a_hydra_list_of_scenarios_still_reaches_hydra(

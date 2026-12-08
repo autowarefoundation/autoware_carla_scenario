@@ -215,16 +215,15 @@ def test_a_repeated_scenario_override_is_refused(
     assert "\n" not in err
 
 
-@pytest.mark.parametrize(
-    ("program", "lists"),
-    [("scenario", True), ("scenario-check", False), ("scenario-expand", False)],
-)
+@pytest.mark.parametrize("hydra_list", [False, True])
 def test_the_refusal_names_a_hydra_list_only_where_one_is_read(
-    capsys: pytest.CaptureFixture[str], program: str, lists: bool
+    capsys: pytest.CaptureFixture[str], hydra_list: bool
 ) -> None:
     with pytest.raises(SystemExit):
-        argv._extract_scenario_override([program, "scenario=a", "scenario=b"])
-    assert ("--multirun scenario=a,b" in capsys.readouterr().err) is lists
+        argv._extract_scenario_override(
+            ["scenario", "scenario=a", "scenario=b"], hydra_list=hydra_list
+        )
+    assert ("--multirun scenario=a,b" in capsys.readouterr().err) is hydra_list
 
 
 @pytest.mark.parametrize(

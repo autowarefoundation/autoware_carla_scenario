@@ -67,17 +67,17 @@ def _is_glob_pattern(value: str) -> bool:
 _USAGE_EXIT_CODE = 2
 
 
-def _repeated_scenario_message(program: str, values: list[str]) -> str:
-    """The ``Error:`` line for ``scenario=`` given to *program* with each of
-    *values*, which are not all the same (:func:`_extract_scenario_override`).
+def _repeated_scenario_message(values: list[str], *, hydra_list: bool) -> str:
+    """The ``Error:`` line for ``scenario=`` given with each of *values*,
+    which are not all the same (:func:`_extract_scenario_override`).
 
     It points to one ``scenario=`` that selects them all: a glob (no brace
-    lists: :func:`is_scenario_glob` reads ``*``, ``?`` and ``[``), or, for the
-    ``scenario`` runner, a Hydra list with ``--multirun``, which
-    ``scenario-check`` and ``scenario-expand`` do not read.
+    lists: :func:`is_scenario_glob` reads ``*``, ``?`` and ``[``), or, with
+    *hydra_list*, a Hydra list with ``--multirun`` too -- only where one is
+    read: a ``scenario`` run through Hydra, not ``scenario-check``,
+    ``scenario-expand`` or a ``launcher=slurm`` (``flyte``) batch.
     """
     given = ", ".join(f"scenario={value}" for value in values)
-    hydra_list = program not in ("scenario-check", "scenario-expand")
     alternative = ", or a Hydra list: --multirun scenario=a,b" if hydra_list else ""
     return (
         f"Error: scenario= is given more than once ({given}), and only one "
@@ -87,7 +87,9 @@ def _repeated_scenario_message(program: str, values: list[str]) -> str:
     )
 
 
-def _extract_scenario_override(argv: list[str]) -> tuple[str | None, list[str]]:
+def _extract_scenario_override(
+    argv: list[str], *, hydra_list: bool = False
+) -> tuple[str | None, list[str]]:
     """Parse *argv* to extract the ``scenario=…`` value.
 
     ``scenario=`` given more than once with different values is a usage
@@ -96,6 +98,9 @@ def _extract_scenario_override(argv: list[str]) -> tuple[str | None, list[str]]:
     word -- ``scenario-check`` would check one scenario and exit 0.  The
     same value given again is the one scenario.  ``+scenario=`` and
     ``++scenario=`` are no ``scenario=``: they are left among the overrides.
+    *hydra_list* says whether the error may suggest a Hydra list
+    (``--multirun scenario=a,b``) too: only where one is read
+    (:func:`_repeated_scenario_message`).
 
     Returns:
         A 2-tuple of ``(scenario_value, remaining_overrides)``.
@@ -111,8 +116,8 @@ def _extract_scenario_override(argv: list[str]) -> tuple[str | None, list[str]]:
         else:
             remaining.append(arg)
     if len(values) > 1:
-        program = argv[0] if argv else ""
-        print(_repeated_scenario_message(program, values), file=sys.stderr)  # noqa: T201
+        message = _repeated_scenario_message(values, hydra_list=hydra_list)
+        print(message, file=sys.stderr)  # noqa: T201
         sys.exit(_USAGE_EXIT_CODE)
     scenario_value: str | None = values[0] if values else None
     return scenario_value, remaining
