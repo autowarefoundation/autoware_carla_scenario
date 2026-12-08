@@ -2050,6 +2050,90 @@ def test_a_dict_valued_override_quoted_with_escaped_quotes_is_filtered(
     assert "[Filtered]" in event["extra"]["local"]
 
 
+@pytest.mark.parametrize(
+    ("argument", "want"),
+    [
+        # No override Hydra takes: the value may hold what ended it early,
+        # so it runs to the argument's end, as the log cuts it.
+        (
+            "login {user: root, password: p,ss9}",
+            "login {user: root, password: [Filtered]",
+        ),
+        ("creds: {password: s3cr]et9]}", "creds: {password: [Filtered]"),
+        ("[user: root, password: p,ss9]", "[user: root, password: [Filtered]"),
+        ("+db={user:root,password: my,pass}", "+db={user:root,password: [Filtered]"),
+        ("--note=x,password: my pass, word", "--note=x,password: [Filtered]"),
+        ("--dsn=host: db, password: s3cr3t, x", "--dsn=host: db, password: [Filtered]"),
+        ("-p={token: a b, c}", "-p={token: [Filtered]"),
+        ("--msg=user:bob,password: pa ss}word", "--msg=user:bob,password: [Filtered]"),
+        ("x: 1,password: a, b", "x: 1,password: [Filtered]"),
+        ("+db={user:root,password:my,pass}", "+db={user:root,password:[Filtered]"),
+        ("+db={password:a 'b,c'}", "+db={password:[Filtered]"),
+        ("+db={password:a)b,c}", "+db={password:[Filtered]"),
+        ("+db={password:my\npass word,x}", "+db={password:[Filtered]"),
+        (
+            "login {user: root, password: ab}cd9}",
+            "login {user: root, password: [Filtered]",
+        ),
+        # Overrides Hydra takes: the value to its end, what follows kept.
+        ("+db={password:p,user:root}", "+db={password:[Filtered],user:root}"),
+        (
+            "+db={user: root, password: hunter2}",
+            "+db={user: root, password: [Filtered]}",
+        ),
+        (
+            "x=choice({password:a},{password:b})",
+            "x=choice({password:[Filtered]},{password:[Filtered]})",
+        ),
+        ("+x=[{password:a},plain]", "+x=[{password:[Filtered]},plain]"),
+        (
+            "+db={a:[1,{token:x,y:[2,3]}],password:{k:v},user:me}",
+            "+db={a:[1,{token:[Filtered],y:[2,3]}],password:[Filtered],user:me}",
+        ),
+        (
+            "+tls={private_key:'-----BEGIN KEY-----\nMII\n-----END KEY-----',"
+            "port:443}",
+            "+tls={private_key:[Filtered],port:443}",
+        ),
+        (
+            r"+db={password:\${x)y,SECRET},user:me}",
+            "+db={password:[Filtered],user:me}",
+        ),
+    ],
+)
+def test_a_dict_valued_override_hydra_rejects_is_cut_at_its_end(
+    argument: str, want: str
+) -> None:
+    """A value's Hydra end is trusted only when a well-formed override
+    follows it; otherwise, as for an override Hydra rejects (an unescaped
+    `,` in a password), it runs to the argument's end in context.json,
+    repro.sh and sys.argv (#3102)."""
+    context = crash_report._scrubbed_context(
+        {
+            "argv": ["scenario", argument],
+            "repro": ["scenario", argument],
+            "overrides": [argument],
+        }
+    )
+    assert context["argv"] == ["scenario", want]
+    assert context["repro"] == ["scenario", want]
+    assert context["overrides"] == [want]
+    event: dict[str, Any] = {"extra": {"sys.argv": ["scenario", argument]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == ["scenario", want]
+
+
+def test_many_secret_keys_on_one_line_are_scrubbed_in_linear_time() -> None:
+    """Each key's line end is no longer looked for from the key (#3102)."""
+    import time
+
+    line = ",token: " * 100_000
+    for scrub in (crash_report._scrub_text, crash_report._scrub_log_text):
+        start = time.monotonic()
+        scrub(line)
+        assert time.monotonic() - start < 2.0
+
+
 def test_a_dict_valued_override_is_sent_filtered() -> None:
     texts = [text for text, _ in _HYDRA_DICT_OVERRIDES]
     wants = [want for _, want in _HYDRA_DICT_OVERRIDES]

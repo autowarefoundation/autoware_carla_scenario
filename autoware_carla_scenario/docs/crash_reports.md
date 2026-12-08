@@ -255,19 +255,22 @@ The rule applies to:
   `+db={user:root,password:hunter2}` is sent as
   `+db={user:root,password:[Filtered]}`, and
   `services=[{name:gh,token:...}]` as `services=[{name:gh,token:[Filtered]}]`
-  (a key is any Hydra takes -- `{aws/secret_key:...}`, `{2fa_token:...}`,
-  `{db password:...}`, `{\(token:...}` -- and is checked a part at a time,
-  so `{db.auth:...}` is filtered as `db.auth=...` is; such a value runs to
-  the entry's `,` or the dict's `}`, spaces, an interpolation `${...}`
-  (to its first `}`, a `\` before its `$` or not) and Hydra's escapes such
-  as `\,` and `\}` included (a character after a `\` never ends it, as a
-  `repr()` writes `\,` as `\\,`); a quoted value runs to its closing
-  quote, also when the quotes are escaped, as a JSON dump writes them
-  (`\"...\"`); in an argument, `sys.argv` and `context.json`, to the
-  argument's end at most, so a quoted value with line breaks in it, such as
-  a key's PEM, is filtered whole, and the dict's `}` is kept; in the log
-  and the event's other strings, a secret-named `name: value` still runs
-  to the line's end, as before) (#3102);
+  (#3102):
+  - a key is any key Hydra takes (`{aws/secret_key:...}`, `{2fa_token:...}`,
+    `{db password:...}`, `{\(token:...}`), checked a part at a time, so
+    `{db.auth:...}` is filtered as `db.auth=...` is;
+  - in an argument, `sys.argv` and `context.json`, a well-formed value is
+    filtered to its end as Hydra reads it -- to the entry's `,` or the
+    dict's `}`, spaces, an interpolation `${...}`, Hydra's escapes (`\,`,
+    `\}`, also as a `repr()` writes them, `\\,`) and a quoted value with
+    line breaks in it, such as a key's PEM, included -- and the `}` and the
+    entries after it are kept;
+  - a value not followed by what a well-formed override has there (the
+    next entry's `key:`, or the closing `}` or `]`), as in an override Hydra
+    rejects (`+db={user:root,password:my,pass}`), runs to the argument's
+    end;
+  - in the log and the event's other strings, a secret-named `name: value`
+    still runs to the line's end, as before;
   the sent `repro.sh`, written again from that, says to put the values back;
 - the breadcrumbs' messages, the message of a captured log record, the
   event's exception messages, and the sent `log.txt` and `traceback.txt`

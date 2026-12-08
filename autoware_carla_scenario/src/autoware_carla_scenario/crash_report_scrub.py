@@ -152,17 +152,64 @@ def _escaped_quote_end(text: str, start: int, stop: int) -> int:
     return stop
 
 
-def _hydra_value_end(text: str, start: int, whole: bool = False) -> int:
+def _past_blanks(text: str, i: int, stop: int) -> int:
+    """Where the run of spaces and tabs from *i* of *text* ends, *stop* at
+    most."""
+    while i < stop and text[i] in " \t":
+        i += 1
+    return i
+
+
+def _hydra_entry_follows(text: str, end: int, stop: int, enclosed: bool) -> bool:
+    """Whether what follows a Hydra dict value that ends at *end* of *text*
+    is what a well-formed override has there, so that end can be trusted:
+    nothing (to *stop*), blanks aside; or, the key inside a bracket
+    (*enclosed*), a ``,`` and the next entry's key and ``:``, or a ``}`` or
+    ``]`` followed by nothing, a blank, a ``,``, a closing bracket or a
+    quote.  Anything else -- ``password: p,ss9}``, ``s3cr]et9]``, a value
+    of a dict never opened -- is no override Hydra takes, its value cut
+    where it should not be (#3102)."""
+    i = _past_blanks(text, end, stop)
+    if i >= stop:
+        return True
+    if not enclosed:
+        return False
+    char = text[i]
+    if char in "}]":
+        return i + 1 >= stop or text[i + 1] in ",}]) \t\r\n'\"\\"
+    if char != ",":
+        return False
+    j = _past_blanks(text, i + 1, stop)
+    if j >= stop or _hydra_key_unit(text, j) == 0:
+        return False
+    while j < stop:
+        unit = _hydra_key_unit(text, j)
+        if unit > 0:
+            j += unit
+            continue
+        after = _past_blanks(text, j, stop)
+        if after < stop and _hydra_key_unit(text, after) > 0:
+            j = after
+            continue
+        break
+    j = _past_blanks(text, j, stop)
+    return j < stop and text[j] == ":"
+
+
+def _hydra_value_end(text: str, start: int, stop: int, enclosed: bool) -> int:
     """Where the value that starts at *start* of a Hydra dict's unquoted
-    ``name: value`` ends: a quoted one as :func:`_value_end` reads it, one
+    ``name: value`` ends, *stop* at most -- the line's end in log text; in
+    a whole argument, whose quoted value can hold a line break (a key's
+    PEM), the argument's: a quoted one as :func:`_value_end` reads it, one
     quoted with escaped quotes as :func:`_escaped_quote_end` does;
     anything else at the next ``,`` or closing bracket outside the brackets
     it opens, the white space before it kept -- Hydra takes an unquoted value
     with spaces in it (``{password: a b}``), of which :func:`_value_end`
-    would filter only the first word (#3102).  In log text, never past the
-    line's end, where a quote, bracket or interpolation left open runs to;
-    in a *whole* argument, whose quoted value can hold a line break (a
-    key's PEM), to the argument's end.
+    would filter only the first word (#3102).  A quote, bracket or
+    interpolation left open runs to *stop*, and so does a value whose end is
+    not followed by what a well-formed override has there
+    (:func:`_hydra_entry_follows`): ``{user:root,password:my,pass}`` is no
+    override Hydra takes, and its value may well be ``my,pass``.
 
     A character after a ``\\`` is the value's, never its end, whatever the
     ``\\`` before it: Hydra reads ``{password:abc\\,def}`` as ``abc,def``,
@@ -170,55 +217,72 @@ def _hydra_value_end(text: str, start: int, whole: bool = False) -> int:
     ``${...}``, is the value's to its first ``}``, as Hydra's grammar reads
     it (``${x)y,z}``), a ``\\`` before it or not (``\\${x)y,z}``): no escape
     of Hydra's takes a ``$``."""
-    n = len(text)
-    if not whole:
-        line_end = text.find("\n", start)
-        if line_end >= 0:
-            n = line_end
-    if start + 1 < n and text[start] == "\\" and text[start + 1] in "'\"":
-        return _escaped_quote_end(text, start, n)
+    n = stop
+    end = n
     opening = start + _string_prefix_length(text, start)
-    if opening < n and text[opening] in "'\"":
-        end = _value_end(text, start, n)
-        if end > opening + 1 and text[end - 1] == text[opening]:
-            return end
+    if start + 1 < n and text[start] == "\\" and text[start + 1] in "'\"":
+        end = _escaped_quote_end(text, start, n)
+    elif opening < n and text[opening] in "'\"":
+        closed = _value_end(text, start, n)
+        if closed > opening + 1 and text[closed - 1] == text[opening]:
+            end = closed
         # Unclosed: Hydra closes every quote, so to the end -- which also
         # keeps a line of them from being read again and again (#3103).
+    else:
+        depth = 0
+        quote = ""
+        i = start
+        while i < n:
+            c = text[i]
+            if quote:
+                if c == "\\":
+                    i += 1
+                elif c == quote:
+                    quote = ""
+            elif c == "$" and text[i + 1 : i + 2] == "{":
+                # Before the escapes: Hydra's escapes never take a `$`.
+                closing = text.find("}", i + 2, n)
+                if closing < 0:
+                    i = n
+                    break
+                i = closing
+            elif i > start and text[i - 1] == "\\":
+                pass  # escaped, or after an escaped \\: the value's either way
+            elif depth > 0 and c in "'\"":
+                quote = c
+            elif c in _OPENING:
+                depth += 1
+            elif c in "}])":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0 and c == ",":
+                break
+            i += 1
+        end = min(i, n)
+        while end > start and text[end - 1] in " \t":
+            end -= 1
+    if end < n and not _hydra_entry_follows(text, end, n, enclosed):
         return n
-    depth = 0
-    quote = ""
-    i = start
-    while i < n:
-        c = text[i]
-        if quote:
-            if c == "\\":
-                i += 1
-            elif c == quote:
-                quote = ""
-        elif c == "$" and text[i + 1 : i + 2] == "{":
-            # Before the escapes: Hydra's escapes never take a `$`.
-            closing = text.find("}", i + 2, n)
-            if closing < 0:
-                i = n
-                break
-            i = closing
-        elif i > start and text[i - 1] == "\\":
-            pass  # escaped, or after an escaped \\: the value's either way
-        elif depth > 0 and c in "'\"":
-            quote = c
-        elif c in _OPENING:
+    return end
+
+
+def _enclosed(text: str, i: int, depth: int, at: int) -> tuple[int, int]:
+    """The brackets open at *at* of *text*, counted on from *depth* at *i*
+    (``{[(`` opening, ``}])`` closing, a character after a ``\\`` neither),
+    and where the count stopped: read along the text once, from one place
+    asked about to the next."""
+    while i < at:
+        char = text[i]
+        if char == "\\":
+            i += 2
+            continue
+        if char in "{[(":
             depth += 1
-        elif c in "}])":
-            if depth == 0:
-                break
+        elif char in "}])" and depth > 0:
             depth -= 1
-        elif depth == 0 and c == ",":
-            break
         i += 1
-    i = min(i, n)
-    while i > start and text[i - 1] in " \t":
-        i -= 1
-    return i
+    return depth, i
 
 
 #: The characters a ``\\`` escapes in a Hydra dict key (its grammar's
@@ -316,7 +380,8 @@ def _scrub_text(text: str, whole: bool = False) -> str:
     ``{password:...}`` (:func:`_hydra_keys`), whose key, or a part of it,
     is named like a secret (``{db.auth:...}``, :func:`_hydra_key_is_secret`;
     its value read as :func:`_hydra_value_end` does, to the line's end at
-    most unless *whole*, #3102).  The SDK writes a value deeper than it
+    most unless *whole*, #3102; each line's end found once, and the brackets
+    open counted along the text once, so it reads in linear time).  The SDK writes a value deeper than it
     serializes, or of a type it does not walk (a dataclass, a pydantic
     model, a ``Namespace``), as its ``repr()`` (#2725)."""
     if "=" not in text and ":" not in text:
@@ -339,13 +404,25 @@ def _scrub_text(text: str, whole: bool = False) -> str:
         k += 1
     out: list[str] = []
     pos = 0
+    # The brackets open, and the line's end, as far as the text was read.
+    depth = 0
+    counted = 0
+    line_end = -1
     for start, value, name, hydra in pairs:
         if start < pos:
             continue  # inside a value filtered already
         if hydra:
             if not _hydra_key_is_secret(name):
                 continue
-            end = _hydra_value_end(text, value, whole)
+            depth, counted = _enclosed(text, counted, depth, start)
+            stop = len(text)
+            if not whole:
+                if line_end < value:
+                    line_end = text.find("\n", value)
+                    if line_end < 0:
+                        line_end = len(text)
+                stop = line_end
+            end = _hydra_value_end(text, value, stop, depth > 0)
         else:
             if not _name_is_secret(name):
                 continue
@@ -511,14 +588,20 @@ def _scrub_log_text(text: str, arguments: bool = False) -> str:
     a ``name: value`` in a Hydra dict (``{user: root, password: ...}``):
     a value written by hand can hold a ``,`` or a ``}`` (#3102) -- but in
     *arguments*, which :func:`_scrub_argument` filtered already as Hydra
-    reads them, one whose value is ``[Filtered]`` is kept as it is, the
-    dict's ``}`` after it too."""
+    reads them, one whose value is ``[Filtered]`` and followed by what a
+    well-formed override has there (:func:`_hydra_entry_follows`) is kept
+    as it is, the dict's ``}`` after it too."""
     lines: list[str] = []
     for line in _scrub_text(text).split("\n"):
         line = _scrub_log_assignments(line)
+        depth = 0
+        counted = 0
         for match in _LOG_NAME.finditer(line):
             if arguments and line.startswith(_FILTERED, match.end()):
-                continue
+                depth, counted = _enclosed(line, counted, depth, match.start())
+                after = match.end() + len(_FILTERED)
+                if _hydra_entry_follows(line, after, len(line), depth > 0):
+                    continue
             if _log_name_is_secret(match.group(1)):
                 line = line[: match.end()] + _FILTERED
                 break
