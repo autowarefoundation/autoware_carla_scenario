@@ -7,7 +7,7 @@ library: each node carries its exact coordinates as ``local_x``/``local_y``/
 projector at (0, 0), and a lanelet with a custom centerline says whether it
 reads it backwards.  :func:`resource_digest` is the resource's identity.
 t4_scene.map_resource, which builds the protobuf ``MapResource`` from them,
-re-exports both; this module needs no protobuf, so Codon checks it (#2116).
+re-exports both; this module needs no protobuf (#2116).
 """
 
 from __future__ import annotations
@@ -70,9 +70,7 @@ def local_meters_osm(lanelet_map: lanelet2.core.LaneletMap) -> bytes:
         point.id: _auxiliary_gps(projector, point.x, point.y, point.z)
         for point in lanelet_map.pointLayer
     }
-    # The directory's name, not `with ... as directory`: Codon binds a with
-    # statement's target to the manager itself, not to what __enter__()
-    # returns (its name), and CPython's __enter__() returns this name.
+    # The directory's name, which CPython's __enter__() returns.
     scratch = tempfile.TemporaryDirectory(prefix="t4scene-osm-")
     with scratch:
         path = Path(scratch.name) / "map.osm"

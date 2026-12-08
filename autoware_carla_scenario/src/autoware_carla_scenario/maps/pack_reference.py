@@ -1,8 +1,7 @@
 """A content pack's reference, where packs are installed, and why one is refused.
 
 What of :mod:`~autoware_carla_scenario.maps.pack` needs neither
-carla-pack-registry nor the CARLA client, so the library check compiles it
-(docs/typecheck.md): the check of a ``map.pack`` reference and its
+carla-pack-registry nor the CARLA client: the check of a ``map.pack`` reference and its
 ``map.pack_sha256`` (:func:`check_reference`), where packs are installed for
 the server (:func:`packs_dir`), the map files a pack carries
 (:class:`PackFiles`), the errors (:class:`MapPackError`,
@@ -39,8 +38,7 @@ PACKS_DIR_ENV = "AUTOWARE_CARLA_SCENARIO_PACKS_DIR"
 """Overrides where packs are installed for the server (:func:`packs_dir`)."""
 
 _NAME = r"[A-Za-z0-9_.-]+"
-# An f-string, not an rf-string, which Codon does not read: the literal text
-# holds no backslash, so the pattern is the same.
+# An f-string: the literal text holds no backslash.
 _REFERENCE = re.compile(f"{_NAME}/{_NAME}(?:/{_NAME}(?:@[A-Za-z0-9_.+-]+)?)?")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -53,9 +51,8 @@ LANELET2_FORMATS = ("autoware", "lanelet2")
 class MapPackError(RuntimeError):
     """A pack could not be found, fetched, read or mounted."""
 
-    # Codon 0.19 raises no subclass of a built-in exception without a
-    # constructor of its own (docs/typecheck.md). This one hands on what it
-    # is given, so Python builds it as RuntimeError's would: the same args,
+    # A constructor of its own that hands on what it is given, so Python
+    # builds it as RuntimeError's would: the same args,
     # message and repr for any arguments, and the same TypeError for a
     # keyword.
     def __init__(self, *args: str, **kwargs: str) -> None:
@@ -203,9 +200,7 @@ def access_refusal(
 
     *source* is where carla-pack took its GitHub token from (``None`` for
     none), and *login* the GitHub user it belongs to, when GitHub said so
-    (read only when :func:`denies_access`).  ``None`` rather than that
-    MapPackError, as Codon 0.19 returns no subclass where the function is
-    declared to return its base.
+    (read only when :func:`denies_access`).
     """
     if code == "unauthenticated":
         if "rate limit" in message:

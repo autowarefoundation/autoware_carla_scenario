@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Callable, Optional, Union
+from typing import TYPE_CHECKING, Callable, Optional, Union, cast
 
 from ..action_state import ActionState
 from ..conditions import BaseCondition
@@ -397,8 +397,6 @@ class TrajectoryRun(BaseAction):
             trajectory.is_gated,
             trajectory.name,
         )
-        # An if statement, not a conditional expression: Codon does not take
-        # a subclass for an Optional of its base there (docs/typecheck.md).
         ending: Optional[BaseCondition] = until
         if ending is None:
             end: BaseCondition = _TrajectoryEnd(self, label)
@@ -625,12 +623,11 @@ class TrajectoryRun(BaseAction):
         self, world: "carla.World", entity: Union[BackendDriven, PedestrianEntity]
     ) -> None:
         """Move the *entity* :meth:`execute` found one tick along the trajectory."""
-        # `hasattr`, which Codon decides by the static type: BackendDriven, the
-        # mixin, declares no actor (the entities it is mixed into do).  At run
-        # time it reads the actor as getattr(entity, "actor", None) did.
-        maybe_actor: Optional[carla.Actor] = None
-        if hasattr(entity, "actor"):
-            maybe_actor = entity.actor
+        # BackendDriven, the mixin, declares no actor (the entities it is
+        # mixed into do), hence getattr.
+        maybe_actor: Optional[carla.Actor] = cast(
+            "Optional[carla.Actor]", getattr(entity, "actor", None)
+        )
         if maybe_actor is None:
             # Waited for -- an entity a backend keeps out of the world (a
             # mesoscopic one, far off) may get an actor later -- and said once
@@ -673,17 +670,11 @@ class TrajectoryRun(BaseAction):
         """Take *entity* from its traffic backend, once for the action."""
         if self._released:
             return
-        if TYPE_CHECKING:
-            # Codon decides hasattr by the static type: a vehicle has the
-            # method, a pedestrian does not.
-            if hasattr(entity, "release_from_traffic"):
-                entity.release_from_traffic(world)
-        else:
-            # At run time an entity may also have it as None, which
-            # releases nothing (Codon has no getattr default).
-            release = getattr(entity, "release_from_traffic", None)
-            if release is not None:
-                release(world)
+        # A vehicle has the method, a pedestrian does not; an entity may
+        # also have it as None, which releases nothing.
+        release = getattr(entity, "release_from_traffic", None)
+        if release is not None:
+            release(world)
         self._released = True
 
     def _stopped(self, world: "carla.World") -> None:
@@ -728,11 +719,6 @@ class TrajectoryRun(BaseAction):
     def close(self) -> None:
         """Close the conditions and give back the domains, as
         :meth:`BaseAction.close` does.
-
-        Defined here, and not only inherited, because a subclass overrides it
-        (:meth:`RoutingAction.close`): Codon 0.19 dispatches a call on a
-        ``TrajectoryRun`` through a thunk typed for ``TrajectoryRun``, which
-        refuses ``BaseAction``'s method, two classes up from the override.
 
         The vertices' departure conditions are closed too, as the *until* is:
         one that holds a resource (a sensor) gives it back."""
@@ -809,7 +795,7 @@ class TrajectoryRun(BaseAction):
     ) -> CarlaWorldPose:
         """Where a relative vertex's reference entity is now."""
         # The lookup takes the role as a string, as str(role) is what it keys
-        # on anyway; one string, as Codon has no one type for either.
+        # on anyway.
         name = str(self._entity_name) if entity_ref is None else str(entity_ref)
         actor = _entity_actor(name)
         if actor is None:
@@ -1116,8 +1102,7 @@ class TrajectoryRun(BaseAction):
         velocity = actor.get_velocity()
         angular = actor.get_angular_velocity()
         control = as_vehicle(actor).get_control()
-        # A control without a gear (a test double) reads as gear 0, as
-        # getattr(control, "gear", 0) did; Codon has no getattr default.
+        # A control without a gear (a test double) reads as gear 0.
         try:
             gear = control.gear
         except AttributeError:
@@ -1661,9 +1646,6 @@ class TrajectoryRun(BaseAction):
             if timeline.end_kind == "end":
                 self._finished = True
                 return resolved.at_vertex(index)
-            # Read by a function: Codon narrows an Optional local after an
-            # assert or a None test, so the next lap's assignment of the
-            # Optional to it fails (docs/typecheck.md).
             condition = _gate_at(timeline, timeline.end_vertex)
             if not self._gate_opens(world, condition, index):
                 self._waiting = True
@@ -1728,7 +1710,6 @@ class TrajectoryRun(BaseAction):
             stop = here + (at - progress)
             if timeline.vertex(k).gate is None:
                 return stop  # a segment it has no speed for: never reached
-            # Read by a function, as in _timeline_sample (docs/typecheck.md).
             condition = _gate_at(timeline, k)
             if progress >= at - tolerance:
                 if not self._gate_opens(world, condition, index):
@@ -2185,8 +2166,7 @@ class _TrajectoryEnd(BaseCondition):
 
 
 def _is_walker(actor: "carla.Actor") -> bool:
-    # A type id read once, and "" for an actor without one (a test double),
-    # as getattr(actor, "type_id", "") did; Codon has no getattr default.
+    # A type id read once, and "" for an actor without one (a test double).
     try:
         type_id = actor.type_id
     except AttributeError:
@@ -2196,10 +2176,7 @@ def _is_walker(actor: "carla.Actor") -> bool:
 
 def _as_walker(actor: "carla.Actor") -> "carla.Walker":
     """*actor* as the walker a ``WalkerControl`` is applied to (:func:`~autoware_carla_scenario.utils.vehicles.as_vehicle`)."""
-    if TYPE_CHECKING:
-        return actor.as_walker()
-    else:
-        return actor
+    return cast("carla.Walker", actor)
 
 
 def _entity_actor(name: str) -> Optional["carla.Actor"]:
@@ -2211,11 +2188,8 @@ def _entity_actor(name: str) -> Optional["carla.Actor"]:
     vehicle = find_vehicle_entity(name)
     if vehicle is not None:
         driven: BackendDriven = vehicle
-        # Codon decides hasattr by the static type: BackendDriven declares no
-        # actor, the entities it is mixed into do.
-        if hasattr(driven, "actor"):
-            return driven.actor
-        return None
+        # BackendDriven declares no actor, the entities it is mixed into do.
+        return cast("Optional[carla.Actor]", getattr(driven, "actor", None))
     pedestrian = find_pedestrian_entity(name)
     if pedestrian is None:
         return None

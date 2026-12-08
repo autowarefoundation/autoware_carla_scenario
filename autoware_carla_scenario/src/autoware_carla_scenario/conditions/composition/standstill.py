@@ -60,8 +60,6 @@ class StandstillCondition(CompositionCondition):
             rule=ComparisonRule.LESS_THAN_OR_EQUAL,
             label=f"{label}_speed",
         )
-        # Typed as the base: Codon passes a subclass as an Optional base only
-        # from a variable of the base type.
         child: BaseCondition = PersistentCondition(speed_cond, duration=duration)
 
         super().__init__(child=child, entity_name=entity_name, label=label)

@@ -63,7 +63,7 @@ from ..base import TrafficBackendError
 from ..mesoscopic import _STANDING_MS, MesoLink, MesoVehicle
 from .geometry import Pose2D, cumulative_lengths, shape_pose
 
-# Re-exported: the model's pure helpers live in the checked .geometry
+# Re-exported: the model's pure helpers live in .geometry
 # (#2306); the tests import them from here.
 from .geometry import (
     _angle_between as _angle_between,

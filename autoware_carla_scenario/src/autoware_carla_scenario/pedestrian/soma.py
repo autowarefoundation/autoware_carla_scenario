@@ -19,8 +19,7 @@ direction, parents first, and hands the result to ``Walker.set_bones()`` as
 transforms relative to the parent.  The swing is the shortest rotation, so a
 bone's twist about its own axis stays the animation's; the hips, and with
 them where the walker stands and faces, stay the walker's.  That half lives in
-:mod:`~autoware_carla_scenario.pedestrian.skeleton` (no numpy, so Codon
-checks it).
+:mod:`~autoware_carla_scenario.pedestrian.skeleton` (no numpy).
 """
 
 from __future__ import annotations
@@ -29,9 +28,10 @@ import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Sequence, Union
+from typing import Optional, Sequence, Union
 
 import numpy as np
+import numpy.typing as npt
 
 from .skeleton import CARLA_BONES, Vector
 
@@ -152,7 +152,7 @@ class SomaMotion:
 
     fps: float
     joints: tuple[str, ...]
-    directions: np.ndarray[tuple[int, int, int], np.dtype[np.float64]]
+    directions: npt.NDArray[np.float64]
 
     @property
     def frame_count(self) -> int:
@@ -257,9 +257,7 @@ def _default_joint_names(count: int) -> list[str]:
     return names[:count]
 
 
-def _as_matrices(
-    poses: np.ndarray[Any, np.dtype[np.float64]], file: Path
-) -> np.ndarray[tuple[int, int, int, int], np.dtype[np.float64]]:
+def _as_matrices(poses: npt.NDArray[np.float64], file: Path) -> npt.NDArray[np.float64]:
     """*poses* as ``(N, J, 3, 3)`` rotation matrices."""
     if poses.ndim == 4 and poses.shape[-2:] == (3, 3):
         return poses
@@ -272,8 +270,8 @@ def _as_matrices(
 
 
 def _rotvec_to_matrix(
-    rotvec: np.ndarray[tuple[int, int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int, int, int], np.dtype[np.float64]]:
+    rotvec: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """Rodrigues' formula over every ``(..., 3)`` axis-angle vector."""
     angle = np.linalg.norm(rotvec, axis=-1, keepdims=True)
     axis = np.divide(rotvec, angle, out=np.zeros_like(rotvec), where=angle > 1e-12)
@@ -290,17 +288,15 @@ def _rotvec_to_matrix(
     sin = np.sin(angle)[..., None]
     cos = np.cos(angle)[..., None]
     eye = np.broadcast_to(np.eye(3), k.shape)
-    result: np.ndarray[tuple[int, int, int, int], np.dtype[np.float64]] = (
-        eye + sin * k + (1.0 - cos) * (k @ k)
-    )
+    result: npt.NDArray[np.float64] = eye + sin * k + (1.0 - cos) * (k @ k)
     return result
 
 
 def _forward_kinematics(
-    rotations: np.ndarray[tuple[int, int, int, int], np.dtype[np.float64]],
+    rotations: npt.NDArray[np.float64],
     names: Sequence[str],
-    orient: Optional[np.ndarray[tuple[int, int, int], np.dtype[np.float64]]],
-) -> dict[str, np.ndarray[tuple[int, int, int], np.dtype[np.float64]]]:
+    orient: Optional[npt.NDArray[np.float64]],
+) -> dict[str, npt.NDArray[np.float64]]:
     """Each followed joint's world orientation, ``(N, 3, 3)``, by name.
 
     *rotations* are relative to the parent: absolute ones, or, given the
@@ -321,7 +317,7 @@ def _forward_kinematics(
     missing = sorted(needed - set(index))
     if missing:
         raise ValueError(f"the motion lacks joints a walker follows: {missing}")
-    relative: dict[str, np.ndarray[tuple[int, int, int], np.dtype[np.float64]]] = {}
+    relative: dict[str, npt.NDArray[np.float64]] = {}
     for joint in sorted(needed, key=_SOMA_ORDER.__getitem__):
         parent = _SOMA_PARENT[joint]
         if parent == "Root":
@@ -329,7 +325,7 @@ def _forward_kinematics(
         else:
             above = relative[parent]
         relative[joint] = above @ rotations[:, index[joint]]
-    world: dict[str, np.ndarray[tuple[int, int, int], np.dtype[np.float64]]] = {}
+    world: dict[str, npt.NDArray[np.float64]] = {}
     for joint in sorted(followed, key=_SOMA_ORDER.__getitem__):
         if orient is None:
             world[joint] = relative[joint]
@@ -339,8 +335,8 @@ def _forward_kinematics(
 
 
 def _body_directions(
-    world: dict[str, np.ndarray[tuple[int, int, int], np.dtype[np.float64]]],
-) -> np.ndarray[tuple[int, int, int], np.dtype[np.float64]]:
+    world: dict[str, npt.NDArray[np.float64]],
+) -> npt.NDArray[np.float64]:
     """Each joint's bone direction, in the body frame of the first frame.
 
     SOMA is Y-up with the character facing ``+Z`` and its left ``+X``; a
@@ -368,7 +364,5 @@ def _body_directions(
         columns.append(bone @ to_body.T)
     stacked = np.stack(columns, axis=1)
     norms = np.linalg.norm(stacked, axis=-1, keepdims=True)
-    result: np.ndarray[tuple[int, int, int], np.dtype[np.float64]] = (
-        stacked / np.maximum(norms, 1e-12)
-    )
+    result: npt.NDArray[np.float64] = stacked / np.maximum(norms, 1e-12)
     return result

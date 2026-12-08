@@ -92,8 +92,8 @@ install:
 uv run scenario scenario=intersection_passing/straight map=nishishinjuku
 ```
 
-Before it runs, every scenario is compiled with [Codon](https://github.com/exaloop/codon)
-against a typed model of the framework and typesafe_carla's CARLA API, and one that does
+Before it runs, every scenario is type-checked with [ty](https://github.com/astral-sh/ty)
+against the framework's annotations and typesafe_carla's CARLA API, and one that does
 not type-check is refused before CARLA starts. `uv run scenario-check` makes the same check without
 running anything; see
 [`docs/typecheck.md`](autoware_carla_scenario/docs/typecheck.md).

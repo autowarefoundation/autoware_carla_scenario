@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, NamedTuple, Optional
 
 import numpy as np
+import numpy.typing as npt
 
 if TYPE_CHECKING:
     import lanelet2
@@ -56,9 +57,9 @@ class LightLanes(NamedTuple):
     lanelets that start where it ends.  Map frame."""
 
     ids: tuple[int, ...]
-    outlines: tuple[np.ndarray[tuple[int, int], np.dtype[np.float64]], ...]
+    outlines: tuple[npt.NDArray[np.float64], ...]
     #: ``(L, 4)``: each outline's min x, min y, max x, max y.
-    boxes: np.ndarray[tuple[int, int], np.dtype[np.float64]]
+    boxes: npt.NDArray[np.float64]
     lengths: Mapping[int, float]
     elements: Mapping[int, tuple[int, ...]]
     successors: Mapping[int, tuple[int, ...]]
@@ -67,11 +68,11 @@ class LightLanes(NamedTuple):
 def light_lanes(lanelet_map: lanelet2.core.LaneletMap) -> LightLanes:
     """The lanelets of *lanelet_map*, read for :func:`elements_ahead`."""
     ids: list[int] = []
-    outlines: list[np.ndarray[tuple[int, int], np.dtype[np.float64]]] = []
+    outlines: list[npt.NDArray[np.float64]] = []
     lengths: dict[int, float] = {}
     elements: dict[int, tuple[int, ...]] = {}
-    starts: dict[int, np.ndarray[tuple[int], np.dtype[np.float64]]] = {}
-    ends: dict[int, np.ndarray[tuple[int], np.dtype[np.float64]]] = {}
+    starts: dict[int, npt.NDArray[np.float64]] = {}
+    ends: dict[int, npt.NDArray[np.float64]] = {}
     for lanelet in lanelet_map.laneletLayer:
         left = np.array([(p.x, p.y) for p in lanelet.leftBound], dtype=np.float64)
         right = np.array([(p.x, p.y) for p in lanelet.rightBound], dtype=np.float64)
@@ -111,8 +112,8 @@ def light_lanes(lanelet_map: lanelet2.core.LaneletMap) -> LightLanes:
 
 
 def _inside(
-    point: np.ndarray[tuple[int], np.dtype[np.float64]],
-    outline: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    point: npt.NDArray[np.float64],
+    outline: npt.NDArray[np.float64],
 ) -> bool:
     """Whether *point* is inside the polygon *outline* (even-odd rule)."""
     # Not polygon.point_in_polygon: on an ndarray, and no 1e-9 on-edge rule.
@@ -126,9 +127,7 @@ def _inside(
     return bool(np.count_nonzero(crosses & (x < at)) % 2)
 
 
-def elements_ahead(
-    lanes: LightLanes, point: np.ndarray[tuple[int], np.dtype[np.float64]]
-) -> list[int]:
+def elements_ahead(lanes: LightLanes, point: npt.NDArray[np.float64]) -> list[int]:
     """The traffic light regulatory elements of the first lanelets on or ahead
     of the lanelets *point* (map frame) is on that carry one: each branch
     stops at its first such lanelet, or once :data:`LIGHT_SEARCH_M` of

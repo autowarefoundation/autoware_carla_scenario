@@ -6,8 +6,7 @@ colour, shape and status, and the ego's turn indicator, each as the contract
 numbers it, and a logged value that may be null (an unknown, non-finite
 value) as a float (:func:`nullable_float`, :func:`nullable_xyz`).
 t4_scene.convert, which reads the log's mixed-type records and builds the
-protobuf messages, re-exports them; this module needs neither, so Codon
-checks it.
+protobuf messages, re-exports them; this module needs neither.
 """
 
 from __future__ import annotations

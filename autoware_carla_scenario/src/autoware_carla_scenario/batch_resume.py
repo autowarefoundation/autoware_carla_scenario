@@ -18,10 +18,7 @@ the resume point.  Nothing is removed from a directory that fails a check.
 
 Each entry is read into a :class:`SummaryEntry`: its stem, whether it is
 pending, and each of its members as the JSON text of its value, which
-:class:`KeptResult` reads back where the entry is read as a result.  The
-library check (docs/typecheck.md) compiles this module, and Codon cannot
-hold a JSON document's values of mixed types beyond the function that
-parses it.
+:class:`KeptResult` reads back where the entry is read as a result.
 """
 
 from __future__ import annotations

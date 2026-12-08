@@ -6,7 +6,7 @@ generator places the joints of a body frame by frame, in its CONTRACT FRAME
 :func:`to_contract` / :func:`to_carla` move a ground point and a heading
 between that frame and CARLA's, and the frozen dataclasses here are the
 values :class:`~autoware_carla_scenario.pedestrian.motion_client.PedestrianMotionClient`
-sends and answers.  They need no grpc, so this module is checked by Codon;
+sends and answers.  They need no grpc;
 :mod:`~autoware_carla_scenario.pedestrian.motion_client`, which speaks the
 contract over grpc, re-exports every name.
 """

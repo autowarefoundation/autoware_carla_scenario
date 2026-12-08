@@ -1,13 +1,13 @@
 """Package-wide constants for autoware_carla_scenario."""
 
 import math
-import typing
+from typing import TYPE_CHECKING
 
 from .entity_role import EntityRole
 
-# typing.TYPE_CHECKING, not an imported TYPE_CHECKING: every upper-case name
-# of this module is a constant the model holds (test_typecheck_model.py).
-if typing.TYPE_CHECKING:
+# For annotations only: the authoring side, the WOSAC package and the scaffold
+# check import this module without loading CARLA.
+if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
 # CARLA role_name attribute value assigned to the ego vehicle actor.

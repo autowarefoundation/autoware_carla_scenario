@@ -17,8 +17,7 @@ session page of a batch directory (:func:`batch_session_url`).
 
 Split out of ``ui.cases`` and ``ui.results``, which re-export every name
 moved here and keep what reads the JSON documents of any type (``Any``) a
-batch leaves, so that the library check compiles it (``docs/typecheck.md``,
-"Checking the framework itself").
+batch leaves.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-# A case's trajectory log and its recording are named by the checked
+# A case's trajectory log and its recording are named by
 # run_outputs's rule (#1678), as rerun and ui.web_viewer_paths name them; its
 # result and coverage file by run_outputs's suffixes too (#1704), and its
 # environment (#1713) and ODD archive (#1748).
@@ -311,8 +310,6 @@ def batch_stamp(directory: Path) -> tuple[tuple[int, int], ...]:
     case pages' in ``ui.scanner``) are kept while this stays the same.
     """
     slurm = directory / "slurm"
-    # tuple() of a list: the library check reads a variable-length tuple
-    # returned as a list, which a tuple display is not.
     return tuple(
         [
             _stat(directory / "batch_results.json"),

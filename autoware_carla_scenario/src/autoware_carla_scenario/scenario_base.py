@@ -87,8 +87,7 @@ class _Registrations:
     measures: dict[str, Measure]
 
     def __init__(self) -> None:
-        # Empty, to be filled; an explicit __init__, or Codon makes one that
-        # takes every field.
+        # Empty, to be filled.
         self.entities = []
         self.init_callbacks = []
         self.init_actions = []
@@ -151,8 +150,8 @@ class BaseScenario(ABC):
     #: TrafficManager before the main tick loop begins.
     STABILIZE_TICKS: int = 5
 
-    # Declared for the static check (docs/typecheck.md): Codon types an
-    # attribute from its declaration; to Python each is a bare annotation.
+    # Declared for the static check (docs/typecheck.md); to Python each is a
+    # bare annotation.
     ego_config: EgoConfig
     ego_type: type[EgoVehicle]
     ego_entity: Optional[EgoVehicle]
@@ -208,8 +207,7 @@ class BaseScenario(ABC):
         *,
         spawn_pose: Lanelet2Pose | None = None,
         ground_projection: GroundProjectionConfig | None = None,
-        # DEFAULT_RANDOM_SEED's value: Codon cannot name a class attribute in
-        # a default, which Python evaluates once, when the class is created.
+        # DEFAULT_RANDOM_SEED's value.
         random_seed: int = 0,
         ego_type: type[EgoVehicle] | None = None,
         ego_entity: EgoVehicle | None = None,
@@ -264,10 +262,7 @@ class BaseScenario(ABC):
         # writes are its own, not those of the next scenario built from the
         # same config (#2747).
         self.ego_config = _own_ego_config(ego_config)
-        if not TYPE_CHECKING:
-            # Codon cannot hold a class as a value (docs/typecheck.md): the
-            # check compiles the rest of the constructor, with no `ego_type`.
-            self.ego_type = ego_type or _EgoVehicle
+        self.ego_type = ego_type or _EgoVehicle
         self.ego_entity = ego_entity
         self._spawn_pose = spawn_pose
         self._ground_projection = ground_projection or GroundProjectionConfig()
@@ -341,12 +336,7 @@ class BaseScenario(ABC):
         """
         if self.ego_entity is not None:
             return self.ego_entity
-        if TYPE_CHECKING:
-            # Codon cannot hold a class as a value (docs/typecheck.md), so the
-            # check has no `ego_type`: it builds a plain EgoVehicle.
-            return EgoVehicle()
-        else:
-            return self.ego_type()
+        return self.ego_type()
 
     # ------------------------------------------------------------------
     # Client injection
@@ -495,9 +485,7 @@ class BaseScenario(ABC):
         built from :attr:`ego_type`, off that class.
         """
         entity = self.ego_entity
-        # Two returns rather than one conditional expression over the class,
-        # for the static check (docs/typecheck.md): Codon cannot hold a class
-        # as a value.  Read off the instance, ``requires_goal`` is the class's
+        # Read off the instance, ``requires_goal`` is the class's
         # unless the entity set its own (a driver-policy ego given a bridge).
         if entity is not None:
             return entity.requires_goal
@@ -673,14 +661,7 @@ class BaseScenario(ABC):
             waypoints=self.waypoint_poses,
             label="route_ego_to_goal",
         )
-        if TYPE_CHECKING:
-            # register_init() takes a Union and dispatches on isinstance, and
-            # Codon compiles both branches (docs/typecheck.md): the check does
-            # for this action what register_init() does for one.
-            self._init_actions.append(action)
-            self._hand_backend_to(action)
-        else:
-            self.register_init(action)
+        self.register_init(action)
 
     @abstractmethod
     def setup(self) -> None:
@@ -851,8 +832,6 @@ class BaseScenario(ABC):
         # as the vehicle it is (a typed local: the static check upcasts there);
         # anything else (a duck-typed double) goes through register_entity,
         # which keeps an object of neither kind as both, as it always has.
-        # Codon resolves isinstance() by the static type, so it compiles only
-        # the typed branch.
         if isinstance(entity, VehicleEntity):
             driven: BackendDriven = entity
             _register_vehicle_entity(entity.role_name, driven)
@@ -863,9 +842,7 @@ class BaseScenario(ABC):
         # a run -- no runner, so no backend -- has always meant instead.
         if self._traffic_backend is not None:
             entity.set_traffic_backend(self._traffic_backend)
-            # Through a local of the type adopt() takes: Codon passes a
-            # subclass to a method a backend overrides only once it is that
-            # type (docs/typecheck.md).
+            # Through a local of the type adopt() takes.
             adopted: DrivenEntity = entity
             self._traffic_backend.adopt(adopted)
         elif self._client is not None:
@@ -900,7 +877,6 @@ class BaseScenario(ABC):
 
     def registered_actions(self) -> List[BaseAction]:
         """Every action the scenario registered: init, pre-tick and post-tick."""
-        # Concatenated rather than unpacked into a tuple, which Codon cannot.
         return self._init_actions + self._pre_tick_actions + self._post_tick_actions
 
     def _cover_events(self) -> List[BaseCondition]:

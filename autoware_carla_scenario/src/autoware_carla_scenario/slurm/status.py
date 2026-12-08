@@ -5,8 +5,7 @@ which of its cases ``resubmit --cases`` names.
 Read from the batch's files (its manifest, submission records, task statuses
 and case outcomes, :mod:`.manifest`'s typed records) and from ``squeue``
 (:mod:`.queue`).  ``scenario-slurm`` (:mod:`.cli`, which parses the command
-line with argparse) runs them; split out of it so the library check
-compiles them.
+line with argparse) runs them; split out of it.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ from .manifest import (
     sbatch_timed_out,
 )
 from .queue import _any_active, cancel_jobs, squeue_states
-from .records import JsonMembers
 
 __all__ = [
     "active_jobs",
@@ -70,7 +68,6 @@ def active_jobs(
         if below is not None and index >= below:
             continue
         path = layout.submission(index)
-        # Annotated: Codon 0.19 refuses the call's value for the local without.
         submission: SubmissionRecord | None = None
         try:
             submission = layout.read_submission(index)
@@ -176,7 +173,6 @@ def print_status(layout: BatchLayout) -> int:
         record = layout.read_result(case.index())
         if record is None:
             continue
-        # Typed through a local: Codon 0.19 keeps the Optional otherwise.
         outcome: CaseOutcome = record
         if stale_reason(layout, case.index(), outcome) is not None:
             # Not the case's current outcome (#2247): counted as without one.
@@ -222,7 +218,7 @@ def print_status(layout: BatchLayout) -> int:
             read = layout.read_task(index, task)
             # A task with no status (none yet, or none to read) reads as an
             # empty one.
-            status = TaskStatus(JsonMembers()) if read is None else read
+            status = TaskStatus({}) if read is None else read
             # In the order the line was laid out: what raises for a value of
             # the wrong type raises first.
             state = status.state_text("not started")

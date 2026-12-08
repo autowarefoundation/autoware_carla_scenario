@@ -15,7 +15,7 @@ If no scenario is given, ask the user which scenario to run.
 
 ### Step 1: Static Check, then Execute
 
-First compile the scenario with Codon, which needs no CARLA and reports type errors, misspelled config keys and bad values at their line:
+First type-check the scenario with ty, which needs no CARLA and reports type errors, misspelled config keys and bad values at their line:
 ```bash
 uv run scenario-check scenario=<name>/<variant>
 ```

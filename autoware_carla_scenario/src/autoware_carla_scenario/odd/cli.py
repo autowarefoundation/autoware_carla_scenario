@@ -1,6 +1,6 @@
 """``scenario-odd``: check an ODD, and show what it covers and rules out.
 
-    uv run scenario-odd check my_package.odds:urban_odd   # compile with Codon
+    uv run scenario-odd check my_package.odds:urban_odd   # type-check with ty
     uv run scenario-odd check path/to/odd.yaml            # read the OpenODD YAML
     uv run scenario-odd show path/to/odd.yaml             # buckets, in and out
     uv run scenario-odd list                              # ODDs known by name
@@ -8,12 +8,12 @@
 
 An ODD is named the way the ``odd`` config key names it: ``default``, a
 registered name, an OpenODD ``.yaml`` file, or ``package.module:function``.
-``check`` builds it, and compiles a Python one with Codon as the runner would.
+``check`` builds it, and type-checks a Python one as the runner would.
 The exit status is 0 when every ODD passed, 1 when one failed (or the checker
 itself raised on it: ``[FAILED] <odd>: checker error: ...``, with the
 traceback on stderr, and the other ODDs are still checked and reported), and 2
-when a Python ODD could not be compiled: for want of Codon, or because the
-check cannot compile it (``[SKIPPED] ...`` says why).
+when a Python ODD could not be checked: for want of ty, or because the check
+cannot take it (``[SKIPPED] ...`` says why).
 
 ``route`` plans each scenario config's ego route on its Lanelet2 map (no
 CARLA server) and checks it against the ODD (:mod:`.route`).  Scenario
@@ -40,7 +40,7 @@ from typing import Any, Optional, Sequence
 from .registry import odd_builder, odd_names, resolve_odd
 
 # The split of the arguments into scenario configs and overrides, and the
-# metres per bucket printed, are the checked odd.route_text's (#2135).
+# metres per bucket printed, are odd.route_text's (#2135).
 from .route_text import _format_buckets as _format_buckets
 from .route_text import _split_items
 from .route_text import format_route_lines, own_package
@@ -230,8 +230,8 @@ def _check(spec: str) -> int:
         print(_checker_error(spec, exc))  # noqa: T201
         return 1
     if result.skipped is not None:
-        # No verdict either way, whatever the reason (no Codon, or nothing
-        # the check can compile): never a pass (#2249).
+        # No verdict either way, whatever the reason (no ty, or a builder
+        # the check cannot take): never a pass (#2249).
         print(f"[SKIPPED] {spec}: {result.format()}")  # noqa: T201
         return 2
     print(f"[{'ok' if result.ok else 'FAILED'}] {spec}: {result.format()}")  # noqa: T201
@@ -277,8 +277,8 @@ def _scenario_configs(items: Sequence[str]) -> tuple[list[str], list[str]]:
 
 
 def _format_route(coverage: Any) -> list[str]:
-    # openodd's coverage, read into the plain values the checked
-    # odd.route_text formats (#2386).
+    # openodd's coverage, read into the plain values odd.route_text formats
+    # (#2386).
     return format_route_lines(
         coverage.name,
         [str(i) for i in coverage.lanelet_ids],
@@ -396,7 +396,7 @@ def _main(argv: Optional[Sequence[str]]) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser(
-        "check", help="build the ODDs; compile Python ones with Codon"
+        "check", help="build the ODDs; type-check Python ones with ty"
     )
     check.add_argument(
         "odds", nargs="+", help="ODD names, .yaml files or module:function"

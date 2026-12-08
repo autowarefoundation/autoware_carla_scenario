@@ -1,8 +1,8 @@
 """The numbers the editor's forms post: a list field's ids, a record list's row count, and a number field.
 
 Kept apart from :mod:`.forms` (which reads :class:`FieldSpec` and values of
-any type through authoring.registry) so the library check compiles it
-(#2135); :mod:`.forms` re-exports what it uses. The service's number fields
+any type through authoring.registry) (#2135); :mod:`.forms` re-exports what
+it uses. The service's number fields
 (``_as_float``, ``as_int``) read their text and messages through
 :func:`float_field` and :func:`int_field` (#2386).
 """

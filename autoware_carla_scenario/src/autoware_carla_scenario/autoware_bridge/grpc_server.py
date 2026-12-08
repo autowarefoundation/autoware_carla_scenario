@@ -70,7 +70,7 @@ import grpc
 from ._proto import autoware_bridge_pb2 as pb2
 from ._proto import autoware_bridge_pb2_grpc as pb2_grpc
 
-# The session, mission and readiness state (and its lock) is the checked
+# The session, mission and readiness state (and its lock) is
 # autoware_bridge._session_state's, which the server holds and delegates to.
 from ._session_state import BridgeSessionState
 from .base import (

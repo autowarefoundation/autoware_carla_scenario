@@ -77,8 +77,7 @@ class TrafficSignalAction(BaseAction):
     """
 
     _state: "carla.TrafficLightState"
-    #: The target, split by kind: an attribute holds one type in the static
-    #: check (Codon), and the target is one of three.
+    #: The target, split by kind, as it is one of three.
     _all_lights: bool
     _lanelet2_ids: Optional[list[int]]
     _freeze: bool

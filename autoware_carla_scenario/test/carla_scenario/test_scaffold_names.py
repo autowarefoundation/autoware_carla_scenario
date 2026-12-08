@@ -1,8 +1,8 @@
 """The naming rules of ``scenario-new``, moved into the checked
 :mod:`autoware_carla_scenario.scaffold.names` (#1654).
 
-``_to_snake`` split camelCase with a lookbehind and a lookahead, which Codon's
-re (RE2) has no syntax for, so it now splits with a character loop: these
+``_to_snake`` split camelCase with a lookbehind and a lookahead; it now
+splits with a character loop: these
 tests hold the loop to what the regular expression did.
 
 The refusals of a package and a scenario name, the class names a scenario

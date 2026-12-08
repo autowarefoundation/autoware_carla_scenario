@@ -3,8 +3,8 @@ derived ``s`` puts it for one pick, what a lanelet search and an area match,
 and what is known about the document's map without fetching it.
 
 Plain values, kept apart from :mod:`.map_preview` (which parses the map with
-lanelet2 and reads the document's pydantic models) so the library check
-compiles them; :mod:`.map_preview` re-exports them.
+lanelet2 and reads the document's pydantic models); :mod:`.map_preview`
+re-exports them.
 """
 
 from __future__ import annotations

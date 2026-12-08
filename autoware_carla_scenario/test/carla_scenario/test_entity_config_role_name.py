@@ -146,7 +146,7 @@ class TestASubclassComparesItsOwnState:
             hash(EmergencyVehicleEntityConfig("amb1", SpawnPointIndex(1)))
 
     def test_the_helpers_cover_every_vehicle_config_field(self) -> None:
-        # The helpers name the fields one by one (Codon has no
+        # The helpers name the fields one by one (not through
         # dataclasses.fields()), so a field added to VehicleEntityConfig must
         # be added to them too: this fails until it is.
         config = VehicleEntityConfig(

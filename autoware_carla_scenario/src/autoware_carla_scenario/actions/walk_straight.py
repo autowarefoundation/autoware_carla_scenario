@@ -210,8 +210,6 @@ class WalkStraightAction(BaseAction):
                 f"not {turn_back_within_m!r}"
             )
         turns_back = turn_back_ttc_s is not None or turn_back_distance_m is not None
-        # An if statement, not a conditional expression: Codon does not take
-        # a subclass for an Optional of its base there (docs/typecheck.md).
         until: Optional[BaseCondition] = None
         if turns_back:
             settled: BaseCondition = _WalkSettled(self, label)
@@ -329,7 +327,6 @@ class WalkStraightAction(BaseAction):
         actor = walker.actor
         if not self.turns_back or self._held_ms <= 0.0 or actor is None:
             return
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         walking: carla.Actor = actor
         transform = walking.get_transform()
         self._yaw_deg = transform.rotation.yaw
@@ -353,7 +350,6 @@ class WalkStraightAction(BaseAction):
             else:
                 self._warn_not_a_pedestrian()
             return None
-        # Codon types `hasattr` by the static type, so not the Optional.
         walker: PedestrianEntity = entity
         # An entity of no known kind is found here too; it may not walk.
         if not hasattr(walker, "walk_straight"):

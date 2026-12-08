@@ -112,8 +112,6 @@ def on_any_lanelet(
     """
     if len(lanelets) == 0:
         raise ValueError(f"{label}: no lanelets to be on")
-    # Appended one by one, and chosen by if/else: Codon gives neither a list
-    # comprehension nor a conditional expression the base class's type.
     on_lanes: list[BaseCondition] = []
     for lanelet in lanelets:
         on_lanes.append(

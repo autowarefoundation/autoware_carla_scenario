@@ -172,7 +172,6 @@ def _number(element: Element, key: str, default: float) -> float:
 def _attribute(element: Element, key: str, default: str) -> str:
     """*element*'s attribute *key*, or *default* where it has none or an
     empty one."""
-    # Branched: Codon types `get(key) or default` as an Optional.
     value = element.get(key)
     if value is None or not value:
         return default
@@ -315,7 +314,7 @@ def read_crg(path: Path) -> CrgGrid:
             field = record[start : start + width].strip()
             if not field:
                 continue
-            # Not `value`, the header's text above: Codon gives a name one type.
+            # Not `value`, the header's text above.
             try:
                 number = float(field)
             except ValueError:

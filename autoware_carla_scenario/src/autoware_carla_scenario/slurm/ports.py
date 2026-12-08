@@ -54,8 +54,8 @@ same one.  Not part of the port slot: a slot's index runs to
 The worker reads a domain id an environment holds with :func:`_env_domain_id`
 and checks the range of one before it takes it with :func:`_take_domain`.
 
-The arithmetic of the slots is in :mod:`.port_slots`, which the library check
-compiles (docs/typecheck.md); this module takes the slots and re-exports it.
+The arithmetic of the slots is in :mod:`.port_slots`; this module takes the
+slots and re-exports it.
 """
 
 from __future__ import annotations
@@ -103,8 +103,7 @@ logger = logging.getLogger(__name__)
 LOCK_DIR = Path("/tmp")
 
 #: The bits of a mode that give its file's type, and a directory's type
-#: (``stat.S_IFMT``'s mask, ``stat.S_IFDIR``): 0o170000 and 0o040000, as Codon
-#: has no octal literal.
+#: (``stat.S_IFMT``'s mask, ``stat.S_IFDIR``): 0o170000 and 0o040000.
 _S_IFMT = 61440
 _S_IFDIR = 16384
 #: Write permission for the group or others (``stat.S_IWGRP | stat.S_IWOTH``,
@@ -127,8 +126,7 @@ def _private_dir_problem(path: Path) -> str:
     closed to them.
     """
     try:
-        # 0o700: Codon has no octal literal.
-        path.mkdir(mode=448)
+        path.mkdir(mode=0o700)
     except FileExistsError:
         pass  # checked below, whatever it is
     except OSError as error:
@@ -143,7 +141,7 @@ def _private_dir_problem(path: Path) -> str:
     if info.st_uid != uid:
         return f"is owned by uid {info.st_uid}, not {uid}"
     if info.st_mode & _S_IWGRP_IWOTH:
-        return f"is writable by others (mode {oct(info.st_mode & 511)})"
+        return f"is writable by others (mode {oct(info.st_mode & 0o777)})"
     if not os.access(path, os.W_OK | os.X_OK):
         return "is not writable"
     return ""
@@ -271,9 +269,8 @@ def _try_lock(path: Path) -> IO[bytes] | None:
     ``BlockingIOError`` means another process holds it; a lock that fails
     otherwise is skipped with a warning naming why.
     """
-    # 0o644: Codon has no octal literal.
     try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 420)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     except OSError as exc:
         if exc.errno not in (errno.EACCES, errno.EROFS):
             return None
@@ -486,8 +483,6 @@ class CarlaWatchdog:
 
     def __init__(self, slot: PortSlot, port_file: Path | None = None) -> None:
         pass_fds = [] if slot._lock is None else [slot._lock.fileno()]
-        # Typed through a local: Codon 0.19 infers Popen's type parameter
-        # from a Popen target, not from an Optional one.
         process: subprocess.Popen[bytes] = subprocess.Popen(
             watchdog_argv(
                 sys.executable,

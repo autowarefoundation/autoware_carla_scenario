@@ -58,7 +58,7 @@ import logging
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
 from ..value_text import shown
@@ -80,9 +80,7 @@ logger = logging.getLogger(__name__)
 class Constraint(ABC):
     """Interface that all lanelet constraints must satisfy.
 
-    The constraints of this module derive from it, so the static check
-    (docs/typecheck.md) dispatches ``evaluate()`` through it: Codon has no
-    structural typing.  At run time a constraint need not derive from it --
+    The constraints of this module derive from it.  At run time a constraint need not derive from it --
     anything with an ``evaluate()`` method still works where a constraint is
     taken, as it did when this was a ``Protocol``.
     """
@@ -150,8 +148,6 @@ def _lanelet_id(owner: str, name: str, value: Any) -> int:
         text = str(value)
         if text.isascii() and text.isdigit():
             return int(text)
-    elif TYPE_CHECKING:
-        pass
     else:
         # Another number (numpy's, a Fraction, a Decimal) still names its
         # lanelet when it is whole; numpy's bool_ is none of them.
@@ -169,7 +165,8 @@ def _lanelet_id(owner: str, name: str, value: Any) -> int:
                 pass
         if isinstance(value, (numbers.Real, decimal.Decimal)):
             try:
-                whole = int(value)
+                # numbers.Real declares no __int__ to a type checker.
+                whole = int(cast(Any, value))
             except (ValueError, OverflowError):  # NaN, an infinity
                 pass
             else:
@@ -193,8 +190,7 @@ def _unresolved(values: Any) -> bool:
         return False
     import re  # noqa: PLC0415
 
-    # str(): the check compiles this for callers' non-str fields too; past
-    # the isinstance() above it is *values* itself.
+    # Past the isinstance() above, str() is *values* itself.
     return re.fullmatch(r"\s*\$\{[^{}]+\}\s*", str(values)) is not None
 
 
@@ -205,15 +201,12 @@ def _lanelet_ids(owner: str, name: str, values: Any) -> tuple[int, ...]:
         raise ValueError(
             f"{owner}.{name}: a list of lanelet ids, got the string {shown(values)}"
         )
-    if TYPE_CHECKING:
-        pass
-    else:
-        try:
-            iter(values)
-        except TypeError:
-            raise ValueError(
-                f"{owner}.{name}: a list of lanelet ids, got {shown(values)}"
-            ) from None
+    try:
+        iter(values)
+    except TypeError:
+        raise ValueError(
+            f"{owner}.{name}: a list of lanelet ids, got {shown(values)}"
+        ) from None
     return tuple(_lanelet_id(owner, name, value) for value in values)
 
 
@@ -243,32 +236,17 @@ class EqualsConstraint(Constraint):
         # Exactly "any", the wildcard evaluate() matches, and an unresolved
         # ${...} reference, which the editor and an export parse before Hydra
         # resolves it, are kept as they are.
-        # (`value` is a str there: Codon narrows no union, so it is read
-        # through str() -- itself, for a str.)
         value = self.value
         if isinstance(value, str) and (str(value) == "any" or _unresolved(str(value))):
             return
-        if TYPE_CHECKING:
-            # Codon passes no union on as a value of any type: the int or the
-            # str it holds.
-            if isinstance(value, int):
-                number = _lanelet_id("equals", "value", int(value))
-            else:
-                number = _lanelet_id("equals", "value", str(value))
-        else:
-            number = _lanelet_id("equals", "value", value)
+        number = _lanelet_id("equals", "value", value)
         object.__setattr__(self, "value", number)
 
     def evaluate(self, lanelet: ConstLanelet) -> bool:
         value = self.value
         if isinstance(value, str) and str(value) == "any":
             return True
-        if TYPE_CHECKING:
-            # Codon narrows no union, nor compares an int with one: the int
-            # it holds, if it holds one (a lanelet id is an int).
-            return isinstance(value, int) and lanelet.id == int(value)
-        else:
-            return lanelet.id == value
+        return lanelet.id == value
 
 
 @dataclass(frozen=True)
@@ -295,10 +273,7 @@ class InSetConstraint(Constraint):
     def __post_init__(self) -> None:
         if _unresolved(self.values):
             # Kept as it always was, before Hydra resolves it: matching nothing.
-            if TYPE_CHECKING:
-                pass
-            else:
-                object.__setattr__(self, "_lookup", frozenset(self.values))
+            object.__setattr__(self, "_lookup", frozenset(self.values))
             return
         values = _lanelet_ids("in_set", "values", self.values)
         object.__setattr__(self, "values", values)
@@ -329,10 +304,7 @@ class OnRouteConstraint(Constraint):
     def __post_init__(self) -> None:
         if _unresolved(self.lanelet_ids):
             # Kept as it always was, before Hydra resolves it: matching nothing.
-            if TYPE_CHECKING:
-                pass
-            else:
-                object.__setattr__(self, "_lookup", frozenset(self.lanelet_ids))
+            object.__setattr__(self, "_lookup", frozenset(self.lanelet_ids))
             return
         lanelet_ids = _lanelet_ids("on_route", "lanelet_ids", self.lanelet_ids)
         object.__setattr__(self, "lanelet_ids", lanelet_ids)
@@ -505,8 +477,6 @@ def _real_number(value: Any) -> float:
             number = float(value)
         except OverflowError:
             number = math.inf
-    elif TYPE_CHECKING:
-        pass
     else:
         import numbers  # noqa: PLC0415 -- run time only
 
@@ -606,8 +576,8 @@ class HasAdjacentConstraint(Constraint):
 
     #: The IDs :meth:`find_matching_ids` found, which
     #: :func:`_bind_set_level_constraints` caches before :meth:`evaluate`.
-    #: Declared, as Codon needs, but left out of the constructor, the repr and
-    #: the comparisons; unset until the constraint is bound.
+    #: Declared, but left out of the constructor, the repr and the
+    #: comparisons; unset until the constraint is bound.
     _cached_ids: set[int] = field(init=False, repr=False, compare=False)
 
     def find_matching_ids(
@@ -616,8 +586,7 @@ class HasAdjacentConstraint(Constraint):
         """Return IDs of lanelets that have an adjacent lane."""
         if routing_graph is None:
             routing_graph = create_routing_graph(lanelet_map)
-        # The neighbour on that side (no bound method held in a variable:
-        # Codon cannot type one of two).
+        # The neighbour on that side.
         left = self.value == "left"
         result: set[int] = set()
         for each in lanelet_map.laneletLayer:
@@ -801,8 +770,8 @@ class PreviousOfConstraint(Constraint):
     constraints: tuple[Constraint, ...] = field(default_factory=tuple)
     #: The IDs :meth:`find_matching_ids` found, which
     #: :func:`_bind_set_level_constraints` caches before :meth:`evaluate`.
-    #: Declared, as Codon needs, but left out of the constructor, the repr and
-    #: the comparisons; unset until the constraint is bound.
+    #: Declared, but left out of the constructor, the repr and the
+    #: comparisons; unset until the constraint is bound.
     _cached_ids: set[int] = field(init=False, repr=False, compare=False)
 
     def find_matching_ids(
@@ -846,8 +815,8 @@ class FollowingOfConstraint(Constraint):
     constraints: tuple[Constraint, ...] = field(default_factory=tuple)
     #: The IDs :meth:`find_matching_ids` found, which
     #: :func:`_bind_set_level_constraints` caches before :meth:`evaluate`.
-    #: Declared, as Codon needs, but left out of the constructor, the repr and
-    #: the comparisons; unset until the constraint is bound.
+    #: Declared, but left out of the constructor, the repr and the
+    #: comparisons; unset until the constraint is bound.
     _cached_ids: set[int] = field(init=False, repr=False, compare=False)
 
     def find_matching_ids(
@@ -891,9 +860,8 @@ def _bind_set_level_constraints(
     :class:`PreviousOfConstraint` / :class:`FollowingOfConstraint` /
     :class:`HasAdjacentConstraint`, calls ``find_matching_ids`` and stores the
     result as ``_cached_ids`` (:func:`_cache_ids`).  Each class says what it
-    binds (:meth:`Constraint._bind_set_level`): Codon decides ``isinstance``
-    and ``hasattr`` by the static type, so the walk dispatches through the
-    base class.  A constraint that does not derive from :class:`Constraint`
+    binds (:meth:`Constraint._bind_set_level`), so the walk dispatches
+    through the base class.  A constraint that does not derive from :class:`Constraint`
     only has its children walked, as before.
     """
     if isinstance(constraint, Constraint):
@@ -927,23 +895,17 @@ def _cache_ids(constraint: Any, ids: set[int]) -> None:
 
 
 # Leaf constraints keyed by their ``type`` string.
-#: Declared here, assigned only at run time: Codon holds no class as a value,
-#: and the function that reads it (parse_constraint) is not compiled (UNCALLED).
-_LEAF_REGISTRY: dict[str, Any]
-if TYPE_CHECKING:
-    pass
-else:
-    _LEAF_REGISTRY = {
-        "has_stop_line": HasStopLineConstraint,
-        "has_traffic_light_stop_line": HasTrafficLightStopLineConstraint,
-        "is_junction": IsJunctionConstraint,
-        "turn_direction": TurnDirectionConstraint,
-        "has_adjacent": HasAdjacentConstraint,
-        "lanelet_length": LaneletLengthConstraint,
-        "equals": EqualsConstraint,
-        "in_set": InSetConstraint,
-        "on_route": OnRouteConstraint,
-    }
+_LEAF_REGISTRY: dict[str, Any] = {
+    "has_stop_line": HasStopLineConstraint,
+    "has_traffic_light_stop_line": HasTrafficLightStopLineConstraint,
+    "is_junction": IsJunctionConstraint,
+    "turn_direction": TurnDirectionConstraint,
+    "has_adjacent": HasAdjacentConstraint,
+    "lanelet_length": LaneletLengthConstraint,
+    "equals": EqualsConstraint,
+    "in_set": InSetConstraint,
+    "on_route": OnRouteConstraint,
+}
 
 
 def parse_constraint(cfg: dict[str, Any]) -> Constraint:
@@ -1145,8 +1107,7 @@ def _matching_lanelets(
 
     matched: list[int] = []
     for each in lanelet_map.laneletLayer:
-        # A Lanelet, as evaluate() takes it: Codon passes no subclass to an
-        # overridden method.
+        # A Lanelet, as evaluate() takes it.
         lanelet: ConstLanelet = each
         if all(c.evaluate(lanelet) for c in constraints):
             matched.append(lanelet.id)

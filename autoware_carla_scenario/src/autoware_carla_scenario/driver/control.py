@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Tuple
 
 import numpy as np
+import numpy.typing as npt
 
 from ..carla_release import default_max_steer_angle_deg, default_steer_exponent
 from ..utils.powertrain import ChaosPowertrain, follow_wheel_grip
@@ -493,8 +494,6 @@ class ControlConfig:
                 sets one to a value outside its domain, or names an unknown
                 :attr:`longitudinal_controller`.
         """
-        # Imported here: the Codon check does not compile this method, and Codon's
-        # dataclasses has no fields() (docs/typecheck.md).
         from dataclasses import fields  # noqa: PLC0415
 
         from ..seed import check_whole_number  # noqa: PLC0415
@@ -621,7 +620,6 @@ def _config_number(key: str, value: Any) -> float:
     Raises:
         ValueError: naming *key*.
     """
-    # Imported here: the Codon check does not compile this function.
     from ..value_text import shown  # noqa: PLC0415
 
     if isinstance(value, bool) or isinstance(value, str):
@@ -693,9 +691,9 @@ class VehicleCommand:
 
 
 def plan_velocities(
-    positions: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    positions: npt.NDArray[np.float64],
     timestamps_us: List[int],
-    base: np.ndarray[tuple[int], np.dtype[np.float64]],
+    base: npt.NDArray[np.float64],
     base_time_us: int,
     velocity_smoothing_window: int,
     enable_force_stop: bool,
@@ -1173,8 +1171,7 @@ class TrajectoryFollower:
         negative behind) pure pursuit steers from -- a vehicle's rear axle
         where the pose given is its centre (CARLA's origin); the speed is
         still tracked at the pose."""
-        # A ControlConfig is always true, so this is `config or ControlConfig()`,
-        # which Codon cannot type (one side Optional, the other not).
+        # A ControlConfig is always true, so this is `config or ControlConfig()`.
         if config is None:
             config = ControlConfig()
         if not math.isfinite(pursuit_origin_m):
@@ -1501,9 +1498,7 @@ class TrajectoryFollower:
             )
         )
 
-    def _pursued(
-        self, points: np.ndarray[tuple[int, int], np.dtype[np.float64]]
-    ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    def _pursued(self, points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """*points* (the plan in the rig frame) seen from where pure pursuit
         steers from (:attr:`_pursuit_origin_m` along the rig's axis)."""
         if self._pursuit_origin_m == 0.0 or points.shape[0] == 0:
@@ -1514,8 +1509,8 @@ class TrajectoryFollower:
 
     @staticmethod
     def _lookahead_point(
-        points: np.ndarray[tuple[int, int], np.dtype[np.float64]], lookahead_m: float
-    ) -> Optional[np.ndarray[tuple[int], np.dtype[np.float64]]]:
+        points: npt.NDArray[np.float64], lookahead_m: float
+    ) -> Optional[npt.NDArray[np.float64]]:
         """Return the first plan point at least *lookahead_m* ahead of the rig origin.
 
         Falls back to the farthest point when the plan is shorter than the lookahead,
@@ -1538,7 +1533,7 @@ class TrajectoryFollower:
 
     def _lateral(
         self,
-        target: np.ndarray[tuple[int], np.dtype[np.float64]],
+        target: npt.NDArray[np.float64],
         speed_mps: float,
         dt_s: float,
         yaw_rate_rps: Optional[float],
@@ -2328,7 +2323,7 @@ def _reference(
     return speed, acceleration, float(np.interp(now_s, times_s, arc)) - along
 
 
-def _reach_m(points: np.ndarray[tuple[int, int], np.dtype[np.float64]]) -> float:
+def _reach_m(points: npt.NDArray[np.float64]) -> float:
     """How far a plan's ``(N, 3)`` rig-frame points get from the vehicle."""
     if len(points) == 0:
         return 0.0

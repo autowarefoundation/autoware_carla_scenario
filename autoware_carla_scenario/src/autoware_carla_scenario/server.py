@@ -523,11 +523,11 @@ class CarlaServerManager:
         log = self._mini_carla_log()
         if log is not None and self.backend == BACKEND_MINI_CARLA:
             # mini-carla's own output, which an error quotes (_log_hint).
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             log_path: Path = log
-            # A descriptor rather than a file object: Codon's open() makes
-            # no file object Popen takes.  420 is 0o644, which Codon cannot read.
-            output = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 420)
+            # A descriptor rather than a file object.
+            output = os.open(
+                str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644
+            )
             try:
                 self._process = subprocess.Popen(  # noqa: S603 - the extra's simulator
                     _dying_with_this_process(cmd),
@@ -832,7 +832,6 @@ class CarlaServerManager:
         mini_log = self._mini_carla_log()
         if mini_log is not None and self.backend == BACKEND_MINI_CARLA:
             # Quoted, not pointed to: stop() removes the file with the maps.
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             mini_log_path: Path = mini_log
             try:
                 text = mini_log_path.read_text(errors="replace")

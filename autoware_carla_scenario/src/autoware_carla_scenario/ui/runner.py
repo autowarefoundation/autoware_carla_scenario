@@ -158,7 +158,7 @@ def start_run(
         logger.warning("A scenario run is already in progress")
         return False
 
-    # `extra_overrides or []`, in a form Codon can type.
+    # `extra_overrides or []`.
     extras: list[str] = []
     if extra_overrides:
         extras = extra_overrides

@@ -26,7 +26,7 @@ import logging
 import math
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional, cast
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.  Its
 # `regulatory_elements` module is what registers the Autoware-specific ones
@@ -118,9 +118,7 @@ def read_projector_info(lanelet2_path: Path) -> Optional[dict[str, Any]]:
     (trajectory_recorder), so it records the descriptor the run read the map
     with.
 
-    yaml is imported here, the one place that reads it: the check
-    (docs/typecheck.md) compiles neither this nor its readers, which hand out
-    YAML values of any type.
+    yaml is imported here, the one place that reads it.
     """
     import yaml  # type: ignore[import-untyped]
 
@@ -265,8 +263,6 @@ def _parse_geo_reference(xodr_content: str) -> tuple[float, float, float]:
     if geo_ref_match is None:
         raise ValueError("No <geoReference> element found in XODR file.")
 
-    # str() of the str a matched group is: Codon 0.19 cannot settle the type
-    # of a group (`Optional[str]`) that is then used as a str.
     proj_string = str(geo_ref_match.group(1))
 
     lat_match = re.search(r"\+lat_0=" + _PROJ_NUMBER, proj_string)
@@ -431,13 +427,7 @@ def map_origin(
     Raises:
         ValueError: If a given OpenDRIVE file lacks a valid ``geoReference``.
     """
-    if TYPE_CHECKING:
-        # read_map_origin() reads the descriptor's YAML values (`Any`), which
-        # Codon cannot express (UNCALLED in typecheck/library.py): the check
-        # takes a map that states no origin.
-        stated: Optional[tuple[float, float, float]] = None
-    else:
-        stated = read_map_origin(lanelet2_path)
+    stated = read_map_origin(lanelet2_path)
     if stated is not None:
         origin: tuple[float, float, float] = stated
         return origin, PROJECTOR_INFO_FILENAME
@@ -454,15 +444,19 @@ def make_projector(
 
     Every one of them is a ``lanelet::Projector`` in C++, which is what
     ``lanelet2.io.load()`` takes; Python's binding registers none as derived
-    from ``Projector`` (nor do lanelet2's stubs), hence the ignores.  The
-    check's lanelet2 model derives them as C++ does.
+    from ``Projector`` (nor do lanelet2's stubs), hence the casts.
     """
     if projector_type == "mgrs":
         return MGRSProjector(origin)
     if projector_type in ("utm", LOCAL_XY):
-        return lanelet2.projection.UtmProjector(origin)  # type: ignore[return-value]
+        return cast(
+            lanelet2.projection.Projector, lanelet2.projection.UtmProjector(origin)
+        )
     if projector_type == "local_cartesian":
-        return lanelet2.projection.LocalCartesianProjector(origin)  # type: ignore[return-value]
+        return cast(
+            lanelet2.projection.Projector,
+            lanelet2.projection.LocalCartesianProjector(origin),
+        )
     if projector_type == "transverse_mercator":
         return TransverseMercatorProjector(origin)
     raise ValueError(
@@ -483,11 +477,6 @@ def resolve_projector(
     """
     if projector_type is not None:
         name: str = projector_type
-    elif TYPE_CHECKING:
-        # read_projector_type() reads the descriptor's YAML values (`Any`),
-        # which Codon cannot express (UNCALLED in typecheck/library.py): the
-        # check takes a map without one.
-        name = DEFAULT_PROJECTOR
     else:
         name = read_projector_type(lanelet2_path) or DEFAULT_PROJECTOR
     return make_projector(name, origin), name

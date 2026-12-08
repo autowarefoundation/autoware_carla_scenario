@@ -5,8 +5,7 @@ the lane-graph walk that finds the light the driving policy must obey, the
 index of which light governs which lane, and the distance along the ego's
 heading to the point a vehicle stops at for a light.  The renderer keeps what
 needs its protobuf messages (the light's state as the proto enum, the payload)
-and the ``is_at_traffic_light()`` fallback, and delegates the rest here, which
-the library check compiles (``docs/typecheck.md``).
+and the ``is_at_traffic_light()`` fallback, and delegates the rest here.
 
 Ported from ``carla_driver_interface``'s reference runtime
 (``runtime/carla_world.py`` at ``af1dcd3``, Apache-2.0) so that a policy tuned
@@ -20,9 +19,10 @@ policy that brakes too late and stops too early.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from .base import DriverClientConfig
 from .geometry import Pose
@@ -97,7 +97,7 @@ class StopLines:
     _map: "carla.Map"
     _config: DriverClientConfig
     _stop_lines: Optional[Dict[Tuple[int, int], List["carla.TrafficLight"]]]
-    _stop_line_points: Dict[int, List[np.ndarray[tuple[int], np.dtype[np.float64]]]]
+    _stop_line_points: Dict[int, List[npt.NDArray[np.float64]]]
     _stop_line_lanes: Dict[int, List[Tuple[int, int]]]
     _lanes: List[Tuple[int, int]]
 
@@ -271,10 +271,7 @@ class StopLines:
         if self._stop_lines is None:
             index: Dict[Tuple[int, int], List["carla.TrafficLight"]] = {}
             for actor in self._world.get_actors().filter("traffic.traffic_light*"):
-                if TYPE_CHECKING:
-                    light = actor.as_traffic_light()
-                else:
-                    light = actor
+                light = cast("carla.TrafficLight", actor)
                 for waypoint in stop_waypoints(light):
                     key = (waypoint.road_id, waypoint.lane_id)
                     index.setdefault(key, []).append(light)
@@ -328,7 +325,7 @@ class StopLines:
 
     def stop_line_points(
         self, light: "carla.TrafficLight"
-    ) -> List[np.ndarray[tuple[int], np.dtype[np.float64]]]:
+    ) -> List[npt.NDArray[np.float64]]:
         """Where a vehicle should stop for *light*, in the local frame.
 
         Not the stop waypoints themselves, which sit further back than the line

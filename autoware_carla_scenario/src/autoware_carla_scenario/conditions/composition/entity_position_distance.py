@@ -87,8 +87,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
     """
 
     # Declared for the static check (docs/typecheck.md).
-    # The position, held as a vertex: Codon types an attribute of a union
-    # through it (docs/typecheck.md).
+    # The position, held as a vertex.
     _at: TrajectoryVertex
     _target: Optional[Vector3]
     # False when the place has no height: neither its own nor the road's.
@@ -135,8 +134,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
         self._unplaced = False
         self._said_unplaced = False
         # A map pose now (a lanelet the map lacks fails here); any other
-        # when it is first measured to.  Named as the class: Codon does not
-        # narrow a union by isinstance() (docs/typecheck.md).
+        # when it is first measured to.
         held = self._at.position
         if isinstance(held, Lanelet2Pose):
             lane: Lanelet2Pose = held
@@ -218,7 +216,6 @@ class EntityPositionDistanceCondition(CompositionCondition):
                 logger.warning("%s: no place to measure to: %s", self.label, exc)
             return None
         self._height_known = True
-        # Branched: Codon types no conditional expression of a None and a float.
         height = 0.0
         if z is not None:
             height = float(z)

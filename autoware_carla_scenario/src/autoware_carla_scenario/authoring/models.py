@@ -44,7 +44,7 @@ from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .parameters import is_expression
 
 # An entity's default blueprints, the kind it acts as and its colours are
-# the checked authoring.entity_kinds', re-exported here.
+# authoring.entity_kinds', re-exported here.
 from .entity_kinds import AUTO_MODEL as AUTO_MODEL
 from .entity_kinds import COLOR_KINDS as COLOR_KINDS
 from .entity_kinds import DEFAULT_MODELS as DEFAULT_MODELS

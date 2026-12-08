@@ -386,7 +386,6 @@ def _travel_on_road(
     projected = _project(facing)
     if projected is None:
         return None
-    # Annotated, so Codon, which does not narrow an Optional, unwraps it.
     facing_od: OpenDrivePose = projected
 
     return facing_od, speed * math.cos(facing_od.heading)
@@ -431,7 +430,6 @@ def _speed_along_s(
     found = _curvature_at(facing_od.road_id, facing_od.s)
     if found is None:
         return None
-    # Annotated, so Codon, which does not narrow an Optional, unwraps it.
     curvature: float = found
     stretch = 1.0 - curvature * facing_od.t
     if stretch < _MIN_STRETCH:
@@ -572,7 +570,6 @@ def _road_length(road_id: str) -> Optional[float]:
         return float(_road_arc_lengths(network, key)[-1])
     try:
         return float(roads[key]["length"])
-    # One clause each: Codon 0.19 does not take a tuple of exception types.
     except KeyError:
         return None
     except TypeError:

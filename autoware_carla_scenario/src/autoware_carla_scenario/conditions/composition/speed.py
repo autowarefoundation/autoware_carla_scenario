@@ -173,7 +173,6 @@ class SpeedCondition(CompositionCondition):
         read = self._velocities.velocity(entity, elapsed)
         if read is None:
             return None  # a walker not measured yet
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         vel: Vector3 = read
 
         if self._direction == SpeedDirection.MAGNITUDE:

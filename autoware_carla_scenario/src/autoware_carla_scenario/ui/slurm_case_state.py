@@ -8,7 +8,7 @@ whose submission has no job id (:func:`no_job_case_state`, #1791) is
 ``pending`` while its sbatch is in flight, ``unknown`` once that sbatch timed
 out (the job may exist), and ``missing`` when the record is stale.
 
-Split out of ``ui.slurm_launch`` so the library check compiles it (#839).
+Split out of ``ui.slurm_launch`` (#839).
 Reading the batch's JSON records (values of any type) and asking ``squeue``
 stay there: ``_case_states()`` turns what it reads into the typed values
 :func:`case_state` takes.

@@ -71,8 +71,7 @@ from .criteria import (
 )
 from .record import GateRecord, read_gate_record
 
-# The scans of a set of runs are the checked gate.unrecorded's, the same
-# objects (docs/typecheck.md).
+# The scans of a set of runs are gate.unrecorded's, the same objects.
 from .unrecorded import _NAMED as _NAMED
 from .unrecorded import _RESULT_SUFFIX as _RESULT_SUFFIX
 from .unrecorded import BATCH_RESULTS as BATCH_RESULTS
@@ -893,10 +892,11 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
     strict = bool(args.fail_on_regression)
     if strict and len(sets) == 1:
         parser.error("--fail-on-regression needs two sets (BASELINE CANDIDATE)")
+    payload: dict[str, Any]
     if len(sets) == 1:
         reports = judge_all(sets[0], gate, scenario)
         title = "# Logical scenario gates"
-        payload: dict[str, Any] = {"verdicts": [r.to_dict() for r in reports]}
+        payload = {"verdicts": [r.to_dict() for r in reports]}
     else:
         reports = compare_all(sets[0], sets[1], gate, scenario)
         title = f"# Logical scenario gates: {args.runs[1]} against {args.runs[0]}"

@@ -149,7 +149,7 @@ class Phase:
 
 
 def _no_indices() -> "list[int]":
-    """An empty, typed index list (a bare ``list`` factory is untyped to Codon)."""
+    """An empty, typed index list (a bare ``list`` factory is untyped)."""
     return []
 
 
@@ -500,8 +500,6 @@ def _apply(phase: Phase, world: "carla.World", controller_name: str) -> None:
     """
     unresolved: list[str] = []
     for entry in phase.states:
-        # Not ``STATE_NAMES.get(entry.state)``: Codon's dict.get wants a
-        # default of the value's type (docs/typecheck.md).
         state = STATE_NAMES[entry.state] if entry.state in STATE_NAMES else None
         if state is None:
             # The validator rejects this while the document is being written,

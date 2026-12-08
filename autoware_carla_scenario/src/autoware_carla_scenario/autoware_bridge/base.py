@@ -207,7 +207,6 @@ class AutowareBridgeConfig:
             )
         object.__setattr__(self, "ready_timeout_ticks", int(given_ticks))
         if self.timeout_s is not None:
-            # An annotated local: Codon unwraps the Optional there.
             timeout_s: float = self.timeout_s
             _check_number("timeout_s", timeout_s)
             if not math.isfinite(timeout_s) or timeout_s <= 0.0:

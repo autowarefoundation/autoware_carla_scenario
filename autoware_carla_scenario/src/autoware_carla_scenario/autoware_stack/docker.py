@@ -49,13 +49,13 @@ import subprocess
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Literal, Mapping, Optional, Sequence
+from typing import IO, Any, Literal, Mapping, Optional, Sequence
 
 from ..constants import MAX_ROS_DOMAIN_ID
 from ..utils.cache_dir import user_cache_dir
 
 # The ``<host>:<pid>`` value of OWNER_LABEL, and whether the process it names
-# runs, are the checked utils.owner_label's, which the preparer's backend
+# runs, are utils.owner_label's, which the preparer's backend
 # containers carry too (#2182).
 from ..utils.owner_label import owner_alive as _owner_alive
 from ..utils.owner_label import owner_value as _owner_value
@@ -139,8 +139,7 @@ _INTERFACE_PACKAGE = "autoware_carla_interface"
 #: The launch argument a launch file with scenario support declares.
 _SCENARIO_MODE = "scenario_mode"
 
-#: ``scenario_mode`` quoted either way (no backreference: Codon's ``re`` has
-#: none).
+#: ``scenario_mode`` quoted either way.
 _QUOTED_SCENARIO_MODE = "(?:\"scenario_mode\"|'scenario_mode')"
 
 #: An XML launch's ``<arg ...>`` element; the group is its attributes, a ``>``
@@ -228,9 +227,8 @@ def _open_lock_file(path: Path) -> int:
     Raises:
         OSError: It can be opened neither way.
     """
-    # 0o644: Codon has no octal literal.
     try:
-        return os.open(path, os.O_RDWR | os.O_CREAT, 420)
+        return os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     except OSError as exc:
         if exc.errno not in (errno.EACCES, errno.EROFS):
             raise
@@ -823,16 +821,11 @@ class DockerAutowareLauncher:
         assert self._container is not None  # noqa: S101 - set by prepare()
         container = f"{self._container_stem()}-{episode.index:03d}"
         launch = [fill_placeholders(arg, episode) for arg in self._config.launch]
-        if TYPE_CHECKING:
-            # bridge_command() takes the ROS parameters as `Mapping[str, Any]`,
-            # which Codon cannot express (typecheck/library.py: UNCALLED).
-            bridge = _BRIDGE_PYTHON_ROOT
-        else:
-            bridge = bridge_command(
-                _BRIDGE_PYTHON_ROOT,
-                episode.bridge_address,
-                self._config.bridge_parameters,
-            )
+        bridge = bridge_command(
+            _BRIDGE_PYTHON_ROOT,
+            episode.bridge_address,
+            self._config.bridge_parameters,
+        )
         log_path = episode_log_path(self._log_dir, episode, self._log_stem)
         mount = f"{_BRIDGE_PYTHON_ROOT}/autoware_carla_scenario/autoware_bridge"
         volumes = {str(bridge_package_dir()): f"{mount}:ro"}
@@ -1140,7 +1133,6 @@ class DockerAutowareLauncher:
             )
         if ids:
             logger.warning("Removing %d leftover Autoware container(s)", len(ids))
-            # A list, not `*ids`: Codon 0.19 unpacks only a tuple into a call.
             self._run_docker(["rm", "--force"] + ids, check=False)
 
     def _resolve_container(self) -> DevContainer:

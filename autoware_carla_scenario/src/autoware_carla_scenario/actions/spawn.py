@@ -117,7 +117,6 @@ def standing_props() -> list[str]:
 
 def remove_prop(name: str) -> bool:
     """Destroy the prop *name*; whether there was one."""
-    # Looked up first: Codon's dict.pop takes no default.
     if name not in _STANDING:
         return False
     actor = _STANDING.pop(name)
@@ -157,7 +156,6 @@ def forget_brought_in(world: "carla.World", role: str) -> None:
     against it reads it as the world shows it (absent).  Called by every path
     that hides or despawns an entity."""
     key = (_world_id(world), role)
-    # Looked up first: Codon's dict.pop takes no default.
     if key in _BROUGHT_IN:
         _BROUGHT_IN.pop(key)
 
@@ -267,8 +265,7 @@ class SpawnAction(BaseAction):
     # Declared for the static check (docs/typecheck.md).
     _entity_name: str
     _name: str
-    # The position, held as a vertex: Codon types an attribute of a union
-    # through it (docs/typecheck.md).
+    # The position, held as a vertex.
     _at: Optional[TrajectoryVertex]
     _shift_max: float
     _speed: float
@@ -366,8 +363,6 @@ class SpawnAction(BaseAction):
                 placed: TrajectoryVertex = at
                 where = placed.position
                 if isinstance(where, Lanelet2Pose):
-                    # Named as the class: Codon does not narrow a union by
-                    # isinstance() (docs/typecheck.md).
                     on_lane: Lanelet2Pose = where
                     if int(on_lane.lanelet_id) <= 0:
                         # An entity's "where it was declared to spawn": a
@@ -495,7 +490,6 @@ class SpawnAction(BaseAction):
             # off its road (#2014).
             declared = self._declared
             if declared is None:
-                # Branched: Codon types no conditional expression of two str.
                 why = "it has no place of its own"
                 if self._has_own_place():
                     why = "its own place could not be resolved"
@@ -558,8 +552,6 @@ class SpawnAction(BaseAction):
         at: TrajectoryVertex = vertex
         position = at.position
         if isinstance(position, Lanelet2Pose):
-            # Named as the class: Codon does not narrow a union by isinstance()
-            # (docs/typecheck.md).
             given: Lanelet2Pose = position
             return int(given.lanelet_id) > 0
         return True
@@ -580,7 +572,6 @@ class SpawnAction(BaseAction):
         x, y, z, yaw = place
         height = z
         if self._on_ground:
-            # Branched: Codon types no conditional expression of the two.
             # Read near the place's own height, so that a prop on a road
             # under an overpass stays on that road (not the deck above).
             if ground is None:
@@ -592,7 +583,7 @@ class SpawnAction(BaseAction):
                 height = float(surface) + _LIFT_M
         blueprints = world.get_blueprint_library() if library is None else library
         found = blueprints.filter(self._blueprint)
-        if len(found) == 0:  # A BlueprintLibrary has no truth value in Codon.
+        if len(found) == 0:
             logger.warning("%s: CARLA has no prop %r", self.label, self._blueprint)
             return False
         transform = carla.Transform(
@@ -644,8 +635,6 @@ class SpawnAction(BaseAction):
         at: TrajectoryVertex = vertex
         position = at.position
         if isinstance(position, Lanelet2Pose):
-            # Named as the class: Codon does not narrow a union by isinstance()
-            # (docs/typecheck.md).
             given: Lanelet2Pose = position
             if int(given.lanelet_id) <= 0:
                 return None  # an entity's declared spawn
@@ -678,7 +667,6 @@ class SpawnAction(BaseAction):
         except ValueError as exc:
             logger.warning("%s: no place to spawn at: %s", self.label, exc)
             return None
-        # Branched: Codon types no conditional expression of a None and a float.
         due_z = 0.0
         if z0 is not None:
             due_z = float(z0)

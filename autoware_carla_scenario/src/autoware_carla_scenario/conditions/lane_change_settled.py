@@ -71,8 +71,7 @@ class LaneChangeSettledCondition(BaseCondition):
         if entity is None:
             return None
         # An entity of no known kind is found here too; it may not be able to
-        # tell.  `hasattr` is decided on the static type in Codon, so on the
-        # vehicle rather than the Optional.
+        # tell.
         vehicle: BackendDriven = entity
         if not hasattr(vehicle, "lane_change_finished"):
             return None

@@ -7,8 +7,7 @@ channel: a cut (:class:`_Cut`), the sides of a channel each direction stops
 (:data:`_DIRECTION_SIDES`), why a cut is refused (:func:`cut_refusal`,
 :func:`messages_refusal`), and what a device's cuts stop together on one side
 (:func:`stopped_messages`).  :mod:`.bridge` applies it to hilspy's channels
-and re-exports it; it is split out so that the library check compiles it
-(docs/typecheck.md, "Checking the framework itself").
+and re-exports it.
 """
 
 from __future__ import annotations

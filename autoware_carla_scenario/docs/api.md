@@ -71,7 +71,7 @@ See [ODD](odd.md).
 | `ego_speed_kph`, `speed_limit_kph`, `lanelet_location`, `lanelet_subtype`, `lanelet_speed_limit_kph`, `road_type`, `drivable_area_type`, `in_junction`, `junction_type`, `lane_count`, `rainfall_rate_mm_h`, `fog_visibility_range_m`, `wind_speed_kmh`, `cloud_cover`, `road_surface_condition`, `visibility`, `time_of_day`, `illumination`, `rain`, `fog`, `tire_friction`, `road_wetness`, `wind`, `cloudiness`, `traffic_density`, `nearby_vehicle_count`, `pedestrian_nearby` | Built-in probes. A binding file can also name the generated traffic probes `vehicle_<field>_mean`/`_std`, `pedestrian_<field>_mean`/`_std` and `bicycle_<field>_mean`/`_std` (`odd.traffic_probes`); `odd.backend.BUILT_IN_PROBES` maps every name to its probe and unit. See [Built-in probes](odd.md#built-in-probes). |
 | `lanelet_in_junction(lanelet)`, `lanelet_road_type(lanelet)`, `lanelet_speed_limit(lanelet)` | What the Lanelet2 probes read off one lanelet: its junction, road type (`subtype`) and speed limit (km/h). The junction is `lanelet_junction.is_junction_lanelet(lanelet)` (a `turn_direction` tag), which the sweeper's `is_junction` asks too. |
 | `scenario_measure(key)`, `ScenarioMeasure` | The probe mapping an attribute onto the running scenario's measure *key* (`measure:` in a binding file). See [Scenario measures](odd.md#scenario-measures). |
-| `typecheck.typecheck_odd(builder)` | Compile a Python ODD with Codon. |
+| `typecheck.typecheck_odd(builder)` | Type-check a Python ODD with ty. |
 | `plan_route_coverage(odd, scenario_or_route, *, lanelet_map, routing_graph, name)` | Check a planned route against the ODD on the Lanelet2 map: the verdict per lanelet (inside, outside, undecided) and the expected metres per bucket. Takes a scenario, a `PlannedRoute(start, goal, via, name)` or lanelet ids. Raises `RouteError` when the route cannot be planned. See [Checking a planned route](odd.md#checking-a-planned-route). |
 | `combine_route_coverage(odd, routes)` | The expected coverage of several routes, and the buckets no route reaches. |
 | `plan_route(route, lanelet_map, routing_graph)` | The lanelets of a `PlannedRoute`, with the metres driven on each. |
@@ -467,12 +467,12 @@ Defined in `pyproject.toml`'s `[project.scripts]`, in that order:
 |---------|--------|-------------|
 | `scenario` | `autoware_carla_scenario.examples.run:main` | Run scenarios in CARLA (Hydra). See [Usage](usage.md#scenario-scenario-runner). |
 | `scenario-expand` | `autoware_carla_scenario.examples.expand:main` | Print the concrete scenarios of a scenario as JSON, without running anything. See [Logical Scenarios](logical_scenarios.md). |
-| `scenario-check` | `autoware_carla_scenario.typecheck.cli:main` | Compile scenarios with Codon without running them (the static check the runner makes before a run). See [Static Check](typecheck.md). |
+| `scenario-check` | `autoware_carla_scenario.typecheck.cli:main` | Type-check scenarios with ty without running them (the static check the runner makes before a run). See [Static Check](typecheck.md). |
 | `scenario-coverage` | `autoware_carla_scenario.coverage.report:main` | Merge the coverage files of scenario runs into an ODD/scenario coverage report. See [Coverage](coverage.md). |
 | `scenario-gate` | `autoware_carla_scenario.gate.evaluate:main` | Judge logical scenarios' gates (runs, success rate, coverage, trajectory consistency) from their runs' gate records. See [Gates](gate.md#judging-scenario-gate). |
 | `scenario-slurm` | `autoware_carla_scenario.slurm.cli:main` | Follow, collect, resubmit or cancel a batch run with `launcher=slurm`. See [SLURM](slurm.md#following-collecting-resubmitting). |
 | `scenario-flyte` | `autoware_carla_scenario.flyte.cli:main` | List, run, collect or resubmit the tasks of a batch prepared with `launcher=flyte`. See [Flyte](flyte.md#scenario-flyte). |
-| `scenario-odd` | `autoware_carla_scenario.odd.cli:main` | Check an ODD (Python with Codon, or OpenODD YAML) and show its buckets. See [ODD](odd.md#checking-an-odd). |
+| `scenario-odd` | `autoware_carla_scenario.odd.cli:main` | Check an ODD (Python with ty, or OpenODD YAML) and show its buckets. See [ODD](odd.md#checking-an-odd). |
 | `scenario-new` | `autoware_carla_scenario.scaffold.generator:main` | Generate a standalone scenario package. See [Tutorial](tutorial.md). |
 | `scenario-setup` | `autoware_carla_scenario.carla_install:main` | Download a CARLA server (CARLA 1.0 by default) for the runner to launch. See [Installation](installation.md). |
 | `detect-no-3d-model` | `autoware_carla_scenario.tools.detect_no_3d_model_lanelets:main` | Detect lanelets without a matching 3D ground model in CARLA. See [Usage](usage.md#detect-no-3d-model-3d-model-detection). |

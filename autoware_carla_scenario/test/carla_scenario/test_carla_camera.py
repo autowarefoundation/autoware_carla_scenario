@@ -8,8 +8,6 @@ bounded FIFO stays full and blocks the delivery callback.
 
 from __future__ import annotations
 
-import ast
-import inspect
 import queue
 import threading
 import time
@@ -150,25 +148,6 @@ def test_an_attribute_the_server_lacks_is_skipped(
     assert "bloom_intensity" not in attributes
     assert attributes["iso"] == "100.0"
     assert "bloom_intensity" in caplog.text
-
-
-def test_the_attributes_spelled_out_for_codon_are_the_blueprint_attributes() -> None:
-    """configure_camera_blueprint() names each attribute in its
-    `if TYPE_CHECKING:` branch, which Codon compiles: the same ones, in the
-    same order, as the loop Python runs."""
-    tree = ast.parse(inspect.getsource(carla_camera.configure_camera_blueprint))
-    spelled = [
-        (call.args[1].value, ast.unparse(call.args[2]))
-        for call in ast.walk(tree)
-        if isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Name)
-        and call.func.id == "override_blueprint_attribute"
-        and isinstance(call.args[1], ast.Constant)
-    ]
-    # Each with the config's value of the attribute it names.
-    assert spelled == [
-        (name, f"cfg.{name}") for name in carla_camera.BLUEPRINT_ATTRIBUTES
-    ]
 
 
 def test_the_listener_queues_the_frame_it_is_handed() -> None:

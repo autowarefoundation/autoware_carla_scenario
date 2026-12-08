@@ -371,7 +371,6 @@ class StopLineWatch:
         """What the watch has seen, for the conditions' details: where the
         ego stopped (``stopped_at_stop_line_distance_m``), or when and how far
         it crossed the line."""
-        # Item by item: a dict of Optional values in Codon takes a float so.
         found: dict[str, Optional[float]] = {}
         found["stop_line_distance_m"] = self.distance
         found["stop_zone_min_m"] = self.stop_zone_min_m

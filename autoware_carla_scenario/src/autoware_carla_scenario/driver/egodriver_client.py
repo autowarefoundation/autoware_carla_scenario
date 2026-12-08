@@ -21,7 +21,7 @@ import math
 import os
 import shutil
 import tempfile
-from typing import Any, Optional, Sequence
+from typing import Any, Optional, Sequence, cast
 
 import grpc
 import numpy as np
@@ -269,7 +269,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
                 metadata=contract_metadata(revision),
             )
         except grpc.RpcError as error:
-            if error.code() == grpc.StatusCode.ALREADY_EXISTS:
+            if cast(grpc.Call, error).code() == grpc.StatusCode.ALREADY_EXISTS:
                 # The uuid is another session's: closing it would end that one.
                 self._session_uuid = None
             raise
@@ -443,11 +443,11 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
                 timeout=self._config.timeout_s,
             )
         except grpc.RpcError as error:
-            if error.code() != grpc.StatusCode.UNIMPLEMENTED:
+            if cast(grpc.Call, error).code() != grpc.StatusCode.UNIMPLEMENTED:
                 # The plan already arrived: an indicator is not worth losing it.
                 logger.warning(
                     "get_vehicle_command failed (%s); no turn indicator this step",
-                    error.code(),
+                    cast(grpc.Call, error).code(),
                 )
                 return 0
             logger.info(

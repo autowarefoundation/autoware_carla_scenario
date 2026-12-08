@@ -8,7 +8,7 @@ on header values alone: which ``Host`` names an application answers to
 (:func:`_split_host`, :func:`_parse_origin`), and what a request is refused
 with (:func:`foreign_site`, :func:`refusal`).  :mod:`.web_guard` reads the
 headers off the ASGI scope and answers; kept apart from it (fastapi, ASGI
-callables) so the library check compiles these (#2364).  :mod:`.web_guard`
+callables, #2364).  :mod:`.web_guard`
 re-exports every name.
 """
 

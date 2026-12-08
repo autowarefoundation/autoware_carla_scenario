@@ -2,13 +2,11 @@
 
 ``_OldTurnIndicatorForwarder`` below is ``ros_bridge/client.py``'s
 ``TurnIndicatorForwarder`` as it was before its decision and state moved into
-the library check, copied verbatim but for its name (and the lock's
-``blocking`` keyword, as it was).  What ``client.TurnIndicatorForwarder`` is
+their own module, copied verbatim but for its name.  What ``client.TurnIndicatorForwarder`` is
 now -- a ``_turn_indicators.TurnIndicatorGate`` that adds the RPC -- must
 report the same commands, return the same answers and raise the same errors,
 for any sequence of messages, clock readings, failing reports and reports in
-flight.  The only change in the code is the lock taken with a positional
-``acquire(False)``, which Codon needs, and the annotations.
+flight.  The only change in the code is the annotations.
 """
 
 from __future__ import annotations
@@ -26,9 +24,6 @@ from autoware_carla_scenario.autoware_bridge.ros_bridge.client import (
     ScenarioBridgeClient,
     TurnIndicatorForwarder,
 )
-from autoware_carla_scenario.typecheck.library import CHECKED, EXCLUDED
-
-_MODULE = "autoware_carla_scenario.autoware_bridge.ros_bridge._turn_indicators"
 
 
 # -- the oracle: ros_bridge/client.py's TurnIndicatorForwarder as it was ---------
@@ -164,14 +159,6 @@ def _observe(forwarder: object, command: int) -> tuple[str, object]:
 
 
 # -- tests ---------------------------------------------------------------------
-
-
-def test_the_module_is_checked_and_client_stays_excluded() -> None:
-    assert _MODULE in CHECKED
-    assert _MODULE not in EXCLUDED
-    reason = EXCLUDED["autoware_carla_scenario.autoware_bridge.ros_bridge.client"]
-    assert reason.startswith("imports grpc")
-    assert "ros_bridge._turn_indicators" in reason
 
 
 def test_client_keeps_its_public_names() -> None:

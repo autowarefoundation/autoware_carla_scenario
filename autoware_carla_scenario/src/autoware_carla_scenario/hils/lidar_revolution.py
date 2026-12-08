@@ -4,7 +4,7 @@ hilspy's ``lidar:MODEL`` codec encodes one *revolution* into a sensor's
 packets, while CARLA measures the arc a LiDAR sweeps in one tick;
 :class:`LidarRevolution` adds the arcs up and hands back the points of each
 revolution.  It needs only numpy: :mod:`.measurements` re-exports it beside
-the conversions that do not compile.
+the other conversions.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import math
 from typing import List, Optional
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = ["LidarRevolution"]
 
@@ -33,9 +34,7 @@ _START_TOLERANCE_DEG = 1e-3
 _WHOLE_TICKS = 1e-6
 
 
-def _angles(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float32]], fov: float
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+def _angles(points: npt.NDArray[np.float32], fov: float) -> npt.NDArray[np.float64]:
     """The horizontal angle each of *points* was measured at, in [0, *fov*).
 
     CARLA's ray-cast LiDAR turns its horizontal angle ``h`` through
@@ -50,7 +49,7 @@ def _angles(
 
 
 def _arc_start(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float32]],
+    points: npt.NDArray[np.float32],
     arc: float,
     tick: float,
     fov: float,
@@ -148,7 +147,7 @@ class LidarRevolution:
     #: Whether :attr:`_start` was read off the points since the revolutions
     #: last started over.
     _anchored: bool
-    _parts: List[np.ndarray[tuple[int, int], np.dtype[np.float32]]]
+    _parts: List[npt.NDArray[np.float32]]
     #: The simulated time the last revolution :meth:`add` returned started.
     _start_time: Optional[float]
 
@@ -193,8 +192,8 @@ class LidarRevolution:
         return self._fov / self._per_second
 
     def add(
-        self, time: float, points: np.ndarray[tuple[int, int], np.dtype[np.float32]]
-    ) -> Optional[np.ndarray[tuple[int, int], np.dtype[np.float32]]]:
+        self, time: float, points: npt.NDArray[np.float32]
+    ) -> Optional[npt.NDArray[np.float32]]:
         """Add the measurement taken at *time*; a whole revolution, or ``None``."""
         previous = self._time
         if previous is None:

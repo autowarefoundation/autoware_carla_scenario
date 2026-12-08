@@ -5,8 +5,7 @@ writes the directory: the PEP 503 normalised form of a distribution name, the
 distribution a bare direct reference (a path or URL with no name on it)
 points at, and the rewrite of ``uv export``'s requirements that names each
 git or path source by the version of the wheel built for it.  Nothing here
-touches a file, a process or the network, so the library check compiles it
-(docs/typecheck.md); :mod:`.wheelhouse` uses it.
+touches a file, a process or the network; :mod:`.wheelhouse` uses it.
 """
 
 from __future__ import annotations
@@ -46,13 +45,6 @@ def _is_direct(line: str) -> bool:
     return any(line.startswith(scheme) for scheme in DIRECT_SCHEMES)
 
 
-def _without_suffix(text: str, suffix: str) -> str:
-    """``text.removesuffix(suffix)``, spelled out."""
-    if suffix and text.endswith(suffix):
-        return text[: len(text) - len(suffix)]
-    return text
-
-
 def referenced_distribution(reference: str) -> str:
     """Return the distribution a bare direct reference names.
 
@@ -72,7 +64,7 @@ def referenced_distribution(reference: str) -> str:
             return found.rstrip("/").split("/")[-1]
     if head.startswith("git+"):
         head = re.sub(r"@[^/@]+$", "", head)
-    return _without_suffix(head.rstrip("/").split("/")[-1], ".git")
+    return head.rstrip("/").split("/")[-1].removesuffix(".git")
 
 
 def pin_direct_references(requirements: str, wheels: Tuple[str, ...]) -> str:

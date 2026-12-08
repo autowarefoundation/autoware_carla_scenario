@@ -3,8 +3,7 @@
 Split out of :mod:`~autoware_carla_scenario.autoware_bridge.grpc_server`,
 whose :class:`~autoware_carla_scenario.autoware_bridge.grpc_server.GrpcAutowareBridgeServer`
 holds a :class:`BridgeSessionState` and delegates to it: that module imports
-grpc and concurrent.futures, which the static check does not compile, and
-this state never touches either.  It is what the server's module docstring
+grpc and concurrent.futures, and this state never touches either.  It is what the server's module docstring
 describes -- the mission served by ``GetMission`` and its version, the
 session each :meth:`~BridgeSessionState.new_session` draws, the readiness the
 client reports, latched, the newest turn-indicator command and the newest

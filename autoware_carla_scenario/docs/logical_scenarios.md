@@ -1525,8 +1525,8 @@ matches = find_route_matches(spec, lanelet_map, routing_graph)
 set_scenario_route(matches[0])          # laid on the loaded map when first used
 ```
 
-Every name imported from the top-level package is mirrored in the Codon model,
-so a hand-written scenario using them passes the [static check](typecheck.md).
+Every name imported from the top-level package is annotated, so a
+hand-written scenario using them is checked by the [static check](typecheck.md).
 
 ## Limits
 

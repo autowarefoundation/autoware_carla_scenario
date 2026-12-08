@@ -1,0 +1,5 @@
+# ty's rules for a scenario, an ODD and the program that builds a scenario
+# (typecheck/check.py, docs/typecheck.md): ty's defaults, and a name bound on
+# some paths only reported as a warning, as Python raises NameError there.
+[rules]
+possibly-unresolved-reference = "warn"

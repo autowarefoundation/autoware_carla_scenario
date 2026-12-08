@@ -1,6 +1,6 @@
-"""t4_settings, split out of t4 so the library check compiles it (#731): t4
-still exports every name it did, and the F-theta lens fit, rewritten without
-numpy.polynomial (which Codon's NumPy lacks), returns what it did."""
+"""t4_settings, split out of t4 (#731): t4 still exports every name it did,
+and the F-theta lens fit, rewritten without numpy.polynomial, returns what it
+did."""
 
 from __future__ import annotations
 

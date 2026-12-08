@@ -9,8 +9,7 @@ for a run, a run's alone (:func:`reserve_timestamped_dir`, #1223, #1359).
 Shared by ``examples.run``, which reserves the directory of a ``scenario``
 run, sweep or batch before Hydra starts, and ``ui.runner``, which reserves
 the ``multirun/...`` directory of the viewer's grouped runs.  Split out of
-``examples.run``, which needs Hydra and omegaconf, so that the library check
-compiles it (``docs/typecheck.md``, "Checking the framework itself").  The
+``examples.run``, which needs Hydra and omegaconf.  The
 callers read the clock (``datetime.now()``) and pass it in.  So are why a
 directory a batch is told to write to cannot be its own
 (:func:`_batch_output_dir_refusal`, #2294) and the removal of a reserved
@@ -113,9 +112,8 @@ def sets_hydra_key(argv: list[str], key: str) -> bool:
 def timestamped_dir(root: str, now: datetime) -> str:
     """``{root}/{date}/{time}`` of *now*: ``f"{root}/{now:%Y-%m-%d}/{now:%H-%M-%S}"``.
 
-    Spelled out from the fields, as Codon formats no datetime; the same string
-    for every year from 1000 on (strftime's ``%Y`` pads years before 1000
-    only on some Pythons).
+    Spelled out from the fields: the same string for every year from 1000 on
+    (strftime's ``%Y`` pads years before 1000 only on some Pythons).
     """
     date = f"{now.year:04d}-{now.month:02d}-{now.day:02d}"
     time = f"{now.hour:02d}-{now.minute:02d}-{now.second:02d}"
@@ -140,11 +138,11 @@ def reserve_timestamped_dir(
 
     A name is taken when ``mkdir`` fails and the path exists; with
     *dangling_links_taken* (the default), a symbolic link that resolves to
-    nothing takes it too, as a ``FileExistsError`` says, which Codon does not
-    name.  ``ui.runner`` passes ``False``: its copy raised there.  A
-    ``{root}/{date}`` that another run's clean-up (:func:`_remove_if_empty`)
-    removed between the two ``mkdir`` calls is made again (#2778).  Any
-    other failure (permissions, a full disk) is raised.
+    nothing takes it too, as a ``FileExistsError`` says.  ``ui.runner``
+    passes ``False``: its copy raised there.  A ``{root}/{date}`` that another
+    run's clean-up (:func:`_remove_if_empty`) removed between the two
+    ``mkdir`` calls is made again (#2778).  Any other failure (permissions, a
+    full disk) is raised.
     """
     name = timestamped_dir(root, now)
     (base / name).parent.mkdir(parents=True, exist_ok=True)

@@ -891,8 +891,8 @@ class TestConstraintsFromText:
 
 
 class TestMinGapDistance:
-    """The source measures its gap with ``math.hypot`` of the differences
-    (Codon's ``math`` has no ``dist``): the same number as ``math.dist``."""
+    """The source measures its gap with ``math.hypot`` of the differences:
+    the same number as ``math.dist``."""
 
     @pytest.mark.parametrize(
         ("a", "b"),

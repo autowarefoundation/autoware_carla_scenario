@@ -4,7 +4,7 @@ checked :mod:`~autoware_carla_scenario.authoring.route_progress_checks` and
 
 The validator read the document's pydantic nodes; the checks now take the
 numbers, the anchor's text, the segment kinds and the vertex times it reads
-off them, rewritten for Codon (``sum()`` and ``any()`` as loops, an
+off them, rewritten (``sum()`` and ``any()`` as loops, an
 ``Optional`` bound compared through a ``str``).  These tests hold them to the
 code they replace over many generated inputs, issue for issue and in the
 same order.

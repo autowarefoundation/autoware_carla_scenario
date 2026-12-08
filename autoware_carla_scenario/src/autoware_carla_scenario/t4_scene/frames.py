@@ -10,17 +10,16 @@ protected names (``_FLIP_Y``, ``_rotations``, ``_quaternions``) and its
 :func:`checked_rear_axle_offset`, the check of where the ego's ``base_link``
 is, lives here too (#1697), and t4_scene.convert re-exports it, and so does
 :func:`xyz`, which the T4 dataset (``t4``) shares.  This module is pure numpy
-and ``math``, so Codon checks it (#1665).
+and ``math`` (#1665).
 """
 
 from __future__ import annotations
 
 import math
-
-# typing's, not collections.abc's: Codon has no collections.abc.
-from typing import Sequence  # noqa: UP035
+from collections.abc import Sequence
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = [
     "FLIP_Y",
@@ -42,27 +41,27 @@ def xyz(values: Sequence[float]) -> tuple[float, float, float]:
 
 
 def map_positions(
-    xyz: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    offset: np.ndarray[tuple[int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    xyz: npt.NDArray[np.float64],
+    offset: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """(N, 3) CARLA locations as map-frame positions, *offset* (the map's
     ``(x, y, z)`` offsets) added.  A single (3,) location broadcasts too."""
     return xyz * FLIP_Y + offset
 
 
 def map_angles(
-    rpy_deg: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    rpy_deg: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """(N, 3) CARLA rotations (roll, pitch, yaw; degrees) as map-frame
     Euler angles (radians)."""
     return np.radians(rpy_deg) * np.array([1.0, -1.0, -1.0])
 
 
 def rotations(
-    angles: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int, int], np.dtype[np.float64]]:
+    angles: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """(N, 3, 3) body-to-map rotations of (N, 3) roll/pitch/yaw (ZYX)."""
-    # Codon cannot unpack an ndarray, so the columns are taken one by one.
+    # The columns taken one by one.
     c = np.cos(angles)
     s = np.sin(angles)
     cr, cp, cw = c[:, 0], c[:, 1], c[:, 2]
@@ -82,8 +81,8 @@ def rotations(
 
 
 def quaternions(
-    angles: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    angles: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """(N, 4) unit quaternions ``(x, y, z, w)`` of (N, 3) roll/pitch/yaw (ZYX)."""
     c = np.cos(angles / 2)
     s = np.sin(angles / 2)

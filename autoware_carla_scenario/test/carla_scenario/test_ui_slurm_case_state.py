@@ -23,12 +23,10 @@ from autoware_carla_scenario.slurm.manifest import (
     SBATCH_IN_FLIGHT_SECONDS,
     CaseOutcome,
     SubmissionRecord,
-    submission_record_of,
     TaskStatus,
     manifest_of_text,
     readable_result,
 )
-from autoware_carla_scenario.slurm.records import JsonMembers
 from autoware_carla_scenario.slurm.submit import ACTIVE_STATES
 from autoware_carla_scenario.ui import slurm_launch
 from autoware_carla_scenario.ui.slurm_case_state import case_state, no_job_case_state
@@ -75,8 +73,7 @@ def _original_case_states(
                 if record.get("errored")
                 else (
                     "passed"
-                    if result.get("passed") is True
-                    and readable_result(JsonMembers.from_value(result))
+                    if result.get("passed") is True and readable_result(result)
                     else "failed"
                 ),
                 message=result.get("message", ""),
@@ -123,16 +120,16 @@ def _case_states(
     for state in slurm_launch._case_states(layout, read, squeue):
         entry: dict[str, Any] = {
             "index": state.index,
-            "label": json.loads(state.label_json),
-            "stem": json.loads(state.stem_json),
-            "overrides": json.loads(state.overrides_json),
+            "label": state.label,
+            "stem": state.stem,
+            "overrides": state.overrides,
             "state": state.state,
-            "message": json.loads(state.message_json),
+            "message": state.message,
         }
         if state.recorded:
-            entry["elapsed_seconds"] = json.loads(state.elapsed_seconds_json)
-            entry["host"] = json.loads(state.host_json)
-            entry["job_id"] = json.loads(state.job_id_json)
+            entry["elapsed_seconds"] = state.elapsed_seconds
+            entry["host"] = state.host
+            entry["job_id"] = state.job_id
         entries.append(entry)
     return entries
 
@@ -158,12 +155,12 @@ class _Layout:
 
     def submission_record(self, index: int) -> SubmissionRecord | None:
         # As BatchLayout reads the record the dict would be written as.
-        return submission_record_of(JsonMembers.from_value(self._submissions[index]))
+        return SubmissionRecord(self._submissions[index])
 
     def read_result(self, index: int) -> CaseOutcome | None:
         # As BatchLayout reads the record the dict would be written as.
         record = self._results.get(index)
-        return None if record is None else CaseOutcome(JsonMembers.from_value(record))
+        return None if record is None else CaseOutcome(record)
 
     def task_dict(self, submission: int, task: int) -> dict[str, Any] | None:
         """The task's status as it was read, a dict, for the original: None
@@ -174,7 +171,7 @@ class _Layout:
     def read_task(self, submission: int, task: int) -> TaskStatus | None:
         # As BatchLayout reads the status the dict would be written as.
         status = self.task_dict(submission, task)
-        return None if status is None else TaskStatus(JsonMembers.from_value(status))
+        return None if status is None else TaskStatus(status)
 
 
 _SQUEUE_STATES = [*sorted(ACTIVE_STATES), "COMPLETED", "FAILED", "TIMEOUT", "running"]

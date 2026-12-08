@@ -300,8 +300,6 @@ class CommandSourceConfig:
     @property
     def topics(self) -> Tuple[str, ...]:
         """Every topic this source reads."""
-        # tuple() of a list: the check reads it as a list, so both returns
-        # have one type (docs/typecheck.md).
         if self.kind == "steer_accel":
             return tuple([self.steering_topic, self.acceleration_topic])
         return tuple([self.topic])
@@ -451,15 +449,11 @@ class Ros2CameraConfig:
 
 
 def _no_cameras() -> Tuple[Ros2CameraConfig, ...]:
-    # tuple() of a typed list, as _default_sources: the check reads a
-    # variable-length tuple field as a list (docs/typecheck.md).
     cameras: List[Ros2CameraConfig] = []
     return tuple(cameras)
 
 
 def _default_sources() -> Tuple[CommandSourceConfig, ...]:
-    # tuple() of a list, not a display: the check reads a variable-length
-    # tuple field as a list (docs/typecheck.md).
     return tuple(
         [
             CommandSourceConfig(

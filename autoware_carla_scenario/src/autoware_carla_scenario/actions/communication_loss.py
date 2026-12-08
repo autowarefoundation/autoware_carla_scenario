@@ -28,7 +28,6 @@ def _names(messages: Union[str, Sequence[str], None]) -> Optional[tuple[str, ...
         return None
     parts = messages.split(",") if isinstance(messages, str) else list(messages)
     names = tuple(dict.fromkeys(str(p).strip() for p in parts if str(p).strip()))
-    # Not `names or None`, which Codon types as a union of the two.
     if not names:
         return None
     return names
@@ -109,7 +108,6 @@ class CommunicationLossAction(BaseAction):
                 f"{', '.join(LINK_DIRECTIONS)}, got {direction!r}"
             )
         if duration is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md);
             # True would read as 1 s (#2273); infinity is the loss without a
             # duration, said by ``duration=None``.
             seconds: float = duration
@@ -131,8 +129,7 @@ class CommunicationLossAction(BaseAction):
             label=label, condition=condition, timing=timing, once=once, until=end
         )
         self._entity_name = str(entity_name)
-        # An editor's empty field means every device too.  Not `device or
-        # None`, which Codon types as a union of the two.
+        # An editor's empty field means every device too.
         self._device = device if device else None
         self._messages = _names(messages)
         self._direction = direction
@@ -189,8 +186,6 @@ class CommunicationLossAction(BaseAction):
     def execute(self, world: "carla.World") -> None:
         """Have the HILS bridge stop the data."""
         self._started_at = self._now
-        # A typed lookup, not isinstance() of find_vehicle_entity()'s result:
-        # Codon resolves isinstance() by the static type (docs/typecheck.md).
         found = find_hils_entity(self._entity_name)
         if found is None:
             logger.warning(
@@ -199,11 +194,9 @@ class CommunicationLossAction(BaseAction):
                 self._entity_name,
             )
             return
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         entity: HilsEgoEntity = found
         cut_id = entity.disconnect(self._device, self._messages, self._direction)
         if cut_id is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             cut: str = cut_id
             self._cut = (entity, cut)
             logger.info(
@@ -260,7 +253,6 @@ class _LossEnds(BaseCondition):
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         if self._until is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             until: BaseCondition = self._until
             result = until.check(world, elapsed)
             if result is not None:

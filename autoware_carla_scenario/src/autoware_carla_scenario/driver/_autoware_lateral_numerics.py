@@ -5,12 +5,13 @@ and their finite-difference Jacobians (`_tso_f()`, `_tso_rk4()`,
 `_tso_step_jac()`).
 
 driver.autoware_lateral re-exports every name here under the name it has
-always had there; this module is pure numpy, so Codon checks it.
+always had there; this module is pure numpy.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = [
     "_curvature",
@@ -30,10 +31,10 @@ def _zoh_interp(table: tuple[tuple[float, float], ...], x: float) -> float:
 
 
 def _curvature(
-    x: np.ndarray[tuple[int], np.dtype[np.float64]],
-    y: np.ndarray[tuple[int], np.dtype[np.float64]],
+    x: npt.NDArray[np.float64],
+    y: npt.NDArray[np.float64],
     num: int,
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+) -> npt.NDArray[np.float64]:
     n = len(x)
     k = np.zeros(n)
     m = min(num, (n - 1) // 2)
@@ -55,10 +56,10 @@ def _curvature(
 
 
 def _tso_f(
-    x: np.ndarray[tuple[int], np.dtype[np.float64]],
-    u: np.ndarray[tuple[int], np.dtype[np.float64]],
+    x: npt.NDArray[np.float64],
+    u: npt.NDArray[np.float64],
     L: float,
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+) -> npt.NDArray[np.float64]:
     return np.array(
         [
             x[3] * np.cos(x[2]),
@@ -72,11 +73,11 @@ def _tso_f(
 
 
 def _tso_rk4(
-    x: np.ndarray[tuple[int], np.dtype[np.float64]],
-    u: np.ndarray[tuple[int], np.dtype[np.float64]],
+    x: npt.NDArray[np.float64],
+    u: npt.NDArray[np.float64],
     L: float,
     dt: float,
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+) -> npt.NDArray[np.float64]:
     k1 = _tso_f(x, u, L)
     k2 = _tso_f(x + 0.5 * dt * k1, u, L)
     k3 = _tso_f(x + 0.5 * dt * k2, u, L)
@@ -85,15 +86,15 @@ def _tso_rk4(
 
 
 def _tso_step_jac(
-    x: np.ndarray[tuple[int], np.dtype[np.float64]],
-    u: np.ndarray[tuple[int], np.dtype[np.float64]],
+    x: npt.NDArray[np.float64],
+    u: npt.NDArray[np.float64],
     L: float,
     dt: float,
     eps: float = 1e-6,
 ) -> tuple[
-    np.ndarray[tuple[int], np.dtype[np.float64]],
-    np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
 ]:
     f0 = _tso_rk4(x, u, L, dt)
     A = np.empty((6, 6))

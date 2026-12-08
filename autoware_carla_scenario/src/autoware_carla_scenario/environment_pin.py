@@ -7,8 +7,7 @@ writes the environment and the lock beside a run's result: a distribution's
 source as a typed record (:class:`PinSource`), the normalised form of its
 name, and the requirement line -- with the URL fragment pip and uv read a hash
 and a subdirectory from -- that installs it again.  Nothing here touches a
-file, a process or the network, so the library check compiles it
-(docs/typecheck.md); :mod:`.environment` uses it.
+file, a process or the network; :mod:`.environment` uses it.
 """
 
 from __future__ import annotations

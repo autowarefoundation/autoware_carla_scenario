@@ -6,8 +6,7 @@ value's, which adds ``${localEnv:VAR}`` (:func:`_interpolate_devcontainer`),
 and the ``target`` of a devcontainer ``workspaceMount`` (:func:`_mount_target`).
 
 Split out of ``autoware_stack.devcontainer``, which re-exports every name here
-and keeps what needs yaml and the ``Any``-typed documents, so that the library
-check compiles it (``docs/typecheck.md``, "Checking the framework itself").
+and keeps what needs yaml and the ``Any``-typed documents.
 """
 
 from __future__ import annotations
@@ -167,7 +166,6 @@ def _interpolate(value: str, env: Mapping[str, str]) -> str:
     """
 
     def _replace(match: re.Match[str]) -> str:
-        # One group per call: Codon's Match.group takes a single group.
         return _compose_value(
             match.group(0) or "",
             match.group("name") or "",

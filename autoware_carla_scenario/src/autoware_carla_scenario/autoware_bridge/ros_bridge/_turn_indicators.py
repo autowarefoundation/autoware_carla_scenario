@@ -4,8 +4,7 @@ The decision and the state of
 :class:`~autoware_carla_scenario.autoware_bridge.ros_bridge.client.TurnIndicatorForwarder`:
 whether a published command is reported now -- a change at once, the command
 in force again every ``resend_s``, ``NO_COMMAND`` never -- and one report at a
-time.  Split out of ``client`` (which imports grpc, so the Codon check cannot
-compile it); the forwarder there derives :class:`TurnIndicatorGate` and hands
+time.  Split out of ``client``, which adds the RPC: the forwarder there derives :class:`TurnIndicatorGate` and hands
 it the report, the RPC.
 """
 
@@ -59,8 +58,7 @@ class TurnIndicatorGate:
         """
         if command == self.NO_COMMAND:
             return None
-        # Positional: Codon's keyword is ``block``, CPython's ``blocking``.
-        if not self._lock.acquire(False):
+        if not self._lock.acquire(blocking=False):
             return None
         try:
             now = self._clock()

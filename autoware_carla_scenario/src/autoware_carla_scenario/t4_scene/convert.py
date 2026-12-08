@@ -52,7 +52,7 @@ from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes
 from ._proto import t4_scene_pb2 as pb
 
-# The contract's codes and the reading of a nullable number are the checked
+# The contract's codes and the reading of a nullable number are
 # t4_scene.codes'.
 from .codes import BICYCLE as _BICYCLE  # noqa: F401
 from .codes import CIRCLE as _CIRCLE
@@ -69,7 +69,7 @@ from .codes import nullable_xyz as _xyz
 from .codes import object_label as _label
 from .frames import FLIP_Y as _FLIP_Y
 
-# The check of a rear-axle offset is the checked frames's (#1697); live and
+# The check of a rear-axle offset is frames's (#1697); live and
 # __main__ import it from here.
 from .frames import checked_rear_axle_offset as checked_rear_axle_offset
 from .frames import map_angles, map_positions
@@ -100,7 +100,7 @@ logger = logging.getLogger(__name__)
 #: The suffix of a trajectory log; the run's stem is the file name without it.
 LOG_SUFFIX = TRAJECTORY_SUFFIX
 #: The T4Scene written for ``{stem}.trajectory.jsonl``: ``{stem}.t4scene.pb``
-#: (the checked run_outputs's suffix, #1713).
+#: (run_outputs's suffix, #1713).
 SCENE_SUFFIX = T4SCENE_SUFFIX
 #: Its map, the ``MapResource`` the scene's ``MapReference`` names.
 MAP_SUFFIX = T4SCENE_MAP_SUFFIX
@@ -129,7 +129,9 @@ _SEEN = PerceptionFault()
 
 def _finite_rows(values: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
     """Which rows of the (N, K) *values* are finite throughout."""
-    return np.isfinite(values).all(axis=1)
+    # The ufunc's reduce, which ndarray.all() is: numpy < 2.3 types all()
+    # along an axis as a bool or an array.
+    return np.logical_and.reduce(np.isfinite(values), axis=1)
 
 
 @dataclass(frozen=True)

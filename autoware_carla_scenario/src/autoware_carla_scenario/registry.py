@@ -38,7 +38,7 @@ import logging
 import re
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 from .scenario_glob import config_files
 
@@ -136,7 +136,9 @@ def register_scenario(
         ground_projection: GroundProjectionConfig,
     ) -> BaseScenario:
         config = config_cls(**scenario_dict)
-        return scenario_cls(  # type: ignore[call-arg]
+        # A registered class takes the config BaseScenario itself does not.
+        construct = cast("Callable[..., BaseScenario]", scenario_cls)
+        return construct(
             ego,
             config=config,
             spawn_pose=spawn_pose,

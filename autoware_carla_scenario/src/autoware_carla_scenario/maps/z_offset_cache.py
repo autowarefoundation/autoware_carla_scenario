@@ -90,8 +90,7 @@ def _entry_json(
 ) -> str:
     """The entry's JSON: ``z_offset`` a number, the rest strings.
 
-    A mapping of a float and strings has no type for the check, so the
-    strings are dumped as one object and ``z_offset`` is put in front of them,
+    The strings are dumped as one object and ``z_offset`` is put in front of them,
     which is what ``json.dumps`` of the whole mapping writes, byte for byte.
     """
     described = json.dumps(

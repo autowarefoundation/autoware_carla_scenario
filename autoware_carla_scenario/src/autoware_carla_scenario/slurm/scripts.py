@@ -8,8 +8,7 @@ environment up as the tasks' does; and the state of each
 task ``squeue`` lists (:func:`squeue_task_states`).  Plain text from the
 launcher's settings and what they read of the batch's manifest
 (:class:`ScriptInputs`), with nothing of SLURM or of the manifest's JSON:
-:mod:`.submit` writes them with :func:`_write_script` and runs them, and the
-library check compiles this module (docs/typecheck.md).
+:mod:`.submit` writes them with :func:`_write_script` and runs them.
 
 Also where the launcher's files of a batch are (:class:`BatchPaths`, with the
 indices of the submissions it holds) and the SHA-256 of a file
@@ -79,11 +78,10 @@ def _write_script(path: Path, text: str) -> None:
     when it creates the file.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    # 0o700: Codon has no octal literal.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 448)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(text)
-    path.chmod(448)
+    path.chmod(0o700)
 
 
 @dataclass(frozen=True)

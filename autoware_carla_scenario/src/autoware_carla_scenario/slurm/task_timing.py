@@ -5,8 +5,8 @@ and reads ``/proc``: how long a task waits for its start turn given the start
 the lock records, the address a bridge listens on in the task's port slot,
 the parent and resident memory a ``/proc/<pid>/status`` gives, the resident
 memory of a process and of its descendants, and the peaks the task reports
-in megabytes.  Nothing here touches a file, a clock or a process, so the
-library check compiles it (docs/typecheck.md); :mod:`.worker` uses it.
+in megabytes.  Nothing here touches a file, a clock or a process;
+:mod:`.worker` uses it.
 """
 
 from __future__ import annotations

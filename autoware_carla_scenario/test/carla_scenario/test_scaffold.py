@@ -256,7 +256,7 @@ class TestReservedPackageNames:
             )
         }
         assert companions
-        # ... and the Codon the static check runs, which typesafe-carla pulls in.
+        # ... and the Codon toolchain typesafe-carla pulls in.
         toolchain = {"typesafe-carla-toolchain"}
         assert _DEPENDENCY_DISTRIBUTION_NAMES == declared | companions | toolchain
         # The installed metadata covers the floor, extras' requirements too
@@ -679,15 +679,11 @@ class TestTemplateImportShadowing:
 
         imported = _template_imported_modules()
         assert {"math", "dataclasses", "logging", "autoware_carla_scenario"} <= imported
-        # The static check's prelude imports enum into every module it compiles.
-        assert "enum" in imported
         assert "__future__" not in imported
         # tests/test_typecheck.py is outside the import package.
         assert "pytest" not in imported
 
-    @pytest.mark.parametrize(
-        "scenario", ["math", "logging", "dataclasses", "enum", "Math"]
-    )
+    @pytest.mark.parametrize("scenario", ["math", "logging", "dataclasses", "Math"])
     def test_shadowing_scenario_name_raises(self, scenario: str) -> None:
         with pytest.raises(
             ValueError,
@@ -699,7 +695,7 @@ class TestTemplateImportShadowing:
         with pytest.raises(ValueError, match="imports the module 'logging'"):
             resolve_names("logging_pkg")
 
-    @pytest.mark.parametrize("scenario", ["math", "logging", "dataclasses", "enum"])
+    @pytest.mark.parametrize("scenario", ["math", "logging", "dataclasses"])
     def test_cli_reports_cleanly(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], scenario: str
     ) -> None:
@@ -826,9 +822,9 @@ class TestCreateScenarioPackage:
     ) -> None:
         """An empty conf dir fails the package's tests rather than skip them (#1214).
 
-        Only the guard is selected (``-k``): the compile test needs Codon and
-        takes minutes. With no config the empty parametrization of the compile
-        test fails collection first, under the package's own pytest config.
+        Only the guard is selected (``-k``), not the type-check test itself.
+        With no config the empty parametrization of the type-check test fails
+        collection first, under the package's own pytest config.
         """
         import os  # noqa: PLC0415
         import subprocess  # noqa: PLC0415
@@ -868,7 +864,7 @@ class TestCreateScenarioPackage:
             # The package's own `empty_parameter_set_mark = "fail_at_collect"`
             # (#2784) stops the run at collection, before the guard runs.
             assert result.returncode == 2, output
-            assert "Empty parameter set in 'test_the_scenario_compiles'" in output
+            assert "Empty parameter set in 'test_the_scenario_type_checks'" in output
 
     def test_refuses_existing_without_force(self, tmp_path: Path) -> None:
         create_scenario_package("dup_pkg", output_dir=tmp_path)

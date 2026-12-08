@@ -1,7 +1,6 @@
 """The settings of Autoware's lateral control chain (driver.autoware_lateral).
 
-What of the chain needs neither NumPy nor SciPy, so the library check compiles
-it (docs/typecheck.md): ``driver.lateral``'s config (:class:`LateralChainConfig`,
+What of the chain needs neither NumPy nor SciPy: ``driver.lateral``'s config (:class:`LateralChainConfig`,
 the controllers and optimizers it names), the MPC's and its stop handling's
 parameters (:class:`MpcParams`, :class:`MpcStopParams`) with the weights the MPC
 takes at a curvature and its short-segment test, and the TSO's
@@ -106,8 +105,7 @@ class LateralChainConfig:
                 f"got {shown(self.trajectory_optimizer)}"
             )
         # wheelbase_m and ctrl_period_s divide; the delays only shift a clock.
-        # Each field's value beside its name, not getattr() by the name, which
-        # Codon cannot compile.
+        # Each field's value beside its name.
         for name, value, positive in (
             ("wheelbase_m", self.wheelbase_m, True),
             ("ctrl_period_s", self.ctrl_period_s, True),
@@ -223,8 +221,6 @@ class MpcStopParams:
 def _weights(p: MpcParams, k: float) -> Tuple[float, ...]:
     if abs(k) < p.low_k:
         return p.low
-    # tuple() of a list: the check reads it as a list, as it reads p.low, so
-    # both returns have one type (docs/typecheck.md).
     return tuple(
         [p.w_lat, p.w_head, p.w_head_v2, p.w_steer, p.w_steer_v2, p.w_lat_jerk]
     )

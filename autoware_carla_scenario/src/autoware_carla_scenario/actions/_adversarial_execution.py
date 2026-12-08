@@ -83,8 +83,6 @@ def path_trajectory(
     start = path[0].t
     vertices: list[TrajectoryVertex] = []
     for p in path:
-        # A typed local: the vertex takes a BaseCondition, which Codon does not
-        # upcast a TrajectoryTimeCondition to inside the call.
         at: BaseCondition = TrajectoryTimeCondition(p.t - start)
         cos_yaw = math.cos(p.yaw)
         sin_yaw = math.sin(p.yaw)
@@ -160,8 +158,7 @@ class AdversarialExecution:
     _kind: str
     _responding_to: str
     _begun: bool
-    # A _MovementHold, which is defined below and so cannot be named in the
-    # class body under Codon (docs/typecheck.md).
+    # A _MovementHold, which is defined below.
     _hold: Optional[BaseAction]
 
     def __init__(
@@ -189,7 +186,6 @@ class AdversarialExecution:
             stop_at_end=False,
         )
         if actor is not None and backend is not None:
-            # Typed locals: Codon unwraps the Optionals here.
             vehicle: "carla.Actor" = actor
             driver: TrafficBackend = backend
             direct: TrajectoryRun = _ActorFollow(

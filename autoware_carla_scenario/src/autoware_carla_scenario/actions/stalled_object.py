@@ -48,8 +48,6 @@ def _held(
     end_time: float,
 ) -> Trajectory:
     """A trajectory that stays at *pose* from *start_time* to *end_time*."""
-    # Typed locals: the vertex takes a BaseCondition, which Codon does not
-    # upcast a TrajectoryTimeCondition to inside the call.
     appears: BaseCondition = TrajectoryTimeCondition(start_time)
     removed: BaseCondition = TrajectoryTimeCondition(end_time)
     return Trajectory(

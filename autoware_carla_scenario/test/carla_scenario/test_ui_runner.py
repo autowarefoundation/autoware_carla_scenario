@@ -1,4 +1,4 @@
-"""ui.runner: its helpers, as spelled for the Codon check (#132), how a run
+"""ui.runner: its helpers (#132), how a run
 starts (#664), and how it stops (#1351)."""
 
 from __future__ import annotations

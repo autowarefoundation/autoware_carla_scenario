@@ -198,7 +198,7 @@ def _entry_overrides(entry: dict[str, Any]) -> list[str]:
     batch's label for the case, less the ``#k`` it is numbered with when its
     sweep gave the scenario more than one case
     (``examples.argv._case_labels``).  None is added for an entry that names
-    no scenario (the checked :func:`.case_paths.scenario_overrides`, #2354).
+    no scenario (:func:`.case_paths.scenario_overrides`, #2354).
 
     They are not all the case ran with: a batch records no command line, so
     the overrides it gave every case are not among them, and the scenario

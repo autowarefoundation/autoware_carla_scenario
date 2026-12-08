@@ -1,7 +1,7 @@
 """How units are spelled: the canonical spelling of an alias (``kph`` -> ``km/h``).
 
 The same table as openodd's ``normalize_unit`` (a test keeps the two
-together), in plain Python so that modules checked with Codon can use it.
+together).
 """
 
 from __future__ import annotations

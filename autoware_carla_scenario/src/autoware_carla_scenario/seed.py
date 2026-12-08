@@ -46,7 +46,7 @@ This module imports nothing but the standard library and
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Optional
+from typing import Any, Optional
 
 from .value_text import shown
 
@@ -92,7 +92,7 @@ def set_run_seed(seed: int) -> int:
     return previous
 
 
-def check_whole_number(key: str, value: int) -> int:
+def check_whole_number(key: str, value: Any) -> int:
     """*value*, a config's integer field as it holds it, checked and returned
     as an ``int``: a whole number (``2``, ``2.0`` or ``2e6`` read as an int,
     or a numpy integer).
@@ -113,9 +113,7 @@ def check_whole_number(key: str, value: int) -> int:
         raise ValueError(f"{key} must be a whole number, got {shown(value)}")
     if isinstance(value, int):
         return int(value)
-    if TYPE_CHECKING:
-        pass
-    elif getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
+    if getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
         # numpy's ndim is an int; a stand-in's (a mock's) is not (#1906).
         isinstance(getattr(value, "ndim", 0), int) and getattr(value, "ndim", 0) != 0
     ):
@@ -143,17 +141,14 @@ def check_whole_number(key: str, value: int) -> int:
     if math.floor(number) != number:
         raise ValueError(f"{key} must be a whole number, got {shown(value)}")
     whole = int(value)
-    if TYPE_CHECKING:
-        pass
-    else:
-        # float() rounds a fraction below its precision away
-        # (Decimal("1.00000000000000001"), Fraction(2**54 + 1, 2), a
-        # longdouble), so the number's own exact ratio says whether it is
-        # whole.  Looked up on the type: a stand-in (a mock) has none, and
-        # compares equal to nothing, so it is not compared.
-        ratio = getattr(type(value), "as_integer_ratio", None)
-        if ratio is not None and ratio(value)[1] != 1:
-            raise ValueError(f"{key} must be a whole number, got {shown(value)}")
+    # float() rounds a fraction below its precision away
+    # (Decimal("1.00000000000000001"), Fraction(2**54 + 1, 2), a
+    # longdouble), so the number's own exact ratio says whether it is
+    # whole.  Looked up on the type: a stand-in (a mock) has none, and
+    # compares equal to nothing, so it is not compared.
+    ratio = getattr(type(value), "as_integer_ratio", None)
+    if ratio is not None and ratio(value)[1] != 1:
+        raise ValueError(f"{key} must be a whole number, got {shown(value)}")
     return whole
 
 
@@ -232,8 +227,7 @@ def fnv1a_32(text: str) -> int:
     """32-bit FNV-1a of *text*'s code points: the same in every process.
 
     Not ``hash()``, which CPython salts per process (``PYTHONHASHSEED``), so
-    a run would not repeat from its seed, and which Codon computes
-    differently.
+    a run would not repeat from its seed.
     """
     number = _FNV32_OFFSET
     for char in text:

@@ -29,7 +29,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..value_text import shown
@@ -185,7 +185,6 @@ class Range:
                 raise ValueError(f"{name} is a count, a whole number, got {value!r}")
             return exact
         if not isinstance(value, Mapping):
-            # Concatenated: Codon's parser rejects an escaped brace in an f-string.
             raise ValueError(
                 f"{name} must be a mapping " + "{min, max}" + f", got {value!r}"
             )
@@ -330,19 +329,14 @@ class JunctionSegmentSpec:
 
     def crossing(self, approach: str) -> str:
         """The wanted :data:`TRISTATE` for crossing traffic from *approach*."""
-        # Spelled out: Codon cannot compile getattr() with a name built at run
-        # time.  Any other approach still reaches getattr(), and raises as it
-        # did; Codon reads TYPE_CHECKING as true, so it never compiles that.
+        # Any other approach still reaches getattr(), and raises as it did.
         if approach == "left":
             return str(self.crossing_from_left)
         if approach == "right":
             return str(self.crossing_from_right)
         if approach == "opposite":
             return str(self.crossing_from_opposite)
-        if TYPE_CHECKING:
-            raise AttributeError(f"crossing_from_{approach}")
-        else:
-            return str(getattr(self, f"crossing_from_{approach}"))
+        return str(getattr(self, f"crossing_from_{approach}"))
 
 
 _LANE_KEYS = {
@@ -629,9 +623,7 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         raise ValueError(f"{name} must be a whole number, got {shown(value)}")
     if isinstance(value, int):
         return value
-    if TYPE_CHECKING:
-        pass
-    elif getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
+    if getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
         # numpy's ndim is an int; a stand-in's (a mock's) is not (#1906).
         isinstance(getattr(value, "ndim", 0), int) and getattr(value, "ndim", 0) != 0
     ):
@@ -963,7 +955,7 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
             "segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, "
             "junction:K:centre or cross:K:<approach>[:<turn>[:<path>]]"
         )
-    # str(): Codon's group() is an Optional[str]; these groups always matched.
+    # These groups always matched.
     if match.group(1):
         return str(match.group(1)), -1, ""
     if match.group(2):

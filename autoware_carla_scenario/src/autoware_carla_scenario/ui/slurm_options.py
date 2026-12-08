@@ -2,7 +2,7 @@
 what each may hold, the Hydra overrides they become, and the ``scenario``
 command line that submits the batch with them.
 
-Split out of ``ui.slurm_launch`` so the library check compiles it (#742).
+Split out of ``ui.slurm_launch`` (#742).
 What reads the run panel's fields, values of any type off a JSON request
 (``SlurmOptions.from_request()``), and what starts ``scenario`` (the command
 ``VIEWER_SCENARIO_COMMAND`` names, split with ``shlex``) stay there:
@@ -83,7 +83,7 @@ def _quote_always(value: str) -> str:
     """*value* single-quoted, as :func:`_quote` quotes it."""
     body = _BEFORE_QUOTE.sub(lambda m: m[1] * 2 + "\\'", value)
     # The run of backslashes that ends the value, doubled: what
-    # `re.sub(r"(\\+)\Z", ...)` did, which Codon's re (RE2) has no `\Z` for.
+    # `re.sub(r"(\\+)\Z", ...)` would.
     trailing = len(body) - len(body.rstrip("\\"))
     return "'" + body + "\\" * trailing + "'"
 

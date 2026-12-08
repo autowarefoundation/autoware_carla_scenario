@@ -32,7 +32,7 @@ import logging
 from collections.abc import Container, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 import numpy as np
 import orjson
@@ -455,7 +455,7 @@ def trajectory_log_to_rollout(
             trajectory.width.extend([width] * steps)
             trajectory.height.extend([height] * steps)
             trajectory.valid.extend(valid[1:, n].tolist())
-            trajectory.object_type = object_type
+            trajectory.object_type = cast("scenario_pb2.Track.ObjectType", object_type)
         agents.append(
             WosacAgent(
                 object_id=ids[n],

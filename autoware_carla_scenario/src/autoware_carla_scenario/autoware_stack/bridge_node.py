@@ -304,7 +304,6 @@ def bridge_command(
         BRIDGE_MODULE,
         *bridge_ros_args(bridge_address, parameters),
     ]
-    # Concatenated: Codon 0.19 cannot parse `{{` in an f-string.
     # `$$` left unquoted, for the shell to expand.
     return (
         "PYTHONPATH="

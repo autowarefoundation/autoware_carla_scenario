@@ -33,7 +33,7 @@ def _layout(path: str, own_files: bool = False) -> BatchLayout:
 
 
 # What status prints, whether the batch is busy, and what cancel cancels are
-# the checked slurm.status's.  Bound here, not called through a function of
+# slurm.status's.  Bound here, not called through a function of
 # this module, so that a batch's records are read as deep in the stack as
 # they were read here (Python 3.10 counts the calls on the stack with the
 # levels of nesting json.loads() reads).
@@ -63,7 +63,7 @@ def _resubmit(args: argparse.Namespace) -> int:
         print(f"Error: {reason}", file=sys.stderr)  # noqa: T201
         return 1
     if args.cases:
-        # The checked slurm.status's: an unknown entry is said there.
+        # slurm.status's: an unknown entry is said there.
         named = named_cases(manifest, args.cases)
         if named is None:
             return 1

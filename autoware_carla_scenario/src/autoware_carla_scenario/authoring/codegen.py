@@ -40,7 +40,7 @@ from ..templating import code_environment
 from ..utils.card_target import target_module
 
 # The generator's error and whether its rendered lines fit the formatter's
-# width, compiled by the library check; every name stays importable from here.
+# width; every name stays importable from here.
 from .codegen_lines import LINE_LENGTH as LINE_LENGTH
 from .codegen_lines import GenerationError as GenerationError
 from .codegen_lines import check_arguments_fit as _check_arguments_fit

@@ -61,7 +61,6 @@ def ground_box(actor: "carla.Actor", transform: "carla.Transform") -> Box:
     box_yaw = 0.0
     extent_x, extent_y = 0.0, 0.0
     offset_x, offset_y = 0.0, 0.0
-    # Not getattr() with a default, which Codon lacks (docs/typecheck.md).
     try:
         box = actor.bounding_box
         extent_x, extent_y = float(box.extent.x), float(box.extent.y)

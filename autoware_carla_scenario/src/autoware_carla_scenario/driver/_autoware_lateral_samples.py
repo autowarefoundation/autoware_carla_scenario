@@ -4,12 +4,13 @@ stages (`_stage_samples()`, `_previous_at()`), and the MPC's stop handling's
 look ahead of the nearest point (`_remaining_after_nearest()`).
 
 driver.autoware_lateral re-exports every name here under the name it has
-always had there; this module is pure numpy, so Codon checks it.
+always had there.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import numpy.typing as npt
 
 from .autoware_lateral_config import TsoParams
 
@@ -21,21 +22,19 @@ __all__ = [
 
 
 def _stage_samples(
-    pts: np.ndarray[tuple[int, int], np.dtype[np.float64]], q: TsoParams
+    pts: npt.NDArray[np.float64], q: TsoParams
 ) -> tuple[
-    np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    np.ndarray[tuple[int], np.dtype[np.float64]],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
 ]:
     """The trajectory's poses at stages t = dt k (k = 1 .. horizon), as far as it
     reaches (sampled by time_from_start, a t = 0 point is the start, a shorter
     trajectory is tracked to its own end)."""
     t = pts[:, 5]
     yaw = np.unwrap(pts[:, 2])
-    ts = q.dt * np.arange(1, q.horizon + 1)
+    ts = q.dt * np.arange(1, q.horizon + 1, dtype=np.float64)
     ts = ts[ts <= t[-1] + 1e-6]
     return (
-        # np.column_stack, not np.c_, which Codon's numpy lacks: the same
-        # (n, 3) array of the three columns.
         np.column_stack(
             (
                 np.interp(ts, t, pts[:, 0]),
@@ -48,11 +47,11 @@ def _stage_samples(
 
 
 def _previous_at(
-    prev_X: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    prev_X: npt.NDArray[np.float64],
     age_s: float,
     N: int,
     dt: float,
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+) -> npt.NDArray[np.float64]:
     """The previous solution (states [M + 1, 6], stage 0 = its x0) at this cycle's
     stages 1 .. N: index k + age/dt, clamped to its horizon end."""
     idx = np.clip(np.arange(1, N + 1) + age_s / dt, 0, len(prev_X) - 1)
@@ -63,7 +62,7 @@ def _previous_at(
 
 
 def _remaining_after_nearest(
-    pts: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    pts: npt.NDArray[np.float64],
     pose: tuple[float, float, float],
 ) -> tuple[float, float]:
     """(min target speed within 1 m after the nearest point, arc length from it to the

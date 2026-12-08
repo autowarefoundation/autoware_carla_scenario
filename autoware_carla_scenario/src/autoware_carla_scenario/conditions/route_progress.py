@@ -218,7 +218,6 @@ class RouteProgressCondition(BaseCondition):
         )
         if not comparison.satisfied(s):
             return None
-        # Codon's f-string parser rejects a sign in a format spec (`:+.1f`).
         offset = self._value.__format__("+.1f")
         return ScenarioResult(
             passed=True,

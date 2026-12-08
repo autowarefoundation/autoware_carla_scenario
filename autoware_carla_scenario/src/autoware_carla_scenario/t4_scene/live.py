@@ -40,7 +40,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Optional, Sequence
+from typing import IO, Any, Optional, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -66,8 +66,8 @@ from .convert import (
     map_of,
 )
 
-# The level rig's rotations and the LiDAR sweep in T4's layout are the
-# checked t4_scene._live_geometry's, re-exported here under their old names.
+# The level rig's rotations and the LiDAR sweep in T4's layout are
+# t4_scene._live_geometry's, re-exported here under their old names.
 from ._live_geometry import _t4_points as _t4_points
 from ._live_geometry import _yaw_rotations as _yaw_rotations
 from .grid import checked_max_distance, step_frames
@@ -128,7 +128,8 @@ class _LiveRecorder(TrajectoryRecorder):
         self._log = log
 
     def _open(self) -> IO[bytes]:
-        return _Discard()  # type: ignore[return-value]
+        # Written to only, as a file is.
+        return cast(IO[bytes], _Discard())
 
     def _discard_unstarted(self) -> None:
         """Nothing: no file was opened, and :attr:`path` is ``os.devnull``,

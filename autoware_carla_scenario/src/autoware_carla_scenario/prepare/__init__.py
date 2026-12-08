@@ -18,9 +18,8 @@ backends need (:class:`Resources`) and refuses, with
 :class:`InsufficientResourcesError`, a host that has less to give; the
 backends run until the queue stops.
 
-This module holds the contract only (checked by Codon, as the queue and the
-runner that use it are); the decorator, the preparer and the backends live
-in its submodules.
+This module holds the contract only; the decorator, the preparer and the
+backends live in its submodules.
 """
 
 from __future__ import annotations

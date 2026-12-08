@@ -37,6 +37,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    cast,
 )
 
 from ..constants import FIXED_DELTA_SECONDS
@@ -83,6 +84,7 @@ from .externally_driven import tire_steering_angle as _tire_steering_angle
 
 if TYPE_CHECKING:
     import numpy as np
+    import numpy.typing as npt
     import typesafe_carla.carla as carla
 
     from ..autoware_bridge.base import AutowareBridge, AutowareBridgeConfig
@@ -801,7 +803,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         recorder: "SensorRecorder",
         logical_id: str,
         frame: int,
-        points: "np.ndarray[tuple[int, int], np.dtype[np.float32]]",
+        points: "npt.NDArray[np.float32]",
         pose: Pose,
     ) -> None:
         """Write a sweep into the run's LiDAR recording, once (a sweep is read
@@ -819,7 +821,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     def _ego_observation(self, actor: "carla.Actor") -> EgoObservation:
         """Return the ego's state at the current simulation time."""
         if self._warmup is not None:
-            actor = _CarriedActor(actor, self._warmup, self._rear_axle_offset_m)
+            # Duck-typed as the actor it carries.
+            actor = cast(
+                "carla.Actor",
+                _CarriedActor(actor, self._warmup, self._rear_axle_offset_m),
+            )
         return self._acceleration(
             ego_observation(actor, self._sim_time_us, self._rear_axle_offset_m)
         )

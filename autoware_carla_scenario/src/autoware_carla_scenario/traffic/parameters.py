@@ -179,8 +179,6 @@ BICYCLE_PARAMETER_BACKENDS: dict[str, list[str]] = {
 class TrafficParameterError(ValueError):
     """A traffic parameter was set for a backend that cannot honour it."""
 
-    # Spelled out: Codon 0.19 cannot raise an exception subclass that leaves
-    # its constructor to the built-in base.
     def __init__(self, message: str) -> None:
         super().__init__(message)
 
@@ -1032,8 +1030,7 @@ class BicycleParameters:
             _check("traffic.bicycles", name, value, BICYCLE_BOUNDS)
 
     def _fields(self) -> list[tuple[str, Optional[Spread]]]:
-        """Every field and its value, in declared order (Codon has no field
-        reflection)."""
+        """Every field and its value, in declared order."""
         return [
             ("max_speed_mps", self.max_speed_mps),
             ("accel", self.accel),

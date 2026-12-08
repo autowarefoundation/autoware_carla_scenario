@@ -570,8 +570,9 @@ class _Cache:
 _CACHE = _Cache()
 
 
-def _hold(world: "carla.World") -> None:
-    """Make *world* the one the cache holds, dropping another's."""
+def _hold(world: Optional["carla.World"]) -> None:
+    """Make *world* the one the cache holds, dropping another's (``None``
+    holds none)."""
     held = _CACHE.world
     if held is None or held is not world:
         _CACHE.world = world
@@ -876,11 +877,8 @@ def _importance_sampling_weight(world: "carla.World") -> Optional[float]:
 
 
 def _published(key: str) -> Optional[float]:
-    """The value the replay published under *key*, or None.  Not
-    ``_RUN.get(key)``: Codon types that an Optional of the Optional."""
-    if key in _RUN:
-        return _RUN[key]
-    return None
+    """The value the replay published under *key*, or None."""
+    return _RUN.get(key)
 
 
 def _localization_error_m(world: "carla.World") -> Optional[float]:
@@ -1315,7 +1313,6 @@ def _before(
     on_frame = frame.ego
     if on_frame is None or not frame.has_ego:
         return None
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     ego: "carla.Actor" = on_frame
     span = -1.0
     earlier: Optional[_Before] = None
@@ -1404,7 +1401,6 @@ def _measure_from(
     velocities = (_velocity(ego), _velocity(actor))
     swept: Optional[tuple[Box, Box]] = None
     if before is not None:
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         pre: _Before = before
         key = int(actor.id)
         if key in pre.others:
@@ -1429,7 +1425,6 @@ def _impact_in(
     on_frame = frame.ego
     if on_frame is None or not frame.has_ego:
         return None
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     ego: "carla.Actor" = on_frame
     best: Optional[_Found] = None
     best_face = math.inf
@@ -1467,8 +1462,6 @@ def _impact(world: "carla.World") -> Optional[_Motion]:
     tracked = _tracked(world)
     if tracked is None:
         return None
-    # Annotated, so Codon unwraps the Optional before it is assigned through
-    # (docs/typecheck.md).
     motion: _Motion = tracked
     if motion.impact is None and motion.impact_looked_at != motion.at:
         motion.impact_looked_at = motion.at
@@ -1479,7 +1472,6 @@ def _impact(world: "carla.World") -> Optional[_Motion]:
                 frame, motion.max_speed_mps, motion.at, motion.before
             )
         else:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             impact: _Found = found
             motion.impact = impact.impact
             motion.impact_max_speed_mps = impact.max_speed_mps
@@ -1502,7 +1494,6 @@ def _impact_speed_kmh(world: "carla.World") -> Optional[float]:
         return None
     if impact is None:
         return 0.0
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     found: ImpactMeasurement = impact
     return found.ego_speed_mps * MPS_TO_KMH
 

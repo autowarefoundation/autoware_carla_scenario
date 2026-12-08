@@ -3,14 +3,13 @@
 Whether a number lies within the bounds a field declares
 (``exclusive_minimum``, ``minimum``, ``maximum``), how the refusal states
 them, and the ranges a Traffic/Vehicle Parameters card's means must lie in.
-Kept apart from :mod:`authoring.validator`, which imports pydantic, so the
-static check compiles these rules (#2364); the validator reads the bounds off
+Kept apart from :mod:`authoring.validator`, which imports pydantic (#2364);
+the validator reads the bounds off
 a field's spec and reports what these return.
 """
 
 from __future__ import annotations
 
-import math
 from typing import Optional
 
 __all__ = ["bound_text", "bounds_text", "traffic_mean_bounds", "within_bounds"]
@@ -45,15 +44,9 @@ def bound_text(is_int: bool, bound: float) -> str:
         is_int: Whether the field is an ``int`` one.
         bound: The bound to print.
     """
-    if is_int and _is_whole(float(bound)):
+    if is_int and float(bound).is_integer():
         return str(int(bound))
     return f"{bound:g}"
-
-
-def _is_whole(value: float) -> bool:
-    """``value.is_integer()``, which Codon's float lacks: a finite value with
-    no fractional part."""
-    return math.isfinite(value) and math.floor(value) == value
 
 
 def bounds_text(

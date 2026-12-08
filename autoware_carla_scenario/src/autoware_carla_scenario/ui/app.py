@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -46,7 +46,7 @@ from .comparison import batch_scenarios
 from .models import RunProgress, SessionSummary
 
 # Whether a body is sent as JSON, a session's reference and the ODD attribute a
-# query names are the checked ui.request_values's (#2135), re-exported here.
+# query names are ui.request_values's (#2135), re-exported here.
 from .request_values import _attribute as _attribute
 from .request_values import _is_json_type as _is_json_type
 from .request_values import _session_ref as _session_ref
@@ -159,7 +159,7 @@ templates.env.finalize = _shown
 def _wants_page(request: Request) -> bool:
     """Whether an error is answered with a page: a request that accepts HTML
     (a browser's navigation) and is not one of the API's, whose clients read
-    its JSON error (``{"detail": ...}``): the checked
+    its JSON error (``{"detail": ...}``):
     :func:`.request_values.wants_page` (#2354), of the request's path and
     ``Accept`` header."""
     return wants_page(request.url.path, request.headers.get("accept", ""))
@@ -171,7 +171,8 @@ async def _http_error(request: Request, exc: Exception) -> Response:
     way back to the sessions list, for a browser (#2344); JSON, as FastAPI
     answers it, for ``/api/*`` and for a client that does not accept HTML."""
     if not isinstance(exc, StarletteHTTPException):
-        return await http_exception_handler(request, exc)  # type: ignore[arg-type]
+        # Never taken: the handler is registered for StarletteHTTPException.
+        return await http_exception_handler(request, cast(StarletteHTTPException, exc))
     if not _wants_page(request):
         headers = getattr(exc, "headers", None)
         if not is_body_allowed_for_status_code(exc.status_code):

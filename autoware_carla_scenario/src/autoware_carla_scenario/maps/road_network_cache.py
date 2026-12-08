@@ -44,7 +44,7 @@ from collections.abc import Iterable
 from enum import Enum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from lxml import etree
@@ -96,8 +96,9 @@ def open_road_network(xodr_path: Path) -> RoadNetwork:
     when the roads are loaded.
     """
     content = xodr_path.read_bytes()
-    # pyxodr hands its argument to lxml.etree.parse, which takes a file object.
-    network = RoadNetwork(io.BytesIO(content))  # type: ignore[arg-type]
+    # pyxodr hands its argument to lxml.etree.parse, which takes a file object
+    # (pyxodr annotates it as a path).
+    network = RoadNetwork(cast(Any, io.BytesIO(content)))
     _DIGESTS[network] = hashlib.sha256(content).hexdigest()
     return network
 

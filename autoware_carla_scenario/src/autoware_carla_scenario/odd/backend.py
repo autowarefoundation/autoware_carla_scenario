@@ -607,6 +607,7 @@ def _missing_on_lanelet(lanelet: Any, lanelet_map: Any, routing_graph: Any) -> N
     return None
 
 
-_missing.on_lanelet = _missing_on_lanelet  # type: ignore[attr-defined]
+# A function attribute openodd reads: set by name.
+setattr(_missing, "on_lanelet", _missing_on_lanelet)  # noqa: B010
 
 set_default_backend(CARLA_BACKEND)

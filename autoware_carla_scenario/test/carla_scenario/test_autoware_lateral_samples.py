@@ -4,11 +4,11 @@
 ``_old_stage_samples()``, ``_old_previous_at()`` and
 ``_old_remaining_after_nearest()`` below are ``driver/autoware_lateral.py``'s
 ``_stage_samples()``, ``_previous_at()`` and ``_remaining_after_nearest()`` as
-they were before they moved into the library check, copied verbatim but for
+they were before they moved into their own module, copied verbatim but for
 their names.  What ``driver._autoware_lateral_samples`` has now -- and
 ``driver.autoware_lateral`` re-exports -- must answer the same, bit for bit,
 dtype and shape included, and fail as they did; only the annotations changed,
-and ``np.c_[...]`` became ``np.column_stack((...))``, which Codon's numpy has.
+and ``np.c_[...]`` became ``np.column_stack((...))``.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ import pytest
 from autoware_carla_scenario.driver import _autoware_lateral_samples as samples
 from autoware_carla_scenario.driver import autoware_lateral
 from autoware_carla_scenario.driver.autoware_lateral_config import TsoParams
-from autoware_carla_scenario.typecheck.library import CHECKED, EXCLUDED
 
 # -- the oracle: driver/autoware_lateral.py as it was --------------------------
 
@@ -74,7 +73,6 @@ def _old_remaining_after_nearest(
 # -- comparison ------------------------------------------------------------------
 
 _NAMES = ("_previous_at", "_remaining_after_nearest", "_stage_samples")
-_MODULE = "autoware_carla_scenario.driver._autoware_lateral_samples"
 
 
 def _same(a: Any, b: Any) -> None:
@@ -182,15 +180,6 @@ def test_autoware_lateral_re_exports_the_moved_name(name: str) -> None:
 
 def test_samples_all_lists_the_moved_names() -> None:
     assert sorted(samples.__all__) == sorted(_NAMES)
-
-
-def test_the_manifest_checks_the_new_module_and_says_so() -> None:
-    assert _MODULE in CHECKED
-    assert _MODULE not in EXCLUDED
-    reason = EXCLUDED["autoware_carla_scenario.driver.autoware_lateral"]
-    assert "driver._autoware_lateral_samples" in reason
-    for name in _NAMES:
-        assert f"`{name}()`" in reason
 
 
 # -- bit for bit against the oracle ------------------------------------------------

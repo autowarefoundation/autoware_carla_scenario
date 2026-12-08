@@ -56,7 +56,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import Optional, Sequence
 
 from ..atomic_file import write_text_atomically
 from ..git_env import git_environment
@@ -715,7 +715,6 @@ class GitMapCache:
             raw = path.read_text(encoding="utf-8")
         except OSError:
             return ""
-        # A plain `str` local: Codon types `x or ""` as an Optional.
         commit = ""
         field = _json_field(raw, "commit")
         if field is not None:
@@ -1480,8 +1479,7 @@ def _lock_file(path: Path) -> int:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with _FORK_GUARD:
-            # 0o644: Codon has no octal literal.
-            fd = os.open(key, flags, 420)
+            fd = os.open(key, flags, 0o644)
             _HELD_LOCK_FDS[fd] = 1
     except OSError as exc:
         _warn_unlocked(key, exc)
@@ -1492,9 +1490,7 @@ def _lock_file(path: Path) -> int:
         except BlockingIOError:
             logger.info("Waiting for another process to finish with %s", key)
             fcntl.flock(fd, fcntl.LOCK_EX)
-    # Two handlers, each closing the file first, where one handler tested
-    # isinstance(exc, OSError): Codon types the exception BaseException
-    # there, and would compile only the re-raise.
+    # Two handlers, each closing the file first.
     except OSError as exc:
         with _FORK_GUARD:
             _HELD_LOCK_FDS.pop(fd, 0)
@@ -1541,14 +1537,13 @@ def _forget_locks() -> None:
     _FORK_GUARD.release()
 
 
-if not TYPE_CHECKING:
-    # os.register_at_fork() has no model; POSIX only, like the lock.
-    if hasattr(os, "register_at_fork"):
-        os.register_at_fork(
-            before=_hold_fork_guard,
-            after_in_parent=_release_fork_guard,
-            after_in_child=_forget_locks,
-        )
+# os.register_at_fork() is POSIX only, like the lock.
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=_hold_fork_guard,
+        after_in_parent=_release_fork_guard,
+        after_in_child=_forget_locks,
+    )
 
 
 def _discard_stale_entry(entry: Path, source: MapSource) -> None:

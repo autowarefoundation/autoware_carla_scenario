@@ -28,8 +28,7 @@ _warmup_done: bool = False
 
 
 def _set_warmup_done(done: bool) -> None:
-    """Set :data:`_warmup_done`, for the runner: Codon has no module objects
-    to assign it through (docs/typecheck.md)."""
+    """Set :data:`_warmup_done`, for the runner."""
     global _warmup_done
     _warmup_done = done
 
@@ -142,8 +141,7 @@ def _same_vehicle_config(a: VehicleEntityConfig, b: VehicleEntityConfig) -> bool
 
 
 def _spawn_location_repr(location: SpawnLocation) -> str:
-    """``repr()`` of a spawn location, one variant at a time: Codon has no
-    ``repr()`` of a ``Union`` (#2536)."""
+    """``repr()`` of a spawn location, one variant at a time (#2536)."""
     if isinstance(location, SpawnPointIndex):
         index: SpawnPointIndex = location
         return repr(index)
@@ -197,8 +195,8 @@ class VehicleEntity(BackendDriven):
             an NPC under its name would replace it in the entity registry.
     """
 
-    # Declared for the static check (docs/typecheck.md): Codon types an
-    # attribute from its declaration; to Python it is a bare annotation.
+    # Declared for the static check (docs/typecheck.md); to Python it is a
+    # bare annotation.
     _config: VehicleEntityConfig
     _vehicle: Optional["carla.Actor"]
     _left_as: Optional[int]
@@ -303,7 +301,6 @@ class VehicleEntity(BackendDriven):
         self.forget_lane_change()
         old = self._vehicle
         if old is not None:
-            # A typed local: Codon unwraps the Optional here.
             leaving: "carla.Actor" = old
             self._left_as = int(leaving.id)
         if actor is not None:
@@ -753,7 +750,6 @@ class EmergencyVehicleEntity(VehicleEntity):
         actor = self._vehicle
         if actor is None:
             return True
-        # A typed local: Codon unwraps the Optional here.
         vehicle: "carla.Actor" = actor
         set_siren_lights(vehicle, active)
         self._tell_backend()
@@ -764,7 +760,6 @@ class EmergencyVehicleEntity(VehicleEntity):
         (:meth:`VehicleEntity._replace_actor`), lit and driven as it was."""
         accepted = super()._replace_actor(actor)
         if actor is not None and self._emergency:
-            # A typed local: Codon unwraps the Optional here.
             vehicle: "carla.Actor" = actor
             set_siren_lights(vehicle, True)
             self._tell_backend()
@@ -776,8 +771,7 @@ class EmergencyVehicleEntity(VehicleEntity):
         :meth:`set_client`), nor before the actor exists.  A backend given
         it later reads :attr:`in_emergency` when it adopts it
         (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.adopt`):
-        it overrides no method of the mixin, which Codon cannot dispatch
-        (docs/typecheck.md)."""
+        it overrides no method of the mixin."""
         if self._vehicle is None:
             return
         if self._traffic_backend is None and self._fallback_backend is None:

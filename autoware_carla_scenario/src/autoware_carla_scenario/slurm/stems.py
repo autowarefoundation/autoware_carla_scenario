@@ -2,8 +2,8 @@
 
 :func:`sequential_stems` names each case's files as a local batch would, and
 :func:`config_key` names a key of a config as the worker reports a
-difference.  Split out of :mod:`.manifest` so the library check compiles them
-(#846); reading and writing the batch's JSON (values of any type) stays there.
+difference.  Split out of :mod:`.manifest` (#846); reading and writing the
+batch's JSON (values of any type) stays there.
 """
 
 from __future__ import annotations

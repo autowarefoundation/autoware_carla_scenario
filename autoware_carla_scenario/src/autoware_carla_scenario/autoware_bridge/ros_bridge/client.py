@@ -187,7 +187,7 @@ class TurnIndicatorForwarder(TurnIndicatorGate):
     not queued behind it, so a server that stops answering holds one executor
     thread, not one per message.
 
-    The decision and its state are the Codon-checked
+    The decision and its state are
     :class:`~._turn_indicators.TurnIndicatorGate`'s; this adds the RPC.
 
     Args:

@@ -336,8 +336,8 @@ class PedestrianEntity(WalkedEntity):
     put there on purpose.
     """
 
-    # Declared for the static check (docs/typecheck.md): Codon types an
-    # attribute from its declaration; to Python it is a bare annotation.
+    # Declared for the static check (docs/typecheck.md); to Python it is a
+    # bare annotation.
     _config: PedestrianEntityConfig
     _walker: Optional["carla.Actor"]
     _traffic_backend: Optional[TrafficBackend]
@@ -408,8 +408,6 @@ class PedestrianEntity(WalkedEntity):
         blueprint_library = world.get_blueprint_library()
         try:
             blueprint = blueprint_library.find(self._config.walker_type)
-        # One clause per exception type, for the static check
-        # (docs/typecheck.md): Codon 0.19 does not take a tuple.
         except IndexError as exc:
             raise ValueError(
                 f"pedestrian blueprint {self._config.walker_type!r} is not "
@@ -565,7 +563,6 @@ class PedestrianEntity(WalkedEntity):
                 self._config.role_name,
             )
             return
-        # A typed local: Codon unwraps the Optional here.
         walking: "carla.Actor" = actor
         start = initial_pose
         if start is None:
@@ -638,7 +635,6 @@ class PedestrianEntity(WalkedEntity):
         actor = self._walker
         if actor is None:
             return
-        # A typed local: Codon unwraps the Optional here.
         walker: "carla.Actor" = actor
         _release_walker_ai(walker)
         if not walked:
@@ -692,7 +688,6 @@ class PedestrianEntity(WalkedEntity):
         actor = self._walker
         if walk is None or actor is None:
             return
-        # Typed locals: Codon unwraps the Optionals here.
         path: "ResolvedTrajectory" = walk
         walker: "carla.Actor" = actor
         if _killed_by_crowd(walker):

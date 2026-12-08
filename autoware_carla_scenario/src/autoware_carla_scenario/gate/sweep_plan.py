@@ -95,8 +95,6 @@ def _read_entries(path: Path) -> list[dict[str, Any]]:
     if not isinstance(data, dict):
         raise ValueError("not a sweep plan (not a JSON object)")
     schema = data.get("schema")
-    # `str(schema)`: Codon holds the str json.loads() read as a JSON value,
-    # which compares with no str (gate.unrecorded's _recorded_at_stem()).
     if not isinstance(schema, str) or str(schema) != SWEEP_PLAN_SCHEMA:
         raise ValueError(
             f"not a sweep plan (schema {schema!r}, expected {SWEEP_PLAN_SCHEMA!r})"
@@ -166,9 +164,8 @@ def _write_plan(
     directory of *keys* with its overrides of *planned*, planned *since*
     (no ``"since"`` when ``None``)."""
     # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
-    # member and an entry at a time: the plan's values are of mixed types,
-    # which one dict of them all could not be in Codon (docs/typecheck.md),
-    # as gate.errored's write_case_errored() writes its marker.  Each entry
+    # member and an entry at a time, as gate.errored's write_case_errored()
+    # writes its marker.  Each entry
     # is laid out as the object it is, then indented to where it sits.
     entries: list[str] = []
     for key, listed in zip(keys, planned):

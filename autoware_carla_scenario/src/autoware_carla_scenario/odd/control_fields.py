@@ -5,9 +5,8 @@ and ``sweep.odd_sample``; both name the same fields, targets and keys, which
 are here once, with :func:`sets_any`, whether a case's overrides set a key
 (:func:`sets_key`, whether one override does, and :func:`keys_overlap`,
 whether two keys name the same setting).
-Split out of them so the library check compiles them (#1733): :mod:`.sampler`
-imports openodd (a Rust extension), which :mod:`.controls` may import only
-inside a function, and neither compiles.
+Split out of them (#1733): :mod:`.sampler` imports openodd (a Rust
+extension), which :mod:`.controls` may import only inside a function.
 """
 
 from __future__ import annotations

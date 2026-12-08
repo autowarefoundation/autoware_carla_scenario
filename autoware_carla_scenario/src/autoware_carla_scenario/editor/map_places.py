@@ -5,8 +5,8 @@ each lanelet (:class:`MapPoint`), each area a condition measures to
 
 Plain values, kept apart from :mod:`.scenario_map` (which gathers them from the
 document's pydantic models and binds the pattern through
-:mod:`~autoware_carla_scenario.authoring.hydra_config`) so the library check
-compiles them; :mod:`.scenario_map` re-exports them.
+:mod:`~autoware_carla_scenario.authoring.hydra_config`); :mod:`.scenario_map`
+re-exports them.
 """
 
 from __future__ import annotations

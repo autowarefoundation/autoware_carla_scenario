@@ -15,7 +15,7 @@ viewer and the editor, show through it (#2767), neither importing the other.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 __all__ = ["display_text", "huge_integer", "shown"]
 
@@ -42,16 +42,7 @@ def huge_integer(value: int) -> str:
     decimal digits worked out from its number of bits."""
     sign = "-" if value < 0 else ""
     magnitude = abs(value)
-    if TYPE_CHECKING:
-        # Codon's int has no bit_length(): the check counts the bits.  Python
-        # never runs this (a loop a bit at a time is quadratic in the size of
-        # Python's integers).
-        bits = 0
-        while magnitude:
-            magnitude >>= 1
-            bits += 1
-    else:
-        bits = magnitude.bit_length()
+    bits = magnitude.bit_length()
     return f"an integer of about {sign}10**{int(bits * 0.30103)}"
 
 

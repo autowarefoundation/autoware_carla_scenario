@@ -358,8 +358,6 @@ def _find_xodr(
     candidates = sorted(
         p for p in directory.glob("*.xodr") if _is_map_file(directory, p)
     )
-    # Each through an annotated local: Codon types a tuple by its members, and
-    # every return of the function is a tuple of an Optional[Path].
     if len(candidates) == 1:
         _refuse_lfs_pointer(candidates[0], _POINTER_CONTENT)
         shipped: Optional[Path] = candidates[0]

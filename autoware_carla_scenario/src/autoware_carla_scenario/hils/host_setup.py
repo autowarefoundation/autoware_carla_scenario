@@ -34,8 +34,7 @@ from typing import Any, Dict, List, Optional, Protocol
 
 from .config import HilsConfig
 
-# What the devices need is the checked hils.host_devices's: the same objects
-# (docs/typecheck.md).
+# What the devices need is hils.host_devices's: the same objects.
 from .host_devices import _FALSE as _FALSE
 from .host_devices import _INTERFACE as _INTERFACE
 from .host_devices import _LABEL_BYTES as _LABEL_BYTES

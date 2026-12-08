@@ -39,8 +39,8 @@ __all__ = [
 
 #: The class of :data:`UNDECIDED`, which openodd does not export: what an
 #: annotation names for "a value only the run can tell" (a probe's
-#: ``on_lanelet``).  openodd types the sentinel as ``Any``, and so does mypy;
-#: the Codon check reads the class the odd model declares.
+#: ``on_lanelet``).  openodd types the sentinel as ``Any``, and so does the
+#: static check.
 if TYPE_CHECKING:
     Undecided = Any
 else:

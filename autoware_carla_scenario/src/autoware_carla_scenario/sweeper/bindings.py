@@ -584,8 +584,6 @@ class AdjacentBinding:
                 f"[{self.target_key}] lanelet {lanelet_id} has no lane to change "
                 f"into on its {self.side}."
             )
-        # Through an annotated local: Codon 0.19 hands the id of an Optional
-        # lanelet to the union field unconverted (invalid LLVM IR).
         found: ConstLanelet = beside
         return BindingResult(value=found.id)
 
@@ -659,19 +657,13 @@ class StopLineApproachBinding:
 
 
 #: The bindings keyed by their ``type`` string.
-#: Declared here, assigned only at run time: Codon holds no class as a value,
-#: and the function that reads it (parse_binding) is not compiled (UNCALLED).
-_BINDING_REGISTRY: dict[str, Any]
-if TYPE_CHECKING:
-    pass
-else:
-    _BINDING_REGISTRY = {
-        "stop_line_offset": StopLineOffsetBinding,
-        "route_through": RouteThroughBinding,
-        "adjacent": AdjacentBinding,
-        "matched": MatchedBinding,
-        "stop_line_approach": StopLineApproachBinding,
-    }
+_BINDING_REGISTRY: dict[str, Any] = {
+    "stop_line_offset": StopLineOffsetBinding,
+    "route_through": RouteThroughBinding,
+    "adjacent": AdjacentBinding,
+    "matched": MatchedBinding,
+    "stop_line_approach": StopLineApproachBinding,
+}
 
 
 def parse_binding(target_key: str, cfg: dict[str, Any]) -> Binding:

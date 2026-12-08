@@ -1,3 +1,0 @@
-# `from __future__ import annotations` for the scenario checker
-# (docs/typecheck.md): Codon has no __future__ module, and needs none.
-annotations = 0

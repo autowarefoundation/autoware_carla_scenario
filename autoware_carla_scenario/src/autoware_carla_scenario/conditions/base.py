@@ -24,14 +24,9 @@ def is_post_run(condition: "BaseCondition") -> bool:
     """Whether *condition* is judged once the run is over rather than every
     tick (a :class:`~.metric.MetricCondition`).
 
-    Recognised by the marker that class carries rather than by importing it,
-    and ``hasattr`` rather than ``getattr`` with a default, which the static
-    check cannot compile.
+    Recognised by the marker that class carries rather than by importing it.
     """
-    if hasattr(type(condition), "IS_POST_RUN"):
-        if type(condition).IS_POST_RUN:  # type: ignore[attr-defined]
-            return True
-    return False
+    return bool(getattr(type(condition), "IS_POST_RUN", False))
 
 
 def reports_only_failure(condition: "BaseCondition") -> bool:
@@ -46,10 +41,7 @@ def reports_only_failure(condition: "BaseCondition") -> bool:
     Recognised by the marker, as :func:`is_post_run` is, rather than by a list
     of classes.
     """
-    if hasattr(type(condition), "REPORTS_ONLY_FAILURE"):
-        if type(condition).REPORTS_ONLY_FAILURE:  # type: ignore[attr-defined]
-            return True
-    return False
+    return bool(getattr(type(condition), "REPORTS_ONLY_FAILURE", False))
 
 
 def refuse_post_run(condition: "BaseCondition", owner: str) -> None:
@@ -166,9 +158,6 @@ class ScenarioResult:
             **kwargs: Forwarded to :func:`json.dumps`
                 (e.g. ``indent=2``, ``ensure_ascii=False``).
         """
-        # The library check leaves this method out (typecheck/library.py):
-        # to_dict() is a dict of mixed value types and **kwargs is Any, which
-        # Codon cannot express (json itself has a Codon shim).
         import json  # noqa: PLC0415
 
         # Any float that is not finite, at any depth, as null: a TTC or a
@@ -255,7 +244,8 @@ class BaseCondition(ABC):
                     self._last_message = ""
                 return result
 
-            cls.check = _tracking_check  # type: ignore[method-assign]
+            # Set by name: a method assigned on a class is no type checker's.
+            setattr(cls, "check", _tracking_check)  # noqa: B010
 
     @abstractmethod
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
@@ -354,8 +344,6 @@ class BaseCondition(ABC):
         :meth:`get_details` into a single dict suitable for nesting
         inside parent conditions.
         """
-        # update() rather than `**` in the display: Codon's parser fails on
-        # that, even in a function it does not compile.
         summary: dict[str, Any] = {
             "condition_type": type(self).__name__,
             "label": self.label,

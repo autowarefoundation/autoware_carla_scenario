@@ -45,6 +45,7 @@ from typing import (
     Tuple,
     TypeVar,
     Union,
+    cast,
 )
 
 from ..entity_role import EntityRole
@@ -142,9 +143,7 @@ def _number(owner: str, name: str, value: float) -> float:
     """
     if isinstance(value, bool) or isinstance(value, str):
         raise ValueError(f"{owner}.{name} must be a number, got {value!r}")
-    if TYPE_CHECKING:
-        pass
-    elif (
+    if (
         getattr(getattr(value, "dtype", None), "kind", None) == "b"
         # numpy's ndim is an int; a stand-in's (a mock's) is not (#1906).
         or (
@@ -251,8 +250,7 @@ class RelativeLanePose:
     yaw: Optional[float] = None
     #: The reference entity's ``role_name``.  An :class:`EntityRole` is
     #: accepted and stored as its string, so the pose holds one type whatever
-    #: it was built with (the static check, ``docs/typecheck.md``, needs an
-    #: attribute of one type).
+    #: it was built with.
     entity_ref: Optional[str] = None
 
     def __init__(
@@ -606,8 +604,6 @@ def placed_against_entity(
     ``anchor``).  Any other is a fixed place."""
     if isinstance(position, RelativeLanePose):
         return True
-    # Each class on its own, named as the class: Codon reads no attribute of
-    # a union (docs/typecheck.md).
     if isinstance(position, RouteLanePose):
         on_lane: RouteLanePose = position
         return on_lane.anchor is None
@@ -635,9 +631,8 @@ def _refusing_vertex_times(init: _Init) -> _Init:
     Every call written for the vertex that had a time -- a time second, a time
     and a condition, ``time=`` -- is told how it is written now instead of
     getting Python's arity error, and the signature introspection sees stays
-    ``(position, advance=None)``.  A run-time wrapper only: the static check
-    (``docs/typecheck.md``) drops the decorator and compiles ``__init__`` as
-    written, so ``inspect`` is imported here, where it is never compiled.
+    ``(position, advance=None)``.  A run-time wrapper only, so ``inspect`` is
+    imported here.
     """
     import functools  # noqa: PLC0415 -- run time only, see above
     import inspect  # noqa: PLC0415
@@ -646,7 +641,7 @@ def _refusing_vertex_times(init: _Init) -> _Init:
     def __init__(self: Any, position: Any, *args: Any, **kwargs: Any) -> None:
         init(self, position, _vertex_advance(args, kwargs))
 
-    __init__.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+    cast(Any, __init__).__signature__ = inspect.Signature(
         [
             inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD),
             inspect.Parameter("position", inspect.Parameter.POSITIONAL_OR_KEYWORD),
@@ -655,7 +650,7 @@ def _refusing_vertex_times(init: _Init) -> _Init:
             ),
         ]
     )
-    return __init__  # type: ignore[return-value]
+    return cast(_Init, __init__)
 
 
 @dataclass(frozen=True)
@@ -700,10 +695,6 @@ class TrajectoryVertex:
     @_refusing_vertex_times
     def __init__(
         self,
-        # Spelled out rather than named through TrajectoryPosition: the
-        # library check (docs/typecheck.md) calls the constructor with each
-        # member of a union written whole, and with the alias's union value
-        # otherwise, which catches less.
         position: Union[
             CarlaWorldPose,
             Lanelet2Pose,
@@ -767,10 +758,7 @@ def _is_post_run(condition: "BaseCondition") -> bool:
     :func:`~autoware_carla_scenario.conditions.base.is_post_run` reads (the
     ``IS_POST_RUN`` marker), here so the editor need not import the condition
     package (see ``TrajectoryVertex.__init__``)."""
-    if hasattr(type(condition), "IS_POST_RUN"):
-        if type(condition).IS_POST_RUN:  # type: ignore[attr-defined]
-            return True
-    return False
+    return bool(getattr(type(condition), "IS_POST_RUN", False))
 
 
 def _vertex_advance(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
@@ -819,12 +807,10 @@ def _trajectory_time(condition: "BaseCondition") -> Optional[float]:
 
     Recognised by the marker that class carries rather than by importing it:
     the condition package's import pulls CARLA in, and the editor process,
-    which builds and reads trajectories, has no simulator.  ``hasattr`` rather
-    than ``getattr`` with a default, which the static check cannot compile.
+    which builds and reads trajectories, has no simulator.
     """
-    if hasattr(type(condition), "IS_TRAJECTORY_TIME"):
-        if type(condition).IS_TRAJECTORY_TIME:  # type: ignore[attr-defined]
-            return float(condition.time)  # type: ignore[attr-defined]
+    if getattr(type(condition), "IS_TRAJECTORY_TIME", False):
+        return float(cast(Any, condition).time)
     return None
 
 
@@ -902,9 +888,7 @@ class Trajectory:
         where it lies depends on where the reference entity -- or, for a route
         pose (:data:`ROUTE_POSITIONS`), the ego on its route -- then is.
         """
-        # The classes spelled out, rather than unpacked from ROUTE_POSITIONS:
-        # the static check (docs/typecheck.md) cannot unpack a tuple of
-        # classes into isinstance().
+        # The classes spelled out, rather than unpacked from ROUTE_POSITIONS.
         return any(
             isinstance(
                 vertex.position,

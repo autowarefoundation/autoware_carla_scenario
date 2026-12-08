@@ -17,7 +17,16 @@ from __future__ import annotations
 import logging
 import math
 import random
-from typing import TYPE_CHECKING, Any, ClassVar, Collection, List, Optional, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Collection,
+    List,
+    Optional,
+    Tuple,
+    cast,
+)
 
 from ..constants import (
     LANE_CHANGE_CENTER_TOLERANCE_M,
@@ -995,7 +1004,7 @@ class TrafficManagerBackend(TrafficBackend):
         on_lane: "carla.Transform" = lane
         library = world.get_blueprint_library()
         found = library.filter(blueprint)
-        if len(found) == 0:  # A BlueprintLibrary has no truth value in Codon.
+        if len(found) == 0:
             logger.warning("No vehicle blueprint %r for background traffic", blueprint)
             return None
         if not handle:
@@ -1053,7 +1062,7 @@ class TrafficManagerBackend(TrafficBackend):
             if spawned is not None:
                 # Spawned on this frame: where it was put, not the origin a
                 # client reads it at until the world ticks.
-                z_spawned: Optional[float] = spawned[2]  # for Codon
+                z_spawned: Optional[float] = spawned[2]
                 out[handle] = (spawned[0], spawned[1], z_spawned)
                 continue
             # Not by a RuntimeError alone: only the handle whose destroy() was
@@ -1067,7 +1076,7 @@ class TrafficManagerBackend(TrafficBackend):
             except RuntimeError:
                 self._drop_background(handle)  # Destroyed under us.
                 continue
-            z: Optional[float] = location.z  # the dict's type, for Codon
+            z: Optional[float] = location.z
             out[handle] = (location.x, location.y, z)
         return out
 
@@ -1234,7 +1243,6 @@ class TrafficManagerBackend(TrafficBackend):
         here = carla_map.get_waypoint(actor.get_location(), project_to_road=True)
         neighbour: Optional["carla.Waypoint"] = None
         if here is not None:
-            # Codon does not narrow an Optional (docs/typecheck.md).
             origin: "carla.Waypoint" = here
             neighbour = _adjacent_lane(origin, direction)
             if neighbour is not None:
@@ -1252,7 +1260,6 @@ class TrafficManagerBackend(TrafficBackend):
         entity._lane_change_origin_ahead = None
         entity._lane_change_crossed = False
         if neighbour is not None:
-            # Codon does not narrow an Optional (docs/typecheck.md).
             lane: "carla.Waypoint" = neighbour
             entity._lane_change_target = _lane_key_of(lane)
         entity._lane_change_map = carla_map
@@ -1325,7 +1332,6 @@ class TrafficManagerBackend(TrafficBackend):
         request.travelled_m = 0.0
         stretched = False
         if request.length_m > 0.0 and neighbour is not None and here is not None:
-            # Codon does not narrow an Optional (docs/typecheck.md).
             lane: "carla.Waypoint" = neighbour
             origin: "carla.Waypoint" = here
             if _lane_change_allowed(origin, direction):
@@ -1468,8 +1474,8 @@ class TrafficManagerBackend(TrafficBackend):
         :meth:`TrafficBackend.lane_change_finished` for why that is the honest
         answer rather than a timeout of its own.
         """
-        # hasattr rather than getattr with a default (docs/typecheck.md): an
-        # entity that is not a DrivenEntity (a test's stand-in) may lack them.
+        # An entity that is not a DrivenEntity (a test's stand-in) may lack
+        # them.
         if not hasattr(entity, "_lane_change_target") or not hasattr(
             entity, "_lane_change_map"
         ):
@@ -1479,7 +1485,6 @@ class TrafficManagerBackend(TrafficBackend):
         actor = _actor_of(entity)
         if target is None or carla_map is None or actor is None:
             return False
-        # Codon does not narrow an Optional (docs/typecheck.md).
         aimed: Tuple[int, int] = target
         lane_map: "carla.Map" = carla_map
 
@@ -1839,15 +1844,13 @@ class TrafficManagerBackend(TrafficBackend):
         actor = _require_actor(entity, "release")
         if actor is None:
             return
-        # A typed local: Codon unwraps the Optional here.
         vehicle: "carla.Actor" = actor
         self.release_actor(world, vehicle)
 
     def release_actor(self, world: "carla.World", actor: "carla.Actor") -> None:
         """Take *actor* off autopilot, and keep it off at :meth:`start`."""
         self._released.add(actor.id)
-        # The scenario drives it now: neither kept nor held any more.  Not
-        # pop(key, default): Codon has no such overload.
+        # The scenario drives it now: neither kept nor held any more.
         if actor.id in self._kept:
             # Its path, and its progress along it, for when it is resumed.
             self._paused[actor.id] = self._kept[actor.id]
@@ -1866,7 +1869,6 @@ class TrafficManagerBackend(TrafficBackend):
         actor = _require_actor(entity, "resume")
         if actor is None:
             return
-        # A typed local: Codon unwraps the Optional here.
         vehicle: "carla.Actor" = actor
         self.resume_actor(world, vehicle)
 
@@ -2414,7 +2416,6 @@ class TrafficManagerBackend(TrafficBackend):
         """Take a vehicle off autopilot, braking, before the TrafficManager's
         plan for it reaches a lane with no successor; on a path it was given,
         only once the path's end is near."""
-        # Before any annotation names it: Codon makes it a local (docs/typecheck.md).
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
         lookahead = (
@@ -2437,7 +2438,6 @@ class TrafficManagerBackend(TrafficBackend):
         found = run_carla_map(world).get_waypoint(location)
         if found is None:
             return
-        # Codon does not narrow an Optional (docs/typecheck.md).
         start: "carla.Waypoint" = found
         if not _dead_end_within(start, lookahead):
             kept.checked_x = location.x
@@ -2523,7 +2523,6 @@ class TrafficManagerBackend(TrafficBackend):
         actor = _require_actor(entity, "override_entity_parameters")
         if actor is None:
             return
-        # A typed local: Codon unwraps the Optional here.
         vehicle: "carla.Actor" = actor
         actor_id = int(vehicle.id)
         if actor_id in self._entity_overrides:
@@ -2548,7 +2547,6 @@ class TrafficManagerBackend(TrafficBackend):
     def adopt(self, entity: DrivenEntity) -> None:
         """Drive an emergency vehicle on a call from its spawn as one
         (:meth:`set_emergency`); every other entity needs nothing here."""
-        # hasattr: Codon decides it when it compiles (docs/typecheck.md), and
         # DrivenEntity itself has no in_emergency.
         if hasattr(entity, "in_emergency"):
             if entity.in_emergency:
@@ -2567,7 +2565,6 @@ class TrafficManagerBackend(TrafficBackend):
         actor = _require_actor(entity, "set_emergency")
         if actor is None:
             return
-        # A typed local: Codon unwraps the Optional here.
         emergency: "carla.Actor" = actor
         actor_id = int(emergency.id)
         if active:
@@ -2631,27 +2628,18 @@ def _percent(spread: Spread, rng: random.Random, name: str) -> float:
 def _actor_of(entity: DrivenEntity) -> Optional["carla.Actor"]:
     """Return *entity*'s actor, or ``None`` when it has none (yet).
 
-    ``hasattr`` rather than ``getattr`` with a default: Codon decides it when it
-    compiles (docs/typecheck.md), and the mixin itself declares no ``actor``.
+    The mixin itself declares no ``actor``; the entities it is mixed into do.
     """
-    actor: Optional["carla.Actor"] = None
-    if hasattr(entity, "actor"):
-        actor = entity.actor
-    return actor
+    return cast("Optional[carla.Actor]", getattr(entity, "actor", None))
 
 
 def _vehicle(actor: "carla.Actor") -> "carla.Vehicle":
     """Return *actor* as the vehicle a TrafficManager call takes.
 
-    At run time that is *actor* itself, which typesafe_carla's Python API takes
-    as it is.  Its Codon library takes a ``carla.Vehicle``, which the library
-    check gets with the checked conversion: Codon reads ``TYPE_CHECKING`` as a
-    compile-time true (docs/typecheck.md), and Python as false.
+    That is *actor* itself, which typesafe_carla's Python API takes as it is;
+    the cast only tells the type checker so.
     """
-    if TYPE_CHECKING:
-        return actor.as_vehicle()
-    else:
-        return actor
+    return cast("carla.Vehicle", actor)
 
 
 def _actor_id(actor: "carla.Actor") -> int:
@@ -3081,7 +3069,6 @@ def _crossing_safe_speed(
     waypoint = run_carla_map(world).get_waypoint(here, project_to_road=True)
     if waypoint is None:
         return -1.0
-    # Codon does not narrow an Optional (docs/typecheck.md).
     lane: "carla.Waypoint" = waypoint
     forward = lane.transform.get_forward_vector()
     right = lane.transform.get_right_vector()
@@ -3339,7 +3326,6 @@ def _walk_to_junction(
 
         entries = [w for w in next_wps if w.is_junction]
         if entries:
-            # An Optional, as the other returns' None is (docs/typecheck.md).
             pre_junction: Optional["carla.Waypoint"] = wp
             return pre_junction, entries
 

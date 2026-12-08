@@ -14,7 +14,7 @@ Guide the autonomous debugging of CARLA concrete scenarios: execute, analyze log
 ## Execution Command
 
 ```bash
-# Static check first: compiles the scenario with Codon, no CARLA needed
+# Static check first: type-checks the scenario with ty, no CARLA needed
 uv run scenario-check scenario=<name>/<variant>
 
 # Run a concrete scenario (needs a reachable CARLA server)
@@ -92,7 +92,7 @@ When analyzing scenario output, look for these sections in order:
 - An attribute assigned on `self` that is not declared at class level → declare it (`_config: MyScenarioConfig`)
 - A misspelled config key or a value of the wrong type in the YAML → fix the YAML or the dataclass field
 - A value that may be `None` used where it may not be → check for `None` first
-- Code Codon cannot compile → see `docs/typecheck.md`; do not switch the check off to get past it
+- A diagnostic the static check reports → see `docs/typecheck.md`; fix the code, do not switch the check off to get past it
 
 ### Import / Runtime Errors
 

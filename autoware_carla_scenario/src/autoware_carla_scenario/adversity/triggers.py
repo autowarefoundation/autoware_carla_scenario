@@ -397,7 +397,6 @@ def lane_change_abort(
     side = _blocked_side(seen, speed, limits)
     if side is None:
         return None
-    # A typed local: Codon unwraps the Optional here, not at each use.
     beside: SideLane = side
     ox, oy = _point_at(_centreline(lane.lanelet), lane.s)
     nx, ny = _point_at(_centreline(beside.lanelet), beside.s)
@@ -450,7 +449,6 @@ def _merging(features: MapFeatures, side: Optional[SideLane], into: str) -> bool
     with a vehicle on it, near."""
     if side is None:
         return False
-    # A typed local: Codon unwraps the Optional here, not at each use.
     lane: SideLane = side
     if lane.leader is None and lane.follower is None:
         return False
@@ -464,7 +462,6 @@ def _within_headway(
     the headway."""
     if other is None:
         return False
-    # A typed local: Codon unwraps the Optional here, not at each use.
     near: Neighbour = other
     closing = speed - near.speed if ahead else near.speed - speed
     return closing > 0.0 and near.gap / closing <= limits.merge_headway
@@ -489,7 +486,6 @@ def merge(
     lane = seen.lane
     if near is None or lane is None:
         return None
-    # Typed locals: Codon unwraps the Optionals here, not at each use.
     beside: SideLane = near
     toward = _other_side(side)
     on: LanePosition = lane
@@ -614,7 +610,6 @@ def running_red_light(
     near = seen.nearest_crosswalk
     if agent.speed > limits.waiting_speed or near is None:
         return None
-    # A typed local: Codon unwraps the Optional here, not at each use.
     crossing: NearCrosswalk = near
     if crossing.distance > limits.crosswalk_reach:
         return None

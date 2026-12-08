@@ -16,14 +16,6 @@ next to its result:
 and its ``_result.json`` carries a summary (``environment``) with the lock's
 **id** -- the SHA-256 of what it pins -- so runs on one environment can be
 found by it, and a run on another stands out.
-
-The library check compiles what reads the environment (docs/typecheck.md):
-where each distribution was installed from (:func:`_source_members`, which
-holds what its ``direct_url.json`` gives as JSON text, of whatever type it
-is), the distributions themselves (:func:`_installed`), the id and the lock's
-text.  What holds and writes them as ``dict[str, Any]`` records -- the
-public :class:`RunEnvironment`, :func:`capture` and :func:`write` -- reads
-those values back and is left out.
 """
 
 from __future__ import annotations
@@ -37,7 +29,7 @@ import sys
 from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional, cast
 from urllib.parse import unquote, urlparse
 
 from .atomic_file import write_text_atomically
@@ -184,11 +176,8 @@ def _source_members(raw: Optional[str]) -> list[tuple[str, str]]:
     if url.startswith("file:"):
         path = Path(unquote(urlparse(url).path))
     if path is not None and subdirectory:
-        if TYPE_CHECKING:
-            path = path / str(subdirectory)
-        else:
-            # As the file gives it: a subdirectory that is no str raises.
-            path = path / subdirectory
+        # As the file gives it: a subdirectory that is no str raises.
+        path = path / subdirectory
     commit = ""
     # As JSON text: true, false, or null when git could not tell (#2729).
     dirty_json = "false"
@@ -281,7 +270,7 @@ def _pin_source(record: dict[str, Any]) -> PinSource:
     """The :class:`PinSource` an environment record (:func:`_source_record`)
     describes; a key it lacks is a field the source does not have."""
     return PinSource(
-        kind=record.get("kind"),  # type: ignore[arg-type]
+        kind=cast(str, record.get("kind")),
         url=record.get("url", ""),
         vcs=record.get("vcs", ""),
         commit=record.get("commit") or "",
@@ -322,7 +311,9 @@ def _installed() -> list[_Package]:
     ``sys.path``), the first, which is the one imported."""
     packages: dict[str, _Package] = {}
     for dist in metadata.distributions():
-        name = dist.metadata.get("Name")
+        # PackageMetadata has get() at run time (an email Message); typeshed
+        # declares it only from Python 3.12.
+        name = dist.metadata.get("Name")  # ty: ignore[missing-attribute]
         if not name:
             continue
         key = _normalize(name)
@@ -499,7 +490,6 @@ class RunEnvironment:
         }
 
     def to_dict(self, scenario: Any = None) -> dict[str, Any]:
-        # Built, then updated: Codon parses no `**` in a dict display.
         document: dict[str, Any] = {"schema": ENVIRONMENT_SCHEMA}
         document.update(self.summary(scenario))
         document["implementation"] = self.implementation

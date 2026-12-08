@@ -14,7 +14,7 @@ layer.  This module imports nothing but the standard library.
 from __future__ import annotations
 
 from dataclasses import Field, fields
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence, cast
 
 __all__ = [
     "checked_mapping_list",
@@ -48,7 +48,8 @@ def checked_options(
     Raises:
         ValueError: If *mapping* holds a key the config does not define.
     """
-    known = {field.name for field in fields(config_cls)}
+    # A dataclass, which a bare ``type`` does not say.
+    known = {field.name for field in fields(cast(Any, config_cls))}
     skip = ignore or set()
     # By str: YAML keys may mix ints and strings ({a: 2, 1: x}), which
     # sorted() alone cannot compare (#2507).
@@ -188,7 +189,9 @@ def null_as_default(config_cls: type, checked: Mapping[str, Any]) -> dict:
     Returns:
         The values as a new dict, without the nulls that mean the default.
     """
-    defaults = {field.name for field in fields(config_cls) if not _takes_null(field)}
+    defaults = {
+        field.name for field in fields(cast(Any, config_cls)) if not _takes_null(field)
+    }
     return {
         key: value
         for key, value in checked.items()

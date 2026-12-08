@@ -8,9 +8,8 @@ centrelines of a route of lanelets (``_lanelet_path``), with the card's
 choices (:data:`PATH_SOURCES`, :data:`TIME_DOMAINS`).
 
 Split out of ``trajectory.authoring``, which keeps the parsers of document
-values of any type (YAML rows, editor fields) and re-exports these, so that
-the library check compiles it (``docs/typecheck.md``, "Checking the framework
-itself").  What needs the loaded map is imported inside the function that
+values of any type (YAML rows, editor fields) and re-exports these.  What
+needs the loaded map is imported inside the function that
 uses it, so the editor process -- which never imports CARLA or lanelet2 --
 can import this module.
 """
@@ -84,9 +83,6 @@ def _lanelet_path(
             s = length * step / steps
             pose = Lanelet2Pose(lanelet_id=int(lanelet_id), s=s, t=lateral_offset_m)
             if speed_ms > 0.0:
-                # A typed local: the vertex takes a BaseCondition, which Codon
-                # does not upcast a TrajectoryTimeCondition to inside the
-                # call, nor to an Optional of it.
                 at: BaseCondition = TrajectoryTimeCondition((travelled + s) / speed_ms)
                 vertices.append(TrajectoryVertex(pose, at))
             else:

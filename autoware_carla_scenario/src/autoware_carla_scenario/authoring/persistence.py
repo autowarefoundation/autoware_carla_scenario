@@ -9,6 +9,7 @@ the same shape.
 
 from __future__ import annotations
 
+import builtins
 import logging
 import os
 import re
@@ -458,7 +459,7 @@ class DraftStore:
         raw["id"] = draft_id
         return Draft.from_dict(raw)
 
-    def list(self) -> list[Draft]:
+    def list(self) -> builtins.list[Draft]:
         """Return every stored draft, most recently updated first.
 
         A file that is not a draft is skipped, and so is one that cannot be

@@ -359,7 +359,7 @@ class CycloneRos2Transport(Ros2EgoTransport):
             ),
         )
         published = [(name, t, build) for name, t, build in state_topics if name]
-        publishers = [
+        publishers: List[Tuple[DataWriter, _Build]] = [
             (
                 DataWriter(
                     participant,

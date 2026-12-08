@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import logging
 import random
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence, cast
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
@@ -60,7 +60,7 @@ from ..seed import DEFAULT_SEED
 from ..value_text import shown
 from .bindings import Binding, parse_binding
 
-# The lanelet key a walk-back moves is the checked bindings's (#1697); the
+# The lanelet key a walk-back moves is bindings's (#1697); the
 # name it had here stays importable from here.
 from .bindings import _walk_back_lanelet_key as _walk_back_lanelet_key
 from .case_choice import case_lanelet as _case_lanelet
@@ -90,8 +90,8 @@ from .relations import (
     parse_relations,
 )
 
-# A route sweep's case count and the parameters drawn for each case are the
-# checked route_counts's (#2813); DRAWN_PARAMS_KEY stays importable from here.
+# A route sweep's case count and the parameters drawn for each case are
+# route_counts's (#2813); DRAWN_PARAMS_KEY stays importable from here.
 from .route_counts import DRAWN_PARAMS_KEY as DRAWN_PARAMS_KEY
 from .route_counts import with_route_counts as _route_counts
 from .route_counts import without_case_count as _without_case_count
@@ -504,7 +504,7 @@ def _with_route_counts(
 ) -> list[list[str]]:
     """*cases*, each with ``scenario.route.case_count`` rewritten to the
     number of *route_cases* that ``sweep.relations`` keep, and the document
-    parameters drawn for it named (:data:`DRAWN_PARAMS_KEY`): the checked
+    parameters drawn for it named (:data:`DRAWN_PARAMS_KEY`):
     :func:`.route_counts.with_route_counts`, with the key document
     parameters are under (#2813)."""
     from ..authoring.parameters import PARAMS_KEY  # noqa: PLC0415 -- pure
@@ -2059,7 +2059,8 @@ def scenario_controls(cfg: DictConfig) -> dict[str, Any]:
     errors = [d for d in validate_controls(controls, cfg) if d.severity == "error"]
     if errors:
         raise ControlsError(errors)
-    return {str(k): v for k, v in controls.items()}  # type: ignore[union-attr]
+    # A mapping: validate_controls refuses anything else.
+    return {str(k): v for k, v in cast("dict[Any, Any]", controls).items()}
 
 
 def scenario_rules(cfg: DictConfig) -> dict[str, Any] | None:

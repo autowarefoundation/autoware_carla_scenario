@@ -101,7 +101,6 @@ class EntityCountCondition(BaseCondition):
             self._matched = []
             return None
         names: list[str] = []
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         found: list[SelectedEntity] = taken
         for entity in found:
             names.append(entity.name)

@@ -699,10 +699,10 @@ class TestInitPhase:
 
 
 class TestConstruction:
-    """Behaviour the static check's rewrites of BaseScenario must keep."""
+    """Behaviour BaseScenario's constructor must keep."""
 
     def test_the_random_seed_defaults_to_the_class_default(self) -> None:
-        # The default is written as a literal for Codon; it must stay equal.
+        # The default is written as a literal; it must stay equal.
         scenario = _SimpleScenario(_make_ego_config())
         assert scenario.random_seed == BaseScenario.DEFAULT_RANDOM_SEED
 

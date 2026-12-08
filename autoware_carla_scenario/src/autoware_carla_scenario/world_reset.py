@@ -145,7 +145,6 @@ def same_episode(seen: Optional[int], loaded: Optional[int]) -> bool:
     """Whether two ids from :func:`episode_of` name one episode, known to both."""
     if seen is None or loaded is None:
         return False
-    # Annotated, so Codon unwraps the Optionals (docs/typecheck.md).
     seen_id: int = seen
     loaded_id: int = loaded
     return seen_id == loaded_id
@@ -270,9 +269,9 @@ def ready_to_destroy(actors: List[carla.Actor]) -> List[carla.Actor]:
     runner's leftover sweep both destroy in this order.
 
     ``world.get_actors()`` hands out plain ``carla.Actor`` handles, and
-    typesafe_carla's CPython ``Actor`` has no ``stop()`` (the Python-API
-    shortcuts are Codon-only): the checked ``as_walker_ai_controller()``
-    conversion comes first.
+    typesafe_carla's CPython ``Actor`` has no ``stop()`` (its Python-API
+    shortcuts exist only in its Codon library): the
+    ``as_walker_ai_controller()`` conversion comes first.
     """
     for actor in actors:
         if str(actor.type_id).startswith("controller.ai.walker"):

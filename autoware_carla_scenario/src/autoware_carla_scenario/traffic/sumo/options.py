@@ -6,9 +6,8 @@ declare them, SUMO's command line merged with a configuration's extra
 arguments, and the command line of ``randomTrips.py`` with the options of
 each demand it generates.  :mod:`.backend` re-exports the backend's part of
 it, and :mod:`.network` runs ``randomTrips.py`` with the rest; it is split out
-because it is plain-typed, so the library check (``typecheck/library.py``)
-compiles it, while the backend holds SUMO's connection and CARLA's actors
-typed ``Any`` and the network imports roadgen and sumo.  Like
+because it is plain-typed, while the backend holds SUMO's connection and
+CARLA's actors typed ``Any`` and the network imports roadgen and sumo.  Like
 :mod:`.signal_states`, it imports neither simulator.
 """
 

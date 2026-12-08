@@ -1,6 +1,6 @@
 """Operational Design Domains: what the runs are measured against.
 
-An ODD is written in Python (:class:`OddDefinition`, checked with Codon like a
+An ODD is written in Python (:class:`OddDefinition`, type-checked like a
 scenario: ``scenario-odd check``) or in ASAM OpenODD 1.0 YAML with a binding
 file naming its probes (:func:`load_odd_binding`, :func:`load_openodd`),
 which builds the same objects.  The runner samples the ODD's attributes on

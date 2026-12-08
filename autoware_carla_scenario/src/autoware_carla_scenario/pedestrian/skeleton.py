@@ -14,7 +14,7 @@ the directions only, not where a motion places its joints.  The rotation helpers
 Where the directions come from is the caller's: a SOMA ``.npz``
 (:mod:`~autoware_carla_scenario.pedestrian.soma`) or the joints a motion
 generator places (:func:`directions_from_joints`).
-This module needs no numpy, so it is checked by Codon.
+This module needs no numpy.
 """
 
 from __future__ import annotations

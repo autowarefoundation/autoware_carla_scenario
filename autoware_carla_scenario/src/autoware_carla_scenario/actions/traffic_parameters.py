@@ -197,10 +197,7 @@ class TrafficParametersAction(BaseAction):
                     )
                 return
             if vehicles is not None:
-                # A typed local: Codon unwraps the Optional here.
                 one: VehicleParameters = vehicles
-                # As the base class the backend takes: Codon passes a subclass
-                # to a parameter of its base only through a local of it.
                 found: BackendDriven = entity
                 driven: DrivenEntity = found
                 backend.override_entity_parameters(world, one, driven)

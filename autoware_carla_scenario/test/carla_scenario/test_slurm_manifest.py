@@ -31,7 +31,6 @@ from autoware_carla_scenario.slurm.manifest import (
     BatchLayout,
     SubmissionRecord,
     manifest_of_text,
-    submission_record_of,
     no_job_note,
     read_json,
     read_submission_record,
@@ -42,14 +41,13 @@ from autoware_carla_scenario.slurm.manifest import (
     verdict_of_document,
     write_json,
 )
-from autoware_carla_scenario.slurm.records import JsonMembers
 
 _LOGGER = "autoware_carla_scenario.slurm.manifest"
 
 
 def _submission(record: dict[str, Any]) -> SubmissionRecord:
-    """The submission record of the members of *record*."""
-    return submission_record_of(JsonMembers.from_value(record))
+    """The submission record *record*."""
+    return SubmissionRecord(record)
 
 
 #: A document with a value of each kind JSON writes, and the keys json turns
@@ -357,12 +355,10 @@ def test_read_result_and_read_task_read_the_object_as_json_holds_it(
     assert outcome is not None
     task = layout.read_task(0, 0)
     assert task is not None
-    assert (
-        outcome.members.keys() == task.members.keys() == ["z", "result", "big", "extra"]
-    )
+    assert outcome.keys() == task.keys() == ["z", "result", "big", "extra"]
     for record in (
-        {key: task.get(key) for key in task.members.keys()},
-        {key: outcome.get(key) for key in outcome.members.keys()},
+        {key: task.get(key) for key in task.keys()},
+        {key: outcome.get(key) for key in outcome.keys()},
     ):
         assert record["z"][:2] == [1, 2.0]
         assert isinstance(record["z"][1], float)
@@ -499,14 +495,14 @@ def test_a_submission_record_reads_as_json_holds_it(
         record = layout.submission_record(2)
     assert caplog.records == []
     assert record is not None
-    assert {key: record.get(key) for key in record.members.keys()} == {
+    assert {key: record.get(key) for key in record.keys()} == {
         "index": "two",
         "job_id": None,
         "submitted_at": math.inf,
         "tasks": [[0, 1]],
         "x": {"é": -0.0},
     }
-    assert record.members.keys() == ["index", "job_id", "submitted_at", "tasks", "x"]
+    assert record.keys() == ["index", "job_id", "submitted_at", "tasks", "x"]
     assert math.copysign(1.0, record["x"]["é"]) == -1.0
 
 
@@ -671,7 +667,6 @@ def test_a_manifest_of_a_version_read_reads_as_json_holds_it(
     )
     data = layout.read_manifest()
     assert data.keys() == ["cases", "version", "batch_dir", "extra", "big"]
-    assert data.members.keys() == ["version", "batch_dir"]
     assert data["cases"] == [{"index": 1}]
     assert [case.index() for case in data.cases()] == [1]
     assert data["version"] == json.loads(version)
@@ -1117,7 +1112,7 @@ _STATUS = {"label": "l", "satisfied": True, "message": "m"}
 )
 def test_readable_result(result: Any, readable: bool) -> None:
     if isinstance(result, dict):
-        assert readable_result(JsonMembers.from_value(result)) is readable
+        assert readable_result(result) is readable
     # A result that is no object holds no verdict.
     record = {
         "result": {"passed": True, **result} if isinstance(result, dict) else result

@@ -23,7 +23,7 @@ enough; nor is a result alone, which two cases of a batch can share.
 The path guard every directory the viewer builds from a request goes
 through (``contained``, ``session_dir``, ``job_dir``), ``CaseFiles``, the
 stems of a directory and a batch's stamp (``batch_stamp``) live in
-``ui.case_paths``, which the library check compiles, and are re-exported here;
+``ui.case_paths``, and are re-exported here;
 what reads the JSON documents a batch leaves (of any type) stays here.
 
 Free of heavy imports: the viewer reads these on every page.
@@ -38,13 +38,13 @@ from typing import Any, TypeGuard
 
 from ..run_outputs import RUN_SUFFIXES
 
-# Whether a SLURM case's outcome is stale, compiled by the library check.
+# Whether a SLURM case's outcome is stale.
 from ..slurm.collect import _stale as _stale
 from ..slurm.collect import stale_reason as stale_reason
 from ..slurm.manifest import BatchLayout, verdict_of_document
 
 # The path guard, the case stems, a batch's stamp and the overrides a session's jobs
-# share, compiled by the library check; every name stays importable from here.
+# share; every name stays importable from here.
 from .case_paths import _COMPONENT as _COMPONENT
 from .case_paths import _COVERAGE as _COVERAGE
 from .case_paths import _only_case as _only_case

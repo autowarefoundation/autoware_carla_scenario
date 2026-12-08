@@ -78,7 +78,7 @@ def commonroad_map(opendrive: str, cache_dir: Optional[Path] = None) -> Path:
     except ImportError as exc:
         raise ImportError(_INSTALL) from exc
     version = str(getattr(roadgen, "__version__", "0"))
-    # Compared as lists, as tuples compare (Codon's _version() is a list).
+    # Compared as lists, as tuples compare.
     if list(_version(version)) < list(_ROADGEN_MIN) or not hasattr(
         roadgen.Map, "export_commonroad"
     ):

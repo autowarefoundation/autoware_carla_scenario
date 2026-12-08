@@ -8,7 +8,7 @@ it ran (a sweep's overrides; the ODD values and buckets it was drawn at, from
 ``{stem}_coverage.json``'s ``case``), its coverage document, and a few metrics
 of how the ego drove, read off its trajectory log (:func:`case_metrics`, which
 hands the ego's ticks to ``ui.drive_metrics``, the box geometry and metric
-arithmetic the library check compiles).
+arithmetic).
 
 The ODD view is openodd's own coverage component (``openodd.CoverageView``)
 and its case plot (``openodd.CasePlot``), fed the sessions' coverage
@@ -18,8 +18,8 @@ name its file (:func:`skipped_coverage`). Comparing sessions matches their cases
 case's overrides, else the ODD values it was drawn at -- not by position, so a
 case keeps its match when a sweep's order or size changes; and tallies each
 ODD cell (the buckets a case was drawn in, along two attributes) per session.
-The comparison itself is ``ui.comparison``'s, which the library check
-compiles: it reads each case as a ``ComparedCase``
+The comparison itself is ``ui.comparison``'s: it reads each case as a
+``ComparedCase``
 (:meth:`CaseResult.compared`), whose buckets and key are read off the
 coverage document here.
 """
@@ -53,8 +53,8 @@ from .cases import _passed as _passed
 from .cases import _read_json as _read_json
 from .cases import _seconds as _seconds
 
-# The comparison of sessions, compiled by the library check; the names it
-# had here stay importable from here.
+# The comparison of sessions; the names it had here stay importable from
+# here.
 from .comparison import METRICS as METRICS
 from .comparison import CellComparison as CellComparison
 from .comparison import ComparedCase as ComparedCase
@@ -67,8 +67,8 @@ from .comparison import outcome_of, override_key, scenario_of
 from .comparison import default_axes as _default_axes
 from .comparison import varying_attributes as _varying_attributes
 
-# The box geometry and the running metrics of the ego's ticks, compiled by the
-# library check; the names case_metrics used stay importable from here.
+# The box geometry and the running metrics of the ego's ticks; the names
+# case_metrics used stay importable from here.
 from .drive_metrics import DECEL_WINDOW_S as _DECEL_WINDOW_S  # noqa: F401
 from .drive_metrics import DriveMetrics
 from .drive_metrics import box as _box
@@ -198,8 +198,7 @@ class CaseResult:
 
     def compared(self) -> ComparedCase:
         """The case as the comparison reads it: its buckets and key read off
-        the coverage document here (``ui.comparison`` compiles without
-        one)."""
+        the coverage document here (``ui.comparison`` does without one)."""
         return ComparedCase(
             index=self.index,
             label=self.label,
@@ -656,7 +655,7 @@ def compare(
 ) -> Comparison:
     """Compare sessions (oldest first: the first is the baseline) case by case
     and ODD cell by cell, the cells along *x* and *y* (the attributes the
-    cases were drawn over, :func:`default_axes` when not given): the checked
+    cases were drawn over, :func:`default_axes` when not given):
     ``ui.comparison``'s, fed each case's :meth:`CaseResult.compared`.
 
     A pending case (a SLURM batch's case without an outcome yet, a multirun

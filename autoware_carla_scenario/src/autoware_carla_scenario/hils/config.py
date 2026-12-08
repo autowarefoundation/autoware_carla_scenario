@@ -47,8 +47,7 @@ refused too instead of becoming ``False``.
 What needs no YAML and no value of any shape -- :class:`SensorSpec`, the
 checks of a LiDAR's attributes and of a field's signal name, :data:`CLOCKS`,
 :data:`PHASES` and :class:`HilsConfigError` -- lives in :mod:`.sensor_spec`,
-which the static check compiles (docs/typecheck.md); it is re-exported here,
-as is the checked :mod:`~autoware_carla_scenario.value_text`'s
+and is re-exported here, as is :mod:`~autoware_carla_scenario.value_text`'s
 :func:`~autoware_carla_scenario.value_text.huge_integer`.
 """
 
@@ -58,7 +57,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
 
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import canonical_role_name
@@ -400,7 +399,7 @@ def _text(value: Any, where: str, *, number: bool = False) -> str:
     )
 
 
-#: How an error shows an integer too long for ``repr()``: the checked
+#: How an error shows an integer too long for ``repr()``:
 #: value_text's (#1704).
 _huge = huge_integer
 
@@ -542,7 +541,7 @@ def _port(value: Any, where: str) -> int:
     return value
 
 
-#: That a field's signal is one of SIGNALS: the checked hils.sensor_spec's
+#: That a field's signal is one of SIGNALS: hils.sensor_spec's
 #: (#1704).
 _signal = checked_signal
 
@@ -601,9 +600,13 @@ def _sensor(value: Any, codec: str, where: str) -> SensorSpec:
     _only(transform, _TRANSFORM_KEYS, f"{where}.transform")
     spec = SensorSpec(
         blueprint=blueprint,
-        transform=tuple(  # type: ignore[arg-type]
-            _finite(_get(transform, k, 0.0), f"{where}.transform.{k}")
-            for k in _TRANSFORM_KEYS
+        # One value per key of _TRANSFORM_KEYS, six of them.
+        transform=cast(
+            Tuple[float, float, float, float, float, float],
+            tuple(
+                _finite(_get(transform, k, 0.0), f"{where}.transform.{k}")
+                for k in _TRANSFORM_KEYS
+            ),
         ),
         attributes=_attributes(section.get("attributes"), f"{where}.attributes"),
         encoding=_text(_get(section, "encoding", "bgra"), f"{where}.encoding"),

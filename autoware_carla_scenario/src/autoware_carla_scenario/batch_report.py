@@ -11,11 +11,9 @@ recording, and says nothing of why it failed).
 from __future__ import annotations
 
 import json
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
-
-# typing's, not collections.abc's: Codon has no collections.abc (the library
-# check compiles this module, docs/typecheck.md).
-from typing import Any, Collection, Mapping, Protocol, Sequence  # noqa: UP035
+from typing import Any, Protocol
 
 from .atomic_file import write_text_atomically
 from .failure import Failure
@@ -59,11 +57,9 @@ def json_member(single: str, depth: int = 0) -> str:
     level.
 
     A document is laid out a member at a time where its values are of mixed
-    types, which one dict of them all could not be in Codon (the library
-    check, docs/typecheck.md): a batch's summary here, a job's
-    ``case_errored.json`` in :mod:`~autoware_carla_scenario.gate.errored`.
-    *single* is made by the caller: the library check cannot call a function
-    with a value of any type.
+    types: a batch's summary here, a job's ``case_errored.json`` in
+    :mod:`~autoware_carla_scenario.gate.errored`.  *single* is made by the
+    caller.
     """
     inner = single[2:-2]
     if depth <= 0:
@@ -72,9 +68,7 @@ def json_member(single: str, depth: int = 0) -> str:
     return "\n".join(indent + line for line in inner.split("\n"))
 
 
-# The Protocols' bodies are typed stubs, not `...`, for the library check:
-# Codon types a `...` body as returning None.  Nothing instantiates or calls
-# them.
+# The Protocols' bodies are typed stubs.  Nothing instantiates or calls them.
 class _Status(Protocol):
     @property
     def label(self) -> str:

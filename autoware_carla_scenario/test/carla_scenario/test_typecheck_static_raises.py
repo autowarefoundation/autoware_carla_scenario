@@ -1,4 +1,4 @@
-"""What Python raises for that Codon compiles, decided from the syntax (#602, #603)."""
+"""What Python raises for that type-checks, decided from the syntax (#602, #603)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from autoware_carla_scenario.typecheck.check import Diagnostic, _variadic_hints
 from autoware_carla_scenario.typecheck.static_raises import (
     LITERAL_CHECKED,
     literal_argument_refusals,
@@ -224,11 +223,11 @@ def test_a_literal_call_the_framework_refuses_is_refused(
         "RouteRoadsidePose(*name)",
         "RouteRoadsidePose(**name)",
         "ElapsedTimeCondition(-1.0, acs.ComparisonRule.LESS_THAN, label='x')",
-        # A type error is Codon's to report, not this pass's.
+        # A type error is ty's to report, not this pass's.
         "ElapsedTimeCondition('soon', label='x')",
         "ElapsedTimeCondition(1.0, 2.0, 3.0, 4.0, label='x')",
         # A value of the wrong type raises ValueError in the constructor, but
-        # Codon reports the mismatch better ("expected a float").
+        # ty reports the mismatch better.
         "acs.RouteProgressCondition('near', label='x')",
         "acs.RouteLanePose(anchor=3)",
         "RouteRoadsidePose(side=1)",
@@ -351,55 +350,6 @@ def test_every_listed_class_is_importable() -> None:
     for dotted in LITERAL_CHECKED:
         module, name = dotted.rsplit(".", 1)
         assert isinstance(getattr(importlib.import_module(module), name), type)
-
-
-# ---------------------------------------------------------------------------
-# Hints for Codon's bare messages (#603)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("message", "hint"),
-    [
-        ("unsupported class decorator", "choose the class with an if/elif chain"),
-        ("async not yet supported", "make it a plain `def`"),
-        (
-            "'Bag[List[int]]' object has no attribute '__bool__'",
-            "`len(x) > 0` for a container",
-        ),
-        ("'Helper' object has no attribute '__bool__'", "`x is not None`"),
-        (
-            "'Tuple[int,int]' object has no attribute '__bool__'",
-            "Codon gives no tuple a truth value",
-        ),
-    ],
-)
-def test_a_bare_codon_message_gets_its_hint(message: str, hint: str) -> None:
-    (out,) = _variadic_hints([Diagnostic(message)])
-    assert out.message.startswith(message + ": ")
-    assert hint in out.message
-
-
-def test_a_bound_method_truth_is_left_to_its_own_hint() -> None:
-    message = "'flag(XScenario)' object has no attribute '__bool__'"
-    (out,) = _variadic_hints([Diagnostic(message)])
-    assert out.message == message
-
-
-def test_a_mismatch_at_a_conditional_expression_gets_its_hint(tmp_path: Path) -> None:
-    path = tmp_path / "m.py"
-    path.write_text("x = 1\nlabel = name if flag else 3\nother: int = name\n")
-    message = "'str' does not match expected type 'int'"
-    at_ternary, elsewhere, inside = _variadic_hints(
-        [
-            Diagnostic(message, str(path), 2, 9),
-            Diagnostic(message, str(path), 3, 14),
-            Diagnostic(message, str(path), 2, 25),
-        ]
-    )
-    assert "a conditional expression (`a if c else b`)" in at_ternary.message
-    assert elsewhere.message == message
-    assert inside.message == message
 
 
 # ---------------------------------------------------------------------------

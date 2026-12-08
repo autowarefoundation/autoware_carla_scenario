@@ -26,9 +26,10 @@ moving, standing still, or moving without reaching what the scenario asked.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any, Mapping, Optional  # noqa: UP035
+from typing import Any, Optional
 
 __all__ = [
     "Failure",
@@ -154,10 +155,7 @@ class Failure:
         # Each member is read, and converted, in the order the constructor's
         # arguments were.  A false ``at`` (missing, null, 0, "") is 0.0 and a
         # false ``also_triggered`` no labels, as ``value or default`` read
-        # them, tested apart: the checked readers call this with the object
-        # json.loads() read, which Codon holds as one JSON value
-        # (``JSONValue``), and an ``or`` of it with a float or a list is
-        # neither to Codon (it refuses to iterate the list's).
+        # them, tested apart.
         condition = str(data.get("condition", ""))
         at = data.get("at")
         seconds = float(at) if at else 0.0

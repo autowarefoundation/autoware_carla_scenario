@@ -30,7 +30,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# A set, not a frozenset: Codon has none (docs/typecheck.md).
 _VALID_FIELDS = {"s", "t"}
 
 #: The points of an entity a position condition can read: its origin (the
@@ -152,7 +151,6 @@ class EntityLanePositionCondition(CompositionCondition):
         if isinstance(position, Lanelet2Pose):
             lanelet_ids.append(position.lanelet_id)
         self._lanelet_ids = lanelet_ids
-        # Not `rules or []`, which Codon cannot give one type.
         rule_list: list[ScalarComparisonRule] = []
         if rules:
             rule_list = rules
@@ -460,7 +458,6 @@ def _on_a_driving_lane(pose: CarlaWorldPose) -> bool:
         return True
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     carla_map: carla.Map = held
     found = _driving_lane_at(
         carla_map, (pose.x, pose.y), pose.z, int(carla.LaneType.Driving)

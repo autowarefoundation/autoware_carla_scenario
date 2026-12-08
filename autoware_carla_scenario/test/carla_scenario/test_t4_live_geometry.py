@@ -2,11 +2,10 @@
 
 ``_old_yaw_rotations`` and ``_old_t4_points`` below are ``t4_scene/live.py``'s
 ``_yaw_rotations()`` and ``_t4_points()`` as they were before they moved into
-the library check, copied verbatim but for their names.  What
+their own module, copied verbatim but for their names.  What
 ``t4_scene.live`` re-exports now must return the same arrays -- values, shapes
 and dtypes, NaN and infinity included -- and raise the same errors, for any
-input.  The only change in the code is the annotations (``np.ndarray`` of a
-shape and dtype for ``npt.NDArray``, which Codon's numpy lacks).
+input.  The only change in the code is the annotations.
 """
 
 from __future__ import annotations
@@ -19,9 +18,6 @@ import pytest
 
 from autoware_carla_scenario.t4_scene import _live_geometry, live
 from autoware_carla_scenario.t4_settings import t4_lidar_points
-from autoware_carla_scenario.typecheck.library import CHECKED, EXCLUDED
-
-_MODULE = "autoware_carla_scenario.t4_scene._live_geometry"
 
 
 # -- the oracle: t4_scene/live.py's functions as they were ---------------------
@@ -89,14 +85,6 @@ def _random_poses(rng: np.random.Generator, n: int) -> npt.NDArray[np.float64]:
 
 
 # -- the manifest and the re-exports -----------------------------------------------
-
-
-def test_the_module_is_checked_and_live_stays_excluded() -> None:
-    assert _MODULE in CHECKED
-    assert _MODULE not in EXCLUDED
-    reason = EXCLUDED["autoware_carla_scenario.t4_scene.live"]
-    assert "t4_scene._live_geometry" in reason
-    assert "re-exports" in reason
 
 
 def test_live_re_exports_the_moved_names() -> None:

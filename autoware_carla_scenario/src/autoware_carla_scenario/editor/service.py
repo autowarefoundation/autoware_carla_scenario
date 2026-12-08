@@ -36,6 +36,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    cast,
     get_args,
 )
 
@@ -48,6 +49,7 @@ from ..authoring.models import (
     ConstraintNode,
     EgoDriver,
     Entity,
+    EntityKind,
     GoalSpec,
     LaneletMode,
     LaneletSlot,
@@ -181,7 +183,7 @@ class StaleDraftError(Exception):
 
 
 #: How many of a draft's latest saves, and of drafts, the editor remembers the
-#: writers of: the checked editor.revisions's (#2355).  _WRITER_DRAFTS is read
+#: writers of: editor.revisions's (#2355).  _WRITER_DRAFTS is read
 #: at each save, _WRITER_HISTORY when the service is built.
 _WRITER_HISTORY = WRITER_HISTORY
 _WRITER_DRAFTS = WRITER_DRAFTS
@@ -1523,7 +1525,7 @@ class EditorService:
         entity = Entity(
             id=entity_id,
             # The blueprint follows from the kind; `Entity` fills it in.
-            kind=kind,  # type: ignore[arg-type]
+            kind=cast(EntityKind, kind),
             title="Ego" if kind == "ego" else entity_id.upper(),
             spawn=SpawnSpec(lanelet_id=document.entities[0].spawn.lanelet_id)
             if document.entities
@@ -1592,7 +1594,7 @@ class EditorService:
         if entity.kind == "ego" and "driven_by" in form:
             driven_by = str(form["driven_by"])
             if driven_by in get_args(EgoDriver):
-                entity.driven_by = driven_by  # type: ignore[assignment]
+                entity.driven_by = cast(EgoDriver, driven_by)
 
         self._update_goal(entity, form)
 
@@ -1700,7 +1702,7 @@ class EditorService:
             raise EditorError(f"Unknown lanelet mode {mode!r}.")
         slot = self.require_slot(document, slot_key)
         choice = slot.attach()
-        choice.mode = mode  # type: ignore[assignment]
+        choice.mode = cast(LaneletMode, mode)
         if mode == "derived" and choice.binding is None:
             choice.binding = BindingRef(type="matched")
         return slot.owner_id
@@ -2298,7 +2300,7 @@ def _optional_int(raw: Any, label: str) -> Optional[int]:
 def _as_float(raw: Any, label: str, fallback: float) -> float:
     """Return *raw* as a float, or raise a user-facing error.
 
-    The parsing and its messages are the checked editor.form_values' (#2386).
+    The parsing and its messages are editor.form_values' (#2386).
     """
     try:
         return float_field(str(raw).strip(), repr(raw), label, fallback)
@@ -2309,7 +2311,7 @@ def _as_float(raw: Any, label: str, fallback: float) -> float:
 def as_int(raw: Any, label: str, fallback: int) -> int:
     """Return *raw* as an int, or raise a user-facing error.
 
-    The parsing and its message are the checked editor.form_values' (#2386).
+    The parsing and its message are editor.form_values' (#2386).
     """
     try:
         return int_field(str(raw).strip(), repr(raw), label, fallback)

@@ -155,7 +155,6 @@ class TrafficSignalCondition(BaseCondition):
                 return None
             self._cached_actor_ids = resolved
             fresh = True
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         actor_ids: set[int] = self._cached_actor_ids
         match_count, mismatches = self._match(world, actor_ids)
 
@@ -169,7 +168,6 @@ class TrafficSignalCondition(BaseCondition):
                 self._cached_actor_ids = None
                 self._last_mismatch = None
                 return None
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             reresolved: set[int] = resolved
             self._cached_actor_ids = reresolved
             actor_ids = reresolved

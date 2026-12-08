@@ -5,7 +5,7 @@ from __future__ import annotations
 import enum
 import math
 import threading
-from typing import Any, ClassVar, Optional, Union
+from typing import Any, ClassVar, Optional, Union, cast
 
 import typesafe_carla.carla as carla
 
@@ -134,8 +134,7 @@ def _measured(
     speeds: Optional[_Speeds], impact: Optional[ImpactMeasurement]
 ) -> tuple[Optional[_Speeds], Optional[ImpactMeasurement]]:
     """The speeds and the impact as :meth:`CollisionCondition._measure_event`
-    returns them: through a function, so Codon types each as the Optional
-    it is."""
+    returns them."""
     return (speeds, impact)
 
 
@@ -555,7 +554,6 @@ class CollisionCondition(BaseCondition):
         on_event = event.ego
         if on_event is None:
             return _measured(None, None)
-        # Annotated, so Codon unwraps its Optional (docs/typecheck.md).
         ego: "carla.Actor" = on_event
         other = event.other
         tick = self._tick_before(event.frame)
@@ -641,7 +639,6 @@ class CollisionCondition(BaseCondition):
         on_sensor = self._ego
         if on_sensor is None:
             return
-        # Annotated, so Codon unwraps its Optional (docs/typecheck.md).
         ego: "carla.Actor" = on_sensor
         try:
             snapshot = world.get_snapshot()
@@ -713,8 +710,6 @@ class CollisionCondition(BaseCondition):
             # The ego under any of its role names (canonical_role_name).
             target: str = self._target
             return _role_name(other) == canonical_role_name(target)
-        # Not attributes.get(), which Codon's dict needs a default of the
-        # value type for.
         attributes = other.attributes
         base_type = attributes["base_type"] if "base_type" in attributes else ""
         return self._target_type.matches(other.type_id, base_type)
@@ -748,7 +743,6 @@ class CollisionCondition(BaseCondition):
             if self._target_type is not CollisionTargetType.ANY:
                 return
         else:
-            # Annotated, so Codon unwraps its Optional (docs/typecheck.md).
             actor: "carla.Actor" = other
             if not self._wanted(actor):
                 return
@@ -805,7 +799,9 @@ class CollisionCondition(BaseCondition):
         *generation* is the listener's (:meth:`_on_collision`).
         """
         if hasattr(data, "as_collision"):
-            self._on_collision(data.as_collision(), generation)
+            self._on_collision(
+                cast("carla.SensorData", data).as_collision(), generation
+            )
         else:
             self._on_collision(data, generation)
 
@@ -964,7 +960,6 @@ class CollisionCondition(BaseCondition):
         self._closed = True
         if self._sensor is None:
             return
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         sensor: "carla.Actor" = self._sensor
         self._sensor = None
         if self._listening:

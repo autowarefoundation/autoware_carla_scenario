@@ -45,8 +45,8 @@ from scipy.interpolate import CubicSpline
 from scipy.optimize import least_squares
 from scipy.special import expit
 
-# The chain's settings, which the library check compiles from their own module;
-# every name of it is re-exported here, where it has always been imported from.
+# The chain's settings, from their own module; every name of it is
+# re-exported here, where it has always been imported from.
 from .autoware_lateral_config import (
     LATERAL_CONTROLLERS,
     TRAJECTORY_OPTIMIZERS,
@@ -66,7 +66,7 @@ from .control import (
 from .geometry import Pose, Trajectory
 
 # The MPC's table lookup and curvature, and the TSO's kinematic model, RK4
-# step and Jacobians are the checked driver._autoware_lateral_numerics's,
+# step and Jacobians are driver._autoware_lateral_numerics's,
 # re-exported here under their old names.
 from ._autoware_lateral_numerics import _curvature as _curvature
 from ._autoware_lateral_numerics import _tso_f as _tso_f
@@ -75,7 +75,7 @@ from ._autoware_lateral_numerics import _tso_step_jac as _tso_step_jac
 from ._autoware_lateral_numerics import _zoh_interp as _zoh_interp
 
 # The TSO's stage poses and previous solution at this cycle's stages, and the
-# MPC stop handling's look ahead of the nearest point, are the checked
+# MPC stop handling's look ahead of the nearest point, are
 # driver._autoware_lateral_samples's, re-exported here under their old names.
 from ._autoware_lateral_samples import _previous_at as _previous_at
 from ._autoware_lateral_samples import (

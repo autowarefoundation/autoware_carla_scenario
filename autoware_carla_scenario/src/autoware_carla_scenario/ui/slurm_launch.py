@@ -18,7 +18,6 @@ says why, and the viewer offers the local launcher only.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
@@ -44,7 +43,6 @@ from ..slurm.manifest import (
     sbatch_timed_out,
 )
 from ..slurm.queue import ACTIVE_STATES, squeue_states
-from ..slurm.records import JsonMembers
 
 # SIGKILLs a submitting process's group: the ``scenario`` it ran, the ``uv
 # run`` in front of it and the sbatch or checks it started.
@@ -56,12 +54,12 @@ from .case_paths import session_order
 from .runner import _tail
 from .slurm_case_state import case_state, no_job_case_state
 
-# SLURM's command-line tools are run in the checked slurm.queue (#1634):
+# SLURM's command-line tools are run in slurm.queue (#1634):
 # whether SLURM is here, and its partitions, are re-exported from there.
 from ..slurm.queue import availability as availability
 from ..slurm.queue import partitions as partitions
 
-# Checked by the library check, and re-exported: what each field may hold, the
+# Re-exported: what each field may hold, the
 # overrides the options become and how the command line is put together.
 from .slurm_options import (  # noqa: F401
     _BEFORE_QUOTE,
@@ -81,8 +79,7 @@ from .slurm_options import (  # noqa: F401
     parse_count,
 )
 
-# The options and the command line, imported by name: Codon imports no module
-# as a value (docs/typecheck.md).
+# The options and the command line, imported by name.
 from .slurm_options import SlurmOptions as _SlurmOptions
 from .slurm_options import build_command as _build_command
 
@@ -224,8 +221,7 @@ def _now_iso() -> str:
     when a :class:`Submission` started.
 
     ``datetime.now(timezone.utc).isoformat(timespec="seconds")``, spelled out
-    from :func:`time.gmtime`'s fields, as Codon's datetime holds no timezone
-    (no ``timezone.utc``, no aware ``now()``) and the check compiles this.
+    from :func:`time.gmtime`'s fields.
     """
     # Not a bare time.gmtime(): with no argument it reads time(NULL), the
     # coarse clock (the seconds at the last kernel tick), which can lag the
@@ -285,7 +281,7 @@ def _new_manifests(base: Path, before: set[Path]) -> list[Path]:
 
 
 #: How long the ``scenario ... --no-wait`` a submit runs may take (#1786).
-#: It expands and checks the batch before it calls sbatch -- the Codon check
+#: It expands and checks the batch before it calls sbatch -- the static check
 #: alone may take up to ``typecheck.check.DEFAULT_TIMEOUT_SECONDS`` (600 s),
 #: and ``uv run`` may sync the environment first -- so it is given minutes;
 #: past them the submit is recorded as failed (:data:`TIMED_OUT`), and the
@@ -296,8 +292,6 @@ SUBMIT_TIMEOUT_SECONDS = 1800.0
 def _joined(stdout: str | None, stderr: str | None) -> str:
     """What a process wrote: *stdout* and *stderr*, those that are not empty,
     one after the other on a line of its own."""
-    # A list of the two, not a generator of the Optional[str]s: Codon joins
-    # only str (docs/typecheck.md).
     written: list[str] = []
     if stdout:
         written.append(stdout)
@@ -398,7 +392,6 @@ def _run_submit_into(
             "refused until 600 s after the record was made. A new submit (a "
             "new batch) is taken now."
         )
-        # Typed as the function returns it: Codon's tuples do not widen.
         timed_out: int | None = TIMED_OUT
         return timed_out, f"{written}\n{reason}" if written else reason
     except BaseException:
@@ -419,8 +412,7 @@ def _submit(command: list[str], base: Path, record: Submission) -> None:
     try:
         before = set((base / "outputs").glob("*/*/slurm/manifest.json"))
         returncode, output = _run_submit(command, base)
-        # The directory the last match names, read at each match: Codon
-        # refuses an Optional variable as a loop's variable, which is a Match.
+        # The directory the last match names.
         batch_dir: str | None = None
         for match in _OUTPUTS_IN.finditer(output):
             batch_dir = match["dir"]
@@ -472,40 +464,31 @@ def start_submit(command: list[str], base: Path) -> Submission:
 _ACTIVE_STATES: tuple[str, ...] = tuple(sorted(ACTIVE_STATES))
 
 
-def _member_json(members: JsonMembers, key: str, default: str = "null") -> str:
-    """The JSON text of the member *key* of *members*, *default* when there
-    is none: what ``dict.get(key, default)`` gave of the object."""
-    return members.value_text(key) if members.has(key) else default
-
-
 @dataclass
 class CaseState:
     """A case of a batch as the viewer shows it (:func:`_case_states`): its
     ``index``; its ``label``, ``stem`` and ``case_overrides`` as the manifest
-    holds them (``[]`` for false overrides), each as its JSON text; its
-    ``state`` (ui.slurm_case_state's); and the ``message`` that says why,
-    as its JSON text.  A case whose outcome is recorded also shows its
-    result's ``elapsed_seconds`` and the ``host`` and ``job_id`` that ran
-    it, as the record holds them, and its result's ``message`` (``""``
-    when it has none).
+    holds them (``[]`` for false overrides); its ``state``
+    (ui.slurm_case_state's); and the ``message`` that says why.  A case
+    whose outcome is recorded also shows its result's ``elapsed_seconds``
+    and the ``host`` and ``job_id`` that ran it, as the record holds them,
+    and its result's ``message`` (``""`` when it has none).
 
-    The values are held as JSON text, written with the C encoder as
-    :class:`~autoware_carla_scenario.slurm.records.JsonMembers` holds a
-    value, so that :func:`batch_status` gives the viewer's API the very
-    values ``json.loads()`` read of the batch's files, of whatever type they
-    are.
+    The values are those ``json.loads()`` read of the batch's files, of
+    whatever type they are: :func:`batch_status` gives them to the viewer's
+    API as they are.
     """
 
     index: int
-    label_json: str
-    stem_json: str
-    overrides_json: str
+    label: Any
+    stem: Any
+    overrides: Any
     state: str
-    message_json: str
+    message: Any
     recorded: bool = False
-    elapsed_seconds_json: str = "null"
-    host_json: str = "null"
-    job_id_json: str = "null"
+    elapsed_seconds: Any = None
+    host: Any = None
+    job_id: Any = None
 
 
 def _case_states(
@@ -520,8 +503,6 @@ def _case_states(
         read = layout.submission_record(index)
         if read is None:
             continue  # batch_status notes it; it gave no case (#1356)
-        # Typed through a local: Codon 0.19 keeps the Optional of the read
-        # record in the tuple.
         submitted: SubmissionRecord = read
         # Chunks that are not lists give no case (task_chunks, #2767).
         for task, chunk in enumerate(submitted.task_chunks()):
@@ -538,28 +519,21 @@ def _case_states(
         index = case.index()
         record = layout.read_result(index)
         if record is not None:
-            # Typed through a local: Codon 0.19 keeps the Optional otherwise.
             outcome: CaseOutcome = record
             if stale_reason(layout, index, outcome) is not None:
                 # An earlier submission's outcome, which the last one to give
                 # the case stopped before replacing (#2247): shown as without
                 # one, where its task is, as `status` counts it.
                 record = None
-        label_json = case.value_json("label")
-        stem_json = case.value_json("stem")
-        overrides_json = case.value_json("case_overrides")
-        if not bool(json.loads(overrides_json)):
-            overrides_json = "[]"
+        label = case.get("label")
+        stem = case.get("stem")
+        overrides = case.get("case_overrides") or []
         # A result that is no object reads as an empty one, and only a
         # boolean ``passed`` as a verdict (#1718).
-        result = JsonMembers()
+        result: dict[str, Any] = {}
         errored = passed = False
         if record is not None:
-            # Annotated: Codon 0.19 refuses the call's value for the local
-            # without.
-            recorded: JsonMembers | None = record.result()
-            if recorded is not None:
-                result = recorded
+            result = record.result() or {}
             errored = record.errored
             if not errored:
                 verdict = recorded_verdict(record)
@@ -582,15 +556,14 @@ def _case_states(
             )
         elif record is None and index in given:
             sub_index, task, sub = given[index]
-            # squeue.get(sub_index), spelled out: Codon's get() of a dict of
-            # Optional values gives an Optional of an Optional.
+            # squeue.get(sub_index).
             states: dict[int, str] | None = None
             if sub_index in squeue:
                 states = squeue[sub_index]
             squeue_known = states is not None
             queued = None if states is None else states.get(task)
             task_read = layout.read_task(sub_index, task)
-            status = TaskStatus(JsonMembers()) if task_read is None else task_read
+            status = TaskStatus({}) if task_read is None else task_read
             job_id = sub.job_text()
             # Only what case_state's branch reads of the status; a task file
             # that holds no JSON object reads as no status at all (#1630).
@@ -620,28 +593,19 @@ def _case_states(
             out.append(
                 CaseState(
                     index,
-                    label_json,
-                    stem_json,
-                    overrides_json,
+                    label,
+                    stem,
+                    overrides,
                     state,
-                    _member_json(result, "message", '""'),
+                    result.get("message", ""),
                     True,
-                    _member_json(result, "elapsed_seconds"),
-                    _member_json(record.members, "host"),
-                    _member_json(record.members, "job_id"),
+                    result.get("elapsed_seconds"),
+                    record.get("host"),
+                    record.get("job_id"),
                 )
             )
         else:
-            out.append(
-                CaseState(
-                    index,
-                    label_json,
-                    stem_json,
-                    overrides_json,
-                    state,
-                    json.dumps(message, ensure_ascii=False),
-                )
-            )
+            out.append(CaseState(index, label, stem, overrides, state, message))
     return out
 
 
@@ -704,7 +668,7 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         # None when they are not a list, a chunk that is not one runs no case
         # (SubmissionRecord.task_chunks, #2767).
         for task, chunk in enumerate(sub.task_chunks()):
-            status = layout.read_task(index, task) or TaskStatus(JsonMembers())
+            status = layout.read_task(index, task) or TaskStatus({})
             # Counted only when a list: a task's file a hand or another
             # version wrote may hold anything (#2767).
             done = status.get("done")
@@ -750,16 +714,16 @@ def batch_status(batch_dir: Path) -> dict[str, Any] | None:
         """The case as the viewer's API sends it, its keys in their order."""
         entry: dict[str, Any] = {
             "index": case.index,
-            "label": json.loads(case.label_json),
-            "stem": json.loads(case.stem_json),
-            "overrides": json.loads(case.overrides_json),
+            "label": case.label,
+            "stem": case.stem,
+            "overrides": case.overrides,
             "state": case.state,
-            "message": json.loads(case.message_json),
+            "message": case.message,
         }
         if case.recorded:
-            entry["elapsed_seconds"] = json.loads(case.elapsed_seconds_json)
-            entry["host"] = json.loads(case.host_json)
-            entry["job_id"] = json.loads(case.job_id_json)
+            entry["elapsed_seconds"] = case.elapsed_seconds
+            entry["host"] = case.host
+            entry["job_id"] = case.job_id
         return entry
 
     case_states = _case_states(layout, manifest, squeue)
