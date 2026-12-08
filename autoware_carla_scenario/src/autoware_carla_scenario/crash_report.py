@@ -168,6 +168,8 @@ from .crash_report_scrub import _scrub_argument as _scrub_argument
 from .crash_report_scrub import _scrub_log_assignments as _scrub_log_assignments
 from .crash_report_scrub import _scrub_log_text as _scrub_log_text
 from .crash_report_scrub import _scrub_text as _scrub_text
+from .crash_report_scrub import _STRING_PREFIXES as _STRING_PREFIXES
+from .crash_report_scrub import _string_prefix_length as _string_prefix_length
 from .crash_report_scrub import _value_end as _value_end
 from .maps.source import redacted_url
 from .slurm.settings import snapshot_environment
@@ -327,11 +329,23 @@ def _scrubbed_context(context: Mapping[str, Any]) -> dict[str, Any]:
     return sent
 
 
+def _scrub_string(text: str) -> str:
+    """*text*, a string value of an event, with its pairs named like a secret
+    filtered (:func:`_scrub_text`), and each line's secret-named
+    ``name=value`` to the next `` name=`` or the line's end
+    (:func:`_scrub_log_assignments`): a frame local holding an unquoted
+    override, ``db.password=correct horse battery``, which Hydra takes,
+    would otherwise keep all but its first word (#2937)."""
+    return "\n".join(
+        _scrub_log_assignments(line) for line in _scrub_text(text).split("\n")
+    )
+
+
 def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
     """Filter, in place, *d*'s values whose key is named like a secret
     (:func:`_named_like_a_secret`), and those of the dicts nested in it -- as
     values, or in lists and tuples -- down to *depth* levels; and the pairs
-    named like a secret in its string values (:func:`_scrub_text`).  On an
+    named like a secret in its string values (:func:`_scrub_string`).  On an
     event already serialized, so a filtered value is the text
     ``[Filtered]``, as the SDK's own scrubber writes it (#2725)."""
     if depth <= 0:
@@ -339,7 +353,7 @@ def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
     if isinstance(d, list):
         for i, v in enumerate(d):
             if isinstance(v, str):
-                d[i] = _scrub_text(v)
+                d[i] = _scrub_string(v)
             else:
                 _scrub_dict(v, depth - 1)
         return
@@ -354,7 +368,7 @@ def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
         if _named_like_a_secret(k):
             d[k] = _FILTERED
         elif isinstance(v, str):
-            d[k] = _scrub_text(v)
+            d[k] = _scrub_string(v)
         else:
             _scrub_dict(v, depth - 1)
 

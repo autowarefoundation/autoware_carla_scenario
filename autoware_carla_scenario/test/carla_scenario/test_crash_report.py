@@ -1926,6 +1926,91 @@ def test_a_secret_assignment_of_the_log_is_filtered_to_its_line_s_end(
     assert crash_report._scrub_log_text(text) == want
 
 
+@dataclass
+class _BytesCreds:
+    user: str
+    password: bytes
+    token: bytes
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        # A bytes value's `b` is no unquoted value ending at the quote.
+        (
+            repr(_BytesCreds("me", b"hunter2", b"ghp_abc123")),
+            "_BytesCreds(user='me', password=[Filtered], token=[Filtered])",
+        ),
+        ('Cfg(password=b"hunter2", n=1)', "Cfg(password=[Filtered], n=1)"),
+        # Escaped quotes inside the literal, as repr() writes them.
+        (
+            repr({"password": b'it\'s "q"', "x": 1}),
+            "{'password': [Filtered], 'x': 1}",
+        ),
+        ("Cfg(token=b'it\\'s, a', n=1)", "Cfg(token=[Filtered], n=1)"),
+        # Every string prefix, in any case.
+        (
+            "f(password=rb'a', token=BR\"b\", secret=u'c', api_key=F'd',"
+            " passwd=Rb'e', n=1)",
+            "f(password=[Filtered], token=[Filtered], secret=[Filtered],"
+            " api_key=[Filtered], passwd=[Filtered], n=1)",
+        ),
+        # Nested dicts.
+        (
+            repr({"lvl": {"api_key": b"sk-live-abc", "x": 1}}),
+            "{'lvl': {'api_key': [Filtered], 'x': 1}}",
+        ),
+        # A name that only looks like a prefix stays an unquoted value.
+        ("f(password=rbx, n=1)", "f(password=[Filtered], n=1)"),
+        ("f(lane_key=b'k')", "f(lane_key=b'k')"),
+    ],
+)
+def test_a_secret_named_bytes_or_prefixed_string_is_filtered_whole(
+    text: str, want: str
+) -> None:
+    assert crash_report._scrub_text(text) == want
+    assert "hunter2" not in crash_report._scrub_log_text(text)
+
+
+def test_a_secret_named_bytes_in_the_log_is_filtered_whole() -> None:
+    text = "got " + repr({"private_key": b"-----BEGIN KEY-----"})
+    assert crash_report._scrub_log_text(text) == "got {'private_key': [Filtered]}"
+
+
+def test_a_frame_local_holding_an_unquoted_override_is_filtered_whole() -> None:
+    """A frame local holding a Hydra override with spaces in it kept all but
+    its first word (#2937 fixed only contexts, sys.argv and log text)."""
+    plain = "a=b c=d url=http://x/?q=1&r=2"
+    frame_vars: dict[str, Any] = {
+        "overrides": ["scenario=foo", "db.password=correct horse battery", "x=1"],
+        "line": "db.password=correct horse battery",
+        "lines": "user=bob\npassword=a b\nnext=1",
+        "nested": {"args": ["db.password=correct horse battery"]},
+        "creds": "Creds(user='me', password='x', other=1)",
+        "plain": plain,
+    }
+    event = {
+        "exception": {
+            "values": [
+                {
+                    "type": "ValueError",
+                    "value": "x",
+                    "stacktrace": {"frames": [{"function": "f", "vars": frame_vars}]},
+                }
+            ]
+        }
+    }
+    crash_report._scrub_event(event)
+    assert frame_vars["overrides"] == ["scenario=foo", "db.password=[Filtered]", "x=1"]
+    assert frame_vars["line"] == "db.password=[Filtered]"
+    assert frame_vars["lines"] == "user=bob\npassword=[Filtered]\nnext=1"
+    assert "horse" not in json.dumps(frame_vars["nested"])
+    # A repr() pair filtered already keeps the punctuation after it.
+    assert frame_vars["creds"] == "Creds(user='me', password=[Filtered], other=1)"
+    # A string with `=` and no secret-named name is left as it is.
+    assert frame_vars["plain"] == plain
+
+
 def test_a_config_that_is_no_mapping_has_its_secret_lines_filtered() -> None:
     text = "- password: leak\n- author: kept\n"
     assert crash_report._scrubbed_config_yaml(text) == (

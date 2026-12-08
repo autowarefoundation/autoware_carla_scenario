@@ -227,7 +227,11 @@ The rule applies to:
   dict nested deeper than five levels, a dataclass, a pydantic model, an
   `argparse.Namespace`): in that `repr()`, the value of `'password': ...` or
   `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
-  the text kept;
+  the text kept -- a `bytes` or prefixed string value (`b'...'`, `rb"..."`)
+  whole;
+- a string value of a local, or in a list of them, as the log below: an
+  unquoted override such as `db.password=correct horse battery` becomes
+  `db.password=[Filtered]`, not `[Filtered] horse battery`;
 - the event's contexts (the run's overrides, such as `db.password=...`) and
   its `sys.argv`, each argument whole as `context.json` below: an unquoted
   `db.password=correct horse battery`, which Hydra takes, is no longer sent

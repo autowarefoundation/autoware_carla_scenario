@@ -60,16 +60,40 @@ def _name_is_secret(name: str) -> bool:
     return lowered in _DENYLIST or any(part in lowered for part in _DENYLIST_PARTS)
 
 
+#: The prefixes of a string literal, lowercased: ``b'...'``, ``rb'...'``.
+_STRING_PREFIXES = frozenset(("b", "r", "u", "f", "br", "rb", "fr", "rf"))
+
+
+def _string_prefix_length(text: str, start: int) -> int:
+    """The length of the prefix (``b``, ``rb``, ``u``, ... in any case) of
+    the string literal that starts at *start* of *text*, such as the
+    ``repr()`` of a ``bytes`` (``b'...'``); 0 when none starts there."""
+    n = len(text)
+    i = start
+    while i < n and i - start < 2 and text[i] in "bBrRuUfF":
+        i += 1
+    if (
+        i > start
+        and i < n
+        and text[i] in "'\""
+        and text[start:i].lower() in _STRING_PREFIXES
+    ):
+        return i - start
+    return 0
+
+
 def _value_end(text: str, start: int) -> int:
     """Where the value that starts at *start* of a ``repr()`` text ends: a
-    quoted string at its closing quote; anything else -- a number, ``None``,
+    quoted string, prefixed or not (``b'...'``, :func:`_string_prefix_length`),
+    at its closing quote; anything else -- a number, ``None``,
     ``Inner(a='b')``, ``{...}``, ``[...]`` -- at the next ``,``, closing
     bracket, quote or white space outside the brackets it opens (the quotes
     inside those skipped)."""
     n = len(text)
-    if start < n and text[start] in "'\"":
-        quote = text[start]
-        i = start + 1
+    opening = start + _string_prefix_length(text, start)
+    if opening < n and text[opening] in "'\"":
+        quote = text[opening]
+        i = opening + 1
         while i < n:
             if text[i] == "\\":
                 i += 1
@@ -263,6 +287,13 @@ def _scrub_log_assignments(line: str) -> str:
         else:
             following = _NEXT_ASSIGN.search(line, name_end)
             end = len(line) if following is None else following.start()
+            # Filtered already as a ``repr()`` pair (:func:`_scrub_text`),
+            # ``password=[Filtered], user=...)``: keep the punctuation after.
+            kept = name_end + len(_FILTERED)
+            if line.startswith(_FILTERED, name_end) and all(
+                char in ",)]} \t" for char in line[kept:end]
+            ):
+                end = kept
         out.append(line[pos:name_end])
         out.append(_FILTERED)
         pos = end
