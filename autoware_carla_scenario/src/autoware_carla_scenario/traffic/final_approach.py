@@ -6,7 +6,8 @@ on.  A path that ends a few metres before a dead end -- a route's goal next
 to the map's edge -- would get its vehicle destroyed, or (#523) held braking
 well short of its goal.  :class:`FinalApproach` drives that vehicle the rest
 of its path itself, with the controller a ``RoutingAction`` in ``follow``
-mode drives with (:class:`~autoware_carla_scenario.driver.control.TrajectoryFollower`),
+mode drives with (:class:`~autoware_carla_scenario.driver.control.TrajectoryFollower`,
+steering its rear axle along the axle's own track with its own wheelbase),
 at :data:`APPROACH_SPEED_MPS`, and stops it on the path's last point.
 """
 
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     import typesafe_carla.carla as carla
     from carla_driver_interface.geometry import Trajectory as _Plan
 
+    from ..actions._path_crossing import _SmoothPath
     from ..driver.control import TrajectoryFollower
 
 __all__ = ["APPROACH_SPEED_MPS", "FinalApproach"]
@@ -138,6 +140,8 @@ class FinalApproach:
     _actor: "carla.Actor"
     _path: ResolvedTrajectory
     _follower: "TrajectoryFollower"
+    _rig_offset: float
+    _rear_track: "_SmoothPath"
     _here: float
     _stop: bool
     _waits_for: int
@@ -158,7 +162,12 @@ class FinalApproach:
         stop: bool = True,
         speed: float = APPROACH_SPEED_MPS,
     ) -> None:
+        from ..actions._trajectory_run import (  # noqa: PLC0415
+            FOLLOW_MIN_LOOKAHEAD_M,
+            rear_axle_track,
+        )
         from ..driver.control import ControlConfig, TrajectoryFollower  # noqa: PLC0415
+        from ..driver.observation import rear_axle_offset, wheelbase  # noqa: PLC0415
         from ..utils.powertrain import ChaosPowertrain  # noqa: PLC0415
 
         xs = [start.x]
@@ -180,9 +189,27 @@ class FinalApproach:
             yaws.append(None)
         self._actor = actor
         self._path = ResolvedTrajectory(xs, ys, zs, yaws)
-        # The MKZ's throttle floor, as a FOLLOW run uses: a crawl needs it.
+        # Steered as a FOLLOW run steers (actions._trajectory_run): its rear
+        # axle along the axle's own track, with its own wheelbase -- from its
+        # origin, with the default 2.8 m, an 11 m bus turning out of its
+        # junction ran 1.2 m off its path (#3116) -- and pursued no nearer
+        # than a FOLLOW run's FOLLOW_MIN_LOOKAHEAD_M, a path to keep to.  The
+        # MKZ's throttle floor, as a FOLLOW run uses: a crawl needs it.
+        self._rig_offset = rear_axle_offset(actor)
+        self._rear_track = rear_axle_track(self._path, self._rig_offset)
+        base = wheelbase(actor)
+        if base is None:
+            config = ControlConfig(
+                throttle_deadband=0.25, min_lookahead_m=FOLLOW_MIN_LOOKAHEAD_M
+            )
+        else:
+            config = ControlConfig(
+                throttle_deadband=0.25,
+                wheelbase_m=base,
+                min_lookahead_m=FOLLOW_MIN_LOOKAHEAD_M,
+            )
         self._follower = TrajectoryFollower(
-            ControlConfig(throttle_deadband=0.25),
+            config,
             ChaosPowertrain.from_physics_control(
                 as_vehicle(actor).get_physics_control()
             ),
@@ -280,8 +307,9 @@ class FinalApproach:
         self._follower.follow_wheel_grip(actor)
         command = self._follower.step(
             self._plan(elapsed),
-            # The plan's frame is CARLA's with y flipped: right-handed.
-            to_local_pose(transform),
+            # The plan's frame is CARLA's with y flipped: right-handed; the
+            # pose its rear axle's, as the plan's points are (_plan).
+            to_local_pose(transform, self._rig_offset),
             math.hypot(velocity.x, velocity.y),
             dt,
             yaw_rate_rps=-math.radians(angular.z),
@@ -422,9 +450,11 @@ class FinalApproach:
 
     def _plan(self, elapsed: float) -> "_Plan":
         """The path ahead, at the speed it drives at (``speed``, or
-        :meth:`set_speed`'s), slowing onto its end where it stops there."""
-        from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+        :meth:`set_speed`'s), slowing onto its end where it stops there: the
+        rear axle's poses on its own track, as a FOLLOW run's plan is."""
         from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
+
+        from ..actions._trajectory_run import rear_axle_pose  # noqa: PLC0415
 
         path = self._path
         plan = Plan.empty()
@@ -448,9 +478,7 @@ class FinalApproach:
                 stamp_us = previous_us + 1
             plan.append(
                 stamp_us,
-                Pose.from_xyz_yaw(
-                    sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
-                ),
+                rear_axle_pose(self._rear_track, self._rig_offset, distance, sample),
             )
             previous_us = stamp_us
             distance += _STEP_M
