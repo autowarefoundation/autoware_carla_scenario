@@ -342,6 +342,97 @@ def test_a_copy_path_maps_back_to_its_original(tmp_path: Path) -> None:
     )
 
 
+def _check_mypy_at(root: Path, scratch: Path) -> set[tuple[str, str, int]]:
+    """mypy's findings of the files under *root*, and of a driver written
+    into *scratch*, as a check makes them: (code, path, line)."""
+    scratch.mkdir()
+    driver = scratch / "_acs_check_main.py"
+    driver.write_text('x: int = 1\nok = x == "s"\n')
+    mod, plain = root / "cachepkg" / "scenario.py", root / "plain.py"
+    return {
+        (f.code, f.path, f.line)
+        for f in mypy_findings(
+            [mod, plain, driver],
+            stub_root=None,
+            cwd=scratch,
+            timeout=300,
+            modules={mod: "cachepkg.scenario"},
+        )
+    }
+
+
+def test_a_finding_mypy_replays_from_its_cache_names_this_checks_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # mypy's cache is keyed by module name and replays an unchanged module's
+    # findings at the path it had when they were cached (#3137): check the
+    # same files in A, delete A, check them in B, and every finding must name
+    # B's file (and B's driver), not A's.  The driver and plain.py have no
+    # module name.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    for side in ("A", "B"):
+        (tmp_path / side / "cachepkg").mkdir(parents=True)
+        (tmp_path / side / "cachepkg" / "__init__.py").write_text("")
+        (tmp_path / side / "cachepkg" / "scenario.py").write_text(
+            'def probe(speed: float) -> bool:\n    return speed == "3"\n'
+        )
+        (tmp_path / side / "plain.py").write_text(
+            'def f(x: int) -> bool:\n    return x == "a"\n'
+        )
+    _check_mypy_at(tmp_path / "A", tmp_path / "scratch-a")
+    assert any((tmp_path / "cache" / "autoware_carla_scenario" / "mypy").iterdir())
+    shutil.rmtree(tmp_path / "A")
+    shutil.rmtree(tmp_path / "scratch-a")
+    b = tmp_path / "B"
+    assert _check_mypy_at(b, tmp_path / "scratch-b") == {
+        ("comparison-overlap", str(b / "cachepkg" / "scenario.py"), 2),
+        ("comparison-overlap", str(b / "plain.py"), 2),
+        ("comparison-overlap", str(tmp_path / "scratch-b" / "_acs_check_main.py"), 2),
+    }
+
+
+def test_a_scenario_checked_from_a_second_place_names_its_own_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #3137 through the check: the same scenario package in A and B (a second
+    # checkout, a copied template), A checked and deleted before B is.
+    old, new = _MUTANTS["always_false_comparison"]
+    source = _absolute(_SOURCE).replace(old, new)
+    package = "acs_ty_cache_twice"
+    for side in ("A", "B"):
+        (tmp_path / side / package).mkdir(parents=True)
+        (tmp_path / side / package / "__init__.py").write_text("")
+        (tmp_path / side / package / "scenario.py").write_text(source)
+
+    def check_from(side: str) -> list[tuple[str | None, int | None]]:
+        monkeypatch.syspath_prepend(str(tmp_path / side))
+        for name in [n for n in sys.modules if n.split(".")[0] == package]:
+            del sys.modules[name]
+        module = importlib.import_module(f"{package}.scenario")
+        result = typecheck_scenario(
+            module.IntersectionPassingScenario, configs.IntersectionPassingConfig
+        )
+        sys.path.remove(str(tmp_path / side))
+        return [
+            (d.path, d.line)
+            for d in result.diagnostics
+            if "[comparison-overlap]" in d.message
+        ]
+
+    try:
+        line = source.splitlines().index('        return speed == "3"') + 1
+        assert check_from("A") == [
+            (str(tmp_path / "A" / package / "scenario.py"), line)
+        ]
+        shutil.rmtree(tmp_path / "A")
+        assert check_from("B") == [
+            (str(tmp_path / "B" / package / "scenario.py"), line)
+        ]
+    finally:
+        for name in [n for n in sys.modules if n.split(".")[0] == package]:
+            del sys.modules[name]
+
+
 def _fake_mypy(
     monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str, stderr: str = ""
 ) -> None:
