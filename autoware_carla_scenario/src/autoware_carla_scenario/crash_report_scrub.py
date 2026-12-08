@@ -168,7 +168,8 @@ def _hydra_value_end(text: str, start: int, whole: bool = False) -> int:
     ``\\`` before it: Hydra reads ``{password:abc\\,def}`` as ``abc,def``,
     and a ``repr()`` writes that ``\\`` as ``\\\\``.  An interpolation,
     ``${...}``, is the value's to its first ``}``, as Hydra's grammar reads
-    it (``${x)y,z}``)."""
+    it (``${x)y,z}``), a ``\\`` before it or not (``\\${x)y,z}``): no escape
+    of Hydra's takes a ``$``."""
     n = len(text)
     if not whole:
         line_end = text.find("\n", start)
@@ -194,14 +195,15 @@ def _hydra_value_end(text: str, start: int, whole: bool = False) -> int:
                 i += 1
             elif c == quote:
                 quote = ""
-        elif i > start and text[i - 1] == "\\":
-            pass  # escaped, or after an escaped \\: the value's either way
         elif c == "$" and text[i + 1 : i + 2] == "{":
+            # Before the escapes: Hydra's escapes never take a `$`.
             closing = text.find("}", i + 2, n)
             if closing < 0:
                 i = n
                 break
             i = closing
+        elif i > start and text[i - 1] == "\\":
+            pass  # escaped, or after an escaped \\: the value's either way
         elif depth > 0 and c in "'\"":
             quote = c
         elif c in _OPENING:
@@ -231,11 +233,20 @@ _HYDRA_KEY_PUNCTUATION = frozenset("/+.$%*@?|-")
 
 def _hydra_key_unit(text: str, i: int) -> int:
     """The length of the piece of a Hydra dict key at *i* of *text*: 2 for
-    an escape (``\\(``), 1 for a key character, 0 for none.  A ``\\`` is
-    read as an escape whenever it can be, so a key is read one way only."""
+    an escape (``\\(``), 3 for one as a ``repr()`` writes it (``\\\\(``), 1
+    for a key character, 0 for none.  A ``\\`` is read as an escape whenever
+    it can be, the longer first, so a key is read one way only."""
     char = text[i]
     if char == "\\":
-        return 2 if i + 1 < len(text) and text[i + 1] in _HYDRA_ESCAPED else 1
+        size = len(text)
+        if (
+            i + 2 < size
+            and text[i + 1] == "\\"
+            and text[i + 2] != "\\"
+            and text[i + 2] in _HYDRA_ESCAPED
+        ):
+            return 3
+        return 2 if i + 1 < size and text[i + 1] in _HYDRA_ESCAPED else 1
     return 1 if _is_word(char) or char in _HYDRA_KEY_PUNCTUATION else 0
 
 
@@ -489,58 +500,28 @@ def _scrub_log_assignments(line: str) -> str:
     return "".join(out)
 
 
-def _closed_after(line: str) -> list[bool]:
-    """For each position of *line* (and its end), whether a ``}`` or ``]``
-    after it closes a bracket opened before it: the least running count of
-    the ``{``/``[`` (+1) and ``}``/``]`` (-1) from there goes below zero.
-    Read once, from the line's end, in linear time."""
-    size = len(line)
-    closed = [False] * (size + 1)
-    least = 0  # the least running count from i + 1, the empty run's 0 kept
-    for i in range(size - 1, -1, -1):
-        char = line[i]
-        step = 1 if char in "{[" else -1 if char in "}]" else 0
-        least = min(0, step + least)
-        closed[i] = least < 0
-    return closed
-
-
-def _scrub_log_text(text: str) -> str:
+def _scrub_log_text(text: str, arguments: bool = False) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
     ``name: value``, whose value runs to the end of the line -- what a run
     that logs its overrides or config would otherwise send (#2725).  A
     secret-named ``name=value`` runs to the next `` name=`` on the line, or
     its end: Hydra takes an unquoted value with spaces or commas in it, of
-    which :func:`_scrub_text` filtered only the first word (#2937).  A
-    ``name: value`` whose value :func:`_scrub_text` filtered already keeps
-    what follows it when a ``{`` or ``[`` opened before it closes after it,
-    as a Hydra dict's does (``{user: root, password: [Filtered]}`` keeps its
-    ``}``, #3102); otherwise it still runs to the line's end."""
+    which :func:`_scrub_text` filtered only the first word (#2937).  So does
+    a ``name: value`` in a Hydra dict (``{user: root, password: ...}``):
+    a value written by hand can hold a ``,`` or a ``}`` (#3102) -- but in
+    *arguments*, which :func:`_scrub_argument` filtered already as Hydra
+    reads them, one whose value is ``[Filtered]`` is kept as it is, the
+    dict's ``}`` after it too."""
     lines: list[str] = []
     for line in _scrub_text(text).split("\n"):
         line = _scrub_log_assignments(line)
-        # The brackets open before the match, counted once along the line;
-        # whether one closes after a position (_closed_after), read once.
-        depth = 0
-        counted = 0
-        closed: list[bool] = []
         for match in _LOG_NAME.finditer(line):
-            if not _log_name_is_secret(match.group(1)):
+            if arguments and line.startswith(_FILTERED, match.end()):
                 continue
-            if line.startswith(_FILTERED, match.end()):
-                for char in line[counted : match.start()]:
-                    if char in "{[":
-                        depth += 1
-                    elif char in "}]" and depth > 0:
-                        depth -= 1
-                counted = match.start()
-                if not closed:
-                    closed = _closed_after(line)
-                if depth > 0 and closed[match.end() + len(_FILTERED)]:
-                    continue
-            line = line[: match.end()] + _FILTERED
-            break
+            if _log_name_is_secret(match.group(1)):
+                line = line[: match.end()] + _FILTERED
+                break
         lines.append(line)
     return "\n".join(lines)
 

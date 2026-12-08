@@ -408,7 +408,7 @@ def _decoded_literal(text: str) -> tuple[str | bytes | bytearray | None, bool]:
     return None, False
 
 
-def _scrub_string(text: str) -> str:
+def _scrub_string(text: str, arguments: bool = False) -> str:
     """*text*, a string value of an event, scrubbed as the log is
     (:func:`_scrub_log_text`): its ``repr()`` pairs and its lines'
     ``name=value`` and ``name: value`` named like a secret filtered, an
@@ -419,15 +419,17 @@ def _scrub_string(text: str) -> str:
     read back to the ``str``, ``bytes`` or ``bytearray`` it is of, scrubbed
     -- its lines are real lines, its quotes no override's -- and written as
     its ``repr()`` again, cut short if it was.  One that cannot be read back
-    has its escaped line breaks taken as line breaks."""
+    has its escaped line breaks taken as line breaks.  *arguments*: the
+    command line's, filtered already (:func:`_scrub_log_text`)."""
     match = _LITERAL_START.match(text)
     if match is None:
-        return _scrub_log_text(text)
+        return _scrub_log_text(text, arguments)
     value, cut = _decoded_literal(text)
     if value is None:
         if "\n" in text:
-            return _scrub_log_text(text)
-        return _scrub_log_text(text.replace("\\n", "\n")).replace("\n", "\\n")
+            return _scrub_log_text(text, arguments)
+        lines = text.replace("\\n", "\n")
+        return _scrub_log_text(lines, arguments).replace("\n", "\\n")
     plain = (
         value
         if isinstance(value, str)
@@ -435,8 +437,8 @@ def _scrub_string(text: str) -> str:
     )
     if not _accounts_for(text, _written(value, plain), cut):
         # Not all of the text was read back: scrubbed as it is.
-        return _scrub_log_text(text)
-    scrubbed = _scrub_log_text(plain)
+        return _scrub_log_text(text, arguments)
+    scrubbed = _scrub_log_text(plain, arguments)
     if scrubbed == plain:
         return text
     return _written(value, scrubbed) + (_CUT if cut else "")
@@ -561,9 +563,12 @@ def _scrub_event(event: Any) -> None:
         # Each argument whole, as context.json sends it: the dict scrub
         # filtered only the first word of `db.password=correct horse` (#2937),
         # and a dict-valued override's quoted value only to its line's end
-        # (#3102); then as the string it is, as before.
+        # (#3102); then as the string it is, as before, what that filtered
+        # kept as Hydra reads it.
         extra["sys.argv"] = [
-            _scrub_string(_scrub_argument(a)) if isinstance(a, str) else a
+            _scrub_string(_scrub_argument(a), arguments=True)
+            if isinstance(a, str)
+            else a
             for a in given
         ]
     if isinstance(extra, dict) and isinstance(extra.get("message"), str):

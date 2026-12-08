@@ -1890,13 +1890,21 @@ _KEPT_HYDRA_TEXT = [
 ]
 
 
+def _logged(want: str) -> str:
+    """What the log keeps of *want*, an argument as it is sent: a
+    secret-named `name: value` runs to the line's end there, as on master."""
+    spaced = want.find(": [Filtered]")
+    return want if spaced < 0 else want[: spaced + len(": [Filtered]")]
+
+
 @pytest.mark.parametrize(("text", "want"), _HYDRA_DICT_OVERRIDES)
 def test_a_secret_key_of_a_dict_valued_override_is_filtered(
     text: str, want: str
 ) -> None:
     assert crash_report._scrub_argument(text) == want
-    assert crash_report._scrub_log_text("Overrides: " + text) == "Overrides: " + want
-    assert crash_report._scrub_log_text(text + " seed=3") == want + " seed=3"
+    logged = crash_report._scrub_log_text("Overrides: " + text)
+    assert logged == "Overrides: " + _logged(want)
+    assert crash_report._scrub_log_text(text + " seed=3") == _logged(want + " seed=3")
 
 
 @pytest.mark.parametrize("text", _KEPT_HYDRA_TEXT)
@@ -2064,23 +2072,78 @@ def test_a_dict_valued_override_is_sent_filtered() -> None:
 @pytest.mark.parametrize(
     ("text", "want"),
     [
-        # Outside a closed dict, a secret-named `name: value` still runs to the
-        # line's end.
+        # A secret-named `name: value` of the log runs to the line's end,
+        # in a dict or not: a value written by hand can hold `,`, `}`, `]`
+        # or a quote.
         ("x: 1,password: a, b", "x: 1,password: [Filtered]"),
         ("{a:1} ,password: x, y", "{a:1} ,password: [Filtered]"),
-        (
-            "{password: a, user: u} tail",
-            "{password: [Filtered], user: u} tail",
-        ),
-        # A bracket left open is no dict the pair is in.
+        ("{password: a, user: u} tail", "{password: [Filtered]"),
         ("Template { x ,password: abc, def", "Template { x ,password: [Filtered]"),
         ("[12:00 x,token: aa, bb", "[12:00 x,token: [Filtered]"),
+        (
+            "login {user: root, password: p,ss9}",
+            "login {user: root, password: [Filtered]",
+        ),
+        (
+            "login {user: root, password: ab}cd9}",
+            "login {user: root, password: [Filtered]",
+        ),
+        (
+            "login {user: root, password: hunter, 29}",
+            "login {user: root, password: [Filtered]",
+        ),
+        ("db = {host: h, password: p]q9}", "db = {host: h, password: [Filtered]"),
+        ("creds: {password: s3cr]et9]}", "creds: {password: [Filtered]"),
+        ("[user: root, password: p,ss9]", "[user: root, password: [Filtered]"),
+        ("{password: a'b, c9'}", "{password: [Filtered]"),
     ],
 )
-def test_a_logged_secret_pair_outside_a_closed_dict_runs_to_the_line_s_end(
-    text: str, want: str
-) -> None:
+def test_a_logged_secret_pair_runs_to_the_line_s_end(text: str, want: str) -> None:
     assert crash_report._scrub_log_text(text) == want
+    event: dict[str, Any] = {"extra": {"local": text}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["local"] == want
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (r"+db={password:\${x)y,SECRET}}", "+db={password:[Filtered]}"),
+        (r"+db={password:a\\${x)y,SECRET}}", "+db={password:[Filtered]}"),
+        (
+            r"+db={password:\${x]y,SECRET},user:me}",
+            "+db={password:[Filtered],user:me}",
+        ),
+        (r"+db=[{password:\${x)y,SECRET}}]", "+db=[{password:[Filtered]}]"),
+        # In an argument, the dict's `}` is kept after a spaced pair too.
+        (
+            "db={user: root, password: hunter2}",
+            "db={user: root, password: [Filtered]}",
+        ),
+    ],
+)
+def test_an_escaped_interpolation_of_an_argument_is_filtered_whole(
+    override: str, want: str
+) -> None:
+    """Hydra's escapes never take a `$`: `\\${x)y,z}` is an interpolation,
+    the value's to its first `}` (#3102)."""
+    assert crash_report._scrub_argument(override) == want
+    assert crash_report._scrubbed_context({"overrides": [override]})["overrides"] == [
+        want
+    ]
+    event: dict[str, Any] = {"extra": {"sys.argv": ["scenario", override]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == ["scenario", want]
+    assert "SECRET" not in crash_report._scrub_log_text("Overrides: " + override)
+
+
+def test_a_repr_d_escaped_key_is_filtered() -> None:
+    """A repr() writes a key's `\\(` as `\\\\(` (#3102)."""
+    text = str(["+db={\\(token:SECRET}"])
+    assert "SECRET" not in crash_report._scrub_log_text(text)
+    event: dict[str, Any] = {"extra": {"local": text}}
+    crash_report._scrub_event(event)
+    assert "SECRET" not in event["extra"]["local"]
 
 
 def test_secret_named_pairs_of_the_log_are_sent_filtered_and_written_whole(
