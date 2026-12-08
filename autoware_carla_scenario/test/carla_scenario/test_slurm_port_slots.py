@@ -20,6 +20,7 @@ from autoware_carla_scenario.slurm.port_slots import (
     PORT_SLOT_WIDTH,
     SlotPorts,
     first_slot,
+    flyte_first_slot,
     lock_name,
     slot_order,
     watchdog_argv,
@@ -63,6 +64,18 @@ def test_a_slot_names_its_ports() -> None:
 def test_first_slot(environ: dict[str, str], expected: int) -> None:
     with mock.patch("os.getpid", return_value=12345):
         assert first_slot(environ, 1000) == expected
+
+
+def test_flyte_tasks_of_one_map_start_on_different_slots() -> None:
+    """Two Flyte tasks of one map_task, in pods whose worker has the same pid,
+    start on different slots: from their index, not their pid (#3118)."""
+    with mock.patch("os.getpid", return_value=17):
+        starts = [flyte_first_slot("/mnt/acs/run-1", 0, t, 1000) for t in range(4)]
+    assert len(set(starts)) == 4
+    assert [(s - starts[0]) % 1000 for s in starts] == [0, 1, 2, 3]
+    # The same task, in another pod or a retry, starts on the same slot.
+    assert flyte_first_slot("/mnt/acs/run-1", 0, 2, 1000) == starts[2]
+    assert all(0 <= flyte_first_slot("/b", k, 7, 13) < 13 for k in range(5))
 
 
 def test_slots_are_tried_from_start_wrapping_round() -> None:
