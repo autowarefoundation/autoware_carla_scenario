@@ -71,6 +71,10 @@ class NotCondition(BaseCondition):
         self._condition = condition
         self._holds_when_pending = holds_when_pending
 
+    def prepare(self, world: "carla.World") -> None:
+        """Prepare the child (:meth:`BaseCondition.prepare`)."""
+        self._condition.prepare(world)
+
     def close(self) -> None:
         """Close the child (:meth:`BaseCondition.close`)."""
         self._condition.close()
