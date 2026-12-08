@@ -706,9 +706,10 @@ plan, `sweep_plan.json`, into the sweep directory (`hydra.sweep.dir`): each
 case's job directory and overrides. `scenario-gate` counts a planned case
 that left no gate record, no marker and no result as one that never ran, so
 a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. A sweep
-run again into the same directory (with `--resume-from` too) merges its plan
-into the one there, keeping the cases it skips. Each entry records when it
-was planned, and a marker, record or result older than that is an earlier
+run again into the same directory replaces the plan there; with
+`--resume-from` it keeps the entries of the cases it skips and, like a sweep
+without it, drops every other earlier case (#3146). Each entry records when
+it was planned, and a marker, record or result older than that is an earlier
 sweep's: a case the rerun never reached counts as never run (#2922). The
 time is the plan file's, on the file system's clock; a clock stepping back,
 or a file system whose clients set the times (NFS with skew, Lustre), can
