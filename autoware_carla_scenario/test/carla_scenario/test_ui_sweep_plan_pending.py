@@ -201,3 +201,28 @@ def test_an_earlier_sweeps_result_is_not_this_sweeps(tmp_path: Path) -> None:
     view = scanner.load_scenario(tmp_path, "multirun", DATE, TIME, 1)
     assert view is not None and view.passed is None
     assert view.message == STALE_MESSAGE
+
+
+def test_an_earlier_sweeps_coverage_is_not_this_sweeps(tmp_path: Path) -> None:
+    """A stale case's coverage file and trajectory log are the earlier
+    sweep's too: they feed neither the ODD views nor the metrics (#2922)."""
+    sweep = _session(tmp_path)
+    sweep.mkdir(parents=True)
+    job = _job(sweep, "0")
+    (job / "S_coverage.json").write_text(
+        json.dumps({"case": {"buckets": {"weather": "rain"}}}), encoding="utf-8"
+    )
+    (job / "S.trajectory.jsonl").write_text("", encoding="utf-8")
+    found = results.load_results(tmp_path, "multirun", DATE, TIME, metrics=False)
+    # Not stale yet: its coverage is read.
+    assert found[0].coverage is not None
+    old = 1_700_000_000
+    for name in ("S_result.json", "S_coverage.json", "S.trajectory.jsonl"):
+        os.utime(job / name, (old, old))
+    write_sweep_plan(sweep, [(job, ["scenario=S", "x=0"])])
+    [case] = results.load_results(tmp_path, "multirun", DATE, TIME)
+    assert case.pending
+    assert case.coverage is None and case.files is None
+    assert case.metrics == {}
+    assert results.coverage_documents([case]) == []
+    assert results.skipped_coverage([case]) == []

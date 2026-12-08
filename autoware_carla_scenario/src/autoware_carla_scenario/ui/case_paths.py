@@ -372,10 +372,7 @@ def _job_of(directory: Path, path: Path) -> Optional[int]:
 UNSTARTED_MESSAGE = "No result yet (the sweep has not run this job)"
 #: The message of a planned job whose result is older than its plan entry:
 #: an earlier sweep's into the same directory, not this one's (#2922).
-STALE_MESSAGE = (
-    "No result yet (the sweep has not run this job; "
-    "the result here is an earlier sweep's)"
-)
+STALE_MESSAGE = "No result from this sweep yet (the result here is an earlier sweep's)"
 
 
 @dataclass(frozen=True)
@@ -443,12 +440,18 @@ def stale_result(path: Path, planned: Optional[PlannedCase]) -> bool:
         return False
 
 
-def _job_indices(directory: Path, session_type: str) -> list[int]:
+def _job_indices(
+    directory: Path,
+    session_type: str,
+    planned: Optional[dict[int, PlannedCase]] = None,
+) -> list[int]:
     """The case indices of a multirun or single session in *directory*: a
     multirun session's jobs (:func:`_job_of`) and those its sweep plan lists
     that never started (:func:`unstarted_jobs`, #3147); a single run's one
     case, 0, when the directory holds one (:func:`_only_case`), none
-    otherwise, as the session list and the session page list it (#2667)."""
+    otherwise, as the session list and the session page list it (#2667).
+    *planned* is the session's :func:`planned_jobs`, read here when not
+    given."""
     if session_type != "multirun":
         return [0] if _only_case(directory) is not None else []
     indices: list[int] = []
@@ -462,7 +465,9 @@ def _job_indices(directory: Path, session_type: str) -> list[int]:
         index = _job_of(directory, p)
         if index is not None:
             indices.append(index)
-    indices.extend(unstarted_jobs(directory, planned_jobs(directory)))
+    if planned is None:
+        planned = planned_jobs(directory)
+    indices.extend(unstarted_jobs(directory, planned))
     return sorted(indices)
 
 

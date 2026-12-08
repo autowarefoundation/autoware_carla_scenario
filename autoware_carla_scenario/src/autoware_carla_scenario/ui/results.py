@@ -413,7 +413,7 @@ def session_scenarios(base: Path, session_type: str, date: str, time: str) -> se
         return set()
     out: set[str] = set()
     planned = planned_jobs(directory) if session_type == "multirun" else {}
-    for index in _job_indices(directory, session_type):
+    for index in _job_indices(directory, session_type, planned):
         job = _job(base, directory, session_type, date, time, index)
         overrides = _case_overrides(job, planned.get(index))
         label = _override_label(overrides)
@@ -474,7 +474,7 @@ def load_results(
         planned = planned_jobs(directory) if session_type == "multirun" else {}
         unstarted = set(unstarted_jobs(directory, planned))
         jobs: list[tuple[int, list[str]]] = []
-        for index in _job_indices(directory, session_type):
+        for index in _job_indices(directory, session_type, planned):
             job = _job(base, directory, session_type, date, time, index)
             jobs.append((index, _case_overrides(job, planned.get(index))))
         # A case is told apart from the others by its sweep's overrides, not
@@ -486,6 +486,7 @@ def load_results(
             files = case_files(base, session_type, date, time, index)
             document = _own_json(files.result) if files else None
             message = ""
+            stale = False
             plan = planned.get(index)
             if index in unstarted:
                 # Planned, never started: no directory (#3147).
@@ -494,6 +495,7 @@ def load_results(
                 # An earlier sweep's result, not this one's (#2922).
                 document = None
                 message = STALE_MESSAGE
+                stale = True
             # No result to read yet (a job still running, or one that
             # crashed): pending, as the session pages count it
             # (cases.has_result), not an error (#2543).
@@ -502,6 +504,10 @@ def load_results(
             label = _override_label(overrides) or (
                 display_text(files.stem) if files else "unknown"
             )
+            if stale:
+                # None of the earlier sweep's files is this case's: neither
+                # its coverage (the ODD views) nor its trajectory's metrics.
+                files = None
             out.append(
                 CaseResult(
                     index=index,
