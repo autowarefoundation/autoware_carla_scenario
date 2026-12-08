@@ -65,7 +65,11 @@ from .convert import (
     log_to_scene,
     map_of,
 )
-from ._live_geometry import _t4_points, _yaw_rotations
+
+# The level rig's rotations and the LiDAR sweep in T4's layout are the
+# checked t4_scene._live_geometry's, re-exported here under their old names.
+from ._live_geometry import _t4_points as _t4_points
+from ._live_geometry import _yaw_rotations as _yaw_rotations
 from .grid import checked_max_distance, step_frames
 from .route import RouteGraph
 
