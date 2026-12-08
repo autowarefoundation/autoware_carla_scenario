@@ -84,6 +84,7 @@ and ``traceback.txt``, such a ``name=value`` or
 
 from __future__ import annotations
 
+import ast
 import collections
 import copy
 import dataclasses
@@ -168,6 +169,8 @@ from .crash_report_scrub import _scrub_argument as _scrub_argument
 from .crash_report_scrub import _scrub_log_assignments as _scrub_log_assignments
 from .crash_report_scrub import _scrub_log_text as _scrub_log_text
 from .crash_report_scrub import _scrub_text as _scrub_text
+from .crash_report_scrub import _STRING_PREFIXES as _STRING_PREFIXES
+from .crash_report_scrub import _string_prefix_length as _string_prefix_length
 from .crash_report_scrub import _value_end as _value_end
 from .maps.source import redacted_url
 from .slurm.settings import snapshot_environment
@@ -327,11 +330,153 @@ def _scrubbed_context(context: Mapping[str, Any]) -> dict[str, Any]:
     return sent
 
 
+#: How a string value sentry-sdk wrote as a ``repr()`` starts: every frame
+#: local is one (its serializer's ``should_repr_strings``), a ``str``'s
+#: ``'...'``, a ``bytes``' ``b'...'`` or a ``bytearray``'s
+#: ``bytearray(b'...')``.
+_LITERAL_START = re.compile(r"""(?:bytearray\()?[bBuU]?(['"])""")
+
+#: What sentry-sdk ends a string it cut short with.
+_CUT = "..."
+
+#: The longest escape a cut can split (``\U0001f600``), plus one.
+_LONGEST_ESCAPE = 10
+
+#: What a cut leaves of an escape it split: a strict prefix of the
+#: ``\xhh``, ``\uhhhh`` or ``\Uhhhhhhhh`` a ``repr()`` writes, or a lone
+#: ``\``.  Only that is dropped to close a cut ``repr()`` again.
+_SPLIT_ESCAPE = re.compile(r"\\(?:x[0-9a-fA-F]?|u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})?")
+
+#: The longest text read back as a ``repr()`` (:func:`_literal_value`):
+#: parsing costs memory, and a longer one is scrubbed as it is.
+_LITERAL_LIMIT = 100_000
+
+
+def _literal_value(text: str) -> str | bytes | bytearray | None:
+    """The ``str``, ``bytes`` or ``bytearray`` whose ``repr()`` *text* is
+    exactly; ``None`` for any other text -- a literal with more after it
+    (``'x' # password=...``, which the parser takes) among them, and one
+    longer than :data:`_LITERAL_LIMIT`.  Nothing is run: only a string
+    literal, or ``bytearray(...)`` of a bytes literal, is read."""
+    if len(text) > _LITERAL_LIMIT or not text.endswith(("'", '"', ")")):
+        return None
+    try:
+        node = ast.parse(text, mode="eval").body
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return None
+    value: str | bytes | bytearray | None = None
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        value = node.value
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "bytearray"
+        and len(node.args) == 1
+        and not node.keywords
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, bytes)
+    ):
+        value = bytearray(node.args[0].value)
+    # All of the text, and nothing but the literal (no comment after it).
+    return value if value is not None and repr(value) == text else None
+
+
+def _decoded_literal(text: str) -> tuple[str | bytes | bytearray | None, bool]:
+    """The value *text*, a ``repr()`` sentry-sdk wrote (:data:`_LITERAL_START`),
+    is of, and whether sentry-sdk cut it short (:data:`_CUT`, closed again
+    here, the escape it split dropped); ``(None, False)`` if it is none."""
+    value = _literal_value(text)
+    if value is not None or not text.endswith(_CUT):
+        return value, False
+    match = _LITERAL_START.match(text)
+    if match is None:
+        return None, False
+    closing = match.group(1) + (")" if text.startswith("bytearray(") else "")
+    body = text[: -len(_CUT)]
+    # Closed already: what this scrub writes for a cut value.
+    value = _literal_value(body)
+    if value is not None:
+        return value, True
+    for cut in range(_LONGEST_ESCAPE):
+        if cut > len(body) - match.end():
+            break
+        if cut and _SPLIT_ESCAPE.fullmatch(body, len(body) - cut) is None:
+            continue
+        value = _literal_value(body[: len(body) - cut] + closing)
+        if value is not None:
+            return value, True
+    return None, False
+
+
+def _scrub_string(text: str) -> str:
+    """*text*, a string value of an event, scrubbed as the log is
+    (:func:`_scrub_log_text`): its ``repr()`` pairs and its lines'
+    ``name=value`` and ``name: value`` named like a secret filtered, an
+    unquoted override, ``db.password=correct horse battery``, which Hydra
+    takes, whole (#2937).
+
+    A frame local arrives as its ``repr()`` (:data:`_LITERAL_START`): that is
+    read back to the ``str``, ``bytes`` or ``bytearray`` it is of, scrubbed
+    -- its lines are real lines, its quotes no override's -- and written as
+    its ``repr()`` again, cut short if it was.  One that cannot be read back
+    has its escaped line breaks taken as line breaks."""
+    match = _LITERAL_START.match(text)
+    if match is None:
+        return _scrub_log_text(text)
+    value, cut = _decoded_literal(text)
+    if value is None:
+        if "\n" in text:
+            return _scrub_log_text(text)
+        return _scrub_log_text(text.replace("\\n", "\n")).replace("\n", "\\n")
+    plain = (
+        value
+        if isinstance(value, str)
+        else bytes(value).decode("ascii", "surrogateescape")
+    )
+    if not _accounts_for(text, _written(value, plain), cut):
+        # Not all of the text was read back: scrubbed as it is.
+        return _scrub_log_text(text)
+    scrubbed = _scrub_log_text(plain)
+    if scrubbed == plain:
+        return text
+    return _written(value, scrubbed) + (_CUT if cut else "")
+
+
+def _accounts_for(text: str, written: str, cut: bool) -> bool:
+    """Whether *written*, the ``repr()`` of what *text* was read back to, is
+    all of *text*: the same text, or, cut short, *text* up to its
+    :data:`_CUT` but for the escape the cut split (:func:`_decoded_literal`)."""
+    if not cut:
+        return written == text
+    if text == written + _CUT:
+        return True
+    closing = 2 if written.startswith("bytearray(") else 1
+    kept = written[:-closing]
+    body = text[: -len(_CUT)]
+    if not body.startswith(kept):
+        return False
+    return len(body) == len(kept) or (
+        _SPLIT_ESCAPE.fullmatch(body, len(kept)) is not None
+    )
+
+
+def _written(value: str | bytes | bytearray, text: str) -> str:
+    """The ``repr()`` of *text* as the type of *value*: a ``str``, or a
+    ``bytes`` or ``bytearray`` of *text* in ASCII, its other bytes as the
+    surrogates they were read back to: no word character, so a name after
+    one keeps its boundary (``b'\\xe9password=...'``)."""
+    if isinstance(value, str):
+        return repr(text)
+    if isinstance(value, bytearray):
+        return repr(bytearray(text.encode("ascii", "surrogateescape")))
+    return repr(text.encode("ascii", "surrogateescape"))
+
+
 def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
     """Filter, in place, *d*'s values whose key is named like a secret
     (:func:`_named_like_a_secret`), and those of the dicts nested in it -- as
     values, or in lists and tuples -- down to *depth* levels; and the pairs
-    named like a secret in its string values (:func:`_scrub_text`).  On an
+    named like a secret in its string values (:func:`_scrub_string`).  On an
     event already serialized, so a filtered value is the text
     ``[Filtered]``, as the SDK's own scrubber writes it (#2725)."""
     if depth <= 0:
@@ -339,7 +484,7 @@ def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
     if isinstance(d, list):
         for i, v in enumerate(d):
             if isinstance(v, str):
-                d[i] = _scrub_text(v)
+                d[i] = _scrub_string(v)
             else:
                 _scrub_dict(v, depth - 1)
         return
@@ -354,7 +499,7 @@ def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
         if _named_like_a_secret(k):
             d[k] = _FILTERED
         elif isinstance(v, str):
-            d[k] = _scrub_text(v)
+            d[k] = _scrub_string(v)
         else:
             _scrub_dict(v, depth - 1)
 
