@@ -1839,6 +1839,14 @@ _HYDRA_DICT_OVERRIDES = [
     ("db={password:'a,b',user:root}", "db={password:[Filtered],user:root}"),
     ("db={token:{a:1,b:[2,3]},user:root}", "db={token:[Filtered],user:root}"),
     ("db={password:https://u:p@h/x}", "db={password:[Filtered]}"),
+    # Hydra's escapes in an unquoted value are the value's: `abc\,def`.
+    (r"+db={password:abc\,def,user:root}", "+db={password:[Filtered],user:root}"),
+    (r"+db={password:p\}ss,user:root}", "+db={password:[Filtered],user:root}"),
+    (r"+db={password:p\]ss,user:root}", "+db={password:[Filtered],user:root}"),
+    # A dotted key is checked a part at a time, as `db.auth=` is.
+    ("+db={db.auth:x,user:y}", "+db={db.auth:[Filtered],user:y}"),
+    ("+db={db.session:x,user:y}", "+db={db.session:[Filtered],user:y}"),
+    ("+db={svc.cookie:x,user:y}", "+db={svc.cookie:[Filtered],user:y}"),
 ]
 
 #: Text a Hydra dict's unquoted ``name:`` must leave as it is: no secret
@@ -1869,6 +1877,33 @@ def test_a_dict_valued_override_without_a_secret_is_kept(text: str) -> None:
     assert crash_report._scrub_log_text(text) == text
 
 
+@pytest.mark.parametrize(
+    ("text", "leaked"),
+    [
+        (r"+db={password:abc\,LEAKdef,user:root}", "LEAKdef"),
+        (r"+db={password:p\}LEAKss,user:root}", "LEAKss"),
+        (r"+db={password:p\]LEAKss,user:root}", "LEAKss"),
+        (r"+db={password:p\{LEAKss\:x\=y\ z,user:root}", "LEAKss"),
+        ("+db={db.auth:LEAKauth,user:y}", "LEAKauth"),
+        ("+db={db.session:LEAKsid,user:y}", "LEAKsid"),
+        ("+db={svc.cookie:LEAKcookie,user:y}", "LEAKcookie"),
+    ],
+)
+def test_no_part_of_a_dict_valued_override_s_secret_is_sent(
+    text: str, leaked: str
+) -> None:
+    assert leaked not in crash_report._scrub_argument(text)
+    context = crash_report._scrubbed_context(
+        {"argv": ["scenario", text], "repro": ["scenario", text], "overrides": [text]}
+    )
+    assert leaked not in json.dumps(context)
+    event: dict[str, Any] = {"extra": {"sys.argv": ["scenario", text]}}
+    crash_report._scrub_event(event)
+    assert leaked not in json.dumps(event)
+    assert leaked not in crash_report._scrub_log_text("Overrides: " + text)
+    assert "user" in crash_report._scrub_argument(text)
+
+
 def test_a_dict_valued_override_is_sent_filtered() -> None:
     texts = [text for text, _ in _HYDRA_DICT_OVERRIDES]
     wants = [want for _, want in _HYDRA_DICT_OVERRIDES]
@@ -1891,7 +1926,7 @@ def test_a_dict_valued_override_is_sent_filtered() -> None:
 @pytest.mark.parametrize(
     ("text", "want"),
     [
-        # Outside a dict, a secret-named `name: value` still runs to the
+        # Outside a closed dict, a secret-named `name: value` still runs to the
         # line's end.
         ("x: 1,password: a, b", "x: 1,password: [Filtered]"),
         ("{a:1} ,password: x, y", "{a:1} ,password: [Filtered]"),
@@ -1899,9 +1934,12 @@ def test_a_dict_valued_override_is_sent_filtered() -> None:
             "{password: a, user: u} tail",
             "{password: [Filtered], user: u} tail",
         ),
+        # A bracket left open is no dict the pair is in.
+        ("Template { x ,password: abc, def", "Template { x ,password: [Filtered]"),
+        ("[12:00 x,token: aa, bb", "[12:00 x,token: [Filtered]"),
     ],
 )
-def test_a_log_s_name_colon_pair_is_cut_at_the_line_s_end_outside_a_dict(
+def test_a_logged_secret_pair_outside_a_closed_dict_runs_to_the_line_s_end(
     text: str, want: str
 ) -> None:
     assert crash_report._scrub_log_text(text) == want

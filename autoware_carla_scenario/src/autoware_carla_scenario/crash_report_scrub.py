@@ -138,7 +138,9 @@ def _hydra_value_end(text: str, start: int) -> int:
     anything else at the next ``,`` or closing bracket outside the brackets
     it opens, or the line's end, the white space before it kept -- Hydra
     takes an unquoted value with spaces in it (``{password: a b}``), of which
-    :func:`_value_end` would filter only the first word (#3102)."""
+    :func:`_value_end` would filter only the first word (#3102).  A
+    character after a ``\\`` is the value's, never its end: Hydra reads
+    ``{password:abc\\,def}`` as ``abc,def`` (and so ``\\}``, ``\\]``, ...)."""
     n = len(text)
     opening = start + _string_prefix_length(text, start)
     if opening < n and text[opening] in "'\"":
@@ -155,6 +157,8 @@ def _hydra_value_end(text: str, start: int) -> int:
                 quote = ""
         elif c == "\n":
             break
+        elif c == "\\":
+            i += 1  # escaped: \, \} \] ... are the value's
         elif depth > 0 and c in "'\"":
             quote = c
         elif c in _OPENING:
@@ -166,6 +170,7 @@ def _hydra_value_end(text: str, start: int) -> int:
         elif depth == 0 and c == ",":
             break
         i += 1
+    i = min(i, n)
     while i > start and text[i - 1] in " \t":
         i -= 1
     return i
@@ -176,7 +181,9 @@ def _scrub_text(text: str) -> str:
     (:func:`_name_is_secret`) in it ``[Filtered]``: a dict's
     ``'password': '...'`` (any quotes, any value) and a dataclass's or a
     call's ``token='...'`` or ``token=...``, and a Hydra dict's unquoted
-    ``{password:...}`` (:func:`_hydra_value_end`, #3102).  The SDK writes a
+    ``{password:...}``, whose key, or a ``.``-separated part of it, is
+    named like a secret (``{db.auth:...}``, :func:`_key_named_like_a_secret`,
+    :func:`_hydra_value_end`, #3102).  The SDK writes a
     value deeper than it serializes, or of a type it does not walk (a
     dataclass, a pydantic model, a ``Namespace``), as its ``repr()``
     (#2725)."""
@@ -189,7 +196,10 @@ def _scrub_text(text: str) -> str:
             continue  # inside a value filtered already
         hydra = match.group(4)
         name = match.group(2) or match.group(3) or hydra
-        if not _name_is_secret(name):
+        if hydra:
+            if not _key_named_like_a_secret(name):
+                continue
+        elif not _name_is_secret(name):
             continue
         if hydra:
             end = _hydra_value_end(text, match.end())
@@ -345,6 +355,22 @@ def _scrub_log_assignments(line: str) -> str:
     return "".join(out)
 
 
+def _closed_after(line: str) -> list[bool]:
+    """For each position of *line* (and its end), whether a ``}`` or ``]``
+    after it closes a bracket opened before it: the least running count of
+    the ``{``/``[`` (+1) and ``}``/``]`` (-1) from there goes below zero.
+    Read once, from the line's end, in linear time."""
+    size = len(line)
+    closed = [False] * (size + 1)
+    least = 0  # the least running count from i + 1, the empty run's 0 kept
+    for i in range(size - 1, -1, -1):
+        char = line[i]
+        step = 1 if char in "{[" else -1 if char in "}]" else 0
+        least = min(0, step + least)
+        closed[i] = least < 0
+    return closed
+
+
 def _scrub_log_text(text: str) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
@@ -353,15 +379,19 @@ def _scrub_log_text(text: str) -> str:
     secret-named ``name=value`` runs to the next `` name=`` on the line, or
     its end: Hydra takes an unquoted value with spaces or commas in it, of
     which :func:`_scrub_text` filtered only the first word (#2937).  A
-    ``name: value`` inside a ``{`` or ``[`` whose value :func:`_scrub_text`
-    filtered already, a Hydra dict's (``{user: root, password: [Filtered]}``),
-    keeps what follows it, the dict's ``}`` (#3102)."""
+    ``name: value`` whose value :func:`_scrub_text` filtered already inside
+    a ``{`` or ``[`` closed after it, a Hydra dict's
+    (``{user: root, password: [Filtered]}``), keeps what follows it, the
+    dict's ``}`` (#3102); one in a bracket left open still runs to the
+    line's end."""
     lines: list[str] = []
     for line in _scrub_text(text).split("\n"):
         line = _scrub_log_assignments(line)
-        # The brackets open before the match, counted once along the line.
+        # The brackets open before the match, counted once along the line;
+        # whether one closes after a position (_closed_after), read once.
         depth = 0
         counted = 0
+        closed: list[bool] = []
         for match in _LOG_NAME.finditer(line):
             if not _log_name_is_secret(match.group(1)):
                 continue
@@ -372,7 +402,9 @@ def _scrub_log_text(text: str) -> str:
                     elif char in "}]" and depth > 0:
                         depth -= 1
                 counted = match.start()
-                if depth > 0:
+                if not closed:
+                    closed = _closed_after(line)
+                if depth > 0 and closed[match.end() + len(_FILTERED)]:
                     continue
             line = line[: match.end()] + _FILTERED
             break
