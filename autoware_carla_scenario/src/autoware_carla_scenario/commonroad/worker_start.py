@@ -39,9 +39,8 @@ WORKER_SCRIPT = "commonroad-metrics-worker"
 class CommonRoadWorkerError(RuntimeError):
     """The worker could not be started, or failed to answer."""
 
-    # Codon 0.19 raises no subclass of a built-in exception without a
-    # constructor of its own (docs/typecheck.md). This one hands on what it
-    # is given, so Python builds it as RuntimeError's would: the same args,
+    # A constructor of its own that hands on what it is given, so Python
+    # builds it as RuntimeError's would: the same args,
     # message and repr for any arguments, and the same TypeError for a
     # keyword.
     def __init__(self, *args: str, **kwargs: str) -> None:
@@ -81,8 +80,6 @@ def worker_command() -> list[str]:
         return shlex.split(configured)
     script = shutil.which(WORKER_SCRIPT)
     if script:
-        # An annotated local, which Codon unwraps (docs/typecheck.md: Codon
-        # does not narrow an Optional), for a list[str].
         found: str = script
         return [found]
     project = _checkout_project()

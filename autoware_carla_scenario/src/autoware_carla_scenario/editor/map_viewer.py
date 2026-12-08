@@ -5,8 +5,8 @@ of its layers a click may land on to name a lanelet
 (:data:`LANELET_PICK_LAYERS`) and the DOM id of a lanelet field's match
 readout (:func:`picker_matches_id`).
 
-Kept apart from :mod:`.app` (which imports fastapi and pydantic) so the
-library check compiles it; :mod:`.app` re-exports every name.
+Kept apart from :mod:`.app` (which imports fastapi and pydantic);
+:mod:`.app` re-exports every name.
 """
 
 from __future__ import annotations

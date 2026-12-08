@@ -249,8 +249,7 @@ def stream_seed(seed: int, stream: int) -> int:
     :data:`~..seed.MAX_SEED`, so no stream is ``Random(s)`` for a seed *s* a
     component seeded with a run's seed itself takes (a traffic source, the
     SUMO backend) -- ``seed * 3 + stream`` was, for run ``s // 3`` (#2607).
-    An explicit integer formula, not ``hash()``, which Codon and CPython do
-    not share.
+    An explicit integer formula, not ``hash()``.
     """
     if not 0 <= stream < _STREAMS:
         raise ValueError(f"stream must be 0 to {_STREAMS - 1}, not {stream}")
@@ -272,7 +271,7 @@ def trigger_key(text: str) -> int:
 
     FNV-1a over the characters' code points, folded to 30 bits: not
     ``hash()``, which CPython salts per process (so a run would not repeat
-    from its seed) and Codon computes differently.
+    from its seed).
     """
     number = fnv1a_32(text)
     return (number ^ (number >> 30)) & (_TRIGGER_KEYS - 1)
@@ -494,8 +493,6 @@ class ImportanceSampler:
                 self.thresholds,
             )
             if command is not None:
-                # A typed local: Codon unwraps the Optional here, not in the
-                # tuple (docs/typecheck.md).
                 fires: AdversarialCommand = command
                 return adversity, fires
         return None

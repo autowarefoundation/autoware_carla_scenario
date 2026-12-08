@@ -7,8 +7,8 @@ LiDAR's blueprint attributes (those at a world's tick too,
 configuration, the check of a field's signal name (:func:`checked_signal`),
 the decimal text of an integer (:func:`_decimal`), :data:`CLOCKS`,
 :data:`PHASES` and :class:`HilsConfigError`.
-Nothing here reads YAML or a document of any shape, so the library check
-compiles it (docs/typecheck.md); :mod:`.config` uses it and re-exports it.
+Nothing here reads YAML or a document of any shape; :mod:`.config` uses it
+and re-exports it.
 """
 
 from __future__ import annotations

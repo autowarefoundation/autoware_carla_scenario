@@ -8,7 +8,7 @@ run's recorded frames are shared out among them (:mod:`.session`).
 ``docs/metrics.md`` ("CommonRoad metrics") says how to set them up.
 """
 
-# The heavy metrics' settings are the checked heavy_metrics' (#1689), which
+# The heavy metrics' settings are heavy_metrics' (#1689), which
 # commonroad.session re-exports too: the same objects, imported from where they
 # are defined.
 from ..heavy_metrics import (
@@ -27,7 +27,7 @@ from .session import (
 )
 from .worker import CommonRoadWorker
 
-# The command that starts the worker and its error are the checked
+# The command that starts the worker and its error are
 # worker_start's (#2116), which commonroad.worker re-exports too: the same
 # objects, imported from where they are defined.
 from .worker_start import WORKER_ENV, CommonRoadWorkerError, worker_command

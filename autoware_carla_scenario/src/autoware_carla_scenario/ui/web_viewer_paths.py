@@ -11,9 +11,8 @@ choice of the web viewer ``VIEWER_RERUN_WEB_VIEWER`` makes: none, a URL
 
 Split out of ``ui.recordings``, which re-exports every name moved here and
 keeps what reads the package's JSON, downloads and unpacks the package and
-calls the converter, so that the library check compiles it
-(``docs/typecheck.md``, "Checking the framework itself"); how the viewer's
-files are put in place is the checked ``ui.recording_files``' (#2124).
+calls the converter; how the viewer's files are put in place is
+``ui.recording_files``' (#2124).
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-# The recording beside a trajectory log is the checked run_outputs's rule
+# The recording beside a trajectory log is run_outputs's rule
 # (#1678), the one rerun names it with; ui.recordings re-exports both names.
 from ..run_outputs import TRAJECTORY_SUFFIX
 from ..run_outputs import recording_path as recording_path

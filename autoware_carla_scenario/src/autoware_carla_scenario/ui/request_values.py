@@ -11,9 +11,7 @@ the local and the SLURM launch paths share.
 
 Split out of ``ui.app``, which re-exports every name moved here and keeps
 what serves the requests (fastapi, starlette) and reads a session off disk
-(``_parse_ref()``, through ``ui.app._base_path()``, which tests patch), so
-that the library check compiles it (``docs/typecheck.md``, "Checking the
-framework itself").
+(``_parse_ref()``, through ``ui.app._base_path()``, which tests patch).
 """
 
 from __future__ import annotations

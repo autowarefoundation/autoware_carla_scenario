@@ -4,8 +4,7 @@ file, and its modification time and size.
 
 Split out of :mod:`~autoware_carla_scenario.editor.map_preview`, which
 re-exports every name here: that module imports the authoring models
-(pydantic), which the static check does not compile, and these never touch a
-document.
+(pydantic), and these never touch a document.
 """
 
 from __future__ import annotations
@@ -42,8 +41,7 @@ def map_roots() -> tuple[Path, ...]:
         for part in configured.split(os.pathsep)
         if part.strip()
     ]
-    # The working directory when none is set (a list, not a tuple display in
-    # an ``or``, so the check reads one type).
+    # The working directory when none is set.
     found = roots if roots else [Path.cwd().resolve()]
     found.append(map_root())
     return tuple(found)

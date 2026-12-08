@@ -5,8 +5,7 @@ them back is metadata-driven too: this module never looks at a primitive's
 ``type``, only at the kinds of fields its spec declares.
 
 The whole numbers a form posts -- a list field's items and a record list's
-row count -- are parsed by :mod:`.form_values`, which the library check
-compiles (#2135).
+row count -- are parsed by :mod:`.form_values` (#2135).
 """
 
 from __future__ import annotations

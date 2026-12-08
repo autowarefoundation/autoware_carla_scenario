@@ -2,8 +2,7 @@
 
 What :mod:`.hdmap_export` writes and reads that needs neither roadgen nor the
 file system: the file names a set holds, where each format is written, and
-:func:`map_id_for`. Kept apart so the static check compiles them
-(:mod:`.hdmap_export` itself is not checked); it re-exports every name here.
+:func:`map_id_for`. :mod:`.hdmap_export` re-exports every name here.
 """
 
 from __future__ import annotations
@@ -65,8 +64,8 @@ def map_id_for(
     """
     name = re.sub(r"[^A-Za-z0-9_.-]+", "_", map_name.rsplit("/", 1)[-1]) or "map"
     digest = hashlib.sha256(opendrive.encode())
-    # An explicit branch rather than ``provided or {}``, which the check cannot
-    # type; an empty mapping and None both add nothing.
+    # An explicit branch rather than ``provided or {}``: an empty mapping and
+    # None both add nothing.
     entries: List[Tuple[str, bytes]] = []
     if provided is not None:
         entries = sorted(provided.items())

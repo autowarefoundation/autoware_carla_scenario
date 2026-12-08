@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 # Re-exported under the names they had: the heavy metrics' settings live in
-# the checked heavy_metrics (#1689).
+# heavy_metrics (#1689).
 from ..heavy_metrics import (  # noqa: F401
     DEFAULT_METRIC_PERIODS_S,
     HEAVY_METRICS,
@@ -57,7 +57,7 @@ from .frame import read_frame
 from .map import commonroad_map
 from .worker import CommonRoadWorker, CommonRoadWorkerError, worker_command
 
-# Re-exported: the checks of a worker's answers are the checked
+# Re-exported: the checks of a worker's answers are
 # .worker_start's (#2386).
 from .worker_start import _UNKNOWN_MEASURE as _UNKNOWN_MEASURE
 from .worker_start import answer_problem, unknown_measures_problem

@@ -3,7 +3,7 @@ its stations, the distance from points to the segments of polylines, and the
 unit tangents of polylines.
 
 t4_scene.route re-exports every name here under the name it has always had
-there; this module is pure numpy, so Codon checks it.
+there; this module is pure numpy.
 """
 
 from __future__ import annotations
@@ -32,8 +32,6 @@ def _resample(
 ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
     """*points* at :data:`_STATIONS` stations of equal arc length; a degenerate
     polyline repeats its first point."""
-    # The leading 0 as an array: Codon types a list display by its first
-    # element, so [[0.0], array] does not compile.
     s = np.concatenate(
         [np.array([0.0]), np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
     )

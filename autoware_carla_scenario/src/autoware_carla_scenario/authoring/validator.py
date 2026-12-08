@@ -1554,7 +1554,7 @@ def _check_spans(out: _Collector, path: str, node: ActionNode) -> None:
 def _report(
     out: _Collector, found: "list[tuple[str, str, str]]", object_id: str
 ) -> None:
-    """Turn a checked module's ``(severity, path, message)`` triples into
+    """Turn a split-out check's ``(severity, path, message)`` triples into
     issues of *object_id*, in the order they were found."""
     for severity, where, message in found:
         if severity == "error":
@@ -2284,7 +2284,7 @@ def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
     walks them: a waypoint condition holds its entity at a vertex once its
     action has fired, so it never keeps an action from firing.
 
-    The cycles, and their messages, are the checked
+    The cycles, and their messages, are
     :func:`~.trigger_order.trigger_cycle_findings`', over the references and
     the stuck actions read off the document here.
     """
@@ -3644,7 +3644,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
 def _route_bound(anchor: Any, route: RouteSearch) -> Optional[str]:
     """``"start"`` when *anchor* is route s 0 on every match of *route*,
     ``"end"`` when it is the route's length on every match, else ``None``:
-    the checked :func:`~.route_progress_checks.route_bound`' (#2386), over
+    :func:`~.route_progress_checks.route_bound`' (#2386), over
     the anchor's text and the route's segment kinds."""
     return route_bound(
         "" if anchor is None else str(anchor),
@@ -3657,7 +3657,7 @@ def _check_route_progress_bounds(
 ) -> None:
     """Warn about a ``route_progress`` whose target lies off the route (#1385).
 
-    The warning is the checked
+    The warning is
     :func:`~.route_progress_checks.route_progress_warning`' (#2386): a
     target before the route's start or past its end, or on a bound with a
     strict rule pointing off the route, is one the rule always or never
@@ -3822,7 +3822,7 @@ def _check_signal_controllers(out: _Collector, document: ScenarioDocument) -> No
     checked against each other here, while the document is being written,
     rather than discovered as a run that timed out for no stated reason.
 
-    The groups and the controllers are checked by the checked
+    The groups and the controllers are checked by
     :func:`~.signal_checks.check_signal_table` (#2364), over plain copies of
     the document's models, and its findings reported in the order it found
     them; the actions and conditions naming a controller and a phase are

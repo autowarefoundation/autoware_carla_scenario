@@ -1,7 +1,7 @@
 """The names the editor gives the rows it adds.
 
 Kept apart from :mod:`.service` (which imports yaml, zipfile and pydantic)
-so the library check compiles it (#1727).
+(#1727).
 """
 
 from __future__ import annotations

@@ -152,8 +152,6 @@ def command_is_finite(command: Command) -> bool:
     follower, in doubles.  What a ``steer_accel`` command becomes once its
     source's settings apply is checked by :func:`command_is_applicable`.
     """
-    # Each branch names the command as its class: Codon 0.19 reads no
-    # attribute of a union (docs/typecheck.md).
     if isinstance(command, TrajectoryCommand):
         trajectory: TrajectoryCommand = command
         for point in trajectory.points:

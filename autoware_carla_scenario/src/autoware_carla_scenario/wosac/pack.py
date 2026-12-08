@@ -46,7 +46,7 @@ from .ids import checked_count
 
 # What is decided of plain values -- the tolerances and the initial state,
 # the hashes and seeds, the rollouts' count, agents and rows, the shards --
-# lives in the checked rollout_checks (docs/typecheck.md).
+# lives in rollout_checks.
 from .rollout_checks import HEADING_TOLERANCE_RAD as HEADING_TOLERANCE_RAD
 from .rollout_checks import POSITION_TOLERANCE_M as POSITION_TOLERANCE_M
 from .rollout_checks import SHARD_PREFIX as SHARD_PREFIX

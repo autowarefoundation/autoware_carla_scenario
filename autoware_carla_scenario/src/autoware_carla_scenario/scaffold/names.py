@@ -6,8 +6,8 @@ refuses as an identifier, and which names it refuses for clashing once the
 package is installed (:func:`check_package_name`) or with the package around
 the scenario (:func:`check_scenario_name`, over the names the generator reads
 off its templates and the framework's conf tree, #2364).  Kept apart from the
-generator, which imports argparse, ast, importlib.metadata and jinja2, so the
-static check compiles these rules (#1654); the generator re-exports them.  The rule that a package
+generator, which imports argparse, ast, importlib.metadata and jinja2
+(#1654); the generator re-exports them.  The rule that a package
 must not take the framework's own name is shared with the Scenario Editor's
 export (:mod:`authoring.package_names`, #1695), so the two paths agree.
 """
@@ -23,9 +23,8 @@ def _split_camel_case(raw: str) -> str:
     the ASCII upper-case letter that follows it (``fooBar9Baz`` ->
     ``foo_Bar9_Baz``).
 
-    What ``re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", raw)`` did, which Codon's re
-    (RE2) has no lookbehind or lookahead for.  The ranges are ASCII-only, as
-    the pattern's were: ``EteScenario`` gets a ``_`` before ``S``, but
+    What ``re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", raw)`` would do.  The ranges
+    are ASCII-only, as the pattern's are: ``EteScenario`` gets a ``_`` before ``S``, but
     ``ÉtéScenario`` none, ``é`` being no ASCII lower-case letter.
     """
     parts: list[str] = []
@@ -214,8 +213,8 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
 #: ``test_scaffold.py`` checks the two agree), of the framework's own
 #: companion distributions its extras pull in (``autoware-carla-scenario-rerun``
 #: of ``rerun``/``rerun-lidar``/``viewer``, ``autoware-carla-scenario-t4`` of
-#: ``t4``) and of ``typesafe-carla-toolchain`` (the Codon the static check
-#: runs, which ``typesafe-carla`` pulls in), kept as a floor under what
+#: ``t4``) and of ``typesafe-carla-toolchain`` (the Codon compiler
+#: ``typesafe-carla`` pulls in), kept as a floor under what
 #: ``scaffold.generator._dependency_distribution_names()`` reads off the
 #: installed metadata.  A scaffolded package whose distribution name is one of
 #: these replaces that distribution on ``uv pip install -e`` (or cannot be
@@ -279,7 +278,7 @@ def generated_module_names(
         if out_template.startswith(package_dir) or not out_template.endswith(".py"):
             continue
         stem = out_template.rsplit("/", 1)[-1]
-        # str.removesuffix(".py"), which Codon's str lacks.
+        # str.removesuffix(".py").
         stem = stem[: len(stem) - len(".py")]
         if "{" not in stem:
             reserved.add(stem)
@@ -390,7 +389,7 @@ def reserved_scenario_names(
         if "{" in top:
             # Named after the scenario itself, so it cannot collide.
             continue
-        # str.removesuffix(".py"), which Codon's str lacks.
+        # str.removesuffix(".py").
         if top.endswith(".py"):
             top = top[: len(top) - len(".py")]
         reserved.add(top)

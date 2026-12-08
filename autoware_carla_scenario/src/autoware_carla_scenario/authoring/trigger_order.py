@@ -7,8 +7,8 @@ the triggers' references, :func:`cycle_sets`, and the shortest path round
 one, :func:`cycle_path`), and a stored layout that draws an action level
 with, or ahead of, an action it waits on (:func:`step_order_warnings`) --
 over plain dicts and sets of action ids the validator reads off the
-document.  Kept apart from the validator, which imports pydantic, so the
-static check compiles these rules.  The validator turns the findings they
+document.  Kept apart from the validator, which imports pydantic.  The
+validator turns the findings they
 return back into its issues, in the order they are returned, and still
 walks the condition trees itself: which actions a trigger refers to, and
 which of them never fire.

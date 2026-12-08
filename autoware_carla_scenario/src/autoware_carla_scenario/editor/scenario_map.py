@@ -44,8 +44,8 @@ from ..authoring.models import (
 from ..maps import MapPaths
 from . import map_preview
 
-# The places it gathers are plain values and live in map_places, which the
-# library check compiles; they are re-exported here under their old names.
+# The places it gathers are plain values and live in map_places; they are
+# re-exported here under their old names.
 from .map_places import MapAreaView as MapAreaView
 from .map_places import MapPoint as MapPoint
 from .map_places import MapView as MapView

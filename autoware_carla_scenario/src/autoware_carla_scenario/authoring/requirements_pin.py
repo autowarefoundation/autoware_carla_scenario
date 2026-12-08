@@ -5,8 +5,7 @@ writes the directory: the PEP 503 normalised form of a distribution name, the
 distribution a bare direct reference (a path or URL with no name on it)
 points at, and the rewrite of ``uv export``'s requirements that names each
 git or path source by the version of the wheel built for it.  Nothing here
-touches a file, a process or the network, so the library check compiles it
-(docs/typecheck.md); :mod:`.wheelhouse` uses it.
+touches a file, a process or the network; :mod:`.wheelhouse` uses it.
 """
 
 from __future__ import annotations

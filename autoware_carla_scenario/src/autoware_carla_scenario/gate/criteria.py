@@ -84,7 +84,7 @@ def _number(value: float) -> str:
 
 def _wider(value: float) -> list[str]:
     """*value* to ever more significant digits, past :func:`_number`'s four
-    (each spec spelled out: Codon's f-strings take no nested width)."""
+    (each spec spelled out)."""
     return [
         f"{value:.6g}",
         f"{value:.8g}",
@@ -292,7 +292,6 @@ def _case_coverage(
     total = sum(counts.values())
     covered = sum(min(distinct[name], counts[name]) for name in counts)
     maps = len(counts)
-    # Typed: Codon types a returned tuple by its values, not the annotation.
     share: Optional[float] = covered / total
     return share, f"{covered} of {total} case(s) on {maps} map(s)"
 

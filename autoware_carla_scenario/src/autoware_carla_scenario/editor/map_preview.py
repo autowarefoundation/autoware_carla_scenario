@@ -38,9 +38,8 @@ from .map_roots import _is_file as _is_file
 from .map_roots import _outside_map_roots_reason as _outside_map_roots_reason
 from .map_roots import map_roots as map_roots
 
-# What a preview answers is plain values and lives in preview_results, which
-# the library check compiles (docs/typecheck.md); its names stay importable
-# from here.
+# What a preview answers is plain values and lives in preview_results; its
+# names stay importable from here.
 from .preview_results import AreaPreview as AreaPreview
 from .preview_results import MapStatus as MapStatus
 from .preview_results import PreviewResult as PreviewResult

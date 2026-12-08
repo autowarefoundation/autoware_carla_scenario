@@ -5,8 +5,7 @@ the lane-graph walk that finds the light the driving policy must obey, the
 index of which light governs which lane, and the distance along the ego's
 heading to the point a vehicle stops at for a light.  The renderer keeps what
 needs its protobuf messages (the light's state as the proto enum, the payload)
-and the ``is_at_traffic_light()`` fallback, and delegates the rest here, which
-the library check compiles (``docs/typecheck.md``).
+and the ``is_at_traffic_light()`` fallback, and delegates the rest here.
 
 Ported from ``carla_driver_interface``'s reference runtime
 (``runtime/carla_world.py`` at ``af1dcd3``, Apache-2.0) so that a policy tuned

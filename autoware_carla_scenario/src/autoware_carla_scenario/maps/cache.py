@@ -715,7 +715,6 @@ class GitMapCache:
             raw = path.read_text(encoding="utf-8")
         except OSError:
             return ""
-        # A plain `str` local: Codon types `x or ""` as an Optional.
         commit = ""
         field = _json_field(raw, "commit")
         if field is not None:
@@ -1480,7 +1479,7 @@ def _lock_file(path: Path) -> int:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with _FORK_GUARD:
-            # 0o644: Codon has no octal literal.
+            # 420 is 0o644.
             fd = os.open(key, flags, 420)
             _HELD_LOCK_FDS[fd] = 1
     except OSError as exc:
@@ -1492,9 +1491,7 @@ def _lock_file(path: Path) -> int:
         except BlockingIOError:
             logger.info("Waiting for another process to finish with %s", key)
             fcntl.flock(fd, fcntl.LOCK_EX)
-    # Two handlers, each closing the file first, where one handler tested
-    # isinstance(exc, OSError): Codon types the exception BaseException
-    # there, and would compile only the re-raise.
+    # Two handlers, each closing the file first.
     except OSError as exc:
         with _FORK_GUARD:
             _HELD_LOCK_FDS.pop(fd, 0)
@@ -1542,7 +1539,7 @@ def _forget_locks() -> None:
 
 
 if not TYPE_CHECKING:
-    # os.register_at_fork() has no model; POSIX only, like the lock.
+    # os.register_at_fork() is POSIX only, like the lock.
     if hasattr(os, "register_at_fork"):
         os.register_at_fork(
             before=_hold_fork_guard,

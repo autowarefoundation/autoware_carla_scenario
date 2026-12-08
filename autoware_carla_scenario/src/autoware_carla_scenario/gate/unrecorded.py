@@ -13,7 +13,7 @@ gate records and the runs' results (``*_result.json``) that tell a run that
 left a record from one that did not, and joins the lines of them all
 (:func:`_scan_batches`, which :mod:`.evaluate` re-exports).
 
-Free of heavy imports, so the library check compiles it (docs/typecheck.md).
+Free of heavy imports.
 """
 
 from __future__ import annotations
@@ -69,8 +69,7 @@ def _recorded_at_stem(directory: Path, entry: dict[str, Any]) -> bool:
     file stem of its own (``batch_report.is_plain_stem()``), as a batch
     writes it since #1957."""
     stem = entry.get("stem")
-    # `stem` is the str json.loads() read, so str(stem) is that str itself:
-    # Codon holds it as a JSONValue, which compares with no str.
+    # `stem` is the str json.loads() read, so str(stem) is that str itself.
     if not isinstance(stem, str):
         return False
     return _recorded_at(directory, str(stem))
@@ -82,8 +81,7 @@ def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
     only once its run had ended, wrote no gate record, and of its pending
     ones (``"pending": true``: a batch cut short never finished them); how
     many cases it has; and ``None``.  Or no names, ``0`` and why the summary
-    cannot be read, instead.  (:func:`_scan_batches` tells the one from the
-    other: a value of either type, which Codon cannot hold.)
+    cannot be read, instead.
 
     An errored case whose entry names its stem (``stem``, written since
     #1957) and has a gate record there is not counted: its run wrote one
@@ -92,8 +90,6 @@ def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
     finished it.  A summary with an entry that is no JSON object cannot be
     read, as ``batch_resume.read_resumed_batch()`` refuses it too."""
     path = directory / BATCH_RESULTS
-    # Each part of the result held in a local of its type, which Codon then
-    # gives the tuple (an Optional of no str, the str of none).
     unrecorded: list[str] = []
     unreadable: Optional[str] = None
     try:
@@ -108,8 +104,7 @@ def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
         return unrecorded, 0, unreadable
     # `x is True` is written `isinstance(x, bool) and bool(x)`, the same test
     # (bool has no subclass, and True is its one true instance: 1 and 1.0
-    # are no bool), which Codon compiles for a JSON value; and
-    # `str(x or i)` is written out, as Codon has no value of either type.
+    # are no bool); and `str(x or i)` is written out.
     for i, entry in enumerate(entries):
         # An entry counts when it errored with no record at its stem, or is
         # pending.
@@ -181,7 +176,6 @@ def _slurm_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
             record = None
         stale = False
         if record is not None:
-            # Typed through a local: Codon 0.19 keeps the Optional otherwise.
             outcome: CaseOutcome = record
             try:
                 stale = stale_reason(layout, index, outcome) is not None
@@ -390,7 +384,7 @@ def _errored_jobs(path: Path) -> list[str]:
             continue
         data = read_case_errored(marker)
         # `x is True` is written `isinstance(x, bool) and bool(x)`, the same
-        # test, which Codon compiles for a JSON value (_summary_cases()).
+        # test (_summary_cases()).
         if data is not None:
             unfinished = data.get("unfinished")
             if (
@@ -402,7 +396,7 @@ def _errored_jobs(path: Path) -> list[str]:
                 # scenario without a gate, no concern of the gate.
                 continue
         # The reason is the str json.loads() read, so str(reason) is that
-        # str itself: Codon holds it as a JSONValue.
+        # str itself.
         name = job.name
         if data is not None:
             reason = data.get("reason")

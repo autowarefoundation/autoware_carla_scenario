@@ -3,8 +3,8 @@
 Whether a number lies within the bounds a field declares
 (``exclusive_minimum``, ``minimum``, ``maximum``), how the refusal states
 them, and the ranges a Traffic/Vehicle Parameters card's means must lie in.
-Kept apart from :mod:`authoring.validator`, which imports pydantic, so the
-static check compiles these rules (#2364); the validator reads the bounds off
+Kept apart from :mod:`authoring.validator`, which imports pydantic (#2364);
+the validator reads the bounds off
 a field's spec and reports what these return.
 """
 
@@ -51,8 +51,7 @@ def bound_text(is_int: bool, bound: float) -> str:
 
 
 def _is_whole(value: float) -> bool:
-    """``value.is_integer()``, which Codon's float lacks: a finite value with
-    no fractional part."""
+    """Whether *value* is finite and has no fractional part."""
     return math.isfinite(value) and math.floor(value) == value
 
 

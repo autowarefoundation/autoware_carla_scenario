@@ -254,10 +254,9 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
 
     # CARLA versions differ in what physics control exposes, and a vehicle
     # blueprint without wheel data is not an error worth aborting a scenario for.
-    # One `except` per exception: Codon takes no tuple (docs/typecheck.md).
     try:
         if TYPE_CHECKING:
-            # Codon's CARLA API has the physics control on a carla.Vehicle only.
+            # typesafe_carla has the physics control on a carla.Vehicle only.
             physics = actor.as_vehicle().get_physics_control()
         else:
             physics = actor.get_physics_control()
@@ -397,7 +396,6 @@ def _axle_offset(
 ) -> float:
     """The mean forward offset (m) from *transform*'s origin of points in world
     metres: an axle's, from its wheels."""
-    # Each row's components passed one by one: Codon unpacks no array (`*row`).
     local = (
         to_local_pose(transform)
         .inverse()
@@ -520,7 +518,7 @@ def _observation_at(
     angular_rig = rotation.T @ angular_local
     linear_rig = rotation.T @ linear_local
     if rear_axle_offset_m != 0.0:
-        # w x (d, 0, 0) = (0, w_z * d, -w_y * d), written out for Codon.
+        # w x (d, 0, 0) = (0, w_z * d, -w_y * d).
         linear_rig = linear_rig + np.array(
             [
                 0.0,
@@ -1112,8 +1110,7 @@ def route_reference_trajectory(
         return Trajectory.empty()
     deltas = np.diff(points[:, :2], axis=0)
     yaws = np.arctan2(deltas[:, 1], deltas[:, 0]) if len(deltas) else np.zeros(1)
-    # The last yaw as a one-element array: Codon appends an array of the same
-    # dimensions only.
+    # The last yaw repeated for the last point.
     yaws = np.append(yaws, yaws[-1:])[: len(points)]
     return Trajectory(
         [start_us + index * step_us for index in range(len(points))],

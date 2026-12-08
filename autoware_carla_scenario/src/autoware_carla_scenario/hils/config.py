@@ -47,8 +47,7 @@ refused too instead of becoming ``False``.
 What needs no YAML and no value of any shape -- :class:`SensorSpec`, the
 checks of a LiDAR's attributes and of a field's signal name, :data:`CLOCKS`,
 :data:`PHASES` and :class:`HilsConfigError` -- lives in :mod:`.sensor_spec`,
-which the static check compiles (docs/typecheck.md); it is re-exported here,
-as is the checked :mod:`~autoware_carla_scenario.value_text`'s
+and is re-exported here, as is :mod:`~autoware_carla_scenario.value_text`'s
 :func:`~autoware_carla_scenario.value_text.huge_integer`.
 """
 
@@ -400,7 +399,7 @@ def _text(value: Any, where: str, *, number: bool = False) -> str:
     )
 
 
-#: How an error shows an integer too long for ``repr()``: the checked
+#: How an error shows an integer too long for ``repr()``:
 #: value_text's (#1704).
 _huge = huge_integer
 
@@ -542,7 +541,7 @@ def _port(value: Any, where: str) -> int:
     return value
 
 
-#: That a field's signal is one of SIGNALS: the checked hils.sensor_spec's
+#: That a field's signal is one of SIGNALS: hils.sensor_spec's
 #: (#1704).
 _signal = checked_signal
 

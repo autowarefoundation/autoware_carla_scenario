@@ -10,8 +10,7 @@ how an unpacked copy of the web viewer replaces the one already in the cache
 
 Split out of ``ui.recordings`` (#2124), which re-exports every name moved
 here and keeps ``_cached_recording()``, the path of that name under its own
-``_cache_root()``, so that the library check compiles it
-(``docs/typecheck.md``, "Checking the framework itself").
+``_cache_root()``.
 """
 
 from __future__ import annotations

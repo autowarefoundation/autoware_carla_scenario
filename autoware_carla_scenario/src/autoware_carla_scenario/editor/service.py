@@ -183,7 +183,7 @@ class StaleDraftError(Exception):
 
 
 #: How many of a draft's latest saves, and of drafts, the editor remembers the
-#: writers of: the checked editor.revisions's (#2355).  _WRITER_DRAFTS is read
+#: writers of: editor.revisions's (#2355).  _WRITER_DRAFTS is read
 #: at each save, _WRITER_HISTORY when the service is built.
 _WRITER_HISTORY = WRITER_HISTORY
 _WRITER_DRAFTS = WRITER_DRAFTS
@@ -2300,7 +2300,7 @@ def _optional_int(raw: Any, label: str) -> Optional[int]:
 def _as_float(raw: Any, label: str, fallback: float) -> float:
     """Return *raw* as a float, or raise a user-facing error.
 
-    The parsing and its messages are the checked editor.form_values' (#2386).
+    The parsing and its messages are editor.form_values' (#2386).
     """
     try:
         return float_field(str(raw).strip(), repr(raw), label, fallback)
@@ -2311,7 +2311,7 @@ def _as_float(raw: Any, label: str, fallback: float) -> float:
 def as_int(raw: Any, label: str, fallback: int) -> int:
     """Return *raw* as an int, or raise a user-facing error.
 
-    The parsing and its message are the checked editor.form_values' (#2386).
+    The parsing and its message are editor.form_values' (#2386).
     """
     try:
         return int_field(str(raw).strip(), repr(raw), label, fallback)

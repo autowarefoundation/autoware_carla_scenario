@@ -493,8 +493,6 @@ class ControlConfig:
                 sets one to a value outside its domain, or names an unknown
                 :attr:`longitudinal_controller`.
         """
-        # Imported here: the Codon check does not compile this method, and Codon's
-        # dataclasses has no fields() (docs/typecheck.md).
         from dataclasses import fields  # noqa: PLC0415
 
         from ..seed import check_whole_number  # noqa: PLC0415
@@ -621,7 +619,6 @@ def _config_number(key: str, value: Any) -> float:
     Raises:
         ValueError: naming *key*.
     """
-    # Imported here: the Codon check does not compile this function.
     from ..value_text import shown  # noqa: PLC0415
 
     if isinstance(value, bool) or isinstance(value, str):
@@ -1173,8 +1170,7 @@ class TrajectoryFollower:
         negative behind) pure pursuit steers from -- a vehicle's rear axle
         where the pose given is its centre (CARLA's origin); the speed is
         still tracked at the pose."""
-        # A ControlConfig is always true, so this is `config or ControlConfig()`,
-        # which Codon cannot type (one side Optional, the other not).
+        # A ControlConfig is always true, so this is `config or ControlConfig()`.
         if config is None:
             config = ControlConfig()
         if not math.isfinite(pursuit_origin_m):

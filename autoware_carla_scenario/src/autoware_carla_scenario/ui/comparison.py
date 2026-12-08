@@ -6,9 +6,7 @@ The cases come as :class:`ComparedCase` records, which ``ui.results`` builds
 from what a case left on disk (``CaseResult.compared()``): the buckets it was
 drawn in and the key it is matched by -- its overrides, else the ODD values it
 was drawn at -- are read off its coverage document (JSON of any type) there.
-Split out of ``ui.results``, which re-exports what it used of it, so that the
-library check compiles the comparison (``docs/typecheck.md``, "Checking the
-framework itself").
+Split out of ``ui.results``, which re-exports what it used of it.
 """
 
 from __future__ import annotations
@@ -82,8 +80,7 @@ def override_key(scenario: str, overrides: list[str]) -> Optional[str]:
 
 
 def _metric(label: str, more_is_better: bool | None) -> tuple[str, bool | None]:
-    """A metric's entry of :data:`METRICS` (a function, so that Codon types
-    each entry's verdict ``Optional[bool]``, ``None`` or not)."""
+    """A metric's entry of :data:`METRICS`."""
     return label, more_is_better
 
 

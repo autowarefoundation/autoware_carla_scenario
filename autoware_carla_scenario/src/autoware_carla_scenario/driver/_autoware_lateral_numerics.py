@@ -5,7 +5,7 @@ and their finite-difference Jacobians (`_tso_f()`, `_tso_rk4()`,
 `_tso_step_jac()`).
 
 driver.autoware_lateral re-exports every name here under the name it has
-always had there; this module is pure numpy, so Codon checks it.
+always had there; this module is pure numpy.
 """
 
 from __future__ import annotations

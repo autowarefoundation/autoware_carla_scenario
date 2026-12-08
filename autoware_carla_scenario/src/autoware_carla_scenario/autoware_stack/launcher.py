@@ -87,9 +87,7 @@ class AutowareStackError(RuntimeError):
 #: drives the clock in a scenario, so the poses and routes it stamps carry
 #: simulation time like everything else it talks to.
 if TYPE_CHECKING:
-    # Codon cannot hold a dict of values of any type: the check holds an
-    # empty one of the declared type (bridge_command(), which reads it, is
-    # not compiled; typecheck/library.py).
+    # The static check sees an empty dict of the declared type.
     DEFAULT_BRIDGE_PARAMETERS: Mapping[str, Any] = dict[str, Any]()
 else:
     DEFAULT_BRIDGE_PARAMETERS = {"use_sim_time": True}
@@ -282,12 +280,8 @@ def _start_session(
     env: Optional[Mapping[str, str]],
     stdout: Union[IO[bytes], int],
 ) -> subprocess.Popen[bytes]:
-    """*argv* started in a session of its own, its output to *stdout*.
-
-    A function of its own, called with the log file or ``DEVNULL``: Codon 0.19
-    types a conditional expression by its first branch, so one cannot choose
-    between the two.
-    """
+    """*argv* started in a session of its own, its output to *stdout* (the
+    log file or ``DEVNULL``)."""
     return subprocess.Popen(  # noqa: S603 - argv comes from the user's own config
         _dying_with_parent(argv),
         env=None if env is None else dict(env),
@@ -521,9 +515,6 @@ def _finish_topic_rates(rates: _TopicRatesRun) -> None:
     Never raises.
     """
     if TYPE_CHECKING:
-        # write_summary() reads the probe's jsonl logs into dicts of mixed
-        # value types, which Codon cannot express (typecheck/library.py:
-        # UNCALLED).
         pass
     else:
         write_summary(rates.directory, rates.summary, rates.stack)
@@ -629,9 +620,6 @@ class CommandAutowareLauncher:
         if _uses_scenario_bridge(self.argv):
             root = _bridge_root()
             if TYPE_CHECKING:
-                # bridge_command() takes the ROS parameters as
-                # `Mapping[str, Any]`, which Codon cannot express
-                # (typecheck/library.py: UNCALLED).
                 bridge = root
             else:
                 bridge = bridge_command(
@@ -828,8 +816,7 @@ def fill_placeholders(
     values["bridge_address"] = episode.bridge_address
     values["index"] = str(episode.index)
     values["name"] = _safe_name(episode.name)
-    # A hand-written scan rather than re.sub() with a callback, which Codon
-    # does not compile (typecheck/library.py checks this module).
+    # A hand-written scan for the `{name}` placeholders.
     parts: list[str] = []
     done = 0
     opening = text.find("{")

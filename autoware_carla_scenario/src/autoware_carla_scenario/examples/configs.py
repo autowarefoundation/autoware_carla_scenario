@@ -265,8 +265,6 @@ class IntersectionPassingConfig:
                     f"vehicle's settings, got {v!r}"
                 )
             try:
-                # The conditional expression, not an if statement: Codon
-                # realises only the branch the static isinstance selects.
                 npc_vehicles.append(NpcVehicleConfig(**v) if isinstance(v, dict) else v)
             except ValueError as exc:
                 # Named by its key, as a run's other refusals are (#1809).

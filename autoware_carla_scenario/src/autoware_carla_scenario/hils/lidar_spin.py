@@ -5,7 +5,7 @@ time of its own.  :func:`ray_times` says when the sensor fires each point's
 ray, :func:`steady_revolution_start` when a revolution starts, kept on the
 sensor's period, and :func:`spin_lidar_points` moves each point to where the
 sensor would have seen it then.  It needs only numpy: :mod:`.measurements`
-re-exports it beside the conversions that do not compile.
+re-exports it beside the other conversions.
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def spin_lidar_points(
     """
     # Differences first: epoch seconds do not fit a float32 (CARLA's points are).
     dt = (timestamp - np.asarray(measured, np.float64)) + np.asarray(rays, np.float64)
-    # One column at a time, in order (Codon unpacks no generator).
+    # One column at a time, in order.
     vx = motion[:, 0] * dt
     vy = motion[:, 1] * dt
     vz = motion[:, 2] * dt

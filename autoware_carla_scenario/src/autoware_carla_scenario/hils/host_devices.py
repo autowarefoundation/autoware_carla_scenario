@@ -11,9 +11,8 @@ port)::
     vehicle_can  can://vcan0?fd          -> vcan0, CAN FD
     front_camera v4l2:///dev/video10     -> /dev/video10, labelled "front_camera"
 
-Free of heavy imports (no yaml, no ansible-runner), so the library check
-compiles it (docs/typecheck.md); :mod:`.host_setup` reads the devices off a
-configuration and runs hilspy's playbooks.
+Free of heavy imports (no yaml, no ansible-runner); :mod:`.host_setup` reads
+the devices off a configuration and runs hilspy's playbooks.
 """
 
 from __future__ import annotations
@@ -51,9 +50,8 @@ class HostSetupError(Exception):
     """The setup cannot run (a device it cannot create, no ansible-runner, a
     hilspy without the playbooks)."""
 
-    # Codon 0.19 raises no subclass of a built-in exception without a
-    # constructor of its own (docs/typecheck.md). This one hands on what it
-    # is given, so Python builds it as Exception's would: the same args,
+    # A constructor of its own that hands on what it is given, so Python
+    # builds it as Exception's would: the same args,
     # message and repr for any arguments, and the same TypeError for a
     # keyword.
     def __init__(self, *args: str, **kwargs: str) -> None:

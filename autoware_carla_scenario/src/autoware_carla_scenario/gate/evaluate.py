@@ -71,8 +71,7 @@ from .criteria import (
 )
 from .record import GateRecord, read_gate_record
 
-# The scans of a set of runs are the checked gate.unrecorded's, the same
-# objects (docs/typecheck.md).
+# The scans of a set of runs are gate.unrecorded's, the same objects.
 from .unrecorded import _NAMED as _NAMED
 from .unrecorded import _RESULT_SUFFIX as _RESULT_SUFFIX
 from .unrecorded import BATCH_RESULTS as BATCH_RESULTS

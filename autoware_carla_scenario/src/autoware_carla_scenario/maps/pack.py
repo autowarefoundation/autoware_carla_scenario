@@ -36,9 +36,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-# What needs neither carla-pack-registry nor the CARLA client, which the
-# library check compiles from its own module; every name of it is re-exported
-# here, where it has always been imported from.
+# What needs neither carla-pack-registry nor the CARLA client, from its own
+# module; every name of it is re-exported here, where it has always been
+# imported from.
 from .pack_reference import _NAME as _NAME
 from .pack_reference import _REFERENCE as _REFERENCE
 from .pack_reference import _REFRESH as _REFRESH

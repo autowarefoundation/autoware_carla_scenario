@@ -1,9 +1,9 @@
 """The socket-free half of :mod:`.protocol`: its constants and message lines.
 
 :mod:`.protocol` describes the messages between a run and the HILS bridge and
-re-exports everything here; this module holds what needs no socket, so the
-library check compiles it (docs/typecheck.md) and a checked module, such as
-:mod:`~autoware_carla_scenario.actions.communication_loss`, can import it.
+re-exports everything here; this module holds what needs no socket, so a
+module such as :mod:`~autoware_carla_scenario.actions.communication_loss` can
+import it.
 """
 
 from __future__ import annotations

@@ -288,8 +288,7 @@ def _project_name(pyproject: Path) -> Optional[str]:
     A file that cannot be read or is not TOML has no name either.
     """
     # tomllib landed in 3.11, and 3.10 is still the floor of the supported
-    # range; imported here because Codon has neither (typecheck/library.py:
-    # UNCALLED).
+    # range.
     if sys.version_info >= (3, 11):
         import tomllib  # noqa: PLC0415
     else:  # pragma: no cover - only taken on 3.10
@@ -320,7 +319,6 @@ def _is_framework_project(source_root: Path) -> bool:
     if not pyproject.is_file():
         return False
     if TYPE_CHECKING:
-        # tomllib and tomli have no model (typecheck/library.py: UNCALLED).
         name: Optional[str] = None
     else:
         name = _project_name(pyproject)

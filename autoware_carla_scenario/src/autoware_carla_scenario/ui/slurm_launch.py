@@ -56,12 +56,12 @@ from .case_paths import session_order
 from .runner import _tail
 from .slurm_case_state import case_state, no_job_case_state
 
-# SLURM's command-line tools are run in the checked slurm.queue (#1634):
+# SLURM's command-line tools are run in slurm.queue (#1634):
 # whether SLURM is here, and its partitions, are re-exported from there.
 from ..slurm.queue import availability as availability
 from ..slurm.queue import partitions as partitions
 
-# Checked by the library check, and re-exported: what each field may hold, the
+# Re-exported: what each field may hold, the
 # overrides the options become and how the command line is put together.
 from .slurm_options import (  # noqa: F401
     _BEFORE_QUOTE,
@@ -81,8 +81,7 @@ from .slurm_options import (  # noqa: F401
     parse_count,
 )
 
-# The options and the command line, imported by name: Codon imports no module
-# as a value (docs/typecheck.md).
+# The options and the command line, imported by name.
 from .slurm_options import SlurmOptions as _SlurmOptions
 from .slurm_options import build_command as _build_command
 
@@ -224,8 +223,7 @@ def _now_iso() -> str:
     when a :class:`Submission` started.
 
     ``datetime.now(timezone.utc).isoformat(timespec="seconds")``, spelled out
-    from :func:`time.gmtime`'s fields, as Codon's datetime holds no timezone
-    (no ``timezone.utc``, no aware ``now()``) and the check compiles this.
+    from :func:`time.gmtime`'s fields.
     """
     # Not a bare time.gmtime(): with no argument it reads time(NULL), the
     # coarse clock (the seconds at the last kernel tick), which can lag the
@@ -285,7 +283,7 @@ def _new_manifests(base: Path, before: set[Path]) -> list[Path]:
 
 
 #: How long the ``scenario ... --no-wait`` a submit runs may take (#1786).
-#: It expands and checks the batch before it calls sbatch -- the Codon check
+#: It expands and checks the batch before it calls sbatch -- the static check
 #: alone may take up to ``typecheck.check.DEFAULT_TIMEOUT_SECONDS`` (600 s),
 #: and ``uv run`` may sync the environment first -- so it is given minutes;
 #: past them the submit is recorded as failed (:data:`TIMED_OUT`), and the
@@ -296,8 +294,6 @@ SUBMIT_TIMEOUT_SECONDS = 1800.0
 def _joined(stdout: str | None, stderr: str | None) -> str:
     """What a process wrote: *stdout* and *stderr*, those that are not empty,
     one after the other on a line of its own."""
-    # A list of the two, not a generator of the Optional[str]s: Codon joins
-    # only str (docs/typecheck.md).
     written: list[str] = []
     if stdout:
         written.append(stdout)
@@ -398,7 +394,6 @@ def _run_submit_into(
             "refused until 600 s after the record was made. A new submit (a "
             "new batch) is taken now."
         )
-        # Typed as the function returns it: Codon's tuples do not widen.
         timed_out: int | None = TIMED_OUT
         return timed_out, f"{written}\n{reason}" if written else reason
     except BaseException:
@@ -419,8 +414,7 @@ def _submit(command: list[str], base: Path, record: Submission) -> None:
     try:
         before = set((base / "outputs").glob("*/*/slurm/manifest.json"))
         returncode, output = _run_submit(command, base)
-        # The directory the last match names, read at each match: Codon
-        # refuses an Optional variable as a loop's variable, which is a Match.
+        # The directory the last match names.
         batch_dir: str | None = None
         for match in _OUTPUTS_IN.finditer(output):
             batch_dir = match["dir"]
@@ -520,8 +514,6 @@ def _case_states(
         read = layout.submission_record(index)
         if read is None:
             continue  # batch_status notes it; it gave no case (#1356)
-        # Typed through a local: Codon 0.19 keeps the Optional of the read
-        # record in the tuple.
         submitted: SubmissionRecord = read
         # Chunks that are not lists give no case (task_chunks, #2767).
         for task, chunk in enumerate(submitted.task_chunks()):
@@ -538,7 +530,6 @@ def _case_states(
         index = case.index()
         record = layout.read_result(index)
         if record is not None:
-            # Typed through a local: Codon 0.19 keeps the Optional otherwise.
             outcome: CaseOutcome = record
             if stale_reason(layout, index, outcome) is not None:
                 # An earlier submission's outcome, which the last one to give
@@ -555,8 +546,6 @@ def _case_states(
         result = JsonMembers()
         errored = passed = False
         if record is not None:
-            # Annotated: Codon 0.19 refuses the call's value for the local
-            # without.
             recorded: JsonMembers | None = record.result()
             if recorded is not None:
                 result = recorded
@@ -582,8 +571,7 @@ def _case_states(
             )
         elif record is None and index in given:
             sub_index, task, sub = given[index]
-            # squeue.get(sub_index), spelled out: Codon's get() of a dict of
-            # Optional values gives an Optional of an Optional.
+            # squeue.get(sub_index).
             states: dict[int, str] | None = None
             if sub_index in squeue:
                 states = squeue[sub_index]

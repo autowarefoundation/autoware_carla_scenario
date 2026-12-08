@@ -198,8 +198,6 @@ class DriverCameraLens:
         Raises:
             ValueError: If *mapping* holds a key this config does not define.
         """
-        # Imported here: the Codon check does not compile this method, and
-        # utils.config reads a dataclass's fields from its class (docs/typecheck.md).
         from ..utils.config import checked_options as _checked  # noqa: PLC0415
 
         values = _checked(cls, mapping)
@@ -306,8 +304,6 @@ class DriverCameraConfig:
             ValueError: If *mapping* holds a key this config does not define,
                 or a setting out of its domain.
         """
-        # Imported here: the Codon check does not compile this method, and
-        # utils.config reads a dataclass's fields from its class (docs/typecheck.md).
         from ..utils.config import (  # noqa: PLC0415
             checked_options,
             entry_id,
@@ -378,8 +374,6 @@ class DriverLidarConfig(CarlaLidarSensorConfig):
             ValueError: If *mapping* holds a key this config does not define,
                 or a setting out of its domain.
         """
-        # Imported here: the Codon check does not compile this method, and
-        # utils.config reads a dataclass's fields from its class (docs/typecheck.md).
         from ..utils.config import (  # noqa: PLC0415
             checked_options,
             entry_id,
@@ -856,8 +850,6 @@ class DriverClientConfig:
         Raises:
             ValueError: If *mapping* holds a key this config does not define.
         """
-        # Imported here: the Codon check does not compile this method, and
-        # utils.config reads a dataclass's fields from its class (docs/typecheck.md).
         from ..utils.config import checked_mapping_list  # noqa: PLC0415
         from ..utils.config import checked_str_list  # noqa: PLC0415
         from ..utils.config import checked_options as _checked  # noqa: PLC0415

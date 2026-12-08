@@ -4,7 +4,7 @@ hilspy's ``lidar:MODEL`` codec encodes one *revolution* into a sensor's
 packets, while CARLA measures the arc a LiDAR sweeps in one tick;
 :class:`LidarRevolution` adds the arcs up and hands back the points of each
 revolution.  It needs only numpy: :mod:`.measurements` re-exports it beside
-the conversions that do not compile.
+the other conversions.
 """
 
 from __future__ import annotations

@@ -14,8 +14,7 @@ names its failed cases in (:func:`_errored_case`,
 :func:`_sweep_failed_lines`, #2386).
 
 Split out of ``examples.run``, which re-exports every name here and keeps
-what needs Hydra and omegaconf, so that the library check compiles it
-(``docs/typecheck.md``, "Checking the framework itself").
+what needs Hydra and omegaconf.
 """
 
 from __future__ import annotations

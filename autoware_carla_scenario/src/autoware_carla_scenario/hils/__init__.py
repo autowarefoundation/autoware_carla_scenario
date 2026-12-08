@@ -23,7 +23,7 @@ from .config import (
     parse_config,
 )
 
-# SensorSpec and HilsConfigError are the checked hils.sensor_spec's, which
+# SensorSpec and HilsConfigError are hils.sensor_spec's, which
 # hils.config re-exports: the same objects, imported from where they are
 # defined.
 from .sensor_spec import HilsConfigError, SensorSpec

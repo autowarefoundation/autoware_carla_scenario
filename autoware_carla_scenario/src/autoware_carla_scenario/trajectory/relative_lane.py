@@ -294,8 +294,7 @@ def _neighbour(
     routing_graph: RoutingGraph, lanelet: ConstLanelet, left: bool
 ) -> Optional[ConstLanelet]:
     """The lane to the *left* (or right) of *lanelet*, lane-changeable or not."""
-    # A lanelet is always true, so this is `left(...) or adjacentLeft(...)`,
-    # which Codon cannot type (an Optional of a class with no truth value).
+    # A lanelet is always true, so this is `left(...) or adjacentLeft(...)`.
     if left:
         changeable = routing_graph.left(lanelet)
         if changeable is not None:
@@ -330,7 +329,6 @@ def shift_lanes(
     for step in range(abs(d_lane)):
         neighbour = _neighbour(routing_graph, lanelet, left)
         if neighbour is None:
-            # No sign in a format spec: Codon's parser rejects `{d_lane:+d}`.
             signed = d_lane.__format__("+d")
             raise ValueError(
                 f"d_lane={signed}: lanelet {lanelet.id} has no lane to its "

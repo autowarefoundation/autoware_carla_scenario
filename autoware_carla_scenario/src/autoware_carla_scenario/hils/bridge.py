@@ -83,7 +83,7 @@ from .config import DeviceSpec, HilsConfig, MessageSpec, SensorSpec, StepSpec
 from .link import Event, RunnerLink
 from .sensor_spec import check_lidar_tick
 
-# Re-exported: the cuts' sides and what they stop together are the checked
+# Re-exported: the cuts' sides and what they stop together are
 # .cuts' (#2386).
 from .cuts import _DIRECTION_SIDES as _DIRECTION_SIDES
 from .cuts import _SIDES as _SIDES

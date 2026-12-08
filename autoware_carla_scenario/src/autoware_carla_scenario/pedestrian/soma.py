@@ -19,8 +19,7 @@ direction, parents first, and hands the result to ``Walker.set_bones()`` as
 transforms relative to the parent.  The swing is the shortest rotation, so a
 bone's twist about its own axis stays the animation's; the hips, and with
 them where the walker stands and faces, stay the walker's.  That half lives in
-:mod:`~autoware_carla_scenario.pedestrian.skeleton` (no numpy, so Codon
-checks it).
+:mod:`~autoware_carla_scenario.pedestrian.skeleton` (no numpy).
 """
 
 from __future__ import annotations

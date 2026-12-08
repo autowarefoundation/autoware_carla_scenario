@@ -46,7 +46,7 @@ from .comparison import batch_scenarios
 from .models import RunProgress, SessionSummary
 
 # Whether a body is sent as JSON, a session's reference and the ODD attribute a
-# query names are the checked ui.request_values's (#2135), re-exported here.
+# query names are ui.request_values's (#2135), re-exported here.
 from .request_values import _attribute as _attribute
 from .request_values import _is_json_type as _is_json_type
 from .request_values import _session_ref as _session_ref
@@ -159,7 +159,7 @@ templates.env.finalize = _shown
 def _wants_page(request: Request) -> bool:
     """Whether an error is answered with a page: a request that accepts HTML
     (a browser's navigation) and is not one of the API's, whose clients read
-    its JSON error (``{"detail": ...}``): the checked
+    its JSON error (``{"detail": ...}``):
     :func:`.request_values.wants_page` (#2354), of the request's path and
     ``Accept`` header."""
     return wants_page(request.url.path, request.headers.get("accept", ""))

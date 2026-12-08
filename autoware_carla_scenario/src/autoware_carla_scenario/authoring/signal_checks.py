@@ -5,7 +5,7 @@ What :mod:`authoring.validator` checks of ``map.signal_groups`` and
 conflicts, a controller's name, phases, states and start delay, and the
 references between controllers -- over plain dataclasses the validator builds
 from the document's pydantic models.  Kept apart from the validator, which
-imports pydantic, so the static check compiles these rules (#2364).  The
+imports pydantic (#2364).  The
 validator turns the ``(severity, path, message)`` triples they return back
 into its issues, in the order they are returned, and still checks the actions
 and conditions that name a controller and a phase itself.

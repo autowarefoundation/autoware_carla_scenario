@@ -44,7 +44,7 @@ from .names import (
 )
 
 # The built-in scenarios, the framework-name rule, the framework's own
-# top-level modules and its dependencies' import names, which the checked
+# top-level modules and its dependencies' import names, which
 # scaffold.names holds with the rules that read them; re-exported here, where
 # they have always been imported from (the same objects).
 from .names import BUILTIN_SCENARIO_NAMES as BUILTIN_SCENARIO_NAMES
@@ -53,9 +53,9 @@ from .names import _DEPENDENCY_IMPORT_NAMES as _DEPENDENCY_IMPORT_NAMES
 from .names import _FRAMEWORK_TOP_LEVEL_MODULES as _FRAMEWORK_TOP_LEVEL_MODULES
 from .names import _is_framework_name as _is_framework_name
 
-# Putting a rendered package in place, which the library check compiles from
-# its own module; every name of it is re-exported here, where it has always
-# been imported from (the same objects).
+# Putting a rendered package in place, from its own module; every name of it
+# is re-exported here, where it has always been imported from (the same
+# objects).
 from .placement import _RENAME_ONTO_OCCUPIED as _RENAME_ONTO_OCCUPIED
 from .placement import PackageExistsError as PackageExistsError
 from .placement import _move_into_place as _move_into_place
@@ -215,7 +215,7 @@ def _reserved_scenario_names() -> frozenset[str]:
     :func:`_package_init_globals`.  Derived from the templates so it follows
     them.
     """
-    # The walk is the checked scaffold.names' (#2364).
+    # The walk is scaffold.names' (#2364).
     return reserved_scenario_names(
         _FILE_MANIFEST, _SCENARIO_TEMPLATE, _PACKAGE_DIR, _package_init_globals()
     )
@@ -333,7 +333,7 @@ def _check_package_name(package_name: str) -> None:
     distribution name is a dependency's replaces that dependency, and one
     named after a generated test module is shadowed by it (#2711).
 
-    The rules are the checked :func:`.names.check_package_name`'s (#2364).
+    The rules are :func:`.names.check_package_name`'s (#2364).
     """
     check_package_name(
         package_name,
@@ -385,7 +385,7 @@ def resolve_names(
     # Hydra's override grammar takes ASCII ids only, which a Python
     # identifier need not be (#1858).
     scenario = _validate_scenario_name(scenario)
-    # The refusals are the checked scaffold.names' (#2364).
+    # The refusals are scaffold.names' (#2364).
     check_scenario_name(
         scenario,
         reserved=_reserved_scenario_names(),

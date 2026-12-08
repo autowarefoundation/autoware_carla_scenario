@@ -252,8 +252,7 @@ class RelativeLanePose:
     yaw: Optional[float] = None
     #: The reference entity's ``role_name``.  An :class:`EntityRole` is
     #: accepted and stored as its string, so the pose holds one type whatever
-    #: it was built with (the static check, ``docs/typecheck.md``, needs an
-    #: attribute of one type).
+    #: it was built with.
     entity_ref: Optional[str] = None
 
     def __init__(
@@ -607,8 +606,6 @@ def placed_against_entity(
     ``anchor``).  Any other is a fixed place."""
     if isinstance(position, RelativeLanePose):
         return True
-    # Each class on its own, named as the class: Codon reads no attribute of
-    # a union (docs/typecheck.md).
     if isinstance(position, RouteLanePose):
         on_lane: RouteLanePose = position
         return on_lane.anchor is None
@@ -636,9 +633,8 @@ def _refusing_vertex_times(init: _Init) -> _Init:
     Every call written for the vertex that had a time -- a time second, a time
     and a condition, ``time=`` -- is told how it is written now instead of
     getting Python's arity error, and the signature introspection sees stays
-    ``(position, advance=None)``.  A run-time wrapper only: the static check
-    (``docs/typecheck.md``) drops the decorator and compiles ``__init__`` as
-    written, so ``inspect`` is imported here, where it is never compiled.
+    ``(position, advance=None)``.  A run-time wrapper only, so ``inspect`` is
+    imported here.
     """
     import functools  # noqa: PLC0415 -- run time only, see above
     import inspect  # noqa: PLC0415
@@ -701,10 +697,6 @@ class TrajectoryVertex:
     @_refusing_vertex_times
     def __init__(
         self,
-        # Spelled out rather than named through TrajectoryPosition: the
-        # library check (docs/typecheck.md) calls the constructor with each
-        # member of a union written whole, and with the alias's union value
-        # otherwise, which catches less.
         position: Union[
             CarlaWorldPose,
             Lanelet2Pose,
@@ -898,9 +890,7 @@ class Trajectory:
         where it lies depends on where the reference entity -- or, for a route
         pose (:data:`ROUTE_POSITIONS`), the ego on its route -- then is.
         """
-        # The classes spelled out, rather than unpacked from ROUTE_POSITIONS:
-        # the static check (docs/typecheck.md) cannot unpack a tuple of
-        # classes into isinstance().
+        # The classes spelled out, rather than unpacked from ROUTE_POSITIONS.
         return any(
             isinstance(
                 vertex.position,

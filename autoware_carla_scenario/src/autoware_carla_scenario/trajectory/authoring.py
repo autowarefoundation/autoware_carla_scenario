@@ -29,8 +29,7 @@ The parsing here is pure Python, so the editor process -- which never imports
 CARLA or lanelet2 -- can check a document with it.  Building a lanelet path
 needs the loaded map and imports it only then.  The builders that take
 values already typed -- the goal, the via lanelets, the timing and the
-lanelet path -- are :mod:`.authored`'s, which the library check compiles,
-re-exported here.
+lanelet path -- are :mod:`.authored`'s, re-exported here.
 """
 
 from __future__ import annotations

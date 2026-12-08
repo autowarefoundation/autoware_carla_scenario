@@ -5,8 +5,8 @@ beside it, falling back to :func:`_write_in_place` where the directory allows
 no new file; a write in place that fails after the file was emptied raises
 :class:`_PartialWriteError`, and :func:`_describe_os_error` is an error as
 the tool reports it.  :mod:`.detect_no_3d_model_lanelets` re-exports them
-under the names they had there (#2135): free of CARLA, YAML and argparse,
-they are compiled by the library check (docs/typecheck.md).
+under the names they had there (#2135); they are free of CARLA, YAML and
+argparse.
 """
 
 from __future__ import annotations

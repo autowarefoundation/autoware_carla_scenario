@@ -11,7 +11,7 @@ back, not a geolocation.  This is T4Scene's own encoder
 (``t4scene.protobuf._lanelet.osm_bytes``), rewritten on Lanelet2 and the standard
 library so the export needs no ``t4scene`` install.  The OSM bytes
 and their digest are t4_scene.osm's (:func:`local_meters_osm`,
-:func:`resource_digest`), which Codon checks (#2116), re-exported here.
+:func:`resource_digest`, #2116), re-exported here.
 """
 
 from __future__ import annotations

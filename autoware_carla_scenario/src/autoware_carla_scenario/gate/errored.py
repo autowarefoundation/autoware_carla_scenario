@@ -89,8 +89,7 @@ def write_case_errored(
     path = directory / CASE_ERRORED
     since: Optional[float] = None if unfinished else _unfinished_since(path)
     # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
-    # member at a time: each value is of its own type, which one dict of them
-    # all could not be in Codon (docs/typecheck.md).  The overrides, the one
+    # member at a time.  The overrides, the one
     # member that can nest, are laid out with json.dump(), which takes json's
     # encoder written in Python on every version (as write_json does): it
     # raises RecursionError a thousand levels down.  json.dumps() takes the C
@@ -191,8 +190,7 @@ def _unfinished_since(path: Path) -> Optional[float]:
     data = read_case_errored(path)
     if data is None:
         return None
-    # `x is True` written as the gate reads it (gate.unrecorded), which Codon
-    # compiles for a JSON value.
+    # `x is True` written as the gate reads it (gate.unrecorded).
     unfinished = data.get("unfinished")
     if not (isinstance(unfinished, bool) and bool(unfinished)):
         return None

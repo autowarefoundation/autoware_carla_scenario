@@ -5,8 +5,8 @@ The coding agents :mod:`.cli` can install the skills into and start
 user's request (:func:`first_prompt`), and the command line that starts the
 agent's interactive session on it (:func:`launch_command`).  Kept apart from
 :mod:`.cli`, which installs the skills with agent-skill-installer, reads their
-frontmatter with yaml and hands the process to the agent with ``os.execv()``,
-so the static check compiles these rules; :mod:`.cli` re-exports them.
+frontmatter with yaml and hands the process to the agent with ``os.execv()``;
+:mod:`.cli` re-exports them.
 """
 
 from __future__ import annotations

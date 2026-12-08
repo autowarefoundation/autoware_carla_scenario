@@ -142,8 +142,8 @@ from autoware_carla_scenario.run_dirs import (
 )
 
 # _lanelet_sweeper_requested_in_argv() and _result_json_line() are
-# run_dirs' and run_outputs', which the library check compiles, as are
-# _batch_output_dir_refusal() and _remove_if_empty() (#2306); RESULT_SUFFIX
+# run_dirs' and run_outputs', as are _batch_output_dir_refusal() and
+# _remove_if_empty() (#2306); RESULT_SUFFIX
 # and those two stay importable from here, as they were.
 from autoware_carla_scenario.run_outputs import (
     RESULT_SUFFIX,  # noqa: F401
@@ -2693,7 +2693,7 @@ def _reserve_output_dir(root: str) -> Path:
     are, so it can be handed to Hydra as an override whatever characters the
     working directory's path holds.
 
-    Reads the clock, and reserves the directory with the checked
+    Reads the clock, and reserves the directory with
     :func:`~autoware_carla_scenario.run_dirs.reserve_timestamped_dir`.
     """
     from datetime import datetime  # noqa: PLC0415
@@ -4228,8 +4228,8 @@ def build_scenario(
         raise ValueError(msg)
 
     scenario_dict = _to_dict(cfg.scenario)
-    # Compile the scenario before building anything of it: one that does not
-    # type-check is refused here, before the runner touches CARLA.
+    # Type-check the scenario before building anything of it: one that does
+    # not pass is refused here, before the runner touches CARLA.
     check_registered_scenario(scenario_name, scenario_dict, typecheck_mode(cfg))
 
     ego, spawn_pose, ground_projection = build_ego_and_spawn(cfg)

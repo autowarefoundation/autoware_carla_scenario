@@ -18,8 +18,7 @@ against that runtime sees the same numbers here.  The two subtleties worth
 keeping are documented at
 :meth:`~autoware_carla_scenario.driver.stop_lines.StopLines.governing_light` and
 :meth:`~autoware_carla_scenario.driver.stop_lines.StopLines.stop_line_points`
-(:mod:`~autoware_carla_scenario.driver.stop_lines`, which the library check
-compiles); both were derived from measurements on ``Town10HD_Opt`` upstream, and
+(:mod:`~autoware_carla_scenario.driver.stop_lines`); both were derived from measurements on ``Town10HD_Opt`` upstream, and
 re-deriving them by intuition produces a policy that brakes too late and stops
 too early.
 """

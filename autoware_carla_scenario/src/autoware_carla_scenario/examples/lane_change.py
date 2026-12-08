@@ -108,8 +108,6 @@ def lane_change_target(lanelet_id: int, direction: str) -> BaseCondition:
     end: the condition never holds.
     """
     targets = lane_change_target_lanelets(lanelet_id, direction, TARGET_LANES_AHEAD_M)
-    # Chosen by if/else: Codon does not give a conditional expression the
-    # base class's type.
     on_any: BaseCondition
     if len(targets) == 0:
         # Pending on every check: a logical NOT of a condition that always holds.

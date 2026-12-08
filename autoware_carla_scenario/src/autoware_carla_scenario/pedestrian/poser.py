@@ -6,7 +6,7 @@ the pedestrian by role, takes its skeleton over through CARLA's custom pose
 poses it one frame of bone directions at a time
 (:class:`~autoware_carla_scenario.pedestrian.skeleton.WalkerRetarget`),
 places it when the motion carries the walker too, and hands it back to its
-animation.  Numpy-free, so Codon checks it.
+animation.  Numpy-free.
 """
 
 from __future__ import annotations
