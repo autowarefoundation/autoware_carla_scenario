@@ -2782,6 +2782,25 @@ keeping mypy's diagnostics of these two codes only:</p>
 <li><strong>A <code>%</code> format Python fails on</strong> (#589): <code>"%d %d" % (x,)</code>, <code>"%d" % "s"</code>
   (<code>str-format</code>).</li>
 </ul>
+<p>mypy checks copies of the scenario's modules (or, for the library check, of
+the package), laid out by module name in the check's scratch directory, and
+the findings name the original files. Given a file in site-packages -- an
+installed scenario package or framework, as in the packed scenario image --
+mypy would take site-packages for the user's own code and stop on its
+<code>typing_extensions.py</code> and <code>mypy_extensions.py</code> ("shadows library module").
+mypy names each copy after the search path it lies under
+(<code>--explicit-package-bases</code>), as Python imports it, so a scenario package
+without <code>__init__.py</code> (a namespace package) is checked like a regular one.</p>
+<p>When mypy stops without checking anyway -- it exits with a status other than
+0 or 1, or with 1 and no located error -- the check says so with a warning
+that carries mypy's message, trimmed (the cause first, mypy's complaints about
+the CARLA stubs last), instead of reading the silence as "nothing found"
+(#3136). Causes left are a directory the check adds as a search path (one on
+<code>PYTHONPATH</code>, a plugin's) that holds its own <code>typing_extensions.py</code> or
+<code>mypy_extensions.py</code>, or a mypy that cannot read its bundled typeshed
+("perhaps typeshed is broken?"). Like a mypy that runs out of time, it is a
+warning, not an error: these two codes are what mypy adds to ty, and ty's own
+findings still decide the check.</p>
 <p>Two syntactic passes of the framework's own run on the scenario's modules
 too:</p>
 <ul>
@@ -2902,7 +2921,7 @@ and fix what the new version reports in the same change.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 16:31:27 UTC"><span class="timeago" datetime="2026-12-08T16:31:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 16:31:27 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 18:29:45 UTC"><span class="timeago" datetime="2026-12-08T18:29:45+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 18:29:45 UTC">2026-12-08</span>
   </span>
 
     
