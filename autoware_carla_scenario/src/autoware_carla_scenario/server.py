@@ -563,7 +563,18 @@ class CarlaServerManager:
         map *name* (its short name: ``load_world(name)`` loads it).
 
         Only for ``backend="mini_carla"``; takes effect at the next launch.
+
+        Raises:
+            FileNotFoundError: If *xodr_path* is not an existing file: it
+                would be linked as a dangling ``<Name>.xodr`` that mini-carla
+                lists but cannot load (#3163).
         """
+        if not Path(xodr_path).expanduser().is_file():
+            raise FileNotFoundError(
+                f"serve_map: xodr_path is not an existing file: "
+                f"{Path(xodr_path).expanduser().resolve()} (to serve as the "
+                f"map {name!r})"
+            )
         self._maps[name.split("/")[-1]] = xodr_path
 
     def _mini_carla_maps(self) -> str:
