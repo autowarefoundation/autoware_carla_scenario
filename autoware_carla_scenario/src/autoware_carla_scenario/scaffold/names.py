@@ -251,6 +251,7 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "starlette",
         "tomli",
         "tqdm",
+        "ty",
         "typesafe-carla",
         "typesafe-carla-toolchain",
         "uvicorn",

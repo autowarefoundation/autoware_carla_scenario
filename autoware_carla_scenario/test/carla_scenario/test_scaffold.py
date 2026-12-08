@@ -679,15 +679,11 @@ class TestTemplateImportShadowing:
 
         imported = _template_imported_modules()
         assert {"math", "dataclasses", "logging", "autoware_carla_scenario"} <= imported
-        # The static check's prelude imports enum into every module it compiles.
-        assert "enum" in imported
         assert "__future__" not in imported
         # tests/test_typecheck.py is outside the import package.
         assert "pytest" not in imported
 
-    @pytest.mark.parametrize(
-        "scenario", ["math", "logging", "dataclasses", "enum", "Math"]
-    )
+    @pytest.mark.parametrize("scenario", ["math", "logging", "dataclasses", "Math"])
     def test_shadowing_scenario_name_raises(self, scenario: str) -> None:
         with pytest.raises(
             ValueError,
@@ -699,7 +695,7 @@ class TestTemplateImportShadowing:
         with pytest.raises(ValueError, match="imports the module 'logging'"):
             resolve_names("logging_pkg")
 
-    @pytest.mark.parametrize("scenario", ["math", "logging", "dataclasses", "enum"])
+    @pytest.mark.parametrize("scenario", ["math", "logging", "dataclasses"])
     def test_cli_reports_cleanly(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], scenario: str
     ) -> None:
