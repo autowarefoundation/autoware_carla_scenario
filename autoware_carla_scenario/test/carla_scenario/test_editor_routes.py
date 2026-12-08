@@ -4625,6 +4625,45 @@ class TestTheJunctionEditor:
             (9999, "off")
         ]
 
+    def test_a_state_of_an_undeclared_group_survives_the_form(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A group the map does not declare is not shown, so it is kept (#3159).
+
+        It used to be dropped by any edit of the phase -- its name or its
+        duration -- because only the declared groups were rebuilt and only the
+        groupless states were carried over.
+        """
+        from autoware_carla_scenario.authoring.models import SignalStateRef
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+
+        draft = _draft(store, draft_id)
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states[0:0] = [SignalStateRef(group="south", state="yellow")]
+        phase.states.append(
+            SignalStateRef(lanelet2_regulatory_element_id=42, state="red")
+        )
+        phase.states.append(SignalStateRef(group="west", state="green"))
+        store.save(draft)
+
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "12", "state_ns": "green"},
+        )
+
+        phase = self._map(store, draft_id).traffic_signal_controllers[0].phases[0]
+        assert phase.duration_seconds == 12.0
+        assert [
+            (s.group, s.lanelet2_regulatory_element_id, s.state) for s in phase.states
+        ] == [
+            ("ns", None, "green"),
+            ("south", None, "yellow"),
+            (None, 42, "red"),
+            ("west", None, "green"),
+        ]
+
     def test_moving_a_phase_reorders_the_cycle(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:
