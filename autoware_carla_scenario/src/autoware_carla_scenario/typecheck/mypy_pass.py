@@ -162,7 +162,8 @@ def mypy_findings(
     *modules* names the module of each of *paths* it holds; mypy checks a
     copy of those under *cwd* (the module docstring says why) and the
     findings name the originals.  A path without a name (the driver, which
-    is written into *cwd* already) is checked where it is.
+    is written into *cwd* already) is checked where it is; one outside
+    *cwd* can come back at the path of the check that cached it (#3137).
 
     Raises:
         subprocess.TimeoutExpired: mypy took longer than *timeout* seconds.
