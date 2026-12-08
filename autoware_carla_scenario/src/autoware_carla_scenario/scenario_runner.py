@@ -378,7 +378,7 @@ def _build_condition_status(
     )
 
 
-def _collect_condition_statuses(
+def _condition_statuses(
     scenario: "BaseScenario",
     world: "carla.World",
     elapsed: float,
@@ -414,25 +414,6 @@ def _collect_condition_statuses(
         statuses.append(status)
 
     return statuses
-
-
-def _condition_statuses(
-    scenario: "BaseScenario",
-    world: "carla.World",
-    elapsed: float,
-    scenario_name: str,
-) -> list[ConditionStatus]:
-    """The condition statuses a result records (:func:`_collect_condition_statuses`).
-
-    A status holds its condition's details (``get_details()``, a
-    ``dict[str, Any]`` of mixed value types).  The static check, which reads
-    ``TYPE_CHECKING`` as true, does not see how they are collected.
-    """
-    if TYPE_CHECKING:
-        statuses: list[ConditionStatus] = []
-        return statuses
-    else:
-        return _collect_condition_statuses(scenario, world, elapsed, scenario_name)
 
 
 def _npc_collision_monitor(backend: TrafficBackend) -> "NpcCollisionMonitor":
@@ -2064,13 +2045,7 @@ class ScenarioRunner:
             # A batch builds every case before any runs, and building one
             # follows its rules, so without this every case would run under
             # the rules of the last one built (#1936).
-            if TYPE_CHECKING:
-                # use_weather_rules() reads rule files with openodd (a Rust
-                # extension) and takes `environment.rules` as
-                # `Mapping[str, Any]`.
-                pass
-            else:
-                _follow_weather_rules(scenario)
+            _follow_weather_rules(scenario)
             # CARLA's pedestrian navigation (the AI walker controllers' choice
             # of where to go) from the run's seed, before any walker is spawned:
             # after the map's navigation mesh is probed, so that the probe's
@@ -2101,11 +2076,7 @@ class ScenarioRunner:
                 backend.pedestrian_parameters,
                 backend.bicycle_parameters,
             )
-            if TYPE_CHECKING:
-                # describe() is a dict of mixed value types.
-                pass
-            else:
-                logger.info("[%s] Traffic: %s", scenario_name, backend.describe())
+            logger.info("[%s] Traffic: %s", scenario_name, backend.describe())
 
             logger.info("[%s] === Setup start ===", scenario_name)
             # A retry, or a re-run, of the same scenario object calls setup()
@@ -2262,11 +2233,7 @@ class ScenarioRunner:
                 if not ego.use_autopilot and ego_actor is not None:
                     skip_ids.add(ego_actor.id)
 
-                if TYPE_CHECKING:
-                    # The static check calls TrafficBackend's own start().
-                    TrafficBackend.start(backend, world, skip_actor_ids=skip_ids)
-                else:
-                    backend.start(world, skip_actor_ids=skip_ids)
+                backend.start(world, skip_actor_ids=skip_ids)
 
                 # Initial speeds last of all, so they are the speeds the scenario
                 # starts at rather than ones a long wait has bled off.
@@ -2337,13 +2304,7 @@ class ScenarioRunner:
                 reset_probes()
                 # An ODD that maps its taxonomy onto scenario measures reads this
                 # scenario's, its own replacements included.
-                if TYPE_CHECKING:
-                    # measures holds the model's BaseScenario (it imports
-                    # scenario_base through the model: MODELLED_IMPORTS in
-                    # typecheck/library.py), which the checked one is not.
-                    pass
-                else:
-                    set_measured_scenario(scenario)
+                set_measured_scenario(scenario)
                 reset_ego_progress()
                 metric_recorder = _metric_recorder(scenario)
                 # Walkers measured outside a run (or by a run that never reached
@@ -2597,22 +2558,16 @@ class ScenarioRunner:
                         ),
                     )
 
-                if TYPE_CHECKING:
-                    # Recorded frames replayed as a world of duck-typed actors,
-                    # and worker processes spoken to in JSON (UNCALLED in
-                    # typecheck/library.py).
-                    pass
-                else:
-                    # The MetricConditions, on the metrics of the recorded frames,
-                    # while the run's map is still loaded.
-                    result = _judge_metrics(
-                        scenario,
-                        metric_recorder,
-                        world,
-                        result,
-                        scenario_name,
-                        trajectory,
-                    )
+                # The MetricConditions, on the metrics of the recorded frames,
+                # while the run's map is still loaded.
+                result = _judge_metrics(
+                    scenario,
+                    metric_recorder,
+                    world,
+                    result,
+                    scenario_name,
+                    trajectory,
+                )
 
                 # Sampled before teardown, while the ego still exists.
                 coverage.end(world, clock.simulated)
@@ -2758,13 +2713,8 @@ class ScenarioRunner:
                     exporter: T4SceneExporter = self.t4scene
                     exporter.export(trajectory.path)
 
-            if TYPE_CHECKING:
-                # describe() and fidelity_census() are dicts of mixed value
-                # types.
-                pass
-            else:
-                # Before close(), which forgets what it counts.
-                traffic_record = _traffic_record(backend, scenario_name)
+            # Before close(), which forgets what it counts.
+            traffic_record = _traffic_record(backend, scenario_name)
             # Close the backend so the next run starts with a fresh one --
             # for the TrafficManager that resets its InMemoryMap cache and
             # internal state, for a backend with a process of its own it is
@@ -2818,34 +2768,21 @@ class ScenarioRunner:
                             scenario_name,
                             coverage_path,
                         )
-                if TYPE_CHECKING:
-                    # A logical scenario's gate record: _write_gate_record
-                    # calls a scenario method found with getattr() and writes
-                    # JSON of mixed value types (UNCALLED in
-                    # typecheck/library.py).
-                    pass
-                else:
-                    _write_gate_record(
-                        self.output_dir,
-                        file_stem,
-                        scenario,
-                        result,
-                        result_follows=True,
-                    )
-                if TYPE_CHECKING:
-                    # The result document of mixed value types, with the
-                    # traffic and environment records (UNCALLED in
-                    # typecheck/library.py).
-                    pass
-                else:
-                    _write_result(
-                        json_path,
-                        self.output_dir,
-                        file_stem,
-                        scenario,
-                        result,
-                        traffic_record,
-                    )
+                _write_gate_record(
+                    self.output_dir,
+                    file_stem,
+                    scenario,
+                    result,
+                    result_follows=True,
+                )
+                _write_result(
+                    json_path,
+                    self.output_dir,
+                    file_stem,
+                    scenario,
+                    result,
+                    traffic_record,
+                )
             finally:
                 if rerun_log is not None and self.rerun is not None:
                     written: RerunConverter = self.rerun
