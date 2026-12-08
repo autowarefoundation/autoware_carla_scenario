@@ -467,7 +467,8 @@ class DraftStore:
         (#1747).  A file that repeats a key is skipped with a warning too: it
         is most likely a draft edited by hand, which would otherwise vanish
         from the list without a word (#2771), and so is one whose document
-        fails validation (a typo'd key, #3112).
+        fails validation (a typo'd key) or holds a value Python cannot build
+        (a tag its value does not fit, #3112).
         """
         if not self.root.is_dir():
             return []
@@ -487,8 +488,14 @@ class DraftStore:
                 logger.warning("Skipping %s: not a valid document (%s)", path, exc)
                 continue
             except (ValueError, yaml.YAMLError) as exc:
+                cause = exc.__cause__
                 if isinstance(
-                    exc.__cause__, (OSError, UnicodeDecodeError, DuplicateKeyError)
+                    cause, (OSError, UnicodeDecodeError, DuplicateKeyError)
+                ) or (
+                    # A value Python cannot build (a tag its value does not
+                    # fit): load_yaml chains the original error.  Other YAML
+                    # errors mean the file is not YAML, so not a draft.
+                    isinstance(cause, yaml.YAMLError) and cause.__cause__ is not None
                 ):
                     logger.warning("Skipping %s", exc)
                 continue

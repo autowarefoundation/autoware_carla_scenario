@@ -303,7 +303,9 @@ def test_a_repeated_key_is_still_a_duplicate_key_error() -> None:
         load_yaml("a: 1\na: 2\n")
 
 
-def test_a_draft_with_a_badly_tagged_value_is_skipped(tmp_path: Path) -> None:
+def test_a_draft_with_a_badly_tagged_value_is_skipped(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     store = DraftStore(tmp_path)
     good = store.create(new_document())
     bad = store.create(new_document())
@@ -313,7 +315,20 @@ def test_a_draft_with_a_badly_tagged_value_is_skipped(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="not a draft"):
         store.get(bad.id)
-    assert [d.id for d in store.list()] == [good.id]
+    with caplog.at_level(logging.WARNING):
+        assert [d.id for d in store.list()] == [good.id]
+    assert any(bad.id in r.getMessage() for r in caplog.records)
+
+
+def test_a_file_that_is_not_yaml_is_skipped_without_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = DraftStore(tmp_path)
+    good = store.create(new_document())
+    (tmp_path / "notes.yaml").write_text("a: [1\n", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert [d.id for d in store.list()] == [good.id]
+    assert not caplog.records
 
 
 def test_a_draft_whose_document_is_invalid_is_skipped_and_says_so(

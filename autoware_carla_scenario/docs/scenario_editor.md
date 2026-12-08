@@ -1274,7 +1274,7 @@ word, so the document is refused with both places' lines and columns, and the
 editor's draft list skips such a file with a warning in the server log. An
 explicit tag its value does not fit (`!!bool maybe`, `!!int ''`, a bare
 `!!float`, `!!timestamp foo`) is refused too: the route search reports it
-inline, and the draft list skips the file. The list also skips, with a
+inline, and the draft list skips the file with a warning. The list also skips, with a
 warning, a draft whose document the models refuse (a typo'd key such as
 `timeout_secs:`). Opening or deleting such a draft answers "not found" while
 its file stays; fix it by hand.
