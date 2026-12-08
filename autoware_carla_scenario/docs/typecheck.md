@@ -2752,7 +2752,11 @@ protobuf messages, and re-exports them), the polyline geometry a live
 T4Scene's route is walked with -- a centreline resampled to its stations, the
 distance from points to polylines' segments, polylines' unit tangents
 (`t4_scene._route_geometry`; not `t4_scene.route`, which builds the lane graph
-with Lanelet2's routing graph, and re-exports it), the NumPy maths of the
+with Lanelet2's routing graph, and re-exports it), the array maths of a
+live T4Scene -- the level rig's rotations from the ego's poses and a LiDAR
+sweep in T4's `[N, 5]` layout (`t4_scene._live_geometry`; not
+`t4_scene.live`, which builds the scenes with the converter, and re-exports
+it), the NumPy maths of the
 Autoware lateral controller -- the MPC's zero-order-hold table lookup and
 three-point curvature, the trajectory optimiser's kinematic model, its RK4
 step and their finite-difference Jacobians (`driver._autoware_lateral_numerics`;
