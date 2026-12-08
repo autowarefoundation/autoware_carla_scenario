@@ -2739,7 +2739,13 @@ with Lanelet2's routing graph, and re-exports it), the NumPy maths of the
 Autoware lateral controller -- the MPC's zero-order-hold table lookup and
 three-point curvature, the trajectory optimiser's kinematic model, its RK4
 step and their finite-difference Jacobians (`driver._autoware_lateral_numerics`;
-not `driver.autoware_lateral`, which imports scipy, and re-exports them), the file names of a driver policy's map set and the
+not `driver.autoware_lateral`, which imports scipy, and re-exports them),
+which turn-indicator commands the `scenario_bridge` node reports to the
+scenario, and when -- a change at once, the command in force again every
+`resend_s`, `NO_COMMAND` never, one report at a time
+(`autoware_bridge.ros_bridge._turn_indicators`; not
+`autoware_bridge.ros_bridge.client`, which imports grpc, and whose
+`TurnIndicatorForwarder` derives it, adding the RPC), the file names of a driver policy's map set and the
 id it is written under (`driver.hdmap_files`, #1728; `driver.hdmap_export`,
 which writes the set with roadgen, re-exports them), what the weather rules
 read and which `vehicles` entry of `environment.rules` a vehicle follows
