@@ -622,22 +622,30 @@ def test_a_parameter_read_by_the_sweep_alone_is_read(
 
 
 @pytest.mark.parametrize(
-    "section",
+    ("swept", "section"),
     [
-        {"relations": ["vut_speed_kmh > w"]},
-        {"tags": {"high_w": "w > 1"}},
+        ("constraint", {"relations": ["vut_speed_kmh > w"]}),
+        ("constraint", {"tags": {"high_w": "w > 1"}}),
+        ("derived", {"relations": ["w < 1000"]}),
+        ("derived", {"tags": {"high_w": "w > 50"}}),
     ],
-    ids=["relation", "tag"],
+    ids=["constraint-relation", "constraint-tag", "derived-relation", "derived-tag"],
 )
 def test_a_swept_parameter_read_by_the_sweep_alone_is_unread(
-    section: dict[str, Any],
+    swept: str, section: dict[str, Any]
 ) -> None:
-    """A swept parameter only a relation or a tag reads changes no scenario:
-    each of its values repeats the same one, so it is still warned of."""
+    """A swept parameter -- constrained or derived, its value set by each
+    case -- that only a relation or a tag reads changes no scenario, so it
+    is still warned of."""
 
     def mutate(raw: dict[str, Any]) -> None:
         raw["parameters"].append({"name": "w", "default": 2.0})
-        raw["sweep"]["constraints"]["w"] = [{"type": "values", "values": [1.0, 2.0]}]
+        if swept == "constraint":
+            raw["sweep"]["constraints"]["w"] = [
+                {"type": "values", "values": [1.0, 2.0]}
+            ]
+        else:
+            raw["sweep"]["derived"] = {"w": "vut_speed_kmh * 2"}
         raw["sweep"]["relations"] = []
         raw["sweep"]["tags"] = {}
         raw["sweep"].update(section)

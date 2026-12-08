@@ -2875,10 +2875,11 @@ def _check_document_sweep(
     relation or a tag reads (#3157).  A relation or a tag reads an unswept
     parameter at its default, so that parameter decides which cases expand
     or carry the tag, and it is read though no expression names it.  A swept
-    one (a key of ``sweep.constraints``) a relation or a tag alone reads is
-    not counted: every value it takes makes the same scenario, and the
-    "not read by any expression" warning is what says the grid repeats
-    itself.
+    one -- a key of ``sweep.constraints`` or of ``sweep.derived``, whose
+    value each case sets -- that a relation or a tag alone reads is not
+    counted: the value a case gives it changes nothing in the scenario (a
+    constrained one makes the grid repeat the same scenario), and the "not
+    read by any expression" warning is what says so.
 
     The sweep's sections are read by the sweeper's own parsers
     (:mod:`~autoware_carla_scenario.sweeper.grid`), with the document's
@@ -2968,7 +2969,7 @@ def _check_document_sweep(
                 f"to that range with {' and '.join(unbounded)}.",
             )
     sweep_reads: set[str] = set()
-    swept = set(sweep.constraints)
+    swept = set(sweep.constraints) | set(sweep.derived)
     for name, text in sweep.derived.items():
         path = f"sweep.derived.{name}"
         if undeclared(path, [name], "The sweep"):
