@@ -267,11 +267,12 @@ After the loop: MetricConditions are judged on the recorded frames.
 ```
 
 No condition is checked before step 13 of the first tick, but the vehicles
-move from the brake-release tick before the loop. So just before it releases
+move from the brake-release ticks before the loop (two at 20 Hz): three
+ticks go by before the first check. So just before it releases
 the brakes the runner calls `prepare(world)` on every pass and fail
 condition, and attaches the NPC collision monitor's sensors:
 `CollisionCondition` attaches its `sensor.other.collision` to the ego and
-keeps the actors' state there, and a contact on the brake-release tick or
+keeps the actors' state there, and a contact on the brake-release ticks or
 the loop's first is queued and fails the run at the first check.
 
 **Evaluation semantics:**

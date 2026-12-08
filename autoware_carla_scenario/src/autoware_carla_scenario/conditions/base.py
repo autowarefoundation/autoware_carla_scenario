@@ -279,8 +279,9 @@ class BaseCondition(ABC):
         The runner calls it once per run on every pass and fail condition,
         after the warm-up and the init phase and once the ego has spawned,
         just before the brakes that held every vehicle still come off: the
-        first moment anything can move, and two ticks before the first
-        :meth:`check` (the brake-release tick, then the tick loop's first).
+        first moment anything can move, three ticks at 20 Hz before the first
+        :meth:`check` looks (the brake-release ticks, then the tick loop's
+        first, after which it is checked).
         A condition that hears the world through a sensor attaches it here,
         so nothing that happens from that moment goes unheard
         (``CollisionCondition``).  A composite condition prepares its

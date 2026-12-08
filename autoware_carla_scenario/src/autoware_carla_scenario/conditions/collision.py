@@ -208,8 +208,8 @@ class CollisionCondition(BaseCondition):
     Uses the CARLA ``sensor.other.collision`` sensor attached to the ego vehicle
     (identified by ``role_name == EGO_ROLE_NAME``).  The runner attaches it in
     :meth:`prepare`, once the ego has spawned and just before the brakes that
-    held every vehicle still come off, so a contact on the brake-release tick
-    or the tick loop's first is heard (#3122).  A condition checked outside
+    held every vehicle still come off, so a contact on the brake-release ticks
+    (two at 20 Hz) or the tick loop's first is heard (#3122).  A condition checked outside
     the runner, never prepared, attaches it on its first call to :meth:`check`
     instead (lazily: the ego may spawn after the condition is registered).
 
@@ -237,11 +237,15 @@ class CollisionCondition(BaseCondition):
     before the event's frame, the boxes swept along their motion to the
     instant they first touch
     (:func:`~autoware_carla_scenario.impact.first_contact`).  The first tick
-    is kept where the sensor is attached: in :meth:`prepare`, the last tick
-    before the vehicles are released.  An event with no tick kept before it
-    (the other actor spawned the tick before; with a lazily attached sensor,
-    a collision in the tick it was attached on) is measured from the actors
-    as they are.
+    is kept where the sensor is attached.  In :meth:`prepare` that is a tick
+    with every vehicle still held, before any initial speed: only a contact
+    on the brake-release ticks is measured from it (at the speeds it had,
+    none), and it is let go once the tick loop's first tick is kept, so
+    nothing later -- the overlap walk back included -- reaches it.  An event
+    with no tick kept before it (the other actor spawned the tick before, a
+    contact on the tick loop's first tick, or, with a lazily attached
+    sensor, on the tick it was attached on) is measured from the actors as
+    they are.
     Its details say what it found -- Euro NCAP's impact measurements:
 
     * ``ego_speed_mps`` and ``ego_speed_kmh``: the ego's speed (*Vimpact*);
@@ -327,6 +331,8 @@ class CollisionCondition(BaseCondition):
     _neighbours: list["carla.Actor"]
     _neighbours_read_at: float
     _history: list[_Tick]
+    _held_frame: int
+    _held_until: int
     _pending: list[_Event]
     _last_attach_attempt: float
     _cached_result: Optional[ScenarioResult]
@@ -378,6 +384,12 @@ class CollisionCondition(BaseCondition):
         self._neighbours = []
         self._neighbours_read_at = -math.inf
         self._history = []
+        # The frame of the tick prepare() kept, the vehicles still held
+        # (-1: none), and the frame from which no event is measured from it:
+        # the tick loop's first, whose initial speeds it predates (-1: not
+        # known yet).  Dropped once the loop's first tick is kept.
+        self._held_frame = -1
+        self._held_until = -1
         self._pending = []
         self._last_attach_attempt: float = -math.inf
         self._cached_result: Optional[ScenarioResult] = None
@@ -486,18 +498,29 @@ class CollisionCondition(BaseCondition):
         except Exception:
             return None
 
+    def _usable(self, tick: _Tick, frame: int) -> bool:
+        """Whether an event on *frame* may be measured from *tick*: any tick
+        but the one :meth:`prepare` kept, with every vehicle held still,
+        which only an event before the tick loop's first tick -- on the
+        brake-release ticks, before any initial speed -- may be (#3122)."""
+        if tick.frame != self._held_frame:
+            return True
+        return frame < self._held_until
+
     def _tick_before(self, frame: Optional[int]) -> Optional[_Tick]:
-        """The last tick kept before *frame*; ``None`` when none is, or the
+        """The last tick kept before *frame* that an event on it may be
+        measured from (:meth:`_usable`); ``None`` when none is, or the
         event's frame is unknown."""
         if frame is None:
             return None
+        at: int = frame
         found: Optional[_Tick] = None
         for tick in self._history:
-            if tick.frame < frame:
+            if tick.frame < at and self._usable(tick, at):
                 found = tick
         return found
 
-    def _tick_apart(self, tick: _Tick, key: int) -> _Tick:
+    def _tick_apart(self, tick: _Tick, key: int, frame: int) -> _Tick:
         """*tick*, or -- where the ego's box and actor *key*'s overlap in it
         already -- the latest tick kept before it in which they do not: the
         sensor reports a contact up to a few ticks after the boxes meet (a
@@ -508,6 +531,8 @@ class CollisionCondition(BaseCondition):
         found = tick
         for earlier in self._history:
             if earlier.frame >= tick.frame or key not in earlier.others:
+                continue
+            if not self._usable(earlier, frame):
                 continue
             if not _overlapping(earlier, key):
                 found = earlier
@@ -534,10 +559,11 @@ class CollisionCondition(BaseCondition):
         ego: "carla.Actor" = on_event
         other = event.other
         tick = self._tick_before(event.frame)
-        if tick is not None and other is not None:
+        if tick is not None and other is not None and event.frame is not None:
             # The last tick before the boxes met, should the sensor have
             # reported the contact ticks after they did.
-            tick = self._tick_apart(tick, int(other.id))
+            at: int = event.frame
+            tick = self._tick_apart(tick, int(other.id), at)
         if tick is not None:
             kept: _Tick = tick
             if other is None:
@@ -626,6 +652,12 @@ class CollisionCondition(BaseCondition):
             return
         if self._history and self._history[-1].frame == frame:
             return
+        if self._held_frame >= 0:
+            # The tick loop's first tick: the held tick prepare() kept is let
+            # go, neither measured from nor checked against again (#3122).
+            held = self._held_frame
+            self._history = [t for t in self._history if t.frame != held]
+            self._held_frame = -1
         ego_id = int(ego.id)
         if elapsed - self._neighbours_read_at >= self._ATTACH_RETRY_INTERVAL:
             self._neighbours_read_at = elapsed
@@ -812,23 +844,32 @@ class CollisionCondition(BaseCondition):
         before the vehicles are released (:meth:`BaseCondition.prepare`).
 
         What :meth:`check` does on its first call, done before the
-        brake-release tick and the tick loop's first, so a contact on either
-        is heard and measured from the tick kept here (#3122).  Nothing when
+        brake-release ticks and the tick loop's first, so a contact on any of
+        them is heard (#3122).  The tick kept here, every vehicle held, only
+        measures a contact on the brake-release ticks: one from the tick
+        loop's first on predates no initial speed that way
+        (:meth:`_usable`).  Nothing when
         the sensor is already attached, the condition is closed or the ego
         is not there yet; :meth:`check` then keeps looking for it as it would
         have, its rate limit and the neighbours' listing left as they were.
         """
         if self._sensor is not None or self._closed or self._collided:
             return
-        self._try_attach_sensor(world, 0.0)
-        # The first check looks for the ego again, and lists the actors near
-        # it again (one a pre-tick action spawns on the first tick): neither
-        # waits out _ATTACH_RETRY_INTERVAL from here.
-        self._last_attach_attempt = -math.inf
+        try:
+            self._try_attach_sensor(world, 0.0)
+        finally:
+            # The first check looks for the ego again, even when attaching
+            # raised here, and lists the actors near it again (one a
+            # pre-tick action spawns on the first tick): neither waits out
+            # _ATTACH_RETRY_INTERVAL from here.
+            self._last_attach_attempt = -math.inf
         if self._sensor is None:
             return
         self._record_tick(world, 0.0)
         self._neighbours_read_at = -math.inf
+        if self._history:
+            self._held_frame = self._history[-1].frame
+            self._held_until = -1
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a failure result if the ego vehicle has collided.
@@ -846,6 +887,15 @@ class CollisionCondition(BaseCondition):
 
         if self._sensor is None and not self._closed:
             self._try_attach_sensor(world, elapsed)
+        if self._held_frame >= 0 and self._held_until < 0:
+            # The first check after prepare(): this tick is the tick loop's
+            # first, and an event on it or later is not measured from the
+            # held tick, which predates the initial speeds (_usable).  An
+            # unreadable frame lets no event be.
+            try:
+                self._held_until = int(world.get_snapshot().frame)
+            except Exception:
+                self._held_until = 0
 
         # The collisions the listener queued, measured here, on the main
         # thread, from the ticks kept before them.
@@ -938,6 +988,8 @@ class CollisionCondition(BaseCondition):
         self._neighbours = []
         self._neighbours_read_at = -math.inf
         self._history = []
+        self._held_frame = -1
+        self._held_until = -1
         self._cached_result = None
         self._last_attach_attempt = -math.inf
         self._closed = False

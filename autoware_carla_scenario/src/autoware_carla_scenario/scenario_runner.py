@@ -450,7 +450,7 @@ def _prepare_conditions(
     """Prepare every pass and fail condition of the run
     (:meth:`~autoware_carla_scenario.conditions.base.BaseCondition.prepare`),
     just before its vehicles are released: a collision sensor attached then
-    hears the brake-release tick and the tick loop's first, which no
+    hears the brake-release ticks and the tick loop's first, which no
     condition is checked before (#3122).  A condition whose prepare raises is
     logged, and the others are still prepared; it sets itself up on its first
     check instead."""

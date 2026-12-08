@@ -362,11 +362,15 @@ vehicles' meshes, not their boxes, so the boxes may already meet in the tick
 before (they are then swept back to first touch, as far as a tick) or not
 meet along their motion at all: the contact is then that tick's, the point
 of the ego's outline nearest the other box when they are apart. The
-sensor is attached, and the first tick kept, just before the runner
-releases the vehicles' brakes, so a contact on the brake-release tick or the
-first loop tick is heard and measured from the tick before it. An event
-with no tick kept before it (an actor spawned the tick before) is measured
-from the actors as they are. A
+sensor is attached, and a tick kept, just before the runner releases the
+vehicles' brakes, so a contact in the three ticks before the first check
+(the two brake-release ticks at 20 Hz and the first loop tick) is heard. That
+tick has every vehicle held still, before any initial speed: a contact on
+the brake-release ticks is measured from it (at no speed, as the vehicles
+had), one on the first loop tick from the actors as they are, and the tick
+is let go once the first loop tick is kept, so no later contact is measured
+from it. An event with no other tick kept before it (an actor spawned the
+tick before) is measured from the actors as they are too. A
 collision with map geometry has the speeds (the other's `0`) and no face or
 location. Its `min_relative_speed_kmh` ignores an impact whose relative
 velocity's magnitude (`relative_speed_magnitude_kmh`) is below that, without

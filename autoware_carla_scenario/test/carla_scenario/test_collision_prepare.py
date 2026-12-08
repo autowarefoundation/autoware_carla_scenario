@@ -46,7 +46,9 @@ class _Actors(list):  # type: ignore[type-arg]
 
 class _World:
     """A world ticked by the runner: it logs the ticks and the sensors
-    spawned, and has a sensor's listener hear a collision on *hit_frame*."""
+    spawned, and has a sensor's listener hear a collision on *hit_frame* and
+    the *contact* - 1 frames after it; *on_tick* moves the actors to each
+    new frame."""
 
     def __init__(self, ego: _Actor, npc: _Actor) -> None:
         self.ego = ego
@@ -56,11 +58,16 @@ class _World:
         self.listeners: list[Callable[[Any], None]] = []
         self.sensors: list[MagicMock] = []
         self.hit_frame: Optional[int] = None
+        self.contact = 1
+        self.on_tick: Optional[Callable[[int], None]] = None
 
     def tick(self, *args: Any, **kwargs: Any) -> int:
         self.frame += 1
         self.log.append(f"tick {self.frame}")
-        if self.frame == self.hit_frame:
+        if self.on_tick is not None:
+            self.on_tick(self.frame)
+        hit = self.hit_frame
+        if hit is not None and hit <= self.frame < hit + self.contact:
             event = SimpleNamespace(
                 actor=self.ego,
                 other_actor=self.npc,
@@ -124,12 +131,23 @@ def _run(
     *,
     hit: Optional[str] = None,
     npc_monitor: Any = None,
+    rear_end: int = 0,
+    loops: int = 3,
 ) -> tuple[Any, _World]:
-    """Run three ticks of a scenario failing on *fail_conditions* through
+    """Run *loops* ticks of a scenario failing on *fail_conditions* through
     run_scenario; *hit* names the tick the ego hits the NPC on: ``"brake"``
-    (the brake-release tick) or ``"loop"`` (the tick loop's first)."""
+    (a brake-release tick) or ``"loop"`` (the tick loop's first).
+
+    With *rear_end*, the NPC stands 0.5 m behind the ego, which stands
+    still, and its initial speed is 10 m/s: it runs into the ego on the tick
+    loop's first tick, at 10 m/s, and stays in contact *rear_end* ticks,
+    pushing at 5 m/s after the first."""
     ego, npc = _actors()
     world = _World(ego, npc)
+    if rear_end:
+        # Its front 0.5 m behind the ego's rear (each 4.6 m long).
+        npc._at.x = -(2 * 2.3 + 0.5)
+        world.contact = rear_end
     with patch("autoware_carla_scenario.scenario_runner.carla.Client"):
         runner = ScenarioRunner(MagicMock(), output_dir=tmp_path)
     runner._world = world  # type: ignore[assignment]
@@ -150,12 +168,23 @@ def _run(
     scenario._post_tick_actions = []
     scenario._pre_tick_callbacks = []
     scenario._post_tick_callbacks = []
-    scenario.is_done.side_effect = [False, False, False, True]
+    scenario.is_done.side_effect = [False] * loops + [True]
 
     def set_initial_speed(actor: Any) -> None:
         world.log.append("initial speed")
-        if hit == "loop":
+        if hit == "loop" or rear_end:
             world.hit_frame = world.frame + 1
+        if rear_end:
+            npc.velocity.x = 10.0
+            first = world.frame + 1
+
+            def move(frame: int) -> None:
+                if frame == first:
+                    npc._at.x += 10.0 * 0.05  # touching the ego
+                elif frame > first:
+                    npc.velocity.x = 5.0  # the impact slowed it
+
+            world.on_tick = move
 
     scenario.set_initial_speed.side_effect = set_initial_speed
     driver = scenario.create_ego.return_value
@@ -231,8 +260,35 @@ class TestTheRunnerAttachesTheSensorBeforeTheVehiclesMove:
         assert result is not None and not result.passed
         assert "collided with 'vehicle.npc'" in result.message
         # Measured from a tick kept before the contact, not as they are.
-        assert collision._history
-        assert collision._history[0].frame < world.hit_frame
+        assert collision._held_until > 0
+
+    def test_a_brake_release_contact_is_measured_at_rest(self, tmp_path: Path) -> None:
+        # Every vehicle is held still on the brake-release ticks: the tick
+        # prepare() kept measures it, at no speed.
+        collision = CollisionCondition(label="hit")
+        result, _ = _run(tmp_path, [collision], hit="brake")
+        assert result is not None and not result.passed
+        details = collision.get_details()
+        assert details["ego_speed_kmh"] == 0.0
+        assert details["relative_speed_magnitude_kmh"] == 0.0
+
+    @pytest.mark.parametrize("contact", [1, 3, 12])
+    @pytest.mark.parametrize("floor", [0.0, 10.0])
+    def test_a_first_loop_tick_contact_is_measured_at_its_speed(
+        self, tmp_path: Path, contact: int, floor: float
+    ) -> None:
+        """A contact from the tick loop's first tick on is never measured
+        from the held tick prepare() kept, before the initial speeds: a
+        36 km/h rear-end is 36 km/h, and a speed floor below it latches it
+        (the review of #3122)."""
+        collision = CollisionCondition(label="hit", min_relative_speed_kmh=floor)
+        result, _ = _run(tmp_path, [collision], rear_end=contact, loops=14)
+        assert result is not None and not result.passed
+        details = collision.get_details()
+        assert details["ego_speed_kmh"] == pytest.approx(0.0)
+        assert details["other_speed_kmh"] == pytest.approx(36.0)
+        assert details["relative_speed_magnitude_kmh"] == pytest.approx(36.0)
+        assert details["relative_speed_kmh"] == pytest.approx(-36.0)
 
     def test_a_wrapped_condition_hears_a_brake_release_contact(
         self, tmp_path: Path
@@ -293,7 +349,21 @@ class TestPrepare:
         world.frame = 7
         assert condition.check(world, 0.05) is None  # type: ignore[arg-type]
         assert len(world.spawned) == 1
-        assert [t.frame for t in condition._history] == [6, 7]
+        # The held tick is let go once the tick loop's first is kept: no
+        # later contact is measured from it.
+        assert [t.frame for t in condition._history] == [7]
+        assert condition._held_frame == -1
+
+    def test_a_failing_spawn_lets_the_first_check_retry_at_once(self) -> None:
+        ego, npc = _actors()
+        world = _UnitWorld(ego, npc)
+        world.spawn_actor = MagicMock(side_effect=RuntimeError("busy"))  # type: ignore[method-assign]
+        condition = CollisionCondition(label="hit")
+        with pytest.raises(RuntimeError):
+            condition.prepare(world)  # type: ignore[arg-type]
+        world.spawn_actor = MagicMock(return_value=MagicMock())  # type: ignore[method-assign]
+        condition.check(world, 0.05)  # type: ignore[arg-type]
+        world.spawn_actor.assert_called_once()
 
     @pytest.mark.parametrize("kind", _KINDS)
     def test_a_wrapped_condition_is_prepared(self, kind: str) -> None:
