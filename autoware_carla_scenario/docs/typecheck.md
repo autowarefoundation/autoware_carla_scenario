@@ -3166,9 +3166,9 @@ annotation of the value it takes:
 ```
 
 An error is reported at its line, through `<library check:
-ScenarioRunner.xodr_path (setter)>`. That is 3 assignments, for the 3
-setters of 2 modules (`scenario_base` and `scenario_runner`), at the time of
-writing; none failed when it came in. A deleter is not called. The scenario
+ScenarioRunner.xodr_path (setter)>`. That is 4 assignments, for the 4
+setters of 3 modules (`scenario_base`, `scenario_runner` and
+`autoware_bridge._session_state`), at the time of writing; none failed when it came in. A deleter is not called. The scenario
 check appends the same calls to a scenario's own modules (#197), so a setter
 of a scenario nothing assigns is compiled too.
 
