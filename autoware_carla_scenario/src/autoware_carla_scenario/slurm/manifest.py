@@ -41,7 +41,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any, cast
 
 from ..failure import Failure
 from ..run_outputs import RUN_FILE_SUFFIXES
@@ -436,15 +436,12 @@ class SubmissionRecord:
         CPython raises for chunks that cannot be iterated (a number,
         ``true``).  Each chunk is the value the record holds (a list of the
         cases its task runs in a record its submitter wrote; an object's key
-        or a string's character in place of one), which Python alone hands
-        on: its length and its cases are read as they were."""
+        or a string's character in place of one), which is handed
+        on as it is: its length and its cases are read as they were."""
         chunks = json.loads(_value_json(self.members, "chunks"))
         if not bool(chunks):
             return []
-        if TYPE_CHECKING:
-            return [[int(case) for case in chunk] for chunk in chunks]
-        else:
-            return list(chunks)
+        return list(chunks)
 
     def task_chunks(self) -> list[list[int]]:
         """The record's ``chunks`` as the viewer reads them, a list of the
@@ -454,15 +451,12 @@ class SubmissionRecord:
         that the tasks keep their numbers.  One bad record must not break
         the viewer's SLURM status (#2767), where :meth:`chunk_list` raises
         what iterating them raised.  Each case is the value the chunk holds
-        (an int in a record its submitter wrote), which Python alone hands
-        on."""
+        (an int in a record its submitter wrote), which is handed
+        on as it is."""
         chunks = json.loads(_value_json(self.members, "chunks"))
         if not isinstance(chunks, list):
             return []
-        if TYPE_CHECKING:
-            return [[int(case) for case in chunk] for chunk in chunks]
-        else:
-            return [list(chunk) if isinstance(chunk, list) else [] for chunk in chunks]
+        return [list(chunk) if isinstance(chunk, list) else [] for chunk in chunks]
 
     def chunk_cases(self) -> list[int]:
         """The cases of the record's ``chunks``, chunk after chunk, as
@@ -472,12 +466,9 @@ class SubmissionRecord:
         number, ``true`` or ``null``).  Each case is the value the record
         holds (an int in a record its submitter wrote; an object's key or a
         string's character, and any value a hand left, in place of one),
-        which Python alone hands on."""
+        which is handed on as it is."""
         chunks = self.members.value("chunks")
-        if TYPE_CHECKING:
-            return [int(case) for chunk in chunks for case in chunk]
-        else:
-            return [case for chunk in chunks for case in chunk]
+        return [case for chunk in chunks for case in chunk]
 
     def started_is_number(self) -> bool:
         """Whether the record's ``submitted_at`` is a number: an int (a
@@ -540,11 +531,8 @@ class SubmissionRecord:
                 # raises for ``case in chunk``, whose text differs between
                 # its versions.  (An object holds no number: its keys are
                 # strings.)
-                if TYPE_CHECKING:
-                    pass
-                else:
-                    if case in chunk:
-                        return task
+                if case in chunk:
+                    return task
             task += 1
         return None
 
@@ -606,16 +594,10 @@ def manifest_of_text(text: str) -> Manifest | None:
             for item in value:
                 case = JsonMembers()
                 shape = ""
-                scenario = "null"
                 if isinstance(item, dict):
                     for name, field in item.items():
                         if str(name) in _CASE_MEMBERS:
                             case.put(str(name), json.dumps(field, ensure_ascii=False))
-                        elif str(name) == "scenario" and TYPE_CHECKING:
-                            # Never at run time: Python reads the scenario
-                            # from the case json.loads() read
-                            # (ManifestCase.name()).
-                            scenario = json.dumps(field, ensure_ascii=False)
                 elif isinstance(item, list):
                     shape = "[]"
                 elif isinstance(item, str):
@@ -628,22 +610,19 @@ def manifest_of_text(text: str) -> Manifest | None:
                     shape = "0.0"
                 else:
                     shape = "null"
-                read = ManifestCase(case, shape, scenario)
-                if not TYPE_CHECKING:
-                    # The case as json.loads() read it, for name() and
-                    # case_repr(): Python alone holds it, as it holds the
-                    # manifest's.
-                    read._document = item
+                read = ManifestCase(case, shape)
+                # The case as json.loads() read it, for name() and
+                # case_repr(), as the manifest holds its own.
+                read._document = item
                 cases.append(read)
         else:
             # A number, a boolean or null: the value itself, whose truth
             # ``manifest.get("cases") or []`` reads.
             cases_shape = json.dumps(value, ensure_ascii=False)
     manifest = Manifest(members, keys, cases, cases_shape)
-    if not TYPE_CHECKING:
-        # The manifest as json.loads() read it, for the readers the check
-        # leaves out (Manifest.get(), manifest[key]).
-        manifest._document = data
+    # The manifest as json.loads() read it, for Manifest.get() and
+    # manifest[key].
+    manifest._document = data
     return manifest
 
 
@@ -673,21 +652,22 @@ class ManifestCase:
     (``'int' object is not subscriptable``; a list, a string or a number in
     its place raises alike whatever it holds).
 
-    A case :func:`manifest_of_text` read also keeps, for Python alone, the
-    case as ``json.loads()`` read it, which the gate's :meth:`name` and
-    :meth:`case_repr` read as it read the case before (set and read only
-    where ``TYPE_CHECKING`` is false, and declared nowhere).  The type
-    checker reads the case's ``scenario`` from its JSON text instead
-    (*scenario*: ``null`` when it has none), which is given only where
-    ``TYPE_CHECKING`` is true, so that Python writes nothing more of the
-    case.
+    A case :func:`manifest_of_text` read also keeps the case as
+    ``json.loads()`` read it (``_document``), which the gate's :meth:`name`
+    and :meth:`case_repr` read as it read the case before.  It is set only
+    by :func:`manifest_of_text`, never by ``__init__``: those methods tell
+    such a case by it.  A case made otherwise is given its ``scenario`` as
+    JSON text (*scenario*: ``null`` when it has none).
     """
 
     members: JsonMembers
     _shape: str
-    #: The JSON text of its ``scenario``, ``null`` when it has none: for
-    #: the type checker, and for a case :func:`manifest_of_text` did not read.
+    #: The JSON text of its ``scenario``, ``null`` when it has none: for a
+    #: case :func:`manifest_of_text` did not read.
     _scenario: str
+    #: The case as ``json.loads()`` read it, set by :func:`manifest_of_text`
+    #: alone (a bare annotation: a case made otherwise has none).
+    _document: Any
 
     def __init__(
         self, members: JsonMembers, shape: str = "", scenario: str = "null"
@@ -736,12 +716,8 @@ class ManifestCase:
     def index_value(self) -> int:
         """The case's ``index`` as the manifest holds it: ``case["index"]``,
         an int in a manifest its submitter wrote (and any value a hand left,
-        which Python alone hands on)."""
-        value = self._value("index")
-        if TYPE_CHECKING:
-            return int(value)
-        else:
-            return value
+        which is handed on as it is)."""
+        return self._value("index")
 
     def label(self) -> str:
         """The case's ``label`` as text: ``str(case["label"])``."""
@@ -776,53 +752,34 @@ class ManifestCase:
         ``scenario``, when true, else *index* (its index), as text --
         ``str(case.get("label") or case.get("scenario") or index)`` (an
         :class:`AttributeError` for a case that is not an object)."""
-        if TYPE_CHECKING:
-            if self._shape != "":
-                json.loads(self._shape).get("label")
-            label = json.loads(self.value_json("label"))
-            if label:
-                return str(label)
-            scenario = json.loads(self._scenario)
-            if scenario:
-                return str(scenario)
-            return str(index)
+        if "_document" in vars(self):
+            case = self._document
+        elif self._shape != "":
+            case = json.loads(self._shape)
         else:
-            if "_document" in vars(self):
-                case = self._document
-            elif self._shape != "":
-                case = json.loads(self._shape)
-            else:
-                case = {key: self.members.value(key) for key in self.members.keys()}
-                case["scenario"] = json.loads(self._scenario)
-            return str(case.get("label") or case.get("scenario") or index)
+            case = {key: self.members.value(key) for key in self.members.keys()}
+            case["scenario"] = json.loads(self._scenario)
+        return str(case.get("label") or case.get("scenario") or index)
 
     def case_repr(self) -> str:
         """``repr(case)`` of the case as ``json.loads()`` read it, all of
         its members (the gate's error of a case without an index names it).
         A case :func:`manifest_of_text` did not read is shown as what it
         holds: the value of its type, or the members it holds."""
-        if TYPE_CHECKING:
-            if self._shape != "":
-                return self._shape
-            return self.members.object_text()
-        else:
-            if "_document" in vars(self):
-                return repr(self._document)
-            if self._shape != "":
-                return repr(json.loads(self._shape))
-            return repr({key: self.members.value(key) for key in self.members.keys()})
+        if "_document" in vars(self):
+            return repr(self._document)
+        if self._shape != "":
+            return repr(json.loads(self._shape))
+        return repr({key: self.members.value(key) for key in self.members.keys()})
 
     def case_overrides(self) -> list[str]:
         """The overrides that make the case, as ``list(case["case_overrides"])``
         reads them: a list's items (the strings its submitter wrote, and
-        any value a hand left, which Python alone hands on), an object's
+        any value a hand left, which is handed on as it is), an object's
         keys, a string's characters; a :class:`TypeError` for a number or
         ``null``."""
         value = self._value("case_overrides")
-        if TYPE_CHECKING:
-            return [str(item) for item in value]
-        else:
-            return list(value)
+        return list(value)
 
 
 class Manifest:
@@ -862,7 +819,7 @@ class Manifest:
     #: The name of each of its members, in its place.
     _keys: list[str]
     #: The manifest as ``json.loads()`` read it, for :meth:`get` and
-    #: ``manifest[key]``: Python alone holds it (manifest_of_text()).
+    #: ``manifest[key]`` (set by manifest_of_text()).
     _document: dict[str, Any]
 
     def __init__(
@@ -1086,10 +1043,7 @@ class TaskStatus:
         value = json.loads(_value_json(self.members, key))
         if not bool(value):
             return ""
-        if TYPE_CHECKING:
-            return prefix + str(value)
-        else:
-            return prefix + value
+        return prefix + value
 
     def port_text(self) -> str:
         """The task's RPC port as ``status`` shows it: ``" port " +
@@ -1138,12 +1092,9 @@ class TaskStatus:
         if isinstance(state, str):
             return str(state) in states
         if isinstance(state, list) or isinstance(state, dict):
-            if TYPE_CHECKING:
-                # The error CPython raises for a value no set holds, whose
-                # text differs between its versions.
-                return False
-            else:
-                return state in states
+            # Raises the TypeError CPython raises for a value no set holds
+            # (cast: the type checker calls the check non-overlapping).
+            return cast(Any, state) in states
         return False
 
     def is_at(self, case: int) -> bool:

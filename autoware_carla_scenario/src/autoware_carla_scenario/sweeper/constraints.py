@@ -58,7 +58,7 @@ import logging
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
 from ..value_text import shown
@@ -148,8 +148,6 @@ def _lanelet_id(owner: str, name: str, value: Any) -> int:
         text = str(value)
         if text.isascii() and text.isdigit():
             return int(text)
-    elif TYPE_CHECKING:
-        pass
     else:
         # Another number (numpy's, a Fraction, a Decimal) still names its
         # lanelet when it is whole; numpy's bool_ is none of them.
@@ -167,7 +165,8 @@ def _lanelet_id(owner: str, name: str, value: Any) -> int:
                 pass
         if isinstance(value, (numbers.Real, decimal.Decimal)):
             try:
-                whole = int(value)
+                # numbers.Real declares no __int__ to a type checker.
+                whole = int(cast(Any, value))
             except (ValueError, OverflowError):  # NaN, an infinity
                 pass
             else:
@@ -202,15 +201,12 @@ def _lanelet_ids(owner: str, name: str, values: Any) -> tuple[int, ...]:
         raise ValueError(
             f"{owner}.{name}: a list of lanelet ids, got the string {shown(values)}"
         )
-    if TYPE_CHECKING:
-        pass
-    else:
-        try:
-            iter(values)
-        except TypeError:
-            raise ValueError(
-                f"{owner}.{name}: a list of lanelet ids, got {shown(values)}"
-            ) from None
+    try:
+        iter(values)
+    except TypeError:
+        raise ValueError(
+            f"{owner}.{name}: a list of lanelet ids, got {shown(values)}"
+        ) from None
     return tuple(_lanelet_id(owner, name, value) for value in values)
 
 
@@ -243,26 +239,14 @@ class EqualsConstraint(Constraint):
         value = self.value
         if isinstance(value, str) and (str(value) == "any" or _unresolved(str(value))):
             return
-        if TYPE_CHECKING:
-            # For the type checker: the int or the str it holds.
-            if isinstance(value, int):
-                number = _lanelet_id("equals", "value", int(value))
-            else:
-                number = _lanelet_id("equals", "value", str(value))
-        else:
-            number = _lanelet_id("equals", "value", value)
+        number = _lanelet_id("equals", "value", value)
         object.__setattr__(self, "value", number)
 
     def evaluate(self, lanelet: ConstLanelet) -> bool:
         value = self.value
         if isinstance(value, str) and str(value) == "any":
             return True
-        if TYPE_CHECKING:
-            # For the type checker: the int it holds, if it holds one (a
-            # lanelet id is an int).
-            return isinstance(value, int) and lanelet.id == int(value)
-        else:
-            return lanelet.id == value
+        return lanelet.id == value
 
 
 @dataclass(frozen=True)
@@ -289,10 +273,7 @@ class InSetConstraint(Constraint):
     def __post_init__(self) -> None:
         if _unresolved(self.values):
             # Kept as it always was, before Hydra resolves it: matching nothing.
-            if TYPE_CHECKING:
-                pass
-            else:
-                object.__setattr__(self, "_lookup", frozenset(self.values))
+            object.__setattr__(self, "_lookup", frozenset(self.values))
             return
         values = _lanelet_ids("in_set", "values", self.values)
         object.__setattr__(self, "values", values)
@@ -323,10 +304,7 @@ class OnRouteConstraint(Constraint):
     def __post_init__(self) -> None:
         if _unresolved(self.lanelet_ids):
             # Kept as it always was, before Hydra resolves it: matching nothing.
-            if TYPE_CHECKING:
-                pass
-            else:
-                object.__setattr__(self, "_lookup", frozenset(self.lanelet_ids))
+            object.__setattr__(self, "_lookup", frozenset(self.lanelet_ids))
             return
         lanelet_ids = _lanelet_ids("on_route", "lanelet_ids", self.lanelet_ids)
         object.__setattr__(self, "lanelet_ids", lanelet_ids)
@@ -499,8 +477,6 @@ def _real_number(value: Any) -> float:
             number = float(value)
         except OverflowError:
             number = math.inf
-    elif TYPE_CHECKING:
-        pass
     else:
         import numbers  # noqa: PLC0415 -- run time only
 
@@ -919,22 +895,17 @@ def _cache_ids(constraint: Any, ids: set[int]) -> None:
 
 
 # Leaf constraints keyed by their ``type`` string.
-#: Declared here, assigned only at run time.
-_LEAF_REGISTRY: dict[str, Any]
-if TYPE_CHECKING:
-    pass
-else:
-    _LEAF_REGISTRY = {
-        "has_stop_line": HasStopLineConstraint,
-        "has_traffic_light_stop_line": HasTrafficLightStopLineConstraint,
-        "is_junction": IsJunctionConstraint,
-        "turn_direction": TurnDirectionConstraint,
-        "has_adjacent": HasAdjacentConstraint,
-        "lanelet_length": LaneletLengthConstraint,
-        "equals": EqualsConstraint,
-        "in_set": InSetConstraint,
-        "on_route": OnRouteConstraint,
-    }
+_LEAF_REGISTRY: dict[str, Any] = {
+    "has_stop_line": HasStopLineConstraint,
+    "has_traffic_light_stop_line": HasTrafficLightStopLineConstraint,
+    "is_junction": IsJunctionConstraint,
+    "turn_direction": TurnDirectionConstraint,
+    "has_adjacent": HasAdjacentConstraint,
+    "lanelet_length": LaneletLengthConstraint,
+    "equals": EqualsConstraint,
+    "in_set": InSetConstraint,
+    "on_route": OnRouteConstraint,
+}
 
 
 def parse_constraint(cfg: dict[str, Any]) -> Constraint:
