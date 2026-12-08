@@ -41,6 +41,7 @@ from .names import (
     generated_module_names,
     reserved_scenario_names,
     scenario_class_names,
+    supported_stdlib_module_names,
 )
 
 # The built-in scenarios, the framework-name rule, the framework's own
@@ -329,7 +330,8 @@ def _check_package_name(package_name: str) -> None:
     A package named after the framework depends on itself and replaces the
     installed framework on ``uv pip install -e``; one named after another
     top-level module the framework ships (``hydra_plugins``, #2031), a stdlib
-    module or a dependency of the framework shadows it (#1451); one whose
+    module of any supported Python (#3151) or a dependency of the framework
+    shadows it (#1451); one whose
     distribution name is a dependency's replaces that dependency, and one
     named after a generated test module is shadowed by it (#2711).
 
@@ -337,7 +339,7 @@ def _check_package_name(package_name: str) -> None:
     """
     check_package_name(
         package_name,
-        stdlib_names=sys.stdlib_module_names,
+        stdlib_names=supported_stdlib_module_names(),
         dependency_names=_dependency_import_names(),
         dependency_distributions=_dependency_distribution_names(),
         generated_modules=generated_module_names(_FILE_MANIFEST, _PACKAGE_DIR),
