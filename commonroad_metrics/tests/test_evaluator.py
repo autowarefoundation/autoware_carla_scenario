@@ -1293,6 +1293,78 @@ def test_following_a_slower_car_round_a_bend(
     assert values["crime_btn"] > 0.1
 
 
+_TIME_LEFT = ["crime_ttb_s", "crime_ttr_s"]
+
+
+@pytest.mark.parametrize(("radius", "sign"), [(100.0, 1), (100.0, -1), (300.0, 1), (300.0, -1)])
+def test_no_one_ahead_round_a_bend_leaves_all_the_time(
+    bends: Bends, radius: float, sign: int
+) -> None:
+    """TTB and TTR read ``inf`` round a bend with nobody ahead, as on a
+    straight road: the ego's straight prediction leaving the lane is no
+    collision (#3131; CriMe's TTC* counts the road's boundary, and both read
+    ``0``)."""
+    evaluator, centre = bends[radius, sign]
+    ego = _on_line(centre, 100, 15.0, 1)
+    behind = _on_line(centre, 80, 15.0, 2)
+    values, errors = evaluator.evaluate(ego, [behind], _TIME_LEFT)
+    assert errors == {}
+    assert values == {"crime_ttb_s": math.inf, "crime_ttr_s": math.inf}
+
+
+@pytest.mark.parametrize(("radius", "sign"), [(100.0, 1), (100.0, -1), (300.0, 1), (300.0, -1)])
+def test_a_slow_car_ahead_round_a_bend_leaves_the_time_of_a_straight(
+    evaluator: Evaluator, bends: Bends, radius: float, sign: int
+) -> None:
+    """A car at 2 m/s 15 m ahead of the ego at 10 m/s: TTB and TTR are
+    finite and read what the same frame reads on a straight road, not the
+    time the ego's straight prediction takes to reach the road's boundary."""
+    straight, errors = evaluator.evaluate(
+        on_road(60, 5.25, 10.0, 1), [on_road(75, 5.25, 2.0, 2)], _TIME_LEFT
+    )
+    assert errors == {}
+    bend, centre = bends[radius, sign]
+    values, errors = bend.evaluate(
+        _on_line(centre, 100, 10.0, 1), [_on_line(centre, 115, 2.0, 2)], _TIME_LEFT
+    )
+    assert errors == {}
+    assert 0.0 < values["crime_ttb_s"] <= values["crime_ttr_s"] < math.inf
+    assert values["crime_ttb_s"] == pytest.approx(straight["crime_ttb_s"], abs=0.1)
+    assert values["crime_ttr_s"] == pytest.approx(straight["crime_ttr_s"], abs=0.1)
+
+
+def test_the_time_left_on_a_straight_road(evaluator: Evaluator) -> None:
+    """On a straight road TTB and TTR read as CriMe reads them, the road's
+    boundary still counting for steering: ``inf`` with nobody ahead, and
+    braking the latest evasion left behind a slow car (steering off the
+    one-lane road is none)."""
+    nobody, errors = evaluator.evaluate(
+        on_road(60, 5.25, 15.0, 1), [on_road(40, 5.25, 15.0, 2)], _TIME_LEFT
+    )
+    assert errors == {}
+    assert nobody == {"crime_ttb_s": math.inf, "crime_ttr_s": math.inf}
+    slow, errors = evaluator.evaluate(
+        on_road(60, 5.25, 10.0, 1), [on_road(75, 5.25, 2.0, 2)], _TIME_LEFT
+    )
+    assert errors == {}
+    assert slow == {"crime_ttb_s": pytest.approx(0.7), "crime_ttr_s": pytest.approx(0.7)}
+
+
+def test_the_road_boundary_is_restored_after_the_time_left() -> None:
+    """CriMe's TTC* and TTM are themselves again once TTB and TTR are read,
+    and when reading them fails."""
+    import commonroad_crime.measure.time.ttc_star as ttc_star
+    import commonroad_crime.measure.time.ttm as ttm
+
+    from commonroad_metrics.evaluator import _road_users_only_ttc_star
+
+    made = ttc_star.TTCStar.__init__, ttc_star.TTCStar.detect_collision, ttm.TTM.__init__
+    with pytest.raises(RuntimeError), _road_users_only_ttc_star():
+        assert ttc_star.TTCStar.__init__ is not made[0]
+        raise RuntimeError
+    assert (ttc_star.TTCStar.__init__, ttc_star.TTCStar.detect_collision, ttm.TTM.__init__) == made
+
+
 def test_a_lane_heading_is_read_across_zero() -> None:
     """Two segments either side of heading 0, as CriMe stores them in
     [0, 2pi): halfway between them is 0, not pi."""

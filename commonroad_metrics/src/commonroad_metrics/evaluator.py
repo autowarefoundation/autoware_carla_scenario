@@ -76,6 +76,10 @@ CRIME_TTB_S = "crime_ttb_s"
 #: ``0`` here: the time left is none, not less than none, and ``min``
 #: aggregation must not report ``-inf`` as a run's least time left.
 _NO_TIME_LEFT: frozenset[str] = frozenset({CRIME_TTR_S, CRIME_TTB_S})
+#: The measures that search the ego's predicted path with CriMe's TTC*: TTB
+#: and TTR (through TTM, and TTK and TTS within TTR).  They are evaluated with
+#: :func:`_road_users_only_ttc_star`.
+_ON_TTC_STAR: frozenset[str] = frozenset({CRIME_TTR_S, CRIME_TTB_S})
 #: CommonRoad-Reach's: the area of the ego's drivable area at the end of the
 #: horizon (m^2), and summed over the horizon's steps (CriMe's DA, m^2 * steps).
 REACH_DRIVABLE_AREA_M2 = "reach_drivable_area_m2"
@@ -583,9 +587,11 @@ class Evaluator:
         ):
             for key in wanted:
                 name = CRIME_MEASURES[key]
+                on_path = _road_users_only_ttc_star() if key in _ON_TTC_STAR else nullcontext()
                 try:
-                    measure = signed.get(name, getattr(crime_measure, name))(config)
-                    value = _finite_or_none(measure.compute_criticality(0, verbose=False))
+                    with on_path:
+                        measure = signed.get(name, getattr(crime_measure, name))(config)
+                        value = _finite_or_none(measure.compute_criticality(0, verbose=False))
                     if key in _NO_TIME_LEFT and value == -math.inf:
                         value = 0.0
                     values[key] = value
@@ -996,6 +1002,78 @@ def _clcs_distance(clcs: Any, veh_rear_pos: Any, veh_front_pos: Any) -> tuple[fl
         ) from exc
     front_s, front_d = clcs.convert_to_curvilinear_coords(veh_front_pos[0], veh_front_pos[1])
     return front_s - rear_s, front_d - rear_d
+
+
+@contextmanager
+def _road_users_only_ttc_star() -> Iterator[None]:
+    """Make CriMe's TTC* look for road users only on the ego's predicted path,
+    and on the paths of the ego's braking and kick-down, as
+    :meth:`_ReachFrame.first_collision_step` does for WTTR.
+
+    CriMe's TTC* adds the road's boundary to its collision checker.  The
+    worker predicts the ego in a straight line along its velocity
+    (:meth:`Evaluator._obstacle`), and CriMe simulates braking and kick-down
+    along it too, so on any bend those paths leave the lane: TTC* read the
+    boundary as a collision, and TTB and TTR (the TTMs behind them) ``0``
+    with nobody ahead.  While this holds, TTC* -- the step TTB and TTR search
+    up to, ``inf`` when none -- and the braking and kick-down paths count the
+    other road users alone: the ego going on as it goes, braking or kicking
+    down keeps to its lane.  Steering left or right (TTS, within TTR) still
+    counts the boundary: steering off the road is no evasion.  On a bend the
+    straight steering paths may meet it where a driver steering round the
+    bend would not, which can only lower TTR, never below TTB.
+    """
+    import commonroad_crime.measure.time.ttc_star as ttc_star
+    import commonroad_crime.measure.time.ttm as ttm
+    from commonroad_crime.utility.simulation import Maneuver
+
+    star, made_init, made_detect = (
+        ttc_star.TTCStar,
+        ttc_star.TTCStar.__init__,
+        ttc_star.TTCStar.detect_collision,
+    )
+    made_ttm_init = ttm.TTM.__init__
+    steering = (Maneuver.STEERLEFT, Maneuver.STEERRIGHT)
+
+    def init(self: Any, config: Any) -> None:
+        # CriMe's own, without the road's boundary.
+        super(star, self).__init__(config)
+        self.sce.remove_obstacle(self.ego_vehicle)
+        try:
+            self.collision_checker = ttc_star.create_collision_checker(self.sce)
+        finally:
+            self.sce.add_objects(self.ego_vehicle)
+        self.keeps_road_boundary = False
+        self.boundary_checker = None
+
+    def detect_collision(self: Any, state_list: Any) -> Any:
+        if not self.keeps_road_boundary:
+            return made_detect(self, state_list)
+        if self.boundary_checker is None:
+            # CriMe's own checker, the road's boundary with the road users.
+            with_boundary = star.__new__(star)
+            made_init(with_boundary, self.configuration)
+            self.boundary_checker = with_boundary.collision_checker
+        road_users = self.collision_checker
+        self.collision_checker = self.boundary_checker
+        try:
+            return made_detect(self, state_list)
+        finally:
+            self.collision_checker = road_users
+
+    def ttm_init(self: Any, config: Any, maneuver: Any) -> None:
+        made_ttm_init(self, config, maneuver)
+        self.ttc_object.keeps_road_boundary = maneuver in steering
+
+    star.__init__ = init  # type: ignore[method-assign]
+    star.detect_collision = detect_collision  # type: ignore[method-assign]
+    ttm.TTM.__init__ = ttm_init  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        star.__init__ = made_init  # type: ignore[method-assign]
+        star.detect_collision = made_detect  # type: ignore[method-assign]
+        ttm.TTM.__init__ = made_ttm_init  # type: ignore[method-assign]
 
 
 @contextmanager
