@@ -2624,8 +2624,12 @@ repository).</p>
 </tbody>
 </table>
 <p><code>map.pack_sha256</code> pins the pack to one artifact, as a lock file would. Without
-it, the run still mounts exactly the artifact its map files were read from:
-the reference is resolved once, before the run, and its SHA-256 carried on.</p>
+it, a pack the run mounts is still exactly the artifact its map files were
+read from: the reference is resolved once, before the run, and its SHA-256
+carried on. With <code>map.pack=OWNER/REPO</code> and a server that already has
+<code>map.name</code>, nothing is mounted (see <a href="#what-happens">What happens</a>), so the
+server's own copy is checked instead: one from another mounted pack, or
+another version of the resolved pack, is refused.</p>
 <p>A map group can name it once for every scenario:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># conf/map/nishishinjuku_pack.yaml</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># @package _global_</span>
@@ -2653,10 +2657,20 @@ the reference is resolved once, before the run, and its SHA-256 carried on.</p>
    server, before the map is loaded. A pack already installed is not
    downloaded again (the install is made from the same cached tarball), and
    one already mounted is left as it is. A server the queue restarts after it
-   died mounts it again.
+   died mounts it again. With <code>map.pack=OWNER/REPO</code>, a server that already
+   has the map mounts nothing (below).
 3. The map is loaded by <code>map.name</code> and the scenario runs as on any other map.</p>
 <p>With <code>map.pack=OWNER/REPO</code>, a server that already has <code>map.name</code> (built in,
-or mounted earlier) is used as it is, and nothing is mounted.</p>
+or mounted earlier) is used as it is, and nothing is mounted; otherwise the
+pack the search resolved is mounted, pinned by its SHA-256. When the server
+has <code>map.name</code> from a mounted pack that is not the one resolved -- another
+pack, or another version of it -- the run is refused, since it would read the
+resolved pack's map files on another world: restart the server, or set
+<code>map.pack</code> to the mounted pack's <code>OWNER/REPO/PACK@VERSION</code>. Every mounted
+pack providing <code>map.name</code> must be the resolved one: with several mounted
+(the resolved pack among them or not), the map is loaded by its short name
+and which world CARLA loads is ambiguous, so the run is refused too. A server
+that cannot list its content packs is not checked.</p>
 <h2 id="precedence">Precedence<a class="headerlink" href="#precedence" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2775,13 +2789,19 @@ it stopped.</p>
 <a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>    <span class="n">map_name</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
 <a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="n">xodr_path</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">xodr_path</span><span class="p">,</span>
 <a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>    <span class="n">lanelet2_path</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">lanelet2_path</span><span class="p">,</span>
-<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>    <span class="n">map_pack</span><span class="o">=</span><span class="n">MapPack</span><span class="p">(</span><span class="n">paths</span><span class="o">.</span><span class="n">pack</span><span class="p">,</span> <span class="n">sha256</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">pack_sha256</span><span class="p">),</span>
-<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="p">)</span>
-<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="n">queue</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">MyScenario</span><span class="p">(</span><span class="n">ego_config</span><span class="p">))</span>
-<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="k">with</span> <span class="n">queue</span><span class="p">:</span>  <span class="c1"># starts CARLA, mounts the pack, loads the map</span>
-<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="n">results</span> <span class="o">=</span> <span class="n">queue</span><span class="o">.</span><span class="n">run_all</span><span class="p">()</span>
+<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>    <span class="n">map_pack</span><span class="o">=</span><span class="n">MapPack</span><span class="p">(</span>
+<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a>        <span class="n">paths</span><span class="o">.</span><span class="n">deploy_reference</span><span class="p">,</span>
+<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>        <span class="n">sha256</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">pack_sha256</span><span class="p">,</span>
+<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>        <span class="n">resolved</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">pack</span> <span class="k">if</span> <span class="n">paths</span><span class="o">.</span><span class="n">pack_repository</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="p">),</span>
+<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="p">)</span>
+<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="n">queue</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">MyScenario</span><span class="p">(</span><span class="n">ego_config</span><span class="p">))</span>
+<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="k">with</span> <span class="n">queue</span><span class="p">:</span>  <span class="c1"># starts CARLA, mounts the pack, loads the map</span>
+<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a>    <span class="n">results</span> <span class="o">=</span> <span class="n">queue</span><span class="o">.</span><span class="n">run_all</span><span class="p">()</span>
 </code></pre></div>
-<p><code>MapPack.files(map_name)</code> alone hands back the pack's map files
+<p><code>paths.deploy_reference</code> is <code>paths.pack</code>, the pack resolved, unless
+<code>map.pack</code> names a repository, which it then is (<code>paths.pack_repository</code>).
+<code>MapPack.files(map_name)</code> alone hands back the pack's map files
 (<code>directory</code>, <code>xodr_path</code>, and the resolved <code>reference</code> and <code>sha256</code>), and
 <code>MapPack.deploy(host, port, map_name)</code> alone mounts the pack on a server.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
@@ -2899,7 +2919,7 @@ token was taken from, and what to do. Its <code>code</code> is carla-pack's:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 25, 2026 04:23:41 UTC"><span class="timeago" datetime="2026-11-25T04:23:41+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 25, 2026 04:23:41 UTC">2026-11-25</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 21:58:18 UTC"><span class="timeago" datetime="2026-12-08T21:58:18+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 21:58:18 UTC">2026-12-08</span>
   </span>
 
     
