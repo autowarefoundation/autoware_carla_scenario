@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -120,6 +121,98 @@ def test_framework_wheel_builds_with_its_license(context: Path, tmp_path: Path) 
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
     assert any(name.endswith(".dist-info/licenses/LICENSE") for name in names), names
+
+
+def _wheelhouse_runs() -> list[str]:
+    """The shell commands of the Dockerfile's wheelhouse stage, in order.
+
+    Continuation lines are joined and `RUN --mount=...` flags dropped, so each
+    entry is what the stage hands `/bin/sh -c`.
+    """
+    text = (_SCRIPT.parent / "Dockerfile").read_text(encoding="utf-8")
+    instructions: list[str] = []
+    pending = ""
+    for line in text.splitlines():
+        if not pending and (not line.strip() or line.lstrip().startswith("#")):
+            continue
+        if line.endswith("\\"):
+            pending += line[:-1] + " "
+            continue
+        instructions.append(pending + line)
+        pending = ""
+    runs: list[str] = []
+    in_stage = False
+    for instruction in instructions:
+        keyword = instruction.split(maxsplit=1)[0].upper()
+        if keyword == "FROM":
+            in_stage = instruction.split()[-1] == "wheelhouse"
+        elif in_stage and keyword == "RUN":
+            command = instruction.split(maxsplit=1)[1].strip()
+            while command.startswith("--"):
+                command = command.split(maxsplit=1)[1]
+            runs.append(" ".join(command.split()))
+    assert runs, "the Dockerfile has no wheelhouse stage"
+    return runs
+
+
+def test_every_wheelhouse_build_names_the_image_interpreter() -> None:
+    """`uv build` must not pick its interpreter from a .python-version (#3140).
+
+    The stage has one Python and downloads off, so a pin to any other version
+    fails the build; `--python` is what overrides the pin.
+    """
+    builds = [
+        part.strip()
+        for run in _wheelhouse_runs()
+        for part in run.split("&&")
+        if part.strip().startswith("uv build")
+    ]
+    assert len(builds) == 2, builds
+    for build in builds:
+        assert '--python "$(command -v python3)"' in build, build
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv builds the context")
+@pytest.mark.parametrize("pin", ["3.10.99", "3.99"])
+def test_scenario_wheel_builds_whatever_python_the_package_pins(
+    context: Path, tmp_path: Path, pin: str
+) -> None:
+    """The Dockerfile's scenario build step, run against a pinned package.
+
+    A package exported from the Scenario Editor pins the exporting patch
+    release in its .python-version, which the image need not have (#3140).
+    """
+    (scenario_run,) = (run for run in _wheelhouse_runs() if "/wheels/scenario" in run)
+    work = tmp_path / "context"
+    shutil.copytree(context / "scenario", work / "scenario")
+    (work / "scenario" / ".python-version").write_text(f"{pin}\n")
+    wheels = tmp_path / "wheels"
+    # The image's one interpreter is whatever `python3` is; make it this one.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3").symlink_to(sys.executable)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"UV_PYTHON", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"}
+    }
+    env.update(
+        PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', '')}",
+        UV_PYTHON_DOWNLOADS="never",
+        UV_LINK_MODE="copy",
+    )
+
+    result = subprocess.run(
+        ["sh", "-c", scenario_run.replace("/wheels/", f"{wheels}/")],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert [path.name for path in wheels.glob("scenario/*.whl")] == [
+        "dist_pkg-0.1.0-py3-none-any.whl"
+    ]
 
 
 @pytest.mark.skipif(

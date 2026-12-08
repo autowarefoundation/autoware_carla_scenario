@@ -33,6 +33,7 @@ from autoware_carla_scenario.typecheck import (
 )
 from autoware_carla_scenario.typecheck import check, mypy_pass
 from autoware_carla_scenario.typecheck.carla_stubs import carla_stub_root
+from autoware_carla_scenario.typecheck.driver import Driver
 from autoware_carla_scenario.typecheck.mypy_pass import (
     COPY_DIR,
     MypyFailed,
@@ -340,6 +341,89 @@ def test_a_copy_path_maps_back_to_its_original(tmp_path: Path) -> None:
     assert mypy_pass._original("/elsewhere/driver.py", originals) == (
         "/elsewhere/driver.py"
     )
+
+
+def test_a_replayed_driver_finding_names_this_checks_driver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The driver is no copy: it lies in mypy's cwd, the check's scratch
+    # directory, so mypy prints, caches and replays its path relative to it,
+    # the same in every check, and check.py resolves it against this check's
+    # scratch directory (#3137).
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    def run(scratch: Path) -> list[tuple[str, str, int]]:
+        scratch.mkdir()
+        driver = scratch / check.DRIVER_MODULE
+        driver.write_text('x: int = 1\nok = x == "s"\n')
+        return [
+            (f.code, f.path, f.line)
+            for f in mypy_findings([driver], stub_root=None, cwd=scratch, timeout=300)
+        ]
+
+    expected = [("comparison-overlap", check.DRIVER_MODULE, 2)]
+    assert run(tmp_path / "a") == expected
+    assert any((tmp_path / "cache" / "autoware_carla_scenario" / "mypy").iterdir())
+    shutil.rmtree(tmp_path / "a")
+    b = tmp_path / "b"
+    replayed = run(b)
+    assert replayed == expected
+    entry = {
+        "check_name": "comparison-overlap",
+        "description": "Non-overlapping equality check",
+        "location": {
+            "path": replayed[0][1],
+            "positions": {"begin": {"line": 2, "column": 6}},
+        },
+    }
+    # A driver line is named by the config key whose value is on it.
+    driver = Driver('x: int = 1\nok = x == "s"\n', {2: "scenario.ok"})
+    located = check._located(entry, b / check.DRIVER_MODULE, driver, b)
+    assert (located.path, located.line) == ("scenario.ok", None)
+
+
+def test_a_scenario_checked_from_a_second_place_names_its_own_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #3137 through the check: the same scenario package in A and B (a second
+    # checkout, a copied template), A checked and deleted before B is.
+    old, new = _MUTANTS["always_false_comparison"]
+    source = _absolute(_SOURCE).replace(old, new)
+    package = "acs_ty_cache_twice"
+    for side in ("A", "B"):
+        (tmp_path / side / package).mkdir(parents=True)
+        (tmp_path / side / package / "__init__.py").write_text("")
+        (tmp_path / side / package / "scenario.py").write_text(source)
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    def check_from(side: str) -> list[tuple[str | None, int | None]]:
+        monkeypatch.syspath_prepend(str(tmp_path / side))
+        for name in [n for n in sys.modules if n.split(".")[0] == package]:
+            del sys.modules[name]
+        module = importlib.import_module(f"{package}.scenario")
+        result = typecheck_scenario(
+            module.IntersectionPassingScenario, configs.IntersectionPassingConfig
+        )
+        sys.path.remove(str(tmp_path / side))
+        return [
+            (d.path, d.line)
+            for d in result.diagnostics
+            if "[comparison-overlap]" in d.message
+        ]
+
+    try:
+        line = source.splitlines().index('        return speed == "3"') + 1
+        assert check_from("A") == [
+            (str(tmp_path / "A" / package / "scenario.py"), line)
+        ]
+        shutil.rmtree(tmp_path / "A")
+        assert check_from("B") == [
+            (str(tmp_path / "B" / package / "scenario.py"), line)
+        ]
+    finally:
+        for name in [n for n in sys.modules if n.split(".")[0] == package]:
+            del sys.modules[name]
 
 
 def _fake_mypy(
