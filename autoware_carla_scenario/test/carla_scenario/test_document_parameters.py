@@ -283,6 +283,30 @@ def test_a_parameter_may_not_be_named_pi() -> None:
     )
 
 
+@pytest.mark.parametrize("name", ["lambda", "in", "is", "if", "or", "not", "and"])
+def test_a_parameter_may_not_be_named_after_a_python_keyword(name: str) -> None:
+    # No ${...} can read such a name: the expression would not parse, and
+    # the error would blame the expression, not the name.
+    document = _document()
+    document.parameters[0].name = name
+    assert any(
+        e.path == "parameters[0].name" and "Python keyword" in e.message
+        for e in validate_document(document).errors
+    )
+
+
+def test_soft_keywords_stay_valid_parameter_names() -> None:
+    # ``match``, ``case`` and ``type`` are names to an expression.
+    assert parse_expression("match + case * type").names == frozenset(
+        {"match", "case", "type"}
+    )
+    document = _document()
+    document.parameters[2].name = "match"
+    assert not any(
+        e.path == "parameters[2].name" for e in validate_document(document).errors
+    )
+
+
 def test_substitution_keeps_hydra_references_and_formats_numbers() -> None:
     values = {"d": 1.5, "o": 0.1}
     assert substitute("${d * 2}", values) == 3 and isinstance(
@@ -575,6 +599,60 @@ def test_a_grid_point_the_relations_drop_is_not_checked() -> None:
         )
 
     assert validate_document(_with(mutate)).ok
+
+
+def test_a_derived_value_outside_its_parameter_range_is_an_error() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"][3].update({"min": 0, "max": 300})
+        # target_distance_m = 4 * vut_speed_kmh: 320 at 80 km/h, and at 90.
+        raw["sweep"]["derived"] = {"target_distance_m": "vut_speed_kmh * 4"}
+
+    errors = [(p, m) for p, m in _issues(_with(mutate)) if p.startswith("sweep")]
+    # Said once, naming the first point outside the range.
+    assert errors == [
+        (
+            "sweep.derived.target_distance_m",
+            "At vut_speed_kmh=80, impact_location_pct=-50: 320 is outside "
+            "target_distance_m's range [0, 300].",
+        )
+    ]
+
+
+def test_a_derived_value_at_its_bound_after_float_rounding_is_in_range() -> None:
+    # 30 / 10 * 1.1 is 3.3000000000000003; the case writes 3.3.
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"][2].update({"min": 0, "max": 3.3})
+        raw["sweep"]["constraints"]["vut_speed_kmh"][0]["values"] = [10, 20, 30]
+        raw["sweep"]["derived"] = {"vut_width_m": "vut_speed_kmh / 10 * 1.1"}
+
+    assert 30 / 10 * 1.1 > 3.3
+    assert not any(p.startswith("sweep") for p, _ in _issues(_with(mutate)))
+
+
+def test_a_derived_value_over_its_bound_by_more_than_rounding_is_an_error() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"][2].update({"min": 0, "max": 3.3})
+        raw["sweep"]["constraints"]["vut_speed_kmh"][0]["values"] = [10, 20, 30]
+        raw["sweep"]["derived"] = {"vut_width_m": "vut_speed_kmh / 10 * 1.1 + 1e-8"}
+
+    errors = dict(_issues(_with(mutate)))
+    assert errors["sweep.derived.vut_width_m"] == (
+        "At vut_speed_kmh=30, impact_location_pct=-50: 3.30000001 is outside "
+        "vut_width_m's range [0, 3.3]."
+    )
+
+
+def test_a_derived_value_at_a_point_the_relations_drop_is_not_range_checked() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        # The distance is negative only at 10 km/h with a negative impact
+        # location, which the relation drops: 10 km/h runs at 0 alone.
+        raw["parameters"][3].update({"min": 0})
+        raw["sweep"]["derived"] = {
+            "target_distance_m": "impact_location_pct + 50 * min(vut_speed_kmh - 10, 1)"
+        }
+        raw["sweep"]["relations"] = ["vut_speed_kmh >= 20 or impact_location_pct == 0"]
+
+    assert not any(p.startswith("sweep") for p, _ in _issues(_with(mutate)))
 
 
 # -- the export, the resolver, the expansion ---------------------------------------

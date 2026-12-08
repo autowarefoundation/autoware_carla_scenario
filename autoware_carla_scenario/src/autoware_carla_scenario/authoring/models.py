@@ -1722,7 +1722,8 @@ class DocumentParameter(_Node):
         unit: Free text shown beside it (``km/h``, ``%``); nothing reads it.
         description: What it is, for the person editing the scenario.
         min: The least value it may take, or ``None``: the validator refuses
-            a default, a sweep value or a distribution's bound below it.
+            a default, a sweep value, a distribution's bound or a derived
+            value (as the case writes it, rounded to 1e-9) below it.
         max: The greatest value it may take, or ``None``.
     """
 

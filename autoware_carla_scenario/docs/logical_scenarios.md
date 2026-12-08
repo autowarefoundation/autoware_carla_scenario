@@ -1252,13 +1252,14 @@ actions:
 
 ### What the validator checks
 
-As written: each parameter's name (pattern, uniqueness, not a function name),
-range (`min <= max`, the default inside it); the sweep's constraints (a
-declared parameter, a well-formed distribution, every value inside the
-parameter's range), derived keys, relations and tags (they parse, and name
-declared parameters); every expression's syntax and names (an undeclared one
-is an error at the field, listing the declared ones). A parameter no
-expression reads is a warning.
+As written: each parameter's name (pattern, uniqueness, not a function or
+constant name, not a Python keyword such as `lambda` or `in`, which no
+expression could read), range (`min <= max`, the default inside it); the
+sweep's constraints (a declared parameter, a well-formed distribution, every
+value inside the parameter's range), derived keys, relations and tags (they
+parse, and name declared parameters); every expression's syntax and names (an
+undeclared one is an error at the field, listing the declared ones). A
+parameter no expression reads is a warning.
 
 Then the document is evaluated at the defaults and at **every combination of
 the grid** the relations keep (up to 5000): an expression with no value there
@@ -1267,8 +1268,11 @@ field, naming the combination (`At vut_speed_kmh=40, impact_location_pct=-50:
 '10 / (vut_speed_kmh - 40)' divides by zero ...`), and the concrete scenario
 each of the first 200 combinations makes is validated as any document is (a
 negative speed, an `all` with one child), an error the defaults' scenario does
-not have named with its combination. A relation that drops every combination
-is an error.
+not have named with its combination. Each derived key's value at every
+combination the relations keep, as the case writes it (rounded to 1e-9), must
+be inside its parameter's range: one outside is an error at
+`sweep.derived.<key>`, naming the first such combination. A relation that
+drops every combination is an error.
 
 ## Matching semantics
 
