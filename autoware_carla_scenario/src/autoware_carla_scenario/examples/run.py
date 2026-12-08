@@ -1910,6 +1910,10 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
     files from -- its resolved reference and SHA-256 -- so the server mounts
     the very artifact the files came from; it is installed into
     ``server.packs_dir`` (:func:`~autoware_carla_scenario.maps.pack.packs_dir`).
+    A ``map.pack`` naming a pack repository is deployed as one
+    (:attr:`~autoware_carla_scenario.maps.config.MapPaths.deploy_reference`),
+    pinned to that SHA-256: a server that already has the map is used as it
+    is, and nothing is mounted (#3149).
 
     Raises:
         ValueError: ``map.pack`` or ``map.pack_sha256`` is malformed, or
@@ -1918,6 +1922,9 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
     reference = getattr(map_paths, "pack", None)
     if not isinstance(reference, str) or not reference:
         return None
+    repository = getattr(map_paths, "pack_repository", None)
+    if isinstance(repository, str) and repository:
+        reference = repository
     sha256 = getattr(map_paths, "pack_sha256", None)
     configured = (cfg.get("server") or {}).get("packs_dir")
     if configured is not None and not isinstance(configured, str):

@@ -99,7 +99,8 @@ map:
 3. The map is loaded by `map.name` and the scenario runs as on any other map.
 
 With `map.pack=OWNER/REPO`, a server that already has `map.name` (built in,
-or mounted earlier) is used as it is, and nothing is mounted.
+or mounted earlier) is used as it is, and nothing is mounted; otherwise the
+pack the search resolved is mounted, pinned by its SHA-256.
 
 ## Precedence
 
@@ -177,13 +178,15 @@ queue = ScenarioQueue(
     map_name=paths.name,
     xodr_path=paths.xodr_path,
     lanelet2_path=paths.lanelet2_path,
-    map_pack=MapPack(paths.pack, sha256=paths.pack_sha256),
+    map_pack=MapPack(paths.deploy_reference, sha256=paths.pack_sha256),
 )
 queue.add(MyScenario(ego_config))
 with queue:  # starts CARLA, mounts the pack, loads the map
     results = queue.run_all()
 ```
 
+`paths.deploy_reference` is `paths.pack`, the pack resolved, unless
+`map.pack` names a repository, which it then is (`paths.pack_repository`).
 `MapPack.files(map_name)` alone hands back the pack's map files
 (`directory`, `xodr_path`, and the resolved `reference` and `sha256`), and
 `MapPack.deploy(host, port, map_name)` alone mounts the pack on a server.
