@@ -3143,7 +3143,16 @@ seen) stays readable after <code>close()</code>; before every run the runner cal
 registered, which are the same objects on a retry or a second <code>run_all()</code>,
 so each starts the run as it was built. A condition or action that keeps
 state between ticks clears it in <code>reset()</code> (calling <code>super().reset()</code>),
-and composite conditions reset their children.</p>
+and composite conditions reset their children. Once the ego has spawned
+and just before the vehicles' brakes come off -- three ticks at 20 Hz
+before the first check: the brake-release ticks (two) and the tick loop's
+first -- the runner calls <code>prepare(world)</code> on every pass and fail
+condition: <code>CollisionCondition</code> attaches its sensor there, so nothing from
+the moment the vehicles can move goes unheard. <code>prepare()</code> does nothing by
+default, composite conditions prepare their children, and <code>reset()</code> and
+<code>close()</code> undo it for the next run to prepare again. A condition that is
+only an action's trigger or a cover item's event is not prepared: a
+<code>CollisionCondition</code> there attaches its sensor on its first check.</p>
 <table>
 <thead>
 <tr>
@@ -3198,7 +3207,7 @@ and composite conditions reset their children.</p>
 </tr>
 <tr>
 <td><code>CollisionCondition(min_impulse=0.0, target=None, target_type=CollisionTargetType.ANY, *, label, min_relative_speed_kmh=0.0)</code></td>
-<td>Fails once the ego collides, through a <code>sensor.other.collision</code> sensor attached to it on the first check, with an impulse of at least <code>min_impulse</code> N·s (non-negative and finite). By default any collision counts, map geometry (a wall, a kerb: no actor) included; <code>target</code> (an entity's <code>role_name</code>) or <code>target_type</code> narrows it to that entity or that class of object, and a targeted one ignores a collision with something that is not an actor. Give <code>target</code> or a <code>target_type</code> other than <code>ANY</code>, not both. The collision it latches is measured -- the ego's speed, the other's, their relative speed along the ego's axis and the magnitude of their relative velocity, the face of the ego hit and where on it, Euro NCAP's impact measurements -- into its details; <code>min_relative_speed_kmh</code> ignores an impact whose relative velocity's magnitude is below that (non-negative and finite): never smaller than the longitudinal relative speed, so a side impact is judged by its full speed (a car standing still hit on its side at 50 km/h counts). See <a href="../metrics/#impact">Metrics</a>.</td>
+<td>Fails once the ego collides, through a <code>sensor.other.collision</code> sensor attached to it in <code>prepare()</code>, which the runner calls just before it releases the vehicles' brakes (a contact on the brake-release ticks or the first loop tick is heard; one checked outside the runner, never prepared, attaches it on its first check), with an impulse of at least <code>min_impulse</code> N·s (non-negative and finite). By default any collision counts, map geometry (a wall, a kerb: no actor) included; <code>target</code> (an entity's <code>role_name</code>) or <code>target_type</code> narrows it to that entity or that class of object, and a targeted one ignores a collision with something that is not an actor. Give <code>target</code> or a <code>target_type</code> other than <code>ANY</code>, not both. The collision it latches is measured -- the ego's speed, the other's, their relative speed along the ego's axis and the magnitude of their relative velocity, the face of the ego hit and where on it, Euro NCAP's impact measurements -- into its details; <code>min_relative_speed_kmh</code> ignores an impact whose relative velocity's magnitude is below that (non-negative and finite): never smaller than the longitudinal relative speed, so a side impact is judged by its full speed (a car standing still hit on its side at 50 km/h counts). See <a href="../metrics/#impact">Metrics</a>.</td>
 </tr>
 <tr>
 <td><code>CollisionTargetType</code></td>
@@ -4329,7 +4338,7 @@ packages, in <code>autoware_carla_scenario.examples.run</code> unless noted:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 11:25:31 UTC"><span class="timeago" datetime="2026-12-08T11:25:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 11:25:31 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 15:26:47 UTC"><span class="timeago" datetime="2026-12-08T15:26:47+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 15:26:47 UTC">2026-12-08</span>
   </span>
 
     

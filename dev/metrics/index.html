@@ -3097,8 +3097,20 @@ across the width and along the length, both ways). The sensor reports the
 vehicles' meshes, not their boxes, so the boxes may already meet in the tick
 before (they are then swept back to first touch, as far as a tick) or not
 meet along their motion at all: the contact is then that tick's, the point
-of the ego's outline nearest the other box when they are apart. An event
-with no tick kept before it is measured from the actors as they are. A
+of the ego's outline nearest the other box when they are apart. The
+sensor is attached, and a tick kept, just before the runner releases the
+vehicles' brakes, so a contact in the three ticks before the first check
+(the two brake-release ticks at 20 Hz and the first loop tick) is heard. That
+tick has every vehicle held still, before any initial speed: a contact on
+the brake-release ticks is measured from it (at no speed, as the vehicles
+had), one on the first loop tick from the actors as they are, and the tick
+is let go once the first loop tick is kept, so no later contact is measured
+from it. A contact that begins on a brake-release tick and goes on into
+the first loop tick is reported with the speeds of its first contact, the
+held ones, at rest, unless <code>min_relative_speed_kmh</code> ignores that at-rest
+contact: the loop-tick event is then measured from the actors as they are.
+An event with no other tick kept before it (an actor spawned the
+tick before) is measured from the actors as they are too. A
 collision with map geometry has the speeds (the other's <code>0</code>) and no face or
 location. Its <code>min_relative_speed_kmh</code> ignores an impact whose relative
 velocity's magnitude (<code>relative_speed_magnitude_kmh</code>) is below that, without
@@ -3729,7 +3741,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 12:37:33 UTC"><span class="timeago" datetime="2026-12-08T12:37:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 12:37:33 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 15:26:47 UTC"><span class="timeago" datetime="2026-12-08T15:26:47+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 15:26:47 UTC">2026-12-08</span>
   </span>
 
     
