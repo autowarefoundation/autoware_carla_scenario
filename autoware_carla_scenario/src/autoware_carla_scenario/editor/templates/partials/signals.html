@@ -249,7 +249,7 @@
                 above, and the form keeps it as written (#3159): say so, or it
                 is a state the author cannot see. -#}
             {%- set declared = groups|map(attribute='name')|list -%}
-            {%- set undeclared = phase.states|selectattr('group')|rejectattr('group', 'in', declared)|map(attribute='group')|unique|list -%}
+            {%- set undeclared = phase.states|selectattr('group')|rejectattr('group', 'in', declared)|map(attribute='group')|unique(case_sensitive=true)|list -%}
             {% if undeclared %}
               <p class="ed-help">
                 Also sets group{{ '' if undeclared|length == 1 else 's' }}

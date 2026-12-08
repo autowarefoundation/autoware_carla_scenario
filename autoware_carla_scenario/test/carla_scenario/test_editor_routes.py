@@ -4667,17 +4667,20 @@ class TestTheJunctionEditor:
     def test_the_panel_names_the_undeclared_groups_it_keeps(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:
-        """The form keeps them (#3159), so the panel says they are there."""
+        """The form keeps them (#3159), so the panel says they are there.
+
+        Names match exactly, as everywhere else: ``South`` is not ``south``.
+        """
         self._groups(client, draft_id, "ns")
         client.post(f"/draft/{draft_id}/signal-controller")
         self._phase_states_spelled(
-            store, draft_id, ns="green", south="yellow", west="red"
+            store, draft_id, ns="green", south="yellow", west="red", South="red"
         )
 
         body = client.get(f"/draft/{draft_id}/inspector/environment").text
         text = " ".join(re.sub(r"<[^>]+>", " ", body).split())
         assert (
-            "Also sets groups south, west, which map.signal_groups does not "
+            "Also sets groups south, west, South, which map.signal_groups does not "
             "declare. Left untouched by this form."
         ) in text
 
