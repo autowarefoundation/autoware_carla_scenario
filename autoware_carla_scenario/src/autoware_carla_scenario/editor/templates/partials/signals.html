@@ -245,6 +245,18 @@
                 written by hand in the document. Left untouched by this form.
               </p>
             {% endif %}
+            {#- A state naming a group the map does not declare has no box
+                above, and the form keeps it as written (#3159): say so, or it
+                is a state the author cannot see. -#}
+            {%- set declared = groups|map(attribute='name')|list -%}
+            {%- set undeclared = phase.states|selectattr('group')|rejectattr('group', 'in', declared)|map(attribute='group')|unique(case_sensitive=true)|list -%}
+            {% if undeclared %}
+              <p class="ed-help">
+                Also sets group{{ '' if undeclared|length == 1 else 's' }}
+                {{ undeclared|join(', ') }},
+                which map.signal_groups does not declare. Left untouched by this form.
+              </p>
+            {% endif %}
           </form>
         </div>
       {% endfor %}
