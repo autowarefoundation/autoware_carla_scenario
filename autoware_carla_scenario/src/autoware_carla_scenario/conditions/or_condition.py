@@ -42,6 +42,11 @@ class OrCondition(BaseCondition):
         super().__init__(label=label if label is not None else auto_label)
         self._conditions: Sequence[BaseCondition] = conditions
 
+    def prepare(self, world: "carla.World") -> None:
+        """Prepare every child (:meth:`BaseCondition.prepare`)."""
+        for condition in self._conditions:
+            condition.prepare(world)
+
     def close(self) -> None:
         """Close every child (:meth:`BaseCondition.close`)."""
         for condition in self._conditions:

@@ -269,6 +269,22 @@ class NpcCollisionMonitor:
 
     # ------------------------------------------------------------------
 
+    def prepare(self, world: "carla.World") -> None:
+        """Attach the sensors of the vehicles in the world now, before the
+        first :meth:`tick`: the runner calls it just before the vehicles are
+        released, so a contact on the ticks before the tick loop's first
+        check is heard, and logged on the first :meth:`tick` (#3122).
+        Without it, the first :meth:`tick` attaches them."""
+        if self._broken:
+            return
+        try:
+            self._scan(world)
+        except Exception:  # noqa: BLE001 - a log aid never fails the run
+            logger.warning(
+                "NPC collision logging stopped after an error", exc_info=True
+            )
+            self._broken = True
+
     def tick(
         self, world: "carla.World", elapsed: float
     ) -> tuple[list[NpcCollision], list[WalkerFallen], list[tuple[str, int]]]:
