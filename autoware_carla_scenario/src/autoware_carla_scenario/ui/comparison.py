@@ -350,6 +350,18 @@ def _bucket_of(buckets: dict[str, str], attribute: str | None) -> str:
     return buckets.get(attribute, "")
 
 
+def _drawn_bucket(case: MatchedCase, attribute: str | None) -> str:
+    """The bucket of *attribute* the first run of *case* drawn in one was
+    drawn in, oldest session first (``""`` when no run was): a run that
+    errored before it was drawn has no buckets, and a later session may have
+    drawn the case (#3109)."""
+    for run in case.ran:
+        bucket = _bucket_of(run.buckets, attribute)
+        if bucket:
+            return bucket
+    return ""
+
+
 #: The order of the cases: what changed first.
 _CHANGE_ORDER = {
     "regression": 0,
@@ -393,14 +405,13 @@ def compare(
     cells: dict[tuple[str, str], CellComparison] = {}
     x_labels: set[str] = set()
     y_labels: set[str] = set()
-    # Every run of a key is tallied in the key's cell (where its first run
-    # was drawn: a run that errored before it was drawn has no buckets), so
-    # that the cells add up to the totals, less the keys drawn in no bucket
-    # of x or y.
+    # Every run of a key is tallied in the key's cell (along each axis, the
+    # bucket of the first run drawn in one of it: a run that errored before
+    # it was drawn has no buckets, #3109), so that the cells add up to the
+    # totals, less the keys no run drew in a bucket of x or y.
     for case in matched.values():
-        buckets = case.first.buckets
-        bx = _bucket_of(buckets, x)
-        by = _bucket_of(buckets, y)
+        bx = _drawn_bucket(case, x)
+        by = _drawn_bucket(case, y)
         if (x is not None and x and not bx) or (y is not None and y and not by):
             continue
         x_labels.add(bx)
