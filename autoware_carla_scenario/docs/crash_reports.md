@@ -227,7 +227,23 @@ The rule applies to:
   dict nested deeper than five levels, a dataclass, a pydantic model, an
   `argparse.Namespace`): in that `repr()`, the value of `'password': ...` or
   `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
-  the text kept;
+  the text kept -- a `bytes` or prefixed string value (`b'...'`, `rb"..."`)
+  whole;
+- every string value of a local (and of the request, the extra data, the
+  user, the contexts and the breadcrumbs' and spans' data), or in a list of
+  them, scrubbed as the log below is: its `repr()` pairs, and on each line a
+  secret-named `name=value` to the next ` name=` or the line's end, and a
+  secret-named `name: value` to the line's end. An unquoted override such as
+  `db.password=correct horse battery` becomes `db.password=[Filtered]`, not
+  `[Filtered] horse battery`, and `password: hunter2` becomes
+  `password: [Filtered]`. The SDK sends every local as its `repr()`
+  (`'...'`, `b'...'`, `bytearray(b'...')`, cut short with `...` when long):
+  that is read back to the text it holds (never run; only an exact `repr()`
+  of up to 100,000 characters, anything else scrubbed as it is), so its escaped line
+  breaks are lines and its quotes are no override's, scrubbed, and written as
+  its `repr()` again. The filter errs on the side of filtering: in
+  `WHERE password='abc' AND id=3` the ` AND` goes too, and a `repr()` pair
+  loses the `,` or `)` after its value;
 - the event's contexts (the run's overrides, such as `db.password=...`) and
   its `sys.argv`, each argument whole as `context.json` below: an unquoted
   `db.password=correct horse battery`, which Hydra takes, is no longer sent
