@@ -22,19 +22,20 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The nightly run on master runs only the fast test matrices, on every
-# interpreter of the range where a pull request runs only the floor and the
-# ceiling, and the Codon checks on each of them. The other jobs run on pull
+# A pull request runs the test suite in one leg: Python 3.10 on x86_64, the
+# floor of the range and Autoware's own interpreter, Codon checks included
+# (#457). Each leg of the suite costs some 30 runner-minutes, and all the
+# organisation's repositories share 20 runners. The nightly run on master runs
+# the fast test matrices on every interpreter of the range, on x86_64 and on
+# aarch64, with the Codon checks on each: it catches what only another
+# interpreter or the other architecture breaks. The other jobs run on pull
 # requests only: on master they would repeat the pull request's verdict.
 #
-# The Codon checks (`-m codon`, some 1,240 tests at ~11 s a compile) are nine
-# tenths of the fast suite. A pull request runs them in one leg per
-# architecture (`codon: true`): 3.10 on x86_64, 3.14 on aarch64. Its other
-# legs run the rest of the suite. Each Codon leg runs as two shards, two jobs
-# side by side (`shard: 1/2` and `2/2`): the conftest hashes a test's node id
-# into one of them (AUTOWARE_CARLA_SCENARIO_TEST_SHARD), so the two run every
-# test of the leg once between them, the non-Codon ones included. The nightly
-# run shards the same two legs and runs the others whole.
+# The 3.10 leg on x86_64 and the 3.14 leg on aarch64 run as two shards, two
+# jobs side by side (`shard: 1/2` and `2/2`): the conftest hashes a test's node
+# id into one of them (AUTOWARE_CARLA_SCENARIO_TEST_SHARD), so the two run
+# every test of the leg once between them. The nightly run runs the others
+# whole.
 #
 # Of the Codon checks, those marked `codon_selftest` test the checker itself on
 # code of their own (test_typecheck_codon.py and the others, and the shim and
@@ -54,8 +55,8 @@ jobs:
   test:
     # The whole supported range (`requires-python`) on master. The floor is
     # 3.10 because that is what Autoware's own environment is. A pull request
-    # runs the floor and the ceiling, which stand in for the interpreters
-    # between them; master catches what only those break.
+    # runs the floor only (see the top); master catches what only the other
+    # interpreters break.
     name: test (${{ matrix.python-version }}${{ matrix.shard != '1/1' && format(', codon {0}', matrix.shard) || '' }})
     runs-on: ubuntu-24.04
     # A hung test fails the job here instead of holding the runner for
@@ -72,7 +73,7 @@ jobs:
         # shard but 3.10's, which the exclude drops and the include brings
         # back as two.
         shard: ["1/1"]
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"python-version":"3.10"}, {"python-version":"3.11"}, {"python-version":"3.12"}, {"python-version":"3.13"}]' || '[{"python-version":"3.10"}]') }}
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"python-version":"3.10"}, {"python-version":"3.11"}, {"python-version":"3.12"}, {"python-version":"3.13"}, {"python-version":"3.14"}]' || '[{"python-version":"3.10"}]') }}
         include:
           - python-version: "3.10"
             shard: "1/2"
@@ -188,9 +189,9 @@ jobs:
     # The lock pins one sentry-sdk, but an install that resolves on its own
     # gets any in `sentry-sdk>=2.20,<4`, and crash reporting runs on every
     # `scenario` start (#2429). The crash reporter's tests run again against
-    # the floor and the newest 3.x, once a leg.
+    # the floor and the newest 3.x, once a leg: in its first shard.
     - name: Run the crash reporter's tests against each sentry-sdk major
-      if: matrix.shard == '1/1'
+      if: matrix.shard != '2/2'
       run: |
         for sdk in "sentry-sdk==2.20.0" "sentry-sdk>=3,<4"; do
           echo "::group::${sdk}"
@@ -263,10 +264,12 @@ jobs:
     # this is the same suite as on x86_64, fast and slow tests both -- a
     # wheelhouse is built for the exporting machine's platform. The floor and
     # the ceiling of the range stand in for the interpreters between them. The
-    # Codon leg runs as two shards, as the 'test' job's does.
+    # Codon leg runs as two shards, as the 'test' job's does. Nightly only: see
+    # the top.
     name: test (${{ matrix.python-version }}, arm64${{ matrix.shard != '1/1' && format(', codon {0}', matrix.shard) || '' }})
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120  # See the 'test' job.
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -354,10 +357,9 @@ jobs:
         find "${RUNNER_TEMP}/typecheck-cache" -type f \
           ! -newer "${RUNNER_TEMP}/typecheck-started" -delete 2>/dev/null || true
 
-    # Repeats the pull request's verdict and seeds no cache: see the top. A
-    # sharded leg runs its share of them.
+    # The only run of the slow tests on aarch64. A sharded leg runs its share
+    # of them.
     - name: Run the slow tests
-      if: github.event_name == 'pull_request'
       env:
         AUTOWARE_CARLA_SCENARIO_TEST_SHARD: ${{ matrix.shard }}
       run: |
