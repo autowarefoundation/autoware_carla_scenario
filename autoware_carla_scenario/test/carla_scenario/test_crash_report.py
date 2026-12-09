@@ -2330,6 +2330,50 @@ def test_a_secret_value_closed_before_more_text_is_left_out_to_its_quote(
     assert crash_report._scrub_log_text(text) == expected
 
 
+_KEY = "-----BEGIN K-----\nSEKRIT1\nSEKRIT2\n-----END K-----"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "+db={private_key:'x',token:'" + _KEY + "'}\nlater",
+            "+db={private_key:[Filtered]\nlater",
+        ),
+        (
+            "+db={private_key:x,token:'" + _KEY + "'}\nlater",
+            "+db={private_key:[Filtered]\nlater",
+        ),
+        (
+            "+db={password:x} +db2={token:'" + _KEY + "'}\nlater",
+            "+db={password:[Filtered]\nlater",
+        ),
+        (
+            "db.password=x 'api.token=" + _KEY + "'\nlater",
+            "db.password=[Filtered]\nlater",
+        ),
+        ("password: x token: '" + _KEY + "'\nlater", "password: [Filtered]\nlater"),
+        (
+            "db.password=foo private_key: '" + _KEY + "'\nlater",
+            "db.password=[Filtered]\nlater",
+        ),
+        # A name: value as shlex.join writes it: its ' as '"'"'.
+        (
+            shlex.join(["run", "private_key: '" + _KEY + "'"]) + "\nlater",
+            "run 'private_key: [Filtered]\n\"'\"''\nlater",
+        ),
+    ],
+)
+def test_a_secret_value_that_is_not_the_first_on_its_line_goes_on(
+    text: str, expected: str
+) -> None:
+    """A secret value filtered to the end of its line drops the rest of the
+    line, so a quote left open anywhere in that rest -- by a later secret
+    on the line -- goes on over the key lines after it as well (#3105)."""
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+
+
 def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
     """A literal read as if closed is scrubbed again after
     (:func:`crash_report._scrub_string`): that first scrub does not leave

@@ -272,8 +272,9 @@ The rule applies to:
   named like a secret, such as a logged `db.password=...` of a sweep case.
   A secret value that opens a quote and leaves it open at the end of its
   line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
-  dict-valued override's `{private_key:'-----BEGIN ...`; for an override,
-  only a quote in the secret key's own value) goes on to a later line only
+  dict-valued override's `{private_key:'-----BEGIN ...`; or a quote left
+  open anywhere in the rest of a line a secret value is filtered to the end
+  of, such as a later secret's) goes on to a later line only
   when all of these hold: every line between is a key or base64 line
   (blanks around it, then only `A-Z a-z 0-9 + / = _ -`) or a PEM armour line
   (`-----BEGIN ` or `-----END `, then upper-case letters, digits and spaces,

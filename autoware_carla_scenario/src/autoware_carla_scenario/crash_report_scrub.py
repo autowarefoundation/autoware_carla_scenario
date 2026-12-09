@@ -303,7 +303,7 @@ _SECRET_SUBSTRING = re.compile(
 _SHELL_QUOTE = "'\"'\"'"
 
 
-def _open_quote(text: str, i: int, stop: int) -> str:
+def _open_quote(text: str, i: int, stop: int, rest: bool = False) -> str:
     """The quote of the string that the Hydra value from *i* of *text*
     opens and leaves open at *stop* (the line's end), or ``""``.  Only that
     value is read, up to the ``,`` or closing bracket that ends it outside
@@ -311,10 +311,16 @@ def _open_quote(text: str, i: int, stop: int) -> str:
     or an element of it (after ``[``, ``{``, ``(``, ``,`` or ``:`` and
     blanks), up to its next quote not escaped with a ``\\``.  A shell's
     ``'"'"'`` (``shlex.join``'s ``'`` inside a ``'``-quoted argument) is
-    read as one ``'``."""
+    read as one ``'``.
+
+    With *rest*, the whole rest of the line is read, past the value's end,
+    and a quote also starts a string after a blank or a ``=``: the rest of
+    a line a secret value is filtered to the end of, which may hold another
+    secret's value (#3105)."""
     previous = ":"
     quote = ""
     depth = 0
+    openers = "[{(,: =" if rest else "[{(,:"
     while i < stop:
         char = text[i]
         if char == "'" and quote != '"' and text.startswith(_SHELL_QUOTE, i, stop):
@@ -325,19 +331,21 @@ def _open_quote(text: str, i: int, stop: int) -> str:
             elif char == quote:
                 quote = ""
                 previous = char
-        elif char in "'\"" and previous in "[{(,:":
+        elif char in "'\"" and previous in openers:
             quote = char
         elif char in "[{(":
             depth += 1
             previous = char
         elif char in "]})" or char == ",":
-            if depth == 0:
+            if depth == 0 and not rest:
                 return ""  # the value ends here
-            if char != ",":
+            if char != "," and depth > 0:
                 depth -= 1
             previous = char
         elif char != " " and char != "\t":
             previous = char
+        elif rest:
+            previous = " "
         i += 1
     return quote
 
@@ -473,7 +481,7 @@ def _scrub_text_lines(
                 line_end = text.find("\n", value)
                 if line_end >= 0:
                     stop = line_end
-                    quote = _open_quote(text, value, stop)
+                    quote = _open_quote(text, value, stop, rest=True)
                     if quote:
                         closing = _continued_to(text, quote, stop + 1)
                         if closing >= 0:
@@ -674,6 +682,8 @@ def _scrub_log_assignments(line: str) -> tuple[str, str]:
         else:
             following = _NEXT_ASSIGN.search(line, name_end)
             end = len(line) if following is None else following.start()
+            if following is None:
+                open_quote = _open_quote(line, name_end, end, rest=True)
         out.append(line[pos:name_end])
         out.append(_FILTERED)
         pos = end
@@ -727,8 +737,8 @@ def _scrub_log_text(text: str, continued: bool = True) -> str:
         quotes = [quote] if quote else []
         for match in _LOG_NAME.finditer(line):
             if _log_name_is_secret(match.group(1)):
-                opening = line[match.end()]
-                if opening in "'\"" and opening not in line[match.end() + 1 :]:
+                opening = _open_quote(line, match.end(), len(line), rest=True)
+                if opening:
                     quotes.append(opening)
                 line = line[: match.end()] + _FILTERED
                 break
