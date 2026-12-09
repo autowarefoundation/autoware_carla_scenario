@@ -10,6 +10,7 @@ every name here: these read and write text only, and need no sentry_sdk.
 
 from __future__ import annotations
 
+import bisect
 import re
 import string
 
@@ -169,6 +170,15 @@ _HYDRA_ESCAPED = frozenset("()[]{}:=, \t\\")
 _HYDRA_KEY_PUNCTUATION = frozenset("/+.$%*@?|-")
 
 
+#: Where a Hydra dict key may start (:func:`_next_hydra_key`): a ``{`` or a
+#: ``,``, the blanks after it, then a key character or a ``\\``.
+_HYDRA_KEY_START = re.compile(r"[{,][ \t]*(?=[\w/+.$%*@?|\\-])")
+
+#: A run of the characters of a Hydra dict key that are one piece each
+#: (:func:`_hydra_key_unit`): all but ``\\`` and blanks.
+_HYDRA_KEY_RUN = re.compile(r"[\w/+.$%*@?|-]+")
+
+
 def _past_blanks(text: str, i: int) -> int:
     """Where the run of spaces and tabs from *i* of *text* ends."""
     size = len(text)
@@ -211,21 +221,24 @@ def _next_hydra_key(text: str, i: int) -> tuple[int, int, int, int]:
 
     In linear time and memory: the search goes on past the key's last
     piece, so a key is read once, not again from each ``,`` inside it
-    (``\\,``) -- :func:`_hydra_key_is_secret` reads the names after those."""
+    (``\\,``) -- :func:`_hydra_key_is_secret` reads the names after those.
+    The ``{`` or ``,`` a key follows, and the runs of plain characters in
+    it, are found by :mod:`re`, not a character at a time (#3105)."""
     size = len(text)
     while i < size:
-        char = text[i]
-        i += 1
-        if char != "{" and char != ",":
-            continue
-        start = _past_blanks(text, i)
-        if start >= size or _hydra_key_unit(text, start) == 0:
-            continue
+        found = _HYDRA_KEY_START.search(text, i)
+        if found is None:
+            break
+        start = found.end()
         end = start
         # Where the key ends if its first escaped `:` is none: Hydra reads
         # `{password\\\\:x}` as the key `password\\` (#3102).
         colon_escaped = -1
         while end < size:
+            run = _HYDRA_KEY_RUN.match(text, end)
+            if run is not None:
+                end = run.end()
+                continue
             unit = _hydra_key_unit(text, end)
             if unit > 1 and colon_escaped < 0 and text[end + unit - 1] == ":":
                 colon_escaped = end + unit - 1
@@ -274,6 +287,139 @@ def _may_name_a_secret(text: str) -> bool:
     )
 
 
+#: Any name of :data:`_DENYLIST` or part of :data:`_DENYLIST_PARTS`, in a
+#: lowercased text: a key named like a secret holds one
+#: (:func:`_may_name_a_secret`), so the search for keys skips to the ``{``
+#: or ``,`` before the next (:func:`_scrub_text_lines`, #3105).
+_SECRET_SUBSTRING = re.compile(
+    "|".join(
+        re.escape(name)
+        for name in sorted(set(_DENYLIST) | set(_DENYLIST_PARTS), key=len, reverse=True)
+    )
+)
+
+
+#: How ``shlex.join`` writes a ``'`` inside a ``'``-quoted argument.
+_SHELL_QUOTE = "'\"'\"'"
+
+
+def _open_quote(text: str, i: int, stop: int, rest: bool = False) -> str:
+    """The quote of the string that the Hydra value from *i* of *text*
+    opens and leaves open at *stop* (the line's end), or ``""``.  Only that
+    value is read, up to the ``,`` or closing bracket that ends it outside
+    the brackets it opens and its strings: a ``'`` or ``"`` that starts it
+    or an element of it (after ``[``, ``{``, ``(``, ``,`` or ``:`` and
+    blanks), up to its next quote not escaped with a ``\\``.  A shell's
+    ``'"'"'`` (``shlex.join``'s ``'`` inside a ``'``-quoted argument) is
+    read as one ``'``.
+
+    With *rest*, the whole rest of the line is read, past the value's end,
+    and a quote also starts a string after a blank or a ``=``: the rest of
+    a line a secret value is filtered to the end of, which may hold another
+    secret's value (#3105)."""
+    previous = ":"
+    quote = ""
+    depth = 0
+    openers = "[{(,: =" if rest else "[{(,:"
+    while i < stop:
+        char = text[i]
+        if char == "'" and text.startswith(_SHELL_QUOTE, i, stop):
+            i += len(_SHELL_QUOTE) - 1  # one ' of a shell-quoted argument
+        if quote:
+            if char == "\\":
+                # An escaped quote, a shell's '"'"' too.
+                i += (
+                    len(_SHELL_QUOTE)
+                    if text.startswith(_SHELL_QUOTE, i + 1, stop)
+                    else 1
+                )
+            elif char == quote:
+                quote = ""
+                previous = char
+        elif char in "'\"" and previous in openers:
+            quote = char
+        elif char in "[{(":
+            depth += 1
+            previous = char
+        elif char in "]})" or char == ",":
+            if depth == 0 and not rest:
+                return ""  # the value ends here
+            if char != "," and depth > 0:
+                depth -= 1
+            previous = char
+        elif char != " " and char != "\t":
+            previous = char
+        elif rest:
+            previous = " "
+        i += 1
+    return quote
+
+
+#: The most lines a secret value goes on to after its own (#3105).
+_CONTINUED_LINES = 200
+
+#: A line of a key or token a secret value goes on over (#3105): base64
+#: (also URL-safe) or hex characters only, ``=`` only as padding at its end
+#: (no ``name=``), or a PEM armour line; blanks
+#: around it. The trailing blanks follow only a non-empty key, so a long run
+#: of blanks has one way to match, not one per split (linear time).
+_BODY_LINE = re.compile(
+    r"[ \t]*(?:(?:[A-Za-z0-9+/_-]+=*|-----(?:BEGIN|END) [A-Z0-9 ]+-----)[ \t]*)?"
+)
+
+#: The start of the line a secret value's quote closes on: one of
+#: :data:`_BODY_LINE`, then the quote, then the line's end or a ``,``, a
+#: closing bracket, a blank or a quote -- what ends a value, which the rest
+#: of the line (another key, another override) follows.
+_CLOSING_LINE = {
+    quote: re.compile(
+        r"[ \t]*(?:[A-Za-z0-9+/_-]*=*|-----(?:BEGIN|END) [A-Z0-9 ]+-----)"
+        + quote
+        + r"(?=[,\]}) \t'\"]|\Z)"
+    )
+    for quote in "'\""
+}
+
+#: The rest of a closing line left out with it: only ``,``, closing
+#: brackets and blanks (:func:`_scrub_log_text`).
+_CLOSERS = re.compile(r"[,\]}) \t]*")
+
+
+def _continued_to(text: str, quote: str, first: int) -> int:
+    """Where *quote* closes a secret value left open at the end of the line
+    before *first* of *text*, or -1 when the value ends with that line, as
+    before #3105.  It goes on only over lines of a key or token
+    (:data:`_BODY_LINE`), up to one that starts with such a line closed by
+    *quote* (:data:`_CLOSING_LINE`), :data:`_CONTINUED_LINES` lines at
+    most: no prose, log line or traceback frame is one of those, so none is
+    left out with the value.  What follows the quote on its line is not of
+    the value  Nor a line that starts with a secret-named
+    ``name=`` (``my-password-file='``), whose value it is.
+
+    Linear over the values of one text: each reads the lines from its own
+    to the first that is no key line, and the line a value starts on is
+    none (it holds the quote)."""
+    closing = _CLOSING_LINE[quote]
+    size = len(text)
+    pos = first
+    for _ in range(_CONTINUED_LINES):
+        end = text.find("\n", pos)
+        if end < 0:
+            end = size
+        found = closing.match(text, pos, end)
+        if found is not None:
+            head = text[pos : found.end() - 1]
+            if "=" in head and any(
+                _key_named_like_a_secret(name) for *_, name in _log_assignments(head)
+            ):
+                return -1  # a secret-named name=, not a key: the value ends
+            return found.end() - 1
+        if end == size or not _BODY_LINE.fullmatch(text, pos, end):
+            return -1
+        pos = end + 1
+    return -1
+
+
 def _scrub_text(text: str, whole: bool = False) -> str:
     """*text* with the value of every pair named like a secret
     (:func:`_name_is_secret`) in it ``[Filtered]``: a dict's
@@ -288,10 +434,33 @@ def _scrub_text(text: str, whole: bool = False) -> str:
     no end of it is read, which a value Hydra rejects, an escape or a quote
     can put in the wrong place (#3102).  What either filters is filtered:
     never less than the ``repr()`` pairs alone."""
+    return _scrub_text_lines(text, whole)[0]
+
+
+def _scrub_text_lines(
+    text: str, whole: bool = False
+) -> tuple[str, list[tuple[int, int, int]]]:
+    """:func:`_scrub_text` of *text*, and the lines of it to leave out,
+    each as ``(after, through, cut)``: a Hydra key's value that opens a
+    quote and leaves it open at the end of its line (:func:`_open_quote`)
+    runs on to the line of its closing quote, ``through``, which up to
+    ``cut`` (the offset in it after the quote) with the lines between the
+    ``[Filtered]`` line ``after`` and it goes (#3105) -- only
+    over the lines of a key or token (:func:`_continued_to`); otherwise the
+    value ends with its line and nothing is left out."""
     if "=" not in text and ":" not in text:
-        return text
+        return text, []
     pairs: list[tuple[int, int]] = []
     scans: dict[str, tuple[int, int]] = {}
+    # (where a value starts, where its open quote closes)
+    continued: list[tuple[int, int]] = []
+    # The last value on a line, by the line's end, that may leave a quote
+    # open there unseen: a shell-quoted repr() value's ' (shlex.join's
+    # '"'"'), read as a closed string, and a secret key's value inside the
+    # rest of a line another's is filtered to.  One read of each line: the
+    # last value's is the one open at its end (#3105).
+    last_on_line: dict[int, int] = {}
+    pair_line_end = -1
     pos = 0
     for match in _REPR_NAME.finditer(text):
         if match.start() < pos:
@@ -302,48 +471,120 @@ def _scrub_text(text: str, whole: bool = False) -> str:
         end = _value_end(text, match.end(), scans)
         pairs.append((match.end(), end))
         pos = end
+        if not whole and text.startswith(_SHELL_QUOTE, match.end()):
+            if pair_line_end < match.end():  # one search for each line
+                pair_line_end = text.find("\n", match.end())
+                if pair_line_end < 0:
+                    pair_line_end = len(text)
+            line_end = pair_line_end
+            if end <= line_end < len(text):
+                last_on_line[line_end] = match.end()
     keys: list[tuple[int, int]] = []
+    size = len(text)
+    lowered = text.lower()
+    # Skip to the `{` or `,` before the next name a secret key holds: the
+    # keys before it hold none.  Not to one after a `\` (an escape a key
+    # can hold, whose reading starts before it), and not where lower()
+    # changed the length, and the offsets with it (U+0130).
+    skip = len(lowered) == size
+    secret_at = -1
     pos = 0
-    first_key = 0 if _may_name_a_secret(text) else len(text)
-    start, end, value, resume = _next_hydra_key(text, first_key)
-    while start >= 0:
-        if start >= pos and _hydra_key_is_secret(text[start:end]):
-            stop = len(text)
+    i = 0 if _may_name_a_secret(text) else size
+    while True:
+        if skip and secret_at < i:
+            found = _SECRET_SUBSTRING.search(lowered, i)
+            if found is None:
+                break
+            secret_at = found.start()
+            before = max(text.rfind("{", i, secret_at), text.rfind(",", i, secret_at))
+            if before > i and text[before - 1] != "\\":
+                i = before
+        start, end, value, resume = _next_hydra_key(text, i)
+        if start < 0:
+            break
+        if start < pos and not whole and pos < size:
+            if _hydra_key_is_secret(text[start:end]):
+                last_on_line[pos] = value
+        elif start >= pos and _hydra_key_is_secret(text[start:end]):
+            stop = size
             if not whole:
                 line_end = text.find("\n", value)
-                stop = stop if line_end < 0 else line_end
+                if line_end >= 0:
+                    stop = line_end
+                    quote = _open_quote(text, value, stop, rest=True)
+                    if quote:
+                        closing = _continued_to(text, quote, stop + 1)
+                        if closing >= 0:
+                            continued.append((value, closing))
             keys.append((value, stop))
             pos = stop
-        start, end, value, resume = _next_hydra_key(text, max(resume, pos))
+        # Read on through the rest of a line a value is filtered to, for
+        # the keys in it; of a whole text, past it.
+        i = max(resume, pos) if whole or pos == size else resume
+    for line_end, value in last_on_line.items():
+        quote = _open_quote(text, value, line_end)
+        if quote:
+            closing = _continued_to(text, quote, line_end + 1)
+            if closing >= 0:
+                continued.append((value, closing))
     if not pairs and not keys:
-        return text
+        return text, []
     # The two, merged in order, overlapping ones as one.
-    out: list[str] = []
-    pos = 0
-    i = 0
+    merged: list[tuple[int, int]] = []
     k = 0
-    first = -1
-    last = -1
-    while i < len(pairs) or k < len(keys):
-        if k >= len(keys) or (i < len(pairs) and pairs[i][0] <= keys[k][0]):
-            span = pairs[i]
-            i += 1
+    j = 0
+    while j < len(pairs) or k < len(keys):
+        if k >= len(keys) or (j < len(pairs) and pairs[j][0] <= keys[k][0]):
+            span = pairs[j]
+            j += 1
         else:
             span = keys[k]
             k += 1
-        if first >= 0 and span[0] < last:
-            last = max(last, span[1])
-            continue
-        if first >= 0:
-            out.append(text[pos:first])
-            out.append(_FILTERED)
-            pos = last
-        first = span[0]
-        last = span[1]
-    out.append(text[pos:first])
-    out.append(_FILTERED)
-    out.append(text[last:])
-    return "".join(out)
+        if merged and span[0] < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], span[1]))
+        else:
+            merged.append(span)
+    out: list[str] = []
+    # Where each [Filtered] starts in the text written.
+    written: list[int] = []
+    pos = 0
+    length = 0
+    for first, last in merged:
+        out.append(text[pos:first])
+        length += first - pos
+        written.append(length)
+        out.append(_FILTERED)
+        length += len(_FILTERED)
+        pos = last
+    out.append(text[pos:])
+    scrubbed = "".join(out)
+    if not continued:
+        return scrubbed, []
+    firsts = [first for first, _ in merged]
+
+    def moved(at: int) -> int:
+        """Where *at* of *text* is in *scrubbed*: a filtered one at its
+        ``[Filtered]``."""
+        index = bisect.bisect_right(firsts, at) - 1
+        if index < 0:
+            return at
+        first, last = merged[index]
+        if at < last:
+            return written[index]
+        return written[index] + len(_FILTERED) + at - last
+
+    breaks = [found.start() for found in re.finditer("\n", scrubbed)]
+    left_out: list[tuple[int, int, int]] = []
+    for value, closing in continued:
+        index = bisect.bisect_right(firsts, closing) - 1
+        if index >= 0 and closing < merged[index][1]:
+            continue  # its quote is of a value filtered: the value goes on
+        after = bisect.bisect_left(breaks, moved(value))
+        cut = moved(closing + 1)
+        through = bisect.bisect_left(breaks, cut)
+        if through > after:
+            left_out.append((after, through, cut - breaks[through - 1] - 1))
+    return scrubbed, left_out
 
 
 #: The ``name: `` of a ``name: value`` in a log line (or YAML): the whole
@@ -463,47 +704,117 @@ def _key_named_like_a_secret(key: str) -> bool:
 _NEXT_ASSIGN = re.compile(r"\s[+~-]*[A-Za-z_][\w.\-/@]*=")
 
 
-def _scrub_log_assignments(line: str) -> str:
+def _find_quote(line: str, quote: str, start: int) -> int:
+    """Where *quote* is next in *line* from *start*, or -1: not at a
+    shell's ``'"'"'`` (``shlex.join``'s ``'`` inside a ``'``-quoted
+    argument), which is of the value (#3105)."""
+    found = line.find(quote, start)
+    while quote == "'" and found >= 0 and line.startswith(_SHELL_QUOTE, found):
+        found = line.find(quote, found + len(_SHELL_QUOTE))
+    return found
+
+
+def _scrub_log_assignments(line: str) -> tuple[str, str]:
     """*line* with the value of every secret-named ``name=`` in it
     ``[Filtered]`` up to the next `` name=`` or the line's end; or, quoted,
-    up to the closing quote."""
+    up to the closing quote -- and that quote, when the line has none
+    (``""`` otherwise): the value goes on to the next line (#3105)."""
     out: list[str] = []
     pos = 0
+    open_quote = ""
+    shell_from, shell_to = -1, -1
     for start, name_end, quote, name in _log_assignments(line):
         if start < pos or not _key_named_like_a_secret(name):
             continue
         if quote:
             closing = line.find(quote, name_end)
+            if quote == "'" and closing >= 0:
+                # A shell's '"'"' is of the value: none but those, it goes
+                # on.  The search is kept: a later one from before its end
+                # finds the same (linear over the line).
+                if not shell_from <= name_end <= shell_to:
+                    shell_from = name_end
+                    shell_to = _find_quote(line, quote, name_end)
+                    if shell_to < 0:
+                        shell_to = len(line)
+                if shell_to == len(line):
+                    closing = -1
             end = len(line) if closing < 0 else closing
+            if closing < 0:
+                open_quote = quote
         else:
             following = _NEXT_ASSIGN.search(line, name_end)
             end = len(line) if following is None else following.start()
+            if following is None:
+                open_quote = _open_quote(line, name_end, end, rest=True)
         out.append(line[pos:name_end])
         out.append(_FILTERED)
         pos = end
     if not out:
-        return line
+        return line, ""
     out.append(line[pos:])
-    return "".join(out)
+    return "".join(out), open_quote
 
 
-def _scrub_log_text(text: str) -> str:
+def _scrub_log_text(text: str, continued: bool = True) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
     ``name: value``, whose value runs to the end of the line -- what a run
     that logs its overrides or config would otherwise send (#2725).  A
     secret-named ``name=value`` runs to the next `` name=`` on the line, or
     its end: Hydra takes an unquoted value with spaces or commas in it, of
-    which :func:`_scrub_text` filtered only the first word (#2937)."""
-    lines: list[str] = []
-    for line in _scrub_text(text).split("\n"):
-        line = _scrub_log_assignments(line)
+    which :func:`_scrub_text` filtered only the first word (#2937).
+
+    A secret-named value that opens a quote and leaves it open at the end
+    of its line -- a quoted ``'name=...``, a ``name: '...``, a Hydra dict
+    key's ``'...'`` (:func:`_scrub_text_lines`), such as a PEM key -- goes
+    on to the line of its closing quote, when the lines up to it are those
+    of a key or token (:func:`_continued_to`): those lines are left out,
+    and the closing line up to its quote; the rest of it is scrubbed as a
+    line of its own, unless only ``,``, closing brackets and blanks (#3105).  Otherwise the value ends with its line and no line is left
+    out.  Not when *continued* is false: for a text scrubbed again after,
+    whose scrub is then the same as before #3105 (:func:`~autoware_carla_scenario.crash_report._scrub_string`)."""
+    scrubbed, left_out = _scrub_text_lines(text)
+    if not continued:
+        left_out = []
+    lines = scrubbed.split("\n")
+    # Where each line starts in `scrubbed`, for the search of a quote.
+    starts = [0] * len(lines)
+    for index in range(1, len(lines)):
+        starts[index] = starts[index - 1] + len(lines[index - 1]) + 1
+    # The line each value goes on to, and the offset in it after its quote.
+    followed: dict[int, tuple[int, int]] = {}
+    for after, through, cut in left_out:
+        followed[after] = max((through, cut), followed.get(after, (after, 0)))
+    kept: list[str] = []
+    skip = (-1, 0)
+    for index, line in enumerate(lines):
+        if index < skip[0]:
+            continue  # inside a value that goes on
+        if index == skip[0]:
+            line = line[skip[1] :]  # the rest of the line a value closes on
+            if _CLOSERS.fullmatch(line):
+                skip = followed.get(index, skip)
+                continue
+        line, quote = _scrub_log_assignments(line)
+        quotes = [quote] if quote else []
         for match in _LOG_NAME.finditer(line):
             if _log_name_is_secret(match.group(1)):
+                opening = _open_quote(line, match.end(), len(line), rest=True)
+                if opening:
+                    quotes.append(opening)
                 line = line[: match.end()] + _FILTERED
                 break
-        lines.append(line)
-    return "\n".join(lines)
+        kept.append(line)
+        goes_to = followed.get(index, (index, 0))
+        if continued and index + 1 < len(lines):
+            for quote in quotes:
+                closing = _continued_to(scrubbed, quote, starts[index + 1])
+                if closing >= 0:
+                    line_at = bisect.bisect_right(starts, closing) - 1
+                    goes_to = max(goes_to, (line_at, closing + 1 - starts[line_at]))
+        skip = goes_to
+    return "\n".join(kept)
 
 
 #: A command-line argument that sets a value: Hydra's ``key=value``,

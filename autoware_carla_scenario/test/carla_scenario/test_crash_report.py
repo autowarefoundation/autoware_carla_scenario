@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import subprocess
+import shlex
 import sys
 import textwrap
 from collections.abc import Iterator
@@ -2148,6 +2149,431 @@ def test_many_unclosed_quoted_values_are_scrubbed_in_linear_time(pair: str) -> N
     scrubbed = crash_report._scrub_text(small)
     assert "'a" not in scrubbed and "'b" not in scrubbed and '"a' not in scrubbed
     assert scrubbed.count("[Filtered]") == small.count(": ") + small.count("=")
+
+
+#: A PEM key, the secret value that spans lines (#3105).
+_PEM = "-----BEGIN KEY-----\nMIIEpSECRETBODY\n-----END KEY-----"
+
+#: A base64 token wrapped over lines.
+_BASE64 = "c2VjcmV0SECRETdG9r\n  ZW4gYm9keSBsaW5l\nEND+KEY/w=="
+
+
+@pytest.mark.parametrize(
+    ("logged", "kept"),
+    [
+        # A Hydra dict key's quoted value: arguments filtered it whole.
+        (f"overrides: +db={{user:root,private_key:'{_PEM}'}}", "overrides: +db={user:root,private_key:[Filtered]"),
+        (f'run +db={{port:1,password:"{_PEM}"}}', "run +db={port:1,password:[Filtered]"),
+        (f"run +db={{password:[x,'{_PEM}']}}", "run +db={password:[Filtered]"),
+        # An override quoted as shlex.join writes it, and a `name: '...'`.
+        (f"argv: run 'db.password={_PEM}'", "argv: run 'db.password=[Filtered]"),
+        (f"private_key: '{_PEM}'", "private_key: [Filtered]"),
+        # A base64 token wrapped over lines.
+        (f'api_token: "{_BASE64}",', "api_token: [Filtered]"),
+        (f"+cloud={{api_token:'{_BASE64}'}}", "+cloud={api_token:[Filtered]"),
+    ],
+)  # fmt: skip
+def test_a_secret_value_that_spans_lines_is_filtered_to_its_closing_quote(
+    logged: str, kept: str
+) -> None:
+    """A secret-named value that opens a quote on one line and closes it on
+    a later one (a PEM key) sent its later lines (#3105); the lines after
+    the one it closes on are kept."""
+    text = f"start\n{logged}\nnext line, don't drop\n"
+    scrubbed = crash_report._scrub_log_text(text)
+    assert "SECRET" not in scrubbed and "END KEY" not in scrubbed, scrubbed
+    assert scrubbed == f"start\n{kept}\nnext line, don't drop\n"
+    # A string frame local, read back to its lines, alike.
+    local = crash_report._scrub_string(repr(text))
+    assert "SECRET" not in local and "END KEY" not in local, local
+    assert local == repr(scrubbed)
+
+
+def test_a_quote_never_closed_keeps_the_lines_after_its_own() -> None:
+    """With no closing quote the value ends with its line, as before (#3105)."""
+    text = "+db={password:'abc\nnext: line\nlast line\n"
+    assert crash_report._scrub_log_text(text) == (
+        "+db={password:[Filtered]\nnext: line\nlast line\n"
+    )
+    assert crash_report._scrub_log_text("token: 'a\nb\n") == "token: [Filtered]\nb\n"
+
+
+#: Log lines a secret value left open on its line ran on over, to an
+#: unrelated quote (#3105): each holds one.
+_QUOTED_LOG_LINES = [
+    "    cmd = ' '.join(args)",
+    "    row = ','.join(fields)",
+    "INFO wiping the users' data",
+    "INFO split on ','",
+    "INFO greeted Bob' ok",
+    "INFO quoted ' here",
+    "    print(a, sep=',')",
+]
+
+
+@pytest.mark.parametrize(
+    ("first", "kept"),
+    [
+        ("INFO overrides: token: 'abc", "INFO overrides: token: [Filtered]"),
+        ('session: "abc', "session: [Filtered]"),
+        ("+db={password:'abc", "+db={password:[Filtered]"),
+        ("+db={password:'p',comment:'it", "+db={password:[Filtered]"),
+        ("run 'db.password=abc", "run 'db.password=[Filtered]"),
+    ],
+)
+@pytest.mark.parametrize("quoted", _QUOTED_LOG_LINES)
+def test_an_unrelated_later_quote_does_not_continue_a_secret_value(
+    first: str, kept: str, quoted: str
+) -> None:
+    """A secret value goes on only over the lines of a key or token: one
+    left open on its line ran on to any later quote, an opening one among
+    them (`' '.join`), and the log lines and traceback frames between were
+    lost (#3105).  These keep every line master kept."""
+    rest = (
+        "".join(f"INFO step {i} ok\n" for i in range(2000))
+        + "Traceback (most recent call last):\n"
+        + '  File "run.py", line 10, in launch\n'
+        + f"{quoted}\nRuntimeError: launch failed\n"
+    )
+    scrubbed = crash_report._scrub_log_text(f"{first}\n{rest}")
+    assert scrubbed == f"{kept}\n{rest}"
+    # A key line alone, then a quoted log line, does not close it either.
+    text = f"{first}\nQUJDREVG\n{quoted}\nafter\n"
+    assert crash_report._scrub_log_text(text) == f"{kept}\nQUJDREVG\n{quoted}\nafter\n"
+
+
+def test_a_secret_value_goes_on_over_200_lines_at_most() -> None:
+    """The lines a value goes on over are capped (#3105)."""
+    body = "QUJD\n" * 199
+    assert crash_report._scrub_log_text(f"token: 'x\n{body}QUJD'\nafter") == (
+        "token: [Filtered]\nafter"
+    )
+    body = "QUJD\n" * 200
+    assert crash_report._scrub_log_text(f"token: 'x\n{body}QUJD'\nafter") == (
+        f"token: [Filtered]\n{body}QUJD'\nafter"
+    )
+
+
+@pytest.mark.parametrize("blank", [" ", "\t", " \t"])
+def test_a_long_blank_line_after_an_open_secret_is_read_in_linear_time(
+    blank: str,
+) -> None:
+    """The line after a secret value left open is matched against the key
+    line shape (#3105): a long run of blanks there takes linear time, not
+    one try per way to split the blanks (about 18 s for 80k blanks)."""
+    import time
+
+    run = blank * (200_000 // len(blank))
+    text = f"INFO overrides: token: 'abc\n{run}!\nafter"
+    start = time.perf_counter()
+    scrubbed = crash_report._scrub_log_text(text)
+    assert time.perf_counter() - start < 2.0
+    assert scrubbed == f"INFO overrides: token: [Filtered]\n{run}!\nafter"
+
+
+_PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\nabcd+/==\n"
+    "-----END RSA PRIVATE KEY-----"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A dict override with another key after the secret one.
+        (
+            "overrides: +db={private_key:'" + _PEM + "',user:root}\nafter",
+            "overrides: +db={private_key:[Filtered]\n,user:root}\nafter",
+        ),
+        # Another override after it on the line.
+        (
+            "overrides: +db={private_key:'" + _PEM + "'} x=1\nafter",
+            "overrides: +db={private_key:[Filtered]\n} x=1\nafter",
+        ),
+        # As shlex.join writes it, not the last argument.
+        (
+            "overrides: " + shlex.join(["db.private_key=" + _PEM, "x=1"]),
+            "overrides: 'db.private_key=[Filtered]\n x=1",
+        ),
+        # A dict override as shlex.join writes it: its ' as '"'"'.
+        (
+            "overrides: " + shlex.join(["+db={private_key:'" + _PEM + "'}", "x=1"]),
+            "overrides: '+db={private_key:[Filtered]\n\"'\"'}' x=1",
+        ),
+        # Prose after the closing quote.
+        (
+            "private_key: 'abc\nSECRETLINE' trailing words\nafter",
+            "private_key: [Filtered]\n trailing words\nafter",
+        ),
+        # A second secret opened on the line the first closes on.
+        (
+            "x={password:'a\nAAAA',token:'c\nBBBB'}\nafter",
+            "x={password:[Filtered]\n,token:[Filtered]\nafter",
+        ),
+        (
+            "private_key: 'abc\nAAAA' token: 'c\nBBBB'\nafter",
+            "private_key: [Filtered]\n token: [Filtered]\nafter",
+        ),
+        # Not closed: an apostrophe a word goes on after.
+        (
+            "password: 'foo\nbar's thing\nafter",
+            "password: [Filtered]\nbar's thing\nafter",
+        ),
+    ],
+)
+def test_a_secret_value_closed_before_more_text_is_left_out_to_its_quote(
+    text: str, expected: str
+) -> None:
+    """A secret value that goes on over lines closes on a line with more
+    after its quote (#3105): the value is left out up to its quote, and the
+    rest of that line is kept and scrubbed in turn."""
+    assert crash_report._scrub_log_text(text) == expected
+
+
+_KEY = "-----BEGIN K-----\nSEKRIT1\nSEKRIT2\n-----END K-----"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "+db={private_key:'x',token:'" + _KEY + "'}\nlater",
+            "+db={private_key:[Filtered]\nlater",
+        ),
+        (
+            "+db={private_key:x,token:'" + _KEY + "'}\nlater",
+            "+db={private_key:[Filtered]\nlater",
+        ),
+        (
+            "+db={password:x} +db2={token:'" + _KEY + "'}\nlater",
+            "+db={password:[Filtered]\nlater",
+        ),
+        (
+            "db.password=x 'api.token=" + _KEY + "'\nlater",
+            "db.password=[Filtered]\nlater",
+        ),
+        ("password: x token: '" + _KEY + "'\nlater", "password: [Filtered]\nlater"),
+        (
+            "db.password=foo private_key: '" + _KEY + "'\nlater",
+            "db.password=[Filtered]\nlater",
+        ),
+        # A name: value as shlex.join writes it: its ' as '"'"'.
+        (
+            shlex.join(["run", "private_key: '" + _KEY + "'"]) + "\nlater",
+            "run 'private_key: [Filtered]\n\"'\"''\nlater",
+        ),
+    ],
+)
+def test_a_secret_value_that_is_not_the_first_on_its_line_goes_on(
+    text: str, expected: str
+) -> None:
+    """A secret value filtered to the end of its line drops the rest of the
+    line, so a quote left open anywhere in that rest -- by a later secret
+    on the line -- goes on over the key lines after it as well (#3105)."""
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+_ARMOURED = (
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIBSECRET1+/abcd\n"
+    "-----END RSA PRIVATE KEY-----'"
+)
+
+
+@pytest.mark.parametrize(
+    ("argument", "expected"),
+    [
+        # The secret's own ' as '"'"', then the line's end or a blank.
+        (
+            "user=bob password='\n" + _ARMOURED,
+            "INFO run prog 'user=bob password=[Filtered]\n\"'\"'' x=1\nKEEP",
+        ),
+        (
+            "user=bob password=' " + _ARMOURED,
+            "INFO run prog 'user=bob password=[Filtered]\n\"'\"'' x=1\nKEEP",
+        ),
+        # A ' inside the secret, as '"'"' inside the quoted argument.
+        (
+            "db.password=ab'cd\nMIIBSECRET1+/==\nQQSECRET2==",
+            "INFO run prog 'db.password=[Filtered]\n x=1\nKEEP",
+        ),
+    ],
+)
+def test_a_shell_quoted_secret_value_goes_on_to_its_quote(
+    argument: str, expected: str
+) -> None:
+    """A secret value in an argument quoted as shlex.join writes it, its
+    ``'`` as ``'"'"'``, goes on over the key lines after it (#3105)."""
+    text = "INFO run " + shlex.join(["prog", argument, "x=1"]) + "\nKEEP"
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+    assert crash_report._scrub_string(repr(text)) == repr(expected)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A secret name= on the line a value would close on: not a key line.
+        (
+            "+db={private_key:'AAAA\ntoken=SECRETA' SECRETB tail\nafter",
+            "+db={private_key:[Filtered]\ntoken=[Filtered]\nafter",
+        ),
+        # A quote after a shell's '"'"' closes the value as before.
+        (
+            "'db.password=abc'\"'\"'private_key: 'SECRETB",
+            "'db.password=[Filtered]'\"'\"'private_key: [Filtered]",
+        ),
+        # A shell's '"'"' inside a "-quoted value is one '.
+        (
+            shlex.join(["run", '+db={private_key:"it\'s\nKEY1\nKEY2"}']) + "\nafter",
+            "run '+db={private_key:[Filtered]\n}'\nafter",
+        ),
+        (
+            shlex.join(["run", 'private_key: "it\'s\nKEY1"']) + "\nafter",
+            "run 'private_key: [Filtered]\n'\nafter",
+        ),
+    ],
+)
+def test_a_secret_value_goes_on_only_over_key_lines(text: str, expected: str) -> None:
+    """A secret value goes on over lines of a key only, and to a quote
+    read as a shell writes it (#3105)."""
+    assert crash_report._scrub_log_text(text) == expected
+    assert "SECRET" not in crash_report._scrub_string(text)
+    assert "KEY" not in crash_report._scrub_string(text)
+
+
+@pytest.mark.parametrize(
+    "argument",
+    [
+        '+db={private_key:"' + _PEM + '"}',
+        "+db={private_key:'" + _PEM + "'}",
+    ],
+)
+def test_a_later_shell_quoted_secret_key_on_the_line_goes_on(argument: str) -> None:
+    """A secret key's value inside the rest of a line another secret's is
+    filtered to leaves its quote open at the line's end (#3105)."""
+    text = "Command: " + shlex.join(["+db={token:x}", argument]) + "\nnext ok"
+    for scrubbed in (
+        crash_report._scrub_log_text(text),
+        crash_report._scrub_string(text),
+    ):
+        assert scrubbed.startswith("Command: '+db={token:[Filtered]\n")
+        assert "MIIE" not in scrubbed
+        assert "abcd" not in scrubbed
+        assert scrubbed.endswith("}'\nnext ok")
+
+
+def test_a_shell_quoted_escaped_quote_does_not_close_a_secret_value() -> None:
+    """A Hydra ``\\'`` in a shell-quoted argument is ``\\'"'"'`` (#3105)."""
+    text = "Command: " + shlex.join(["+db={password:'it\\'s " + _PEM + "'}"])
+    scrubbed = crash_report._scrub_log_text(text + "\nnext ok")
+    assert scrubbed == "Command: '+db={password:[Filtered]\n\"'\"'}'\nnext ok"
+
+
+def test_many_shell_quoted_secret_values_on_a_line_are_read_in_linear_time() -> None:
+    """Each line is searched once for its end and read once for a quote a
+    shell-quoted value leaves open (#3105)."""
+    import time
+
+    quote = "'\"'\"'"
+
+    def seconds(count: int) -> float:
+        text = ("password=" + quote + "x" + quote + " ") * count + "\nAAAA\n"
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(5_000)
+    assert seconds(40_000) < max(16 * small, 0.5)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "private_key: 'AAAA\nBBBB\nmy-password-file=' hunter2\nINFO ok",
+        "+db={token:'AAAA\nBBBB\nsecret-x=' hunter2}\nINFO ok",
+        "x 'db.password=AAAA\nBBBB\nmy-secret-file=' hunter2\nINFO ok",
+        'private_key: "AAAA\nBBBB\napi-token-v2=" hunter2 more\nINFO ok',
+    ],
+)
+def test_a_value_does_not_close_on_a_secret_named_assignment(text: str) -> None:
+    """A line that starts with a secret-named ``name=`` does not close a
+    value that goes on: the value ends with its line, and that line's own
+    value is filtered, as before #3105."""
+    for scrubbed in (
+        crash_report._scrub_log_text(text),
+        crash_report._scrub_string(repr(text)),
+    ):
+        assert "hunter2" not in scrubbed
+        assert "INFO ok" in scrubbed
+
+
+def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
+    """A literal read as if closed is scrubbed again after
+    (:func:`crash_report._scrub_string`): that first scrub does not leave
+    lines out (``continued=False``), so the second reads the same text as
+    before #3105, and loses nothing it filtered then."""
+    value = "private_key: '-----BEGIN\nBODY\nEND'\nafter"
+    text = repr(value)
+    assert crash_report._scrub_literal(text, '"') == repr(
+        "private_key: [Filtered]\nBODY\nEND'\nafter"
+    )
+    assert crash_report._scrub_literal(text, "") == repr(
+        "private_key: [Filtered]\nafter"
+    )
+    cut = crash_report._scrub_string(text[:-1])
+    assert "BODY" not in cut and "END" not in cut, cut
+
+
+@pytest.mark.parametrize(
+    ("text", "scrubbed"),
+    [
+        ("{a\\,password:v}", "{a\\,password:[Filtered]"),
+        ("x{a\\{token:v}", "x{a\\{token:[Filtered]"),
+        ("{k:1,a\\,b\\,token\\:v}", "{k:1,a\\,b\\,token\\:[Filtered]"),
+        ("{a\\:b\\,password\\:v}", "{a\\:b\\,password\\:v}"),
+        ("{a\\\\,token:v}", "{a\\\\,token:[Filtered]"),
+    ],
+)
+def test_the_key_search_does_not_skip_to_an_escaped_comma_or_brace(
+    text: str, scrubbed: str
+) -> None:
+    """The search for keys skips to the `{` or `,` before a secret name,
+    but not to one after a `\\`, which ends an escape a key holds: the key
+    is read from its start, as before the skip (#3105)."""
+    assert crash_report._scrub_text(text) == scrubbed
+    assert crash_report._scrub_text(text, whole=True) == scrubbed
+
+
+def test_dense_hydra_key_text_reads_only_the_keys_near_a_secret_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Text dense with `{k:` and `,k:` read every key and took ~13 times as
+    long as before #3104 (#3105): only the keys from the `{` or `,` before a
+    name a secret key holds are read now, and the result is the same."""
+    from autoware_carla_scenario import crash_report_scrub
+
+    read: list[str] = []
+    is_secret = crash_report_scrub._hydra_key_is_secret
+
+    def counted(key: str) -> bool:
+        read.append(key)
+        return is_secret(key)
+
+    monkeypatch.setattr(crash_report_scrub, "_hydra_key_is_secret", counted)
+    text = "{k:1," * 10_000 + "{user:root,password:x}\n" + ",k:" * 10_000
+    assert crash_report._scrub_text(text) == (
+        "{k:1," * 10_000 + "{user:root,password:[Filtered]\n" + ",k:" * 10_000
+    )
+    assert read == ["password"]
+    read.clear()
+    # A `,` that ends an escape (`\\,`) is inside a key: not skipped to.
+    assert (
+        crash_report._scrub_text("{a\\:b\\,password\\:v}") == "{a\\:b\\,password\\:v}"
+    )
 
 
 def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
