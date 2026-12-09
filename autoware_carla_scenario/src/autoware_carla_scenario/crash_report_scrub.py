@@ -440,6 +440,8 @@ def _scrub_text_lines(
         return text, []
     pairs: list[tuple[int, int]] = []
     scans: dict[str, tuple[int, int]] = {}
+    # (where a value starts, where its open quote closes)
+    continued: list[tuple[int, int]] = []
     pos = 0
     for match in _REPR_NAME.finditer(text):
         if match.start() < pos:
@@ -450,9 +452,17 @@ def _scrub_text_lines(
         end = _value_end(text, match.end(), scans)
         pairs.append((match.end(), end))
         pos = end
+        if not whole and text.startswith(_SHELL_QUOTE, match.end()):
+            # A shell-quoted value's ' (shlex.join's '"'"'), read as a closed
+            # string: it may leave its ' open at its line's end (#3105).
+            line_end = text.find("\n", match.end())
+            if line_end >= end:
+                quote = _open_quote(text, match.end(), line_end)
+                if quote:
+                    closing = _continued_to(text, quote, line_end + 1)
+                    if closing >= 0:
+                        continued.append((match.end(), closing))
     keys: list[tuple[int, int]] = []
-    # (where a key's value starts, where its open quote closes)
-    continued: list[tuple[int, int]] = []
     size = len(text)
     lowered = text.lower()
     # Skip to the `{` or `,` before the next name a secret key holds: the
@@ -663,6 +673,16 @@ def _key_named_like_a_secret(key: str) -> bool:
 _NEXT_ASSIGN = re.compile(r"\s[+~-]*[A-Za-z_][\w.\-/@]*=")
 
 
+def _find_quote(line: str, quote: str, start: int) -> int:
+    """Where *quote* is next in *line* from *start*, or -1: not at a
+    shell's ``'"'"'`` (``shlex.join``'s ``'`` inside a ``'``-quoted
+    argument), which is of the value (#3105)."""
+    found = line.find(quote, start)
+    while quote == "'" and found >= 0 and line.startswith(_SHELL_QUOTE, found):
+        found = line.find(quote, found + len(_SHELL_QUOTE))
+    return found
+
+
 def _scrub_log_assignments(line: str) -> tuple[str, str]:
     """*line* with the value of every secret-named ``name=`` in it
     ``[Filtered]`` up to the next `` name=`` or the line's end; or, quoted,
@@ -675,7 +695,7 @@ def _scrub_log_assignments(line: str) -> tuple[str, str]:
         if start < pos or not _key_named_like_a_secret(name):
             continue
         if quote:
-            closing = line.find(quote, name_end)
+            closing = _find_quote(line, quote, name_end)
             end = len(line) if closing < 0 else closing
             if closing < 0:
                 open_quote = quote

@@ -2374,6 +2374,42 @@ def test_a_secret_value_that_is_not_the_first_on_its_line_goes_on(
     assert crash_report._scrub_string(text) == expected
 
 
+_ARMOURED = (
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIBSECRET1+/abcd\n"
+    "-----END RSA PRIVATE KEY-----'"
+)
+
+
+@pytest.mark.parametrize(
+    ("argument", "expected"),
+    [
+        # The secret's own ' as '"'"', then the line's end or a blank.
+        (
+            "user=bob password='\n" + _ARMOURED,
+            "INFO run prog 'user=bob password=[Filtered]\n\"'\"'' x=1\nKEEP",
+        ),
+        (
+            "user=bob password=' " + _ARMOURED,
+            "INFO run prog 'user=bob password=[Filtered]\n\"'\"'' x=1\nKEEP",
+        ),
+        # A ' inside the secret, as '"'"' inside the quoted argument.
+        (
+            "db.password=ab'cd\nMIIBSECRET1+/==\nQQSECRET2==",
+            "INFO run prog 'db.password=[Filtered]\n x=1\nKEEP",
+        ),
+    ],
+)
+def test_a_shell_quoted_secret_value_goes_on_to_its_quote(
+    argument: str, expected: str
+) -> None:
+    """A secret value in an argument quoted as shlex.join writes it, its
+    ``'`` as ``'"'"'``, goes on over the key lines after it (#3105)."""
+    text = "INFO run " + shlex.join(["prog", argument, "x=1"]) + "\nKEEP"
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+    assert crash_report._scrub_string(repr(text)) == repr(expected)
+
+
 def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
     """A literal read as if closed is scrubbed again after
     (:func:`crash_report._scrub_string`): that first scrub does not leave
