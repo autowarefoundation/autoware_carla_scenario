@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import subprocess
+import shlex
 import sys
 import textwrap
 from collections.abc import Iterator
@@ -2268,6 +2269,65 @@ def test_a_long_blank_line_after_an_open_secret_is_read_in_linear_time(
     scrubbed = crash_report._scrub_log_text(text)
     assert time.perf_counter() - start < 2.0
     assert scrubbed == f"INFO overrides: token: [Filtered]\n{run}!\nafter"
+
+
+_PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\nabcd+/==\n"
+    "-----END RSA PRIVATE KEY-----"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A dict override with another key after the secret one.
+        (
+            "overrides: +db={private_key:'" + _PEM + "',user:root}\nafter",
+            "overrides: +db={private_key:[Filtered]\n,user:root}\nafter",
+        ),
+        # Another override after it on the line.
+        (
+            "overrides: +db={private_key:'" + _PEM + "'} x=1\nafter",
+            "overrides: +db={private_key:[Filtered]\n} x=1\nafter",
+        ),
+        # As shlex.join writes it, not the last argument.
+        (
+            "overrides: " + shlex.join(["db.private_key=" + _PEM, "x=1"]),
+            "overrides: 'db.private_key=[Filtered]\n x=1",
+        ),
+        # A dict override as shlex.join writes it: its ' as '"'"'.
+        (
+            "overrides: " + shlex.join(["+db={private_key:'" + _PEM + "'}", "x=1"]),
+            "overrides: '+db={private_key:[Filtered]\n\"'\"'}' x=1",
+        ),
+        # Prose after the closing quote.
+        (
+            "private_key: 'abc\nSECRETLINE' trailing words\nafter",
+            "private_key: [Filtered]\n trailing words\nafter",
+        ),
+        # A second secret opened on the line the first closes on.
+        (
+            "x={password:'a\nAAAA',token:'c\nBBBB'}\nafter",
+            "x={password:[Filtered]\n,token:[Filtered]\nafter",
+        ),
+        (
+            "private_key: 'abc\nAAAA' token: 'c\nBBBB'\nafter",
+            "private_key: [Filtered]\n token: [Filtered]\nafter",
+        ),
+        # Not closed: an apostrophe a word goes on after.
+        (
+            "password: 'foo\nbar's thing\nafter",
+            "password: [Filtered]\nbar's thing\nafter",
+        ),
+    ],
+)
+def test_a_secret_value_closed_before_more_text_is_left_out_to_its_quote(
+    text: str, expected: str
+) -> None:
+    """A secret value that goes on over lines closes on a line with more
+    after its quote (#3105): the value is left out up to its quote, and the
+    rest of that line is kept and scrubbed in turn."""
+    assert crash_report._scrub_log_text(text) == expected
 
 
 def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:

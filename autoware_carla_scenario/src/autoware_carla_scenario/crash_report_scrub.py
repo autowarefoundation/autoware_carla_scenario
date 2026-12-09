@@ -299,18 +299,26 @@ _SECRET_SUBSTRING = re.compile(
 )
 
 
+#: How ``shlex.join`` writes a ``'`` inside a ``'``-quoted argument.
+_SHELL_QUOTE = "'\"'\"'"
+
+
 def _open_quote(text: str, i: int, stop: int) -> str:
     """The quote of the string that the Hydra value from *i* of *text*
     opens and leaves open at *stop* (the line's end), or ``""``.  Only that
     value is read, up to the ``,`` or closing bracket that ends it outside
     the brackets it opens and its strings: a ``'`` or ``"`` that starts it
     or an element of it (after ``[``, ``{``, ``(``, ``,`` or ``:`` and
-    blanks), up to its next quote not escaped with a ``\\``."""
+    blanks), up to its next quote not escaped with a ``\\``.  A shell's
+    ``'"'"'`` (``shlex.join``'s ``'`` inside a ``'``-quoted argument) is
+    read as one ``'``."""
     previous = ":"
     quote = ""
     depth = 0
     while i < stop:
         char = text[i]
+        if char == "'" and quote != '"' and text.startswith(_SHELL_QUOTE, i, stop):
+            i += len(_SHELL_QUOTE) - 1  # one ' of a shell-quoted argument
         if quote:
             if char == "\\":
                 i += 1
@@ -345,27 +353,33 @@ _BODY_LINE = re.compile(
     r"[ \t]*(?:(?:[A-Za-z0-9+/=_-]+|-----(?:BEGIN|END) [A-Z0-9 ]+-----)[ \t]*)?"
 )
 
-#: The line a secret value's quote closes on: one of :data:`_BODY_LINE`,
-#: then the quote, then only ``,``, closing brackets and blanks.
+#: The start of the line a secret value's quote closes on: one of
+#: :data:`_BODY_LINE`, then the quote, then the line's end or a ``,``, a
+#: closing bracket, a blank or a quote -- what ends a value, which the rest
+#: of the line (another key, another override) follows.
 _CLOSING_LINE = {
     quote: re.compile(
         r"[ \t]*(?:[A-Za-z0-9+/=_-]*|-----(?:BEGIN|END) [A-Z0-9 ]+-----)"
         + quote
-        + r"[,\]}) \t]*"
+        + r"(?=[,\]}) \t'\"]|\Z)"
     )
     for quote in "'\""
 }
+
+#: The rest of a closing line left out with it: only ``,``, closing
+#: brackets and blanks (:func:`_scrub_log_text`).
+_CLOSERS = re.compile(r"[,\]}) \t]*")
 
 
 def _continued_to(text: str, quote: str, first: int) -> int:
     """Where *quote* closes a secret value left open at the end of the line
     before *first* of *text*, or -1 when the value ends with that line, as
     before #3105.  It goes on only over lines of a key or token
-    (:data:`_BODY_LINE`), up to one that is such a line closed by *quote*
-    and only ``,``, closing brackets and blanks after it
-    (:data:`_CLOSING_LINE`), :data:`_CONTINUED_LINES` lines at most: no
-    prose, log line or traceback frame is one of those, so none is left
-    out with the value.
+    (:data:`_BODY_LINE`), up to one that starts with such a line closed by
+    *quote* (:data:`_CLOSING_LINE`), :data:`_CONTINUED_LINES` lines at
+    most: no prose, log line or traceback frame is one of those, so none is
+    left out with the value.  What follows the quote on its line is not of
+    the value.
 
     Linear over the values of one text: each reads the lines from its own
     to the first that is no key line, and the line a value starts on is
@@ -377,8 +391,9 @@ def _continued_to(text: str, quote: str, first: int) -> int:
         end = text.find("\n", pos)
         if end < 0:
             end = size
-        if closing.fullmatch(text, pos, end):
-            return text.index(quote, pos, end)
+        found = closing.match(text, pos, end)
+        if found is not None:
+            return found.end() - 1
         if end == size or not _BODY_LINE.fullmatch(text, pos, end):
             return -1
         pos = end + 1
@@ -404,12 +419,13 @@ def _scrub_text(text: str, whole: bool = False) -> str:
 
 def _scrub_text_lines(
     text: str, whole: bool = False
-) -> tuple[str, list[tuple[int, int]]]:
+) -> tuple[str, list[tuple[int, int, int]]]:
     """:func:`_scrub_text` of *text*, and the lines of it to leave out,
-    each as ``(after, through)``: a Hydra key's value that opens a quote
-    and leaves it open at the end of its line (:func:`_open_quote`) runs on
-    to the line of its closing quote, ``through``, which with the lines
-    between the ``[Filtered]`` line ``after`` and it goes (#3105) -- only
+    each as ``(after, through, cut)``: a Hydra key's value that opens a
+    quote and leaves it open at the end of its line (:func:`_open_quote`)
+    runs on to the line of its closing quote, ``through``, which up to
+    ``cut`` (the offset in it after the quote) with the lines between the
+    ``[Filtered]`` line ``after`` and it goes (#3105) -- only
     over the lines of a key or token (:func:`_continued_to`); otherwise the
     value ends with its line and nothing is left out."""
     if "=" not in text and ":" not in text:
@@ -512,12 +528,13 @@ def _scrub_text_lines(
         return written[index] + len(_FILTERED) + at - last
 
     breaks = [found.start() for found in re.finditer("\n", scrubbed)]
-    left_out: list[tuple[int, int]] = []
+    left_out: list[tuple[int, int, int]] = []
     for value, closing in continued:
         after = bisect.bisect_left(breaks, moved(value))
-        through = bisect.bisect_left(breaks, moved(closing))
+        cut = moved(closing + 1)
+        through = bisect.bisect_left(breaks, cut)
         if through > after:
-            left_out.append((after, through))
+            left_out.append((after, through, cut - breaks[through - 1] - 1))
     return scrubbed, left_out
 
 
@@ -679,8 +696,9 @@ def _scrub_log_text(text: str, continued: bool = True) -> str:
     of its line -- a quoted ``'name=...``, a ``name: '...``, a Hydra dict
     key's ``'...'`` (:func:`_scrub_text_lines`), such as a PEM key -- goes
     on to the line of its closing quote, when the lines up to it are those
-    of a key or token (:func:`_continued_to`): those lines are left out
-    (#3105).  Otherwise the value ends with its line and no line is left
+    of a key or token (:func:`_continued_to`): those lines are left out,
+    and the closing line up to its quote; the rest of it is scrubbed as a
+    line of its own, unless only ``,``, closing brackets and blanks (#3105).  Otherwise the value ends with its line and no line is left
     out.  Not when *continued* is false: for a text scrubbed again after,
     whose scrub is then the same as before #3105 (:func:`~autoware_carla_scenario.crash_report._scrub_string`)."""
     scrubbed, left_out = _scrub_text_lines(text)
@@ -691,14 +709,20 @@ def _scrub_log_text(text: str, continued: bool = True) -> str:
     starts = [0] * len(lines)
     for index in range(1, len(lines)):
         starts[index] = starts[index - 1] + len(lines[index - 1]) + 1
-    followed: dict[int, int] = {}
-    for after, through in left_out:
-        followed[after] = max(through, followed.get(after, after))
+    # The line each value goes on to, and the offset in it after its quote.
+    followed: dict[int, tuple[int, int]] = {}
+    for after, through, cut in left_out:
+        followed[after] = max((through, cut), followed.get(after, (after, 0)))
     kept: list[str] = []
-    skip_through = -1
+    skip = (-1, 0)
     for index, line in enumerate(lines):
-        if index <= skip_through:
+        if index < skip[0]:
             continue  # inside a value that goes on
+        if index == skip[0]:
+            line = line[skip[1] :]  # the rest of the line a value closes on
+            if _CLOSERS.fullmatch(line):
+                skip = followed.get(index, skip)
+                continue
         line, quote = _scrub_log_assignments(line)
         quotes = [quote] if quote else []
         for match in _LOG_NAME.finditer(line):
@@ -709,13 +733,14 @@ def _scrub_log_text(text: str, continued: bool = True) -> str:
                 line = line[: match.end()] + _FILTERED
                 break
         kept.append(line)
-        through = followed.get(index, index)
+        goes_to = followed.get(index, (index, 0))
         if continued and index + 1 < len(lines):
             for quote in quotes:
                 closing = _continued_to(scrubbed, quote, starts[index + 1])
                 if closing >= 0:
-                    through = max(through, bisect.bisect_right(starts, closing) - 1)
-        skip_through = through
+                    line_at = bisect.bisect_right(starts, closing) - 1
+                    goes_to = max(goes_to, (line_at, closing + 1 - starts[line_at]))
+        skip = goes_to
     return "\n".join(kept)
 
 

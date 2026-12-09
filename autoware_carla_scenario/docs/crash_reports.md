@@ -277,10 +277,13 @@ The rule applies to:
   when all of these hold: every line between is a key or base64 line
   (blanks around it, then only `A-Z a-z 0-9 + / = _ -`) or a PEM armour line
   (`-----BEGIN ` or `-----END `, then upper-case letters, digits and spaces,
-  then `-----`); the line it closes on is
-  such a line followed by the same quote and then only `,`, closing
-  brackets and blanks; and the lines between and it are 200 or fewer. Then
-  those lines are left out, and the lines after them kept. Otherwise the value ends
+  then `-----`); the line it closes on starts with
+  such a line followed by the same quote and then the line's end, a `,`, a
+  closing bracket, a blank or a quote; and the lines between and it are 200
+  or fewer. Then those lines are left out, and the closing line up to its
+  quote; the rest of that line (another key or override) is kept, and
+  filtered as any line, and the lines after it kept. A `shlex.join`-quoted
+  argument's `'"'"'` counts as one `'`. Otherwise the value ends
   with its line, as before, and no line is left out: a log line or a
   traceback frame, with words or other punctuation in it, never goes with
   it (#3105);
