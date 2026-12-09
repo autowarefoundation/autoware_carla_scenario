@@ -26,7 +26,7 @@ import typesafe_carla.carla as carla
 from .actions import BaseAction, RoutingAction
 from .actions.environment import follow_tire_friction
 from .conditions.base import BaseCondition, find_actor_by_role_name, is_post_run
-from .reference_route import ReferenceRoute
+from .reference_route import MapRoute, ReferenceRoute, RouteInput
 from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME
 from .coverage.items import CoverItem, CrossItem, SamplingEvent
 from .coordinate import (
@@ -980,14 +980,16 @@ class BaseScenario(ABC):
         self._fail_conditions.append(condition)
         self._fail_categories.append(category)
 
-    def reference_route(self) -> Optional[ReferenceRoute]:
+    def reference_route(self) -> Optional[RouteInput]:
         """The route the registered MetricConditions' route metrics read the
-        ego against (:class:`~autoware_carla_scenario.reference_route.ReferenceRoute`);
-        ``None`` when none reads a route metric."""
+        ego against, as they were given (a
+        :class:`~autoware_carla_scenario.reference_route.ReferenceRoute`, or
+        a :class:`~autoware_carla_scenario.reference_route.MapRoute` not yet
+        placed on the map); ``None`` when none reads a route metric."""
         for registered in self._fail_conditions:
             if is_post_run(registered):
                 reference = getattr(registered, "reference", None)
-                if isinstance(reference, ReferenceRoute):
+                if isinstance(reference, (ReferenceRoute, MapRoute)):
                     return reference
         return None
 

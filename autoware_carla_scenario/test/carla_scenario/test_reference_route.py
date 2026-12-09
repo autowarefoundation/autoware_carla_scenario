@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -25,8 +26,10 @@ from autoware_carla_scenario.metrics import (
     read_metric,
 )
 from autoware_carla_scenario.reference_route import (
+    MapRoute,
     ReferenceRoute,
     RouteReading,
+    authored_reference_route,
     route_readings,
 )
 from autoware_carla_scenario.scenario_base import BaseScenario
@@ -365,3 +368,255 @@ def test_a_scenario_judges_the_ego_against_one_route() -> None:
                 PROGRESS, reference=ReferenceRoute([(0, 0), (0, 10)]), label="other"
             )
         )
+
+
+# ---------------------------------------------------------------------------
+# A route in the map frame, as the scenario editor gives it
+# ---------------------------------------------------------------------------
+
+
+def _placed_on_a_fake_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The map frame is CARLA's moved by (100, 200); lanelet N runs along x
+    from x = 1000 N, 10 m long, t to its left (+y)."""
+    from autoware_carla_scenario.coordinate.poses import Lanelet2Pose
+    from autoware_carla_scenario.trajectory import resolve as resolve_module
+    from autoware_carla_scenario.trajectory.model import MapPose
+
+    real = resolve_module.resolve_trajectory
+
+    def place(position: Any) -> tuple[float, float, float | None, float | None]:
+        if isinstance(position, MapPose):
+            return (position.x - 100.0, position.y - 200.0, 0.0, None)
+        assert isinstance(position, Lanelet2Pose)
+        return (1000.0 * position.lanelet_id + position.s, position.t, 0.0, None)
+
+    monkeypatch.setattr(
+        resolve_module,
+        "resolve_trajectory",
+        lambda trajectory, *a, **k: real(trajectory, resolve=place),
+    )
+    monkeypatch.setattr(
+        "autoware_carla_scenario.coordinate.transform.lanelet_length",
+        lambda lanelet_id: 10.0,
+    )
+
+
+def test_a_route_of_map_points_is_placed_on_the_map(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _placed_on_a_fake_map(monkeypatch)
+    route = MapRoute(points=((100.0, 200.0), (130.0, 240.0)))
+
+    placed = route.resolve()
+
+    assert not route.timed
+    assert placed.points == ((0.0, 0.0), (30.0, 40.0))
+    assert placed.times_s is None
+
+
+def test_a_route_of_lanelets_runs_along_them_timed_by_its_speed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _placed_on_a_fake_map(monkeypatch)
+    # 36 km/h is 10 m/s: a 10 m lanelet a second, from 2 s into the run.
+    route = MapRoute(
+        lanelet_ids=(1,), speed_kmh=36.0, start_s=2.0, lateral_offset_m=0.5
+    )
+
+    placed = route.resolve()
+
+    assert route.timed
+    assert placed.points[0] == pytest.approx((1000.0, 0.5))
+    assert placed.points[-1] == pytest.approx((1010.0, 0.5))
+    assert placed.times_s is not None
+    assert placed.times_s[0] == pytest.approx(2.0)
+    assert placed.times_s[-1] == pytest.approx(3.0)
+    untimed = MapRoute(lanelet_ids=(1,))
+    assert not untimed.timed
+    assert untimed.resolve().times_s is None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},  # neither
+        {"points": ((0.0, 0.0), (1.0, 0.0)), "lanelet_ids": (1,)},  # both
+        {"points": ((0.0, 0.0),)},  # one point
+        {"points": ((0.0, 0.0), (1.0, 0.0)), "speed_kmh": 10.0},  # points timed
+        {"lanelet_ids": (1,), "speed_kmh": -1.0},
+        {"lanelet_ids": (1,), "start_s": math.nan},
+    ],
+)
+def test_a_map_route_that_is_no_route_is_refused(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="MapRoute"):
+        MapRoute(**kwargs)
+
+
+def test_a_condition_takes_a_map_route_and_its_timing() -> None:
+    timed = MapRoute(lanelet_ids=(1, 2), speed_kmh=30.0)
+    untimed = MapRoute(points=((0.0, 0.0), (1.0, 0.0)))
+
+    condition = MetricCondition(DIST_TO_GT_LOCATION, reference=timed, label="late")
+    assert condition.reference is timed
+    assert MetricCondition(PROGRESS, reference=untimed, label="x").reference is untimed
+    with pytest.raises(ValueError, match="timed route"):
+        MetricCondition(PROGRESS_REL, reference=untimed, label="untimed")
+    # Equal map routes are the same route to a scenario.
+    scenario = _Scenario(EgoConfig(spawn_location=SpawnPointIndex(0)))
+    scenario.register_fail_condition(condition)
+    scenario.register_fail_condition(
+        MetricCondition(
+            PROGRESS,
+            reference=MapRoute(lanelet_ids=(1, 2), speed_kmh=30.0),
+            label="same",
+        )
+    )
+    with pytest.raises(ValueError, match="one reference route"):
+        scenario.register_fail_condition(
+            MetricCondition(PROGRESS, reference=untimed, label="other")
+        )
+
+
+def test_the_editor_s_route_fields_build_a_map_route() -> None:
+    assert authored_reference_route("none") is None
+    assert authored_reference_route(
+        "vertices", vertices="100, 200\n130, 240, 1.5"
+    ) == MapRoute(points=((100.0, 200.0), (130.0, 240.0)))
+    assert authored_reference_route(
+        "lanelets", lanelet_ids=[3, 4], speed_kmh=20.0, start_s=1.0
+    ) == MapRoute(lanelet_ids=(3, 4), speed_kmh=20.0, start_s=1.0)
+    with pytest.raises(ValueError, match="unknown route source"):
+        authored_reference_route("goal")
+
+
+def _metric_document(*cards: dict[str, Any]) -> Any:
+    from autoware_carla_scenario.authoring.models import ScenarioDocument
+
+    return ScenarioDocument.model_validate(
+        {
+            "entities": [{"id": "ego", "kind": "ego", "spawn": {"lanelet_id": 242}}],
+            "actions": [],
+            "assertions": {
+                "pass": [{"type": "elapsed_time", "params": {"duration_seconds": 5.0}}],
+                "fail": [{"type": "metric", "params": params} for params in cards],
+            },
+        }
+    )
+
+
+def _route_errors(*cards: dict[str, Any]) -> list[str]:
+    from autoware_carla_scenario.authoring.validator import validate_document
+
+    report = validate_document(_metric_document(*cards))
+    return [
+        f"{issue.path}: {issue.message}"
+        for issue in report.errors
+        if "route" in issue.path
+    ]
+
+
+_LANELET_ROUTE: dict[str, Any] = {
+    "route_source": "lanelets",
+    "route_lanelet_ids": [242],
+    "route_speed_kmh": 30.0,
+}
+
+
+def test_the_editor_offers_the_route_metrics_with_their_route() -> None:
+    from autoware_carla_scenario.authoring import registry
+
+    spec = registry.get_condition_spec("metric")
+    assert spec is not None
+    offered = {option.value for field in spec.fields for option in field.options}
+    assert set(ROUTE_METRICS) <= offered
+    names = {field.name for field in spec.fields}
+    assert {
+        "route_source",
+        "route_vertices",
+        "route_lanelet_ids",
+        "route_speed_kmh",
+        "route_start_s",
+        "route_lateral_offset_m",
+    } <= names
+
+
+def test_the_validator_accepts_a_route_metric_with_its_route() -> None:
+    assert _route_errors({"metric": DIST_TO_GT_LOCATION, **_LANELET_ROUTE}) == []
+    assert (
+        _route_errors(
+            {
+                "metric": DIST_TO_GT_TRAJECTORY,
+                "route_source": "vertices",
+                "route_vertices": "0, 0\n10, 0",
+            }
+        )
+        == []
+    )
+    assert _route_errors({"metric": "offroad"}) == []
+
+
+@pytest.mark.parametrize(
+    ("card", "field", "words"),
+    [
+        ({"metric": PROGRESS}, "route_source", "give one"),
+        ({"metric": "offroad", **_LANELET_ROUTE}, "route_source", "reads no route"),
+        (
+            {"metric": PROGRESS, "route_source": "vertices", "route_vertices": "0, 0"},
+            "route_vertices",
+            "at least two",
+        ),
+        (
+            {"metric": PROGRESS, "route_source": "lanelets"},
+            "route_lanelet_ids",
+            "at least one lanelet",
+        ),
+        (
+            {
+                "metric": PROGRESS_REL,
+                "route_source": "vertices",
+                "route_vertices": "0, 0\n10, 0",
+            },
+            "route_source",
+            "timed route",
+        ),
+        (
+            {**_LANELET_ROUTE, "metric": DIST_TO_GT_LOCATION, "route_speed_kmh": 0},
+            "route_speed_kmh",
+            "above 0",
+        ),
+    ],
+)
+def test_the_validator_refuses_what_the_runtime_refuses(
+    card: dict[str, Any], field: str, words: str
+) -> None:
+    errors = _route_errors(card)
+
+    assert len(errors) == 1, errors
+    assert f"assertions.fail[0].{field}" in errors[0]
+    assert words in errors[0]
+
+
+def test_the_validator_refuses_a_second_route() -> None:
+    same = {"metric": PROGRESS, **_LANELET_ROUTE}
+    assert _route_errors({"metric": DIST_TO_GT_LOCATION, **_LANELET_ROUTE}, same) == []
+
+    errors = _route_errors(same, {**same, "route_lanelet_ids": [243]})
+    assert len(errors) == 1, errors
+    assert "assertions.fail[1].route_source" in errors[0]
+    assert "one route" in errors[0]
+
+
+def test_a_card_builds_its_condition_with_the_route() -> None:
+    from autoware_carla_scenario.authoring.builders import instantiate_condition
+    from autoware_carla_scenario.authoring.compiler import (
+        BuildContext,
+        compile_document,
+    )
+
+    document = _metric_document({"metric": DIST_TO_GT_LOCATION, **_LANELET_ROUTE})
+    built = instantiate_condition(
+        compile_document(document).fail_conditions[0], BuildContext(scenario=None)
+    )
+
+    assert isinstance(built, MetricCondition)
+    assert built.reference == MapRoute(lanelet_ids=(242,), speed_kmh=30.0)

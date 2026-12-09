@@ -10,6 +10,12 @@ of the route metrics (``progress``, ``progress_rel``,
 ``dist_to_gt_trajectory``, ``dist_to_gt_location``, ``gt_dist_traveled_m``;
 docs/metrics.md, "Route").
 
+A route can also be given in Autoware's ``map`` frame, as the scenario editor
+gives it: a :class:`MapRoute` -- points in the ``map`` frame, or a route of
+lanelets along their centrelines, timed by a speed -- which the runner turns
+into a :class:`ReferenceRoute` on the run's map once the run is over
+(:meth:`MapRoute.resolve`).
+
 Once the run is over, the replay of its frames
 (:mod:`~autoware_carla_scenario.metric_batch`) reads the ego's track off the
 frames -- the centre of its box on the ground, the point AlpaSim measures
@@ -21,13 +27,17 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence, Union
 
 import numpy as np
 
 __all__ = [
+    "MapRoute",
+    "ROUTE_SOURCES",
     "ReferenceRoute",
+    "RouteInput",
     "RouteReading",
+    "authored_reference_route",
     "route_readings",
 ]
 
@@ -96,6 +106,10 @@ class ReferenceRoute:
         """Whether the route says when the ego is expected at its points."""
         return self.times_s is not None
 
+    def resolve(self) -> ReferenceRoute:
+        """The route in CARLA's world frame: this one, which is."""
+        return self
+
     @property
     def length_m(self) -> float:
         """The route's length, metres."""
@@ -115,6 +129,158 @@ class ReferenceRoute:
         xs = [p[0] for p in self.points]
         ys = [p[1] for p in self.points]
         return (float(np.interp(t, times, xs)), float(np.interp(t, times, ys)))
+
+
+@dataclass(frozen=True)
+class MapRoute:
+    """A route in Autoware's ``map`` frame, placed on the run's map once the
+    run is over (:meth:`resolve`): the route the scenario editor gives.
+
+    Exactly one of :attr:`points` and :attr:`lanelet_ids` is given.
+
+    Attributes:
+        points: The route's points, ``map``-frame ``(x, y)`` in metres (the
+            frame :class:`~autoware_carla_scenario.trajectory.model.MapPose`
+            is in): at least two.  The route is not timed.
+        lanelet_ids: A route of lanelets, in the order the ego drives them:
+            the route runs along their centrelines (moved by
+            :attr:`lateral_offset_m`), from the first one's start to the
+            last one's end.
+        speed_kmh: For :attr:`lanelet_ids`: the speed the route is timed
+            at, the ego expected at the first lanelet's start at
+            :attr:`start_s`; ``0`` leaves it untimed.
+        start_s: For a timed route: when, in the run's seconds, the ego is
+            expected at its start.
+        lateral_offset_m: For :attr:`lanelet_ids`: how far from the
+            centrelines the route runs, positive to the left.
+
+    Raises:
+        ValueError: Neither or both of the points and the lanelets, fewer
+            than two points, a value that is not finite, a negative speed,
+            or a speed, start or offset given with points.
+    """
+
+    points: tuple[tuple[float, float], ...] = ()
+    lanelet_ids: tuple[int, ...] = ()
+    speed_kmh: float = 0.0
+    start_s: float = 0.0
+    lateral_offset_m: float = 0.0
+
+    def __post_init__(self) -> None:
+        points = tuple((float(x), float(y)) for x, y in self.points)
+        lanelets = tuple(int(i) for i in self.lanelet_ids)
+        if bool(points) == bool(lanelets):
+            raise ValueError("MapRoute: give the route's points or its lanelets")
+        numbers = (self.speed_kmh, self.start_s, self.lateral_offset_m)
+        if not all(math.isfinite(float(v)) for v in numbers) or not all(
+            math.isfinite(v) for point in points for v in point
+        ):
+            raise ValueError("MapRoute: a value is not finite")
+        if points:
+            if len(points) < 2:
+                raise ValueError("MapRoute: a route needs at least two points")
+            if any(float(v) != 0.0 for v in numbers):
+                raise ValueError(
+                    "MapRoute: a route of points takes no speed, start or "
+                    "offset: those time and move a route of lanelets"
+                )
+        if self.speed_kmh < 0.0:
+            raise ValueError("MapRoute: the speed must not be negative")
+        object.__setattr__(self, "points", points)
+        object.__setattr__(self, "lanelet_ids", lanelets)
+        object.__setattr__(self, "speed_kmh", float(self.speed_kmh))
+        object.__setattr__(self, "start_s", float(self.start_s))
+        object.__setattr__(self, "lateral_offset_m", float(self.lateral_offset_m))
+
+    @property
+    def timed(self) -> bool:
+        """Whether the route says when the ego is expected where: a route of
+        lanelets with a speed."""
+        return bool(self.lanelet_ids) and self.speed_kmh > 0.0
+
+    def resolve(self) -> ReferenceRoute:
+        """The route in CARLA's world frame, on the loaded map.
+
+        Raises:
+            ValueError: A point or a lanelet cannot be placed on the map.
+        """
+        # Imported here: placing needs the loaded map, which the editor
+        # process -- building a MapRoute without a simulator -- never loads.
+        from .trajectory.authored import _lanelet_path  # noqa: PLC0415
+        from .trajectory.model import (  # noqa: PLC0415
+            MapPose,
+            Trajectory,
+            TrajectoryVertex,
+        )
+        from .trajectory.resolve import resolve_trajectory  # noqa: PLC0415
+
+        name = "reference route"
+        if self.points:
+            trajectory = Trajectory(
+                name, [TrajectoryVertex(MapPose(x, y)) for x, y in self.points]
+            )
+        else:
+            trajectory = _lanelet_path(
+                name,
+                list(self.lanelet_ids),
+                self.speed_kmh or None,
+                self.lateral_offset_m,
+            )
+        resolved = resolve_trajectory(trajectory)
+        times = resolved.times
+        return ReferenceRoute(
+            list(zip(resolved.xs, resolved.ys)),
+            None if times is None else [self.start_s + t for t in times],
+        )
+
+
+#: What a route a metric reads the ego against is given as.
+RouteInput = Union[ReferenceRoute, MapRoute]
+
+#: Where the scenario editor's Metric card takes its route from: none, points
+#: in the ``map`` frame, or a route of lanelets.
+ROUTE_SOURCES: tuple[str, str, str] = ("none", "vertices", "lanelets")
+
+
+def authored_reference_route(
+    route_source: str,
+    vertices: Any = None,
+    lanelet_ids: Optional[Sequence[int]] = None,
+    speed_kmh: Optional[float] = 0.0,
+    start_s: Optional[float] = 0.0,
+    lateral_offset_m: Optional[float] = 0.0,
+) -> Optional[MapRoute]:
+    """The route a scenario editor's Metric card gives: ``None`` for
+    ``route_source`` ``none``, else a :class:`MapRoute` of its points
+    (``vertices``, the rows of a trajectory field: ``x, y[, yaw]`` in the
+    ``map`` frame, the yaw unread) or of its lanelets.
+
+    Raises:
+        ValueError: An unknown source, a source without what it needs, or a
+            value :class:`MapRoute` refuses.
+    """
+    if route_source == "none":
+        return None
+    if route_source == "vertices":
+        # Imported here: the rows' parser lives with the trajectory cards'.
+        from .trajectory.authoring import (  # noqa: PLC0415
+            parse_vertices,
+            vertex_problems,
+        )
+
+        rows = parse_vertices(vertices)
+        problems = vertex_problems(rows)
+        if problems:
+            raise ValueError(f"reference route: {problems[0]}")
+        return MapRoute(points=tuple((x, y) for x, y, _ in rows))
+    if route_source == "lanelets":
+        return MapRoute(
+            lanelet_ids=tuple(lanelet_ids or ()),
+            speed_kmh=float(speed_kmh or 0.0),
+            start_s=float(start_s or 0.0),
+            lateral_offset_m=float(lateral_offset_m or 0.0),
+        )
+    raise ValueError(f"reference route: unknown route source {route_source!r}")
 
 
 @dataclass(frozen=True)

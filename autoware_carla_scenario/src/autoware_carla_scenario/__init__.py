@@ -230,6 +230,7 @@ if TYPE_CHECKING:
         WaypointCondition as WaypointCondition,
         find_actor_by_role_name as find_actor_by_role_name,
     )
+    from .reference_route import MapRoute as MapRoute
     from .reference_route import ReferenceRoute as ReferenceRoute
     from .constants import EGO_ROLE_NAME as EGO_ROLE_NAME
     from .coordinate import (
@@ -457,6 +458,7 @@ __all__ = [
     "ComparisonRule",
     "ElapsedTimeCondition",
     "MetricCondition",
+    "MapRoute",
     "ReferenceRoute",
     "TrajectoryTimeCondition",
     "EntityLaneOfCondition",
@@ -754,6 +756,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "ComparisonRule": (".conditions", "ComparisonRule"),
     "ElapsedTimeCondition": (".conditions", "ElapsedTimeCondition"),
     "MetricCondition": (".conditions", "MetricCondition"),
+    "MapRoute": (".reference_route", "MapRoute"),
     "ReferenceRoute": (".reference_route", "ReferenceRoute"),
     "TrajectoryTimeCondition": (".conditions", "TrajectoryTimeCondition"),
     "EntityLaneOfCondition": (".conditions", "EntityLaneOfCondition"),

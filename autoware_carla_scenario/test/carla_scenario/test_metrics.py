@@ -1678,12 +1678,9 @@ def test_an_unknown_metric_is_refused() -> None:
         MetricCondition("vehicle_ahead_gap_m", label="x")
 
 
-def test_the_editor_offers_every_metric_but_the_route_ones() -> None:
-    # A route metric reads a route, which the editor has no field for.
+def test_the_editor_offers_every_metric() -> None:
     assert [(o.value, o.label) for o in METRIC_OPTIONS] == [
-        (m.key, m.title)
-        for m in BUILT_IN_METRICS.values()
-        if m.key not in metrics.ROUTE_METRICS
+        (m.key, m.title) for m in BUILT_IN_METRICS.values()
     ]
     assert all(m.title for m in BUILT_IN_METRICS.values())
     spec = get_condition_spec("metric")

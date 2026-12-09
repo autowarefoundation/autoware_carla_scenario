@@ -12,7 +12,7 @@ from ..metrics import (
     ROUTE_METRICS,
     TIMED_ROUTE_METRICS,
 )
-from ..reference_route import ReferenceRoute
+from ..reference_route import RouteInput
 from .base import BaseCondition, ScenarioResult
 from .comparison import ComparisonRule, ScalarComparisonRule
 
@@ -87,9 +87,14 @@ class MetricCondition(BaseCondition):
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         max_ng_seconds: How long, in total, the metric may be NG before the run
             fails (simulated seconds, ``>= 0``).
-        reference: The route a route metric reads the ego against; a timed
-            one (:attr:`ReferenceRoute.timed`) for ``progress_rel`` and
-            ``dist_to_gt_location``.  ``None`` for every other metric.
+        reference: The route a route metric reads the ego against, in
+            CARLA's world frame (a
+            :class:`~autoware_carla_scenario.reference_route.ReferenceRoute`)
+            or in Autoware's ``map`` frame (a
+            :class:`~autoware_carla_scenario.reference_route.MapRoute`, placed
+            on the run's map once it is over); a timed one for
+            ``progress_rel`` and ``dist_to_gt_location``.  ``None`` for every
+            other metric.
 
     Raises:
         ValueError: If *metric* is not a built-in metric's key, or
@@ -108,7 +113,7 @@ class MetricCondition(BaseCondition):
     _unit: str
     _comparison: ScalarComparisonRule
     _max_ng_seconds: float
-    _reference: Optional[ReferenceRoute]
+    _reference: Optional[RouteInput]
     _judgement: dict[str, float]
     _not_judged: str
 
@@ -121,7 +126,7 @@ class MetricCondition(BaseCondition):
         *,
         max_ng_seconds: float = 0.0,
         label: str,
-        reference: Optional[ReferenceRoute] = None,
+        reference: Optional[RouteInput] = None,
     ) -> None:
         super().__init__(label=label)
         if metric not in BUILT_IN_METRICS:
@@ -168,7 +173,7 @@ class MetricCondition(BaseCondition):
         return self._max_ng_seconds
 
     @property
-    def reference(self) -> Optional[ReferenceRoute]:
+    def reference(self) -> Optional[RouteInput]:
         """The route a route metric reads the ego against; ``None`` for
         another metric."""
         return self._reference

@@ -36,7 +36,7 @@ from ..action_state import ActionState
 
 # Free to import for the same reason: metrics reads CARLA only when a metric
 # is read, so the Metric card's options are the metrics themselves.
-from ..metrics import BUILT_IN_METRICS, ROUTE_METRICS
+from ..metrics import BUILT_IN_METRICS
 
 # Free to import: `seed` imports nothing but the standard library (and
 # value_text, which imports nothing else).  Every
@@ -5694,13 +5694,15 @@ register_condition_spec(
 )
 
 #: The metrics a Metric card can watch.
-#: The metrics the editor offers: not the route metrics, which read the ego
-#: against a reference route the editor has no field for (a scenario's code
-#: gives it, ``MetricCondition(..., reference=...)``).
 METRIC_OPTIONS: tuple[SelectOption, ...] = tuple(
-    SelectOption(metric.key, metric.title)
-    for metric in BUILT_IN_METRICS.values()
-    if metric.key not in ROUTE_METRICS
+    SelectOption(metric.key, metric.title) for metric in BUILT_IN_METRICS.values()
+)
+
+#: Where a Metric card's route comes from (``reference_route.ROUTE_SOURCES``).
+_METRIC_ROUTE_SOURCES: tuple[SelectOption, ...] = (
+    SelectOption("none", "None -- the metric reads no route"),
+    SelectOption("vertices", "Vertices -- points in the map frame, untimed"),
+    SelectOption("lanelets", "Lanelets -- along their centrelines, timed by a speed"),
 )
 
 register_condition_spec(
@@ -5711,7 +5713,28 @@ register_condition_spec(
         builder="build_metric_condition",
         target="..conditions:MetricCondition",
         visual=ConditionVisual(
-            metric="Metric", rule="rule", value="value", details=("metric",)
+            metric="Metric",
+            rule="rule",
+            value="value",
+            details=("metric", "route_source"),
+        ),
+        builds=(
+            BuiltArgument(
+                kwarg="reference",
+                target="..reference_route:authored_reference_route",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("route_source", "route_source"),
+                            ("vertices", "route_vertices"),
+                            ("lanelet_ids", "route_lanelet_ids"),
+                            ("speed_kmh", "route_speed_kmh"),
+                            ("start_s", "route_start_s"),
+                            ("lateral_offset_m", "route_lateral_offset_m"),
+                        ),
+                    ),
+                ),
+            ),
         ),
         fields=(
             FieldSpec(
@@ -5744,14 +5767,86 @@ register_condition_spec(
                 ),
             ),
             _tolerance_field("", "0.1 in the metric's unit"),
+            FieldSpec(
+                name="route_source",
+                label="Route",
+                kind="select",
+                default="none",
+                options=_METRIC_ROUTE_SOURCES,
+                help=(
+                    "The route a route metric (progress, progress_rel, "
+                    "dist_to_gt_trajectory, dist_to_gt_location, "
+                    "gt_dist_traveled_m) reads the ego against; None for "
+                    "every other metric.  progress_rel and "
+                    "dist_to_gt_location need a timed route: lanelets with a "
+                    "speed.  A scenario's cards read one route."
+                ),
+            ),
+            FieldSpec(
+                name="route_vertices",
+                label="Route vertices",
+                kind="trajectory",
+                default=None,
+                required=False,
+                help=(
+                    "For Vertices: one point per line, x, y in the map frame "
+                    "(m); a yaw, if given, is not read."
+                ),
+            ),
+            FieldSpec(
+                name="route_lanelet_ids",
+                label="Route lanelets",
+                kind="lanelet_list",
+                default=None,
+                required=False,
+                help="For Lanelets: the route, in the order it is driven.",
+            ),
+            FieldSpec(
+                name="route_speed_kmh",
+                label="Route speed",
+                kind="number",
+                default=0.0,
+                required=False,
+                minimum=0.0,
+                unit="km/h",
+                help=(
+                    "For Lanelets: times the route, the ego expected at the "
+                    "first lanelet's start at the route start; 0 leaves it "
+                    "untimed."
+                ),
+            ),
+            FieldSpec(
+                name="route_start_s",
+                label="Route start",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="s",
+                help=(
+                    "For Lanelets with a speed: when, in the run's seconds, "
+                    "the ego is expected at the route's start."
+                ),
+            ),
+            FieldSpec(
+                name="route_lateral_offset_m",
+                label="Route lateral offset",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "For Lanelets: from the lanelets' centreline, positive "
+                    "to the left."
+                ),
+            ),
         ),
         description=(
             "How the ego drove, computed once the run is over: a collision, "
             "leaving the road, driving against the lane, how close it came to "
-            "other road users or the lane edge (AlpaSim's metrics), and how "
-            "critical CriMe and CommonRoad-Reach found it.  A fail condition: "
-            "the run fails when the metric met the rule for longer than the "
-            "max NG seconds."
+            "other road users or the lane edge, how well it kept to a route "
+            "(AlpaSim's metrics), and how critical CriMe and CommonRoad-Reach "
+            "found it.  A fail condition: the run fails when the metric met "
+            "the rule for longer than the max NG seconds."
         ),
     )
 )

@@ -44,6 +44,7 @@ from ..trajectory.authoring import (
     vertex_problems,
 )
 from ..action_state import ActionState
+from ..metrics import ROUTE_METRICS, TIMED_ROUTE_METRICS
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
@@ -1721,6 +1722,101 @@ def _check_elapsed_equal(
     )
 
 
+def _check_metric_route(out: _Collector, path: str, node: ConditionNode) -> None:
+    """A Metric card gives a route to a route metric, and to no other; a timed
+    one (lanelets with a speed) to ``progress_rel`` and
+    ``dist_to_gt_location``.  All are refused when the condition is built, at
+    setup (``MetricCondition``, ``MapRoute``)."""
+    metric = str(_value(node, "metric"))
+    source = str(_value(node, "route_source"))
+    if metric not in ROUTE_METRICS:
+        if source != "none":
+            out.error(
+                f"{path}.route_source",
+                f"{metric} reads no route: set Route to None, or pick a route "
+                "metric.",
+                node.id,
+            )
+        return
+    if source == "none":
+        out.error(
+            f"{path}.route_source",
+            f"{metric} reads the ego against a route: give one (Vertices or "
+            "Lanelets).",
+            node.id,
+        )
+        return
+    if source == "vertices":
+        try:
+            rows = parse_vertices(_value(node, "route_vertices"))
+        except ValueError:
+            return  # The field's own check reports the row.
+        if len(rows) < 2:
+            out.error(
+                f"{path}.route_vertices",
+                "A route of vertices needs at least two points.",
+                node.id,
+            )
+    if source == "lanelets" and _value(node, "route_lanelet_ids") in (None, [], ()):
+        out.error(
+            f"{path}.route_lanelet_ids",
+            "A route of lanelets needs at least one lanelet.",
+            node.id,
+        )
+    if metric in TIMED_ROUTE_METRICS:
+        speed = _node_number(node, "route_speed_kmh")
+        if source != "lanelets":
+            out.error(
+                f"{path}.route_source",
+                f"{metric} compares the ego with where the route has it at "
+                "each time, so it needs a timed route: lanelets with a speed.",
+                node.id,
+            )
+        elif speed is not None and speed <= 0:
+            out.error(
+                f"{path}.route_speed_kmh",
+                f"{metric} needs a timed route: give the route a speed above "
+                "0 km/h.",
+                node.id,
+            )
+
+
+def _metric_route_key(node: ConditionNode) -> tuple[Any, ...]:
+    """What a Metric card's route is, to compare with another card's: the
+    fields its source reads, as they compile."""
+    source = str(_value(node, "route_source"))
+    if source == "vertices":
+        return (source, repr(_value(node, "route_vertices")))
+    return (
+        source,
+        repr(_value(node, "route_lanelet_ids")),
+        _value(node, "route_speed_kmh"),
+        _value(node, "route_start_s"),
+        _value(node, "route_lateral_offset_m"),
+    )
+
+
+def _check_metric_routes(out: _Collector, document: ScenarioDocument) -> None:
+    """The Metric cards of a scenario read the ego against one route:
+    ``register_fail_condition`` refuses a second one, at setup."""
+    first: Optional[tuple[Any, ...]] = None
+    for index, node in enumerate(document.assertions.fail_conditions):
+        if node.type != "metric" or str(_value(node, "route_source")) == "none":
+            continue
+        if str(_value(node, "metric")) not in ROUTE_METRICS:
+            continue
+        key = _metric_route_key(node)
+        if first is None:
+            first = key
+        elif key != first:
+            out.error(
+                f"assertions.fail[{index}].route_source",
+                "The route metrics of a scenario read the ego against one "
+                "route: give this card the same route as the first one.",
+                node.id,
+            )
+
+
 def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> None:
     """A Distance condition measures to a place it names (a route pose or a
     lanelet: lanelet 0 is the empty field); an Entity Distance's signed
@@ -1738,6 +1834,8 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             "Temporary Stop needs at least one lanelet to stop on.",
             node.id,
         )
+    if node.type == "metric":
+        _check_metric_route(out, path, node)
     if node.type == "distance" and not _has_place(node):
         out.error(
             f"{path}.lanelet_id",
@@ -2753,6 +2851,7 @@ def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
     _check_sweep_shape(out, document)
     _check_signal_controllers(out, document)
     _check_route(out, document)
+    _check_metric_routes(out, document)
     _check_gate(out, document)
 
     return ValidationReport(issues=tuple(out.issues))
