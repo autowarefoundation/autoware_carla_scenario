@@ -4959,6 +4959,87 @@ class TestTheJunctionEditor:
         ) in response.text
         assert self._map(store, draft_id).model_dump() == before
 
+    @staticmethod
+    def _edit_three_times(
+        client: TestClient, store: DraftStore, draft_id: str
+    ) -> "list[list[tuple[Any, Any, str]]]":
+        """Post the first phase's form three times; return its states after each."""
+        seen = []
+        for _ in range(3):
+            response = client.post(
+                f"/draft/{draft_id}/signal-controller/0/phase/0",
+                data={"name": "phase_1", "duration_seconds": "9"},
+            )
+            assert response.status_code == 200
+            phase = (
+                _document(store, draft_id).map.traffic_signal_controllers[0].phases[0]
+            )
+            seen.append(
+                [
+                    (s.group, s.lanelet2_regulatory_element_id, s.state)
+                    for s in phase.states
+                ]
+            )
+        return seen
+
+    def test_a_name_declared_twice_does_not_grow_the_phase(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Each edit rebuilt one state per group, so two ``ns`` gave two (#3160).
+
+        The next edit then kept the extra one as a doubled state and rebuilt
+        two more: the phase grew by one state per edit.
+        """
+        from autoware_carla_scenario.authoring.models import (
+            SignalGroupRef,
+            SignalStateRef,
+        )
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        draft.document.map.signal_groups.append(SignalGroupRef(name="ns"))
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [SignalStateRef(group="ns", state="green")]
+        store.save(draft)
+
+        first, _, third = self._edit_three_times(client, store, draft_id)
+
+        assert first == third == [("ns", None, "green")]
+
+    def test_a_blank_declared_group_does_not_grow_the_phase(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A blank group's states are kept as written, so it is not rebuilt.
+
+        It was, as one more ``("", red)`` per edit on top of the kept ones.
+        """
+        from autoware_carla_scenario.authoring.models import (
+            SignalGroupRef,
+            SignalStateRef,
+        )
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        draft.document.map.signal_groups.insert(0, SignalGroupRef(name=""))
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [
+            SignalStateRef(group="", state="green"),
+            SignalStateRef(group="ns", state="red"),
+        ]
+        store.save(draft)
+
+        first, _, third = self._edit_three_times(client, store, draft_id)
+
+        assert first == third
+        assert sorted(first, key=str) == sorted(
+            [("", None, "green"), ("ns", None, "red")], key=str
+        )
+        body = client.get(f"/draft/{draft_id}/inspector/environment")
+        assert body.status_code == 200
+        assert 'name="state_ns"' in body.text
+
     def test_renaming_a_group_to_its_own_name_is_no_rename(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:

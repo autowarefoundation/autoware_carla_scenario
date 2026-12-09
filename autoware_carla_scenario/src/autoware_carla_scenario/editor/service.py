@@ -1224,11 +1224,12 @@ class EditorService:
             if not state.group or state.group not in declared
         ]
         by_group = {state.group: state for state in phase.states if state.group}
-        # A declared group set twice (written by hand: the editor refuses the
-        # rename that would do it, #3160) is shown by its last state, as
-        # ``by_group`` reads it.  The earlier ones are kept, ahead of the
-        # rebuilt states so the shown one stays last, for the validator to
-        # report rather than merged away unseen.
+        # A declared group set twice -- written by hand, or left by an earlier
+        # version of this form while two declared groups shared the name; the
+        # editor refuses the rename that would do it (#3160) -- is shown by its
+        # last state, as ``by_group`` reads it.  The earlier ones are kept,
+        # ahead of the rebuilt states so the shown one stays last, for the
+        # validator to report rather than merged away unseen.
         doubled = [
             state
             for state in phase.states
@@ -1236,15 +1237,24 @@ class EditorService:
             and state.group in declared
             and by_group[state.group] is not state
         ]
+        # One state per distinct declared name, in first-seen order: a name
+        # declared twice must not be rebuilt twice, or ``doubled`` would keep
+        # the extra one on the next edit and the phase would grow with every
+        # edit.  A blank name has no form field to speak of, and its states
+        # are already in ``kept`` as written, so rebuilding it would add one
+        # more state per edit as well.
+        names = list(
+            dict.fromkeys(name for name in _signal_group_names(document) if name)
+        )
         rebuilt: list[Any] = []
-        for group in document.map.signal_groups:
-            key = f"state_{group.name}"
+        for name in names:
+            key = f"state_{name}"
             if key in form:
                 colour = str(form[key]).strip().lower()
             else:
-                existing = by_group.get(group.name)
+                existing = by_group.get(name)
                 colour = existing.state if existing is not None else "red"
-            rebuilt.append(SignalStateRef(group=group.name, state=colour))
+            rebuilt.append(SignalStateRef(group=name, state=colour))
         phase.states = doubled + rebuilt + kept
 
     def delete_signal_phase(
