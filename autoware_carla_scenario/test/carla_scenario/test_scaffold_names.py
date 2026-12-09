@@ -550,7 +550,8 @@ def test_the_stdlib_changes_agree_with_the_running_interpreter() -> None:
 
     A module is present before its first change if that change removes it,
     and then follows every change up to the running version; checked on
-    every interpreter CI runs, so a wrong entry fails on one of them.
+    every interpreter CI runs, so a wrong entry fails on one of them.  A
+    module a minor version gained in a patch release is absent before it.
     """
     running = sys.version_info[:2]
     changes = sorted(
@@ -567,4 +568,7 @@ def test_the_stdlib_changes_agree_with_the_running_interpreter() -> None:
         for version, is_added in events:
             if version <= running:
                 present = is_added
+        patch = names.STDLIB_PATCH_ADDITIONS.get(name)
+        if patch is not None and patch[:2] == running and sys.version_info[:3] < patch:
+            present = False
         assert (name in sys.stdlib_module_names) is present, name
