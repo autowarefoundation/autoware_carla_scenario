@@ -1,6 +1,6 @@
 """The editor's revision check, moved out of editor.service and editor.routes
-so the library check compiles it (#2355): it decides as the code it replaced
-did, which is copied here to compare with."""
+(#2355): it decides as the code it replaced did, which is copied here to
+compare with."""
 
 from __future__ import annotations
 

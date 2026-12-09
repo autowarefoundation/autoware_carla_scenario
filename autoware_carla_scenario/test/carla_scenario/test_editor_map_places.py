@@ -1,8 +1,8 @@
 """The places a scenario names on its map (``editor.map_places``).
 
 The ``_Old*`` classes below are ``editor/scenario_map.py``'s ``MapPoint``,
-``MapAreaView`` and ``MapView`` as they were before they moved into the
-library check, copied verbatim but for their names (their annotations, never
+``MapAreaView`` and ``MapView`` as they were before they moved into their
+own module, copied verbatim but for their names (their annotations, never
 evaluated, are left as they were).  What ``editor.map_places`` has now, and
 ``editor.scenario_map`` re-exports, must behave the same: the same fields and
 defaults, the same properties, equality, hashing, repr and frozenness, on

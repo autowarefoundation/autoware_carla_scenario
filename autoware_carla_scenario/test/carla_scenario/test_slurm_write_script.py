@@ -1,7 +1,7 @@
 """How the SLURM launcher writes a job script (``slurm.submit._write_script``).
 
 ``_old_write_script`` below is ``slurm/submit.py``'s ``_write_script()`` as it
-was before it moved into the library check (#2124), copied verbatim but for
+was before it moved into its own module (#2124), copied verbatim but for
 its name and its docstring.  What ``submit._write_script`` is now must do the
 same: leave the same file (bytes and mode, under three umasks, over a file
 already there with another mode or longer content, in a directory it has to
@@ -250,6 +250,6 @@ def test_a_failing_step_fails_as_it_did(
 
 
 def test_submit_re_exports_the_checked_writer() -> None:
-    # The library check compiles slurm.scripts (#2124); submit_cases() calls
+    # The writer lives in slurm.scripts (#2124); submit_cases() calls
     # the writer through submit's name, so a patch of it there still applies.
     assert submit._write_script is scripts._write_script

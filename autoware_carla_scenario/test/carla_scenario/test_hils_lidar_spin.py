@@ -2,7 +2,7 @@
 
 ``_old_ray_times``, ``_old_steady_revolution_start`` and
 ``_old_spin_lidar_points`` are ``hils.measurements``' functions as they were
-before they moved into the library check (#2116), copied verbatim.  The
+before they moved into a module of their own (#2116), copied verbatim.  The
 functions the module exports now must give the same results bit for bit
 (the same dtype, the same shape and the same bytes, NaN included) on inputs
 of the types their callers hand them: ``hils.bridge``'s ``[N, 5]`` float32

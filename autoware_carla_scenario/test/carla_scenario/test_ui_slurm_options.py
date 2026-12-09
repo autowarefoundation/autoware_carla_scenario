@@ -1,7 +1,7 @@
-"""ui.slurm_options, split out of ui.slurm_launch so the library check
-compiles it (#742): slurm_launch still exports every name it did, and the
-options it reads off a request, the Hydra overrides they become and the
-``scenario`` command line built with them are the ones it built before.
+"""ui.slurm_options, split out of ui.slurm_launch (#742): slurm_launch still
+exports every name it did, and the options it reads off a request, the Hydra
+overrides they become and the ``scenario`` command line built with them are
+the ones it built before.
 
 ``data/ui_slurm_options/golden.json`` holds what slurm_launch built before
 the split, for the cases below; regenerate it only for a change meant to

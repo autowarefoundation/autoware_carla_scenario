@@ -4,7 +4,7 @@ swapping a copy of the web viewer into place.
 
 The ``_old_*`` oracles below are ``ui/recordings.py``'s
 ``_cached_recording()``, ``_fresh()``, ``_publish()`` and
-``_swap_into_place()`` as they were before they moved into the library check
+``_swap_into_place()`` as they were before they moved into their own module
 (#2124), copied verbatim but for their names (``_old_`` in front).  What the
 viewer has now must do the same: return the same, raise the same (type,
 arguments, cause and context suppression), make the same ``os.replace``,
@@ -513,6 +513,6 @@ def test_a_failing_mkdtemp_is_raised_as_it_was(
 
 
 def test_recordings_re_exports_the_checked_helpers() -> None:
-    # The library check compiles ui.recording_files (#2124).
+    # They live in ui.recording_files (#2124).
     for name in ("_fresh", "_publish", "_swap_into_place"):
         assert getattr(recordings, name) is getattr(recording_files, name)

@@ -3,7 +3,7 @@
 The ``_old_*`` oracles below are ``slurm/worker.py``'s ``_NO_FLOCK_ERRNOS``,
 ``_LockId``, ``_lock_sibling()``, ``_server_now()``, ``_ServerClock``,
 ``_lock_identity()``, ``_create_lock()``, ``_release_lock()`` and
-``_remove_stale()`` as they were before they moved into the library check
+``_remove_stale()`` as they were before they moved into their own module
 (#2116), copied verbatim but for their names (``_old_`` in front, and in the
 calls between them).  What the worker has now must do the same: return the
 same, raise the same, leave the same files with the same bytes and modes, and

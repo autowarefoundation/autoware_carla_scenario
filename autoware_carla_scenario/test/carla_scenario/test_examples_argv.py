@@ -1,7 +1,7 @@
-"""examples.argv, split out of examples.run so the library check compiles it
-(#752): what the ``scenario`` command reads off its command line and
-environment, with the values master's examples.run gave, and examples.run
-still exporting every moved name, as the same objects."""
+"""examples.argv, split out of examples.run (#752): what the ``scenario``
+command reads off its command line and environment, with the values master's
+examples.run gave, and examples.run still exporting every moved name, as the
+same objects."""
 
 from __future__ import annotations
 

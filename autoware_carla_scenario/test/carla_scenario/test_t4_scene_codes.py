@@ -2,7 +2,7 @@
 
 The ``_OLD_*`` constants and the ``_old_*()`` functions below are
 ``t4_scene/convert.py``'s codes, ``_label()``, ``_xyz()`` and ``_nullable()``
-as they were before they moved into the library check, copied verbatim but
+as they were before they moved into their own module, copied verbatim but
 for their names.  What ``t4_scene.convert`` has now must do the same: hold
 the same values, return the same value, of the same type, or raise the same
 exception with the same message.

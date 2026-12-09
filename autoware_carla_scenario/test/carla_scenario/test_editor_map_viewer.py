@@ -3,7 +3,7 @@
 The ``_OLD_*`` constants and the ``_old_*()`` functions below are
 ``editor/app.py``'s ``MAP_VIEWER_ENV``, ``DEFAULT_MAP_VIEWER_URL``,
 ``LANELET_PICK_LAYERS``, ``picker_matches_id()`` and ``map_viewer_url()`` as
-they were before they moved into the library check, copied verbatim but for
+they were before they moved into their own module, copied verbatim but for
 their names.  What ``editor.map_viewer`` has now must do the same: hold the
 same values, and return the same value, of the same type, or raise the same
 exception with the same message.

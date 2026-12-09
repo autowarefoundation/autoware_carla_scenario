@@ -2,8 +2,8 @@
 
 The ``_old_*`` oracles below are ``editor/forms.py``'s ``_LIST_SEPARATORS``,
 ``_MAX_RECORDS``, ``_parse_list_int()``, ``parse_int_list()`` and
-``parse_records()`` as they were before their pure parts moved into the
-library check (#2135), copied verbatim but for their names (``_old_`` in
+``parse_records()`` as they were before their pure parts moved into a
+module of their own (#2135), copied verbatim but for their names (``_old_`` in
 front, and in the calls between them).  What the editor has now must do the
 same: return the same value, of the same types, or raise the same exception
 with the same message, for whatever a form or a document can post -- digit

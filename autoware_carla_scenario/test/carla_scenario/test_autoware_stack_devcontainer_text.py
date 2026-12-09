@@ -1,8 +1,8 @@
-"""autoware_stack.devcontainer_text, split out of autoware_stack.devcontainer so
-the library check compiles it (#763): JSONC's comments and trailing commas,
-Compose's ``${VAR}`` interpolation and a ``workspaceMount``'s target, with the
-values master's devcontainer gave, and devcontainer still exporting every
-moved name, as the same objects."""
+"""autoware_stack.devcontainer_text, split out of autoware_stack.devcontainer
+(#763): JSONC's comments and trailing commas, Compose's ``${VAR}``
+interpolation and a ``workspaceMount``'s target, with the values master's
+devcontainer gave, and devcontainer still exporting every moved name, as the
+same objects."""
 
 from __future__ import annotations
 

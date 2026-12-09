@@ -5,7 +5,7 @@
 ``_old_tso_rk4()`` and ``_old_tso_step_jac()`` below are
 ``driver/autoware_lateral.py``'s ``_zoh_interp()``, ``_curvature()``,
 ``_tso_f()``, ``_tso_rk4()`` and ``_tso_step_jac()`` as they were before they
-moved into the library check, copied verbatim but for their names.  What
+moved into their own module, copied verbatim but for their names.  What
 ``driver._autoware_lateral_numerics`` has now -- and
 ``driver.autoware_lateral`` re-exports -- must answer the same, bit for bit,
 dtype and shape included; only the annotations changed.

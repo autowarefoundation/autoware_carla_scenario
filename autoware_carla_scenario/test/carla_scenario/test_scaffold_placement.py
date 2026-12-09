@@ -2,7 +2,7 @@
 
 The ``_old_*`` oracles below are ``scaffold/generator.py``'s
 ``PackageExistsError``, ``_occupied()``, ``_RENAME_ONTO_OCCUPIED`` and
-``_move_into_place()`` as they were before they moved into the library check
+``_move_into_place()`` as they were before they moved into their own module
 (#2144), copied verbatim but for their names (``_old_`` / ``_Old`` in front,
 and in the references between them).  What the generator has now must do the
 same: leave the same files, raise the same error (type name, bases, args,
@@ -356,9 +356,8 @@ def test_the_package_exists_error_pickles_as_it_did() -> None:
 
 
 def test_the_generator_re_exports_the_placements_own_objects() -> None:
-    """``scaffold.generator``'s names are ``scaffold.placement``'s objects,
-    which the library check compiles (#2144), and the package's
-    ``PackageExistsError`` is the same class."""
+    """``scaffold.generator``'s names are ``scaffold.placement``'s objects
+    (#2144), and the package's ``PackageExistsError`` is the same class."""
     from autoware_carla_scenario import scaffold
     from autoware_carla_scenario.scaffold import placement
 

@@ -4,8 +4,8 @@
 ``_old_segment_distance_dense()``, ``_old_unit_tangents()`` and the ``_OLD_*``
 constants below are ``t4_scene/route.py``'s ``_resample()``,
 ``_segment_distance()``, ``_segment_distance_dense()``, ``_unit_tangents()``,
-``_STATIONS`` and ``_DISTANCE_BLOCK`` as they were before they moved into the
-library check, copied verbatim but for their names.  What
+``_STATIONS`` and ``_DISTANCE_BLOCK`` as they were before they moved into
+their own module, copied verbatim but for their names.  What
 ``t4_scene._route_geometry`` has now -- and ``t4_scene.route`` re-exports --
 must answer the same, bit for bit, dtype and shape included.  The only change
 in the code is the arc length's leading ``0`` written as an array, and the

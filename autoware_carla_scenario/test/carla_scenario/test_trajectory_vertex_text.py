@@ -1,6 +1,6 @@
-"""trajectory.vertex_text, split out of trajectory.authoring so the library
-check compiles it (#774): what authoring did with the editor's text and with
-parsed rows gives the same values, and raises the same errors, as before.
+"""trajectory.vertex_text, split out of trajectory.authoring (#774): what
+authoring did with the editor's text and with parsed rows gives the same
+values, and raises the same errors, as before.
 
 The ``_master_*`` functions are those parts of ``trajectory/authoring.py`` as
 they stood before the split (at d689cc29), copied verbatim but for their

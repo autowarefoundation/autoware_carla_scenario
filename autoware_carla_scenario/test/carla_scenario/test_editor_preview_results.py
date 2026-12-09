@@ -2,7 +2,7 @@
 
 The ``_Old*`` classes below are ``editor/map_preview.py``'s ``SpawnOffset``,
 ``PreviewResult``, ``MapStatus`` and ``AreaPreview`` as they were before they
-moved into the library check, copied verbatim but for their names.  What
+moved into their own module, copied verbatim but for their names.  What
 ``editor.preview_results`` has now, and ``editor.map_preview`` re-exports,
 must behave the same: the same fields and defaults, the same properties,
 equality, hashing, repr and frozenness, on every input.

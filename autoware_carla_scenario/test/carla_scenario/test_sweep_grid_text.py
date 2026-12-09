@@ -2,7 +2,7 @@
 
 The ``_OLD_*`` constants and ``_old_number_text()`` below are
 ``sweeper/grid.py``'s ``CASE_TAGS_KEY``, ``TAG_PATTERN`` and
-``number_text()`` as they were before they moved into the library check,
+``number_text()`` as they were before they moved into their own module,
 copied verbatim but for their names.  What ``sweeper.grid`` has now must do
 the same: return the same value, of the same type, or raise the same
 exception with the same message.
