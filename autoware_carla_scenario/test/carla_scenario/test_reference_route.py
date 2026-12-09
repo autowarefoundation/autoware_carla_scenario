@@ -445,6 +445,9 @@ def test_a_route_of_lanelets_runs_along_them_timed_by_its_speed(
         {"points": ((0.0, 0.0), (1.0, 0.0)), "speed_kmh": 10.0},  # points timed
         {"lanelet_ids": (1,), "speed_kmh": -1.0},
         {"lanelet_ids": (1,), "start_s": math.nan},
+        # int() would read these as 242 and 1 (#3186).
+        {"lanelet_ids": (242.7,)},
+        {"lanelet_ids": (True,)},
     ],
 )
 def test_a_map_route_that_is_no_route_is_refused(kwargs: dict[str, Any]) -> None:
@@ -620,3 +623,31 @@ def test_a_card_builds_its_condition_with_the_route() -> None:
 
     assert isinstance(built, MetricCondition)
     assert built.reference == MapRoute(lanelet_ids=(242,), speed_kmh=30.0)
+
+
+def test_a_whole_lanelet_id_given_as_a_float_is_read() -> None:
+    assert MapRoute(lanelet_ids=(242.0,)).lanelet_ids == (242,)  # type: ignore[arg-type]
+
+
+def test_a_route_lanelet_the_map_lacks_is_refused_as_unplaceable() -> None:
+    """Not lanelet2's own RuntimeError, which the runner did not turn into
+    its MetricEvaluationError (#3186)."""
+    from pathlib import Path
+
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    MapManager.reset()
+    mm = MapManager.get_instance()
+    mm.initialize(data / "nishishinjuku_carla.xodr", data / "nishishinjuku.osm")
+    try:
+        with pytest.raises(ValueError, match="lanelet 999999 is not on the map"):
+            MapRoute(lanelet_ids=(242, 999999), speed_kmh=30.0).resolve()
+    finally:
+        # Release lanelet2/pyxodr objects while the C++ runtime is still valid.
+        mm._routing_graph = None
+        mm._lanelet_map = None
+        mm._road_network = None
+        mm._geo_origin = None
+        mm._mgrs_offset = None
+        MapManager.reset()
