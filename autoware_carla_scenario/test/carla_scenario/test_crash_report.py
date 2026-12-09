@@ -2490,6 +2490,27 @@ def test_many_shell_quoted_secret_values_on_a_line_are_read_in_linear_time() -> 
     assert seconds(40_000) < max(16 * small, 0.5)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "private_key: 'AAAA\nBBBB\nmy-password-file=' hunter2\nINFO ok",
+        "+db={token:'AAAA\nBBBB\nsecret-x=' hunter2}\nINFO ok",
+        "x 'db.password=AAAA\nBBBB\nmy-secret-file=' hunter2\nINFO ok",
+        'private_key: "AAAA\nBBBB\napi-token-v2=" hunter2 more\nINFO ok',
+    ],
+)
+def test_a_value_does_not_close_on_a_secret_named_assignment(text: str) -> None:
+    """A line that starts with a secret-named ``name=`` does not close a
+    value that goes on: the value ends with its line, and that line's own
+    value is filtered, as before #3105."""
+    for scrubbed in (
+        crash_report._scrub_log_text(text),
+        crash_report._scrub_string(repr(text)),
+    ):
+        assert "hunter2" not in scrubbed
+        assert "INFO ok" in scrubbed
+
+
 def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
     """A literal read as if closed is scrubbed again after
     (:func:`crash_report._scrub_string`): that first scrub does not leave

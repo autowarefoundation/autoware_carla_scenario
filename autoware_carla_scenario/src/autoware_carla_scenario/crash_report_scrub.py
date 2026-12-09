@@ -393,7 +393,8 @@ def _continued_to(text: str, quote: str, first: int) -> int:
     *quote* (:data:`_CLOSING_LINE`), :data:`_CONTINUED_LINES` lines at
     most: no prose, log line or traceback frame is one of those, so none is
     left out with the value.  What follows the quote on its line is not of
-    the value.
+    the value  Nor a line that starts with a secret-named
+    ``name=`` (``my-password-file='``), whose value it is.
 
     Linear over the values of one text: each reads the lines from its own
     to the first that is no key line, and the line a value starts on is
@@ -407,6 +408,11 @@ def _continued_to(text: str, quote: str, first: int) -> int:
             end = size
         found = closing.match(text, pos, end)
         if found is not None:
+            head = text[pos : found.end() - 1]
+            if "=" in head and any(
+                _key_named_like_a_secret(name) for *_, name in _log_assignments(head)
+            ):
+                return -1  # a secret-named name=, not a key: the value ends
             return found.end() - 1
         if end == size or not _BODY_LINE.fullmatch(text, pos, end):
             return -1
