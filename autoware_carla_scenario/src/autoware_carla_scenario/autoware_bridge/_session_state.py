@@ -27,6 +27,12 @@ from .base import BridgePose, LocalizationReport
 # The gRPC server's logger: the messages these log were its own.
 logger = logging.getLogger("autoware_carla_scenario.autoware_bridge.grpc_server")
 
+#: How far, in simulated seconds, a localization estimate's stamp may go back
+#: and still be a report the thread pool took out of order rather than a
+#: simulation that restarted (:meth:`BridgeSessionState.record_localization`):
+#: the client reports one estimate at a time, a few hundredths apart.
+_RESTART_S = 1.0
+
 #: A mission: the initial pose, the goal and the waypoints, in order.  The
 #: waypoints are a list the state alone holds and never changes: every
 #: configure() and reroute() makes a new mission.
@@ -184,12 +190,17 @@ class BridgeSessionState:
         """Keep *pose*, stamped *stamp_s*, unless a newer estimate is kept.
 
         The RPCs are handled on a thread pool, so two reports can land out of
-        order: the one with the later stamp wins.  Not contact
-        (:attr:`client_connected`), as the turn indicators are not.
+        order: the one with the later stamp wins.  One stamped more than
+        :data:`_RESTART_S` before the one kept is a simulation that restarted
+        -- the next world's clock, or the one kept was the last world's -- and
+        replaces it, as the client reports it at once: kept, the stale one
+        would hold off every estimate of the run until its clock caught up
+        (#3193).  Not contact (:attr:`client_connected`), as the turn
+        indicators are not.
         """
         with self._lock:
             held = self._localization
-            if held is not None and stamp_s < held.stamp_s:
+            if held is not None and held.stamp_s - _RESTART_S <= stamp_s < held.stamp_s:
                 return
             self._localization = LocalizationReport(stamp_s, pose)
 
