@@ -20,6 +20,7 @@ from .constants import EGO_ROLE_NAME
 from .ego_localization import LocalizationEstimate, ego_localization
 from .entity_role import canonical_role_name
 from .kinematics.walker_motion import WalkerVelocities
+from .utils.polygon import box_centre, oriented_box
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -169,6 +170,31 @@ class _Recorded:
         return actors
 
 
+def _box_centre_at(
+    x: float,
+    y: float,
+    yaw: float,
+    extent: tuple[float, float, float],
+    centre: tuple[float, float, float],
+    box_yaw: float,
+) -> tuple[float, float]:
+    """The centre of the box on the ground of a road user at *x*, *y* heading
+    *yaw* (degrees), as :func:`~autoware_carla_scenario.utils.polygon.ground_box`
+    lays it."""
+    return box_centre(
+        oriented_box(
+            x,
+            y,
+            math.radians(yaw),
+            extent[0],
+            extent[1],
+            centre[0],
+            centre[1],
+            math.radians(box_yaw),
+        )
+    )
+
+
 class Frame:
     """One tick of a run: its CARLA frame, simulated time, the run's
     importance-sampling weight then, and its road users.
@@ -233,6 +259,38 @@ class Frame:
             if static.role == ego:
                 k = _MOTION * index
                 return (held.motion[k], held.motion[k + 1], held.motion[k + 5])
+        return None
+
+    def ego_centre(self) -> Optional[tuple[float, float]]:
+        """The centre of the ego's box on the ground in the frame, CARLA world
+        ``(x, y)``: the point AlpaSim measures the ego at (its polygon's
+        centroid); ``None`` without an ego."""
+        ego = canonical_role_name(str(EGO_ROLE_NAME))
+        recorded = self._recorded
+        if recorded is None:
+            for actor in self._actors:
+                if canonical_role_name(actor.role) == ego:
+                    return _box_centre_at(
+                        actor.x,
+                        actor.y,
+                        actor.yaw,
+                        actor.extent,
+                        actor.centre,
+                        actor.box_yaw,
+                    )
+            return None
+        held: _Recorded = recorded
+        for index, static in enumerate(held.statics):
+            if static.role == ego:
+                k = _MOTION * index
+                return _box_centre_at(
+                    held.motion[k],
+                    held.motion[k + 1],
+                    held.motion[k + 5],
+                    static.extent,
+                    static.centre,
+                    static.box_yaw,
+                )
         return None
 
     def __eq__(self, other: object) -> bool:

@@ -36,7 +36,7 @@ from ..action_state import ActionState
 
 # Free to import for the same reason: metrics reads CARLA only when a metric
 # is read, so the Metric card's options are the metrics themselves.
-from ..metrics import BUILT_IN_METRICS
+from ..metrics import BUILT_IN_METRICS, ROUTE_METRICS
 
 # Free to import: `seed` imports nothing but the standard library (and
 # value_text, which imports nothing else).  Every
@@ -5694,8 +5694,13 @@ register_condition_spec(
 )
 
 #: The metrics a Metric card can watch.
+#: The metrics the editor offers: not the route metrics, which read the ego
+#: against a reference route the editor has no field for (a scenario's code
+#: gives it, ``MetricCondition(..., reference=...)``).
 METRIC_OPTIONS: tuple[SelectOption, ...] = tuple(
-    SelectOption(metric.key, metric.title) for metric in BUILT_IN_METRICS.values()
+    SelectOption(metric.key, metric.title)
+    for metric in BUILT_IN_METRICS.values()
+    if metric.key not in ROUTE_METRICS
 )
 
 register_condition_spec(

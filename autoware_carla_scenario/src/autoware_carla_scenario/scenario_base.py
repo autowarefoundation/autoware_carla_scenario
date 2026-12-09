@@ -26,6 +26,7 @@ import typesafe_carla.carla as carla
 from .actions import BaseAction, RoutingAction
 from .actions.environment import follow_tire_friction
 from .conditions.base import BaseCondition, find_actor_by_role_name, is_post_run
+from .reference_route import ReferenceRoute
 from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME
 from .coverage.items import CoverItem, CrossItem, SamplingEvent
 from .coordinate import (
@@ -958,9 +959,38 @@ class BaseScenario(ABC):
                 condition say (:meth:`BaseCondition.failure_category`).  Give
                 one for a combination of conditions (AND, OR, NOT), which
                 says nothing.
+
+        Raises:
+            ValueError: *condition* is a MetricCondition on a route metric
+                whose route is not the one another registered condition's
+                route metric reads: a run is judged against one route.
         """
+        route = self.reference_route()
+        reference = getattr(condition, "reference", None)
+        if (
+            is_post_run(condition)
+            and reference is not None
+            and route is not None
+            and reference != route
+        ):
+            raise ValueError(
+                f"register_fail_condition: {condition.label!r} reads the ego "
+                "against another route than the conditions registered before "
+                "it: a run is judged against one reference route"
+            )
         self._fail_conditions.append(condition)
         self._fail_categories.append(category)
+
+    def reference_route(self) -> Optional[ReferenceRoute]:
+        """The route the registered MetricConditions' route metrics read the
+        ego against (:class:`~autoware_carla_scenario.reference_route.ReferenceRoute`);
+        ``None`` when none reads a route metric."""
+        for registered in self._fail_conditions:
+            if is_post_run(registered):
+                reference = getattr(registered, "reference", None)
+                if isinstance(reference, ReferenceRoute):
+                    return reference
+        return None
 
     def fail_category(self, index: int) -> FailureCategory:
         """The category of a run that fail condition *index* ends: the one it

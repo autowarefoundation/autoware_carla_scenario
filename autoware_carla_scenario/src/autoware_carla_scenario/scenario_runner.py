@@ -589,7 +589,9 @@ def _judge_metrics(
         len(recorder.frames),
         ", ".join(sorted(set(keys))),
     )
-    series = evaluate_metrics(recorder.frames, run_carla_map(world), keys)
+    series = evaluate_metrics(
+        recorder.frames, run_carla_map(world), keys, scenario.reference_route()
+    )
     if trajectory is not None:
         _record_metrics(trajectory, recorder.frames, series, judged)
     # The run's end, in the frames' time base: a metric sampled less often

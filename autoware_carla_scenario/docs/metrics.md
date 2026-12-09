@@ -57,6 +57,11 @@ value with the aggregation in the last column (`Metric.aggregation`).
 | `localization_longitudinal_error_m` | m | Not AlpaSim's: that error along the ego's heading ([Localization](#localization)) | max |
 | `localization_yaw_error_deg` | deg | Not AlpaSim's: how far the estimated heading is from the ego's at the stamp ([Localization](#localization)) | max |
 | `localization_age_s` | s | Not AlpaSim's: how old the newest estimate is: the frame's simulated time less its stamp ([Localization](#localization)) | max |
+| `progress` | ratio | How far along the route the point of it nearest the ego is, as a fraction of the route's length; needs a route ([Route](#route)) | last |
+| `progress_rel` | ratio | The same along the route so far: the route sampled at the run's frames up to this one; needs a timed route ([Route](#route)) | min |
+| `dist_to_gt_trajectory` | m | From the ego to the nearest point of the route, whenever the route is there; needs a route ([Route](#route)) | max |
+| `dist_to_gt_location` | m | From the ego to where the route has it at the frame's time; needs a timed route ([Route](#route)) | max |
+| `gt_dist_traveled_m` | m | The route's length, every frame; needs a route ([Route](#route)) | last |
 
 Where AlpaSim's geometry is not CARLA's, the reading follows CARLA: AlpaSim
 asks whether the union of the lane polygons around the ego covers its box,
@@ -462,6 +467,104 @@ self.register_fail_condition(
 )
 ```
 
+### Route
+
+Five metrics read how the ego kept to the route it was expected to drive:
+AlpaSim's ground-truth metrics (`GroundTruthScorer`,
+`src/eval/src/eval/scorers/ground_truth.py`), under its names. AlpaSim reads
+the route off the ego's logged drive; a CARLA scenario has none, so it gives
+the route itself, as a `ReferenceRoute` handed to the condition that judges a
+route metric (`autoware_carla_scenario.reference_route`):
+
+- `points`: the route's points in order, CARLA world `(x, y)` in metres, at
+  least two and the route longer than zero;
+- `times_s` (optional): when the ego is expected at each point, in the run's
+  simulated seconds (the clock of its frames, `0` as the scenario starts),
+  strictly increasing. `progress_rel` and `dist_to_gt_location` need it; a
+  condition on either refuses a route without it. Before the first time and
+  after the last, the route holds the ego at its first or last point.
+
+A condition on a route metric refuses to be built without a route, and a
+condition on any other metric with one. The conditions of one scenario judge
+the ego against one route: `register_fail_condition` refuses a route metric
+whose route is not equal to the one registered before it
+(`BaseScenario.reference_route()` returns it). The scenario editor does not
+offer the route metrics, having no field for a route: a scenario's code
+registers them.
+
+The ego is measured at the centre of its box on the ground -- AlpaSim's
+centroid of the ego's polygon -- in every frame with an ego, on the ground
+plane (heights are not compared). Each reading is AlpaSim's:
+
+- `progress` is how far along the whole route the point of it nearest the
+  ego is, as a fraction of the route's length, `[0, 1]`. It is a fresh
+  projection every frame, not held at its best: an ego that backs up reads
+  it falling, and one on a route that doubles back on itself can read it
+  jump to the nearer leg.
+- `progress_rel` is the same on the route *so far*: the route sampled at the
+  times of the frames with an ego up to this one. `1` is where the route has
+  the ego now or ahead of it; it reads nothing while the route so far has no
+  length (the route's ego has not moved yet).
+- `dist_to_gt_trajectory` is the distance from the ego to the nearest point
+  of the whole route (to a segment, not only its points), whenever the route
+  is there: it reads how far the ego left the path, not whether it was late.
+- `dist_to_gt_location` is the distance from the ego to where the route has
+  it at the frame's time: it counts lagging or leading too.
+- `gt_dist_traveled_m` is the route's length, the same in every frame.
+
+Like AlpaSim, which measures from its third step, the ego's first two frames
+are not measured but given: `0` for the distances, `1` for `progress_rel`, and
+`progress` rising evenly from `0` to its third frame's. A condition with
+`max_ng_seconds=0` therefore cannot fail in those first two frames (0.1 s at
+20 Hz).
+
+Like the localization metrics, they are read off the recorded frames when the
+run is over: `read_metric` reads nothing of them off a live world. They have
+no failure category of their own: a condition on them says `other` unless it
+is given one.
+
+```python
+from autoware_carla_scenario import (
+    ComparisonRule,
+    MetricCondition,
+    ReferenceRoute,
+)
+from autoware_carla_scenario.metrics import (
+    DIST_TO_GT_LOCATION,
+    DIST_TO_GT_TRAJECTORY,
+    PROGRESS,
+)
+
+route = ReferenceRoute(
+    [(0.0, 0.0), (50.0, 0.0), (80.0, 30.0)],
+    times_s=[0.0, 5.0, 9.0],
+)
+self.register_fail_condition(
+    MetricCondition(
+        DIST_TO_GT_TRAJECTORY,
+        ComparisonRule.GREATER_THAN,
+        1.5,
+        max_ng_seconds=0.5,
+        reference=route,
+        label="left the route by more than 1.5 m",
+    )
+)
+self.register_fail_condition(
+    MetricCondition(
+        DIST_TO_GT_LOCATION,
+        ComparisonRule.GREATER_THAN,
+        10.0,
+        reference=route,
+        label="more than 10 m off the route's schedule",
+    )
+)
+```
+
+A route metric that should hold *at the end* -- the ego reached 90 % of the
+route -- is no fail condition on a frame: `progress` folds with `last`, and
+a condition fails a run on any NG frame. Read it from the run's trajectory log
+(its `metric` records) instead.
+
 ### CommonRoad metrics
 
 Fourteen more read how critical the frame is, with TU Munich's
@@ -781,11 +884,12 @@ itself for every reachable set (`planning.dt`, `planning.step_start`,
 refused by the worker as it starts, before the first frame. A timeout far past what `poll()` waits at once
 (about 25 days) is waited in pieces.
 
-AlpaSim's other metrics need more than the world, and are not metrics here:
+AlpaSim's other metrics need more than the world and a route, or are not
+ported yet, and are not metrics here:
 
 | AlpaSim metric | Needs |
 |---|---|
-| `progress`, `progress_rel`, `dist_to_gt_trajectory`, `dist_to_gt_location`, `gt_dist_traveled_m` | The logged ground-truth trajectory of the ego |
+| `lateral_dist_to_gt_trajectory`, `left_corridor_laterally`, `progress_rel_to_total` | The rest of the ground-truth scorer; the route metrics are its other five ([Route](#route)) |
 | `min_ade@*`, `plan_deviation`, `open_loop_collision` | The driver's planned trajectories |
 | `safety_monitor_triggered` | The driver's safety monitor |
 | `img_is_black` | A camera image |
@@ -883,8 +987,9 @@ metric `collision`, `offroad` and `min_distance_to_lane_boundary_m`
 `lane_keeping`, `wrong_lane` `traffic_rule`, `min_distance_to_obstacle_m` and
 the CommonRoad metrics `safety_margin`, and the weaving metrics and
 `turn_indicator_changes` `stability`. `offroad_or_collision` and its at-fault
-twin read two things and say neither, nor do the importance-sampling weight
-and the localization metrics: register a condition on them with its `category`.
+twin read two things and say neither, nor do the importance-sampling weight,
+the localization metrics and the route metrics: register a condition on them
+with its `category`.
 
 ### How metrics are computed
 
