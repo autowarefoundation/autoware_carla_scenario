@@ -2150,6 +2150,75 @@ def test_many_unclosed_quoted_values_are_scrubbed_in_linear_time(pair: str) -> N
     assert scrubbed.count("[Filtered]") == small.count(": ") + small.count("=")
 
 
+#: A PEM key, the secret value that spans lines (#3105).
+_PEM = "-----BEGIN KEY-----\nMIIEpSECRETBODY\n-----END KEY-----"
+
+
+@pytest.mark.parametrize(
+    ("logged", "kept"),
+    [
+        # A Hydra dict key's quoted value: arguments filtered it whole.
+        (f"overrides: +db={{user:root,private_key:'{_PEM}'}}", "overrides: +db={user:root,private_key:[Filtered]"),
+        (f'run +db={{password:"{_PEM}",port:1}} done', "run +db={password:[Filtered]"),
+        (f"run +db={{password:[x,'{_PEM}']}}", "run +db={password:[Filtered]"),
+        # An override quoted as shlex.join writes it, and a `name: '...'`.
+        (f"argv: run 'db.password={_PEM}' seed=3", "argv: run 'db.password=[Filtered]"),
+        (f"private_key: '{_PEM}'", "private_key: [Filtered]"),
+    ],
+)  # fmt: skip
+def test_a_secret_value_that_spans_lines_is_filtered_to_its_closing_quote(
+    logged: str, kept: str
+) -> None:
+    """A secret-named value that opens a quote on one line and closes it on
+    a later one (a PEM key) sent its later lines (#3105); the lines after
+    the one it closes on are kept."""
+    text = f"start\n{logged}\nnext line, don't drop\n"
+    scrubbed = crash_report._scrub_log_text(text)
+    assert "SECRET" not in scrubbed and "END KEY" not in scrubbed, scrubbed
+    assert scrubbed == f"start\n{kept}\nnext line, don't drop\n"
+    # A string frame local, read back to its lines, alike.
+    local = crash_report._scrub_string(repr(text))
+    assert "SECRET" not in local and "END KEY" not in local, local
+    assert local == repr(scrubbed)
+
+
+def test_a_quote_never_closed_keeps_the_lines_after_its_own() -> None:
+    """With no closing quote the value ends with its line, as before (#3105)."""
+    text = "+db={password:'abc\nnext: line\nlast line\n"
+    assert crash_report._scrub_log_text(text) == (
+        "+db={password:[Filtered]\nnext: line\nlast line\n"
+    )
+    assert crash_report._scrub_log_text("token: 'a\nb\n") == "token: [Filtered]\nb\n"
+
+
+def test_dense_hydra_key_text_reads_only_the_keys_near_a_secret_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Text dense with `{k:` and `,k:` read every key and took ~13 times as
+    long as before #3104 (#3105): only the keys from the `{` or `,` before a
+    name a secret key holds are read now, and the result is the same."""
+    from autoware_carla_scenario import crash_report_scrub
+
+    read: list[str] = []
+    is_secret = crash_report_scrub._hydra_key_is_secret
+
+    def counted(key: str) -> bool:
+        read.append(key)
+        return is_secret(key)
+
+    monkeypatch.setattr(crash_report_scrub, "_hydra_key_is_secret", counted)
+    text = "{k:1," * 10_000 + "{user:root,password:x}\n" + ",k:" * 10_000
+    assert crash_report._scrub_text(text) == (
+        "{k:1," * 10_000 + "{user:root,password:[Filtered]\n" + ",k:" * 10_000
+    )
+    assert read == ["password"]
+    read.clear()
+    # A `,` that ends an escape (`\\,`) is inside a key: not skipped to.
+    assert (
+        crash_report._scrub_text("{a\\:b\\,password\\:v}") == "{a\\:b\\,password\\:v}"
+    )
+
+
 def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -450,7 +450,9 @@ def _scrub_literal(text: str, closer: str) -> str:
     if not _accounts_for(text, _written(value, plain), cut):
         # Not all of the text was read back: scrubbed as it is.
         return text if closer else _scrub_log_text(text)
-    scrubbed = _scrub_log_text(plain)
+    # Not continued when scrubbed again after (#3105): that scrub is then
+    # never short of what it was.
+    scrubbed = _scrub_log_text(plain, continued=not closer)
     if scrubbed == plain:
         return text
     return _written(value, scrubbed) + (_CUT if cut else "")

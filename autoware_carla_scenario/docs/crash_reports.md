@@ -258,7 +258,8 @@ The rule applies to:
   of the argument in `context.json`, `repro.sh` and the event's `sys.argv`,
   and to the end of the line in the log and the event's other strings:
   `+db={user:root,password:hunter2,port:5432}` is sent as
-  `+db={user:root,password:[Filtered]` (#3102);
+  `+db={user:root,password:[Filtered]` (#3102). A value quoted over several
+  lines, such as a PEM key, runs on to its closing quote, as below;
 - the breadcrumbs' messages, the message of a captured log record, the
   event's exception messages, and the sent `log.txt` and `traceback.txt`
   (an exception's message can quote an override; a traceback line naming an
@@ -268,7 +269,13 @@ The rule applies to:
   an override with a space, to the closing quote -- a secret that itself
   holds ` word=` is cut there), a `repr()` pair
   as above, or a `name: value` (whose value runs to the end of the line)
-  named like a secret, such as a logged `db.password=...` of a sweep case;
+  named like a secret, such as a logged `db.password=...` of a sweep case.
+  A secret value that opens a quote and leaves it open at the end of its
+  line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
+  dict-valued override's `{private_key:'-----BEGIN ...`) goes on to the line
+  of its closing quote (one before a `,`, a closing bracket, a blank or the
+  end): those lines are left out, and the lines after them kept. A quote
+  never closed ends the value with its line (#3105);
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` (a config that holds none is written as composed).
 
