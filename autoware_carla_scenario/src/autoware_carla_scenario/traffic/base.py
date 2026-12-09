@@ -742,6 +742,20 @@ class TrafficBackend:
             entity: The entity joining the run.
         """
 
+    def entered(self, entity: Any, world: "carla.World") -> None:
+        """Take note that *entity*, adopted (:meth:`adopt`,
+        :meth:`adopt_pedestrian`) while it was declared but not spawned
+        (``pending``: no actor), has an actor now: a spawn action brought it
+        in, before :meth:`start` or after.  A vehicle brought in so has been
+        released (:meth:`release`) first, as one spawned hidden is kept off
+        autopilot.  The base does nothing, which is right for a backend that
+        reads the scenario's actors when it starts and never after.
+
+        Args:
+            entity: The vehicle or pedestrian entity now in the world.
+            world: The CARLA world.
+        """
+
     def start(
         self, world: "carla.World", *, skip_actor_ids: Collection[int] = ()
     ) -> None:

@@ -25,7 +25,13 @@ from ..utils.vehicles import is_emergency_vehicle_type
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
-__all__ = ["FIT_BASE_TYPES", "FIT_EXCLUDED", "fitted_vehicle", "vehicle_sizes"]
+__all__ = [
+    "FIT_BASE_TYPES",
+    "FIT_EXCLUDED",
+    "blueprint_sizes",
+    "fitted_vehicle",
+    "vehicle_sizes",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +48,8 @@ _OUT_OF_SIGHT = (0.0, 0.0, -2000.0)
 
 #: The boxes read, by the world's id: ``{blueprint: (length, width)}``.
 _SIZES: dict[int, dict[str, tuple[float, float]]] = {}
+#: The boxes :func:`blueprint_sizes` read, by the world's id, any blueprint.
+_READ: dict[int, dict[str, tuple[float, float]]] = {}
 
 
 def _candidate(blueprint: carla.ActorBlueprint) -> bool:
@@ -118,6 +126,72 @@ def vehicle_sizes(world: carla.World) -> dict[str, tuple[float, float]]:
     logger.info("vehicle sizes: read the boxes of %d vehicles", len(sizes))
     _destroy_probes(world, probes, "vehicle_sizes()")
     return sizes
+
+
+def blueprint_sizes(
+    world: carla.World, blueprint_ids: "list[str]"
+) -> dict[str, tuple[float, float]]:
+    """``{blueprint: (length, width)}`` (m) of each of *blueprint_ids* (a
+    vehicle's or a walker's), read as :func:`vehicle_sizes` reads them: each
+    spawned out of sight, the world ticked once and each destroyed.  Kept
+    for the world, so a blueprint is read once; one *world* does not have,
+    or that cannot be spawned, is left out (said).
+
+    For an entity declared but not spawned yet (``spawn.hidden``), whose
+    place is cleared for its box when a spawn brings it in mid-run, where
+    the world can no longer be ticked to read one.  Ticks *world* when there
+    is anything to read: call this where the caller owns the ticking, as a
+    scenario's ``setup()`` does.
+
+    Raises:
+        RuntimeError: When a probe cannot be destroyed even after the tick.
+    """
+    key = int(world.id)
+    known = _READ.setdefault(key, {})
+    measured = _SIZES.get(key, {})
+    for name in blueprint_ids:
+        if name not in known and name in measured:
+            known[name] = measured[name]
+    wanted = sorted({name for name in blueprint_ids if name not in known})
+    if len(wanted) == 0:
+        return {name: known[name] for name in blueprint_ids if name in known}
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    from ..constants import BUMPER_PROBE_ROLE_NAME  # noqa: PLC0415
+    from ..placement import _destroy_probes  # noqa: PLC0415
+
+    library = world.get_blueprint_library()
+    probes: list[carla.Actor] = []
+    x, y, z = _OUT_OF_SIGHT
+    try:
+        for n, name in enumerate(wanted):
+            try:
+                blueprint = library.find(name)
+            except (IndexError, RuntimeError):
+                logger.warning("blueprint sizes: this server has no %s", name)
+                continue
+            if blueprint.has_attribute("role_name"):
+                blueprint.set_attribute("role_name", BUMPER_PROBE_ROLE_NAME)
+            # Clear of vehicle_sizes()'s row, should both run on one tick.
+            spot = carla.Transform(carla.Location(x=x + 20.0 * n, y=y + 50.0, z=z))
+            actor = world.try_spawn_actor(blueprint, spot)
+            if actor is None:
+                logger.warning(
+                    "blueprint sizes: could not spawn %s to read its box", name
+                )
+                continue
+            probe: carla.Actor = actor
+            probes.append(probe)
+            extent = probe.bounding_box.extent
+            known[name] = (2.0 * float(extent.x), 2.0 * float(extent.y))
+    except Exception:
+        try:
+            _destroy_probes(world, probes, "blueprint_sizes()")
+        except Exception:
+            pass
+        raise
+    _destroy_probes(world, probes, "blueprint_sizes()")
+    return {name: known[name] for name in blueprint_ids if name in known}
 
 
 def fitted_vehicle(world: carla.World, length: float, width: float) -> Optional[str]:

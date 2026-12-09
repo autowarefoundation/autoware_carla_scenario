@@ -346,10 +346,20 @@ class PedestrianEntity(WalkedEntity):
     _walk_speed: float
     _walk_cross: Optional[float]
     _walk_turn_back: Optional[tuple[Optional[float], Optional[float], float]]
+    _pending: bool
+    _late_at: Optional["carla.Transform"]
+    deferred_size: Optional[tuple[float, float]]
 
     def __init__(self, config: PedestrianEntityConfig) -> None:
         self._config = config
         self._walker: Optional["carla.Actor"] = None
+        #: Declared but not spawned yet, until :meth:`spawn_deferred`.
+        self._pending = False
+        #: Where :meth:`spawn_deferred` is spawning it, while it does.
+        self._late_at = None
+        #: Its box's ``(length, width)`` (m) while pending, read before the
+        #: clock started (:func:`~.fit.blueprint_sizes`); ``None`` unknown.
+        self.deferred_size = None
         self._traffic_backend: Optional[TrafficBackend] = None
         self._walk = None
         self._walk_distance = 0.0
@@ -383,9 +393,52 @@ class PedestrianEntity(WalkedEntity):
         """Return the underlying CARLA actor, or ``None`` if not spawned."""
         return self._walker
 
+    @property
+    def pending(self) -> bool:
+        """Whether it is declared but not spawned yet (:meth:`defer`), as
+        :attr:`VehicleEntity.pending <.vehicle_entity.VehicleEntity.pending>`."""
+        return self._pending and self._walker is None
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
+
+    def defer(self, world: "carla.World") -> str:
+        """Declare it without spawning it, as
+        :meth:`VehicleEntity.defer <.vehicle_entity.VehicleEntity.defer>`:
+        the walker it will spawn as, chosen now.
+
+        Raises:
+            ValueError: If the server has no walker of the kind asked for.
+        """
+        if self._walker is not None:
+            self.destroy()
+        self._config.walker_type = resolve_walker_type(world, self._config.walker_type)
+        self._pending = True
+        return self._config.walker_type
+
+    def enter_traffic(self, world: "carla.World") -> None:
+        """Tell the run's traffic backend this pedestrian, declared but not
+        spawned until now, has its walker
+        (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.entered`)."""
+        backend = self._traffic_backend
+        if backend is not None:
+            given: TrafficBackend = backend
+            given.entered(self, world)
+
+    def spawn_deferred(
+        self, world: "carla.World", transform: "carla.Transform"
+    ) -> Optional["carla.Actor"]:
+        """Spawn a pending pedestrian (:meth:`defer`) at *transform*, now,
+        as :meth:`spawn` spawns it; ``None`` when CARLA refuses the place
+        (it stays pending)."""
+        self._late_at = transform
+        try:
+            return self.spawn(world)
+        except RuntimeError:
+            return None
+        finally:
+            self._late_at = None
 
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the pedestrian in the CARLA world.
@@ -450,6 +503,7 @@ class PedestrianEntity(WalkedEntity):
                 f"{transform.location}"
             )
         self._walker = walker
+        self._pending = False
         logger.info(
             "Spawned pedestrian '%s' (%s) at %s",
             self._config.role_name,
@@ -789,8 +843,10 @@ class PedestrianEntity(WalkedEntity):
     # ------------------------------------------------------------------
 
     def _lifted_transform(self, lift: float) -> "carla.Transform":
-        """Return the spawn transform raised *lift* metres."""
-        transform = self._config.spawn_location.value
+        """Return the spawn transform (the one :meth:`spawn_deferred` is
+        spawning it at, while it does) raised *lift* metres."""
+        late = self._late_at
+        transform = self._config.spawn_location.value if late is None else late
         return carla.Transform(
             carla.Location(
                 x=transform.location.x,

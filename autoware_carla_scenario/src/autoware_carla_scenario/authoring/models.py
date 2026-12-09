@@ -535,8 +535,9 @@ class SpawnSpec(LaneletChoice):
     #: Yaw relative to the lanelet's direction of travel, in radians, positive
     #: anticlockwise.  ``pi / 2`` faces across the lane from its right-hand edge.
     heading: float = 0.0
-    #: Spawn out of the world -- under the map, physics off, kept from its
-    #: traffic backend -- and let a *Spawn* card bring the entity in.  Only a
+    #: Declare the entity without spawning it -- in the scenario, with no
+    #: place and no actor in CARLA -- and let a *Spawn* card spawn it on its
+    #: place, kept from its traffic backend's autopilot.  Only a
     #: Spawn card does: a *Set Goal* card routes an entity already in the
     #: scene, so trigger it on the Spawn card's action state (the validator
     #: warns about a hidden entity no Spawn card names).  What a road user a

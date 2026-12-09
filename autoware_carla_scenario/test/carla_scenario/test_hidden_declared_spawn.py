@@ -1,15 +1,17 @@
-"""Hidden entities wait on spots of their own and are brought in where they
-were declared (#2014).
+"""Hidden entities are declared, not spawned, until a Spawn action brings
+them in where it places them (#2014).
 
-Two hidden entities declared at one spawn used to be spawned on one spot
-500 m under it, and CARLA refused the second, aborting the setup; parked ones
-waited 10 m apart under the ego's spawn, closer than two buses are long.  A
-Spawn card with no place lifted the entity 500 m from where it waited: for a
-parked one, onto a spot along world x from the ego's spawn, unchecked.  Now
-each hidden entity waits deeper than any other it would overlap, and a Spawn
-card with no place brings it in at its declared (snapped) spawn through the
-clearance check -- or, with no spawn of its own, is rejected by the validator
-and refused at run time.
+A hidden entity (``spawn.hidden``) used to be spawned at setup and parked
+under the map -- 500 m under its spawn, or under the ego's, stacked deeper
+than any other it would overlap -- and brought up by its Spawn card.  A
+simulator that keeps every actor on its ground (mini-carla) lifted the parked
+actors onto the road, in the ego's way.  Now such an entity is in the
+scenario from the start -- registered, so a card or a condition can name it --
+but has no place and no actor in CARLA (``pending``) until its Spawn card
+spawns it: on its own place, or with none at its declared (snapped) spawn,
+through the clearance check, cleared for the box read before the clock
+started -- or, with no spawn of its own, is rejected by the validator and
+refused at run time.
 """
 
 from __future__ import annotations
@@ -34,21 +36,25 @@ from autoware_carla_scenario.authoring.models import (
     Assertions,
     ConditionNode,
     Entity,
-    EntitySize,
     ScenarioDocument,
     SpawnSpec,
     SValue,
 )
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, Lanelet2Pose
+from autoware_carla_scenario.entity import fit, vehicle_entity
+from autoware_carla_scenario.entity.pedestrian_entity import (
+    PedestrianEntity,
+    PedestrianEntityConfig,
+)
+from autoware_carla_scenario.entity.vehicle_entity import (
+    SpawnTransform,
+    VehicleEntity,
+    VehicleEntityConfig,
+)
 from autoware_carla_scenario.trajectory.model import RelativeLanePose
-from autoware_carla_scenario.entity import vehicle_entity
 
 from .test_entity_field_parity import _fake_world
-
-#: The height (m) of the tallest CARLA road user, about: two waiting spots
-#: this far apart vertically cannot overlap.
-_TALLEST_M = 4.0
 
 
 def _document(
@@ -105,6 +111,9 @@ def maps() -> Iterator[None]:
             "snap_to_carla_road",
             side_effect=lambda pose, world, **_: _fake_world(pose),
         ),
+        mock.patch.object(
+            declarative, "_vehicle_type", return_value="vehicle.mini.cooper"
+        ),
     ):
         yield
 
@@ -123,7 +132,6 @@ def _scenario(
             entity.spawn.lanelet_id = 0
     scenario._ground_projection = None  # type: ignore[assignment]
     scenario._spawn_pose = Lanelet2Pose(1, 0.0)
-    scenario._waiting = []
     scenario._declared = {}
     scenario.ego_config = mock.Mock(  # type: ignore[assignment]
         spawn_retry_max_count=0, spawn_retry_t_step=0.0, spawn_retry_z_step=0.0
@@ -142,103 +150,8 @@ def _built(scenario: declarative.DeclarativeScenario) -> dict[str, Any]:
     return built
 
 
-def _location(entity: Any) -> Any:
-    return entity._config.spawn_location.value.location
-
-
-def _apart(a: Any, b: Any, half_length: float) -> bool:
-    """Whether two vehicles *half_length* long at CARLA *a* and *b* (any
-    yaw) cannot overlap."""
-    flat = math.hypot(a.x - b.x, a.y - b.y)
-    return flat >= 2.0 * half_length or abs(a.z - b.z) >= _TALLEST_M
-
-
 # ---------------------------------------------------------------------------
-# Where hidden entities wait
-# ---------------------------------------------------------------------------
-
-
-class TestWaitingSpots:
-    def test_two_at_one_spot_wait_one_under_the_other(self) -> None:
-        at = carla.Transform(
-            carla.Location(x=1.0, y=2.0, z=3.0), carla.Rotation(yaw=90.0)
-        )
-        waiting: declarative.WaitingSpots = []
-        first = declarative._hidden_if_asked(_hidden("a"), at, waiting)
-        second = declarative._hidden_if_asked(_hidden("b"), at, waiting)
-        assert first.location.z == pytest.approx(3.0 - HIDDEN_DEPTH_M)
-        assert second.location.z == pytest.approx(
-            3.0 - HIDDEN_DEPTH_M - declarative.HIDDEN_STACK_M
-        )
-        # Under the same spot, facing the same way.
-        assert (second.location.x, second.location.y) == (1.0, 2.0)
-        assert second.rotation.yaw == pytest.approx(90.0)
-
-    def test_ones_far_apart_wait_at_one_depth(self) -> None:
-        waiting: declarative.WaitingSpots = []
-        spots = [
-            declarative._hidden_if_asked(
-                _hidden(f"e{i}"),
-                carla.Transform(carla.Location(x=100.0 * i, y=0.0, z=0.0)),
-                waiting,
-            )
-            for i in range(3)
-        ]
-        assert {s.location.z for s in spots} == {-HIDDEN_DEPTH_M}
-
-    def test_a_third_takes_the_free_depth_between(self) -> None:
-        # One far away is not in the way of one stacked under another.
-        waiting: declarative.WaitingSpots = [
-            (0.0, 0.0, -HIDDEN_DEPTH_M, 7.0),
-            (0.0, 0.0, -HIDDEN_DEPTH_M - 2 * declarative.HIDDEN_STACK_M, 7.0),
-            (500.0, 0.0, -HIDDEN_DEPTH_M - declarative.HIDDEN_STACK_M, 7.0),
-        ]
-        spot = declarative._hidden_if_asked(
-            _hidden("c"), carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0)), waiting
-        )
-        assert spot.location.z == pytest.approx(
-            -HIDDEN_DEPTH_M - declarative.HIDDEN_STACK_M
-        )
-
-    def test_a_visible_one_is_where_it_was_declared(self) -> None:
-        at = carla.Transform(carla.Location(x=1.0, y=2.0, z=3.0))
-        waiting: declarative.WaitingSpots = []
-        shown = Entity(id="v", spawn=SpawnSpec(lanelet_id=2))
-        assert declarative._hidden_if_asked(shown, at, waiting) is at
-        assert waiting == []
-
-    @pytest.mark.parametrize("sized", [True, False])
-    def test_long_vehicles_parked_under_the_ego_do_not_overlap(
-        self, maps: None, sized: bool
-    ) -> None:
-        # Sized (vehicle_type: auto), or a bus blueprint named outright.
-        fields: dict[str, Any] = (
-            {"vehicle_type": "auto", "size": EntitySize(length=10.3, width=2.5)}
-            if sized
-            else {"vehicle_type": "vehicle.mitsubishi.fusorosa"}
-        )
-        buses = [_hidden(f"bus{i}", **fields) for i in range(3)]
-        scenario = _scenario(_document(*buses), unplaced=tuple(b.id for b in buses))
-        with mock.patch.object(
-            declarative, "_vehicle_type", return_value="vehicle.bus"
-        ):
-            built = _built(scenario)
-        spots = [_location(built[b.id]) for b in buses]
-        for i, a in enumerate(spots):
-            assert a.z < -100.0  # out of the scene
-            for b in spots[i + 1 :]:
-                assert _apart(a, b, 10.3 / 2.0)
-
-    def test_an_unsized_vehicle_is_taken_as_long_as_any(self) -> None:
-        # Its blueprint carries no bounding box: longer than a bus.
-        radius = declarative._waiting_radius(_hidden("v"))
-        assert 2.0 * radius > 10.3
-        walker = declarative._waiting_radius(_hidden("w", kind="pedestrian"))
-        assert walker < radius
-
-
-# ---------------------------------------------------------------------------
-# Two hidden NPCs at one spawn are both set up
+# Declared at setup, not spawned
 # ---------------------------------------------------------------------------
 
 
@@ -246,71 +159,199 @@ class _Blueprint:
     def __init__(self, blueprint_id: str) -> None:
         self.id = blueprint_id
 
+    def has_attribute(self, key: str) -> bool:
+        return key == "role_name"
+
     def set_attribute(self, key: str, value: str) -> None:
         pass
 
 
 class _Library:
+    def __init__(self, known: tuple[str, ...]) -> None:
+        self.known = known
+
     def filter(self, pattern: str) -> list[_Blueprint]:
-        return [_Blueprint("vehicle.mini.cooper")]
+        return [_Blueprint(name) for name in self.known]
 
     def find(self, blueprint_id: str) -> _Blueprint:
+        if blueprint_id not in self.known:
+            raise IndexError(blueprint_id)
         return _Blueprint(blueprint_id)
 
 
-class _CarlaWorld:
-    """Refuses a vehicle spawned overlapping one there already, as CARLA's
-    ``try_spawn_actor`` does."""
+class _Settings:
+    synchronous_mode = True
 
-    def __init__(self) -> None:
-        self.placed: list[Any] = []
+
+class _CarlaWorld:
+    """Spawns whatever it is asked to, a box per blueprint, and counts its
+    ticks."""
+
+    id = 2014
+
+    def __init__(self, known: tuple[str, ...] = ("vehicle.mini.cooper",)) -> None:
+        self.known = known
+        self.spawned: list[tuple[str, Any]] = []
+        self.ticks = 0
 
     def get_blueprint_library(self) -> _Library:
-        return _Library()
+        return _Library(self.known)
+
+    def get_settings(self) -> _Settings:
+        return _Settings()
+
+    def tick(self) -> int:
+        self.ticks += 1
+        return self.ticks
 
     def try_spawn_actor(self, blueprint: Any, transform: Any) -> Optional[Any]:
-        here = transform.location
-        if any(not _apart(here, there, 2.5) for there in self.placed):
-            return None
-        self.placed.append(here)
-        return mock.Mock(id=len(self.placed))
+        self.spawned.append((blueprint.id, transform))
+        actor = mock.Mock(id=len(self.spawned))
+        actor.bounding_box.extent = carla.Vector3D(2.25, 0.9, 0.75)
+        actor.destroy.return_value = True
+        return actor
 
 
-class TestSameSpawn:
-    def test_two_hidden_npcs_at_one_spawn_are_both_spawned(self, maps: None) -> None:
-        scenario = _scenario(_document(_hidden("a"), _hidden("b")))
-        built = _built(scenario)
-        world = _CarlaWorld()
-        with mock.patch.object(vehicle_entity, "_warmup_done", False):
-            for entity in built.values():
-                assert entity.spawn(world) is not None  # type: ignore[arg-type]
-        assert len(world.placed) == 2
-        a, b = (_location(built[e]) for e in ("a", "b"))
-        assert (a.x, a.y) == (b.x, b.y)  # under their one spawn
-        assert a.z != b.z
+class TestDeclaredNotSpawned:
+    def _set_up(
+        self, scenario: declarative.DeclarativeScenario, world: _CarlaWorld
+    ) -> dict[str, Any]:
+        registered: dict[str, Any] = {}
 
-    def test_only_a_hidden_npc_is_spawned_without_retries(self, maps: None) -> None:
-        # Under the map nothing is in the way. A visible one is retried as
-        # the ego's settings say, though it carries no OpenDRIVE pose (#2469).
+        def register(entity: Any) -> None:
+            registered[entity.role_name] = entity
+
+        scenario.register_entity = register  # type: ignore[method-assign]
+        scenario.register_pedestrian = register  # type: ignore[method-assign]
+        client = mock.Mock()
+        client.get_world.return_value = world
+        scenario._client = client
+        sizes = {"vehicle.mini.cooper": (4.5, 1.8)}
+        with mock.patch.object(
+            fit,
+            "blueprint_sizes",
+            side_effect=lambda w, names: {n: sizes[n] for n in names if n in sizes},
+        ) as measured:
+            scenario._spawn_npcs()
+        registered["__measured__"] = measured
+        return registered
+
+    def test_a_hidden_one_is_registered_with_no_actor(self, maps: None) -> None:
         scenario = _scenario(
             _document(
                 _hidden("a"),
-                _hidden("parked"),
-                Entity(id="b", spawn=SpawnSpec(lanelet_id=2, s=SValue(value=5.0))),
-            ),
-            unplaced=("parked",),
+                _hidden("b"),  # declared at the same spawn: nothing collides
+                Entity(id="v", spawn=SpawnSpec(lanelet_id=2, s=SValue(value=9.0))),
+            )
         )
-        scenario.ego_config.spawn_retry_max_count = 10
-        built = _built(scenario)
-        assert built["a"]._config.spawn_retry_max_count == 0
-        # Parked under the ego's spawn, in its own waiting spot.
-        assert built["parked"]._config.spawn_retry_max_count == 0
-        assert built["b"]._config.spawn_retry_max_count == 10
-        assert built["b"]._config.od_pose is None
+        world = _CarlaWorld()
+        with mock.patch.object(vehicle_entity, "_warmup_done", False):
+            registered = self._set_up(scenario, world)
+        a, b, v = (registered[scenario._compiled.role_of(e)] for e in "abv")
+        assert a.pending and a.actor is None
+        assert b.pending and b.actor is None
+        assert not v.pending and v.actor is not None
+        # Only the visible one reached CARLA, where it was declared.
+        assert [name for name, _ in world.spawned] == ["vehicle.mini.cooper"]
+        assert world.spawned[0][1].location.z >= 0.0
+        # Their boxes, read at setup for the places they are brought in at.
+        registered["__measured__"].assert_called_once_with(
+            world, ["vehicle.mini.cooper", "vehicle.mini.cooper"]
+        )
+        assert a.deferred_size == (4.5, 1.8)
+
+    def test_a_parked_one_is_declared_at_no_place(self, maps: None) -> None:
+        # A logical scenario's: no lanelet of its own, so no spawn declared.
+        scenario = _scenario(_document(_hidden("p")), unplaced=("p",))
+        world = _CarlaWorld()
+        registered = self._set_up(scenario, world)
+        assert registered[scenario._compiled.role_of("p")].pending
+        assert world.spawned == []
+        assert scenario._declared[scenario._compiled.role_of("p")] is None
+
+
+class TestPendingEntity:
+    def _vehicle(self) -> VehicleEntity:
+        return VehicleEntity(
+            VehicleEntityConfig(
+                role_name="npc1",
+                spawn_location=SpawnTransform(carla.Transform()),
+                vehicle_type="vehicle.mini.cooper",
+                spawn_retry_max_count=5,
+            )
+        )
+
+    def test_it_spawns_after_the_warm_up_where_it_is_told(self) -> None:
+        entity = self._vehicle()
+        world = _CarlaWorld()
+        assert entity.defer(world) == "vehicle.mini.cooper"  # type: ignore[arg-type]
+        assert entity.pending
+        at = carla.Transform(carla.Location(x=10.0, y=20.0, z=1.0))
+        with (
+            mock.patch.object(vehicle_entity, "_warmup_done", True),
+            mock.patch.object(vehicle_entity, "spawn_vehicle_actor") as spawn,
+        ):
+            spawn.return_value = mock.Mock(id=7)
+            actor = entity.spawn_deferred(world, at)  # type: ignore[arg-type]
+            # A plain spawn after the warm-up is still refused.
+            with pytest.raises(RuntimeError, match="warm-up"):
+                entity.spawn(world)  # type: ignore[arg-type]
+        assert actor is not None and actor.id == 7
+        assert not entity.pending
+        _, kwargs = spawn.call_args
+        location = spawn.call_args.args[3]
+        assert location.value is at
+        assert kwargs["spawn_retry_max_count"] == 0
+
+    def test_a_refused_place_leaves_it_pending(self) -> None:
+        entity = self._vehicle()
+        entity.defer(_CarlaWorld())  # type: ignore[arg-type]
+        with (
+            mock.patch.object(vehicle_entity, "_warmup_done", True),
+            mock.patch.object(
+                vehicle_entity, "spawn_vehicle_actor", side_effect=RuntimeError("no")
+            ),
+        ):
+            assert entity.spawn_deferred(object(), carla.Transform()) is None  # type: ignore[arg-type]
+        assert entity.pending
+
+    def test_a_pedestrian_spawns_where_it_is_told(self) -> None:
+        walker = PedestrianEntity(
+            PedestrianEntityConfig(
+                role_name="ped1",
+                spawn_location=SpawnTransform(carla.Transform()),
+                walker_type="walker.pedestrian.0001",
+            )
+        )
+        world = _CarlaWorld(("walker.pedestrian.0001",))
+        assert walker.defer(world) == "walker.pedestrian.0001"  # type: ignore[arg-type]
+        assert walker.pending
+        at = carla.Transform(carla.Location(x=3.0, y=4.0, z=0.5))
+        assert walker.spawn_deferred(world, at) is not None  # type: ignore[arg-type]
+        assert not walker.pending
+        spot = world.spawned[0][1].location
+        assert (spot.x, spot.y) == (3.0, 4.0) and spot.z >= 0.5
+
+
+class TestBlueprintSizes:
+    def test_each_box_is_read_once_with_one_tick(self) -> None:
+        world = _CarlaWorld(("vehicle.a", "walker.b"))
+        fit._READ.pop(world.id, None)
+        try:
+            sizes = fit.blueprint_sizes(world, ["vehicle.a", "walker.b", "vehicle.x"])  # type: ignore[arg-type]
+            assert sorted(sizes) == ["vehicle.a", "walker.b"]
+            assert sizes["walker.b"] == pytest.approx((4.5, 1.8))
+            assert world.ticks == 1
+            assert all(t.location.z < -1000.0 for _, t in world.spawned)
+            again = fit.blueprint_sizes(world, ["vehicle.a"])  # type: ignore[arg-type]
+            assert again == {"vehicle.a": sizes["vehicle.a"]}
+            assert world.ticks == 1 and len(world.spawned) == 2
+        finally:
+            fit._READ.pop(world.id, None)
 
 
 # ---------------------------------------------------------------------------
-# Brought in with no place: where it was declared
+# Brought in: on its place, or where it was declared
 # ---------------------------------------------------------------------------
 
 
@@ -325,16 +366,51 @@ class _World:
         return []
 
 
+class _Pending:
+    """An entity declared but not spawned, recording what it is asked."""
+
+    def __init__(self, role: str, record: dict[str, Any]) -> None:
+        self.role = role
+        self.record = record
+        self.pending = True
+        self.deferred_size: Optional[tuple[float, float]] = (4.0, 2.0)
+
+    def spawn_deferred(self, world: Any, transform: Any) -> Optional[Any]:
+        if self.record["refuse"]:
+            return None
+        self.record["spawned"][self.role] = transform
+        actor = mock.Mock(id=100 + len(self.record["spawned"]))
+        actor.role = self.role
+        self.record["actors"][self.role] = actor
+        self.pending = False
+        return actor
+
+    def enter_traffic(self, world: Any) -> None:
+        self.record["entered"].append(self.role)
+
+
 @pytest.fixture
 def bring_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
-    """Bringing an entity in, recorded: where it was put (``put``), each
-    place looked at (``looked``) and claimed (``claimed``); the actor of a
-    role is ``actors[role]``."""
-    record: dict[str, Any] = {"put": {}, "looked": [], "claimed": [], "actors": {}}
+    """Bringing an entity in, recorded: where it was put (``put``) and
+    spawned (``spawned``), each place looked at (``looked``, with the half
+    box it was cleared for) and claimed (``claimed``).  A role in
+    ``pending`` is declared but not spawned; any other has an actor
+    (``actors[role]``), waiting under the map as a hand-written scenario
+    hides one."""
+    record: dict[str, Any] = {
+        "put": {},
+        "looked": [],
+        "claimed": [],
+        "actors": {},
+        "pending": {},
+        "spawned": {},
+        "entered": [],
+        "refuse": False,
+    }
 
     def actor(role: str) -> Any:
         found = record["actors"].get(role)
-        if found is None:
+        if found is None and role not in record["pending"]:
             found = mock.Mock(id=len(record["actors"]) + 1)
             found.bounding_box.extent = carla.Vector3D(2.0, 1.0, 0.8)
             found.get_transform.return_value = carla.Transform(
@@ -344,14 +420,28 @@ def bring_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
             record["actors"][role] = found
         return found
 
+    def pending(role: str) -> Any:
+        found = record["pending"].get(role)
+        return found if found is not None and found.pending else None
+
     def put(
         world: Any, found: Any, x: float, y: float, z: float, yaw: float, speed: float
     ) -> float:
         record["put"][found.role] = (x, y, z, yaw)
         return z
 
-    def taken(world: Any, actor_id: int, x: float, y: float, *a: Any, **k: Any) -> int:
-        record["looked"].append((x, y))
+    def taken(
+        world: Any,
+        actor_id: int,
+        x: float,
+        y: float,
+        yaw: float,
+        half_length: float,
+        half_width: float,
+        *a: Any,
+        **k: Any,
+    ) -> int:
+        record["looked"].append((x, y, half_length, half_width))
         return -1
 
     def hold(world: Any, actor_id: int, x: float, y: float, *a: Any, **k: Any) -> None:
@@ -359,6 +449,7 @@ def bring_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
 
     monkeypatch.setattr(_trajectory_run, "_entity_actor", actor)
     monkeypatch.setattr(_trajectory_run, "_is_walker", lambda found: False)
+    monkeypatch.setattr(spawn_module, "_pending_entity", pending)
     monkeypatch.setattr(spawn_module, "_put", put)
     monkeypatch.setattr(spawn_module, "_taken", taken)
     monkeypatch.setattr(spawn_module, "_hold", hold)
@@ -367,6 +458,18 @@ def bring_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     yield record
     spawn_module._BROUGHT_IN.clear()
     spawn_module._ENTERED.clear()
+
+
+def _declare(
+    scenario: declarative.DeclarativeScenario, record: dict[str, Any]
+) -> dict[str, _Pending]:
+    """Build *scenario*'s NPCs (``maps`` on) and declare each one pending."""
+    _built(scenario)
+    declared: dict[str, _Pending] = {}
+    for entity in scenario._compiled.npcs:
+        role = scenario._compiled.role_of(entity.id)
+        declared[entity.id] = record["pending"][role] = _Pending(role, record)
+    return declared
 
 
 def _declared(scenario: declarative.DeclarativeScenario, entity_id: str) -> SpawnAction:
@@ -378,11 +481,11 @@ def _declared(scenario: declarative.DeclarativeScenario, entity_id: str) -> Spaw
 
 
 class TestBroughtInWhereDeclared:
-    def test_each_of_two_at_one_spawn_appears_at_its_declared_pose(
+    def test_each_of_two_at_one_spawn_is_spawned_at_its_declared_pose(
         self, maps: None, bring_in: dict[str, Any]
     ) -> None:
         scenario = _scenario(_document(_hidden("a"), _hidden("b", heading=0.5)))
-        _built(scenario)
+        _declare(scenario, bring_in)
         for entity_id in ("a", "b"):
             assert _declared(scenario, entity_id).apply(_World())  # type: ignore[arg-type]
         role_a, role_b = (scenario._compiled.role_of(e) for e in ("a", "b"))
@@ -391,34 +494,60 @@ class TestBroughtInWhereDeclared:
         assert bring_in["put"][role_b] == pytest.approx(
             (2.0, 5.0, 0.0, math.degrees(0.5))
         )
-        # Through the clearance check, as a place of its own is.
-        assert bring_in["looked"] == [(2.0, 5.0), (2.0, 5.0)]
+        # Spawned there, just above its place, and handed to its backend.
+        spot = bring_in["spawned"][role_b].location
+        assert (spot.x, spot.y) == (2.0, 5.0) and spot.z > 0.0
+        assert bring_in["entered"] == [role_a, role_b]
+        # Through the clearance check, for its box, as a place of its own is.
+        assert bring_in["looked"] == [(2.0, 5.0, 2.0, 1.0), (2.0, 5.0, 2.0, 1.0)]
         assert bring_in["claimed"] == [(2.0, 5.0), (2.0, 5.0)]
 
-    def test_a_parked_one_appears_at_its_declared_spawn(
+    def test_one_whose_box_was_not_read_is_cleared_as_a_car(
         self, maps: None, bring_in: dict[str, Any]
     ) -> None:
-        # Parked (a logical scenario's) though it names a lanelet: waits
-        # under the ego's spawn, comes up at its own.
+        scenario = _scenario(_document(_hidden("a")))
+        _declare(scenario, bring_in)["a"].deferred_size = None
+        assert _declared(scenario, "a").apply(_World())  # type: ignore[arg-type]
+        length, width = spawn_module._PENDING_SIZE_M["vehicle"]
+        assert bring_in["looked"] == [(2.0, 5.0, length / 2.0, width / 2.0)]
+
+    def test_a_parked_one_is_spawned_at_its_declared_spawn(
+        self, maps: None, bring_in: dict[str, Any]
+    ) -> None:
+        # Parked (a logical scenario's) though it names a lanelet: declared
+        # at no place, spawned at its own.
         scenario = _scenario(_document(_hidden("p", lanelet_id=7)))
         with mock.patch.object(
             declarative.DeclarativeScenario, "_parked", return_value=True
         ):
-            built = _built(scenario)
-        waiting = _location(built["p"])
-        assert (waiting.x, waiting.y) == (1.0, 0.0)  # under the ego's spawn
+            _declare(scenario, bring_in)
         assert _declared(scenario, "p").apply(_World())  # type: ignore[arg-type]
         put = bring_in["put"][scenario._compiled.role_of("p")]
         assert put == pytest.approx((7.0, 5.0, 0.0, 0.0))
+
+    def test_a_refused_spawn_leaves_it_pending_for_the_next_try(
+        self, maps: None, bring_in: dict[str, Any], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        scenario = _scenario(_document(_hidden("a")))
+        declared = _declare(scenario, bring_in)
+        action = _declared(scenario, "a")
+        bring_in["refuse"] = True
+        with caplog.at_level(logging.WARNING, logger=spawn_module.__name__):
+            assert not action.apply(_World())  # type: ignore[arg-type]
+        assert "CARLA refused to spawn" in caplog.text
+        assert declared["a"].pending and bring_in["put"] == {}
+        bring_in["refuse"] = False
+        assert action.apply(_World())  # type: ignore[arg-type]
+        assert not declared["a"].pending
 
     def test_one_with_no_spawn_of_its_own_is_refused(
         self, maps: None, bring_in: dict[str, Any], caplog: pytest.LogCaptureFixture
     ) -> None:
         scenario = _scenario(_document(_hidden("p")), unplaced=("p",))
-        _built(scenario)
+        _declare(scenario, bring_in)
         with caplog.at_level(logging.WARNING, logger=spawn_module.__name__):
             assert not _declared(scenario, "p").apply(_World())  # type: ignore[arg-type]
-        assert bring_in["put"] == {}
+        assert bring_in["put"] == {} and bring_in["spawned"] == {}
         assert "it has no place of its own, and no spawn was declared" in caplog.text
 
     def test_one_whose_own_place_fails_is_refused_saying_so(
@@ -427,7 +556,7 @@ class TestBroughtInWhereDeclared:
         # Its place is against an entity not in the scene, and it has no
         # spawn of its own to fall back to.
         scenario = _scenario(_document(_hidden("p")), unplaced=("p",))
-        _built(scenario)
+        _declare(scenario, bring_in)
         action = SpawnAction(
             scenario._compiled.role_of("p"),
             position=RelativeLanePose(ds=5.0, entity_ref="npc77"),
@@ -435,7 +564,7 @@ class TestBroughtInWhereDeclared:
         scenario._declare_spawn(action)
         with caplog.at_level(logging.WARNING, logger=spawn_module.__name__):
             assert not action.apply(_World())  # type: ignore[arg-type]
-        assert bring_in["put"] == {}
+        assert bring_in["put"] == {} and bring_in["spawned"] == {}
         assert "its own place could not be resolved, and no spawn" in caplog.text
 
     def test_one_whose_lanelet_this_map_lacks_is_refused(
@@ -458,17 +587,17 @@ class TestBroughtInWhereDeclared:
             ),
             caplog.at_level(logging.WARNING),
         ):
-            _built(scenario)
+            _declare(scenario, bring_in)
             assert not _declared(scenario, "p").apply(_World())  # type: ignore[arg-type]
         assert "is not on this map" in caplog.text
         assert "or one this map does not have" in caplog.text
-        assert bring_in["put"] == {}
+        assert bring_in["put"] == {} and bring_in["spawned"] == {}
 
     def test_a_place_of_its_own_is_kept(
         self, maps: None, bring_in: dict[str, Any]
     ) -> None:
         scenario = _scenario(_document(_hidden("a")))
-        _built(scenario)
+        _declare(scenario, bring_in)
         action = SpawnAction(
             scenario._compiled.role_of("a"),
             position=CarlaWorldPose(40.0, 50.0, 1.0, yaw=10.0),
@@ -479,7 +608,7 @@ class TestBroughtInWhereDeclared:
         assert put == pytest.approx((40.0, 50.0, 1.0, 10.0))
 
     @pytest.mark.parametrize("lanelet_id", [0, -3])
-    def test_an_entity_on_no_lanelet_still_waits_where_it_was_declared(
+    def test_an_entity_on_no_lanelet_still_comes_up_where_it_was_declared(
         self, bring_in: dict[str, Any], lanelet_id: int
     ) -> None:
         # A Lanelet2 pose on lanelet 0 or less, what a card leaves empty, is
@@ -493,7 +622,7 @@ class TestBroughtInWhereDeclared:
     def test_with_nothing_declared_it_comes_up_where_it_waits(
         self, bring_in: dict[str, Any]
     ) -> None:
-        # A hand-written scenario's, hidden under its own place.
+        # A hand-written scenario's, spawned and hidden under its own place.
         assert SpawnAction("npc9").apply(_World())  # type: ignore[arg-type]
         assert bring_in["put"]["npc9"] == pytest.approx((0.0, 0.0, 0.0, 0.0))
 

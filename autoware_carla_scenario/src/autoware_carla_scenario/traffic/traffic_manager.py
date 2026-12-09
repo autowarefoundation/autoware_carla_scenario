@@ -2547,8 +2547,9 @@ class TrafficManagerBackend(TrafficBackend):
     def adopt(self, entity: DrivenEntity) -> None:
         """Drive an emergency vehicle on a call from its spawn as one
         (:meth:`set_emergency`); every other entity needs nothing here."""
-        # DrivenEntity itself has no in_emergency.
-        if hasattr(entity, "in_emergency"):
+        # DrivenEntity itself has no in_emergency.  One declared but not
+        # spawned yet (pending) tells this when it spawns (its siren lit).
+        if hasattr(entity, "in_emergency") and _actor_of(entity) is not None:
             if entity.in_emergency:
                 self.set_emergency(entity, True)
 

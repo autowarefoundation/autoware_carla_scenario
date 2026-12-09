@@ -252,6 +252,16 @@ class BackendDriven(DrivenEntity):
         entity: DrivenEntity = self
         self._resolve_backend().release(entity, world)
 
+    def enter_traffic(self, world: "carla.World") -> None:
+        """Tell the backend this vehicle, declared but not spawned until now
+        (``pending``), has its actor: kept off autopilot as one spawned
+        hidden is (:meth:`release_from_traffic`), then taken note of
+        (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.entered`)."""
+        entity: DrivenEntity = self
+        backend = self._resolve_backend()
+        backend.release(entity, world)
+        backend.entered(entity, world)
+
     def resume_traffic(self, world: "carla.World") -> None:
         """Hand this vehicle back to the backend (:meth:`release_from_traffic`'s inverse)."""
         entity: DrivenEntity = self

@@ -91,11 +91,21 @@ def _ego_spawn(export: dict[str, Any]) -> Lanelet2Pose:
 
 def _built(document: ScenarioDocument) -> dict[str, Any]:
     """What the runtime builds for every entity other than the ego, as the
-    fields of each one's config."""
+    fields of each one's config, and whether it is spawned at setup or only
+    when a Spawn action brings it in."""
+    from autoware_carla_scenario import declarative
+
+    later = {
+        entity.id: declarative._spawned_later(entity)
+        for entity in compile_document(document).npcs
+    }
     return {
         entity_id: {
-            f.name: repr(getattr(made._config, f.name))
-            for f in dataclasses.fields(made._config)
+            "spawned_later": later[entity_id],
+            **{
+                f.name: repr(getattr(made._config, f.name))
+                for f in dataclasses.fields(made._config)
+            },
         }
         for entity_id, made in built_entities(document).items()
     }
@@ -111,7 +121,6 @@ def built_entities(document: ScenarioDocument) -> dict[str, Any]:
     scenario._document = document
     scenario._compiled = compile_document(document)
     scenario._ground_projection = None  # type: ignore[assignment]
-    scenario._waiting = []
     scenario._declared = {}
     scenario.ego_config = SimpleNamespace(  # type: ignore[assignment]
         spawn_retry_max_count=0, spawn_retry_t_step=0.0, spawn_retry_z_step=0.0

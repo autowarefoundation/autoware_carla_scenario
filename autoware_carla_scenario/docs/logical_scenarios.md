@@ -67,7 +67,7 @@ entities:
   - id: oncoming
     kind: vehicle
     vehicle_type: vehicle.tesla.model3
-    spawn: {hidden: true}         # parked out of the world; no lanelet needed
+    spawn: {hidden: true}         # not spawned until a Spawn card; no lanelet needed
   - id: walker
     kind: pedestrian
     spawn: {hidden: true}
@@ -367,7 +367,8 @@ pattern pins its anchor to a bound -- `start`, `end`, `segment:0:start`, the
 last segment's `end`, a junction that is the first or last segment -- and
 says nothing of other anchors, whose distance from a bound is the map's. An
 entity 50 m or more below the route where it projects
-(spawned hidden, parked under the map) or not in the world has **no**
+(spawned hidden and parked under the map by a hand-written scenario) or not
+in the world (a declarative hidden one before its Spawn card) has **no**
 progress: the condition does not hold, and `progress` is `None`. Usable anywhere a condition is: a trigger, an
 assertion, inside `all`/`any`/`not`, and as a **waypoint condition**
 (`advance_conditions`) -- a vertex departs when the ego has progressed to the
@@ -922,13 +923,13 @@ straight ahead of it).
 
 * The **ego** needs no spawn lanelet and, with `ego_goal: true`, no goal: the
   route gives both. An Autoware ego is valid without its own goal then.
-* A **hidden** entity needs no spawn lanelet either: it is parked out of the
-  world -- 500 m under the ego's spawn -- until an action brings it in, which
-  then needs a place of its own (a `route_pose`).  Every hidden entity waits
-  on a spot of its own: one that would overlap another waiting under the
-  same spot (by its `size` and a margin, or its kind's longest -- 14 m for a
-  vehicle) waits 6 m deeper, so neither two long vehicles parked under the
-  ego's spawn nor two entities declared at one spawn are refused by CARLA.
+* A **hidden** entity needs no spawn lanelet either: it is declared but not
+  spawned -- in the scenario, with no place and no actor in CARLA -- until
+  its Spawn card spawns it, which then needs a place of its own (a
+  `route_pose`).  Nothing of it waits anywhere, so any number of hidden
+  entities, declared at one spawn or none, are set up whatever the
+  simulator does with an actor out of sight; its box is read at setup, for
+  the place it is spawned on to be cleared for it.
 * A visible entity on a fixed lanelet draws a warning: that lanelet exists on
   one map only.
 * A route search and a lanelet constraint search cannot both drive the

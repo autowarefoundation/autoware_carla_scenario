@@ -539,7 +539,8 @@ own hooks:
 | Method | When |
 | --- | --- |
 | `prepare(context)` | Before `setup()`, nothing spawned yet. Put a simulator in step, seed it, or refuse the run. |
-| `adopt(entity)` | As the ego and each authored NPC join the run. The vehicle stays the scenario's. |
+| `adopt(entity)` | As the ego and each authored NPC join the run. The vehicle stays the scenario's. An NPC declared hidden (`spawn.hidden`) joins with no actor (`entity.actor` is `None`, `entity.pending` true). |
+| `entered(entity, world)` | When such an entity's Spawn card spawns it, before `start` or after: it has its actor now, already `release`d. SUMO adds a vehicle where it stands once the run has started; the base does nothing. |
 | `start(world, skip_actor_ids=…)` | After warm-up and the init phase, immediately before the scenario clock starts. |
 | `tick(world, elapsed)` | Once per `world.tick()`. A backend driving a second simulator steps it exactly once here. |
 | `release(entity, world)` | When an action takes a vehicle over (a `RoutingAction` in `follow` or `position` mode). Stop driving it; may come before or after `start`. |
