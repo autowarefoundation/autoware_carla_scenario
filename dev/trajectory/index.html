@@ -1944,6 +1944,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#replaying-a-recordings-road-users-replaytrafficaction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replaying a recording's road users: ReplayTrafficAction
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2618,6 +2629,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#replaying-a-recordings-road-users-replaytrafficaction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replaying a recording's road users: ReplayTrafficAction
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2690,9 +2712,11 @@ time_reference, TrajectoryFollowingMode.FOLLOW)</code>. In a document change
 has a <code>follow_trajectory</code> card is refused with a message saying so; there
 is no automatic conversion.</p>
 </div>
-<p>Reading a dataset is left to tools outside the framework (see
-<a href="#replaying-a-recorded-scene">Replaying a recorded scene</a>), so the framework
-carries no dataset format.</p>
+<p>Transcribing a dataset into routes is left to tools outside the framework (see
+<a href="#replaying-a-recorded-scene">Replaying a recorded scene</a>). To replay a
+recording's road users as they were, with no entity for each, the framework
+reads T4Scenes and T4 datasets itself
+(<a href="#replaying-a-recordings-road-users-replaytrafficaction"><code>ReplayTrafficAction</code></a>).</p>
 <h2 id="the-action">The action<a class="headerlink" href="#the-action" title="Permanent link">&para;</a></h2>
 <p>A goal and Lanelet2 waypoints are what an ego is given
 (<code>RoutingAction("ego", Lanelet2Pose(42, 10.0), waypoints=[Lanelet2Pose(17, 0.0)])</code>);
@@ -3844,6 +3868,73 @@ the other way round.</p>
 recording has to run on <strong>the map the scene was recorded on</strong>, loaded with
 the same projector.</p>
 </div>
+<h2 id="replaying-a-recordings-road-users-replaytrafficaction">Replaying a recording's road users: <code>ReplayTrafficAction</code><a class="headerlink" href="#replaying-a-recordings-road-users-replaytrafficaction" title="Permanent link">&para;</a></h2>
+<p>Where a transcribed scene makes every road user an entity to edit,
+<code>ReplayTrafficAction</code> replays them as background: an <strong>environment action</strong>
+(the editor's <em>Replay Traffic</em> card, <code>type: replay_traffic</code>, on the
+Environment track) that reads a recording and, every tick, places each of its
+road users but the ego where the recording has it then -- a kinematic replay,
+as Position mode is, with no entity behind it.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ElapsedTimeCondition</span><span class="p">,</span> <span class="n">ReplayTrafficAction</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="c1"># The recorded traffic, from 2 s into the recording, for the scenario's start.</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_init</span><span class="p">(</span><span class="n">ReplayTrafficAction</span><span class="p">(</span><span class="s2">"recordings/Run.t4scene.pb"</span><span class="p">,</span> <span class="n">start_time_s</span><span class="o">=</span><span class="mf">2.0</span><span class="p">))</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="c1"># A T4 dataset, its pedestrians too, from 5 s into the run.</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>    <span class="n">ReplayTrafficAction</span><span class="p">(</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>        <span class="s2">"recordings/Shinjuku.t4"</span><span class="p">,</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>        <span class="n">include_pedestrians</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>        <span class="n">condition</span><span class="o">=</span><span class="n">ElapsedTimeCondition</span><span class="p">(</span><span class="mf">5.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"after_5s"</span><span class="p">),</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="p">)</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="p">)</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Recording</th>
+<th><code>path</code></th>
+<th>What is read</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T4Scene</td>
+<td>a file (<code>.t4scene.pb</code>, as <code>scenario-t4scene</code> writes, <a href="../t4_scene/">T4 Scene</a>)</td>
+<td>The boxes and cylinders of its reference objects (<code>annotations</code>): each with a track id and a road user's label; its polygons are not</td>
+</tr>
+<tr>
+<td>T4 dataset</td>
+<td>a directory: the dataset (its highest version), a version, or its <code>annotation/</code></td>
+<td><code>sample</code>, <code>sample_annotation</code>, <code>instance</code> and <code>category</code>: no sensor data is needed. A category is read by its words, so <code>car</code> and <code>vehicle.car</code>, <code>pedestrian</code> and <code>pedestrian.adult</code> are known; <code>animal</code> or <code>movable_object.*</code> is not a road user</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Time.</strong> The recording's clock starts when the action fires, at
+  <code>start_time_s</code> into it, and runs at the simulation's pace. Between two of a
+  road user's samples it is interpolated (its centre linearly, its heading the
+  short way round) unless they are more than <code>max_gap_s</code> (default 1 s) apart:
+  then it was not seen, and it waits out of sight, under the map. It is held at
+  its first and last samples for half the recording's frame interval.</li>
+<li><strong>Coming and going.</strong> A road user is brought in when the recording first has
+  it, as <code>replay&lt;N&gt;</code> (recorded in the run's log as a spawn by the action), and
+  taken out of the world after its last sample. When the recording ends, or
+  <code>until</code> fires, every one left is taken out, and the action completes: an
+  <em>Action state</em> condition on it reaching <em>Complete</em> waits for the end of the
+  recording.</li>
+<li><strong>Place.</strong> Positions are Autoware's <code>map</code> frame, so the run has to be on
+  <strong>the map the scene was recorded on</strong>, loaded with the same projector: a
+  box's centre is put in CARLA's frame with the map's offsets, and the actor's
+  origin where that puts its own box's centre.</li>
+<li><strong>Who plays them.</strong> Cars, trucks, buses, motorcycles and bicycles (a
+  recording's vehicle of no subtype is a car, a trailer a truck);
+  pedestrians with <code>include_pedestrians</code>. <code>blueprints</code> (Python) names the
+  blueprint of a kind (<code>{"truck": "vehicle.carlamotors.carlacola"}</code>), else a
+  car is a vehicle entity's default and the other kinds the server's first of
+  their <code>base_type</code>. A vehicle keeps its physics and is given the velocity
+  between the samples it is placed between, so what reads its speed sees the
+  recording's; a pedestrian is walked at it.</li>
+</ul>
 
 
 
@@ -3866,7 +3957,7 @@ the same projector.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 22:12:25 UTC"><span class="timeago" datetime="2026-12-06T22:12:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 22:12:25 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 11:35:57 UTC"><span class="timeago" datetime="2026-12-09T11:35:57+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 11:35:57 UTC">2026-12-09</span>
   </span>
 
     
