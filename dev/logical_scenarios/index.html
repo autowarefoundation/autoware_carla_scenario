@@ -4603,9 +4603,12 @@ road. Its <code>crosses: yes</code> (<code>no</code>) needs that same path's cen
 lanelet before the junction, its junction lanelets, the one after, each the
 straightest, as a crossing pose walks it -- to cross (not to cross) the
 ego's way: the centrelines of the ego's junction lanelets and of the lanelets
-it enters from and leaves onto. "From the opposite, straight" is not always
-a path that crosses a left turn: on a junction whose oncoming lanes split,
-the conflicting oncoming path may be another one, and the straight one stays
+it enters from and leaves onto. A path from the ego's own entry lanelet
+(<code>same</code>, another turn) forks off the ego's way: the lane they share and the
+stretch they run on together from there are no crossing, so such a path
+crosses only where it later meets the ego's way again (#3179). "From the
+opposite, straight" is not always a path that crosses a left turn: on a
+junction whose oncoming lanes split, the conflicting oncoming path may be another one, and the straight one stays
 clear of the ego's turn. <code>origin=cross</code> and a <code>cross:K:...</code> anchor on a path
 that does not cross the route are refused when the case runs; <code>crosses: yes</code>
 keeps such matches out of the search (the validator warns where a document
@@ -4818,7 +4821,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 20:35:00 UTC"><span class="timeago" datetime="2026-12-09T20:35:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 20:35:00 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 20:50:52 UTC"><span class="timeago" datetime="2026-12-09T20:50:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 20:50:52 UTC">2026-12-09</span>
   </span>
 
     
