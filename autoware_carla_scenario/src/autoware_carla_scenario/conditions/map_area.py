@@ -181,7 +181,11 @@ class MapArea:
                 on a surface ground (the relief has no tags), or a
                 *relief_m* that is not positive.
         """
-        if not math.isfinite(self.relief_m) or self.relief_m <= 0.0:
+        if (
+            isinstance(self.relief_m, bool)
+            or not math.isfinite(self.relief_m)
+            or self.relief_m <= 0.0
+        ):
             raise ValueError(f"relief_m must be positive, not {self.relief_m}")
         if self.ground.on_surface:
             if self.lanelet_ids:

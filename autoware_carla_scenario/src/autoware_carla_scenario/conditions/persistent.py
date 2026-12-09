@@ -81,8 +81,9 @@ class PersistentCondition(BaseCondition):
     def __init__(
         self, condition: BaseCondition, duration: float, *, label: str | None = None
     ) -> None:
-        if not math.isfinite(duration) or duration <= 0:
-            raise ValueError("duration must be positive and finite")
+        # A bool would pass as 0 or 1 (#3183).
+        if isinstance(duration, bool) or not math.isfinite(duration) or duration <= 0:
+            raise ValueError(f"duration must be positive and finite, not {duration!r}")
         refuse_post_run(condition, "PersistentCondition")
         _warn_if_failure_only(condition)
         super().__init__(label=label if label is not None else condition.label)

@@ -134,7 +134,11 @@ class MetricCondition(BaseCondition):
             raise ValueError(
                 f"MetricCondition: {metric!r} is not a metric; known: {known}"
             )
-        if not math.isfinite(max_ng_seconds) or max_ng_seconds < 0:
+        if (
+            isinstance(max_ng_seconds, bool)
+            or not math.isfinite(max_ng_seconds)
+            or max_ng_seconds < 0
+        ):
             raise ValueError("max_ng_seconds must be non-negative and finite")
         if metric in ROUTE_METRICS:
             if reference is None:

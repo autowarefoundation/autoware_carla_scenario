@@ -85,7 +85,8 @@ class OffRoadFractionCondition(BaseCondition):
         *,
         label: str,
     ) -> None:
-        if not 0.0 < fraction <= 1.0:
+        # A bool would pass as 1, a whole road user (#3183).
+        if isinstance(fraction, bool) or not 0.0 < fraction <= 1.0:
             raise ValueError(f"fraction must be in (0, 1], got {fraction}")
         super().__init__(label=label)
         self._fraction = float(fraction)

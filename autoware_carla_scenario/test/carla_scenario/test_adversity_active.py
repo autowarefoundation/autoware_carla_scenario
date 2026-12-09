@@ -119,6 +119,16 @@ class TestAdversityActiveCondition:
         end_adversity("background4")
         assert condition.check(WORLD, 3.0) is None
 
+    def test_reset_forgets_the_last_run_s_adversities(self) -> None:
+        """The next run has found none yet (#3184)."""
+        condition = AdversityActiveCondition(label="any")
+        _under_way("background4", "brake_check")
+        assert condition.check(WORLD, 2.0) is not None
+        condition.reset()
+        assert condition.active == []
+        assert condition.get_details()["active"] == []
+        end_adversity("background4")
+
     def test_the_filter_says_whose(self) -> None:
         _under_way("background4", "cut_in")  # 15 m behind the ego
         near = AdversityActiveCondition(EntityFilter(max_distance_m=10.0), label="near")
