@@ -974,6 +974,7 @@ class EditorService:
                     other is not group and other.name == old_name
                     for other in document.map.signal_groups
                 ):
+                    _refuse_doubled_phase_state(document, old_name, new_name)
                     self._rename_signal_group(document, old_name, new_name)
                 group.name = new_name
         if "lanelet2_regulatory_element_ids" in form:
@@ -1223,16 +1224,38 @@ class EditorService:
             if not state.group or state.group not in declared
         ]
         by_group = {state.group: state for state in phase.states if state.group}
+        # A declared group set twice -- written by hand, or left by an earlier
+        # version of this form while two declared groups shared the name; the
+        # editor refuses the rename that would do it (#3160) -- is shown by its
+        # last state, as ``by_group`` reads it.  The earlier ones are kept,
+        # ahead of the rebuilt states so the shown one stays last, for the
+        # validator to report rather than merged away unseen.
+        doubled = [
+            state
+            for state in phase.states
+            if state.group
+            and state.group in declared
+            and by_group[state.group] is not state
+        ]
+        # One state per distinct declared name, in first-seen order: a name
+        # declared twice must not be rebuilt twice, or ``doubled`` would keep
+        # the extra one on the next edit and the phase would grow with every
+        # edit.  A blank name has no form field to speak of, and its states
+        # are already in ``kept`` as written, so rebuilding it would add one
+        # more state per edit as well.
+        names = list(
+            dict.fromkeys(name for name in _signal_group_names(document) if name)
+        )
         rebuilt: list[Any] = []
-        for group in document.map.signal_groups:
-            key = f"state_{group.name}"
+        for name in names:
+            key = f"state_{name}"
             if key in form:
                 colour = str(form[key]).strip().lower()
             else:
-                existing = by_group.get(group.name)
+                existing = by_group.get(name)
                 colour = existing.state if existing is not None else "red"
-            rebuilt.append(SignalStateRef(group=group.name, state=colour))
-        phase.states = rebuilt + kept
+            rebuilt.append(SignalStateRef(group=name, state=colour))
+        phase.states = doubled + rebuilt + kept
 
     def delete_signal_phase(
         self, document: ScenarioDocument, index: int, phase_index: int
@@ -2168,6 +2191,29 @@ def _refuse_taken_name(what: str, name: str, rows: "Sequence[Any]", row: Any) ->
     """
     if any(other is not row and (other.name or "").strip() == name for other in rows):
         raise EditorError(f"There is already a {what} called {name!r}.")
+
+
+def _refuse_doubled_phase_state(document: ScenarioDocument, old: str, new: str) -> None:
+    """Raise when renaming group *old* to *new* would set a group twice in a phase.
+
+    A rename carries into every phase state naming *old*, so a phase that
+    already sets *new* -- a group the map does not declare (yet) -- would end
+    up with two states for it, and the next edit of that phase could keep
+    only one (#3160).  A phase that sets only *new* is fine: renaming onto it
+    is how a group the phases already use gets declared.
+
+    Raises:
+        EditorError: If some phase holds a state for both names.
+    """
+    for controller in document.map.traffic_signal_controllers:
+        for phase in controller.phases:
+            groups = {state.group for state in phase.states}
+            if old in groups and new in groups:
+                raise EditorError(
+                    f"Phase {phase.name!r} of {controller.name!r} already sets "
+                    f"signal group {new!r}; renaming {old!r} to it would set it "
+                    "twice."
+                )
 
 
 def _fill_phase_states(document: ScenarioDocument, phase: Any) -> None:

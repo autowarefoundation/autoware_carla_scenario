@@ -4805,6 +4805,241 @@ class TestTheJunctionEditor:
         assert "There is already a signal group called &#39;ew&#39;" in response.text
         assert self._map(store, draft_id).model_dump() == before
 
+    def test_renaming_onto_a_name_a_phase_already_sets_is_refused(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """The carry would leave the phase setting one group twice (#3160).
+
+        ``south`` is not declared, so the taken-name check let it through, and
+        the next edit of the phase kept only one of the two colours.
+        """
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(store, draft_id, ns="green", south="yellow")
+        before = self._map(store, draft_id).model_dump()
+
+        response = client.post(
+            f"/draft/{draft_id}/signal-group/0",
+            data={"name": "south", "lanelet2_regulatory_element_ids": "1330"},
+        )
+
+        assert (
+            "Phase &#39;phase_1&#39; of &#39;junction_1&#39; already sets signal "
+            "group &#39;south&#39;; renaming &#39;ns&#39; to it would set it twice."
+        ) in response.text
+        assert self._map(store, draft_id).model_dump() == before
+
+    def test_renaming_onto_a_name_only_phases_use_declares_it(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A phase that does not set the old name has nothing to double.
+
+        Renaming a fresh group onto a name the phases already use is how that
+        group gets declared, so it must stay allowed, and its colour with it.
+        """
+        self._groups(client, draft_id, "ns", "ew")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(store, draft_id, ns="green", south="yellow")
+
+        client.post(
+            f"/draft/{draft_id}/signal-group/1",
+            data={"name": "south", "lanelet2_regulatory_element_ids": "1331"},
+        )
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "9"},
+        )
+
+        signal_map = self._map(store, draft_id)
+        assert [g.name for g in signal_map.signal_groups] == ["ns", "south"]
+        phase = signal_map.traffic_signal_controllers[0].phases[0]
+        assert [(s.group, s.state) for s in phase.states] == [
+            ("ns", "green"),
+            ("south", "yellow"),
+        ]
+
+    def test_a_hand_written_doubled_state_survives_the_phase_form(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A declared group set twice is the validator's to report (#3160).
+
+        The form shows the last of the two, so that is the one it sets; the
+        other is kept ahead of it rather than merged away unseen.
+        """
+        from autoware_carla_scenario.authoring.models import SignalStateRef
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [
+            SignalStateRef(group="ns", state="green"),
+            SignalStateRef(group="ns", state="yellow"),
+        ]
+        store.save(draft)
+
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "9", "state_ns": "red"},
+        )
+
+        phase = self._map(store, draft_id).traffic_signal_controllers[0].phases[0]
+        assert [(s.group, s.state) for s in phase.states] == [
+            ("ns", "green"),
+            ("ns", "red"),
+        ]
+        ns = self._colour_select(client, draft_id, "ns")
+        assert re.search(r'<option value="red"\s+selected>', ns)
+
+    def test_a_blank_group_name_does_not_break_the_phase_form(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A blank group is declarable, and a bare state may carry it as "".
+
+        The doubled-state check must not look such a state up among the named
+        ones (#3160 review): the post used to raise ``KeyError: ''``.
+        """
+        from autoware_carla_scenario.authoring.models import (
+            SignalGroupRef,
+            SignalStateRef,
+        )
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        draft.document.map.signal_groups.insert(0, SignalGroupRef(name=""))
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [
+            SignalStateRef(group="", lanelet2_regulatory_element_id=5, state="green"),
+            SignalStateRef(group="ns", state="red"),
+        ]
+        store.save(draft)
+
+        response = client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "9", "state_ns": "yellow"},
+        )
+
+        assert response.status_code == 200
+        phase = self._map(store, draft_id).traffic_signal_controllers[0].phases[0]
+        assert phase.duration_seconds == 9.0
+        bare = [s for s in phase.states if s.lanelet2_regulatory_element_id == 5]
+        assert [(s.group, s.state) for s in bare] == [("", "green")]
+        assert [(s.group, s.state) for s in phase.states if s.group == "ns"] == [
+            ("ns", "yellow")
+        ]
+
+    def test_a_rename_is_refused_by_a_phase_of_another_controller(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Every controller's phases are checked, not only the first's (#3160)."""
+        from autoware_carla_scenario.authoring.models import SignalStateRef
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        first, second = draft.document.map.traffic_signal_controllers
+        first.phases[0].states = [SignalStateRef(group="ns", state="green")]
+        second.phases[0].states = [
+            SignalStateRef(group="ns", state="red"),
+            SignalStateRef(group="south", state="yellow"),
+        ]
+        store.save(draft)
+        before = self._map(store, draft_id).model_dump()
+
+        response = client.post(
+            f"/draft/{draft_id}/signal-group/0",
+            data={"name": "south", "lanelet2_regulatory_element_ids": "1330"},
+        )
+
+        assert (
+            "Phase &#39;phase_1&#39; of &#39;junction_2&#39; already sets signal "
+            "group &#39;south&#39;; renaming &#39;ns&#39; to it would set it twice."
+        ) in response.text
+        assert self._map(store, draft_id).model_dump() == before
+
+    @staticmethod
+    def _edit_three_times(
+        client: TestClient, store: DraftStore, draft_id: str
+    ) -> "list[list[tuple[Any, Any, str]]]":
+        """Post the first phase's form three times; return its states after each."""
+        seen = []
+        for _ in range(3):
+            response = client.post(
+                f"/draft/{draft_id}/signal-controller/0/phase/0",
+                data={"name": "phase_1", "duration_seconds": "9"},
+            )
+            assert response.status_code == 200
+            phase = (
+                _document(store, draft_id).map.traffic_signal_controllers[0].phases[0]
+            )
+            seen.append(
+                [
+                    (s.group, s.lanelet2_regulatory_element_id, s.state)
+                    for s in phase.states
+                ]
+            )
+        return seen
+
+    def test_a_name_declared_twice_does_not_grow_the_phase(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Each edit rebuilt one state per group, so two ``ns`` gave two (#3160).
+
+        The next edit then kept the extra one as a doubled state and rebuilt
+        two more: the phase grew by one state per edit.
+        """
+        from autoware_carla_scenario.authoring.models import (
+            SignalGroupRef,
+            SignalStateRef,
+        )
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        draft.document.map.signal_groups.append(SignalGroupRef(name="ns"))
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [SignalStateRef(group="ns", state="green")]
+        store.save(draft)
+
+        first, _, third = self._edit_three_times(client, store, draft_id)
+
+        assert first == third == [("ns", None, "green")]
+
+    def test_a_blank_declared_group_does_not_grow_the_phase(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A blank group's states are kept as written, so it is not rebuilt.
+
+        It was, as one more ``("", red)`` per edit on top of the kept ones.
+        """
+        from autoware_carla_scenario.authoring.models import (
+            SignalGroupRef,
+            SignalStateRef,
+        )
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        draft.document.map.signal_groups.insert(0, SignalGroupRef(name=""))
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [
+            SignalStateRef(group="", state="green"),
+            SignalStateRef(group="ns", state="red"),
+        ]
+        store.save(draft)
+
+        first, _, third = self._edit_three_times(client, store, draft_id)
+
+        assert first == third
+        assert sorted(first, key=str) == sorted(
+            [("", None, "green"), ("ns", None, "red")], key=str
+        )
+        body = client.get(f"/draft/{draft_id}/inspector/environment")
+        assert body.status_code == 200
+        assert 'name="state_ns"' in body.text
+
     def test_renaming_a_group_to_its_own_name_is_no_rename(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:
