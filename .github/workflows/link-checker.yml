@@ -1,10 +1,9 @@
 name: Link Checker
 
 on:
-  # Run on pull requests
-  pull_request:
-    branches: [master, main, develop]
-  # Run weekly on Sundays at 00:00 UTC
+  # Not on pull requests: a run there checks every file, never fails the job
+  # (`fail: false`) and reports to a job summary nobody reads; link rot is what
+  # the weekly run's issue is for. Weekly on Sundays at 00:00 UTC:
   schedule:
     - cron: '0 0 * * 0'
   # Allow manual trigger

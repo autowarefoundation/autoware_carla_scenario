@@ -554,11 +554,12 @@ This formatting requirement is integrated into the commit workflow described in 
 
 The link checker workflow is configured in `.github/workflows/link-checker.yml` and runs:
 
-1. **On pull requests**: Checks links in every matching file of the repository
-   (not only the modified ones), and reports broken links without failing the
-   job (`fail: false`)
-2. **Weekly schedule**: Runs every Sunday at 00:00 UTC to catch external link rot
-3. **Manual trigger**: Can be triggered manually via workflow_dispatch
+1. **Weekly schedule**: Runs every Sunday at 00:00 UTC to catch external link
+   rot, and opens (or updates) an issue when links are broken
+2. **Manual trigger**: Can be triggered manually via workflow_dispatch
+
+It does not run on pull requests: there it never failed the job (`fail: false`),
+so its report went unread. Run lychee locally (below) to check a change.
 
 ### How It Works
 
