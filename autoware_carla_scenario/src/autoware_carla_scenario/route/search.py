@@ -405,8 +405,15 @@ class _Search:
                     if exit_ is not None:
                         leaving: ConstLanelet = exit_
                         ego_way.append(leaving)
+                    # A path from the ego's own entry lanelet forks off the
+                    # ego's way: the lane they share is no crossing (#3179).
+                    shared = [int(ll.id) for ll in way]
+                    if entry is not None:
+                        shared.append(int(entering.id))
                     crossed = polylines_cross(
-                        f.path_centreline(chosen.lanelet), _joined_centreline(ego_way)
+                        f.path_centreline(chosen.lanelet, shared),
+                        _joined_centreline(ego_way),
+                        fork=f.forks_off(chosen.lanelet, shared),
                     )
                     if not tristate_holds(path.crosses, crossed):
                         return False
