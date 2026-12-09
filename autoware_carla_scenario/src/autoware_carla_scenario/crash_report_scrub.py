@@ -339,9 +339,10 @@ _CONTINUED_LINES = 200
 
 #: A line of a key or token a secret value goes on over (#3105): base64
 #: (also URL-safe) or hex characters only, or a PEM armour line; blanks
-#: around it.
+#: around it. The trailing blanks follow only a non-empty key, so a long run
+#: of blanks has one way to match, not one per split (linear time).
 _BODY_LINE = re.compile(
-    r"[ \t]*(?:[A-Za-z0-9+/=_-]*|-----(?:BEGIN|END) [A-Z0-9 ]+-----)[ \t]*"
+    r"[ \t]*(?:(?:[A-Za-z0-9+/=_-]+|-----(?:BEGIN|END) [A-Z0-9 ]+-----)[ \t]*)?"
 )
 
 #: The line a secret value's quote closes on: one of :data:`_BODY_LINE`,

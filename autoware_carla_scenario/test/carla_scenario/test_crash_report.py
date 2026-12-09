@@ -2253,6 +2253,23 @@ def test_a_secret_value_goes_on_over_200_lines_at_most() -> None:
     )
 
 
+@pytest.mark.parametrize("blank", [" ", "\t", " \t"])
+def test_a_long_blank_line_after_an_open_secret_is_read_in_linear_time(
+    blank: str,
+) -> None:
+    """The line after a secret value left open is matched against the key
+    line shape (#3105): a long run of blanks there takes linear time, not
+    one try per way to split the blanks (about 18 s for 80k blanks)."""
+    import time
+
+    run = blank * (200_000 // len(blank))
+    text = f"INFO overrides: token: 'abc\n{run}!\nafter"
+    start = time.perf_counter()
+    scrubbed = crash_report._scrub_log_text(text)
+    assert time.perf_counter() - start < 2.0
+    assert scrubbed == f"INFO overrides: token: [Filtered]\n{run}!\nafter"
+
+
 def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
     """A literal read as if closed is scrubbed again after
     (:func:`crash_report._scrub_string`): that first scrub does not leave
