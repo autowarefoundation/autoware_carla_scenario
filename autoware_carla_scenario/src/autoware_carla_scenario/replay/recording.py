@@ -201,7 +201,7 @@ class Recording:
     @property
     def hold_s(self) -> float:
         """How long a track is held before its first and after its last
-        sample: half of :attr:`step_s`."""
+        sample, and on either side of a gap (#3190): half of :attr:`step_s`."""
         return 0.5 * self.step_s
 
 
