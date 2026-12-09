@@ -254,18 +254,19 @@ def polylines_cross(
                 or min(b[j][1], b[j + 1][1]) > ay1 + 1e-9
             ):
                 continue
-            found = _segment_intersection(a[i], a[i + 1], b[j], b[j + 1])
-            if found is None:
+            if _segment_intersection(a[i], a[i + 1], b[j], b[j + 1]) is None:
                 continue
-            fractions: tuple[float, float] = found
-            if i < lead or (i == lead and fractions[0] <= 1e-9):
-                continue  # on the stretch a shares with b
+            if i <= lead:
+                continue  # on the stretch a shares with b, or parts from it
             return True
     return False
 
 
-#: How near (m) a point is to a polyline to be on it (:func:`shared_lead`).
-_ON_LINE_M = 1e-6
+#: How near (m) a point of a path that forks off a line is to it to be on
+#: it still (:func:`shared_lead`): a lanelet's own centreline runs along the
+#: one it forks off a few mm or cm aside, and wobbles across it before they
+#: part -- well under half a lane (#3179).
+_ON_LINE_M = 0.5
 
 
 def shared_lead(
@@ -276,7 +277,8 @@ def shared_lead(
     """The index of the last of the leading points of *points* that lie on
     the polyline through ``(line_xs[k], line_ys[k])`` (within
     :data:`_ON_LINE_M`), or -1 when its first does not: the stretch a path
-    that forks off the line shares with it from its start (#3179)."""
+    that forks off the line shares with it from its start, up to and with
+    the segment on which it parts from it (#3179)."""
     last = -1
     for k, (x, y) in enumerate(points):
         if not any(

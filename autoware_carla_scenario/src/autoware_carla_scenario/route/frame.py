@@ -282,8 +282,8 @@ class RouteFrame:
                     continue
                 fractions: tuple[float, float] = found
                 a, b = fractions
-                if j < lead or (j == lead and b <= 1e-9):
-                    continue  # on the stretch the path shares with the line
+                if j <= lead:
+                    continue  # on the stretch the path shares, or parts from it
                 s = self._arc[i] + a * (self._arc[i + 1] - self._arc[i])
                 if s < lo or s > hi:
                     continue
