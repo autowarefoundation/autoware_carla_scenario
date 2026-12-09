@@ -3163,7 +3163,7 @@ A full example, using every feature this page describes:</p>
 <a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">oncoming</span>
 <a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a><span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vehicle</span>
 <a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a><span class="w">    </span><span class="nt">vehicle_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vehicle.tesla.model3</span>
-<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a><span class="w">    </span><span class="nt">spawn</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">hidden</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span><span class="w">         </span><span class="c1"># parked out of the world; no lanelet needed</span>
+<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a><span class="w">    </span><span class="nt">spawn</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">hidden</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span><span class="w">         </span><span class="c1"># not spawned until a Spawn card; no lanelet needed</span>
 <a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">walker</span>
 <a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a><span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pedestrian</span>
 <a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a><span class="w">    </span><span class="nt">spawn</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">hidden</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span>
@@ -3608,7 +3608,8 @@ pattern pins its anchor to a bound -- <code>start</code>, <code>end</code>, <cod
 last segment's <code>end</code>, a junction that is the first or last segment -- and
 says nothing of other anchors, whose distance from a bound is the map's. An
 entity 50 m or more below the route where it projects
-(spawned hidden, parked under the map) or not in the world has <strong>no</strong>
+(spawned hidden and parked under the map by a hand-written scenario) or not
+in the world (a declarative hidden one before its Spawn card) has <strong>no</strong>
 progress: the condition does not hold, and <code>progress</code> is <code>None</code>. Usable anywhere a condition is: a trigger, an
 assertion, inside <code>all</code>/<code>any</code>/<code>not</code>, and as a <strong>waypoint condition</strong>
 (<code>advance_conditions</code>) -- a vertex departs when the ego has progressed to the
@@ -4120,13 +4121,13 @@ straight ahead of it).</p>
 <ul>
 <li>The <strong>ego</strong> needs no spawn lanelet and, with <code>ego_goal: true</code>, no goal: the
   route gives both. An Autoware ego is valid without its own goal then.</li>
-<li>A <strong>hidden</strong> entity needs no spawn lanelet either: it is parked out of the
-  world -- 500 m under the ego's spawn -- until an action brings it in, which
-  then needs a place of its own (a <code>route_pose</code>).  Every hidden entity waits
-  on a spot of its own: one that would overlap another waiting under the
-  same spot (by its <code>size</code> and a margin, or its kind's longest -- 14 m for a
-  vehicle) waits 6 m deeper, so neither two long vehicles parked under the
-  ego's spawn nor two entities declared at one spawn are refused by CARLA.</li>
+<li>A <strong>hidden</strong> entity needs no spawn lanelet either: it is declared but not
+  spawned -- in the scenario, with no place and no actor in CARLA -- until
+  its Spawn card spawns it, which then needs a place of its own (a
+  <code>route_pose</code>).  Nothing of it waits anywhere, so any number of hidden
+  entities, declared at one spawn or none, are set up whatever the
+  simulator does with an actor out of sight; its box is read at setup, for
+  the place it is spawned on to be cleared for it.</li>
 <li>A visible entity on a fixed lanelet draws a warning: that lanelet exists on
   one map only.</li>
 <li>A route search and a lanelet constraint search cannot both drive the
@@ -4817,7 +4818,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 23:15:43 UTC"><span class="timeago" datetime="2026-12-08T23:15:43+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 23:15:43 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 20:35:00 UTC"><span class="timeago" datetime="2026-12-09T20:35:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 20:35:00 UTC">2026-12-09</span>
   </span>
 
     
