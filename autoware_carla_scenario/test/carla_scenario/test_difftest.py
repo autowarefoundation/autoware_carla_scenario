@@ -1,0 +1,505 @@
+"""``scenario-difftest``: two versions of a scenario package run on mini-carla
+and compared case by case (docs/difftest.md).
+
+The runs are read as the scenario command writes them (a multirun, a batch, a
+single run), cases pair up by what they ran, and a pair is compared on its
+verdicts, trajectories, conditions' timing, collisions and metrics.  The
+last test runs the package template's two versions on mini-carla.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from autoware_carla_scenario.difftest import cli
+from autoware_carla_scenario.difftest.compare import (
+    OUTCOME_KINDS,
+    Tolerances,
+    compare_runs,
+)
+from autoware_carla_scenario.difftest.runs import RunsError, load_runs, runs_kind
+from autoware_carla_scenario.difftest.sides import (
+    MINI_CARLA_OVERRIDE,
+    SideError,
+    export_revision,
+    parse_side,
+    run_command,
+)
+from autoware_carla_scenario.difftest.trajectory import read_trajectory
+
+_REPO = Path(__file__).resolve().parents[3]
+_TEMPLATE = _REPO / "examples" / "scenario_package_template"
+
+# --- writing runs -------------------------------------------------------------
+
+
+def _trajectory(
+    path: Path,
+    xs: list[float],
+    *,
+    passed: bool = True,
+    held_at: float | None = 0.1,
+    extra_actor: bool = False,
+    collision_at: float | None = None,
+    metric: float | None = None,
+) -> None:
+    """A trajectory log of an ego driving along x (one tick per position)."""
+    lines: list[dict[str, Any]] = [
+        {"type": "world", "schema_version": 2, "map": "M", "episode": 1},
+        {
+            "type": "actor",
+            "id": 1,
+            "type_id": "vehicle.lincoln.mkz",
+            "role": "ego",
+            "extent": [2, 1, 1],
+            "center": [0, 0, 0],
+        },
+    ]
+    if extra_actor:
+        lines.append(
+            {
+                "type": "actor",
+                "id": 2,
+                "type_id": "vehicle.mini.cooper",
+                "role": "npc1",
+                "extent": [2, 1, 1],
+                "center": [0, 0, 0],
+            }
+        )
+    for step, x in enumerate(xs):
+        t = round(step * 0.05, 3)
+        actors = [[1, x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]]
+        if extra_actor:
+            actors.append([2, x + 10, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+        lines.append({"type": "tick", "frame": 100 + step, "t": t, "actors": actors})
+        if step == 0:
+            lines.append(
+                {
+                    "type": "condition",
+                    "frame": 100,
+                    "t": 0.0,
+                    "role": "pass",
+                    "index": 0,
+                    "label": "arrived",
+                    "satisfied": False,
+                }
+            )
+        if held_at is not None and abs(t - held_at) < 1e-9:
+            lines.append(
+                {
+                    "type": "condition",
+                    "frame": 100 + step,
+                    "t": t,
+                    "role": "pass",
+                    "index": 0,
+                    "label": "arrived",
+                    "satisfied": True,
+                }
+            )
+        if collision_at is not None and abs(t - collision_at) < 1e-9:
+            lines.append(
+                {
+                    "type": "collision",
+                    "frame": 100 + step,
+                    "t": t,
+                    "actors": ["ego", "npc1"],
+                    "ids": [1, 2],
+                    "impulse": 10.0,
+                    "ego": True,
+                    "phase": "start",
+                    "duration": None,
+                }
+            )
+    if metric is not None:
+        lines.append(
+            {"type": "metric", "frame": 100, "t": 0.0, "values": {"ttc_s": metric}}
+        )
+    lines.append({"type": "result", "passed": passed, "message": "", "conditions": []})
+    path.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+
+
+def _result(passed: bool, elapsed: float = 1.0) -> dict[str, Any]:
+    return {
+        "passed": passed,
+        "message": "arrived" if passed else "timed out",
+        "elapsed_seconds": elapsed,
+        "condition_statuses": [
+            {"label": "pass[0](arrived)", "satisfied": passed, "role": "pass"},
+            {"label": "fail[0](timeout)", "satisfied": not passed, "role": "fail"},
+        ],
+    }
+
+
+def _job(
+    root: Path,
+    index: int,
+    seed: int,
+    xs: list[float],
+    passed: bool = True,
+    **trajectory: Any,
+) -> None:
+    job = root / str(index)
+    (job / ".hydra").mkdir(parents=True)
+    (job / ".hydra" / "overrides.yaml").write_text(
+        f"- scenario=demo/one\n- map=M\n- seed={seed}\n"
+    )
+    (job / "Demo_result.json").write_text(json.dumps(_result(passed)))
+    _trajectory(job / "Demo.trajectory.jsonl", xs, passed=passed, **trajectory)
+
+
+def _multirun(root: Path, cases: dict[int, list[float]], **trajectory: Any) -> Path:
+    root.mkdir(parents=True)
+    for index, (seed, xs) in enumerate(cases.items()):
+        _job(root, index, seed, xs, **trajectory)
+    return root
+
+
+_XS = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25]
+
+
+# --- reading runs -------------------------------------------------------------
+
+
+def test_a_multirun_is_read_case_by_case(tmp_path: Path) -> None:
+    runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS})
+    assert runs_kind(runs) == "multirun"
+    cases = load_runs(runs)
+    # What every job shares (scenario, map) is not what tells them apart.
+    assert [c.key for c in cases] == ["demo/one|seed=1", "demo/one|seed=2"]
+    assert cases[0].outcome == "pass"
+    assert cases[0].conditions == {"pass[0](arrived)": True, "fail[0](timeout)": False}
+    assert cases[0].trajectory is not None
+
+
+def test_a_batch_is_read_from_its_summary(tmp_path: Path) -> None:
+    batch = tmp_path / "batch"
+    batch.mkdir()
+    entries = []
+    for stem, lanelet, passed in (("Demo", 20, True), ("Demo-1", 22, False)):
+        entries.append(
+            {
+                "scenario": "demo/one#1" if lanelet == 20 else "demo/one#2",
+                "overrides": [f"ego.spawn_lanelet_id={lanelet}"],
+                "stem": stem,
+                **_result(passed),
+            }
+        )
+        (batch / f"{stem}_result.json").write_text(json.dumps(_result(passed)))
+        _trajectory(batch / f"{stem}.trajectory.jsonl", _XS, passed=passed)
+    (batch / "batch_results.json").write_text(json.dumps(entries))
+    assert runs_kind(batch) == "batch"
+    cases = load_runs(batch)
+    assert [c.key for c in cases] == [
+        "demo/one|ego.spawn_lanelet_id=20",
+        "demo/one|ego.spawn_lanelet_id=22",
+    ]
+    assert [c.outcome for c in cases] == ["pass", "fail"]
+    assert all(c.trajectory is not None for c in cases)
+
+
+def test_cases_with_one_key_are_numbered(tmp_path: Path) -> None:
+    batch = tmp_path / "batch"
+    batch.mkdir()
+    entries = [{"scenario": "demo/one", "overrides": [], **_result(True)}] * 2
+    (batch / "batch_results.json").write_text(json.dumps(entries))
+    assert [c.key for c in load_runs(batch)] == ["demo/one#1", "demo/one#2"]
+
+
+def test_a_directory_without_runs_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(RunsError, match="holds no runs"):
+        load_runs(tmp_path)
+
+
+def test_a_cut_off_last_line_is_left_out(tmp_path: Path) -> None:
+    log = tmp_path / "x.trajectory.jsonl"
+    _trajectory(log, _XS)
+    log.write_text(log.read_text() + '{"type": "tick", "t": 0.3, "act')
+    trajectory = read_trajectory(log)
+    assert sorted(trajectory.actors["ego"]) == [0, 1, 2, 3, 4, 5]
+    assert trajectory.first_satisfied("pass[0](arrived)") == 0.1
+
+
+# --- comparing ----------------------------------------------------------------
+
+
+def test_the_same_runs_are_alike(tmp_path: Path) -> None:
+    base = load_runs(_multirun(tmp_path / "a", {1: _XS, 2: _XS}))
+    candidate = load_runs(_multirun(tmp_path / "b", {1: _XS, 2: _XS}))
+    report = compare_runs(base, candidate)
+    assert report.counts() == {
+        "cases": 2,
+        "same": 2,
+        "changed": 0,
+        "only_base": 0,
+        "only_candidate": 0,
+    }
+    assert report.failing() == []
+
+
+def test_a_moved_actor_is_reported_from_where_it_parts(tmp_path: Path) -> None:
+    moved = [*_XS[:3], 0.3, 0.5, 0.7]
+    base = load_runs(_multirun(tmp_path / "a", {1: _XS}))
+    candidate = load_runs(_multirun(tmp_path / "b", {1: moved}))
+    (case,) = compare_runs(base, candidate).cases
+    (difference,) = case.differences
+    assert difference.kind == "trajectory"
+    assert difference.subject == "ego"
+    assert "from t=0.15s" in difference.detail
+    assert "up to 0.450 m" in difference.detail
+    # Within the tolerance it is the same run.
+    loose = compare_runs(base, candidate, Tolerances(position_m=0.5))
+    assert loose.cases[0].same
+
+
+def test_a_changed_verdict_is_an_outcome_difference(tmp_path: Path) -> None:
+    base = load_runs(_multirun(tmp_path / "a", {1: _XS}))
+    root = tmp_path / "b"
+    root.mkdir()
+    _job(root, 0, 1, _XS, passed=False, held_at=None)
+    report = compare_runs(base, load_runs(root))
+    (case,) = report.cases
+    assert {"outcome", "condition", "timing"} <= case.kinds()
+    assert report.failing(OUTCOME_KINDS) == [case]
+    outcome = next(d for d in case.differences if d.kind == "outcome")
+    assert (outcome.base, outcome.candidate) == ("pass", "fail")
+    timing = next(d for d in case.differences if "first held" in d.subject)
+    assert (timing.base, timing.candidate) == (0.1, None)
+
+
+def test_timing_actors_collisions_and_metrics_are_compared(tmp_path: Path) -> None:
+    base = load_runs(_multirun(tmp_path / "a", {1: _XS}, held_at=0.1, metric=2.0))
+    candidate = load_runs(
+        _multirun(
+            tmp_path / "b",
+            {1: _XS},
+            held_at=0.2,
+            extra_actor=True,
+            collision_at=0.15,
+            metric=2.5,
+        )
+    )
+    (case,) = compare_runs(base, candidate).cases
+    kinds = [d.kind for d in case.differences]
+    assert kinds == ["timing", "actor", "collision", "metric"]
+    assert "0.10s -> 0.20s" in case.differences[0].detail
+    assert case.differences[1].detail == "npc1: only in candidate"
+    # Trajectory-only differences do not fail --fail-on outcome.
+    report = compare_runs(base, candidate)
+    assert report.failing(OUTCOME_KINDS) == []
+    assert report.failing() == [case]
+
+
+def test_a_case_run_by_one_side_only(tmp_path: Path) -> None:
+    base = load_runs(_multirun(tmp_path / "a", {1: _XS, 2: _XS}))
+    candidate = load_runs(_multirun(tmp_path / "b", {1: _XS, 3: _XS}))
+    report = compare_runs(base, candidate)
+    assert [c.key for c in report.cases] == [
+        "demo/one|seed=1",
+        "demo/one|seed=2",
+        "demo/one|seed=3",
+    ]
+    counts = report.counts()
+    assert (counts["only_base"], counts["only_candidate"]) == (1, 1)
+    assert [d.kind for d in report.cases[1].differences] == ["missing"]
+
+
+# --- the command, on runs already made ----------------------------------------
+
+
+def test_the_cli_compares_runs_and_writes_its_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    moved_xs = [x * 2 for x in _XS]
+    base = _multirun(tmp_path / "a", {1: _XS, 2: _XS})
+    same = _multirun(tmp_path / "b", {1: _XS, 2: _XS})
+    moved = _multirun(tmp_path / "c", {1: moved_xs, 2: _XS})
+    assert cli.main([str(base), str(same)]) == 0
+    assert "2 alike, 0 differ" in capsys.readouterr().out
+
+    report = tmp_path / "out" / "report.json"
+    markdown = tmp_path / "out" / "report.md"
+    code = cli.main(
+        [str(base), str(moved), "--json", str(report), "--markdown", str(markdown)]
+    )
+    assert code == 1
+    assert "trajectory: ego: apart from t=0.05s" in capsys.readouterr().out
+    document = json.loads(report.read_text())
+    assert document["exit_code"] == 1
+    assert document["counts"]["changed"] == 1
+    assert document["cases"][0]["differences"][0]["kind"] == "trajectory"
+    assert "| demo/one|seed=1 |" not in markdown.read_text()  # escaped
+    assert "demo/one\\|seed=1" in markdown.read_text()
+    # A trajectory that moved fails only --fail-on any.
+    assert cli.main([str(base), str(moved), "--fail-on", "outcome"]) == 0
+
+
+def test_the_cli_refuses_what_it_cannot_compare(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = _multirun(tmp_path / "a", {1: _XS})
+    assert cli.main([str(runs), str(tmp_path / "missing")]) == 2
+    assert "no such directory" in capsys.readouterr().err
+    assert cli.main([str(runs), str(tmp_path)]) == 2
+    assert "holds no runs" in capsys.readouterr().err
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    assert cli.main([str(package), str(package), "map=M"]) == 2
+    assert "scenario=" in capsys.readouterr().err
+
+
+# --- sides --------------------------------------------------------------------
+
+
+def test_the_run_command_selects_mini_carla(tmp_path: Path) -> None:
+    command = run_command(["scenario=demo/one", "seed=1,2"], tmp_path)
+    assert command[:4] == [
+        sys.executable,
+        "-m",
+        "autoware_carla_scenario.examples.run",
+        "--multirun",
+    ]
+    assert MINI_CARLA_OVERRIDE in command
+    assert f"hydra.sweep.dir={tmp_path}" in command
+
+
+def _git(directory: Path, *args: str) -> None:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        cwd=directory,
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.fixture
+def package_repo(tmp_path: Path) -> Path:
+    """The package template, committed in a repository of its own, under
+    ``pkg/``."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "repo"
+    shutil.copytree(_TEMPLATE, repo / "pkg")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "init")
+    return repo / "pkg"
+
+
+def test_a_side_is_a_directory_or_a_revision(package_repo: Path) -> None:
+    side = parse_side("base", f"{package_repo}@HEAD")
+    assert (side.path, side.revision, side.is_package) == (package_repo, "HEAD", True)
+    assert parse_side("candidate", str(package_repo)).revision is None
+    with pytest.raises(SideError, match="no such directory"):
+        parse_side("base", f"{package_repo}/missing@HEAD")
+
+
+def test_a_revision_is_exported_without_touching_the_repository(
+    package_repo: Path, tmp_path: Path
+) -> None:
+    config = (
+        package_repo / "src/my_scenario_package/conf/scenario/reach_goal/default.yaml"
+    )
+    committed = config.read_text()
+    config.write_text(committed.replace("5.0", "10.0"))
+    exported = export_revision(
+        parse_side("base", f"{package_repo}@HEAD"), tmp_path / "x"
+    )
+    assert exported == tmp_path / "x" / "pkg"
+    assert (exported / config.relative_to(package_repo)).read_text() == committed
+    # The working tree keeps its change.
+    assert "10.0" in config.read_text()
+    with pytest.raises(SideError, match="git rev-parse"):
+        export_revision(parse_side("base", f"{package_repo}@nope"), tmp_path / "y")
+
+
+# --- on mini-carla ------------------------------------------------------------
+
+
+def test_two_versions_of_a_package_on_mini_carla(
+    package_repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not installed")
+    config = (
+        package_repo / "src/my_scenario_package/conf/scenario/reach_goal/default.yaml"
+    )
+    config.write_text(
+        config.read_text().replace("initial_speed_kmh: 5.0", "initial_speed_kmh: 10.0")
+    )
+    overrides = [
+        "scenario=reach_goal/default",
+        "map=nishishinjuku",
+        f"map.xodr_path={_REPO / 'data' / 'nishishinjuku_carla.xodr'}",
+        "ego.vehicle_type=vehicle.lincoln.mkz",
+        "seed=1",
+    ]
+    workdir = tmp_path / "work"
+    code = cli.main(
+        [
+            f"{package_repo}@HEAD",
+            str(package_repo),
+            *overrides,
+            "--workdir",
+            str(workdir),
+            "--cwd",
+            str(_REPO),
+            "--timeout",
+            "600",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 1, out
+    assert "[pass -> pass]" in out
+    assert "trajectory: Ego: apart from t=0.05s" in out
+
+    # The committed version again, against its runs: mini-carla is
+    # deterministic, so the same package runs alike.
+    code = cli.main(
+        [
+            str(workdir / "base" / "runs"),
+            f"{package_repo}@HEAD",
+            *overrides,
+            "--workdir",
+            str(tmp_path / "again"),
+            "--cwd",
+            str(_REPO),
+            "--timeout",
+            "600",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "1 alike, 0 differ" in out
+
+
+def test_sides_where_nothing_ran_are_warned_of(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    batch = tmp_path / "batch"
+    batch.mkdir()
+    entries = [
+        {"scenario": "demo/one", "overrides": [], "passed": False, "error": True}
+    ]
+    (batch / "batch_results.json").write_text(json.dumps(entries))
+    # Alike -- both raised -- but nothing ran, which the command says.
+    assert cli.main([str(batch), str(batch)]) == 0
+    err = capsys.readouterr().err
+    assert "no case of base reached a verdict" in err
+    assert "no case of candidate reached a verdict" in err

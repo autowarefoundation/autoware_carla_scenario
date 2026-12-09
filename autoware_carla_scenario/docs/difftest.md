@@ -1,0 +1,126 @@
+# Difftests of Scenario Packages
+
+`scenario-difftest` runs the same cases with two versions of a scenario
+package on [mini-carla](mini_carla.md) and compares their runs case by case.
+It answers "what does this change to the package change in its runs?" in
+seconds, without a GPU or a CARLA installation, before a change is run in
+CARLA.
+
+mini-carla is deterministic: a case run twice logs the same ticks, to the
+millimetre. So when the two sides differ, the packages do.
+
+```bash
+# The working tree against the branch it will merge into
+scenario-difftest .@origin/main . 'scenario=[n]cap_ccrs' map=euro_ncap_track \
+  '++sweep.case_tags_filter=[standard]' ++sweep.route.max_matches=1
+
+# Two seeds of a built-in-style scenario, the report as Markdown and JSON too
+scenario-difftest ../pkg@v1.4 ../pkg@v1.5 scenario=reach_goal/default \
+  map=nishishinjuku ego.vehicle_type=vehicle.lincoln.mkz 'seed=1,2' \
+  --markdown difftest.md --json difftest.json
+```
+
+```text
+2 case(s): 0 alike, 2 differ (0 only in base, 0 only in candidate); passed: base 2/2, candidate 2/2
+! reach_goal/default [pass -> pass]  (reach_goal/default|seed=1)
+    timing: pass[0](ego_on_lanelet_460_sticky AND ego_on_lanelet_265_sticky) first held at 11.90s -> 11.45s
+    elapsed: took 11.90s -> 11.45s
+    trajectory: Ego: apart from t=0.05s, up to 4.544 m and 1.755 m/s
+    trajectory: Ego: 239 -> 230 ticks (9 only in base, 0 only in candidate)
+...
+```
+
+## The sides
+
+`BASE` and `CANDIDATE` are each one of:
+
+| Given | Is |
+|---|---|
+| `DIR` with a `pyproject.toml` | a scenario package's working tree, as it is |
+| `DIR@REV` | the package in `DIR` at git revision `REV` (a branch, a tag, a commit) of the repository holding it; `DIR` may be a subdirectory of it. Read with `git archive`: the repository is not touched (no checkout, no worktree) |
+| any other `DIR` | runs already made (a batch's, a `--multirun`'s or a single run's directory), compared as they are |
+
+A package side is installed **without its dependencies** into a directory of
+its own (`uv pip install --no-deps --target`, else pip) that its run puts
+first on `PYTHONPATH`. It shadows any other copy of the package (one installed
+editable in the environment too), and everything else -- the framework above
+all -- is what the environment `scenario-difftest` runs in has. So the two
+sides differ only by the package. A dependency a side has that the environment
+lacks fails its run: install it in the environment.
+
+## The run
+
+Each package side runs the `scenario` command with `--multirun`, the overrides
+given after the sides -- the same for both -- and `server.backend=mini_carla`
+([Selecting it](mini_carla.md#selecting-it)). The overrides name the cases: a
+`scenario=` (a glob runs as a batch) and whatever sweeps or fixes them
+(`'seed=range(0,8)'`, `++sweep....`, `map=...`). A side's runs are written to
+`{workdir}/{side}/runs`, its install and run logged to `{workdir}/{side}.log`;
+`--workdir` defaults to a new temporary directory, kept for a look at the runs
+([the viewer](usage.md#viewer-scenario-result-viewer) reads them). The runs
+start in `--cwd` (the current directory by default), where relative paths in
+the configs resolve.
+
+The sides run one after the other, each on its own mini-carla. What mini-carla
+does not do ([What it does not do](mini_carla.md#what-it-does-not-do)) a
+difftest cannot either: a scenario that needs sensors runs in CARLA, and a
+blueprint mini-carla lacks has to be set (`ego.vehicle_type=...`).
+
+## Pairing the cases
+
+The cases of the two sides pair up by what they ran, as the
+[viewer's comparison](usage.md#comparing-runs) pairs them: the scenario and
+the case's own overrides -- a batch case's (its route match, its parameters),
+a multirun job's beyond those every job shares -- not by position. A case
+keeps its pair when a sweep's order or size changes, and a case one side
+ran and the other did not is a difference of its own (`missing`). Cases of one
+side that ran the same (a sweep that names no case by its overrides) are
+paired in order (`#1`, `#2`, ...).
+
+## What is compared
+
+| Kind | Difference |
+|---|---|
+| `missing` | the case ran on one side only |
+| `outcome` | its verdict: `pass`, `fail`, `error` (raised) or `none` (no result) |
+| `condition` | a condition's verdict (`_result.json`'s `condition_statuses`) |
+| `timing` | when a condition first held (the [trajectory log](trajectory_log.md)'s `condition` lines), by more than `--time-tolerance-s`, or on one side only |
+| `elapsed` | the scenario time the run took, by more than `--time-tolerance-s` |
+| `actor` | an actor only one side's log has, or another blueprint for it |
+| `trajectory` | an actor's position (by more than `--position-tolerance-m`) or speed (`--speed-tolerance-mps`) on a tick both logs have: the first tick past the tolerance, and the largest gaps; and the ticks only one log has |
+| `collision` | the collisions a pair of actors began, and when |
+| `metric` | a metric's value (the log's `metric` lines) on a tick, by more than `--metric-tolerance` |
+| `log` | a trajectory log on one side only, or one that cannot be read |
+
+Actors are named by their role (`ego`, `npc1`), else their blueprint; ticks
+pair by their step on the 20 Hz clock. The log rounds to 3 decimals, so the
+default tolerances -- 1 mm, 1 mm/s, half a tick, 1e-6 -- report every change
+mini-carla makes. Loosen them to see only the larger ones.
+
+## Exit codes and reports
+
+| Code | When |
+|---|---|
+| 0 | every case ran alike |
+| 1 | a case differs; with `--fail-on outcome`, only a `missing`, `outcome` or `condition` difference counts (trajectories, timing and metrics are reported, and do not fail) |
+| 2 | a side cannot be prepared or run, holds no runs, no `scenario=` was given for a package side, or a report cannot be written |
+| 130 | Ctrl-C |
+
+The cases that differ are printed (`--show-same` lists the others too).
+`--markdown` writes a summary and a table of the differing cases, for a pull
+request's comment or a CI job's summary; `--json` writes every case with its
+differences (`kind`, `subject`, `base`, `candidate`, `detail`), the counts, the
+tolerances and the exit code.
+
+## In CI
+
+```yaml
+- run: >
+    uv run scenario-difftest .@origin/${{ github.base_ref }} . 'scenario=[n]cap_*'
+    map=euro_ncap_track --markdown difftest.md --fail-on outcome
+- run: cat difftest.md >> "$GITHUB_STEP_SUMMARY"
+  if: always()
+```
+
+Fetch the base branch first (`actions/checkout` with `fetch-depth: 0`, or
+`git fetch origin <base>`), so that `@origin/<base>` resolves.

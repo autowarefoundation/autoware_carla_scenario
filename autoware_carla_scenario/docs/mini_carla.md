@@ -114,3 +114,9 @@ for the details.
 
 The Traffic Manager runs in the client, so `traffic.backend=traffic_manager`
 works as on CARLA.
+
+## Difftests
+
+Being deterministic -- a case run twice logs the same ticks -- mini-carla is
+what `scenario-difftest` compares two versions of a scenario package on:
+[Difftests of Scenario Packages](difftest.md).

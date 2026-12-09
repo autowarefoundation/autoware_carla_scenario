@@ -283,6 +283,9 @@ scenario-coverage = "autoware_carla_scenario.coverage.report:main"
 # Judge logical scenarios' gates (runs, success rate, coverage, trajectory
 # consistency) from their runs' gate records (docs/gate.md).
 scenario-gate = "autoware_carla_scenario.gate.evaluate:main"
+# Run two versions of a scenario package on mini-carla and compare their runs
+# case by case (docs/difftest.md).
+scenario-difftest = "autoware_carla_scenario.difftest.cli:main"
 # Follow, collect, resubmit or cancel a batch run with launcher=slurm.
 scenario-slurm = "autoware_carla_scenario.slurm.cli:main"
 # Run, collect or resubmit the tasks of a launcher=flyte batch (docs/flyte.md).
