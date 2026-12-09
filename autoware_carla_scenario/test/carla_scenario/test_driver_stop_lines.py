@@ -1,7 +1,7 @@
-"""driver.stop_lines, split out of driver.renderer so the library check
-compiles it (#751): the light the renderer reports as governing the ego, the
-distance to its stop line, and every call they make on CARLA (so the caches
-fill and are read as before) are the ones the renderer made before the split.
+"""driver.stop_lines, split out of driver.renderer (#751): the light the
+renderer reports as governing the ego, the distance to its stop line, and
+every call they make on CARLA (so the caches fill and are read as before) are
+the ones the renderer made before the split.
 
 :class:`_MasterRenderer` is the renderer's stop-line and governing-light logic
 as it stood before the split (``driver/renderer.py`` at 2361b18d), copied

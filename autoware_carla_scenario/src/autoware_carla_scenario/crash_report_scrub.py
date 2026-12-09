@@ -5,8 +5,7 @@ and of every key named like one in a Hydra dict- or list-valued override
 (#3102).
 
 Split out of :mod:`~autoware_carla_scenario.crash_report`, which re-exports
-every name here: that module imports sentry_sdk, which the static check does
-not compile, and these read and write text only.
+every name here: these read and write text only, and need no sentry_sdk.
 """
 
 from __future__ import annotations

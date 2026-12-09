@@ -841,8 +841,7 @@ def _record_run(
     """Record in *coverage* the case the run ran, if it was drawn from the ODD,
     and its outcome: what the merged report assesses the flakiness of and a
     later sweep's flaky search learns from, with openodd's collector (a Rust
-    extension), which the check (docs/typecheck.md) compiles against the
-    coverage model.
+    extension).
 
     A failed run also records when it failed -- ``result.elapsed_seconds``,
     on the simulated clock the collector was started and ticked on -- so the

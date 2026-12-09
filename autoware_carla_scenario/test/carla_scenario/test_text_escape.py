@@ -1,6 +1,6 @@
-"""text_escape, split out of templating so the library check compiles it
-(#773): the TOML and docstring escapes, with the values master's templating
-gave, and templating still exporting both names, as the same objects."""
+"""text_escape, split out of templating (#773): the TOML and docstring
+escapes, with the values master's templating gave, and templating still
+exporting both names, as the same objects."""
 
 from __future__ import annotations
 

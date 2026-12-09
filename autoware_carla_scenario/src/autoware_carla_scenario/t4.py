@@ -260,11 +260,10 @@ class _FrameCamera:
         self._sensor = world.spawn_actor(blueprint, transform, attach_to=actor)
         self._sensor.listen(self._receive)
 
-    def _receive(self, data: Any) -> None:
+    def _receive(self, image: Any) -> None:
         """On a CARLA thread: copy the BGRA frame out of CARLA's buffer, which
         is reused, and keep the newest few only."""
         try:
-            image = data.as_image() if hasattr(data, "as_image") else data
             pixels = (
                 np.frombuffer(image.raw_data, dtype=np.uint8)
                 .reshape(int(image.height), int(image.width), 4)

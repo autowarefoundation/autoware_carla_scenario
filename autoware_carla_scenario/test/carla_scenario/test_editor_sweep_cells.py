@@ -2,7 +2,7 @@
 
 The ``_old_*`` oracles below are ``editor/parameter_fields.py``'s
 ``_number_text()``, ``_values()`` and ``_unique_key()`` as they were before
-they moved into the library check, copied verbatim but for their names.
+they moved into their own module, copied verbatim but for their names.
 What ``editor.parameter_fields`` has now must do the same: return the same
 value, of the same types, or raise the same exception with the same message.
 """

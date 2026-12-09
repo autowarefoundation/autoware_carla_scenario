@@ -27,7 +27,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Optional, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, Optional, Tuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -361,22 +361,16 @@ class CarlaLidarSensor:
 
     def _on_sensor_data(
         self,
-        data: Union["carla.LidarMeasurement", "carla.SensorData"],
+        data: "carla.LidarMeasurement",
         generation: Optional[int] = None,
     ) -> None:
         """The sensor's listener, on a CARLA thread: hands the sweep to :meth:`_receive`.
 
-        CARLA's Python API, and typesafe_carla's CPython package, call it with
-        the ``carla.LidarMeasurement`` itself.  typesafe_carla's Codon library
-        calls it with the ``carla.SensorData``, which ``as_lidar()`` turns into
-        the measurement; the static check sees that branch, and Python, whose
-        ``LidarMeasurement`` has no ``as_lidar``, never takes it.
-        *generation* is the listener's (:meth:`_receive`).
+        typesafe_carla, like CARLA's Python API, calls it with the
+        ``carla.LidarMeasurement`` itself.  *generation* is the listener's
+        (:meth:`_receive`).
         """
-        if hasattr(data, "as_lidar"):
-            self._receive(cast("carla.SensorData", data).as_lidar(), generation)
-        else:
-            self._receive(data, generation)
+        self._receive(data, generation)
 
     def _receive(
         self, measurement: "carla.LidarMeasurement", generation: Optional[int] = None

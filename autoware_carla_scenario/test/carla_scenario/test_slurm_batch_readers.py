@@ -1,8 +1,8 @@
 """What ``scenario-slurm status``, ``cancel`` and a resubmit's busy check
 print, and the viewer's batch status, of a SLURM batch's files.
 
-Pinned against the code that read a batch before its readers moved into the
-library check (the ``_old_*`` oracles below, copied from ``slurm/cli.py``
+Pinned against the code that read a batch before its readers moved into
+their own module (the ``_old_*`` oracles below, copied from ``slurm/cli.py``
 and ``ui/slurm_launch.py`` as they were), over batches of every shape:
 normal ones, records of every JSON type, keys named twice, chunks, cases and
 statuses that cannot be iterated or measured, files missing, empty, not

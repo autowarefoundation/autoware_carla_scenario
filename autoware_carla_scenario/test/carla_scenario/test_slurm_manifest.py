@@ -853,8 +853,8 @@ def test_reserve_submission_falls_back_by_the_code_python_compares(
     make: Callable[[], OSError],
     fallback: bool,
 ) -> None:
-    # Pins _link_exclusive()'s test of the link error's errno (#2124), which
-    # the library check compiles: what Python reads of it is unchanged.
+    # Pins _link_exclusive()'s test of the link error's errno (#2124): what
+    # Python reads of it is unchanged.
     layout = _layout(tmp_path)
     error = make()
 

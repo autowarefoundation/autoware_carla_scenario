@@ -2,7 +2,7 @@
 
 ``_old_worker_command``, ``_old_checkout_project`` and ``_old_excerpt`` are
 ``commonroad.worker``'s ``worker_command()``, ``_checkout_project()`` and
-``_excerpt()`` as they were before they moved into the library check
+``_excerpt()`` as they were before they moved into their own module
 (#2116), copied verbatim but for the file ``_checkout_project()`` starts
 from, which is handed in (``commonroad/worker.py``'s, where it was).  What
 the module exports now must answer the same, or raise the same, for every

@@ -47,7 +47,6 @@ from .failure import FailureCategory
 from .measures import BUILT_IN_MEASURES, Measure, check_measure_key
 from .seed import check_seed
 from .traffic.base import DrivenEntity, TrafficBackend, WalkedEntity
-from .traffic.driven import BackendDriven
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +64,7 @@ class _Registrations:
     That is what its ``__init__`` registered, which every run starts from
     (:meth:`BaseScenario._reset_registrations`).  The scenario copies each
     list on the way in and on the way out, so a run that appends to the
-    scenario's lists leaves this one as it was.  Filled field by field rather
-    than through a constructor: the check cannot spell a parameter of a list
-    of callables unless its type is named with a ``TypeAlias``, as
-    ``_TickCallbacks`` is (docs/typecheck.md).
+    scenario's lists leaves this one as it was.
     """
 
     entities: List[VehicleEntity]
@@ -108,8 +104,7 @@ def _own_ego_config(config: EgoConfig) -> EgoConfig:
     """A copy of *config* for one scenario to write its goal, waypoints and
     snapped spawn into (#2747).
 
-    Built from the fields, not with :func:`copy.copy`, so the static check
-    (docs/typecheck.md) compiles it; the waypoint list is a list of its own.
+    Built from the fields; the waypoint list is a list of its own.
     The poses and the spawn location are replaced, never changed in place, so
     sharing them is safe.  The copy is an :class:`EgoConfig`: a subclass's own
     state is not kept.
@@ -725,11 +720,7 @@ class BaseScenario(ABC):
         needs it the way a vehicle entity does.  Whichever of registration and
         :meth:`set_traffic_backend` comes second hands it over.
         """
-        # hasattr() rather than getattr() with a default, for the static check
-        # (docs/typecheck.md), which decides it when it compiles.
-        if not hasattr(action, "set_traffic_backend"):
-            return
-        inject = action.set_traffic_backend
+        inject = getattr(action, "set_traffic_backend", None)
         if callable(inject) and self._traffic_backend is not None:
             inject(self._traffic_backend)
 
@@ -829,12 +820,11 @@ class BaseScenario(ABC):
         # Also by role, so an action that names this entity can find it.  The
         # list above is walked to apply initial speeds; the registry answers
         # "who is 'npc1'?", which is what a scenario document asks.  Handed on
-        # as the vehicle it is (a typed local: the static check upcasts there);
-        # anything else (a duck-typed double) goes through register_entity,
-        # which keeps an object of neither kind as both, as it always has.
+        # as the vehicle it is; anything else (a duck-typed double) goes
+        # through register_entity, which keeps an object of neither kind as
+        # both, as it always has.
         if isinstance(entity, VehicleEntity):
-            driven: BackendDriven = entity
-            _register_vehicle_entity(entity.role_name, driven)
+            _register_vehicle_entity(entity.role_name, entity)
         else:
             _register_entity(entity.role_name, entity)
         # And whatever drives it.  One of the two, never both: the backend is

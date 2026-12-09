@@ -175,9 +175,9 @@ def test_the_lanelet_sweeper_is_seen_on_the_command_line(
 
 
 def test_the_helpers_are_the_checked_modules_under_their_old_names() -> None:
-    # Moved out of examples.run, which the library check cannot compile, into
-    # run_outputs and run_dirs, which it does (#2116); the old names are the
-    # same objects, so a caller or a patch of either reaches the one function.
+    # Moved out of examples.run into run_outputs and run_dirs (#2116); the old
+    # names are the same objects, so a caller or a patch of either reaches the
+    # one function.
     from autoware_carla_scenario import run_dirs, run_outputs
 
     assert run._result_json_line is run_outputs.result_json_line

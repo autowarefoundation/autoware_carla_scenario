@@ -12,7 +12,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -357,7 +357,7 @@ class CarlaCameraSensor(CameraSensorBase):
 
     def _on_sensor_data(
         self,
-        data: Union["carla.Image", "carla.SensorData"],
+        image: "carla.Image",
         generation: Optional[int] = None,
     ) -> None:
         """The sensor's listener: queues the frame for :meth:`get_image`.
@@ -368,12 +368,8 @@ class CarlaCameraSensor(CameraSensorBase):
         never block: when the queue is full it drops the oldest frame.  Once the
         policy stops calling :meth:`get_image` (a finished scenario), a blocking
         ``put`` would hang that thread for good, and no sensor attached after it
-        would get a frame.  CARLA's
-        Python API, and typesafe_carla's CPython package, call it with the
-        ``carla.Image`` itself.  typesafe_carla's Codon library calls it with
-        the ``carla.SensorData``, which ``as_image()`` turns into the image; the
-        static check sees that branch, and Python, whose ``Image`` has no
-        ``as_image``, never takes it.
+        would get a frame.  typesafe_carla, like CARLA's Python API, calls it
+        with the ``carla.Image`` itself.
 
         *generation* is the one the listener was attached in (``None`` for
         the current one): CARLA may still be inside the callback when
@@ -382,11 +378,6 @@ class CarlaCameraSensor(CameraSensorBase):
         lock :meth:`destroy` moves it on under before draining the queue
         (#2323).
         """
-        image = (
-            cast("carla.SensorData", data).as_image()
-            if hasattr(data, "as_image")
-            else data
-        )
         on_frame = self._on_frame
         if on_frame is not None:
             if generation is None or self._current(generation):

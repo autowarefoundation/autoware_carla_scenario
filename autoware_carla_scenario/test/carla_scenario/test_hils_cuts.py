@@ -2,7 +2,7 @@
 
 ``_old_stopped`` and ``_old_checks`` are ``HilsBridge._apply_cuts()``'s
 per-side combination and ``HilsBridge.disconnect()``'s checks as they stood
-in ``hils/bridge.py`` before they moved into the library check (#2386),
+in ``hils/bridge.py`` before they moved into ``hils.cuts`` (#2386),
 verbatim but for reading the cuts and the devices from arguments instead of
 the bridge.  The new functions, put together as the bridge puts them, must
 answer the same for random cuts, devices, sides, directions and messages.

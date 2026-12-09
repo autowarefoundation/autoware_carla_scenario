@@ -1,8 +1,8 @@
 """Tests for authoring.codegen_lines: whether the generator's lines fit.
 
-The module was split out of authoring.codegen so that the library check
-compiles it; ``_OldLines`` below is a frozen copy of the code as it stood in
-codegen, and the seeded check holds the module to it.
+The module was split out of authoring.codegen; ``_OldLines`` below is a
+frozen copy of the code as it stood in codegen, and the seeded check holds the
+module to it.
 """
 
 from __future__ import annotations
