@@ -1,0 +1,62 @@
+syntax = "proto3";
+package t4scene.protobuf;
+
+import "common.proto";
+
+message BoxObjects {
+  NumericArray positions = 1; // float64 [N,3], metres, Frame/Scene axes.
+  NumericArray headings = 2; // float64 [N], yaw in Frame/Scene axes, radians.
+  NumericArray velocities = 3; // float64 [N,2], m/s, Frame/Scene axes.
+  NumericArray accelerations = 4; // float64 [N,2], m/s^2, Frame/Scene axes.
+  NumericArray labels = 5; // int64 [N], IDs in the shared append-only public label catalog.
+  StringColumn track_ids = 6; // [N], known IDs unique across groups within a batch.
+  NumericArray orientations = 7; // float64 [N,4], object-to-Frame/Scene xyzw quaternion.
+  NumericArray dimensions = 8; // float64 [N,3], width/length/height in object axes, metres.
+  NumericArray source_label = 9; // Optional uint32 [N], source ID in source_label_names; mask unknown rows.
+}
+message CylinderObjects {
+  NumericArray positions = 1; // float64 [N,3], metres, Frame/Scene axes.
+  NumericArray headings = 2; // float64 [N], yaw in Frame/Scene axes, radians.
+  NumericArray velocities = 3; // float64 [N,2], m/s, Frame/Scene axes.
+  NumericArray accelerations = 4; // float64 [N,2], m/s^2, Frame/Scene axes.
+  NumericArray labels = 5; // int64 [N], IDs in the shared append-only public label catalog.
+  StringColumn track_ids = 6; // [N], known IDs unique across groups within a batch.
+  NumericArray orientations = 7; // float64 [N,4], object-to-Frame/Scene xyzw quaternion.
+  NumericArray dimensions = 8; // float64 [N,3], width/length/height in object axes, metres.
+  NumericArray source_label = 9; // Optional uint32 [N], source ID in source_label_names; mask unknown rows.
+}
+message PolygonObjects {
+  NumericArray positions = 1; // float64 [N,3], metres, Frame/Scene axes.
+  NumericArray headings = 2; // float64 [N], yaw in Frame/Scene axes, radians.
+  NumericArray velocities = 3; // float64 [N,2], m/s, Frame/Scene axes.
+  NumericArray accelerations = 4; // float64 [N,2], m/s^2, Frame/Scene axes.
+  NumericArray labels = 5; // int64 [N], IDs in the shared append-only public label catalog.
+  StringColumn track_ids = 6; // [N], known IDs unique across groups within a batch.
+  NumericArray orientations = 7; // float64 [N,4], object-to-Frame/Scene xyzw quaternion.
+  NumericArray vertices = 8; // float64 [V,2], finite Frame/Scene XY metres; simple CCW rings, no holes/closing duplicate.
+  NumericArray offsets = 9; // int64 [N+1], known vertex boundaries.
+  NumericArray footprint_available = 10; // bool [N], known; false requires zero vertices.
+  NumericArray heights = 11; // float64 [N], object-axis height, metres; not a 3D mesh.
+  NumericArray source_label = 12; // Optional uint32 [N], source ID in source_label_names; mask unknown rows.
+}
+// Physical objects in the metric coordinate frame specified by the enclosing field.
+// Boxes and cylinders have 3D dimensions. Polygon footprints use XY vertices
+// in metres with optional object-axis heights.
+message Objects {
+  BoxObjects boxes = 1;
+  CylinderObjects cylinders = 2;
+  PolygonObjects polygons = 3;
+  optional int64 timestamp_ns = 4; // Batch reference ns; unset for packed values.
+  map<uint32, string> source_label_names = 5; // Source IDs mapped to nonempty names, shared across geometry groups.
+}
+
+// Time sequence of object batches with independent offsets per geometry group.
+message ObjectSequence {
+  Objects values = 1; // Packed rows. Their vocabulary belongs to this sequence; leave values.source_label_names empty.
+  NumericArray available = 2; // bool [T]; false=missing batch, true may be empty.
+  NumericArray box_offsets = 3; // int64 [T+1], required exactly when values.boxes exists.
+  NumericArray cylinder_offsets = 4; // int64 [T+1].
+  NumericArray polygon_offsets = 5; // int64 [T+1], time-to-object boundaries, not vertex boundaries.
+  NumericArray timestamps_ns = 6; // int64 [T], batch times; mask unknown times.
+  map<uint32, string> source_label_names = 7; // Source IDs mapped to nonempty names, shared across geometry groups.
+}

@@ -1,5 +1,28 @@
 # Migrating
 
+## The vendored T4Scene contract follows T4Scene's commit `217d8c6`
+
+The vendored T4Scene contract (`proto/t4scene/`) is now tier4/T4Scene's at
+commit `217d8c6`, which splits `t4_scene.proto` into `t4_scene.proto`,
+`common.proto` and `objects.proto` ([The contract](t4_scene.md#the-contract)).
+The wire format of the scenes a run writes is unchanged -- same package, same
+field numbers -- and `SceneMetadata.object_annotation_source` is now
+`SIMULATOR`. Code using the vendored bindings
+(`autoware_carla_scenario.t4_scene._proto`) changes:
+
+- `NumericArray`, `Vector3`, `Matrix3x3`, `Pose2D`, `RigidTransform3D`,
+  `OptionalString` and `StringColumn` moved to `common_pb2`: `t4_scene_pb2`
+  no longer has them.
+- `Annotations`, `BoxAnnotations`, `CylinderAnnotations`,
+  `PolygonAnnotations` and `AnnotationSequence` are now `Objects`,
+  `BoxObjects`, `CylinderObjects`, `PolygonObjects` and `ObjectSequence`,
+  defined in `objects_pb2` (and still reachable from `t4_scene_pb2`).
+
+A process that loads these bindings and the `t4scene` package needs the
+`t4scene` package at the same revision: the two register the same file names,
+which protobuf refuses with different contents. Install it with
+`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@217d8c699b3b9c40855cd3abadd4dc09c06a927f"`.
+
 ## `sweep.seed` without a distribution is refused
 
 `sweep.seed` seeds only the values drawn from the distributions in

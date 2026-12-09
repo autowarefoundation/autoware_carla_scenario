@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from autoware_carla_scenario.t4_scene._proto import common_pb2 as common
 from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
 from autoware_carla_scenario.t4_scene.convert import _array, _Log, log_to_scene
 from autoware_carla_scenario.t4_scene.live import (
@@ -91,12 +92,12 @@ class _World:
         return snapshot
 
 
-def _numeric(array: pb.NumericArray) -> np.ndarray:
+def _numeric(array: common.NumericArray) -> np.ndarray:
     dtype = {
-        pb.NumericArray.BOOL: "?",
-        pb.NumericArray.INT64: "<i8",
-        pb.NumericArray.FLOAT32: "<f4",
-        pb.NumericArray.FLOAT64: "<f8",
+        common.NumericArray.BOOL: "?",
+        common.NumericArray.INT64: "<i8",
+        common.NumericArray.FLOAT32: "<f4",
+        common.NumericArray.FLOAT64: "<f8",
     }[array.dtype]
     return np.frombuffer(array.data, dtype=dtype).reshape(tuple(array.shape))
 
