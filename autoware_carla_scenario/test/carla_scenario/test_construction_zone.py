@@ -142,6 +142,18 @@ def test_no_length_of_a_short_zone_leaves_a_sliver_of_work_zone(length: int) -> 
                 taper_length_in=13.1, buffer_zone_length=0.0, taper_length_out=21.1
             ),
         ),
+        # Shortened to the exit taper alone: it starts at start, not before.
+        (0.0, 7.9, ConstructionSettings(taper_length_in=0.0, buffer_zone_length=0.0)),
+        # Far along the lane, where rounding goes with |end|.
+        (
+            44.8,
+            9251319.589261074,
+            ConstructionSettings(
+                taper_length_in=24.0,
+                buffer_zone_length=62.4,
+                taper_length_out=9251188.389261073,
+            ),
+        ),
     ],
 )
 def test_a_zone_as_long_as_its_tapers_and_buffer_but_for_rounding_has_no_work_zone(
@@ -156,6 +168,13 @@ def test_a_zone_as_long_as_its_tapers_and_buffer_but_for_rounding_has_no_work_zo
     for (_, _, before), (_, after, _) in zip(inner, inner[1:]):
         assert after == before
     assert inner[0][1] == start and inner[-1][2] == end
+
+
+def test_a_short_work_zone_far_along_the_lane_is_kept() -> None:
+    """Only rounding, a few ulps of the zone's s, closes a work zone: one of
+    0.1 mm at s = 1e9 is longer than that (#3177)."""
+    zones = construction_zones(1e9, 1e9 + 100.0001)
+    assert [z for z, _, _ in zones].count("work") == 1
 
 
 def test_a_zone_exactly_as_long_as_its_tapers_and_buffer_keeps_them() -> None:

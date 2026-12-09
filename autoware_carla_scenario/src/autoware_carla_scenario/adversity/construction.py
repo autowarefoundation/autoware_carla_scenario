@@ -319,16 +319,16 @@ def construction_zones(
         taper_in *= share
         buffer *= share
         taper_out *= share
-    taper_out_start = end - taper_out
+    taper_out_start = max(end - taper_out, start)
     buffer_start = min(start + taper_in, taper_out_start)
     work_start = min(buffer_start + buffer, taper_out_start)
     # The buffer ends where the exit taper starts in a shortened zone, or one
     # just as long as the two tapers and the buffer, which the sums' rounding
     # could otherwise put a hair before it: no sliver of a work zone between
-    # them, and a cone on the exit taper's first (#3177).
-    if shortened or math.isclose(
-        work_start, taper_out_start, rel_tol=1e-12, abs_tol=1e-9
-    ):
+    # them, and a cone on the exit taper's first (#3177).  Rounding of the
+    # sums is a few ulps of the zone's s.
+    rounding = max(1e-9, 8.0 * math.ulp(max(abs(start), abs(end))))
+    if shortened or taper_out_start - work_start <= rounding:
         work_start = taper_out_start
         if buffer <= 0.0:
             buffer_start = taper_out_start  # the entry taper meets the exit's
