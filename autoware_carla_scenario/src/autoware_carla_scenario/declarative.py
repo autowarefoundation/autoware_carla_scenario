@@ -875,21 +875,20 @@ class DeclarativeScenario(BaseScenario):
         self._declared = {}
         deferred: list[tuple[Union[VehicleEntity, PedestrianEntity], str]] = []
         for entity in self._compiled.npcs:
-            hidden = _spawned_later(entity)
+            hidden = entity.spawn.hidden
+            made: Union[VehicleEntity, PedestrianEntity]
             if entity.kind == "pedestrian":
-                walker = self._build_pedestrian(entity, world)
-                if hidden:
-                    deferred.append((walker, walker.defer(world)))
-                else:
-                    walker.spawn(world)
-                self.register_pedestrian(walker)
+                made = self._build_pedestrian(entity, world)
             else:
-                npc_entity = self._build_npc(entity, world)
-                if hidden:
-                    deferred.append((npc_entity, npc_entity.defer(world)))
-                else:
-                    npc_entity.spawn(world)
-                self.register_entity(npc_entity)
+                made = self._build_npc(entity, world)
+            if hidden:
+                deferred.append((made, made.defer(world)))
+            else:
+                made.spawn(world)
+            if isinstance(made, PedestrianEntity):
+                self.register_pedestrian(made)
+            else:
+                self.register_entity(made)
             logger.info(
                 "%s %s %s (%s) on lanelet %d at s=%.1f",
                 "Declared, not spawned until brought in," if hidden else "Spawned",
@@ -922,19 +921,7 @@ class DeclarativeScenario(BaseScenario):
         the walker slightly above or below the pavement.  That is visible and
         fixable; a pedestrian standing in the road is neither.
         """
-        from .coordinate.transform import to_carla_world  # noqa: PLC0415
-
-        import typesafe_carla.carla as carla  # noqa: PLC0415
-
-        role = self._compiled.role_of(entity.id)
-        if self._parked(entity):
-            # Declared, not spawned: its place is its Spawn action's.
-            transform = carla.Transform()
-            self._declared[role] = self._parked_declared(entity, world)
-        else:
-            pose = _spawn_pose(entity)
-            transform = to_carla_world(pose).to_carla_transform()
-            self._declared[role] = (transform, pose)
+        transform = self._declare(entity, world, snapped=False)
         return PedestrianEntity(
             PedestrianEntityConfig(
                 role_name=self._compiled.role_of(entity.id),
@@ -949,53 +936,52 @@ class DeclarativeScenario(BaseScenario):
         :class:`BicycleEntity` for a ``bicycle``."""
         vehicle_type = _vehicle_type(entity, world)
         npc_class = _NPC_CLASSES.get(entity.kind, VehicleEntity)
-        role = self._compiled.role_of(entity.id)
-        if self._parked(entity):
-            import typesafe_carla.carla as carla  # noqa: PLC0415
-
-            self._declared[role] = self._parked_declared(entity, world)
-            return npc_class(
-                VehicleEntityConfig(
-                    role_name=self._compiled.role_of(entity.id),
-                    # Declared, not spawned: its place is its Spawn action's.
-                    spawn_location=SpawnTransform(carla.Transform()),
-                    vehicle_type=vehicle_type,
-                    initial_speed_kmh=float(entity.initial_speed_kmh),
-                    # Spawned where its Spawn action clears a place for it.
-                    spawn_retry_max_count=0,
-                    spawn_retry_t_step=self.ego_config.spawn_retry_t_step,
-                    spawn_retry_z_step=self.ego_config.spawn_retry_z_step,
-                    ground_projection=self._ground_projection,
-                    color=entity_color(entity),
-                )
-            )
-        pose = _spawn_pose(entity)
-        # Snapped as the Lanelet2 pose it was authored as.
-        snapped = snap_to_carla_road(
-            pose, world, ground_projection=self._ground_projection
-        )
-        declared = snapped.to_carla_transform()
-        self._declared[role] = (declared, pose)
         return npc_class(
             VehicleEntityConfig(
                 # The role the compiler already resolved every condition to.
                 # Deriving it a second time here is how a vehicle ends up
                 # spawned under a name no condition is watching.
                 role_name=self._compiled.role_of(entity.id),
-                spawn_location=SpawnTransform(declared),
+                spawn_location=SpawnTransform(
+                    self._declare(entity, world, snapped=True)
+                ),
                 vehicle_type=vehicle_type,
                 initial_speed_kmh=float(entity.initial_speed_kmh),
-                # A hidden one is spawned where its Spawn action clears a
-                # place for it, so no retries either.
-                spawn_retry_max_count=(
-                    0 if entity.spawn.hidden else self.ego_config.spawn_retry_max_count
-                ),
+                spawn_retry_max_count=self.ego_config.spawn_retry_max_count,
                 spawn_retry_t_step=self.ego_config.spawn_retry_t_step,
                 spawn_retry_z_step=self.ego_config.spawn_retry_z_step,
                 ground_projection=self._ground_projection,
                 color=entity_color(entity),
             )
         )
+
+    def _declare(
+        self, entity: Entity, world: "carla.World", *, snapped: bool
+    ) -> "carla.Transform":
+        """Note where *entity* was declared to spawn (``_declared``) and
+        return the transform it spawns at: its Lanelet2 spawn in CARLA,
+        *snapped* to the road (a vehicle; a pedestrian is not).  A parked
+        one (:meth:`_parked`) is declared at no place: its Spawn action's
+        place is the one it spawns at."""
+        role = self._compiled.role_of(entity.id)
+        if self._parked(entity):
+            import typesafe_carla.carla as carla  # noqa: PLC0415
+
+            self._declared[role] = self._parked_declared(entity, world)
+            return carla.Transform()
+        pose = _spawn_pose(entity)
+        if snapped:
+            # Snapped as the Lanelet2 pose it was authored as.
+            at = snap_to_carla_road(
+                pose, world, ground_projection=self._ground_projection
+            )
+        else:
+            from .coordinate.transform import to_carla_world  # noqa: PLC0415
+
+            at = to_carla_world(pose)
+        transform = at.to_carla_transform()
+        self._declared[role] = (transform, pose)
+        return transform
 
 
 def entity_color(entity: Entity) -> Optional[str]:
@@ -1042,12 +1028,6 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
         fallback,
     )
     return fallback
-
-
-def _spawned_later(entity: Entity) -> bool:
-    """Whether *entity* is declared at setup but spawned only when its Spawn
-    action brings it in (``spawn.hidden``)."""
-    return entity.spawn.hidden
 
 
 def _spawn_pose(entity: Entity) -> Lanelet2Pose:

@@ -336,7 +336,7 @@ class TestPendingEntity:
 class TestBlueprintSizes:
     def test_each_box_is_read_once_with_one_tick(self) -> None:
         world = _CarlaWorld(("vehicle.a", "walker.b"))
-        fit._READ.pop(world.id, None)
+        fit._BOXES.pop(world.id, None)
         try:
             sizes = fit.blueprint_sizes(world, ["vehicle.a", "walker.b", "vehicle.x"])  # type: ignore[arg-type]
             assert sorted(sizes) == ["vehicle.a", "walker.b"]
@@ -347,7 +347,7 @@ class TestBlueprintSizes:
             assert again == {"vehicle.a": sizes["vehicle.a"]}
             assert world.ticks == 1 and len(world.spawned) == 2
         finally:
-            fit._READ.pop(world.id, None)
+            fit._BOXES.pop(world.id, None)
 
 
 # ---------------------------------------------------------------------------

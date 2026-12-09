@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Callable, Optional, Protocol, Sequence, Union
+from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
 
 from ..conditions.base import BaseCondition
 from ..conditions.entity_existence import ReferencePoses
@@ -63,6 +63,9 @@ from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
+
+    from ..entity.pedestrian_entity import PedestrianEntity
+    from ..entity.vehicle_entity import VehicleEntity
 
 logger = logging.getLogger(__name__)
 
@@ -478,54 +481,21 @@ class SpawnAction(BaseAction):
             )
             return False
         found: "carla.Actor" = actor
-        # At the speed given, each time it is brought in: an earlier fire of a
-        # repeating spawn may have slowed it behind a road user (#2597).
-        self._speed = self._given_speed
-        extent = found.bounding_box.extent
-        # Entering at speed, it needs the room to stop ahead of it clear too
-        # (a car put 0.3 m behind a slower one ran into it).
         from ._trajectory_run import _is_walker  # noqa: PLC0415
 
-        self._ahead = self._speed * self._speed / (2.0 * _ENTRY_BRAKING_MPS2)
-        if self._speed > 0.0 and not _is_walker(found):
-            self._ahead += _ENTRY_GAP_M
-        half_length = float(extent.x)
-        half_width = float(extent.y)
-        if self._length > 0.0:
-            half_length = self._length / 2.0
-        if self._width > 0.0:
-            half_width = self._width / 2.0
-        place = self._place(world, int(found.id), half_length, half_width)
-        if place is None and self._declared_given:
-            # Where it was declared to spawn, not where it waits: one parked
-            # under the ego's spawn (or deeper, under another) would come up
-            # off its road (#2014).
-            declared = self._declared
-            if declared is None:
-                why = "it has no place of its own"
-                if self._has_own_place():
-                    why = "its own place could not be resolved"
-                logger.warning(
-                    "%s: '%s' is not brought in: %s, and no spawn was declared "
-                    "for it here (lanelet 0 or less, or one this map does not "
-                    "have)",
-                    self.label,
-                    self._entity_name,
-                    why,
-                )
-                return False
-            at: TrajectoryVertex = declared
-            place = self._place_vertex(
-                world,
-                at,
-                self._declared_lane,
-                int(found.id),
-                half_length,
-                half_width,
-            )
-            if place is None:
-                return False
+        extent = found.bounding_box.extent
+        place = self._entry_place(
+            world,
+            int(found.id),
+            2.0 * float(extent.x),
+            2.0 * float(extent.y),
+            walker=_is_walker(found),
+        )
         if place is None:
+            if self._declared_given:
+                return False
+            # Not declared (a hand-written scenario's): right above where
+            # it waits under the map.
             standing = found.get_transform()
             place = (
                 standing.location.x,
@@ -536,7 +506,9 @@ class SpawnAction(BaseAction):
         self._enter(world, found, place)
         return True
 
-    def _bring_in_pending(self, world: "carla.World", entity: "_Deferred") -> bool:
+    def _bring_in_pending(
+        self, world: "carla.World", entity: "Union[VehicleEntity, PedestrianEntity]"
+    ) -> bool:
         """Spawn the entity declared but not spawned yet (``pending``) on
         its place -- its own, or else where it was declared to spawn --
         cleared for the box read before the clock started; ``False`` with
@@ -547,45 +519,22 @@ class SpawnAction(BaseAction):
         from ..entity.pedestrian_entity import PedestrianEntity  # noqa: PLC0415
 
         walker = isinstance(entity, PedestrianEntity)
-        self._speed = self._given_speed
-        self._ahead = self._speed * self._speed / (2.0 * _ENTRY_BRAKING_MPS2)
-        if self._speed > 0.0 and not walker:
-            self._ahead += _ENTRY_GAP_M
         length, width = _PENDING_SIZE_M["walker" if walker else "vehicle"]
         size = entity.deferred_size
         if size is not None:
             length, width = size
-        half_length = length / 2.0
-        half_width = width / 2.0
-        if self._length > 0.0:
-            half_length = self._length / 2.0
-        if self._width > 0.0:
-            half_width = self._width / 2.0
-        place = self._place(world, -1, half_length, half_width)
+        place = self._entry_place(world, -1, length, width, walker=walker)
         if place is None:
-            declared = self._declared
-            if declared is None:
-                why = "it has no place of its own"
-                if self._has_own_place():
-                    why = "its own place could not be resolved"
+            if not self._declared_given:
                 logger.warning(
-                    "%s: '%s' is not brought in: %s, and no spawn was declared "
-                    "for it here (lanelet 0 or less, or one this map does not "
-                    "have)",
+                    "%s: '%s' is not brought in: it has no place",
                     self.label,
                     self._entity_name,
-                    why,
                 )
-                return False
-            at: TrajectoryVertex = declared
-            place = self._place_vertex(
-                world, at, self._declared_lane, -1, half_length, half_width
-            )
-            if place is None:
-                return False
+            return False
         x, y, z, yaw = place
         # Spawned a little above its place, clear of the road's mesh, then
-        # put on it (_put) as one waiting is.
+        # put on it (_put).
         spot = carla.Transform(
             carla.Location(x=x, y=y, z=z + _PENDING_LIFT_M), carla.Rotation(yaw=yaw)
         )
@@ -603,6 +552,55 @@ class SpawnAction(BaseAction):
         entity.enter_traffic(world)
         self._enter(world, spawned, place)
         return True
+
+    def _entry_place(
+        self,
+        world: "carla.World",
+        actor_id: int,
+        length: float,
+        width: float,
+        *,
+        walker: bool,
+    ) -> Optional[tuple[float, float, float, float]]:
+        """Where to put a road user *length* x *width* (the action's own
+        ``length`` / ``width`` where given) entering at the speed given,
+        with the room to stop ahead of it clear: its place, or -- with none,
+        when a spawn was declared for it -- where it was declared to spawn;
+        ``None`` when there is neither (said where a declared spawn was
+        expected) or it is taken beyond *shift_max*.  *actor_id* is its
+        actor's (``-1``: none yet)."""
+        # At the speed given, each time it is brought in: an earlier fire of a
+        # repeating spawn may have slowed it behind a road user (#2597).
+        self._speed = self._given_speed
+        # Entering at speed, it needs the room to stop ahead of it clear too
+        # (a car put 0.3 m behind a slower one ran into it).
+        self._ahead = self._speed * self._speed / (2.0 * _ENTRY_BRAKING_MPS2)
+        if self._speed > 0.0 and not walker:
+            self._ahead += _ENTRY_GAP_M
+        half_length = (self._length if self._length > 0.0 else length) / 2.0
+        half_width = (self._width if self._width > 0.0 else width) / 2.0
+        place = self._place(world, actor_id, half_length, half_width)
+        if place is not None or not self._declared_given:
+            return place
+        # Where it was declared to spawn (#2014).
+        declared = self._declared
+        if declared is None:
+            why = "it has no place of its own"
+            if self._has_own_place():
+                why = "its own place could not be resolved"
+            logger.warning(
+                "%s: '%s' is not brought in: %s, and no spawn was declared "
+                "for it here (lanelet 0 or less, or one this map does not "
+                "have)",
+                self.label,
+                self._entity_name,
+                why,
+            )
+            return None
+        at: TrajectoryVertex = declared
+        return self._place_vertex(
+            world, at, self._declared_lane, actor_id, half_length, half_width
+        )
 
     def _enter(
         self,
@@ -949,29 +947,11 @@ def _keep_entry_speed(actor: "carla.Actor", speed: float) -> None:
         hold_entry_speed(int(actor.id), speed)
 
 
-class _Deferred(Protocol):
-    """An entity declared but not spawned yet (``pending``): a
-    :class:`~..entity.vehicle_entity.VehicleEntity` or a
-    :class:`~..entity.pedestrian_entity.PedestrianEntity` deferred with
-    ``defer()``."""
-
-    @property
-    def pending(self) -> bool: ...
-
-    @property
-    def deferred_size(self) -> Optional[tuple[float, float]]: ...
-
-    def spawn_deferred(
-        self, world: "carla.World", transform: "carla.Transform"
-    ) -> Optional["carla.Actor"]: ...
-
-    def enter_traffic(self, world: "carla.World") -> None: ...
-
-
-def _pending_entity(name: str) -> Optional[_Deferred]:
+def _pending_entity(
+    name: str,
+) -> "Optional[Union[VehicleEntity, PedestrianEntity]]":
     """The entity *name* names if it is declared but not spawned yet, a
     vehicle first; else ``None``."""
-    from ..entity.pedestrian_entity import PedestrianEntity  # noqa: PLC0415
     from ..entity.registry import (  # noqa: PLC0415
         find_pedestrian_entity,
         find_vehicle_entity,
@@ -979,10 +959,10 @@ def _pending_entity(name: str) -> Optional[_Deferred]:
     from ..entity.vehicle_entity import VehicleEntity  # noqa: PLC0415
 
     vehicle = find_vehicle_entity(name)
-    if isinstance(vehicle, VehicleEntity) and vehicle.pending:
-        return vehicle
+    if isinstance(vehicle, VehicleEntity):
+        return vehicle if vehicle.pending else None
     pedestrian = find_pedestrian_entity(name)
-    if isinstance(pedestrian, PedestrianEntity) and pedestrian.pending:
+    if pedestrian is not None and pedestrian.pending:
         return pedestrian
     return None
 

@@ -248,17 +248,24 @@ class BackendDriven(DrivenEntity):
         return True
 
     def release_from_traffic(self, world: "carla.World") -> None:
-        """Stop the backend driving this vehicle; the caller drives it now."""
+        """Stop the backend driving this vehicle; the caller drives it now.
+        Nothing for one declared but not spawned yet (``pending``): no
+        backend has it until it enters (:meth:`enter_traffic`)."""
+        if getattr(self, "pending", False):
+            return
         entity: DrivenEntity = self
         self._resolve_backend().release(entity, world)
 
     def enter_traffic(self, world: "carla.World") -> None:
-        """Tell the backend this vehicle, declared but not spawned until now
-        (``pending``), has its actor: kept off autopilot as one spawned
-        hidden is (:meth:`release_from_traffic`), then taken note of
+        """Hand this vehicle, declared but not spawned until now
+        (``pending``), to the backend now that it has its actor: adopted
+        (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.adopt`),
+        kept off autopilot as one spawned hidden is (:meth:`release_from_traffic`),
+        and told it is there
         (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.entered`)."""
         entity: DrivenEntity = self
         backend = self._resolve_backend()
+        backend.adopt(entity)
         backend.release(entity, world)
         backend.entered(entity, world)
 

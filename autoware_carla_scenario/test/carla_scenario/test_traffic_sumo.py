@@ -6429,7 +6429,7 @@ def test_a_vehicle_declared_but_not_spawned_joins_sumo_when_it_enters(
     entity = _Entity(None, "late")  # type: ignore[arg-type]
     entity.pending = True  # type: ignore[attr-defined]
     try:
-        backend.adopt(entity)
+        # Not adopted until it enters (enter_traffic), its orders kept.
         backend.set_desired_speed(entity, world, 18.0)
         backend.tick(world, 0.0)
         assert backend._id_of(entity) is None
@@ -6439,6 +6439,7 @@ def test_a_vehicle_declared_but_not_spawned_joins_sumo_when_it_enters(
         world.actors.append(late)
         entity.actor = late
         entity.pending = False  # type: ignore[attr-defined]
+        backend.adopt(entity)
         backend.entered(entity, world)
         assert late.id in backend._parked
         for i in range(60):

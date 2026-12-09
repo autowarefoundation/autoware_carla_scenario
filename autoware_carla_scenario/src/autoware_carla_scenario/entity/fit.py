@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from ..utils.vehicles import is_emergency_vehicle_type
 
@@ -46,10 +46,11 @@ FIT_EXCLUDED = ("*firetruck*", "*ambulance*", "*cop*", "*police*")
 #: Where a candidate is spawned to read its box: far below any map.
 _OUT_OF_SIGHT = (0.0, 0.0, -2000.0)
 
-#: The boxes read, by the world's id: ``{blueprint: (length, width)}``.
+#: The candidates' boxes, by the world's id: ``{blueprint: (length, width)}``.
 _SIZES: dict[int, dict[str, tuple[float, float]]] = {}
-#: The boxes :func:`blueprint_sizes` read, by the world's id, any blueprint.
-_READ: dict[int, dict[str, tuple[float, float]]] = {}
+#: Every box read (:func:`vehicle_sizes`, :func:`blueprint_sizes`), by the
+#: world's id, any blueprint.
+_BOXES: dict[int, dict[str, tuple[float, float]]] = {}
 
 
 def _candidate(blueprint: carla.ActorBlueprint) -> bool:
@@ -85,51 +86,21 @@ def vehicle_sizes(world: carla.World) -> dict[str, tuple[float, float]]:
     known = _SIZES.get(key)
     if known is not None:
         return known
-    import typesafe_carla.carla as carla  # noqa: PLC0415
+    candidates = [
+        blueprint
+        for blueprint in world.get_blueprint_library().filter("vehicle.*")
+        if _candidate(blueprint)
+    ]
 
-    from ..constants import BUMPER_PROBE_ROLE_NAME  # noqa: PLC0415
-    from ..placement import _destroy_probes  # noqa: PLC0415
+    def keep(sizes: dict[str, tuple[float, float]]) -> None:
+        _SIZES[key] = sizes
+        logger.info("vehicle sizes: read the boxes of %d vehicles", len(sizes))
 
-    sizes: dict[str, tuple[float, float]] = {}
-    probes: list[carla.Actor] = []
-    x, y, z = _OUT_OF_SIGHT
-    try:
-        for n, blueprint in enumerate(
-            world.get_blueprint_library().filter("vehicle.*")
-        ):
-            if not _candidate(blueprint):
-                continue
-            if blueprint.has_attribute("role_name"):
-                blueprint.set_attribute("role_name", BUMPER_PROBE_ROLE_NAME)
-            spot = carla.Transform(carla.Location(x=x + 20.0 * n, y=y, z=z))
-            actor = world.try_spawn_actor(blueprint, spot)
-            if actor is None:
-                logger.warning(
-                    "vehicle sizes: could not spawn %s to read its box", blueprint.id
-                )
-                continue
-            probe: carla.Actor = actor
-            probes.append(probe)
-            extent = probe.bounding_box.extent
-            sizes[blueprint.id] = (2.0 * float(extent.x), 2.0 * float(extent.y))
-    except Exception:
-        # The error being raised is the one to report; the probes spawned so
-        # far are destroyed as far as they can be.
-        try:
-            _destroy_probes(world, probes, "vehicle_sizes()")
-        except Exception:
-            pass
-        raise
-    # Kept before the probes go: a probe left behind fails this setup, and
-    # the next one does not spawn them all again.
-    _SIZES[key] = sizes
-    logger.info("vehicle sizes: read the boxes of %d vehicles", len(sizes))
-    _destroy_probes(world, probes, "vehicle_sizes()")
-    return sizes
+    return _probe_boxes(world, candidates, 0.0, "vehicle_sizes()", keep)
 
 
 def blueprint_sizes(
-    world: carla.World, blueprint_ids: "list[str]"
+    world: carla.World, blueprint_ids: list[str]
 ) -> dict[str, tuple[float, float]]:
     """``{blueprint: (length, width)}`` (m) of each of *blueprint_ids* (a
     vehicle's or a walker's), read as :func:`vehicle_sizes` reads them: each
@@ -146,52 +117,74 @@ def blueprint_sizes(
     Raises:
         RuntimeError: When a probe cannot be destroyed even after the tick.
     """
-    key = int(world.id)
-    known = _READ.setdefault(key, {})
-    measured = _SIZES.get(key, {})
-    for name in blueprint_ids:
-        if name not in known and name in measured:
-            known[name] = measured[name]
+    known = _BOXES.get(int(world.id), {})
     wanted = sorted({name for name in blueprint_ids if name not in known})
-    if len(wanted) == 0:
-        return {name: known[name] for name in blueprint_ids if name in known}
+    if len(wanted) > 0:
+        library = world.get_blueprint_library()
+        blueprints = []
+        for name in wanted:
+            try:
+                blueprints.append(library.find(name))
+            except (IndexError, RuntimeError):
+                logger.warning("blueprint sizes: this server has no %s", name)
+        # A row clear of vehicle_sizes()'s.
+        _probe_boxes(world, blueprints, 50.0, "blueprint_sizes()", lambda _: None)
+        known = _BOXES.get(int(world.id), {})
+    return {name: known[name] for name in blueprint_ids if name in known}
+
+
+def _probe_boxes(
+    world: carla.World,
+    blueprints: list[carla.ActorBlueprint],
+    row_y: float,
+    what: str,
+    keep: Callable[[dict[str, tuple[float, float]]], None],
+) -> dict[str, tuple[float, float]]:
+    """``{blueprint: (length, width)}`` of *blueprints*, each spawned out of
+    sight in a row at *row_y* to read its box (noted in :data:`_BOXES`),
+    handed to *keep* before the world is ticked once and every probe
+    destroyed (:func:`vehicle_sizes`); *what* names the caller.
+
+    Raises:
+        RuntimeError: When a probe cannot be destroyed even after the tick.
+    """
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
     from ..constants import BUMPER_PROBE_ROLE_NAME  # noqa: PLC0415
     from ..placement import _destroy_probes  # noqa: PLC0415
 
-    library = world.get_blueprint_library()
+    sizes: dict[str, tuple[float, float]] = {}
     probes: list[carla.Actor] = []
     x, y, z = _OUT_OF_SIGHT
     try:
-        for n, name in enumerate(wanted):
-            try:
-                blueprint = library.find(name)
-            except (IndexError, RuntimeError):
-                logger.warning("blueprint sizes: this server has no %s", name)
-                continue
+        for n, blueprint in enumerate(blueprints):
             if blueprint.has_attribute("role_name"):
                 blueprint.set_attribute("role_name", BUMPER_PROBE_ROLE_NAME)
-            # Clear of vehicle_sizes()'s row, should both run on one tick.
-            spot = carla.Transform(carla.Location(x=x + 20.0 * n, y=y + 50.0, z=z))
+            spot = carla.Transform(carla.Location(x=x + 20.0 * n, y=y + row_y, z=z))
             actor = world.try_spawn_actor(blueprint, spot)
             if actor is None:
                 logger.warning(
-                    "blueprint sizes: could not spawn %s to read its box", name
+                    "%s: could not spawn %s to read its box", what, blueprint.id
                 )
                 continue
             probe: carla.Actor = actor
             probes.append(probe)
             extent = probe.bounding_box.extent
-            known[name] = (2.0 * float(extent.x), 2.0 * float(extent.y))
+            sizes[blueprint.id] = (2.0 * float(extent.x), 2.0 * float(extent.y))
     except Exception:
+        # The error being raised is the one to report; the probes spawned so
+        # far are destroyed as far as they can be.
         try:
-            _destroy_probes(world, probes, "blueprint_sizes()")
+            _destroy_probes(world, probes, what)
         except Exception:
             pass
         raise
-    _destroy_probes(world, probes, "blueprint_sizes()")
-    return {name: known[name] for name in blueprint_ids if name in known}
+    # Kept before the probes go: a probe left behind fails this setup, and
+    # the next one does not spawn them all again.
+    _BOXES.setdefault(int(world.id), {}).update(sizes)
+    keep(sizes)
+    _destroy_probes(world, probes, what)
+    return sizes
 
 
 def fitted_vehicle(world: carla.World, length: float, width: float) -> Optional[str]:

@@ -149,9 +149,7 @@ def despawn_entity(
     vehicle = find_vehicle_entity(name)
     if vehicle is not None:
         actor = cast("Optional[carla.Actor]", getattr(vehicle, "actor", None))
-        # One declared but not spawned yet (pending) has nothing to let go of.
-        if actor is not None:
-            vehicle.release_from_traffic(world)
+        vehicle.release_from_traffic(world)
         _forget(actor)
         # BackendDriven, the mixin, declares no destroy(); the entities it
         # is mixed into do (docs/typecheck.md).
@@ -167,8 +165,7 @@ def despawn_entity(
                 logger.warning("%s: '%s' is not in the world", label, name)
             return None
         actor = pedestrian.actor
-        if actor is not None:
-            pedestrian.release_from_traffic(world)
+        pedestrian.release_from_traffic(world)
         _forget(actor)
         try:
             pedestrian.destroy()

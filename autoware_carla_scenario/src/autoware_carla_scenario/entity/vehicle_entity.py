@@ -19,6 +19,7 @@ from ..seed import check_whole_number
 from ..traffic.base import DrivenEntity
 from ..traffic.driven import BackendDriven
 from ..utils.vehicles import is_emergency_vehicle_type, set_siren_lights
+from ._deferred import Deferrable
 from ._spawn import SpawnLocation, SpawnPointIndex, SpawnTransform, spawn_vehicle_actor
 
 #: Module-level flag set by :class:`~autoware_carla_scenario.scenario_runner.ScenarioRunner`
@@ -182,7 +183,7 @@ def _check_non_negative_finite(name: str, value: float) -> None:
         raise ValueError(f"{name} must be finite and at least 0, got {value}")
 
 
-class VehicleEntity(BackendDriven):
+class VehicleEntity(BackendDriven, Deferrable):
     """Manages the lifecycle of an NPC vehicle actor in CARLA.
 
     This class handles spawning, destroying, and providing access to an NPC
@@ -211,13 +212,6 @@ class VehicleEntity(BackendDriven):
         #: The id of the actor a traffic backend took out of the world, until
         #: it brings the vehicle back (:meth:`_replace_actor`).
         self._left_as: Optional[int] = None
-        #: Declared but not spawned yet, until :meth:`spawn_deferred`.
-        self._pending = False
-        #: Where :meth:`spawn_deferred` is spawning it, while it does.
-        self._late_at: Optional["carla.Transform"] = None
-        #: Its box's ``(length, width)`` (m) while pending, read before the
-        #: clock started (:func:`~.fit.blueprint_sizes`); ``None`` unknown.
-        self.deferred_size: Optional[tuple[float, float]] = None
 
     # ------------------------------------------------------------------
     # Properties
@@ -243,13 +237,6 @@ class VehicleEntity(BackendDriven):
         """Return the underlying CARLA actor, or ``None`` if not spawned."""
         return self._vehicle
 
-    @property
-    def pending(self) -> bool:
-        """Whether it is declared but not spawned yet (:meth:`defer`): in
-        the scenario, with no place and no actor in CARLA until a spawn
-        brings it in (:meth:`spawn_deferred`)."""
-        return self._pending and self._vehicle is None
-
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -259,37 +246,9 @@ class VehicleEntity(BackendDriven):
         config that names none), kept in its config from then on."""
         return self._config.vehicle_type
 
-    def defer(self, world: "carla.World") -> str:
-        """Declare it without spawning it: it has no place and no actor
-        until :meth:`spawn_deferred` (a spawn action) puts one in the world,
-        which it may do after the warm-up.  An actor it holds is destroyed.
-
-        Returns:
-            The blueprint it will spawn as, chosen now, so its box can be
-            read before the clock starts (:func:`~.fit.blueprint_sizes`).
-
-        Raises:
-            ValueError: If the world has no blueprint of its kind.
-        """
-        if self._vehicle is not None:
-            self.destroy()
+    def _choose_blueprint(self, world: "carla.World") -> str:
         self._config.vehicle_type = self._resolve_type(world)
-        self._pending = True
         return self._config.vehicle_type
-
-    def spawn_deferred(
-        self, world: "carla.World", transform: "carla.Transform"
-    ) -> Optional["carla.Actor"]:
-        """Spawn a pending entity (:meth:`defer`) at *transform*, now --
-        after the warm-up too -- as :meth:`spawn` spawns it, with no retry;
-        ``None`` when CARLA refuses the place (it stays pending)."""
-        self._late_at = transform
-        try:
-            return self.spawn(world)
-        except RuntimeError:
-            return None
-        finally:
-            self._late_at = None
 
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the NPC vehicle in the CARLA world.
@@ -525,7 +484,8 @@ class MotorcycleEntity(VehicleEntity):
             ValueError: If the world has no motorcycle, or the configured
                 blueprint is not one (:func:`resolve_motorcycle_type`).
         """
-        self._config.vehicle_type = self._resolve_type(world)
+        if self._late_at is None:  # chosen when it was deferred
+            self._config.vehicle_type = self._resolve_type(world)
         return super().spawn(world)
 
 
@@ -634,7 +594,8 @@ class BicycleEntity(VehicleEntity):
             ValueError: If the world has no bicycle, or the configured
                 blueprint is not one (:func:`resolve_bicycle_type`).
         """
-        self._config.vehicle_type = self._resolve_type(world)
+        if self._late_at is None:  # chosen when it was deferred
+            self._config.vehicle_type = self._resolve_type(world)
         return super().spawn(world)
 
 
@@ -791,7 +752,8 @@ class EmergencyVehicleEntity(VehicleEntity):
                 configured blueprint is not one
                 (:func:`resolve_emergency_vehicle_type`).
         """
-        self._config.vehicle_type = self._resolve_type(world)
+        if self._late_at is None:  # chosen when it was deferred
+            self._config.vehicle_type = self._resolve_type(world)
         actor = super().spawn(world)
         if self._emergency:
             set_siren_lights(actor, True)

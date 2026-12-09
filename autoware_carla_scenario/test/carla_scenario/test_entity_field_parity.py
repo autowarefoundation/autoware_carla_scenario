@@ -93,11 +93,8 @@ def _built(document: ScenarioDocument) -> dict[str, Any]:
     """What the runtime builds for every entity other than the ego, as the
     fields of each one's config, and whether it is spawned at setup or only
     when a Spawn action brings it in."""
-    from autoware_carla_scenario import declarative
-
     later = {
-        entity.id: declarative._spawned_later(entity)
-        for entity in compile_document(document).npcs
+        entity.id: entity.spawn.hidden for entity in compile_document(document).npcs
     }
     return {
         entity_id: {
