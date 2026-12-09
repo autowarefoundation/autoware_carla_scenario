@@ -312,7 +312,8 @@ def construction_zones(
     buffer = settings.buffer_zone_length
     taper_out = settings.taper_length_out
     needed = taper_in + buffer + taper_out
-    if needed > end - start:
+    shortened = needed > end - start
+    if shortened:
         # No room for a work zone: the rest shortened to fit (#2263).
         share = (end - start) / needed
         taper_in *= share
@@ -321,8 +322,11 @@ def construction_zones(
     buffer_start = start + taper_in
     taper_out_start = end - taper_out
     # The buffer ends where the exit taper starts in a shortened zone, which
-    # the sum's rounding could otherwise put a hair after it.
-    work_start = min(buffer_start + buffer, taper_out_start)
+    # the sum's rounding could otherwise put a hair before or after it: no
+    # sliver of a work zone between them (#3177).
+    work_start = (
+        taper_out_start if shortened else min(buffer_start + buffer, taper_out_start)
+    )
     if taper_in > 0.0:
         zones.append(("taper_in", start, buffer_start))
     if buffer > 0.0 and work_start > buffer_start:

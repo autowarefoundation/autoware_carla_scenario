@@ -96,6 +96,22 @@ def test_a_zone_shorter_than_its_tapers_and_buffer_does_not_overlap_itself(
     assert start <= min(placed) and max(placed) < end
 
 
+@pytest.mark.parametrize("length", range(1, 100))
+def test_no_length_of_a_short_zone_leaves_a_sliver_of_work_zone(length: int) -> None:
+    """The rounding of the shortened buffer's end and exit taper's start put
+    a work zone of 1e-14 m between them, and a cone on the exit taper's
+    first (#3177)."""
+    end = 100.0 + length
+    zones = construction_zones(100.0, end)
+    assert "work" not in [z for z, _, _ in zones]
+    placed = [
+        (o.s, o.t) for o in construction_layout(100.0, end, 3.5) if o.kind != SIGN
+    ]
+    for i, (s, t) in enumerate(placed):
+        for other_s, other_t in placed[i + 1 :]:
+            assert abs(s - other_s) > 1e-6 or abs(t - other_t) > 1e-6
+
+
 def test_a_zone_exactly_as_long_as_its_tapers_and_buffer_keeps_them() -> None:
     assert construction_zones(100.0, 200.0)[1:4] == [
         ("taper_in", 100.0, 160.0),
