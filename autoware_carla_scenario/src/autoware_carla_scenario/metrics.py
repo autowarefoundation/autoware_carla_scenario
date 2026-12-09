@@ -57,6 +57,16 @@ heading, in heading, and how old it is.  Like the weight, the replay of a
 run's frames publishes them, from the estimates the run recorded
 (:mod:`autoware_carla_scenario.ego_localization`).
 
+Five more are AlpaSim's own and read how the ego kept to the route it was
+expected to drive (:data:`ROUTE_METRICS`): how far along it the ego got
+(:data:`PROGRESS`, :data:`PROGRESS_REL`), how far from it the ego strayed
+(:data:`DIST_TO_GT_TRAJECTORY`, :data:`DIST_TO_GT_LOCATION`) and how long it
+is (:data:`GT_DIST_TRAVELED_M`).  AlpaSim reads the route off the ego's logged
+drive; here the scenario gives it, as a
+:class:`~autoware_carla_scenario.reference_route.ReferenceRoute` handed to the
+condition that judges the metric.  Like the localization metrics, the replay
+of a run's frames publishes them.
+
 Fourteen read the criticality of the frame with TU Munich's CommonRoad tools:
 eleven CriMe measures (:data:`CRIME_TTC_S`, :data:`CRIME_HW_M`,
 :data:`CRIME_BTN`, :data:`CRIME_TTR_S`, ...), the area the ego can still reach by CommonRoad-Reach
@@ -67,9 +77,8 @@ of their own (:mod:`autoware_carla_scenario.commonroad`), on the frames a run
 recorded, once it is over (:mod:`autoware_carla_scenario.metric_batch`):
 :func:`read_metric` reads nothing of them off a live world.
 
-AlpaSim's metrics that need more than the world -- the logged ground-truth
-trajectory (``progress``, ``dist_to_gt_trajectory``, ``dist_to_gt_location``,
-``min_ade``), the driver's plan (``plan_deviation``, ``open_loop_collision``),
+AlpaSim's metrics that need more than the world and a route -- the driver's
+planned trajectories (``min_ade``), the driver's plan (``plan_deviation``, ``open_loop_collision``),
 its safety monitor (``safety_monitor_triggered``) or a camera image
 (``img_is_black``) -- are not metrics here; ``docs/metrics.md`` says why.
 """
@@ -125,6 +134,9 @@ __all__ = [
     "CRIME_TTC_S",
     "CRIME_TTR_S",
     "CRIME_WTTR_S",
+    "DIST_TO_GT_LOCATION",
+    "DIST_TO_GT_TRAJECTORY",
+    "GT_DIST_TRAVELED_M",
     "IMPACT_FACE",
     "IMPACT_FACE_FRONT",
     "IMPACT_FACE_LEFT",
@@ -147,9 +159,13 @@ __all__ = [
     "OFFROAD",
     "OFFROAD_OR_COLLISION",
     "OFFROAD_OR_COLLISION_AT_FAULT",
+    "PROGRESS",
+    "PROGRESS_REL",
     "REACH_DRIVABLE_AREA_M2",
     "REACH_DRIVABLE_AREA_SUM_M2",
     "RELATIVE_IMPACT_SPEED_KMH",
+    "ROUTE_METRICS",
+    "TIMED_ROUTE_METRICS",
     "SPEED_REDUCTION_KMH",
     "STEERING_REVERSALS",
     "TURN_INDICATOR_CHANGES",
@@ -241,6 +257,33 @@ LOCALIZATION_METRICS: tuple[str, str, str, str, str] = (
     LOCALIZATION_YAW_ERROR_DEG,
     LOCALIZATION_AGE_S,
 )
+#: AlpaSim's ``progress``: how far along the route the point of it nearest
+#: the ego is, as a fraction of the route's length (docs/metrics.md, "Route").
+PROGRESS = "progress"
+#: AlpaSim's ``progress_rel``: the same along the route so far, sampled at
+#: the run's frames up to this one; needs a timed route.
+PROGRESS_REL = "progress_rel"
+#: m: AlpaSim's ``dist_to_gt_trajectory``: from the ego to the nearest point
+#: of the route, whenever the route is there.
+DIST_TO_GT_TRAJECTORY = "dist_to_gt_trajectory"
+#: m: AlpaSim's ``dist_to_gt_location``: from the ego to where the route has
+#: it at the frame's time; needs a timed route.
+DIST_TO_GT_LOCATION = "dist_to_gt_location"
+#: m: AlpaSim's ``gt_dist_traveled_m``: the route's length, every frame.
+GT_DIST_TRAVELED_M = "gt_dist_traveled_m"
+#: The route metrics, read from the ego's recorded track against the route a
+#: condition gives once the run is over (:mod:`autoware_carla_scenario.metric_batch`).
+ROUTE_METRICS: tuple[str, str, str, str, str] = (
+    PROGRESS,
+    PROGRESS_REL,
+    DIST_TO_GT_TRAJECTORY,
+    DIST_TO_GT_LOCATION,
+    GT_DIST_TRAVELED_M,
+)
+#: Those of :data:`ROUTE_METRICS` that need the route to say when the ego is
+#: expected where (:attr:`ReferenceRoute.times_s
+#: <autoware_carla_scenario.reference_route.ReferenceRoute.times_s>`).
+TIMED_ROUTE_METRICS: tuple[str, str] = (PROGRESS_REL, DIST_TO_GT_LOCATION)
 #: What :data:`IMPACT_FACE` reads for a hit on the ego's front.
 IMPACT_FACE_FRONT = 1.0
 #: ... on its rear.
@@ -854,7 +897,8 @@ def _collision_at_fault(world: "carla.World") -> Optional[float]:
 
 #: The importance-sampling weight of the frame read, which the replay of a
 #: run's frames publishes every frame (:func:`set_importance_sampling_weight`),
-#: and the localization metrics' values, which it publishes under their keys;
+#: and the localization and route metrics' values, which it publishes under
+#: their keys;
 #: None outside one.  Published rather than read off the scenario, which this
 #: module, imported by everything that reads a metric, cannot import.
 _RUN: dict[str, Optional[float]] = {"weight": None}
@@ -872,8 +916,9 @@ def _importance_sampling_weight(world: "carla.World") -> Optional[float]:
     return _RUN["weight"]
 
 
-# The localization metrics read the frame's values the replay publishes into
-# _RUN under their keys (metric_batch), as the weight is; None outside one.
+# The localization and route metrics read the frame's values the replay
+# publishes into _RUN under their keys (metric_batch), as the weight is; None
+# outside one.
 
 
 def _published(key: str) -> Optional[float]:
@@ -899,6 +944,26 @@ def _localization_yaw_error_deg(world: "carla.World") -> Optional[float]:
 
 def _localization_age_s(world: "carla.World") -> Optional[float]:
     return _published(LOCALIZATION_AGE_S)
+
+
+def _progress(world: "carla.World") -> Optional[float]:
+    return _published(PROGRESS)
+
+
+def _progress_rel(world: "carla.World") -> Optional[float]:
+    return _published(PROGRESS_REL)
+
+
+def _dist_to_gt_trajectory(world: "carla.World") -> Optional[float]:
+    return _published(DIST_TO_GT_TRAJECTORY)
+
+
+def _dist_to_gt_location(world: "carla.World") -> Optional[float]:
+    return _published(DIST_TO_GT_LOCATION)
+
+
+def _gt_dist_traveled_m(world: "carla.World") -> Optional[float]:
+    return _published(GT_DIST_TRAVELED_M)
 
 
 class _Reversals:
@@ -2115,6 +2180,49 @@ BUILT_IN_METRICS: dict[str, Metric] = {
             text="How old the newest localization estimate is: the frame's "
             "simulated time less its stamp; unread before the first",
             aggregation="max",
+        ),
+        Metric(
+            PROGRESS,
+            _progress,
+            title="Route progress",
+            unit="ratio",
+            text="How far along the route the point of it nearest the ego "
+            "is, as a fraction of its length; needs a route",
+            aggregation="last",
+        ),
+        Metric(
+            PROGRESS_REL,
+            _progress_rel,
+            title="Route progress (so far)",
+            unit="ratio",
+            text="How far along the route so far the point of it nearest the "
+            "ego is, as a fraction of its length; needs a timed route",
+            aggregation="min",
+        ),
+        Metric(
+            DIST_TO_GT_TRAJECTORY,
+            _dist_to_gt_trajectory,
+            title="Distance to the route",
+            unit="m",
+            text="From the ego to the nearest point of the route; needs a " "route",
+            aggregation="max",
+        ),
+        Metric(
+            DIST_TO_GT_LOCATION,
+            _dist_to_gt_location,
+            title="Distance to the route's location",
+            unit="m",
+            text="From the ego to where the route has it at the frame's "
+            "time; needs a timed route",
+            aggregation="max",
+        ),
+        Metric(
+            GT_DIST_TRAVELED_M,
+            _gt_dist_traveled_m,
+            title="Route length",
+            unit="m",
+            text="The route's length; needs a route",
+            aggregation="last",
         ),
         Metric(
             CRIME_TTC_S,

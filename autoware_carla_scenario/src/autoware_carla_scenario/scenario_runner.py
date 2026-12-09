@@ -525,11 +525,12 @@ def _judge_metrics(
             metric that read nothing does not pass the run.
         ~autoware_carla_scenario.metric_batch.MetricEvaluationError: Any
             other metric judged raised in every frame evaluated, for the same
-            reason.
+            reason; or the route the route metrics read cannot be placed on
+            the run's map.
     """
     if recorder is None:
         return result
-    from .metric_batch import evaluate_metrics  # noqa: PLC0415
+    from .metric_batch import MetricEvaluationError, evaluate_metrics  # noqa: PLC0415
 
     from .commonroad.session import (  # noqa: PLC0415
         HEAVY_METRICS_ENV,
@@ -590,7 +591,17 @@ def _judge_metrics(
         len(recorder.frames),
         ", ".join(sorted(set(keys))),
     )
-    series = evaluate_metrics(recorder.frames, run_carla_map(world), keys)
+    # The route a route metric reads, placed on the run's map (still loaded)
+    # when it was given in the map frame.
+    route = scenario.reference_route()
+    try:
+        placed = None if route is None else route.resolve()
+    except ValueError as error:
+        raise MetricEvaluationError(
+            f"the reference route of the route metrics cannot be placed on the "
+            f"run's map: {error}"
+        ) from error
+    series = evaluate_metrics(recorder.frames, run_carla_map(world), keys, placed)
     if trajectory is not None:
         _record_metrics(trajectory, recorder.frames, series, judged)
     # The run's end, in the frames' time base: a metric sampled less often

@@ -6,7 +6,13 @@ import math
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..failure import FailureCategory
-from ..metrics import _FAILURE_CATEGORIES, BUILT_IN_METRICS
+from ..metrics import (
+    _FAILURE_CATEGORIES,
+    BUILT_IN_METRICS,
+    ROUTE_METRICS,
+    TIMED_ROUTE_METRICS,
+)
+from ..reference_route import RouteInput
 from .base import BaseCondition, ScenarioResult
 from .comparison import ComparisonRule, ScalarComparisonRule
 
@@ -56,6 +62,20 @@ class MetricCondition(BaseCondition):
     an AND or an OR refuses one (*max_ng_seconds* is how long it must hold),
     and so does ``register_pass_condition``.
 
+    A route metric (:data:`~autoware_carla_scenario.metrics.ROUTE_METRICS`:
+    ``progress``, ``dist_to_gt_trajectory``, ...) reads the ego against the
+    route it was expected to drive, which the condition is given as
+    *reference*: AlpaSim's logged ground truth.  The conditions of one
+    scenario judge the ego against one route (``register_fail_condition``
+    refuses another)::
+
+        route = ReferenceRoute([(0.0, 0.0), (50.0, 0.0), (80.0, 30.0)],
+                               times_s=[0.0, 5.0, 9.0])
+        scenario.register_fail_condition(
+            MetricCondition(DIST_TO_GT_TRAJECTORY, ComparisonRule.GREATER_THAN,
+                            1.5, reference=route, label="left the route")
+        )
+
     Args:
         metric: The metric's key, e.g.
             :data:`~autoware_carla_scenario.metrics.OFFROAD`.
@@ -67,10 +87,21 @@ class MetricCondition(BaseCondition):
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         max_ng_seconds: How long, in total, the metric may be NG before the run
             fails (simulated seconds, ``>= 0``).
+        reference: The route a route metric reads the ego against, in
+            CARLA's world frame (a
+            :class:`~autoware_carla_scenario.reference_route.ReferenceRoute`)
+            or in Autoware's ``map`` frame (a
+            :class:`~autoware_carla_scenario.reference_route.MapRoute`, placed
+            on the run's map once it is over); a timed one for
+            ``progress_rel`` and ``dist_to_gt_location``.  ``None`` for every
+            other metric.
 
     Raises:
         ValueError: If *metric* is not a built-in metric's key, or
-            *tolerance* or *max_ng_seconds* is negative.
+            *tolerance* or *max_ng_seconds* is negative, or a route metric is
+            given no *reference* (or ``progress_rel`` or
+            ``dist_to_gt_location`` one that is not timed), or another metric
+            is given one.
     """
 
     #: What tells the runner, and the conditions that wrap others, that this
@@ -82,6 +113,7 @@ class MetricCondition(BaseCondition):
     _unit: str
     _comparison: ScalarComparisonRule
     _max_ng_seconds: float
+    _reference: Optional[RouteInput]
     _judgement: dict[str, float]
     _not_judged: str
 
@@ -94,6 +126,7 @@ class MetricCondition(BaseCondition):
         *,
         max_ng_seconds: float = 0.0,
         label: str,
+        reference: Optional[RouteInput] = None,
     ) -> None:
         super().__init__(label=label)
         if metric not in BUILT_IN_METRICS:
@@ -103,12 +136,29 @@ class MetricCondition(BaseCondition):
             )
         if not math.isfinite(max_ng_seconds) or max_ng_seconds < 0:
             raise ValueError("max_ng_seconds must be non-negative and finite")
+        if metric in ROUTE_METRICS:
+            if reference is None:
+                raise ValueError(
+                    f"MetricCondition: {metric!r} is a route metric: give the "
+                    "route it reads the ego against as reference"
+                )
+            if metric in TIMED_ROUTE_METRICS and not reference.timed:
+                raise ValueError(
+                    f"MetricCondition: {metric!r} needs a timed route: give "
+                    "the reference times_s"
+                )
+        elif reference is not None:
+            raise ValueError(
+                f"MetricCondition: {metric!r} is not a route metric and reads "
+                "no reference"
+            )
         self._metric = metric
         self._unit = BUILT_IN_METRICS[metric].unit
         self._comparison = ScalarComparisonRule(
             field=metric, rule=rule, value=value, tolerance=tolerance
         )
         self._max_ng_seconds = float(max_ng_seconds)
+        self._reference = reference
         self._judgement = {}
         self._not_judged = ""
 
@@ -121,6 +171,12 @@ class MetricCondition(BaseCondition):
     def max_ng_seconds(self) -> float:
         """How long the metric may be NG before the run fails."""
         return self._max_ng_seconds
+
+    @property
+    def reference(self) -> Optional[RouteInput]:
+        """The route a route metric reads the ego against; ``None`` for
+        another metric."""
+        return self._reference
 
     def failure_category(self) -> Optional[FailureCategory]:
         """What the metric reads: a collision metric

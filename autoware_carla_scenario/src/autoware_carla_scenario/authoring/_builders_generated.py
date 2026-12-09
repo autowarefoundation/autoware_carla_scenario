@@ -959,9 +959,18 @@ def build_metric_condition(
 ) -> "BaseCondition":
     """Build a :class:`MetricCondition`."""
     from ..conditions import MetricCondition  # noqa: PLC0415
+    from ..reference_route import authored_reference_route  # noqa: PLC0415
     from ..conditions import ComparisonRule  # noqa: PLC0415
 
     params = compiled.params
+    reference = authored_reference_route(
+        route_source=str(params["route_source"]),
+        vertices=params["route_vertices"],
+        lanelet_ids=params["route_lanelet_ids"],
+        speed_kmh=params["route_speed_kmh"],
+        start_s=params["route_start_s"],
+        lateral_offset_m=params["route_lateral_offset_m"],
+    )
     return MetricCondition(
         metric=str(params["metric"]),
         rule=ComparisonRule[str(params["rule"]).upper()],
@@ -969,6 +978,7 @@ def build_metric_condition(
         tolerance=params["tolerance"],
         max_ng_seconds=params["max_ng_seconds"],
         label=compiled.label,
+        reference=reference,
     )
 
 
