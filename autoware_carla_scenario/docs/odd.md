@@ -1301,8 +1301,9 @@ its own `EnvironmentAction`, with numbers -- worked out from conditions with
 `EnvironmentAction(**resolve_environment({"rainfall_rate_mm_h": 5.0}))`.
 The action takes everything `resolve_environment` hands back: the
 `time_of_day` and `visibility_quantile` it passes through are checked and
-not applied (the sun renders the time of day, and `visibility_m` is the
-visibility they lead to).
+not applied to CARLA (the sun renders the time of day, and `visibility_m`
+is the visibility they lead to); the time of day is read again where the
+visibility is merged with the run's (below).
 
 `resolve_environment` reads no run state: it works out what the conditions
 it is given lead to, alone. An action that runs during the run merges them

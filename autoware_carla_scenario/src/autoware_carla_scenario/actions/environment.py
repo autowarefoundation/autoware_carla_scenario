@@ -1027,7 +1027,7 @@ class EnvironmentAction(BaseAction):
         if sky is not None:
             labels["cloud_cover"] = sky
         if self._time_of_day is not None:
-            labels["time_of_day"] = str(self._time_of_day)
+            labels["time_of_day"] = self._time_of_day
         run_labels: dict[str, str] = {
             "time_of_day": time_of_day_level(
                 float(weather.sun_altitude_angle), float(weather.sun_azimuth_angle)
