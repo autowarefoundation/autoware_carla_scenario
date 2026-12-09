@@ -83,24 +83,54 @@ def _string_prefix_length(text: str, start: int) -> int:
     return 0
 
 
-def _value_end(text: str, start: int) -> int:
+def _closing_quote(
+    text: str, quote: str, first: int, scans: dict[str, tuple[int, int]] | None
+) -> int:
+    """Where the closing *quote* of the string whose first character is at
+    *first* of *text* is, or ``len(text)`` when it has none (:func:`_value_end`).
+
+    *scans*, when given, keeps each quote's last scan of *text* as ``(from,
+    to)``, and answers from it when it covers *first*: in linear time over
+    the scans of one text, not again to the end for each of many unclosed
+    strings (#3103).  A scan from an earlier character reads every
+    character from *first* on as a scan from *first* does -- the quote
+    before *first* escapes nothing -- so the first closing quote both find
+    at or after *first* is the same."""
+    if scans is not None:
+        scanned = scans.get(quote)
+        if scanned is not None and scanned[0] <= first <= scanned[1]:
+            return scanned[1]
+    n = len(text)
+    closing = n
+    i = first
+    while i < n:
+        if text[i] == "\\":
+            i += 1
+        elif text[i] == quote and (i + 1 == n or text[i + 1] in ",}]) \t\n"):
+            closing = i
+            break
+        i += 1
+    if scans is not None:
+        scans[quote] = (first, closing)
+    return closing
+
+
+def _value_end(
+    text: str, start: int, scans: dict[str, tuple[int, int]] | None = None
+) -> int:
     """Where the value that starts at *start* of a ``repr()`` text ends: a
     quoted string, prefixed or not (``b'...'``, :func:`_string_prefix_length`),
     at its closing quote; anything else -- a number, ``None``,
     ``Inner(a='b')``, ``{...}``, ``[...]`` -- at the next ``,``, closing
     bracket, quote or white space outside the brackets it opens (the quotes
-    inside those skipped)."""
+    inside those skipped).  *scans*, shared by the calls on one text, keeps
+    the search for closing quotes linear (:func:`_closing_quote`)."""
     n = len(text)
     opening = start + _string_prefix_length(text, start)
     if opening < n and text[opening] in "'\"":
-        quote = text[opening]
-        i = opening + 1
-        while i < n:
-            if text[i] == "\\":
-                i += 1
-            elif text[i] == quote and (i + 1 == n or text[i + 1] in ",}]) \t\n"):
-                return i + 1
-            i += 1
+        closing = _closing_quote(text, text[opening], opening + 1, scans)
+        if closing < n:
+            return closing + 1
         # Unclosed (a quote in it, or cut short by the SDK): to the next
         # ``, `` rather than eat the pairs after it.
         boundary = text.find(", ", start)
@@ -261,6 +291,7 @@ def _scrub_text(text: str, whole: bool = False) -> str:
     if "=" not in text and ":" not in text:
         return text
     pairs: list[tuple[int, int]] = []
+    scans: dict[str, tuple[int, int]] = {}
     pos = 0
     for match in _REPR_NAME.finditer(text):
         if match.start() < pos:
@@ -268,7 +299,7 @@ def _scrub_text(text: str, whole: bool = False) -> str:
         name = match.group(2) or match.group(3)
         if not _name_is_secret(name):
             continue
-        end = _value_end(text, match.end())
+        end = _value_end(text, match.end(), scans)
         pairs.append((match.end(), end))
         pos = end
     keys: list[tuple[int, int]] = []
