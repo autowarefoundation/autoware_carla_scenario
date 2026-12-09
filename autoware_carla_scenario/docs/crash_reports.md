@@ -272,13 +272,18 @@ The rule applies to:
   named like a secret, such as a logged `db.password=...` of a sweep case.
   A secret value that opens a quote and leaves it open at the end of its
   line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
-  dict-valued override's `{private_key:'-----BEGIN ...`) goes on to the line
-  of its closing quote (one before a `,`, a closing bracket, a blank or the
-  end): those lines are left out, and the lines after them kept. Only the
-  next such quote on a later line, and only a quote in the secret's own
-  value, is taken: when that next quote closes no string (it is escaped, or
-  not before a `,`, a closing bracket, a blank or the end), or there is
-  none, the value ends with its line and no line is left out (#3105);
+  dict-valued override's `{private_key:'-----BEGIN ...`; for an override,
+  only a quote in the secret key's own value) goes on to a later line only
+  when all of these hold: every line between is a key or base64 line
+  (blanks around it, then only `A-Z a-z 0-9 + / = _ -`) or a PEM armour line
+  (`-----BEGIN ` or `-----END `, then upper-case letters, digits and spaces,
+  then `-----`); the line it closes on is
+  such a line followed by the same quote and then only `,`, closing
+  brackets and blanks; and the lines between and it are 200 or fewer. Then
+  those lines are left out, and the lines after them kept. Otherwise the value ends
+  with its line, as before, and no line is left out: a log line or a
+  traceback frame, with words or other punctuation in it, never goes with
+  it (#3105);
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` (a config that holds none is written as composed).
 

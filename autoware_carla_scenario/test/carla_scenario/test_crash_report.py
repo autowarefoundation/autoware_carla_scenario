@@ -2153,17 +2153,23 @@ def test_many_unclosed_quoted_values_are_scrubbed_in_linear_time(pair: str) -> N
 #: A PEM key, the secret value that spans lines (#3105).
 _PEM = "-----BEGIN KEY-----\nMIIEpSECRETBODY\n-----END KEY-----"
 
+#: A base64 token wrapped over lines.
+_BASE64 = "c2VjcmV0SECRETdG9r\n  ZW4gYm9keSBsaW5l\nEND+KEY/w=="
+
 
 @pytest.mark.parametrize(
     ("logged", "kept"),
     [
         # A Hydra dict key's quoted value: arguments filtered it whole.
         (f"overrides: +db={{user:root,private_key:'{_PEM}'}}", "overrides: +db={user:root,private_key:[Filtered]"),
-        (f'run +db={{password:"{_PEM}",port:1}} done', "run +db={password:[Filtered]"),
+        (f'run +db={{port:1,password:"{_PEM}"}}', "run +db={port:1,password:[Filtered]"),
         (f"run +db={{password:[x,'{_PEM}']}}", "run +db={password:[Filtered]"),
         # An override quoted as shlex.join writes it, and a `name: '...'`.
-        (f"argv: run 'db.password={_PEM}' seed=3", "argv: run 'db.password=[Filtered]"),
+        (f"argv: run 'db.password={_PEM}'", "argv: run 'db.password=[Filtered]"),
         (f"private_key: '{_PEM}'", "private_key: [Filtered]"),
+        # A base64 token wrapped over lines.
+        (f'api_token: "{_BASE64}",', "api_token: [Filtered]"),
+        (f"+cloud={{api_token:'{_BASE64}'}}", "+cloud={api_token:[Filtered]"),
     ],
 )  # fmt: skip
 def test_a_secret_value_that_spans_lines_is_filtered_to_its_closing_quote(
@@ -2191,32 +2197,60 @@ def test_a_quote_never_closed_keeps_the_lines_after_its_own() -> None:
     assert crash_report._scrub_log_text("token: 'a\nb\n") == "token: [Filtered]\nb\n"
 
 
+#: Log lines a secret value left open on its line ran on over, to an
+#: unrelated quote (#3105): each holds one.
+_QUOTED_LOG_LINES = [
+    "    cmd = ' '.join(args)",
+    "    row = ','.join(fields)",
+    "INFO wiping the users' data",
+    "INFO split on ','",
+    "INFO greeted Bob' ok",
+    "INFO quoted ' here",
+    "    print(a, sep=',')",
+]
+
+
 @pytest.mark.parametrize(
-    "text",
+    ("first", "kept"),
     [
-        # The next `"` is a File line's, before `/`: it closes nothing.
-        'session: "abc\nTraceback (most recent call last):\n'
-        '  File "/a/b.py", line 10, in f\n    g()\nRuntimeError: boom\n',
-        # The next `'` is 2000 lines on, and opens a string.
-        "token: 'abc\n"
-        + "".join(f"line {i} ok\n" for i in range(2000))
-        + "ValueError('bad value')\nafter\n",
-        # `'it` is the quote of `comment`, no secret: its value is not read.
-        "+db={password:'p',comment:'it\nA\nB\nKeyError: 'x'\nafter\n",
+        ("INFO overrides: token: 'abc", "INFO overrides: token: [Filtered]"),
+        ('session: "abc', "session: [Filtered]"),
+        ("+db={password:'abc", "+db={password:[Filtered]"),
+        ("+db={password:'p',comment:'it", "+db={password:[Filtered]"),
+        ("run 'db.password=abc", "run 'db.password=[Filtered]"),
     ],
 )
+@pytest.mark.parametrize("quoted", _QUOTED_LOG_LINES)
 def test_an_unrelated_later_quote_does_not_continue_a_secret_value(
-    text: str,
+    first: str, kept: str, quoted: str
 ) -> None:
-    """Only the first quote on a later line can close a secret value, and
-    only one in the secret's own value can open it: an unrelated string's
-    quote ate the lines between, a traceback's among them (#3105)."""
-    first, rest = text.split("\n", 1)
-    if first.startswith("+db"):
-        kept = "+db={password:[Filtered]"
-    else:
-        kept = first[: first.index(":")] + ": [Filtered]"
-    assert crash_report._scrub_log_text(text) == f"{kept}\n{rest}"
+    """A secret value goes on only over the lines of a key or token: one
+    left open on its line ran on to any later quote, an opening one among
+    them (`' '.join`), and the log lines and traceback frames between were
+    lost (#3105).  These keep every line master kept."""
+    rest = (
+        "".join(f"INFO step {i} ok\n" for i in range(2000))
+        + "Traceback (most recent call last):\n"
+        + '  File "run.py", line 10, in launch\n'
+        + f"{quoted}\nRuntimeError: launch failed\n"
+    )
+    scrubbed = crash_report._scrub_log_text(f"{first}\n{rest}")
+    assert scrubbed == f"{kept}\n{rest}"
+    # A key line alone, then a quoted log line, does not close it either.
+    text = f"{first}\nQUJDREVG\n{quoted}\nafter\n"
+    assert crash_report._scrub_log_text(text) == f"{kept}\nQUJDREVG\n{quoted}\nafter\n"
+
+
+def test_a_secret_value_goes_on_over_200_lines_at_most() -> None:
+    """The lines a value goes on over are capped (#3105)."""
+    body = "QUJD\n" * 199
+    assert crash_report._scrub_log_text(f"token: 'x\n{body}QUJD'\nafter") == (
+        "token: [Filtered]\nafter"
+    )
+    body = "QUJD\n" * 200
+    assert crash_report._scrub_log_text(f"token: 'x\n{body}QUJD'\nafter") == (
+        f"token: [Filtered]\n{body}QUJD'\nafter"
+    )
 
 
 def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
