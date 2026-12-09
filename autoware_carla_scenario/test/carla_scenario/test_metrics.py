@@ -1608,7 +1608,12 @@ def test_the_replay_reads_what_the_world_read() -> None:
         _world(_car(2, (8.0, -3.5), yaw=180.0), yaw=170.0),
         _world(_car(2, (20.0, 0.0)), at=(0.0, 9.0)),
     ]
-    keys = [k for k in BUILT_IN_METRICS if k not in metrics.COMMONROAD_METRICS]
+    # Not the route metrics, which read a route (test_reference_route.py).
+    keys = [
+        k
+        for k in BUILT_IN_METRICS
+        if k not in metrics.COMMONROAD_METRICS and k not in metrics.ROUTE_METRICS
+    ]
     recorder = FrameRecorder()
     for i, world in enumerate(worlds):
         recorder.record(world, float(i), None)  # type: ignore[arg-type]
@@ -1673,9 +1678,12 @@ def test_an_unknown_metric_is_refused() -> None:
         MetricCondition("vehicle_ahead_gap_m", label="x")
 
 
-def test_the_editor_offers_every_metric() -> None:
+def test_the_editor_offers_every_metric_but_the_route_ones() -> None:
+    # A route metric reads a route, which the editor has no field for.
     assert [(o.value, o.label) for o in METRIC_OPTIONS] == [
-        (m.key, m.title) for m in BUILT_IN_METRICS.values()
+        (m.key, m.title)
+        for m in BUILT_IN_METRICS.values()
+        if m.key not in metrics.ROUTE_METRICS
     ]
     assert all(m.title for m in BUILT_IN_METRICS.values())
     spec = get_condition_spec("metric")
@@ -2174,7 +2182,12 @@ def test_the_replay_keeps_the_live_progress_and_reads_as_it_did() -> None:
         ego.lights = _LEFT if 1.0 <= t < 2.0 else 0
         world.frame = next(_FRAMES)
         recorder.record(world, t, 0.5 + 0.1 * i)  # type: ignore[arg-type]
-    keys = [k for k in BUILT_IN_METRICS if k not in metrics.COMMONROAD_METRICS]
+    # Not the route metrics, which read a route (test_reference_route.py).
+    keys = [
+        k
+        for k in BUILT_IN_METRICS
+        if k not in metrics.COMMONROAD_METRICS and k not in metrics.ROUTE_METRICS
+    ]
 
     try:
         replayed = evaluate_metrics(recorder.frames, _TWO_WAY, keys)

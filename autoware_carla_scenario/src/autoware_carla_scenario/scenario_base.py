@@ -965,14 +965,13 @@ class BaseScenario(ABC):
                 whose route is not the one another registered condition's
                 route metric reads: a run is judged against one route.
         """
-        route = self.reference_route()
         reference = getattr(condition, "reference", None)
-        if (
-            is_post_run(condition)
-            and reference is not None
-            and route is not None
-            and reference != route
-        ):
+        route = (
+            self.reference_route()
+            if is_post_run(condition) and reference is not None
+            else None
+        )
+        if route is not None and reference != route:
             raise ValueError(
                 f"register_fail_condition: {condition.label!r} reads the ego "
                 "against another route than the conditions registered before "
