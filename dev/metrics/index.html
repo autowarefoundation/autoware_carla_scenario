@@ -2225,6 +2225,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#route" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Route
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#commonroad-metrics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2532,6 +2543,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#route" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Route
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#commonroad-metrics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2819,6 +2841,36 @@ value with the aggregation in the last column (<code>Metric.aggregation</code>).
 <td>s</td>
 <td>Not AlpaSim's: how old the newest estimate is: the frame's simulated time less its stamp (<a href="#localization">Localization</a>)</td>
 <td>max</td>
+</tr>
+<tr>
+<td><code>progress</code></td>
+<td>ratio</td>
+<td>How far along the route the point of it nearest the ego is, as a fraction of the route's length; needs a route (<a href="#route">Route</a>)</td>
+<td>last</td>
+</tr>
+<tr>
+<td><code>progress_rel</code></td>
+<td>ratio</td>
+<td>The same along the route so far: the route sampled at the run's frames up to this one; needs a timed route (<a href="#route">Route</a>)</td>
+<td>min</td>
+</tr>
+<tr>
+<td><code>dist_to_gt_trajectory</code></td>
+<td>m</td>
+<td>From the ego to the nearest point of the route, whenever the route is there; needs a route (<a href="#route">Route</a>)</td>
+<td>max</td>
+</tr>
+<tr>
+<td><code>dist_to_gt_location</code></td>
+<td>m</td>
+<td>From the ego to where the route has it at the frame's time; needs a timed route (<a href="#route">Route</a>)</td>
+<td>max</td>
+</tr>
+<tr>
+<td><code>gt_dist_traveled_m</code></td>
+<td>m</td>
+<td>The route's length, every frame; needs a route (<a href="#route">Route</a>)</td>
+<td>last</td>
 </tr>
 </tbody>
 </table>
@@ -3188,6 +3240,118 @@ one.</p>
 <a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a>    <span class="p">)</span>
 <a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="p">)</span>
 </code></pre></div>
+<h3 id="route">Route<a class="headerlink" href="#route" title="Permanent link">&para;</a></h3>
+<p>Five metrics read how the ego kept to the route it was expected to drive:
+AlpaSim's ground-truth metrics (<code>GroundTruthScorer</code>,
+<code>src/eval/src/eval/scorers/ground_truth.py</code>), under its names. AlpaSim reads
+the route off the ego's logged drive; a CARLA scenario has none, so it gives
+the route itself, as a <code>ReferenceRoute</code> handed to the condition that judges a
+route metric (<code>autoware_carla_scenario.reference_route</code>):</p>
+<ul>
+<li><code>points</code>: the route's points in order, CARLA world <code>(x, y)</code> in metres, at
+  least two and the route longer than zero;</li>
+<li><code>times_s</code> (optional): when the ego is expected at each point, in the run's
+  simulated seconds (the clock of its frames, <code>0</code> as the scenario starts),
+  strictly increasing. <code>progress_rel</code> and <code>dist_to_gt_location</code> need it; a
+  condition on either refuses a route without it. Before the first time and
+  after the last, the route holds the ego at its first or last point.</li>
+</ul>
+<p>A condition on a route metric refuses to be built without a route, and a
+condition on any other metric with one. The conditions of one scenario judge
+the ego against one route: <code>register_fail_condition</code> refuses a route metric
+whose route is not equal to the one registered before it
+(<code>BaseScenario.reference_route()</code> returns it).</p>
+<p>A route can be given in Autoware's <code>map</code> frame instead, as a <code>MapRoute</code>, which
+the runner places on the run's map once the run is over, while the map is
+still loaded -- a route that cannot be placed (a lanelet the map does not
+have) fails the run with <code>MetricEvaluationError</code>:</p>
+<ul>
+<li><code>MapRoute(points=...)</code>: <code>map</code>-frame <code>(x, y)</code> points (the frame <code>MapPose</code> is
+  in), at least two. Not timed.</li>
+<li><code>MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)</code>:
+  along the centrelines of a route of lanelets, in the order they are driven,
+  <code>lateral_offset_m</code> to their left; timed when <code>speed_kmh</code> is above <code>0</code>, the
+  ego expected at the first lanelet's start <code>start_s</code> seconds into the run and
+  driving on at that speed.</li>
+</ul>
+<p>The scenario editor's Metric card takes its route in the same two ways
+(<code>Route</code>: None, Vertices or Lanelets, then <code>Route vertices</code>, or <code>Route
+lanelets</code> with <code>Route speed</code>, <code>Route start</code> and <code>Route lateral offset</code>), and
+its validator refuses what the runtime would: a route metric without a route,
+a route on another metric, <code>progress_rel</code> or <code>dist_to_gt_location</code> without a
+timed route (lanelets with a speed), and route metrics on two cards whose
+routes differ.</p>
+<p>The ego is measured at the centre of its box on the ground -- AlpaSim's
+centroid of the ego's polygon -- in every frame with an ego, on the ground
+plane (heights are not compared). Each reading is AlpaSim's:</p>
+<ul>
+<li><code>progress</code> is how far along the whole route the point of it nearest the
+  ego is, as a fraction of the route's length, <code>[0, 1]</code>. It is a fresh
+  projection every frame, not held at its best: an ego that backs up reads
+  it falling, and one on a route that doubles back on itself can read it
+  jump to the nearer leg.</li>
+<li><code>progress_rel</code> is the same on the route <em>so far</em>: the route sampled at the
+  times of the frames with an ego up to this one. <code>1</code> is where the route has
+  the ego now or ahead of it; it reads nothing while the route so far has no
+  length (the route's ego has not moved yet).</li>
+<li><code>dist_to_gt_trajectory</code> is the distance from the ego to the nearest point
+  of the whole route (to a segment, not only its points), whenever the route
+  is there: it reads how far the ego left the path, not whether it was late.</li>
+<li><code>dist_to_gt_location</code> is the distance from the ego to where the route has
+  it at the frame's time: it counts lagging or leading too.</li>
+<li><code>gt_dist_traveled_m</code> is the route's length, the same in every frame.</li>
+</ul>
+<p>Like AlpaSim, which measures from its third step, the ego's first two frames
+are not measured but given: <code>0</code> for the distances, <code>1</code> for <code>progress_rel</code>, and
+<code>progress</code> rising evenly from <code>0</code> to its third frame's. A condition with
+<code>max_ng_seconds=0</code> therefore cannot fail in those first two frames (0.1 s at
+20 Hz).</p>
+<p>Like the localization metrics, they are read off the recorded frames when the
+run is over: <code>read_metric</code> reads nothing of them off a live world. They have
+no failure category of their own: a condition on them says <code>other</code> unless it
+is given one.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">ComparisonRule</span><span class="p">,</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="n">MapRoute</span><span class="p">,</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="n">MetricCondition</span><span class="p">,</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">ReferenceRoute</span><span class="p">,</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="p">)</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">DIST_TO_GT_LOCATION</span><span class="p">,</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">DIST_TO_GT_TRAJECTORY</span><span class="p">,</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>    <span class="n">PROGRESS</span><span class="p">,</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="p">)</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="n">route</span> <span class="o">=</span> <span class="n">ReferenceRoute</span><span class="p">(</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>    <span class="p">[(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="p">(</span><span class="mf">50.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="p">(</span><span class="mf">80.0</span><span class="p">,</span> <span class="mf">30.0</span><span class="p">)],</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>    <span class="n">times_s</span><span class="o">=</span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">5.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">],</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a><span class="p">)</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="c1"># Or along lanelets 242 and 243 at 30 km/h, placed on the map after the run:</span>
+<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="c1"># route = MapRoute(lanelet_ids=(242, 243), speed_kmh=30.0)</span>
+<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>    <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a>        <span class="n">DIST_TO_GT_TRAJECTORY</span><span class="p">,</span>
+<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a>        <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">GREATER_THAN</span><span class="p">,</span>
+<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a>        <span class="mf">1.5</span><span class="p">,</span>
+<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a>        <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span>
+<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a>        <span class="n">reference</span><span class="o">=</span><span class="n">route</span><span class="p">,</span>
+<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a>        <span class="n">label</span><span class="o">=</span><span class="s2">"left the route by more than 1.5 m"</span><span class="p">,</span>
+<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a>    <span class="p">)</span>
+<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a><span class="p">)</span>
+<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a>    <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-5-31" name="__codelineno-5-31" href="#__codelineno-5-31"></a>        <span class="n">DIST_TO_GT_LOCATION</span><span class="p">,</span>
+<a id="__codelineno-5-32" name="__codelineno-5-32" href="#__codelineno-5-32"></a>        <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">GREATER_THAN</span><span class="p">,</span>
+<a id="__codelineno-5-33" name="__codelineno-5-33" href="#__codelineno-5-33"></a>        <span class="mf">10.0</span><span class="p">,</span>
+<a id="__codelineno-5-34" name="__codelineno-5-34" href="#__codelineno-5-34"></a>        <span class="n">reference</span><span class="o">=</span><span class="n">route</span><span class="p">,</span>
+<a id="__codelineno-5-35" name="__codelineno-5-35" href="#__codelineno-5-35"></a>        <span class="n">label</span><span class="o">=</span><span class="s2">"more than 10 m off the route's schedule"</span><span class="p">,</span>
+<a id="__codelineno-5-36" name="__codelineno-5-36" href="#__codelineno-5-36"></a>    <span class="p">)</span>
+<a id="__codelineno-5-37" name="__codelineno-5-37" href="#__codelineno-5-37"></a><span class="p">)</span>
+</code></pre></div>
+<p>A route metric that should hold <em>at the end</em> -- the ego reached 90 % of the
+route -- is no fail condition on a frame: <code>progress</code> folds with <code>last</code>, and
+a condition fails a run on any NG frame. Read it from the run's trajectory log
+(its <code>metric</code> records) instead.</p>
 <h3 id="commonroad-metrics">CommonRoad metrics<a class="headerlink" href="#commonroad-metrics" title="Permanent link">&para;</a></h3>
 <p>Fourteen more read how critical the frame is, with TU Munich's
 <a href="https://commonroad.in.tum.de/">CommonRoad</a> tools:
@@ -3312,20 +3476,20 @@ the road's boundary, which CriMe counts as an obstacle: the straight
 prediction leaves the lane on any bend), whoever is around. Every measure
 reads nothing while the ego is on no lanelet. A run failed on a CommonRoad metric is a <code>safety_margin</code>
 failure. They are watched like any other metric:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">REACH_DRIVABLE_AREA_M2</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">)</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="p">)</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">MetricCondition</span><span class="p">(</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>        <span class="n">REACH_DRIVABLE_AREA_M2</span><span class="p">,</span>
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>        <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN_OR_EQUAL</span><span class="p">,</span>
-<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>        <span class="mf">0.0</span><span class="p">,</span>
-<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>        <span class="n">label</span><span class="o">=</span><span class="s2">"no way out"</span><span class="p">,</span>
-<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>    <span class="p">)</span>
-<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">REACH_DRIVABLE_AREA_M2</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">)</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">)</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>    <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>        <span class="n">REACH_DRIVABLE_AREA_M2</span><span class="p">,</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>        <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN_OR_EQUAL</span><span class="p">,</span>
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a>        <span class="mf">0.0</span><span class="p">,</span>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a>        <span class="n">label</span><span class="o">=</span><span class="s2">"no way out"</span><span class="p">,</span>
+<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a>    <span class="p">)</span>
+<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="p">)</span>
 </code></pre></div>
 <p>CommonRoad's packages cannot share the framework's environment: commonroad-io
 pins protobuf 3.20, where the framework's gRPC code needs 4 or later, and
@@ -3424,15 +3588,15 @@ road TTB and TTR are 1.9 s, WTTR 2.2 s and DCE <code>0</code>. A TTB, TTR or WTT
 <code>inf</code> on a curved road is not evidence that nothing closes in; there, pair a
 <code>crime_ttb_s</code> (or <code>crime_ttr_s</code>, <code>crime_wttr_s</code>) condition with a
 <code>crime_ttc_s</code> one, which reads along the lane:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">CRIME_TTB_S</span><span class="p">,</span> <span class="n">CRIME_TTC_S</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">CRIME_TTB_S</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"TTB under 0.5 s"</span><span class="p">)</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">)</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">)</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">CRIME_TTB_S</span><span class="p">,</span> <span class="n">CRIME_TTC_S</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">CRIME_TTB_S</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"TTB under 0.5 s"</span><span class="p">)</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="p">)</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>    <span class="n">MetricCondition</span><span class="p">(</span><span class="n">CRIME_TTC_S</span><span class="p">,</span> <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">)</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="p">)</span>
 </code></pre></div>
 <p>On a gentle bend, before the straight paths part for good, TTB and TTR can
 read somewhat less critical than the same gap on a straight road: with the
@@ -3456,14 +3620,14 @@ own period, <code>metric_periods_s</code>, by default 0.5 s for <code>crime_ttr_
 a metric condition counts each NG sample until the next (the last until the
 run's end), so <code>max_ng_seconds</code> is still simulated time. Set the periods of any CommonRoad metric; the
 dictionary given replaces the one set, so start from it to keep the others':</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.commonroad</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>    <span class="n">commonroad_settings</span><span class="p">,</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="n">configure_commonroad_metrics</span><span class="p">,</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="p">)</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="n">configure_commonroad_metrics</span><span class="p">(</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="n">metric_periods_s</span><span class="o">=</span><span class="p">{</span><span class="o">**</span><span class="n">commonroad_settings</span><span class="p">()</span><span class="o">.</span><span class="n">metric_periods_s</span><span class="p">,</span> <span class="s2">"crime_wttr_s"</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">},</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.commonroad</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>    <span class="n">commonroad_settings</span><span class="p">,</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>    <span class="n">configure_commonroad_metrics</span><span class="p">,</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="p">)</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="n">configure_commonroad_metrics</span><span class="p">(</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="n">metric_periods_s</span><span class="o">=</span><span class="p">{</span><span class="o">**</span><span class="n">commonroad_settings</span><span class="p">()</span><span class="o">.</span><span class="n">metric_periods_s</span><span class="p">,</span> <span class="s2">"crime_wttr_s"</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">},</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="p">)</span>
 </code></pre></div>
 <p>A CommonRoad metric is computed only when a metric condition reads it, so a
 heavy one costs nothing until a scenario judges on it. The heavy ones
@@ -3474,8 +3638,8 @@ passes on it, a warning says so, and so does its status in the result
 (<code>not judged: heavy metrics off</code>, <code>"judged": false</code>). They are on by default; turn them off
 with <code>metrics.heavy=false</code>, <code>$AUTOWARE_CARLA_SCENARIO_HEAVY_METRICS=0</code>, or
 <code>configure_commonroad_metrics(heavy_metrics=False)</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight<span class="w"> </span>metrics.heavy<span class="o">=</span><span class="nb">false</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="nv">AUTOWARE_CARLA_SCENARIO_HEAVY_METRICS</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight<span class="w"> </span>metrics.heavy<span class="o">=</span><span class="nb">false</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="nv">AUTOWARE_CARLA_SCENARIO_HEAVY_METRICS</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight
 </code></pre></div>
 <p>The <code>scenario</code> command (a single run, a batch, a sweep, and the SLURM tasks
 alike) decides in this order:</p>
@@ -3565,7 +3729,8 @@ itself for every reachable set (<code>planning.dt</code>, <code>planning.step_st
 <code>planning.steps_computation</code>, ...; <code>commonroad_metrics/README.md</code>), is
 refused by the worker as it starts, before the first frame. A timeout far past what <code>poll()</code> waits at once
 (about 25 days) is waited in pieces.</p>
-<p>AlpaSim's other metrics need more than the world, and are not metrics here:</p>
+<p>AlpaSim's other metrics need more than the world and a route, or are not
+ported yet, and are not metrics here:</p>
 <table>
 <thead>
 <tr>
@@ -3575,8 +3740,8 @@ refused by the worker as it starts, before the first frame. A timeout far past w
 </thead>
 <tbody>
 <tr>
-<td><code>progress</code>, <code>progress_rel</code>, <code>dist_to_gt_trajectory</code>, <code>dist_to_gt_location</code>, <code>gt_dist_traveled_m</code></td>
-<td>The logged ground-truth trajectory of the ego</td>
+<td><code>lateral_dist_to_gt_trajectory</code>, <code>left_corridor_laterally</code>, <code>progress_rel_to_total</code></td>
+<td>The rest of the ground-truth scorer; the route metrics are its other five (<a href="#route">Route</a>)</td>
 </tr>
 <tr>
 <td><code>min_ade@*</code>, <code>plan_deviation</code>, <code>open_loop_collision</code></td>
@@ -3610,42 +3775,42 @@ run's end, its last recorded frame: a metric evaluated every tick reads its
 last sample then, so that one counts nothing, while one sampled at a coarser
 period (<code>crime_ttr_s</code>, the CommonRoad metrics) counts its last sample for the
 time left to the end. A frame the metric reads nothing in is not NG.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>    <span class="n">COLLISION_AT_FAULT</span><span class="p">,</span>
-<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>    <span class="n">CRIME_TTC_S</span><span class="p">,</span>
-<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>    <span class="n">MIN_DISTANCE_TO_OBSTACLE_M</span><span class="p">,</span>
-<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>    <span class="n">OFFROAD</span><span class="p">,</span>
-<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="p">)</span>
-<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>
-<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>
-<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyScenario</span><span class="p">(</span><span class="n">BaseScenario</span><span class="p">):</span>
-<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">setup</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>        <span class="o">...</span>
-<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>            <span class="n">MetricCondition</span><span class="p">(</span><span class="n">COLLISION_AT_FAULT</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"collision at fault"</span><span class="p">)</span>
-<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>        <span class="p">)</span>
-<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>        <span class="c1"># Off the road for more than a second, in all.</span>
-<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>            <span class="n">MetricCondition</span><span class="p">(</span><span class="n">OFFROAD</span><span class="p">,</span> <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"off the road"</span><span class="p">)</span>
-<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a>        <span class="p">)</span>
-<a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a>            <span class="n">MetricCondition</span><span class="p">(</span>
-<a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a>                <span class="n">MIN_DISTANCE_TO_OBSTACLE_M</span><span class="p">,</span>
-<a id="__codelineno-9-23" name="__codelineno-9-23" href="#__codelineno-9-23"></a>                <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
-<a id="__codelineno-9-24" name="__codelineno-9-24" href="#__codelineno-9-24"></a>                <span class="mf">0.5</span><span class="p">,</span>
-<a id="__codelineno-9-25" name="__codelineno-9-25" href="#__codelineno-9-25"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"closer than half a metre"</span><span class="p">,</span>
-<a id="__codelineno-9-26" name="__codelineno-9-26" href="#__codelineno-9-26"></a>            <span class="p">)</span>
-<a id="__codelineno-9-27" name="__codelineno-9-27" href="#__codelineno-9-27"></a>        <span class="p">)</span>
-<a id="__codelineno-9-28" name="__codelineno-9-28" href="#__codelineno-9-28"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
-<a id="__codelineno-9-29" name="__codelineno-9-29" href="#__codelineno-9-29"></a>            <span class="n">MetricCondition</span><span class="p">(</span>
-<a id="__codelineno-9-30" name="__codelineno-9-30" href="#__codelineno-9-30"></a>                <span class="n">CRIME_TTC_S</span><span class="p">,</span>
-<a id="__codelineno-9-31" name="__codelineno-9-31" href="#__codelineno-9-31"></a>                <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
-<a id="__codelineno-9-32" name="__codelineno-9-32" href="#__codelineno-9-32"></a>                <span class="mf">1.5</span><span class="p">,</span>
-<a id="__codelineno-9-33" name="__codelineno-9-33" href="#__codelineno-9-33"></a>                <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">0.3</span><span class="p">,</span>
-<a id="__codelineno-9-34" name="__codelineno-9-34" href="#__codelineno-9-34"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">,</span>
-<a id="__codelineno-9-35" name="__codelineno-9-35" href="#__codelineno-9-35"></a>            <span class="p">)</span>
-<a id="__codelineno-9-36" name="__codelineno-9-36" href="#__codelineno-9-36"></a>        <span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparisonRule</span><span class="p">,</span> <span class="n">MetricCondition</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>    <span class="n">COLLISION_AT_FAULT</span><span class="p">,</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>    <span class="n">CRIME_TTC_S</span><span class="p">,</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>    <span class="n">MIN_DISTANCE_TO_OBSTACLE_M</span><span class="p">,</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>    <span class="n">OFFROAD</span><span class="p">,</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="p">)</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyScenario</span><span class="p">(</span><span class="n">BaseScenario</span><span class="p">):</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">setup</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>        <span class="o">...</span>
+<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a>            <span class="n">MetricCondition</span><span class="p">(</span><span class="n">COLLISION_AT_FAULT</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"collision at fault"</span><span class="p">)</span>
+<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a>        <span class="p">)</span>
+<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a>        <span class="c1"># Off the road for more than a second, in all.</span>
+<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a>            <span class="n">MetricCondition</span><span class="p">(</span><span class="n">OFFROAD</span><span class="p">,</span> <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"off the road"</span><span class="p">)</span>
+<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a>        <span class="p">)</span>
+<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a>            <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-10-22" name="__codelineno-10-22" href="#__codelineno-10-22"></a>                <span class="n">MIN_DISTANCE_TO_OBSTACLE_M</span><span class="p">,</span>
+<a id="__codelineno-10-23" name="__codelineno-10-23" href="#__codelineno-10-23"></a>                <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
+<a id="__codelineno-10-24" name="__codelineno-10-24" href="#__codelineno-10-24"></a>                <span class="mf">0.5</span><span class="p">,</span>
+<a id="__codelineno-10-25" name="__codelineno-10-25" href="#__codelineno-10-25"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"closer than half a metre"</span><span class="p">,</span>
+<a id="__codelineno-10-26" name="__codelineno-10-26" href="#__codelineno-10-26"></a>            <span class="p">)</span>
+<a id="__codelineno-10-27" name="__codelineno-10-27" href="#__codelineno-10-27"></a>        <span class="p">)</span>
+<a id="__codelineno-10-28" name="__codelineno-10-28" href="#__codelineno-10-28"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span>
+<a id="__codelineno-10-29" name="__codelineno-10-29" href="#__codelineno-10-29"></a>            <span class="n">MetricCondition</span><span class="p">(</span>
+<a id="__codelineno-10-30" name="__codelineno-10-30" href="#__codelineno-10-30"></a>                <span class="n">CRIME_TTC_S</span><span class="p">,</span>
+<a id="__codelineno-10-31" name="__codelineno-10-31" href="#__codelineno-10-31"></a>                <span class="n">ComparisonRule</span><span class="o">.</span><span class="n">LESS_THAN</span><span class="p">,</span>
+<a id="__codelineno-10-32" name="__codelineno-10-32" href="#__codelineno-10-32"></a>                <span class="mf">1.5</span><span class="p">,</span>
+<a id="__codelineno-10-33" name="__codelineno-10-33" href="#__codelineno-10-33"></a>                <span class="n">max_ng_seconds</span><span class="o">=</span><span class="mf">0.3</span><span class="p">,</span>
+<a id="__codelineno-10-34" name="__codelineno-10-34" href="#__codelineno-10-34"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">"TTC under 1.5 s"</span><span class="p">,</span>
+<a id="__codelineno-10-35" name="__codelineno-10-35" href="#__codelineno-10-35"></a>            <span class="p">)</span>
+<a id="__codelineno-10-36" name="__codelineno-10-36" href="#__codelineno-10-36"></a>        <span class="p">)</span>
 </code></pre></div>
 <p>Judged after the run, a metric condition neither ends a run early nor
 composes: <code>PersistentCondition</code>, <code>NotCondition</code>, <code>AndCondition</code>,
@@ -3683,8 +3848,9 @@ metric <code>collision</code>, <code>offroad</code> and <code>min_distance_to_la
 <code>lane_keeping</code>, <code>wrong_lane</code> <code>traffic_rule</code>, <code>min_distance_to_obstacle_m</code> and
 the CommonRoad metrics <code>safety_margin</code>, and the weaving metrics and
 <code>turn_indicator_changes</code> <code>stability</code>. <code>offroad_or_collision</code> and its at-fault
-twin read two things and say neither, nor do the importance-sampling weight
-and the localization metrics: register a condition on them with its <code>category</code>.</p>
+twin read two things and say neither, nor do the importance-sampling weight,
+the localization metrics and the route metrics: register a condition on them
+with its <code>category</code>.</p>
 <h3 id="how-metrics-are-computed">How metrics are computed<a class="headerlink" href="#how-metrics-are-computed" title="Permanent link">&para;</a></h3>
 <p>A run with a metric condition records its road users every tick -- each
 vehicle's and walker's place, velocity, acceleration and box, the ego's
@@ -3722,9 +3888,9 @@ where the vehicle drives, counts though the vehicle is in its lane, so
 lets them through). To judge a run by how much of
 the box is off instead, use <code>OffRoadFractionCondition(fraction, entity_name,
 *, label)</code>, a condition rather than a metric:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">OffRoadFractionCondition</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span><span class="n">OffRoadFractionCondition</span><span class="p">(</span><span class="mf">0.3</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"offroad"</span><span class="p">))</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">OffRoadFractionCondition</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span><span class="n">OffRoadFractionCondition</span><span class="p">(</span><span class="mf">0.3</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"offroad"</span><span class="p">))</span>
 </code></pre></div>
 <p>Every tick it samples a 5 x 3 grid of points over the entity's bounding box
 (the ego's unless <code>entity_name</code> names another): 5 evenly spaced along its
@@ -3771,7 +3937,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 17:34:04 UTC"><span class="timeago" datetime="2026-12-08T17:34:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 17:34:04 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 08:57:46 UTC"><span class="timeago" datetime="2026-12-09T08:57:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 08:57:46 UTC">2026-12-09</span>
   </span>
 
     
