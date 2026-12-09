@@ -2442,6 +2442,54 @@ def test_a_secret_value_goes_on_only_over_key_lines(text: str, expected: str) ->
     assert "KEY" not in crash_report._scrub_string(text)
 
 
+@pytest.mark.parametrize(
+    "argument",
+    [
+        '+db={private_key:"' + _PEM + '"}',
+        "+db={private_key:'" + _PEM + "'}",
+    ],
+)
+def test_a_later_shell_quoted_secret_key_on_the_line_goes_on(argument: str) -> None:
+    """A secret key's value inside the rest of a line another secret's is
+    filtered to leaves its quote open at the line's end (#3105)."""
+    text = "Command: " + shlex.join(["+db={token:x}", argument]) + "\nnext ok"
+    for scrubbed in (
+        crash_report._scrub_log_text(text),
+        crash_report._scrub_string(text),
+    ):
+        assert scrubbed.startswith("Command: '+db={token:[Filtered]\n")
+        assert "MIIE" not in scrubbed
+        assert "abcd" not in scrubbed
+        assert scrubbed.endswith("}'\nnext ok")
+
+
+def test_a_shell_quoted_escaped_quote_does_not_close_a_secret_value() -> None:
+    """A Hydra ``\\'`` in a shell-quoted argument is ``\\'"'"'`` (#3105)."""
+    text = "Command: " + shlex.join(["+db={password:'it\\'s " + _PEM + "'}"])
+    scrubbed = crash_report._scrub_log_text(text + "\nnext ok")
+    assert scrubbed == "Command: '+db={password:[Filtered]\n\"'\"'}'\nnext ok"
+
+
+def test_many_shell_quoted_secret_values_on_a_line_are_read_in_linear_time() -> None:
+    """Each line is searched once for its end and read once for a quote a
+    shell-quoted value leaves open (#3105)."""
+    import time
+
+    quote = "'\"'\"'"
+
+    def seconds(count: int) -> float:
+        text = ("password=" + quote + "x" + quote + " ") * count + "\nAAAA\n"
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(5_000)
+    assert seconds(40_000) < max(16 * small, 0.5)
+
+
 def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
     """A literal read as if closed is scrubbed again after
     (:func:`crash_report._scrub_string`): that first scrub does not leave

@@ -327,7 +327,12 @@ def _open_quote(text: str, i: int, stop: int, rest: bool = False) -> str:
             i += len(_SHELL_QUOTE) - 1  # one ' of a shell-quoted argument
         if quote:
             if char == "\\":
-                i += 1
+                # An escaped quote, a shell's '"'"' too.
+                i += (
+                    len(_SHELL_QUOTE)
+                    if text.startswith(_SHELL_QUOTE, i + 1, stop)
+                    else 1
+                )
             elif char == quote:
                 quote = ""
                 previous = char
@@ -443,6 +448,13 @@ def _scrub_text_lines(
     scans: dict[str, tuple[int, int]] = {}
     # (where a value starts, where its open quote closes)
     continued: list[tuple[int, int]] = []
+    # The last value on a line, by the line's end, that may leave a quote
+    # open there unseen: a shell-quoted repr() value's ' (shlex.join's
+    # '"'"'), read as a closed string, and a secret key's value inside the
+    # rest of a line another's is filtered to.  One read of each line: the
+    # last value's is the one open at its end (#3105).
+    last_on_line: dict[int, int] = {}
+    pair_line_end = -1
     pos = 0
     for match in _REPR_NAME.finditer(text):
         if match.start() < pos:
@@ -454,15 +466,13 @@ def _scrub_text_lines(
         pairs.append((match.end(), end))
         pos = end
         if not whole and text.startswith(_SHELL_QUOTE, match.end()):
-            # A shell-quoted value's ' (shlex.join's '"'"'), read as a closed
-            # string: it may leave its ' open at its line's end (#3105).
-            line_end = text.find("\n", match.end())
-            if line_end >= end:
-                quote = _open_quote(text, match.end(), line_end)
-                if quote:
-                    closing = _continued_to(text, quote, line_end + 1)
-                    if closing >= 0:
-                        continued.append((match.end(), closing))
+            if pair_line_end < match.end():  # one search for each line
+                pair_line_end = text.find("\n", match.end())
+                if pair_line_end < 0:
+                    pair_line_end = len(text)
+            line_end = pair_line_end
+            if end <= line_end < len(text):
+                last_on_line[line_end] = match.end()
     keys: list[tuple[int, int]] = []
     size = len(text)
     lowered = text.lower()
@@ -486,7 +496,10 @@ def _scrub_text_lines(
         start, end, value, resume = _next_hydra_key(text, i)
         if start < 0:
             break
-        if start >= pos and _hydra_key_is_secret(text[start:end]):
+        if start < pos and not whole and pos < size:
+            if _hydra_key_is_secret(text[start:end]):
+                last_on_line[pos] = value
+        elif start >= pos and _hydra_key_is_secret(text[start:end]):
             stop = size
             if not whole:
                 line_end = text.find("\n", value)
@@ -499,7 +512,15 @@ def _scrub_text_lines(
                             continued.append((value, closing))
             keys.append((value, stop))
             pos = stop
-        i = max(resume, pos)
+        # Read on through the rest of a line a value is filtered to, for
+        # the keys in it; of a whole text, past it.
+        i = max(resume, pos) if whole or pos == size else resume
+    for line_end, value in last_on_line.items():
+        quote = _open_quote(text, value, line_end)
+        if quote:
+            closing = _continued_to(text, quote, line_end + 1)
+            if closing >= 0:
+                continued.append((value, closing))
     if not pairs and not keys:
         return text, []
     # The two, merged in order, overlapping ones as one.
