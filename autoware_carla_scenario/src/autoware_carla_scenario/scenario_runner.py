@@ -40,6 +40,7 @@ from .actions.base import reset_control_slots
 from .perception_fault import reset_perception_faults
 from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME, FIXED_DELTA_SECONDS
 from .debug_markers import DebugMarkers
+from .ego_route import EgoRoute
 from .failure import Failure, FailureCategory, progress_detail
 from .maps.opendrive import install_xodr, map_asset_env_var, map_asset_path
 from .maps.resolver import _short_map_name
@@ -998,6 +999,15 @@ def _ego_markers(ego: "EgoVehicle") -> Optional[DebugMarkers]:
     for the trajectory log; None when the entity fails to say."""
     try:
         return ego.debug_markers()
+    except Exception:  # noqa: BLE001 - must never fail the run
+        return None
+
+
+def _ego_route(ego: "EgoVehicle") -> Optional[EgoRoute]:
+    """The route *ego* drives to its goal on the tick the world has just
+    ticked to, for the trajectory log; None when it has none or fails to say."""
+    try:
+        return ego.mission_route()
     except Exception:  # noqa: BLE001 - must never fail the run
         return None
 
@@ -2333,6 +2343,7 @@ class ScenarioRunner:
                     )
                 trajectory.record(world, clock.simulated)
                 trajectory.record_markers(_ego_markers(ego))
+                trajectory.record_route(_ego_route(ego))
                 # What the run covers: the attributes of the run's ODD, sampled
                 # on every tick and judged against its modules, then the
                 # scenario's own items, declared in setup() with register_cover().
@@ -2397,6 +2408,7 @@ class ScenarioRunner:
                     if t4_recording is not None:
                         t4_recording.record(world)
                     trajectory.record_markers(_ego_markers(ego))
+                    trajectory.record_route(_ego_route(ego))
 
                     # Then the traffic, which reacts to where the ego now is.
                     # See TrafficBackend.tick for what a backend does with this.

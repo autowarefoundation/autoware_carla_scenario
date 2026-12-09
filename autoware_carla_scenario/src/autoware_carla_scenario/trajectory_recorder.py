@@ -60,6 +60,12 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   seen): only the vehicles whose indicators changed.
 * ``{"type": "markers", "frame", "t", "actor", "polylines": [...]}`` -- after
   a tick on which the ego's debug markers (its plan) changed.
+* ``{"type": "route", "frame", "t", "actor", "lanelet_ids": [...],
+  "points": [[x, y, z], ...]}`` -- after a tick on which the route the ego
+  drives to its goal changed (:class:`~autoware_carla_scenario.ego_route.EgoRoute`:
+  a driver policy's road ahead runs along it): its lanelets in order and
+  their centre line, which is empty when the map could not draw it; both
+  empty, the ego has no route from then on.
 * ``{"type": "plan", "frame", "t", "actor", "step", "planned_at_us",
   "policy", "inference_seconds", "turn_indicator", "debug_scalars",
   "points": [[dt, x, y, z, yaw], ...]}`` -- right after the ``markers`` line
@@ -136,6 +142,7 @@ from .canvas import CONFIG_ENV as CANVAS_CONFIG_ENV
 from .canvas import PLUGIN_ENV as CANVAS_PLUGIN_ENV
 from .coordinate.map_manager import MapManager, run_carla_map
 from .ego_plan import PlanMarkers
+from .ego_route import EgoRoute
 from .maps.source import redacted_url
 from .kinematics.walker_motion import WalkerVelocities, is_walker
 from .utils.traffic_light import traffic_light_state_name
@@ -392,6 +399,7 @@ class TrajectoryRecorder:
         self._frame = 0
         self._t = 0.0
         self._markers: Any = None
+        self._route: Optional[EgoRoute] = None
         self._conditions: dict[tuple[str, int], bool] = {}
         self._actions: dict[tuple[str, int], str] = {}
         # The recorded walkers, and their velocities measured from where each
@@ -546,6 +554,31 @@ class TrajectoryRecorder:
                     }
                 ),
             )
+
+    def record_route(self, route: Optional[EgoRoute]) -> None:
+        """Write the ego's route on the tick last recorded, when it is not the
+        one written last: a route is written once, however many ticks it holds
+        for; ``None`` after a route, as one with no lanelets (the ego has none
+        from then on), and nothing before the first."""
+        if self._out is None or route == self._route:
+            return
+        self._route = route
+        egos = list(self._egos)
+        self._guarded(
+            "stopped",
+            lambda: self._emit(
+                {
+                    "type": "route",
+                    "frame": self._frame,
+                    "t": _r(self._t),
+                    "actor": egos[0] if egos else None,
+                    "lanelet_ids": [] if route is None else list(route.lanelet_ids),
+                    "points": []
+                    if route is None
+                    else [[_r(x), _r(y), _r(z)] for x, y, z in route.points],
+                }
+            ),
+        )
 
     def record_condition(
         self, role: str, index: int, label: str, satisfied: bool

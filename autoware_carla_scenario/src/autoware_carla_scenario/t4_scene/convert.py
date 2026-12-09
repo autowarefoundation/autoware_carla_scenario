@@ -187,6 +187,9 @@ class _Log:
     #: What the run was asked to run (``run``: its seed and scenario hash),
     #: absent from an older log.
     run: Optional[dict[str, Any]] = None
+    #: The ego's routes to its goal as they changed (``route``): the frame
+    #: each was written on and its lanelets, in order; absent from an older log.
+    routes: list[tuple[int, list[int]]] = field(default_factory=list)
     #: Ticks between the scene's rows: only the ticks on that grid are kept.
     step_frames: int = 1
     #: Every light's state as of the last tick fed, folded from the deltas.
@@ -253,6 +256,20 @@ class _Log:
             self.result = dict(record)
         elif kind == "run":
             self.run = dict(record)
+        elif kind == "route":
+            self.routes.append(
+                (int(record["frame"]), [int(i) for i in record["lanelet_ids"]])
+            )
+
+    def route_at(self, frame: int) -> Optional[list[int]]:
+        """The lanelets of the ego's route on *frame*: the last ``route`` record
+        written by then, else the first written after (a route is made on the
+        policy's first step); ``None`` without a route then, or in a log
+        written before routes were recorded."""
+        held = [ids for at, ids in self.routes if at <= frame]
+        if held:
+            return held[-1] or None
+        return (self.routes[0][1] or None) if self.routes else None
 
     def forget_before(self, frame: int) -> None:
         """Drop the rows before *frame*: a live log keeps only a window."""
@@ -848,8 +865,11 @@ def trajectory_log_to_t4_scene(
         xodr_path: The OpenDRIVE file read for the map's origin, likewise.
         projector_type: The projection to read the map with, instead of the
             run's.
-        with_route: With the map, write the lanelets the ego drove along as
-            the scene's route, the same on every row (:func:`driven_route`).
+        with_route: With the map, write the scene's route, the same on every
+            row: the route the ego was driving to its goal at the decision
+            anchor, as the log recorded it (``route``, what a driver policy's
+            road ahead ran along); else, in a log with none, the lanelets the
+            ego drove along (:func:`driven_route`).
 
     Raises:
         ValueError: If the log has no tick or no ego, *step_s* or
@@ -888,7 +908,8 @@ def trajectory_log_to_t4_scene(
         source=str(path),
     )
     if with_route and loaded is not None and loaded.route is not None:
-        _fill_route(scene, driven_route(scene, loaded.route))
+        recorded = log.route_at(frames[current_index % len(frames)])
+        _fill_route(scene, recorded if recorded else driven_route(scene, loaded.route))
     return T4SceneExport(
         scene=scene, map_resource=None if loaded is None else loaded.resource
     )
