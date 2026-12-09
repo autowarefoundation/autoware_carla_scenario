@@ -327,11 +327,15 @@ def construction_zones(
     # could otherwise put a hair before it: no sliver of a work zone between
     # them, and a cone on the exit taper's first (#3177).  Rounding of the
     # sums is a few ulps of the zone's s.
-    rounding = max(1e-9, 8.0 * math.ulp(max(abs(start), abs(end))))
+    rounding = 8.0 * math.ulp(max(abs(start), abs(end)))
     if shortened or taper_out_start - work_start <= rounding:
         work_start = taper_out_start
         if buffer <= 0.0:
-            buffer_start = taper_out_start  # the entry taper meets the exit's
+            if buffer_start <= start:
+                # No entry taper either: the exit taper fills the zone.
+                taper_out_start = work_start = buffer_start = start
+            else:
+                buffer_start = taper_out_start  # the entry taper meets the exit's
     if buffer_start > start:
         zones.append(("taper_in", start, buffer_start))
     if buffer > 0.0 and work_start > buffer_start:
