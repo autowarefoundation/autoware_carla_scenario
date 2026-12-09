@@ -1720,3 +1720,89 @@ def test_an_array_of_one_element_is_no_whole_number() -> None:
 
     with pytest.raises(ValueError, match=r"^k must be a whole number"):
         _whole_number("k", np.array([3.0]))
+
+
+# ---------------------------------------------------------------------------
+# A path that forks off the ego's own lane (#3179)
+# ---------------------------------------------------------------------------
+
+
+def test_a_path_forking_off_a_line_does_not_cross_it_where_they_share() -> None:
+    from autoware_carla_scenario.route.geometry import polylines_cross
+
+    line = [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (30.0, -5.0)]
+    diverging = [(10.0, 0.0), (20.0, 0.0), (30.0, 5.0)]
+    assert not polylines_cross(diverging, line, fork=True)
+    # Its own centreline a few cm either side of the line before they part.
+    wobbling = [(10.0, 0.0), (15.0, 0.03), (20.0, -0.04), (25.0, -0.6), (30.0, 3.0)]
+    assert not polylines_cross(wobbling, line, fork=True)
+    # Touching is crossing, as before, of a path that does not fork off it.
+    assert polylines_cross(diverging, line)
+    # A path that forks off the line, then crosses it, crosses it.
+    back = [(10.0, 0.0), (20.0, 0.0), (25.0, 5.0), (25.0, -10.0)]
+    assert polylines_cross(back, line, fork=True)
+
+
+_FORKING = [
+    # Straight on; lanelet 393 turns left out of the same entry lanelet 27,
+    # through the same vertices of it.
+    ((27, 392, 25), "left", True),
+    # Straight on; lanelet 394 turns left out of entry lanelet 2, its
+    # centreline a few cm either side of the ego's before they part.
+    ((124409, 124461, 2, 467, 25), "left", True),
+    # A junction starting the route; lanelet 499 turns right out of entry
+    # 178 alongside 400 for 15 m, then 1.2 mm aside, before they part.
+    ((400, 208), "right", False),
+]
+
+
+@pytest.mark.parametrize(("route", "turn", "lane_first"), _FORKING)
+class TestASameApproachPathForkingOffTheEgos:
+    """A path from the ego's own entry lanelet shares that lane with the
+    ego's way, and runs along it before they part: they never cross
+    (#3179)."""
+
+    def _matches(
+        self, road: tuple[Any, Any], turn: str, lane_first: bool, crosses: str
+    ) -> dict[Any, RouteMatch]:
+        segments = [
+            _junction(paths=[{"approach": "same", "turn": turn, "crosses": crosses}]),
+            _lane(length={"min": 10, "max": 40}),
+        ]
+        if lane_first:
+            segments.insert(0, _lane(length={"min": 20, "max": 60}))
+        return {
+            m.lanelet_ids: m for m in _find(road, segments=segments, max_matches=1000)
+        }
+
+    def test_crosses_no_keeps_it_and_crosses_yes_drops_it(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        route: tuple[int, ...],
+        turn: str,
+        lane_first: bool,
+    ) -> None:
+        assert route in self._matches(nishishinjuku, turn, lane_first, "no")
+        assert route not in self._matches(nishishinjuku, turn, lane_first, "yes")
+
+    def test_its_cross_anchor_and_crossing_pose_are_refused(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        route: tuple[int, ...],
+        turn: str,
+        lane_first: bool,
+    ) -> None:
+        from autoware_carla_scenario.route.frame import RouteFrame
+        from autoware_carla_scenario.route.positions import (
+            resolve_route_pose,
+            route_anchor_s,
+        )
+        from autoware_carla_scenario.trajectory.model import RouteCrossingPose
+
+        match = self._matches(nishishinjuku, turn, lane_first, "any")[route]
+        frame = RouteFrame(match, *nishishinjuku)
+        with pytest.raises(ValueError, match="does not cross"):
+            route_anchor_s(frame, f"cross:0:same:{turn}")
+        pose = RouteCrossingPose(junction=0, approach="same", turn=turn, origin="cross")
+        with pytest.raises(ValueError, match="does not cross"):
+            resolve_route_pose(pose, frame)

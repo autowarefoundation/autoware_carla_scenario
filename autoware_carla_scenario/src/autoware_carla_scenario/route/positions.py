@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 __all__ = [
     "RoutePose",
     "crossing_path",
+    "forks_off_route",
     "junction_centre",
     "junction_traffic_lights",
     "paths_from_left",
@@ -120,8 +121,12 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
     kind, index, end = parse_anchor(text)
     if kind == "cross":
         approach, turn, path = parse_cross(end)
-        _lanelet_id, points, _entry = crossing_path(frame, index, approach, turn, path)
-        found = frame.crossing_with(points, frame.junction_stretch(index))
+        lanelet_id, points, _entry = crossing_path(frame, index, approach, turn, path)
+        found = frame.crossing_with(
+            points,
+            frame.junction_stretch(index),
+            fork=forks_off_route(frame, index, lanelet_id),
+        )
         if found is None:
             raise ValueError(
                 f"anchor {text!r}: that path through junction {index} does not "
@@ -177,6 +182,26 @@ def _chosen_member(
     return min(members, key=lambda m: (not m.conflicts, int(m.lanelet.id)))
 
 
+def _ego_lanelets(frame: RouteFrame, junction: int) -> list[int]:
+    """The ids of the lanelets the route enters junction *junction* from
+    and drives through it on."""
+    way, entry, _exit = frame.junction_way(junction)
+    ids = [int(ll.id) for ll in way]
+    if entry is not None:
+        entering: ConstLanelet = entry
+        ids.append(int(entering.id))
+    return ids
+
+
+def forks_off_route(frame: RouteFrame, junction: int, lanelet_id: int) -> bool:
+    """Whether the path through junction *junction* entered by lanelet
+    *lanelet_id* comes along the route's own entry lanelet and forks off the
+    route's way where the junction starts (#3179)."""
+    return frame.features.forks_off(
+        frame.map.laneletLayer[lanelet_id], _ego_lanelets(frame, junction)
+    )
+
+
 def crossing_path(
     frame: RouteFrame,
     junction: int,
@@ -188,12 +213,17 @@ def crossing_path(
     *turn* and *path* picks: ``(its first junction lanelet's id, its
     centreline from the lanelet before the junction to the one after it --
     map frame --, how far along that centreline the junction entry is)``.
+    The lanelet before the junction is left out when it is the ego's own
+    entry: the path forks off the ego's there (:func:`forks_off_route`), and
+    the lane they share is no crossing (#3179).
 
     Raises:
         ValueError: If the junction has no such path.
     """
     chosen = _chosen_member(frame, junction, approach, turn, path)
-    lanelets, before = frame.features.path_lanelets(chosen.lanelet)
+    lanelets, before = frame.features.path_lanelets(
+        chosen.lanelet, _ego_lanelets(frame, junction)
+    )
     # The joined lanelets before the junction are a prefix of the whole.
     entry = _polyline_length(_joined_centreline(lanelets[:before]))
     return int(chosen.lanelet.id), _joined_centreline(lanelets), entry
@@ -430,7 +460,11 @@ def _crossing(pose: RouteCrossingPose, frame: RouteFrame) -> Lanelet2Pose:
     )
     base = 0.0
     if pose.origin == "cross":
-        found = frame.crossing_with(points, frame.junction_stretch(pose.junction))
+        found = frame.crossing_with(
+            points,
+            frame.junction_stretch(pose.junction),
+            fork=forks_off_route(frame, pose.junction, lanelet_id),
+        )
         if found is None:
             raise ValueError(
                 f"the path from the {pose.approach} through junction "
