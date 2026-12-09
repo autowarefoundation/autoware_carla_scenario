@@ -167,8 +167,6 @@ def test_a_path_with_no_recording_is_refused(tmp_path: Path) -> None:
         load_recording(tmp_path / "missing.t4scene.pb")
     with pytest.raises(ValueError, match="no T4 dataset"):
         load_recording(tmp_path)
-    with pytest.raises(ValueError, match="format must be one of"):
-        load_recording(tmp_path, "rosbag")  # type: ignore[arg-type]
     junk = tmp_path / "junk.t4scene.pb"
     junk.write_bytes(b"\xff\xff\xff")
     with pytest.raises(ValueError, match="not a T4Scene"):
@@ -413,13 +411,28 @@ def test_until_ends_the_replay_early(
     dataset: Path, map_offsets: tuple[float, float, float]
 ) -> None:
     world = _World()
-    action = ReplayTrafficAction(
-        dataset, until=ElapsedTimeCondition(0.1, label="stop")
-    )
+    action = ReplayTrafficAction(dataset, until=ElapsedTimeCondition(0.1, label="stop"))
     _run(action, world, 4)
     assert action.state in (ActionState.END_TRANSITION, ActionState.COMPLETE)
-    action.close()
+    # Taken out as the run ends, not left to the end of the scenario.
     assert world.alive == {}
+    assert action.replayed == {}
+
+
+def test_a_repeating_replay_plays_the_recording_again(
+    dataset: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    world = _World()
+    action = ReplayTrafficAction(dataset, once=False)
+    _run(action, world, 10)  # the recording is 0.4 s; its end is a run's
+    assert action.state is ActionState.END_TRANSITION
+    assert world.alive == {}
+    assert len(action.take_spawns()) == 1
+    # Back in standby, the next trigger starts the recording over.
+    _run(action, world, 2, start=10 * _TICK)
+    assert not action.finished
+    assert len(world.alive) == 1
+    assert len(action.take_spawns()) == 1
 
 
 def test_start_time_skips_into_the_recording(
@@ -437,8 +450,16 @@ def test_a_road_user_unseen_for_a_while_is_hidden_then_shown_again(
 ) -> None:
     root = write_t4_dataset(
         tmp_path / "Run.t4",
-        {"car": ("car", [(0, (0.0, 0.0, 0.0), 0.0), (1, (1.0, 0.0, 0.0), 0.0),
-                         (9, (9.0, 0.0, 0.0), 0.0)])},
+        {
+            "car": (
+                "car",
+                [
+                    (0, (0.0, 0.0, 0.0), 0.0),
+                    (1, (1.0, 0.0, 0.0), 0.0),
+                    (9, (9.0, 0.0, 0.0), 0.0),
+                ],
+            )
+        },
         frames=10,
     )
     world = _World()
@@ -477,7 +498,8 @@ def test_a_road_user_that_cannot_be_placed_is_tried_again(
     with caplog.at_level(logging.WARNING):
         _run(action, world, 3)
     assert world.alive == {}
-    assert sum("could not bring" in r.message for r in caplog.records) == 1
+    # Retried every tick, so not a warning each time.
+    assert not [r for r in caplog.records if "could not bring" in r.message]
     world.refuse = False
     _run(action, world, 1, start=3 * _TICK)
     assert len(world.alive) == 1

@@ -22,12 +22,13 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
 
-from .recording import Recording, frame_step, track_from_samples
+from .recording import Recording, TrackSamples, frame_step, log_skipped, tracks_of
 
 __all__ = ["annotation_dir", "kind_of_category", "load_t4_dataset"]
 
@@ -71,11 +72,17 @@ def annotation_dir(path: Path) -> Path:
         return path
     if (path / "annotation").is_dir():
         return path / "annotation"
-    versions = sorted(
-        (int(child.name), child)
-        for child in path.iterdir()
-        if child.is_dir() and child.name.isdigit() and (child / "annotation").is_dir()
-    ) if path.is_dir() else []
+    versions = (
+        sorted(
+            (int(child.name), child)
+            for child in path.iterdir()
+            if child.is_dir()
+            and child.name.isdigit()
+            and (child / "annotation").is_dir()
+        )
+        if path.is_dir()
+        else []
+    )
     if not versions:
         raise ValueError(f"{path}: no T4 dataset (no annotation/ directory)")
     if len(versions) > 1:
@@ -94,7 +101,10 @@ def load_t4_dataset(path: Path) -> Recording:
     samples = _table(tables, "sample")
     annotations = _table(tables, "sample_annotation")
     instances = {row["token"]: row for row in _table(tables, "instance")}
-    categories = {row["token"]: row for row in _table(tables, "category")}
+    kinds = {
+        row["token"]: kind_of_category(str(row["name"]))
+        for row in _table(tables, "category")
+    }
     if not samples:
         raise ValueError(f"{tables}: the dataset has no sample")
     stamps = {row["token"]: int(row["timestamp"]) for row in samples}
@@ -103,18 +113,17 @@ def load_t4_dataset(path: Path) -> Recording:
         sorted((us - first_us) * 1e-6 for us in stamps.values()), dtype=np.float64
     )
 
-    gathered: dict[str, dict[str, Any]] = {}
-    skipped: dict[str, int] = {}
+    gathered: dict[str, TrackSamples] = {}
+    skipped: Counter[str] = Counter()
     for row in annotations:
         stamp = stamps.get(row.get("sample_token", ""))
         instance = instances.get(row.get("instance_token", ""))
         if stamp is None or instance is None:
-            _count(skipped, "boxes of no sample or instance", 1)
+            skipped["boxes of no sample or instance"] += 1
             continue
-        category = categories.get(instance.get("category_token", ""))
-        kind = None if category is None else kind_of_category(str(category["name"]))
+        kind = kinds.get(instance.get("category_token", ""))
         if kind is None:
-            _count(skipped, "boxes that are no road user", 1)
+            skipped["boxes that are no road user"] += 1
             continue
         try:
             x, y, z = (float(v) for v in row["translation"])
@@ -124,36 +133,20 @@ def load_t4_dataset(path: Path) -> Recording:
             raise ValueError(
                 f"{tables}: sample_annotation {row.get('token')!r}: {error}"
             ) from error
-        got = gathered.setdefault(
-            str(instance["token"]),
-            {"kind": kind, "times": [], "centres": [], "yaws": [], "sizes": []},
+        gathered.setdefault(str(instance["token"]), TrackSamples(kind)).add(
+            (stamp - first_us) * 1e-6,
+            (x, y, z),
+            math.atan2(2.0 * (w * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)),
+            (length, width, height),
         )
-        got["times"].append((stamp - first_us) * 1e-6)
-        got["centres"].append((x, y, z))
-        got["yaws"].append(
-            math.atan2(2.0 * (w * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
-        )
-        got["sizes"].append((length, width, height))
-    for why, count in skipped.items():
-        logger.info("%s: %d %s left out of the replay", tables, count, why)
-    tracks = tuple(
-        track_from_samples(
-            token, got["kind"], got["times"], got["centres"], got["yaws"], got["sizes"]
-        )
-        for token, got in sorted(
-            gathered.items(), key=lambda item: min(item[1]["times"])
-        )
-    )
+    log_skipped(skipped, str(tables))
+    tracks = tracks_of(gathered)
     return Recording(
         tracks=tracks,
         duration_s=float(frame_times[-1]),
         step_s=frame_step(frame_times),
         source=str(tables.parent),
     )
-
-
-def _count(skipped: dict[str, int], why: str, n: int) -> None:
-    skipped[why] = skipped.get(why, 0) + n
 
 
 def _table(tables: Path, name: str) -> list[dict[str, Any]]:

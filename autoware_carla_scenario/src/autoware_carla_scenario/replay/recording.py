@@ -17,12 +17,16 @@ a road user seen on one frame alone is shown for about that frame.
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass
+import logging
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
 import numpy.typing as npt
+
+from ..kinematics.angle import normalize_angle_rad
 
 __all__ = [
     "KINDS",
@@ -31,9 +35,13 @@ __all__ = [
     "RecordedPose",
     "RecordedTrack",
     "Recording",
+    "TrackSamples",
     "frame_step",
-    "track_from_samples",
+    "log_skipped",
+    "tracks_of",
 ]
+
+logger = logging.getLogger(__name__)
 
 #: The kinds of road user a recording's tracks have: the T4 categories the
 #: framework writes (``t4_settings.category_of``) and reads back.
@@ -97,11 +105,6 @@ class RecordedTrack:
             raise ValueError(f"track {self.track_id!r}: times are not increasing")
 
     @property
-    def start_s(self) -> float:
-        """Its first sample's time."""
-        return float(self.times_s[0])
-
-    @property
     def end_s(self) -> float:
         """Its last sample's time."""
         return float(self.times_s[-1])
@@ -126,13 +129,13 @@ class RecordedTrack:
             return None
         a = (t - t0) / dt
         c0, c1 = self.centres[i], self.centres[i + 1]
-        turn = _wrap(float(self.yaws[i + 1]) - float(self.yaws[i]))
+        turn = normalize_angle_rad(float(self.yaws[i + 1]) - float(self.yaws[i]))
         x, y, z = (c0 + a * (c1 - c0)).tolist()
         return RecordedPose(
             x=float(x),
             y=float(y),
             z=float(z),
-            yaw=_wrap(float(self.yaws[i]) + a * turn),
+            yaw=normalize_angle_rad(float(self.yaws[i]) + a * turn),
             vx=float(c1[0] - c0[0]) / dt,
             vy=float(c1[1] - c0[1]) / dt,
             yaw_rate=turn / dt,
@@ -181,33 +184,56 @@ def frame_step(times_s: npt.NDArray[np.float64]) -> float:
     return float(np.median(np.diff(times_s)))
 
 
-def track_from_samples(
-    track_id: str,
-    kind: str,
-    times_s: list[float],
-    centres: list[tuple[float, float, float]],
-    yaws: list[float],
-    sizes: list[tuple[float, float, float]],
-) -> RecordedTrack:
-    """A track of samples a reader gathered, sorted by time; of samples at
-    one time, the first is kept."""
-    order = sorted(range(len(times_s)), key=lambda k: times_s[k])
-    kept: list[int] = []
-    for k in order:
-        if kept and times_s[k] <= times_s[kept[-1]]:
-            continue
-        kept.append(k)
-    size = np.median(np.array([sizes[k] for k in kept], dtype=np.float64), axis=0)
-    return RecordedTrack(
-        track_id=track_id,
-        kind=kind,
-        size=(float(size[0]), float(size[1]), float(size[2])),
-        times_s=np.array([times_s[k] for k in kept], dtype=np.float64),
-        centres=np.array([centres[k] for k in kept], dtype=np.float64).reshape(-1, 3),
-        yaws=np.array([yaws[k] for k in kept], dtype=np.float64),
-    )
+@dataclass
+class TrackSamples:
+    """The samples of one road user a reader gathers, in any order."""
+
+    kind: str
+    times_s: list[float] = field(default_factory=list)
+    centres: list[tuple[float, float, float]] = field(default_factory=list)
+    yaws: list[float] = field(default_factory=list)
+    sizes: list[tuple[float, float, float]] = field(default_factory=list)
+
+    def add(
+        self,
+        t: float,
+        centre: tuple[float, float, float],
+        yaw: float,
+        size: tuple[float, float, float],
+    ) -> None:
+        """One sample: at *t* (s), its box centre, heading (rad) and
+        ``(length, width, height)``."""
+        self.times_s.append(t)
+        self.centres.append(centre)
+        self.yaws.append(yaw)
+        self.sizes.append(size)
+
+    def track(self, track_id: str) -> RecordedTrack:
+        """The track of the samples, sorted by time; of samples at one time,
+        the first is kept."""
+        times = np.asarray(self.times_s, dtype=np.float64)
+        # A stable sort keeps the first of a time first; np.unique the first.
+        order = np.argsort(times, kind="stable")
+        _, first = np.unique(times[order], return_index=True)
+        kept = order[first]
+        size = np.median(np.asarray(self.sizes, dtype=np.float64)[kept], axis=0)
+        return RecordedTrack(
+            track_id=track_id,
+            kind=self.kind,
+            size=(float(size[0]), float(size[1]), float(size[2])),
+            times_s=times[kept],
+            centres=np.asarray(self.centres, dtype=np.float64).reshape(-1, 3)[kept],
+            yaws=np.asarray(self.yaws, dtype=np.float64)[kept],
+        )
 
 
-def _wrap(angle: float) -> float:
-    """*angle* (rad) in ``[-pi, pi)``."""
-    return (angle + math.pi) % (2.0 * math.pi) - math.pi
+def tracks_of(gathered: Mapping[str, TrackSamples]) -> tuple[RecordedTrack, ...]:
+    """The tracks of what a reader *gathered*, by when each is first seen."""
+    tracks = (samples.track(track_id) for track_id, samples in gathered.items())
+    return tuple(sorted(tracks, key=lambda track: float(track.times_s[0])))
+
+
+def log_skipped(skipped: Counter[str], source: str) -> None:
+    """Log what a reader of *source* left out, and why."""
+    for why, count in skipped.items():
+        logger.info("%s: %d %s left out of the replay", source, count, why)

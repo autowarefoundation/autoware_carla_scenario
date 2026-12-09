@@ -40,17 +40,17 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Union
 
+from ..authoring.entity_kinds import DEFAULT_MODELS
 from ..conditions.base import BaseCondition, ScenarioResult
 from ..conditions.or_condition import OrCondition
-from ..replay import (
-    KINDS,
-    PEDESTRIAN,
-    RecordedPose,
-    RecordedTrack,
-    Recording,
-    load_recording,
-)
-from .base import BaseAction, TickTiming
+from ..coordinate.transform import map_xy_to_carla
+from ..entity.pedestrian_entity import walker_blueprints, walker_control_speed
+from ..entity.vehicle_entity import _blueprints_of_base_type
+from ..kinematics.walker_motion import is_walker
+from ..replay import KINDS, PEDESTRIAN, RecordedPose, RecordedTrack, load_recording
+from ..trajectory_recorder import map_frame_offset
+from ._trajectory_run import HIDDEN_DEPTH_M, _as_walker
+from .base import ActionState, BaseAction, TickTiming
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -59,32 +59,16 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["ReplayTrafficAction"]
 
-#: How far under where it is recorded a road user waits while it is unseen, m.
-_HIDDEN_DEPTH_M = 500.0
 #: The role names of replayed road users: ``replay1``, ``replay2``...
 _ROLE_PREFIX = "replay"
 _ROLE_NUMBERS = itertools.count(1)
-
-#: A kind's CARLA ``base_type``, for the server's own blueprint of it.
-_BASE_TYPES: dict[str, str] = {
-    "car": "car",
-    "truck": "truck",
-    "bus": "bus",
-    "motorcycle": "motorcycle",
-    "bicycle": "bicycle",
-}
-#: The blueprint a car is played by when *blueprints* names none, as a
-#: vehicle entity's default (``authoring.entity_kinds.DEFAULT_MODELS``).
-_DEFAULT_CAR = "vehicle.mini.cooper"
-#: A pedestrian's, as a pedestrian entity's.
-_DEFAULT_PEDESTRIAN = "walker.pedestrian.0015"
 
 
 class _ReplayOver(BaseCondition):
     """Holds once the replay has run past the recording's end."""
 
-    def __init__(self, action: "ReplayTrafficAction") -> None:
-        super().__init__(label=f"{action.label}_recording_ended")
+    def __init__(self, action: "ReplayTrafficAction", label: str) -> None:
+        super().__init__(label=f"{label}_recording_ended")
         self._action = action
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
@@ -98,12 +82,14 @@ class _ReplayOver(BaseCondition):
 
 
 class _Replayed:
-    """A track's actor in the world."""
+    """A track's actor in the world, and where its box sits off its origin."""
 
-    def __init__(self, role: str, actor: "carla.Actor", walker: bool) -> None:
+    def __init__(self, role: str, actor: "carla.Actor") -> None:
         self.role = role
         self.actor = actor
-        self.walker = walker
+        self.walker = is_walker(actor)
+        box = actor.bounding_box.location
+        self.box = (float(box.x), float(box.y), float(box.z))
         self.hidden = False
 
 
@@ -125,7 +111,7 @@ class ReplayTrafficAction(BaseAction):
         blueprints: The CARLA blueprint a kind (``car``, ``truck``, ``bus``,
             ``motorcycle``, ``bicycle``, ``pedestrian``) is played by; a kind
             it does not name takes the server's own.
-        label, condition, timing, once, reissue: as for
+        label, condition, timing, once: as for
             :class:`~autoware_carla_scenario.actions.base.BaseAction`.
         until: Ends the replay early, taking every replayed road user out of
             the world; with none it runs until the recording ends.
@@ -138,17 +124,16 @@ class ReplayTrafficAction(BaseAction):
 
     REISSUES_BY_DEFAULT = True
 
-    _recording: Recording
+    _tracks: tuple[RecordedTrack, ...]
+    _duration_s: float
+    _hold_s: float
     _start_time_s: float
     _max_gap_s: float
-    _include_pedestrians: bool
     _blueprints: dict[str, str]
-    _chosen: dict[str, Optional[str]]
+    _chosen: dict[str, Optional["carla.ActorBlueprint"]]
     _elapsed: float
-    _started_at: Optional[float]
+    _started_at: float
     _replayed: dict[str, _Replayed]
-    _gone: set[str]
-    _unplaced: set[str]
     _spawns: list[tuple[str, int]]
     _despawns: list[tuple[str, int]]
     _offsets: Optional[tuple[float, float, float]]
@@ -167,7 +152,6 @@ class ReplayTrafficAction(BaseAction):
         timing: TickTiming = TickTiming.PRE_TICK,
         once: bool = True,
         until: Optional[BaseCondition] = None,
-        reissue: Optional[bool] = None,
     ) -> None:
         for key, value in (("start_time_s", start_time_s), ("max_gap_s", max_gap_s)):
             if (
@@ -185,46 +169,43 @@ class ReplayTrafficAction(BaseAction):
                 raise ValueError(
                     f"blueprints: unknown kind {kind!r} (one of {', '.join(KINDS)})"
                 )
+        ended: BaseCondition = _ReplayOver(self, label)
         super().__init__(
             label,
             condition=condition,
             timing=timing,
             once=once,
-            until=until,
-            reissue=reissue,
+            until=ended if until is None else OrCondition([until, ended]),
         )
-        ended = _ReplayOver(self)
-        self._until = ended if until is None else OrCondition([until, ended])
-        self._recording = load_recording(path)
+        recording = load_recording(path)
+        self._tracks = tuple(
+            track
+            for track in recording.tracks
+            if include_pedestrians or track.kind != PEDESTRIAN
+        )
+        self._duration_s = recording.duration_s
+        self._hold_s = recording.hold_s
         self._start_time_s = float(start_time_s)
         self._max_gap_s = float(max_gap_s)
-        self._include_pedestrians = bool(include_pedestrians)
         self._blueprints = chosen
-        self._fresh_run()
+        self._chosen = {}
+        self._offsets = None
+        self._elapsed = 0.0
+        self._replayed = {}
+        self._spawns = []
+        self._despawns = []
+        self._start_run()
         logger.info(
             "%s: %d road user(s), %.1f s, from %s",
             self.label,
-            len(self._tracks()),
-            self._recording.duration_s,
-            self._recording.source,
+            len(self._tracks),
+            recording.duration_s,
+            recording.source,
         )
 
-    def _fresh_run(self) -> None:
-        self._chosen = {}
-        self._elapsed = 0.0
-        self._started_at = None
-        self._replayed = {}
-        self._gone = set()
-        self._unplaced = set()
-        self._spawns = []
-        self._despawns = []
-        self._offsets = None
+    def _start_run(self) -> None:
+        self._started_at = self._elapsed
         self._finished = False
-
-    @property
-    def recording(self) -> Recording:
-        """The recording replayed."""
-        return self._recording
 
     @property
     def finished(self) -> bool:
@@ -252,75 +233,72 @@ class ReplayTrafficAction(BaseAction):
         return taken
 
     def tick(self, world: "carla.World", elapsed: float) -> None:
-        """Remember the scenario time, which :meth:`execute` is not given."""
+        """Remember the scenario time, which :meth:`execute` is not given,
+        and take every road user out once the run ends -- by the recording's
+        end or by *until*."""
         self._elapsed = elapsed
         BaseAction.tick(self, world, elapsed)
+        if self.state is ActionState.END_TRANSITION:
+            self._remove_all()
 
     def execute(self, world: "carla.World") -> None:
         """Place every road user where the recording has it now."""
+        if self.state is ActionState.STANDBY:
+            # The trigger's call: a run starts, the first or a repeat.
+            self._start_run()
         if self._finished:
             return
-        if self._started_at is None:
-            self._started_at = self._elapsed
         t = self._start_time_s + (self._elapsed - self._started_at)
-        recording = self._recording
-        hold = recording.hold_s
-        if t > recording.duration_s + hold:
-            self._clear(world)
+        hold = self._hold_s
+        if t > self._duration_s + hold:
+            self._remove_all()
             self._finished = True
             logger.info("%s: the recording ended", self.label)
             return
-        for track in self._tracks():
-            if track.track_id in self._gone:
-                continue
+        for track in self._tracks:
             pose = track.pose_at(t, self._max_gap_s, hold)
             replayed = self._replayed.get(track.track_id)
             if pose is None:
+                if replayed is None:
+                    continue
                 if t > track.end_s + hold:
                     self._remove(track.track_id)
-                    self._gone.add(track.track_id)
-                elif replayed is not None:
+                else:
                     self._hide(replayed)
                 continue
             if replayed is None:
                 replayed = self._bring_in(world, track, pose)
                 if replayed is None:
                     continue
-            self._place(world, replayed, pose)
+            self._place(replayed, pose)
 
     def _stopped(self, world: "carla.World") -> None:
-        self._clear(world)
+        self._remove_all()
 
     def close(self) -> None:
         """Take every replayed road user out of the world, at the run's end."""
-        for track_id in list(self._replayed):
-            self._remove(track_id)
+        self._remove_all()
         BaseAction.close(self)
 
     def reset(self) -> None:
         """Replay from the start in the next run (:meth:`BaseAction.reset`)."""
-        for track_id in list(self._replayed):
-            self._remove(track_id)
+        self._remove_all()
         BaseAction.reset(self)
-        self._fresh_run()
+        self._chosen = {}
+        self._offsets = None
+        self._elapsed = 0.0
+        self._spawns = []
+        self._despawns = []
+        self._start_run()
 
-    # -- the tracks ----------------------------------------------------------
+    # -- the world -----------------------------------------------------------
 
-    def _tracks(self) -> tuple[RecordedTrack, ...]:
-        return tuple(
-            track
-            for track in self._recording.tracks
-            if self._include_pedestrians or track.kind != PEDESTRIAN
-        )
-
-    def _clear(self, world: "carla.World") -> None:
+    def _remove_all(self) -> None:
         for track_id in list(self._replayed):
             self._remove(track_id)
 
     def _remove(self, track_id: str) -> None:
-        replayed = self._replayed.pop(track_id, None)
-        if replayed is None:
-            return
+        replayed = self._replayed.pop(track_id)
         actor_id = int(replayed.actor.id)
         try:
             replayed.actor.destroy()
@@ -328,60 +306,51 @@ class ReplayTrafficAction(BaseAction):
             logger.debug("%s: %s was gone already", self.label, replayed.role)
         self._despawns.append((replayed.role, actor_id))
 
-    # -- the world -----------------------------------------------------------
-
     def _map_offsets(self) -> tuple[float, float, float]:
         """The ``map`` frame's ``(x, y, z)`` offsets from CARLA's."""
         if self._offsets is None:
-            from ..coordinate.map_manager import MapManager  # noqa: PLC0415
-
-            manager = MapManager.get_instance()
-            try:
-                ox, oy = manager.mgrs_offset
-                oz = manager.z_offset
-            except RuntimeError:
+            offsets = map_frame_offset()
+            if offsets is None:
                 logger.warning(
                     "%s: no Lanelet2 map is loaded; the recording's map frame "
                     "is taken as CARLA's with y flipped",
                     self.label,
                 )
-                ox, oy, oz = 0.0, 0.0, 0.0
-            self._offsets = (float(ox), float(oy), float(oz))
+                offsets = (0.0, 0.0, 0.0)
+            self._offsets = offsets
         return self._offsets
 
-    def _blueprint(self, world: "carla.World", kind: str) -> Optional[str]:
+    def _blueprint(
+        self, world: "carla.World", kind: str
+    ) -> Optional["carla.ActorBlueprint"]:
         """The blueprint *kind* is played by, chosen once a run."""
         if kind in self._chosen:
             return self._chosen[kind]
-        named = self._blueprints.get(kind)
-        found: Optional[str] = named
-        if found is None:
-            found = _server_blueprint(world, kind)
-        if found is None:
+        name = self._blueprints.get(kind) or _server_blueprint(world, kind)
+        blueprint: Optional["carla.ActorBlueprint"] = None
+        if name is not None:
+            try:
+                blueprint = world.get_blueprint_library().find(name)
+            except (IndexError, RuntimeError):
+                blueprint = None
+        if blueprint is None:
             logger.warning(
-                "%s: the server has no blueprint for a %s; its road users are "
-                "not replayed",
+                "%s: the server has no blueprint %s for a %s; its road users "
+                "are not replayed",
                 self.label,
+                repr(name) if name else "",
                 kind,
             )
-        self._chosen[kind] = found
-        return found
+        self._chosen[kind] = blueprint
+        return blueprint
 
     def _bring_in(
         self, world: "carla.World", track: RecordedTrack, pose: RecordedPose
     ) -> Optional[_Replayed]:
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
-        name = self._blueprint(world, track.kind)
-        if name is None:
-            return None
-        library = world.get_blueprint_library()
-        try:
-            blueprint = library.find(name)
-        except (IndexError, RuntimeError):
-            if track.track_id not in self._unplaced:
-                self._unplaced.add(track.track_id)
-                logger.warning("%s: no blueprint %r on the server", self.label, name)
+        blueprint = self._blueprint(world, track.kind)
+        if blueprint is None:
             return None
         role = f"{_ROLE_PREFIX}{next(_ROLE_NUMBERS)}"
         if blueprint.has_attribute("role_name"):
@@ -389,19 +358,15 @@ class ReplayTrafficAction(BaseAction):
         x, y, z, _yaw = self._carla_pose(pose)
         actor = world.try_spawn_actor(
             blueprint,
-            carla.Transform(carla.Location(x=x, y=y, z=z - _HIDDEN_DEPTH_M)),
+            carla.Transform(carla.Location(x=x, y=y, z=z - HIDDEN_DEPTH_M)),
         )
         if actor is None:
-            if track.track_id not in self._unplaced:
-                self._unplaced.add(track.track_id)
-                logger.warning(
-                    "%s: could not bring track %r in yet; trying again",
-                    self.label,
-                    track.track_id,
-                )
+            # Tried again on the next tick it is seen.
+            logger.debug(
+                "%s: could not bring track %r in yet", self.label, track.track_id
+            )
             return None
-        walker = str(actor.type_id).startswith("walker.")
-        replayed = _Replayed(role, actor, walker)
+        replayed = _Replayed(role, actor)
         self._replayed[track.track_id] = replayed
         self._spawns.append((role, int(actor.id)))
         logger.info(
@@ -410,7 +375,7 @@ class ReplayTrafficAction(BaseAction):
             track.track_id,
             track.kind,
             role,
-            name,
+            blueprint.id,
         )
         return replayed
 
@@ -418,7 +383,8 @@ class ReplayTrafficAction(BaseAction):
         """A recorded box centre and heading in CARLA's frame: ``(x, y, z,
         yaw)``, yaw in degrees."""
         ox, oy, oz = self._map_offsets()
-        return pose.x - ox, -(pose.y - oy), pose.z - oz, -math.degrees(pose.yaw)
+        x, y = map_xy_to_carla(pose.x, pose.y, (ox, oy))
+        return x, y, pose.z - oz, -math.degrees(pose.yaw)
 
     def _hide(self, replayed: _Replayed) -> None:
         if replayed.hidden:
@@ -431,15 +397,13 @@ class ReplayTrafficAction(BaseAction):
         actor.set_transform(
             carla.Transform(
                 carla.Location(
-                    x=location.x, y=location.y, z=location.z - _HIDDEN_DEPTH_M
+                    x=location.x, y=location.y, z=location.z - HIDDEN_DEPTH_M
                 )
             )
         )
         replayed.hidden = True
 
-    def _place(
-        self, world: "carla.World", replayed: _Replayed, pose: RecordedPose
-    ) -> None:
+    def _place(self, replayed: _Replayed, pose: RecordedPose) -> None:
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
         actor = replayed.actor
@@ -449,19 +413,17 @@ class ReplayTrafficAction(BaseAction):
         x, y, z, yaw = self._carla_pose(pose)
         # The actor's origin, where it puts its own box's centre on the
         # recorded one: its box sits off its origin (a vehicle's is above it).
-        box = actor.bounding_box.location
+        bx, by, bz = replayed.box
         heading = math.radians(yaw)
         cos_h, sin_h = math.cos(heading), math.sin(heading)
         origin = carla.Location(
-            x=x - (cos_h * box.x - sin_h * box.y),
-            y=y - (sin_h * box.x + cos_h * box.y),
-            z=z - box.z,
+            x=x - (cos_h * bx - sin_h * by),
+            y=y - (sin_h * bx + cos_h * by),
+            z=z - bz,
         )
         actor.set_transform(carla.Transform(origin, carla.Rotation(yaw=yaw)))
         vx, vy = pose.vx, -pose.vy
         if replayed.walker:
-            from ._trajectory_run import _as_walker, _walker_speed  # noqa: PLC0415
-
             speed = math.hypot(vx, vy)
             direction = (
                 carla.Vector3D(vx / speed, vy / speed, 0.0)
@@ -469,7 +431,9 @@ class ReplayTrafficAction(BaseAction):
                 else carla.Vector3D(cos_h, sin_h, 0.0)
             )
             _as_walker(actor).apply_control(
-                carla.WalkerControl(direction=direction, speed=_walker_speed(speed))
+                carla.WalkerControl(
+                    direction=direction, speed=walker_control_speed(speed)
+                )
             )
             return
         actor.set_target_velocity(carla.Vector3D(vx, vy, 0.0))
@@ -479,30 +443,16 @@ class ReplayTrafficAction(BaseAction):
 
 
 def _server_blueprint(world: "carla.World", kind: str) -> Optional[str]:
-    """The server's own blueprint for a road user of *kind*: a vehicle
-    entity's default car, the first of the other vehicles' ``base_type``,
-    a pedestrian entity's default walker."""
-    library = world.get_blueprint_library()
+    """The server's own blueprint for a road user of *kind*: an entity's
+    default (``DEFAULT_MODELS``) for a car or a pedestrian, else the first of
+    the server's of its kind, by id."""
     if kind == PEDESTRIAN:
-        preferred = _DEFAULT_PEDESTRIAN
-        pattern = "walker.pedestrian.*"
+        preferred = DEFAULT_MODELS["pedestrian"]
+        found = walker_blueprints(world)
     else:
-        preferred = _DEFAULT_CAR if kind == "car" else ""
-        pattern = "vehicle.*"
-    found: list[str] = []
-    for blueprint in library.filter(pattern):
-        name = str(blueprint.id)
-        if name == preferred:
-            return name
-        if kind == PEDESTRIAN:
-            found.append(name)
-            continue
-        if (
-            blueprint.has_attribute("base_type")
-            and blueprint.get_attribute("base_type").as_str().lower()
-            == _BASE_TYPES[kind]
-        ):
-            found.append(name)
-    if found:
-        return sorted(found)[0]
-    return None
+        # A kind is the vehicle's CARLA ``base_type``.
+        preferred = DEFAULT_MODELS["vehicle"] if kind == "car" else ""
+        found = _blueprints_of_base_type(world, kind)
+    if preferred in found:
+        return preferred
+    return found[0] if found else None

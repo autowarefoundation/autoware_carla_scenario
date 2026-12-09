@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
@@ -24,7 +25,8 @@ from typing import Any, Optional
 import numpy as np
 import numpy.typing as npt
 
-from .recording import Recording, frame_step, track_from_samples
+from ..t4_scene.codes import BICYCLE, PEDESTRIAN, VEHICLE
+from .recording import Recording, TrackSamples, frame_step, log_skipped, tracks_of
 
 __all__ = ["LABEL_KINDS", "load_t4_scene", "recording_of_scene"]
 
@@ -34,13 +36,13 @@ logger = logging.getLogger(__name__)
 #: and the kind each is replayed as.  A vehicle of no subtype and a trailer
 #: are a car and a truck.
 LABEL_KINDS: dict[int, str] = {
-    1: "car",  # vehicle
+    VEHICLE: "car",
     2: "car",
     3: "truck",
     4: "bus",
     5: "motorcycle",
-    6: "bicycle",
-    7: "pedestrian",
+    BICYCLE: "bicycle",
+    PEDESTRIAN: "pedestrian",
     8: "truck",  # trailer
 }
 
@@ -88,8 +90,8 @@ def recording_of_scene(scene: Any, source: str) -> Recording:
     rotation, translation = _origin(scene)
     yaw_origin = math.atan2(rotation[1, 0], rotation[0, 0])
 
-    samples: dict[str, dict[str, Any]] = {}
-    skipped: dict[str, int] = {}
+    samples: dict[str, TrackSamples] = {}
+    skipped: Counter[str] = Counter()
     if scene.HasField("annotations"):
         sequence = scene.annotations
         available = _numeric(sequence.available, source, "annotations.available")
@@ -125,22 +127,9 @@ def recording_of_scene(scene: Any, source: str) -> Recording:
                 source,
             )
         if values.HasField("polygons"):
-            skipped["polygon objects"] = skipped.get("polygon objects", 0) + len(
-                values.polygons.track_ids.values
-            )
-    for why, count in skipped.items():
-        logger.info("%s: %d %s left out of the replay", source, count, why)
-    tracks = tuple(
-        track_from_samples(
-            track_id,
-            got["kind"],
-            got["times"],
-            got["centres"],
-            got["yaws"],
-            got["sizes"],
-        )
-        for track_id, got in samples.items()
-    )
+            skipped["polygon objects"] += len(values.polygons.track_ids.values)
+    log_skipped(skipped, source)
+    tracks = tracks_of(samples)
     return Recording(
         tracks=tracks,
         duration_s=float(grid_s[-1]),
@@ -160,8 +149,8 @@ def _read_group(
     rotation: npt.NDArray[np.float64],
     translation: npt.NDArray[np.float64],
     yaw_origin: float,
-    samples: dict[str, dict[str, Any]],
-    skipped: dict[str, int],
+    samples: dict[str, TrackSamples],
+    skipped: Counter[str],
     source: str,
 ) -> None:
     """Gather the objects of one geometry *group* into *samples*."""
@@ -188,41 +177,36 @@ def _read_group(
         if available is not None and (
             np.ma.is_masked(available[row]) or not bool(available[row])
         ):
-            _count(skipped, "objects of unavailable batches", stop - start)
+            skipped["objects of unavailable batches"] += stop - start
             continue
         t = float(grid_s[row])
         if batch_ns is not None and not np.ma.is_masked(batch_ns[row]):
             t = (int(batch_ns[row]) - first_ns) * 1e-9
         for k in range(start, stop):
             if not track_ids[k].HasField("value") or not track_ids[k].value:
-                _count(skipped, "objects without a track id", 1)
+                skipped["objects without a track id"] += 1
                 continue
             if np.ma.is_masked(labels[k]):
-                _count(skipped, "objects without a label", 1)
+                skipped["objects without a label"] += 1
                 continue
             kind = LABEL_KINDS.get(int(labels[k]))
             if kind is None:
-                _count(skipped, "objects that are no road user", 1)
+                skipped["objects that are no road user"] += 1
                 continue
             if np.ma.is_masked(headings[k]) or np.ma.is_masked(dimensions[k]):
-                _count(skipped, "objects without a heading or a size", 1)
+                skipped["objects without a heading or a size"] += 1
                 continue
             if bool(position_mask[k]):
-                _count(skipped, "objects without a position", 1)
+                skipped["objects without a position"] += 1
                 continue
-            got = samples.setdefault(
-                track_ids[k].value,
-                {"kind": kind, "times": [], "centres": [], "yaws": [], "sizes": []},
-            )
             width, length, height = (float(v) for v in dimensions[k])
-            got["times"].append(t)
-            got["centres"].append(tuple(float(v) for v in centres[k]))
-            got["yaws"].append(float(headings[k]) + yaw_origin)
-            got["sizes"].append((length, width, height))
-
-
-def _count(skipped: dict[str, int], why: str, n: int) -> None:
-    skipped[why] = skipped.get(why, 0) + n
+            cx, cy, cz = (float(v) for v in centres[k])
+            samples.setdefault(track_ids[k].value, TrackSamples(kind)).add(
+                t,
+                (cx, cy, cz),
+                float(headings[k]) + yaw_origin,
+                (length, width, height),
+            )
 
 
 def _origin(scene: Any) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
@@ -243,9 +227,7 @@ def _origin(scene: Any) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64
     return rotation, np.array([v.x, v.y, v.z], dtype=np.float64)
 
 
-def _required(
-    array: Any, source: str, name: str, width: int
-) -> np.ma.MaskedArray:
+def _required(array: Any, source: str, name: str, width: int) -> np.ma.MaskedArray:
     values = _numeric(array, source, name)
     if values is None:
         raise ValueError(f"{source}: {name} is missing")
