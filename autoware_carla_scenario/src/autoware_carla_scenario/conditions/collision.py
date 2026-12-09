@@ -5,7 +5,7 @@ from __future__ import annotations
 import enum
 import math
 import threading
-from typing import Any, ClassVar, Optional, Union, cast
+from typing import Any, ClassVar, Optional, Union
 
 import typesafe_carla.carla as carla
 
@@ -786,24 +786,16 @@ class CollisionCondition(BaseCondition):
 
     def _on_sensor_data(
         self,
-        data: Union["carla.CollisionEvent", "carla.SensorData"],
+        data: "carla.CollisionEvent",
         generation: Optional[int] = None,
     ) -> None:
         """The sensor's listener: hands the collision event to :meth:`_on_collision`.
 
-        CARLA's Python API, and typesafe_carla's CPython package, call it with
-        the ``carla.CollisionEvent`` itself.  typesafe_carla's Codon library
-        calls it with the ``carla.SensorData``, which ``as_collision()`` turns
-        into the event; the static check sees that branch, and Python, whose
-        ``CollisionEvent`` has no ``as_collision``, never takes it.
-        *generation* is the listener's (:meth:`_on_collision`).
+        typesafe_carla, like CARLA's Python API, calls it with the
+        ``carla.CollisionEvent`` itself.  *generation* is the listener's
+        (:meth:`_on_collision`).
         """
-        if hasattr(data, "as_collision"):
-            self._on_collision(
-                cast("carla.SensorData", data).as_collision(), generation
-            )
-        else:
-            self._on_collision(data, generation)
+        self._on_collision(data, generation)
 
     def _try_attach_sensor(self, world: "carla.World", elapsed: float) -> None:
         """Search for the ego vehicle and attach a collision sensor to it.

@@ -17,12 +17,13 @@ import random
 from typing import List, Optional
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from autoware_carla_scenario.hils import measurements
 from autoware_carla_scenario.hils.lidar_revolution import LidarRevolution
 
-FloatPoints = np.ndarray[tuple[int, int], np.dtype[np.float32]]
+FloatPoints = npt.NDArray[np.float32]
 
 _REVOLUTION_TOLERANCE_DEG = 1e-3
 

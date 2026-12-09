@@ -525,8 +525,8 @@ def _set_weather_field(
     """Set the ``carla.WeatherParameters`` attribute constructor parameter *name* sets.
 
     Every parameter sets the attribute of its own name.  Spelled out rather
-    than ``setattr(weather, name, value)``, which the static check cannot
-    see through: a new knob is a parameter, an entry in
+    than ``setattr(weather, name, value)``, which no type checker sees
+    through: a new knob is a parameter, an entry in
     ``EnvironmentAction``'s settings and a branch here.
     """
     if name == "cloudiness":

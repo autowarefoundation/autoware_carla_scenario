@@ -773,7 +773,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
 
     if manifest.get("typechecked"):
         # Checked by the submitting process, once a config shape: building the
-        # same configs here does not compile them again.
+        # same configs here does not check them again.
         from ..typecheck.mode import TYPECHECK_ENV  # noqa: PLC0415
 
         os.environ[TYPECHECK_ENV] = "off"

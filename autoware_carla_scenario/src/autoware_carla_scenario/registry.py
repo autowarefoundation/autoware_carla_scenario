@@ -98,8 +98,8 @@ BuildScenarioFn = Callable[["DictConfig"], "tuple[EgoConfig, BaseScenario]"]
 _SCENARIO_REGISTRY: dict[str, ScenarioBuilder] = {}
 
 #: The classes given to :func:`register_scenario`, for the static check
-#: (:mod:`autoware_carla_scenario.typecheck`), which compiles the scenario the
-#: way its builder constructs it.  A custom builder has no entry.
+#: (:mod:`autoware_carla_scenario.typecheck`), which checks the scenario built
+#: the way its builder constructs it.  A custom builder has no entry.
 _SCENARIO_CLASSES: dict[str, tuple[type[BaseScenario], type]] = {}
 
 #: The documents of declarative scenarios (an exported scenario package's), by

@@ -153,12 +153,7 @@ class TemporaryStopCondition(CompositionCondition):
             if len(position_conds) == 1:
                 position_cond: BaseCondition = position_conds[0]
             else:
-                # Upcast for the static check: a list is invariant, so a
-                # list[EntityLanePositionCondition] is no list[BaseCondition].
-                position_members: list[BaseCondition] = []
-                for member in position_conds:
-                    position_members.append(member)
-                position_cond = OrCondition(position_members)
+                position_cond = OrCondition([*position_conds])
 
             speed_cond = SpeedCondition(
                 entity_name=entity_name,
