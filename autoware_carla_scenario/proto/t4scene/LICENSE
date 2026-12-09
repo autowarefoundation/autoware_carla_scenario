@@ -211,4 +211,4 @@ requirements, and associated tests are adapted from software developed by
 TIER IV, Inc. and licensed under the Apache License, Version 2.0.
 
 Canonical schema: t4scene/proto/t4_scene.proto
-SHA-256: 3d3888ad8afa8b4b7fa8c075d3de612eb8f1893f6bcef2bc7326000e19506bf6
+SHA-256: 8e8ef40c6ca5db88e235c5ff7a7f0dd8b6eae4bdf347e95f2386adef48719e88

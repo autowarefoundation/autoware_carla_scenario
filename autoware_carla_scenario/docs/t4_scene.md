@@ -2,7 +2,8 @@
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
 the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
-(`t4_scene.proto`, release `v0.0.0`), which its `t4scene` package decodes into
+(`t4_scene.proto`, commit
+[`217d8c6`](https://github.com/tier4/T4Scene/commit/217d8c699b3b9c40855cd3abadd4dc09c06a927f)), which its `t4scene` package decodes into
 a `T4Scene` -- the scene a planner, a training pipeline or an evaluation tool
 works on. It
 is not the [T4 dataset](t4_dataset.md), the nuScenes-style directory of
@@ -145,7 +146,7 @@ always has the map it names beside it.
 
 | T4Scene | From the log |
 |---|---|
-| `scene_metadata` | `scene_id`: the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as T4Scene requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict |
+| `scene_metadata` | `scene_id`: the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as T4Scene requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict; `object_annotation_source`: `SIMULATOR`, the objects being the simulator's world state |
 | `timestamps_ns`, `frame_indices` | One row every `--step` seconds (default 0.1 s, a multiple of the 0.05 s tick) from the first tick to the last: nanoseconds since the first tick, and the CARLA frame of each row |
 | `current_index` | `--current-index` (default 0: the whole run is the recorded future) |
 | `ego` | The actor whose role is `ego` or `hero`, its motion in the contract's 3D fields, all in the scene's axes: `poses_3d` at its `base_link`, `velocities_3d` of its `base_link` (below), `angular_velocities_3d` (rad/s, from the ticks' `angular_velocity`); a reader derives the planar pose, velocity and longitudinal speed from them (the contract has no planar ego fields). Then `available`, `turn_indicators` (the log's `turn_indicators` records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its `shape` |
@@ -263,8 +264,8 @@ its `MapResourceStore.register` verifies it.
 ## Reading it with T4Scene
 
 The `t4scene` package (with its `maps` extra for the map) reads both files.
-It is not on PyPI; install it from the release tag
-(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v0.0.0"`):
+It is not on PyPI; install it from the commit the contract was copied from
+(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@217d8c699b3b9c40855cd3abadd4dc09c06a927f"`):
 
 ```python
 from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2
@@ -282,11 +283,12 @@ frame = scene.current_frame  # the row at current_index
 
 ## The contract
 
-`proto/t4scene/t4_scene.proto` is tier4/T4Scene's `t4scene/proto/t4_scene.proto`
-at the `v0.0.0` release, copied byte for byte (Apache-2.0, its `LICENSE` beside
-it); its Python modules are generated into
+`proto/t4scene/` holds tier4/T4Scene's `t4scene/proto/t4_scene.proto` and the
+files it imports, `common.proto` and `objects.proto`, at commit `217d8c6`,
+copied byte for byte (Apache-2.0, its `LICENSE` beside them); their Python
+modules are generated into
 `t4_scene/_proto/` by `scripts/compile_protos.py` ([proto/README.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md)).
-Its descriptor keeps T4Scene's name, `t4_scene.proto`, and package,
+Their descriptors keep T4Scene's names (`t4_scene.proto`, ...) and package,
 `t4scene.protobuf`, so the `t4scene` package's bindings and these load into
-one process. When T4Scene releases a new contract, copy the file again from
-that release and regenerate.
+one process. When T4Scene changes its contract, copy the files again from
+that revision and regenerate.

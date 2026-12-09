@@ -32,7 +32,7 @@ __all__ = [
     "object_label",
 ]
 
-#: The contract's object categories the converter writes (``Annotations.labels``).
+#: The contract's object categories the converter writes (``BoxObjects.labels``).
 VEHICLE = 1
 BICYCLE = 6
 PEDESTRIAN = 7
