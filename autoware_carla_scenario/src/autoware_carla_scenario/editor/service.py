@@ -1232,7 +1232,9 @@ class EditorService:
         doubled = [
             state
             for state in phase.states
-            if state.group in declared and by_group[state.group] is not state
+            if state.group
+            and state.group in declared
+            and by_group[state.group] is not state
         ]
         rebuilt: list[Any] = []
         for group in document.map.signal_groups:
