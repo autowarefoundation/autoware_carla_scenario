@@ -317,6 +317,28 @@ def test_a_new_session_forgets_the_estimate(
     assert bridge.latest_localization() is None
 
 
+def test_a_stale_estimate_from_the_last_world_does_not_hold_off_the_run_s(
+    bridge: GrpcAutowareBridgeServer,
+) -> None:
+    """A stamp far behind the one kept is a simulation that restarted, not a
+    report taken out of order: kept, an estimate on the last world's clock
+    arriving after the session began dropped every estimate of the run until
+    its clock caught up (#3193)."""
+    stale = BridgePose.from_yaw(100.0, 0.0, 0.0, 0.0)
+    bridge._record_localization(300.0, stale)  # noqa: SLF001
+    for i in range(1, 4):
+        pose = BridgePose.from_yaw(5.0 + i, 0.0, 0.0, 0.0)
+        bridge._record_localization(0.05 * i, pose)  # noqa: SLF001
+        report = bridge.latest_localization()
+        assert report is not None
+        assert report.stamp_s == pytest.approx(0.05 * i)
+        assert report.pose.position.x == 5.0 + i
+    # Out of order by a few ticks is still the later one kept.
+    bridge._record_localization(0.1, stale)  # noqa: SLF001
+    report = bridge.latest_localization()
+    assert report is not None and report.pose.position.x == 8.0
+
+
 class _StubServer(pb2_grpc.AutowareBridgeServicer):
     def __init__(self) -> None:
         self.stamps: list[float] = []
