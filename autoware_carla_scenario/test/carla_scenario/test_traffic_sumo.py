@@ -6420,6 +6420,50 @@ def test_a_vehicle_parked_under_the_map_joins_sumo_when_it_comes_up(
 
 
 @needs_sumo
+def test_a_vehicle_declared_but_not_spawned_joins_sumo_when_it_enters(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """Declared hidden, an NPC has no actor until its spawn brings it in
+    (pending); then it joins SUMO where it stands, and SUMO drives it."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    entity = _Entity(None, "late")  # type: ignore[arg-type]
+    entity.pending = True  # type: ignore[attr-defined]
+    try:
+        # Not adopted until it enters (enter_traffic), its orders kept.
+        backend.set_desired_speed(entity, world, 18.0)
+        backend.tick(world, 0.0)
+        assert backend._id_of(entity) is None
+        # Kept for when it comes up, as for one parked under the map.
+        assert backend._waiting_speeds[id(entity)] == pytest.approx(5.0)
+        late = _FakeActor(_carla_transform(-60.0, 5.25, 0.0), "late")
+        world.actors.append(late)
+        entity.actor = late
+        entity.pending = False  # type: ignore[attr-defined]
+        backend.adopt(entity)
+        backend.entered(entity, world)
+        assert late.id in backend._parked
+        for i in range(60):
+            backend.tick(world, (i + 1) * 0.05)
+        sumo_id = backend._id_of(entity)
+        assert sumo_id is not None and sumo_id in backend._traci.vehicle.getIDList()
+        assert late.transform.location.x > -60.0 + 1.0
+        assert backend._traci.vehicle.getSpeed(sumo_id) == pytest.approx(5.0, abs=0.3)
+    finally:
+        backend.close()
+
+
+def test_one_entering_before_the_start_is_left_to_the_start() -> None:
+    """Before the run starts, start() takes it as it takes any other."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig())
+    entity = _Entity(_FakeActor(_carla_transform(0.0, 0.0, 0.0), "late"), "late")
+    backend.adopt(entity)
+    backend.entered(entity, None)
+    assert backend._parked == {}
+
+
+@needs_sumo
 def test_a_published_vehicle_that_leaves_the_world_leaves_sumo(
     crossroads: Path, tmp_path: Path
 ) -> None:

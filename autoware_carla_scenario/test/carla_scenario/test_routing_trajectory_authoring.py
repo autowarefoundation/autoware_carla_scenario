@@ -598,26 +598,6 @@ class TestEditor:
         assert entity is not None and not entity.spawn.hidden
 
 
-class TestHiddenSpawn:
-    def test_a_hidden_entity_is_spawned_under_the_map(self) -> None:
-        import typesafe_carla.carla as carla
-
-        from autoware_carla_scenario.actions._trajectory_run import HIDDEN_DEPTH_M
-        from autoware_carla_scenario.declarative import _hidden_if_asked
-
-        at = carla.Transform(
-            carla.Location(x=1.0, y=2.0, z=3.0), carla.Rotation(yaw=90.0)
-        )
-        hidden = Entity(id="npc1", spawn=SpawnSpec(lanelet_id=2, hidden=True))
-        shown = Entity(id="npc2", spawn=SpawnSpec(lanelet_id=2))
-
-        moved = _hidden_if_asked(hidden, at)
-        assert (moved.location.x, moved.location.y) == (1.0, 2.0)
-        assert moved.location.z == pytest.approx(3.0 - HIDDEN_DEPTH_M)
-        assert moved.rotation.yaw == pytest.approx(90.0)
-        assert _hidden_if_asked(shown, at) is at
-
-
 # ---------------------------------------------------------------------------
 # Lane-relative vertices
 # ---------------------------------------------------------------------------

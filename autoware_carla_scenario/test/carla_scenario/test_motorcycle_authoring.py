@@ -9,7 +9,6 @@ is in ``test_editor_routes.py``.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -140,21 +139,9 @@ class TestTheRun:
         built = _built(_document(vehicle_type="vehicle.yamaha.yzf"))
         assert built["moto"].vehicle_type == "vehicle.yamaha.yzf"
 
-    def test_a_hidden_one_is_parked_as_a_motorcycle_too(self) -> None:
-        with (
-            mock.patch.object(
-                declarative.DeclarativeScenario, "_parked", return_value=True
-            ),
-            mock.patch.object(
-                declarative.DeclarativeScenario,
-                "_parking_transform",
-                # A transform as CARLA gives one: a spawn location's is
-                # checked to be finite when it is built (#2761).
-                return_value=SimpleNamespace(
-                    location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
-                    rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=0.0),
-                ),
-            ),
+    def test_a_hidden_one_is_declared_as_a_motorcycle_too(self) -> None:
+        with mock.patch.object(
+            declarative.DeclarativeScenario, "_parked", return_value=True
         ):
             built = _built(_document(spawn={"hidden": True, "lanelet_id": 244}))
         assert isinstance(built["moto"], MotorcycleEntity)

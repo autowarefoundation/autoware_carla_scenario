@@ -16,11 +16,10 @@ never imports it; only a live scenario run does.
 from __future__ import annotations
 
 import logging
-import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from .authoring.builders import instantiate_action, instantiate_condition
 from .authoring.compiler import BuildContext, CompiledScenario, compile_document
@@ -79,32 +78,12 @@ __all__ = [
 #: which way to turn there -- within the turn action's own search distance.
 TURN_LOOKAHEAD_M = 100.0
 
-#: How much deeper (m) a hidden entity waits than another one waiting where
-#: it would overlap it -- taller than any CARLA road user.
-HIDDEN_STACK_M = 6.0
-#: The room (m) kept between two hidden entities waiting side by side.
-_HIDDEN_GAP_M = 1.0
-#: The length (m) a hidden entity with no size of its own is taken to have
-#: where it waits, by kind: a vehicle's blueprint carries no bounding box, so
-#: one longer than any CARLA vehicle (a bus is about 10.3 m).
-_WAITING_LENGTH_M: dict[str, float] = {
-    "pedestrian": 1.0,
-    "motorcycle": 3.0,
-    "bicycle": 2.0,
-    "vehicle": 14.0,
-}
 #: The NPC entity class an entity of a kind other than a plain vehicle is
 #: spawned as: one that picks the server's blueprint of its kind.
 _NPC_CLASSES: dict[str, type[VehicleEntity]] = {
     "motorcycle": MotorcycleEntity,
     "bicycle": BicycleEntity,
 }
-#: How much longer (m) than the size it is to fill a ``vehicle_type: auto``
-#: vehicle is taken to be: the nearest one the server has may be longer.
-_SIZE_MARGIN_M = 4.0
-#: Where hidden entities wait: ``(x, y, z, radius)`` in CARLA world, the
-#: radius (m) of the circle each one's footprint fits in, whatever its yaw.
-WaitingSpots = list[tuple[float, float, float, float]]
 
 
 class _NotBuiltAction:
@@ -250,10 +229,9 @@ class DeclarativeScenario(BaseScenario):
             document_digest(self._document) if self._document.gate is not None else ""
         )
         self._route_match: Optional[RouteMatch] = None
-        # Filled as the entities spawn (_spawn_npcs): where each hidden one
-        # waits, and where each one was declared to spawn, by role -- None
-        # for one with no spawn of its own to bring it in at.
-        self._waiting: WaitingSpots = []
+        # Filled as the entities spawn (_spawn_npcs): where each one was
+        # declared to spawn, by role -- None for one with no spawn of its own
+        # to bring it in at.
         self._declared: dict[str, Optional[tuple["carla.Transform", Lanelet2Pose]]] = {}
         self._case_count = 0
         self._gate_probe: Optional[GateProbe] = None
@@ -842,15 +820,6 @@ class DeclarativeScenario(BaseScenario):
             self._document.route is not None or entity.spawn.lanelet_id <= 0
         )
 
-    def _parking_transform(self, entity: Entity) -> "carla.Transform":
-        """Where a parked entity waits: under the ego's spawn, deeper than
-        any other waiting there (:func:`_hidden_if_asked`)."""
-        from .coordinate.transform import to_carla_world  # noqa: PLC0415
-
-        assert self._spawn_pose is not None  # noqa: S101 -- set before NPCs spawn
-        base = to_carla_world(self._spawn_pose).to_carla_transform()
-        return _hidden_if_asked(entity, base, self._waiting)
-
     def _parked_declared(
         self, entity: Entity, world: "carla.World"
     ) -> Optional[tuple["carla.Transform", Lanelet2Pose]]:
@@ -892,36 +861,49 @@ class DeclarativeScenario(BaseScenario):
         action.declare_spawn(CarlaWorldPose.from_carla_transform(transform), lane)
 
     def _spawn_npcs(self) -> None:
-        """Spawn every non-ego entity at its document spawn position."""
+        """Spawn every non-ego entity at its document spawn position; declare
+        a hidden one (``spawn.hidden``) without spawning it.
+
+        A hidden entity is in the scenario from the start -- registered, so
+        an action or a condition can name it -- but has no place and no
+        actor in CARLA until its Spawn action brings it in (``pending``:
+        :meth:`~.entity.vehicle_entity.VehicleEntity.defer`).  Its box is
+        read now (:func:`~.entity.fit.blueprint_sizes`), while the world can
+        still be ticked, for the place it is brought in at to be cleared for.
+        """
         world = self.world
-        self._waiting = []
         self._declared = {}
+        deferred: list[tuple[Union[VehicleEntity, PedestrianEntity], str]] = []
         for entity in self._compiled.npcs:
+            hidden = entity.spawn.hidden
+            made: Union[VehicleEntity, PedestrianEntity]
             if entity.kind == "pedestrian":
-                walker = self._build_pedestrian(entity, world)
-                actor = walker.spawn(world)
-                self.register_pedestrian(walker)
+                made = self._build_pedestrian(entity, world)
             else:
-                npc_entity = self._build_npc(entity, world)
-                actor = npc_entity.spawn(world)
-                self.register_entity(npc_entity)
-                if entity.spawn.hidden:
-                    # Kept off autopilot until its action brings it in: the
-                    # TrafficManager deletes a vehicle it finds under the map
-                    # as stuck at a dead end.
-                    npc_entity.release_from_traffic(world)
-            if entity.spawn.hidden:
-                # Under the map, where it would otherwise fall for as long as
-                # it waits to be brought in.
-                actor.set_simulate_physics(False)
+                made = self._build_npc(entity, world)
+            if hidden:
+                deferred.append((made, made.defer(world)))
+            else:
+                made.spawn(world)
+            if isinstance(made, PedestrianEntity):
+                self.register_pedestrian(made)
+            else:
+                self.register_entity(made)
             logger.info(
-                "Spawned %s %s (%s) on lanelet %d at s=%.1f",
+                "%s %s %s (%s) on lanelet %d at s=%.1f",
+                "Declared, not spawned until brought in," if hidden else "Spawned",
                 entity.kind,
                 entity.id,
                 self._compiled.role_of(entity.id),
                 entity.spawn.lanelet_id,
                 entity.spawn.s.value,
             )
+        if len(deferred) > 0:
+            from .entity.fit import blueprint_sizes  # noqa: PLC0415
+
+            sizes = blueprint_sizes(world, [blueprint for _, blueprint in deferred])
+            for declared, blueprint in deferred:
+                declared.deferred_size = sizes.get(blueprint)
 
     def _build_pedestrian(
         self, entity: Entity, world: "carla.World"
@@ -939,17 +921,7 @@ class DeclarativeScenario(BaseScenario):
         the walker slightly above or below the pavement.  That is visible and
         fixable; a pedestrian standing in the road is neither.
         """
-        from .coordinate.transform import to_carla_world  # noqa: PLC0415
-
-        role = self._compiled.role_of(entity.id)
-        if self._parked(entity):
-            transform = self._parking_transform(entity)
-            self._declared[role] = self._parked_declared(entity, world)
-        else:
-            pose = _spawn_pose(entity)
-            declared = to_carla_world(pose).to_carla_transform()
-            self._declared[role] = (declared, pose)
-            transform = _hidden_if_asked(entity, declared, self._waiting)
+        transform = self._declare(entity, world, snapped=False)
         return PedestrianEntity(
             PedestrianEntityConfig(
                 role_name=self._compiled.role_of(entity.id),
@@ -964,32 +936,6 @@ class DeclarativeScenario(BaseScenario):
         :class:`BicycleEntity` for a ``bicycle``."""
         vehicle_type = _vehicle_type(entity, world)
         npc_class = _NPC_CLASSES.get(entity.kind, VehicleEntity)
-        role = self._compiled.role_of(entity.id)
-        if self._parked(entity):
-            self._declared[role] = self._parked_declared(entity, world)
-            return npc_class(
-                VehicleEntityConfig(
-                    role_name=self._compiled.role_of(entity.id),
-                    spawn_location=SpawnTransform(self._parking_transform(entity)),
-                    vehicle_type=vehicle_type,
-                    initial_speed_kmh=float(entity.initial_speed_kmh),
-                    # Parked under the map, in its own waiting spot: nothing
-                    # is in the way, and a retry would move it off the spot
-                    # the next one is stacked against.
-                    spawn_retry_max_count=0,
-                    spawn_retry_t_step=self.ego_config.spawn_retry_t_step,
-                    spawn_retry_z_step=self.ego_config.spawn_retry_z_step,
-                    ground_projection=self._ground_projection,
-                    color=entity_color(entity),
-                )
-            )
-        pose = _spawn_pose(entity)
-        # Snapped as the Lanelet2 pose it was authored as.
-        snapped = snap_to_carla_road(
-            pose, world, ground_projection=self._ground_projection
-        )
-        declared = snapped.to_carla_transform()
-        self._declared[role] = (declared, pose)
         return npc_class(
             VehicleEntityConfig(
                 # The role the compiler already resolved every condition to.
@@ -997,20 +943,45 @@ class DeclarativeScenario(BaseScenario):
                 # spawned under a name no condition is watching.
                 role_name=self._compiled.role_of(entity.id),
                 spawn_location=SpawnTransform(
-                    _hidden_if_asked(entity, declared, self._waiting)
+                    self._declare(entity, world, snapped=True)
                 ),
                 vehicle_type=vehicle_type,
                 initial_speed_kmh=float(entity.initial_speed_kmh),
-                # Under the map nothing is in the way, so no retries either.
-                spawn_retry_max_count=(
-                    0 if entity.spawn.hidden else self.ego_config.spawn_retry_max_count
-                ),
+                spawn_retry_max_count=self.ego_config.spawn_retry_max_count,
                 spawn_retry_t_step=self.ego_config.spawn_retry_t_step,
                 spawn_retry_z_step=self.ego_config.spawn_retry_z_step,
                 ground_projection=self._ground_projection,
                 color=entity_color(entity),
             )
         )
+
+    def _declare(
+        self, entity: Entity, world: "carla.World", *, snapped: bool
+    ) -> "carla.Transform":
+        """Note where *entity* was declared to spawn (``_declared``) and
+        return the transform it spawns at: its Lanelet2 spawn in CARLA,
+        *snapped* to the road (a vehicle; a pedestrian is not).  A parked
+        one (:meth:`_parked`) is declared at no place: its Spawn action's
+        place is the one it spawns at."""
+        role = self._compiled.role_of(entity.id)
+        if self._parked(entity):
+            import typesafe_carla.carla as carla  # noqa: PLC0415
+
+            self._declared[role] = self._parked_declared(entity, world)
+            return carla.Transform()
+        pose = _spawn_pose(entity)
+        if snapped:
+            # Snapped as the Lanelet2 pose it was authored as.
+            at = snap_to_carla_road(
+                pose, world, ground_projection=self._ground_projection
+            )
+        else:
+            from .coordinate.transform import to_carla_world  # noqa: PLC0415
+
+            at = to_carla_world(pose)
+        transform = at.to_carla_transform()
+        self._declared[role] = (transform, pose)
+        return transform
 
 
 def entity_color(entity: Entity) -> Optional[str]:
@@ -1057,61 +1028,6 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
         fallback,
     )
     return fallback
-
-
-def _waiting_radius(entity: Entity) -> float:
-    """The radius (m) of the circle *entity* fits in where it waits hidden:
-    half its size's length (and a margin, for the nearest vehicle the server
-    has) where it has one, else half its kind's longest."""
-    least = _WAITING_LENGTH_M.get(entity.kind, _WAITING_LENGTH_M["vehicle"])
-    size = entity.size
-    if size is None:
-        return least / 2.0
-    length = max(size.length, size.width) + _SIZE_MARGIN_M
-    if entity.kind == "pedestrian":
-        length = max(length, least)
-    return length / 2.0
-
-
-def _hidden_if_asked(
-    entity: Entity,
-    transform: "carla.Transform",
-    waiting: Optional[WaitingSpots] = None,
-) -> "carla.Transform":
-    """*transform*, moved under the map when *entity* spawns out of the world.
-
-    With *waiting* (where the hidden entities spawned before it wait), deeper
-    by :data:`HIDDEN_STACK_M` for as long as it would overlap one of them --
-    two declared at one spawn, or parked under the ego's, would otherwise be
-    spawned on one spot, and CARLA refuses the second (#2014) -- and noted
-    there.
-    """
-    if not entity.spawn.hidden:
-        return transform
-    import typesafe_carla.carla as carla  # noqa: PLC0415
-
-    from .actions._trajectory_run import HIDDEN_DEPTH_M  # noqa: PLC0415
-
-    location = transform.location
-    x, y = float(location.x), float(location.y)
-    z = float(location.z) - HIDDEN_DEPTH_M
-    if waiting is not None:
-        radius = _waiting_radius(entity)
-        # Those it would overlap at its depth, the highest first: below each
-        # it meets, until one is far enough below it.
-        under = sorted(
-            (
-                wz
-                for wx, wy, wz, wr in waiting
-                if math.hypot(x - wx, y - wy) < radius + wr + _HIDDEN_GAP_M
-            ),
-            reverse=True,
-        )
-        for wz in under:
-            if abs(z - wz) < HIDDEN_STACK_M - 1e-6:
-                z = wz - HIDDEN_STACK_M
-        waiting.append((x, y, z, radius))
-    return carla.Transform(carla.Location(x=x, y=y, z=z), transform.rotation)
 
 
 def _spawn_pose(entity: Entity) -> Lanelet2Pose:

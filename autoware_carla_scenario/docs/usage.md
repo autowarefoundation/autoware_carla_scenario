@@ -1458,8 +1458,8 @@ heading by `spawn_retry_t_step` and up and down by `spawn_retry_z_step`, a
 step further on each of up to `spawn_retry_max_count` attempts (within an
 attempt, level shifts first, then upward, then downward ones; an attempt's
 downward shifts still come before the next attempt's upward ones); a map spawn
-point (`SpawnPointIndex`) is tried once, and a declarative NPC waiting hidden
-under the map (`spawn.hidden`) is never retried. An Autoware or driver ego
+point (`SpawnPointIndex`) is tried once, and a declarative NPC declared
+hidden (`spawn.hidden`) is never retried: its Spawn card clears its place. An Autoware or driver ego
 moved by a retry is localized where it actually stands; a shift of more than
 0.01 m is logged (a warning above 1 m):
 

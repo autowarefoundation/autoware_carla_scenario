@@ -1268,6 +1268,25 @@ class SumoTrafficBackend(TrafficBackend):
         if self._tm_drives_scenario and getattr(entity, "in_emergency", False):
             self._tm.set_emergency(entity, True)
 
+    def entered(self, entity: Any, world: Any) -> None:
+        """A pending *entity* has its actor now: once the run has started,
+        a vehicle joins SUMO where it stands, as one parked under the map
+        does when it comes up (:meth:`_bring_in`), and a pedestrian SUMO
+        walks is put into it (:meth:`_take_pedestrian`).  Before the start,
+        :meth:`start` takes it as it takes any other."""
+        if self._tm_drives_scenario:
+            self._tm.entered(entity, world)
+        if not self._started or not self._running:
+            return
+        actor = getattr(entity, "actor", None)
+        if actor is None:
+            return
+        if any(walked is entity for walked in self._pedestrian_entities):
+            if self._walks_scenario_pedestrians:
+                self._take_pedestrian(entity)
+            return
+        self._parked[actor.id] = (actor, entity)
+
     def start(self, world: Any, *, skip_actor_ids: Collection[int] = ()) -> None:
         """Put the run's vehicles into SUMO, warm the traffic up and go."""
         if not self._running:
@@ -1480,11 +1499,14 @@ class SumoTrafficBackend(TrafficBackend):
 
     def _waits(self, entity: Any, *, settling: bool = True) -> bool:
         """Whether *entity*'s vehicle is not on SUMO's road yet -- the run
-        has not started, it is parked under the map, or it has just been
-        added -- so what it is told waits for :meth:`_place_driven`."""
+        has not started, it is parked under the map or not spawned yet, or it
+        has just been added -- so what it is told waits for :meth:`_place_driven`."""
         if not self._started:
             return True
         if any(parked is entity for _actor, parked in self._parked.values()):
+            return True
+        if getattr(entity, "pending", False):
+            # Declared, not spawned yet: comes up when it enters (entered()).
             return True
         if any(arriving is entity for _actor, arriving in self._arriving.values()):
             return True

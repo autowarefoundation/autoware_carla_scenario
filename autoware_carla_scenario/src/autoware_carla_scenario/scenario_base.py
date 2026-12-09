@@ -833,9 +833,12 @@ class BaseScenario(ABC):
         # a run -- no runner, so no backend -- has always meant instead.
         if self._traffic_backend is not None:
             entity.set_traffic_backend(self._traffic_backend)
-            # Through a local of the type adopt() takes.
-            adopted: DrivenEntity = entity
-            self._traffic_backend.adopt(adopted)
+            # One declared but not spawned yet (pending) is adopted when it
+            # enters (enter_traffic), with its actor.
+            if not getattr(entity, "pending", False):
+                # Through a local of the type adopt() takes.
+                adopted: DrivenEntity = entity
+                self._traffic_backend.adopt(adopted)
         elif self._client is not None:
             entity.set_client(self._client, self._tm_port)
 
@@ -861,8 +864,10 @@ class BaseScenario(ABC):
             backend = self._traffic_backend
             if backend is not None:
                 entity.set_traffic_backend(backend)
-                walked: WalkedEntity = entity
-                backend.adopt_pedestrian(walked)
+                # A pending one is adopted when it enters (enter_traffic).
+                if not entity.pending:
+                    walked: WalkedEntity = entity
+                    backend.adopt_pedestrian(walked)
         else:
             _register_entity(entity.role_name, entity)
 

@@ -154,10 +154,12 @@ SHA-256, so a reader can load the very map the run was on.
   line is a delta the same way, per vehicle.
 - **Ticks can be missing.** A tick without any vehicle or walker is not
   written, so `frame` and `t` can skip.
-- **Entities brought in late are marked.** An entity spawned hidden is in
-  `actors` from the start, parked out of sight under the map;
-  a `spawn` line says when a `SpawnAction` put it on its place, as a
-  `despawn` line says when one was taken out.
+- **Entities brought in late are marked.** A declarative entity declared
+  hidden (`spawn.hidden`) has no actor until its `SpawnAction` spawns it:
+  its `actor` line comes with the tick it appears on. One a hand-written
+  scenario spawned hidden is in `actors` from the start, parked out of
+  sight under the map. Either way a `spawn` line says when a `SpawnAction`
+  put it on its place, as a `despawn` line says when one was taken out.
 - **Actors that go are marked.** A vehicle or walker that is destroyed or
   despawned stops appearing in `actors`, and from version 2 an `actor_gone`
   line says so before the first tick it is missing from.

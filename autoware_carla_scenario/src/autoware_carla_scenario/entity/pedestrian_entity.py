@@ -13,6 +13,7 @@ from ..carla_release import walker_max_speed_mps, walker_speed_scale
 from ..entity_role import _refuse_ego_role_name
 from ..perception_fault import move_perception_fault
 from ..traffic.base import TrafficBackend, WalkedEntity
+from ._deferred import Deferrable
 
 if TYPE_CHECKING:
     from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
@@ -303,7 +304,7 @@ def _check_walker_type(walker_type: str) -> None:
         )
 
 
-class PedestrianEntity(WalkedEntity):
+class PedestrianEntity(WalkedEntity, Deferrable):
     """Manages the lifecycle of a pedestrian actor in CARLA.
 
     Deliberately **not** a :class:`~autoware_carla_scenario.traffic.driven.BackendDriven`
@@ -387,6 +388,21 @@ class PedestrianEntity(WalkedEntity):
     # Lifecycle
     # ------------------------------------------------------------------
 
+    def _choose_blueprint(self, world: "carla.World") -> str:
+        self._config.walker_type = resolve_walker_type(world, self._config.walker_type)
+        return self._config.walker_type
+
+    def enter_traffic(self, world: "carla.World") -> None:
+        """Hand this pedestrian, declared but not spawned until now, to the
+        run's traffic backend: adopted now that it has its walker
+        (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.adopt_pedestrian`),
+        and told it is there
+        (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.entered`)."""
+        backend = self._traffic_backend
+        if backend is not None:
+            backend.adopt_pedestrian(self)
+            backend.entered(self, world)
+
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the pedestrian in the CARLA world.
 
@@ -450,6 +466,7 @@ class PedestrianEntity(WalkedEntity):
                 f"{transform.location}"
             )
         self._walker = walker
+        self._pending = False
         logger.info(
             "Spawned pedestrian '%s' (%s) at %s",
             self._config.role_name,
@@ -780,7 +797,8 @@ class PedestrianEntity(WalkedEntity):
         for an action that moves the walker itself
         (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.release_pedestrian`)."""
         backend = self._traffic_backend
-        if backend is not None:
+        # One declared but not spawned yet (pending) was never handed over.
+        if backend is not None and not self.pending:
             walked: WalkedEntity = self
             backend.release_pedestrian(walked, world)
 
@@ -789,8 +807,10 @@ class PedestrianEntity(WalkedEntity):
     # ------------------------------------------------------------------
 
     def _lifted_transform(self, lift: float) -> "carla.Transform":
-        """Return the spawn transform raised *lift* metres."""
-        transform = self._config.spawn_location.value
+        """Return the spawn transform (the one :meth:`spawn_deferred` is
+        spawning it at, while it does) raised *lift* metres."""
+        late = self._late_at
+        transform = self._config.spawn_location.value if late is None else late
         return carla.Transform(
             carla.Location(
                 x=transform.location.x,

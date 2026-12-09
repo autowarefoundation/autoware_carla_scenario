@@ -19,6 +19,7 @@ from ..seed import check_whole_number
 from ..traffic.base import DrivenEntity
 from ..traffic.driven import BackendDriven
 from ..utils.vehicles import is_emergency_vehicle_type, set_siren_lights
+from ._deferred import Deferrable
 from ._spawn import SpawnLocation, SpawnPointIndex, SpawnTransform, spawn_vehicle_actor
 
 #: Module-level flag set by :class:`~autoware_carla_scenario.scenario_runner.ScenarioRunner`
@@ -182,7 +183,7 @@ def _check_non_negative_finite(name: str, value: float) -> None:
         raise ValueError(f"{name} must be finite and at least 0, got {value}")
 
 
-class VehicleEntity(BackendDriven):
+class VehicleEntity(BackendDriven, Deferrable):
     """Manages the lifecycle of an NPC vehicle actor in CARLA.
 
     This class handles spawning, destroying, and providing access to an NPC
@@ -240,6 +241,15 @@ class VehicleEntity(BackendDriven):
     # Lifecycle
     # ------------------------------------------------------------------
 
+    def _resolve_type(self, world: "carla.World") -> str:
+        """The blueprint it spawns as on *world* (a subclass picks one for a
+        config that names none), kept in its config from then on."""
+        return self._config.vehicle_type
+
+    def _choose_blueprint(self, world: "carla.World") -> str:
+        self._config.vehicle_type = self._resolve_type(world)
+        return self._config.vehicle_type
+
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the NPC vehicle in the CARLA world.
 
@@ -262,7 +272,8 @@ class VehicleEntity(BackendDriven):
             RuntimeError: If the vehicle could not be spawned at the
                 requested location.
         """
-        if _warmup_done:
+        late = self._late_at
+        if _warmup_done and late is None:
             raise RuntimeError(
                 "CARLA NPCs require ~5 ticks to stabilise after spawning. "
                 "Spawn operations must be performed in setup() before "
@@ -273,18 +284,25 @@ class VehicleEntity(BackendDriven):
         if self._vehicle is not None:
             self.destroy()
 
+        location: SpawnLocation = self._config.spawn_location
+        retries = self._config.spawn_retry_max_count
+        if late is not None:
+            at: "carla.Transform" = late
+            location = SpawnTransform(at)
+            retries = 0
         self._vehicle = spawn_vehicle_actor(
             world,
             self._config.vehicle_type,
             self._config.role_name,
-            self._config.spawn_location,
-            od_pose=self._config.od_pose,
-            spawn_retry_max_count=self._config.spawn_retry_max_count,
+            location,
+            od_pose=None if late is not None else self._config.od_pose,
+            spawn_retry_max_count=retries,
             spawn_retry_t_step=self._config.spawn_retry_t_step,
             spawn_retry_z_step=self._config.spawn_retry_z_step,
             ground_projection=self._config.ground_projection,
             color=self._config.color,
         )
+        self._pending = False
         return self._vehicle
 
     def _replace_actor(self, actor: Optional["carla.Actor"]) -> bool:
@@ -454,6 +472,10 @@ class MotorcycleEntity(VehicleEntity):
     from then on.
     """
 
+    def _resolve_type(self, world: "carla.World") -> str:
+        """The motorcycle it spawns as (:func:`resolve_motorcycle_type`)."""
+        return resolve_motorcycle_type(world, self._config.vehicle_type)
+
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the motorcycle in the CARLA world, as
         :meth:`VehicleEntity.spawn` spawns a vehicle.
@@ -462,9 +484,8 @@ class MotorcycleEntity(VehicleEntity):
             ValueError: If the world has no motorcycle, or the configured
                 blueprint is not one (:func:`resolve_motorcycle_type`).
         """
-        self._config.vehicle_type = resolve_motorcycle_type(
-            world, self._config.vehicle_type
-        )
+        if self._late_at is None:  # chosen when it was deferred
+            self._config.vehicle_type = self._resolve_type(world)
         return super().spawn(world)
 
 
@@ -561,6 +582,10 @@ class BicycleEntity(VehicleEntity):
     then on.
     """
 
+    def _resolve_type(self, world: "carla.World") -> str:
+        """The bicycle it spawns as (:func:`resolve_bicycle_type`)."""
+        return resolve_bicycle_type(world, self._config.vehicle_type)
+
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the bicycle in the CARLA world, as
         :meth:`VehicleEntity.spawn` spawns a vehicle.
@@ -569,9 +594,8 @@ class BicycleEntity(VehicleEntity):
             ValueError: If the world has no bicycle, or the configured
                 blueprint is not one (:func:`resolve_bicycle_type`).
         """
-        self._config.vehicle_type = resolve_bicycle_type(
-            world, self._config.vehicle_type
-        )
+        if self._late_at is None:  # chosen when it was deferred
+            self._config.vehicle_type = self._resolve_type(world)
         return super().spawn(world)
 
 
@@ -714,6 +738,10 @@ class EmergencyVehicleEntity(VehicleEntity):
         """Whether it is on a call: its siren lights on, driven as one."""
         return self._emergency
 
+    def _resolve_type(self, world: "carla.World") -> str:
+        """The emergency vehicle it spawns as (:func:`resolve_emergency_vehicle_type`)."""
+        return resolve_emergency_vehicle_type(world, self._config.vehicle_type)
+
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the emergency vehicle in the CARLA world, as
         :meth:`VehicleEntity.spawn` spawns a vehicle, with its siren lights
@@ -724,9 +752,8 @@ class EmergencyVehicleEntity(VehicleEntity):
                 configured blueprint is not one
                 (:func:`resolve_emergency_vehicle_type`).
         """
-        self._config.vehicle_type = resolve_emergency_vehicle_type(
-            world, self._config.vehicle_type
-        )
+        if self._late_at is None:  # chosen when it was deferred
+            self._config.vehicle_type = self._resolve_type(world)
         actor = super().spawn(world)
         if self._emergency:
             set_siren_lights(actor, True)
