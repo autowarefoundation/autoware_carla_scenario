@@ -131,6 +131,28 @@ class ReferenceRoute:
         return (float(np.interp(t, times, xs)), float(np.interp(t, times, ys)))
 
 
+def _lanelet_id(value: Any) -> int:
+    """A route's lanelet id: a whole number, ``242`` or ``242.0``.
+
+    Raises:
+        ValueError: A bool, or a number that is not whole (#3186).
+    """
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(
+            f"MapRoute: a lanelet id must be a whole number, not {value!r}"
+        )
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, str):
+        return int(value.strip())
+    number = float(value)
+    if not math.isfinite(number) or not number.is_integer():
+        raise ValueError(
+            f"MapRoute: a lanelet id must be a whole number, not {value!r}"
+        )
+    return int(number)
+
+
 @dataclass(frozen=True)
 class MapRoute:
     """A route in Autoware's ``map`` frame, placed on the run's map once the
@@ -157,7 +179,8 @@ class MapRoute:
     Raises:
         ValueError: Neither or both of the points and the lanelets, fewer
             than two points, a value that is not finite, a negative speed,
-            or a speed, start or offset given with points.
+            a lanelet id that is not a whole number, or a speed, start or
+            offset given with points.
     """
 
     points: tuple[tuple[float, float], ...] = ()
@@ -168,7 +191,8 @@ class MapRoute:
 
     def __post_init__(self) -> None:
         points = tuple((float(x), float(y)) for x, y in self.points)
-        lanelets = tuple(int(i) for i in self.lanelet_ids)
+        # int() alone would read 242.7 as 242 and True as 1 (#3186).
+        lanelets = tuple(_lanelet_id(i) for i in self.lanelet_ids)
         if bool(points) == bool(lanelets):
             raise ValueError("MapRoute: give the route's points or its lanelets")
         numbers = (self.speed_kmh, self.start_s, self.lateral_offset_m)

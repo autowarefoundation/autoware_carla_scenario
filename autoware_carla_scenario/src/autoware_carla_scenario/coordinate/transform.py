@@ -321,9 +321,17 @@ def on_lanelet(
 
 
 def lanelet_length(lanelet_id: int) -> float:
-    """The length of a lanelet's centerline, in metres."""
+    """The length of a lanelet's centerline, in metres.
+
+    Raises:
+        ValueError: A lanelet the loaded map does not have (lanelet2 would
+            raise its own RuntimeError, #3186).
+    """
     mm = MapManager.get_instance()
-    lanelet = mm.lanelet_map.laneletLayer[lanelet_id]
+    layer = mm.lanelet_map.laneletLayer
+    if not layer.exists(lanelet_id):
+        raise ValueError(f"lanelet {lanelet_id} is not on the map")
+    lanelet = layer[lanelet_id]
     return float(lanelet2.geometry.length(lanelet2.geometry.to2D(lanelet.centerline)))
 
 
