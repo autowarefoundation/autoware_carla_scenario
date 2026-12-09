@@ -289,8 +289,7 @@ def resolve_route_pose(
 ) -> Union[Lanelet2Pose, MapPose]:
     """Where *pose* is on *frame*'s map.
 
-    *pose* is a :data:`RoutePose`, its union spelled out: the static check
-    (docs/typecheck.md) compiles this once for each member.
+    *pose* is a :data:`RoutePose`, its union spelled out.
 
     Raises:
         ValueError: When the map lacks what the pose names, saying what.
@@ -414,7 +413,6 @@ def _shift(
                 by_position: ConstLanelet = found
                 found = features.abreast(by_position, x, y)
         if found is None:
-            # No sign in a format spec: Codon's parser rejects `{d_lane:+d}`.
             signed = d_lane.__format__("+d")
             raise ValueError(
                 f"d_lane={signed}: lanelet {lanelet.id} has no lane to its "

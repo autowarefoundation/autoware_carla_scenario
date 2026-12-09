@@ -51,11 +51,6 @@ class CanvasUnavailableError(RuntimeError):
     or the file is not there; or it is not the file this process already
     applied."""
 
-    def __init__(self, message: str) -> None:
-        # Explicit for the static check, which cannot build a subclass of an
-        # exception without one (docs/typecheck.md).
-        super().__init__(message)
-
 
 #: The file :func:`use_canvas` applied in this process, if any: typesafe_carla
 #: loads the plugin once, so a later run in the process (a Hydra basic

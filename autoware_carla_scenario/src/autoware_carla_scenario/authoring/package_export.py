@@ -324,7 +324,11 @@ def _write_package_tree(
         "README.md.jinja": "README.md",
         "package_init.py.jinja": f"src/{package_name}/__init__.py",
         "package_scenario.py.jinja": f"src/{package_name}/scenario.py",
-        "package_test.py.jinja": "tests/test_scenario.py",
+        # Never ``test_scenario.py``: the package is ``<id>_scenario``, so the
+        # id ``test`` would name the test module like the package, which
+        # pytest's prepend import mode then shadows (#3143). ``test_package``
+        # cannot end in ``_scenario``, whatever the id.
+        "package_test.py.jinja": "tests/test_package.py",
     }
     for template_name, relative in files.items():
         out_path = root / relative

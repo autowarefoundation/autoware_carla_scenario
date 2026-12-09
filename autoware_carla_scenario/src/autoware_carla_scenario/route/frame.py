@@ -307,8 +307,6 @@ class RouteFrame:
         first, last = self._junction_lanelets(index)
         way = self.lanelets[first : last + 1]
         features = self.features
-        # if statements, not conditional expressions: Codon types none whose
-        # branches are a lanelet and an Optional of one.
         entry: Optional[ConstLanelet] = None
         if first > 0:
             entry = self.lanelets[first - 1]
@@ -372,8 +370,6 @@ def ego_placement(
             f"({frame.length:.1f} m)"
         )
     spawn = frame.locate(spawn_s)
-    # Both returns hand back an Optional local: Codon types a tuple by its
-    # members, and a bare None is no Optional[tuple[int, float]].
     if not goal:
         no_goal: Optional[tuple[int, float]] = None
         return spawn, no_goal

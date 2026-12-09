@@ -44,7 +44,6 @@ from autoware_carla_scenario.slurm.manifest import (
 from autoware_carla_scenario.slurm.settings import SlurmSettings
 
 from .test_gate_unrecorded import slurm_unrecorded
-from .test_slurm_records import _written_back
 
 # -- The oracles: how the outcome was read as a dict -----------------------------
 
@@ -893,13 +892,12 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
     old: Any = None
     try:
         old = json.loads(content.decode("utf-8"))
-        _written_back(old)
         readable = True
     except RecursionError:
         readable = False
     if not readable:
-        # Too deep for json.loads() to read, or for the C encoder to write
-        # back (Python 3.14.10): an outcome that cannot be read, which every
+        # Too deep for json.loads() to read: an outcome that cannot be
+        # read, which every
         # reader takes for none, as one that is not JSON (#2963).
         assert layout.read_result(1) is None
         cli._status(layout)

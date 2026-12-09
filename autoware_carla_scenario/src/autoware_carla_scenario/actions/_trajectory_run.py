@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Callable, Optional, Union
+from typing import TYPE_CHECKING, Callable, Optional, Union, cast
 
 from ..action_state import ActionState
 from ..conditions import BaseCondition
@@ -397,8 +397,6 @@ class TrajectoryRun(BaseAction):
             trajectory.is_gated,
             trajectory.name,
         )
-        # An if statement, not a conditional expression: Codon does not take
-        # a subclass for an Optional of its base there (docs/typecheck.md).
         ending: Optional[BaseCondition] = until
         if ending is None:
             end: BaseCondition = _TrajectoryEnd(self, label)
@@ -625,12 +623,11 @@ class TrajectoryRun(BaseAction):
         self, world: "carla.World", entity: Union[BackendDriven, PedestrianEntity]
     ) -> None:
         """Move the *entity* :meth:`execute` found one tick along the trajectory."""
-        # `hasattr`, which Codon decides by the static type: BackendDriven, the
-        # mixin, declares no actor (the entities it is mixed into do).  At run
-        # time it reads the actor as getattr(entity, "actor", None) did.
-        maybe_actor: Optional[carla.Actor] = None
-        if hasattr(entity, "actor"):
-            maybe_actor = entity.actor
+        # BackendDriven, the mixin, declares no actor (the entities it is
+        # mixed into do), hence getattr.
+        maybe_actor: Optional[carla.Actor] = cast(
+            "Optional[carla.Actor]", getattr(entity, "actor", None)
+        )
         if maybe_actor is None:
             # Waited for -- an entity a backend keeps out of the world (a
             # mesoscopic one, far off) may get an actor later -- and said once
@@ -673,17 +670,11 @@ class TrajectoryRun(BaseAction):
         """Take *entity* from its traffic backend, once for the action."""
         if self._released:
             return
-        if TYPE_CHECKING:
-            # Codon decides hasattr by the static type: a vehicle has the
-            # method, a pedestrian does not.
-            if hasattr(entity, "release_from_traffic"):
-                entity.release_from_traffic(world)
-        else:
-            # At run time an entity may also have it as None, which
-            # releases nothing (Codon has no getattr default).
-            release = getattr(entity, "release_from_traffic", None)
-            if release is not None:
-                release(world)
+        # A vehicle has the method, a pedestrian does not; an entity may
+        # also have it as None, which releases nothing.
+        release = getattr(entity, "release_from_traffic", None)
+        if release is not None:
+            release(world)
         self._released = True
 
     def _stopped(self, world: "carla.World") -> None:
@@ -728,11 +719,6 @@ class TrajectoryRun(BaseAction):
     def close(self) -> None:
         """Close the conditions and give back the domains, as
         :meth:`BaseAction.close` does.
-
-        Defined here, and not only inherited, because a subclass overrides it
-        (:meth:`RoutingAction.close`): Codon 0.19 dispatches a call on a
-        ``TrajectoryRun`` through a thunk typed for ``TrajectoryRun``, which
-        refuses ``BaseAction``'s method, two classes up from the override.
 
         The vertices' departure conditions are closed too, as the *until* is:
         one that holds a resource (a sensor) gives it back."""
@@ -809,7 +795,7 @@ class TrajectoryRun(BaseAction):
     ) -> CarlaWorldPose:
         """Where a relative vertex's reference entity is now."""
         # The lookup takes the role as a string, as str(role) is what it keys
-        # on anyway; one string, as Codon has no one type for either.
+        # on anyway.
         name = str(self._entity_name) if entity_ref is None else str(entity_ref)
         actor = _entity_actor(name)
         if actor is None:
@@ -1116,8 +1102,7 @@ class TrajectoryRun(BaseAction):
         velocity = actor.get_velocity()
         angular = actor.get_angular_velocity()
         control = as_vehicle(actor).get_control()
-        # A control without a gear (a test double) reads as gear 0, as
-        # getattr(control, "gear", 0) did; Codon has no getattr default.
+        # A control without a gear (a test double) reads as gear 0.
         try:
             gear = control.gear
         except AttributeError:
@@ -1161,24 +1146,12 @@ class TrajectoryRun(BaseAction):
             return Pose.from_xyz_yaw(
                 sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
             )
-        from ._path_crossing import _SmoothPath  # noqa: PLC0415
-
         if self._rear_track is None:
             resolved = self._resolved
             assert resolved is not None
-            self._rear_track = _SmoothPath(
-                [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
-                -self._rig_offset,
-            )
+            self._rear_track = rear_axle_track(resolved, self._rig_offset)
         track: _SmoothPath = self._rear_track
-        if track.length <= 0.0 or len(track.points) < 3:
-            yaw = math.radians(sample.yaw)
-            hx, hy = math.cos(yaw), math.sin(yaw)
-        else:
-            _x, _y, hx, hy = track.body_pose(min(max(distance, 0.0), track.length))
-        x = sample.x + self._rig_offset * hx
-        y = sample.y + self._rig_offset * hy
-        return Pose.from_xyz_yaw(x, -y, sample.z, -math.atan2(hy, hx))
+        return rear_axle_pose(track, self._rig_offset, distance, sample)
 
     def _plan(self, here: float) -> "_Plan":
         """The path ahead of *here*, timed on the scenario clock, for the controller."""
@@ -1356,8 +1329,9 @@ class TrajectoryRun(BaseAction):
 
     def _path_here(self, at: float) -> Optional[tuple[ResolvedTrajectory, float]]:
         """``(the run's path, how far along it the entity is)`` at scenario
-        time *at* -- ``POSITION`` mode, where this tick's step began (or
-        begins), ``FOLLOW`` where the entity was last found on it -- for
+        time *at* -- ``POSITION`` mode, where the run places it at *at* (a
+        timed or gated run by its clock, an untimed one where this tick's step
+        began or begins), ``FOLLOW`` where the entity was last found on it -- for
         :meth:`_path_position` and :meth:`_path_ahead`; ``None`` without a
         run under way."""
         none: Optional[tuple[ResolvedTrajectory, float]] = None
@@ -1369,6 +1343,20 @@ class TrajectoryRun(BaseAction):
         if not under_way or not self._begun or resolved is None:
             return none
         path: ResolvedTrajectory = resolved
+        if self._following_mode is TrajectoryFollowingMode.POSITION:
+            timeline = self._timeline
+            if timeline is not None:
+                # A gated trajectory is placed where its timeline has it
+                # (_timeline_sample), which _distance does not follow.
+                gated: DepartureTimeline = timeline
+                return (path, gated.at(at)[0])
+            reference = self._time_reference
+            if reference is not None:
+                # A timed one, where its clock has it (_position_sample): at
+                # the point it starts from until the clock reaches it.
+                timing: TrajectoryTiming = reference
+                now = timing.trajectory_time(at, self._start_time) + self._clock_shift
+                return (path, path.distance_at_time(max(now, self._clock_start)))
         here = self._distance
         stepped_from, _dt, step = self._stepped
         if (
@@ -1392,8 +1380,9 @@ class TrajectoryRun(BaseAction):
 
         The point is projected onto the whole path (the nearest pass, on a
         path that passes it twice).  The entity is where the run has it:
-        ``POSITION`` mode, where this tick's step began (or begins, if the
-        run has not stepped on this tick yet), ``FOLLOW`` where the vehicle
+        ``POSITION`` mode, where its clock places it at *at* on a timed or
+        gated run, and otherwise where this tick's step began (or begins, if
+        the run has not stepped on this tick yet), ``FOLLOW`` where the vehicle
         or walker was last found on the path.  Metres left are negative once
         the point is passed; on a closed path a point less than 2 m behind
         counts as passed, one further behind as ahead on the next lap.  The
@@ -1657,9 +1646,6 @@ class TrajectoryRun(BaseAction):
             if timeline.end_kind == "end":
                 self._finished = True
                 return resolved.at_vertex(index)
-            # Read by a function: Codon narrows an Optional local after an
-            # assert or a None test, so the next lap's assignment of the
-            # Optional to it fails (docs/typecheck.md).
             condition = _gate_at(timeline, timeline.end_vertex)
             if not self._gate_opens(world, condition, index):
                 self._waiting = True
@@ -1724,7 +1710,6 @@ class TrajectoryRun(BaseAction):
             stop = here + (at - progress)
             if timeline.vertex(k).gate is None:
                 return stop  # a segment it has no speed for: never reached
-            # Read by a function, as in _timeline_sample (docs/typecheck.md).
             condition = _gate_at(timeline, k)
             if progress >= at - tolerance:
                 if not self._gate_opens(world, condition, index):
@@ -1992,6 +1977,55 @@ def _spread(distances: list[float]) -> list[float]:
     return out
 
 
+def rear_axle_track(
+    resolved: ResolvedTrajectory,
+    rig_offset: float,
+    start_heading_deg: Optional[float] = None,
+) -> "_SmoothPath":
+    """The track a rear axle *rig_offset* m (negative: behind) from the origin
+    runs along while the origin keeps to *resolved*, for
+    :func:`rear_axle_pose`: from behind its start on the path's first
+    tangent, or on *start_heading_deg* (deg, CARLA's yaw), the heading the
+    vehicle really has there, where given."""
+    from ._path_crossing import _SmoothPath  # noqa: PLC0415
+
+    return _SmoothPath(
+        [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
+        -rig_offset,
+        start_heading_deg,
+    )
+
+
+def rear_axle_pose(
+    track: "_SmoothPath",
+    rig_offset: float,
+    distance: float,
+    sample: TrajectorySample,
+) -> "_Pose":
+    """The controller's pose of a vehicle whose origin is *distance* m along
+    its path, at *sample*: its rig's, the rear axle *rig_offset* m (negative:
+    behind) from the origin, on its own *track* (:func:`rear_axle_track`),
+    heading from the axle to the origin; the origin's own pose for no
+    offset.  A ``FOLLOW`` run's plan (:meth:`TrajectoryRun._rig_pose`) and
+    :class:`~autoware_carla_scenario.traffic.final_approach.FinalApproach`'s
+    are posed so, for a :class:`~autoware_carla_scenario.driver.control.TrajectoryFollower`
+    given the rear axle's pose (``to_local_pose(transform, rig_offset)``)."""
+    from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+
+    if rig_offset == 0.0:
+        return Pose.from_xyz_yaw(
+            sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
+        )
+    if track.length <= 0.0 or (len(track.points) < 3 and not track.has_start_heading):
+        yaw = math.radians(sample.yaw)
+        hx, hy = math.cos(yaw), math.sin(yaw)
+    else:
+        _x, _y, hx, hy = track.body_pose(min(max(distance, 0.0), track.length))
+    x = sample.x + rig_offset * hx
+    y = sample.y + rig_offset * hy
+    return Pose.from_xyz_yaw(x, -y, sample.z, -math.atan2(hy, hx))
+
+
 def _stamped_plan(
     resolved: ResolvedTrajectory,
     distances: list[float],
@@ -2132,8 +2166,7 @@ class _TrajectoryEnd(BaseCondition):
 
 
 def _is_walker(actor: "carla.Actor") -> bool:
-    # A type id read once, and "" for an actor without one (a test double),
-    # as getattr(actor, "type_id", "") did; Codon has no getattr default.
+    # A type id read once, and "" for an actor without one (a test double).
     try:
         type_id = actor.type_id
     except AttributeError:
@@ -2143,10 +2176,7 @@ def _is_walker(actor: "carla.Actor") -> bool:
 
 def _as_walker(actor: "carla.Actor") -> "carla.Walker":
     """*actor* as the walker a ``WalkerControl`` is applied to (:func:`~autoware_carla_scenario.utils.vehicles.as_vehicle`)."""
-    if TYPE_CHECKING:
-        return actor.as_walker()
-    else:
-        return actor
+    return cast("carla.Walker", actor)
 
 
 def _entity_actor(name: str) -> Optional["carla.Actor"]:
@@ -2158,11 +2188,8 @@ def _entity_actor(name: str) -> Optional["carla.Actor"]:
     vehicle = find_vehicle_entity(name)
     if vehicle is not None:
         driven: BackendDriven = vehicle
-        # Codon decides hasattr by the static type: BackendDriven declares no
-        # actor, the entities it is mixed into do.
-        if hasattr(driven, "actor"):
-            return driven.actor
-        return None
+        # BackendDriven declares no actor, the entities it is mixed into do.
+        return cast("Optional[carla.Actor]", getattr(driven, "actor", None))
     pedestrian = find_pedestrian_entity(name)
     if pedestrian is None:
         return None

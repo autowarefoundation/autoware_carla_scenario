@@ -53,9 +53,8 @@ case neither reuses the dying server nor launches one next to it (#717).  A
 server the case did not launch (one the user started, which it reused) is not
 waited for.
 
-The forking, signalling and waiting is :mod:`.isolation`'s, which the library
-check compiles (docs/typecheck.md); this module adds what a case is (a Hydra
-launch, and the exit status its result reads as).
+The forking, signalling and waiting is :mod:`.isolation`'s; this module adds
+what a case is (a Hydra launch, and the exit status its result reads as).
 """
 
 from __future__ import annotations
@@ -121,7 +120,7 @@ from .job_status import (
 )
 
 # What a job's directory is cleared of and given (an earlier run's or a
-# failed attempt's outputs, the markers) is the checked :mod:`.job_status`'s
+# failed attempt's outputs, the markers) is :mod:`.job_status`'s
 # (#2306); the names they had here stay importable from here.
 from .job_status import _remove_earlier_outputs as _remove_earlier_outputs
 from .job_status import _remove_marker as _remove_marker
@@ -131,7 +130,7 @@ from .job_status import _write_unfinished_marker as _write_unfinished_marker
 
 logger = logging.getLogger(__name__)
 
-# The case's timeout and exit statuses are the checked :mod:`.job_status`'s;
+# The case's timeout and exit statuses are :mod:`.job_status`'s;
 # the old private names stay, for what imports them from here.
 _owned_dirs = owned_dirs
 _DEFAULT_JOB_TIMEOUT = DEFAULT_JOB_TIMEOUT
@@ -191,7 +190,7 @@ def _job_timeout_seconds(value: Any) -> int:
 
 
 #: The environment variable ``scenario --resume-from N`` passes the sweeper
-#: *N* in: the checked :mod:`.job_status`'s.
+#: *N* in: :mod:`.job_status`'s.
 _RESUME_FROM_ENV = RESUME_FROM_ENV
 
 
@@ -226,7 +225,7 @@ def _resume_from(config_value: Any, env_value: str | None) -> int:
         raise ValueError(
             f"sweep.resume_from must be {expected}, got {shown(config_value)}"
         )
-    # The variable's text is read by the checked job_status.
+    # The variable's text is read by job_status.
     return resume_from_env(env_value, from_config)
 
 
@@ -600,14 +599,19 @@ class LaneletConstraintSweeper(Sweeper):
         )
 
     def _plan_jobs(
-        self, batches: list[tuple[str, ...]], idx_offset: int
+        self,
+        batches: list[tuple[str, ...]],
+        idx_offset: int,
+        skipped: list[tuple[Path, Path, str | None] | None],
     ) -> list[tuple[Path, str | None] | None]:
         """The directory and job log of each of *batches* (job
         ``idx_offset + i``), as :meth:`_job_paths` gives them, after
         writing the sweep's plan of them (``sweep_plan.json``,
-        :mod:`..gate.sweep_plan`) into its sweep directory, merged into any
-        plan an earlier sweep left there (a ``--resume-from`` rerun into the
-        same ``hydra.sweep.dir`` keeps the jobs it skips).
+        :mod:`..gate.sweep_plan`) into its sweep directory.  Of a plan an
+        earlier sweep left there, only the entries of the jobs a
+        ``--resume-from`` rerun skips (*skipped*, as :meth:`_job_paths`
+        gives them; none when not resuming) are kept: any other entry is
+        not a job of this sweep (#3146).
 
         A job whose directory cannot be told is left out of the plan; a plan
         that cannot be written is logged, and the sweep runs anyway.
@@ -628,9 +632,13 @@ class LaneletConstraintSweeper(Sweeper):
                 "them if they never run.",
                 unplanned,
             )
+        keep: dict[Path, list[Path]] = {}
+        for paths in skipped:
+            if paths is not None:
+                keep.setdefault(paths[0], []).append(paths[1])
         for sweep_dir, jobs in plans.items():
             try:
-                path = write_sweep_plan(sweep_dir, jobs)
+                path = write_sweep_plan(sweep_dir, jobs, keep.get(sweep_dir, []))
             except OSError as exc:
                 logger.warning(
                     "Cannot write the sweep's plan in %s (%s); scenario-gate "
@@ -861,7 +869,7 @@ class LaneletConstraintSweeper(Sweeper):
         # -- 9. Plan the jobs, so that scenario-gate sees those a sweep killed
         # before it reached them never ran (#1833).  After every refusal
         # above: a sweep refused before it runs leaves no plan.
-        job_dirs = self._plan_jobs(batches, idx_offset)
+        job_dirs = self._plan_jobs(batches, idx_offset, skipped_dirs)
 
         # -- 10. Launch batches one-by-one via fork isolation --
         all_returns: list[Any] = []

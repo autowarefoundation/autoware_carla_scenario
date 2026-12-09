@@ -87,9 +87,6 @@ class ReachGoalScenario(BaseScenario):
         )
 
         # 4. Pass condition: the ego reaches each goal lanelet (latched via Sticky).
-        # Appended one by one and chosen by if/else below: Codon gives
-        # neither a list comprehension nor a conditional expression the
-        # base class's type.
         stickies: list[BaseCondition] = []
         logger.info("Goal lanelets: %s", list(cfg.goal_lanelet_ids))
         for lanelet_id in cfg.goal_lanelet_ids:

@@ -52,16 +52,25 @@ WORKDIR /build
 # assembler copied, so the member list lives in exactly one place. The two
 # wheel sets stay in separate directories because they are installed
 # separately, into separate layers of the runtime image.
+#
+# Both builds name the stage's interpreter with --python. Without it, `uv
+# build` takes the interpreter from the nearest .python-version, and the
+# scenario package's is copied in with it -- one exported from the Scenario
+# Editor pins the exporting patch release (3.12.3, say). This image has one
+# Python, `python-version`, and downloads are off, so any other pin fails
+# with "No interpreter found" (#3140); an explicit --python wins over it.
 COPY framework/ framework/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv build --wheel --all-packages --out-dir /wheels/framework framework \
+    uv build --wheel --all-packages --python "$(command -v python3)" \
+        --out-dir /wheels/framework framework \
     && uv export --directory framework --frozen --no-dev --no-emit-workspace \
         --no-hashes -o /wheels/requirements.txt \
     && grep -E '^typesafe-carla(-toolchain)?==' /wheels/requirements.txt > /wheels/client.txt
 
 COPY scenario/ scenario/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv build --wheel --out-dir /wheels/scenario scenario
+    uv build --wheel --python "$(command -v python3)" \
+        --out-dir /wheels/scenario scenario
 
 
 # The uv binary is lifted out of its own distroless image rather than
@@ -170,20 +179,29 @@ RUN set -eu; \
 # ImportError here, not a 15-minute compile), or that slimming broke an
 # extension module.
 #
-# mypy is checked too, by checking a program it has to report: the image runs
-# the scenario check's None check, and a mypy that cannot read its bundled
-# typeshed exits with "perhaps typeshed is broken?", which that check only
-# reports as skipped (#1542).
+# mypy is checked too, by checking a program it has to report: the scenario
+# check runs mypy for its always-false comparisons and failing % formats, and
+# a mypy that cannot read its bundled typeshed exits with "perhaps typeshed is
+# broken?", which that check only reports as a warning (#1542, #3136).
 #
 # It is built on a tmpfs over the virtualenv the installs left behind: at the
 # path the venv expects, since that is what its scripts and pyvenv.cfg name,
 # but without committing a third copy of it to this stage.
+#
+# ty is checked as well, on a program using modules it can only resolve from
+# their stubs: simple-lanelet2 ships `lanelet2.geometry` and the rest only as
+# `.pyi` beside its extension module, and OpenCV's API is only in
+# `cv2/__init__.pyi`. A slim pass that drops them leaves the scenario check
+# refusing the built-in cut_in with "Cannot resolve imported module
+# `lanelet2.geometry`" (#3139).
 RUN --mount=type=tmpfs,target=/opt/venv \
     sh /usr/local/bin/venv-layer.sh normalize /export \
     && sh /usr/local/bin/venv-layer.sh stack /export /opt/venv \
     && TYPESAFE_CARLA_PYCARLA_BUILD=0 /opt/venv/bin/python -c "import typesafe_carla.carla as carla, cv2, lanelet2, numpy, scipy.interpolate, shapely; from importlib.metadata import version; from typesafe_carla import paths; carla.Location(1.0, 2.0, 3.0); print('typesafe-carla ' + version('typesafe-carla') + ' (CARLA ' + paths.native_info()['carla_git_ref'] + '); native extension modules import cleanly')" \
     && out="$(/opt/venv/bin/python -m mypy --config-file= --no-incremental --cache-dir=/dev/null --show-error-codes -c "$(printf 'from typing import Optional\ndef f(x: Optional[int]) -> int:\n    return x\n')" 2>&1 || true)" \
-    && if printf '%s\n' "${out}" | grep -q '\[return-value\]'; then echo 'mypy reads its typeshed'; else printf '%s\n' "${out}" >&2; exit 1; fi
+    && if printf '%s\n' "${out}" | grep -q '\[return-value\]'; then echo 'mypy reads its typeshed'; else printf '%s\n' "${out}" >&2; exit 1; fi \
+    && printf 'import cv2\nimport lanelet2.geometry\n\nlanelet2.geometry.distance\ncv2.imencode\n' > /tmp/ty-stubs.py \
+    && if out="$(/opt/venv/bin/ty check --python /opt/venv/bin/python --config-file=/dev/null --no-progress --output-format concise /tmp/ty-stubs.py 2>&1)"; then echo 'ty reads the stub-only modules'; else printf '%s\n' "${out}" >&2; exit 1; fi
 
 
 # ---------------------------------------------------------------------------

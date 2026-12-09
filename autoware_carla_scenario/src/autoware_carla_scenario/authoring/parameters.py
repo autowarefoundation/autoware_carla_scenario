@@ -661,11 +661,20 @@ def resolve_document(
     numbers = dict(values) if values is not None else parameter_values(document, params)
 
     def sub(value: Any) -> Any:
+        # Not strict, an expression that does not evaluate is kept as
+        # written, and only it: its siblings in a mapping or a list (a
+        # node's ``params``) are substituted all the same.
         try:
             return substitute(value, numbers)
         except ExpressionError:
             if strict:
                 raise
+            if isinstance(value, Mapping):
+                return {key: sub(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [sub(item) for item in value]
+            if isinstance(value, tuple):
+                return tuple(sub(item) for item in value)
             return value
 
     def number(value: Any, fallback: Any = math.nan) -> Any:

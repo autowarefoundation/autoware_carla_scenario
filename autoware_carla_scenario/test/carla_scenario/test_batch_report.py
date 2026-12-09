@@ -1,7 +1,7 @@
 """``batch_results.json`` as batch_report lays it out (#560).
 
-The module writes the file as text, a member at a time, so that the library
-check compiles it.  These tests hold that layout to what
+The module writes the file as text, a member at a time.  These tests hold
+that layout to what
 ``json.dumps(entries, indent=2, ensure_ascii=False)`` gives.
 """
 

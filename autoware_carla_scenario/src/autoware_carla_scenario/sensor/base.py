@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, Tuple, TypeVar
 
 import numpy as np
+import numpy.typing as npt
 
 from ..constants import FIXED_DELTA_SECONDS
 from ..number_settings import number_setting
@@ -384,7 +385,7 @@ class CameraSensorConfig:
         return self.image_height / 2.0
 
     @property
-    def intrinsic_matrix(self) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    def intrinsic_matrix(self) -> npt.NDArray[np.float64]:
         """3x3 pinhole camera intrinsic matrix (K).
 
         .. math::
@@ -450,7 +451,7 @@ class CameraSensorBase(ABC):
     @abstractmethod
     def get_image(
         self,
-    ) -> Optional[np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]]:
+    ) -> Optional[npt.NDArray[np.uint8]]:
         """Return the latest captured frame as an HxWx3 BGR array, or ``None``.
 
         Returns:

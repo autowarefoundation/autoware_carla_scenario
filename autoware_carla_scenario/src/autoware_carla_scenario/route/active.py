@@ -166,8 +166,6 @@ def lane_place(
     from ..coordinate.poses import Lanelet2Pose  # noqa: PLC0415
 
     if isinstance(position, Lanelet2Pose):
-        # Named as the class: Codon does not narrow a union by isinstance()
-        # (docs/typecheck.md).
         given: Lanelet2Pose = position
         return given
     from ..trajectory.model import (  # noqa: PLC0415

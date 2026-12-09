@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Optional, Union, cast
 
 from ..action_state import ActionState
 from ..conditions.always_true import NeverCondition
@@ -436,7 +436,6 @@ class SetSpeedAction(BaseAction):
         read = self._velocities.velocity(reference, simulated_seconds(world))
         if read is None:
             return None
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         velocity: Vector3 = read
         speed_kmh = velocity.magnitude() * _KMH_PER_MS
         target = max(0.0, speed_kmh * self._factor + self._delta_kmh)
@@ -549,11 +548,9 @@ def _current_speed_kmh(entity: BackendDriven) -> float:
     or one whose actor has gone -- reads as stopped, which is the only honest
     answer available and never worse than refusing to command anything.
     """
-    # `hasattr`, which Codon decides when it compiles: BackendDriven, the
-    # mixin, declares no actor; the entities it is mixed into do.
-    if not hasattr(entity, "actor"):
-        return 0.0
-    actor = entity.actor
+    # BackendDriven, the mixin, declares no actor; the entities it is mixed
+    # into do, hence getattr.
+    actor = cast("Optional[carla.Actor]", getattr(entity, "actor", None))
     if actor is None:
         return 0.0
     return _actor_speed_kmh(actor)

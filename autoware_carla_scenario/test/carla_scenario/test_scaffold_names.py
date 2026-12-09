@@ -1,8 +1,8 @@
 """The naming rules of ``scenario-new``, moved into the checked
 :mod:`autoware_carla_scenario.scaffold.names` (#1654).
 
-``_to_snake`` split camelCase with a lookbehind and a lookahead, which Codon's
-re (RE2) has no syntax for, so it now splits with a character loop: these
+``_to_snake`` split camelCase with a lookbehind and a lookahead; it now
+splits with a character loop: these
 tests hold the loop to what the regular expression did.
 
 The refusals of a package and a scenario name, the class names a scenario
@@ -19,6 +19,12 @@ import re
 import sys
 
 import pytest
+
+# tomllib landed in 3.11, and 3.10 is still the floor of the supported range.
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover - only taken on 3.10
+    import tomli as tomllib
 
 from autoware_carla_scenario.scaffold import generator, names
 
@@ -186,7 +192,8 @@ def test_validate_scenario_name_names_the_hydra_grammar() -> None:
 def _old_check_package_name(package_name: str) -> None:
     """``generator._check_package_name`` as it was before #2364, with the
     refusals #2711 added (a generated test module's name, a dependency's
-    distribution name)."""
+    distribution name) and #3151's stdlib modules of every supported
+    Python."""
     framework_import = names._FRAMEWORK_DISTRIBUTION.replace("-", "_")
     if names._is_framework_name(package_name):
         msg = (
@@ -214,7 +221,7 @@ def _old_check_package_name(package_name: str) -> None:
             f"different name."
         )
         raise ValueError(msg)
-    if package_name in sys.stdlib_module_names:
+    if package_name in names.supported_stdlib_module_names():
         msg = (
             f"package name {package_name!r} is reserved: it would shadow the "
             f"standard library module {package_name!r}. Pass a different name."
@@ -336,7 +343,7 @@ def _package_name_cases() -> list[str]:
             "Autoware.Carla_Scenario",
             "hydra_plugins",
             "my_scenario_package",
-            *sorted(sys.stdlib_module_names),
+            *sorted(names.supported_stdlib_module_names()),
             *generator._dependency_import_names(),
             *(
                 name.replace("-", "_")
@@ -379,7 +386,7 @@ def test_a_package_name_is_refused_as_before() -> None:
         got = _outcome(
             lambda n: names.check_package_name(
                 n,
-                stdlib_names=sys.stdlib_module_names,
+                stdlib_names=names.supported_stdlib_module_names(),
                 dependency_names=generator._dependency_import_names(),
                 dependency_distributions=generator._dependency_distribution_names(),
                 generated_modules=names.generated_module_names(
@@ -390,7 +397,7 @@ def test_a_package_name_is_refused_as_before() -> None:
         )
         assert got == expected, name
         refused += expected is not None
-    assert refused > len(sys.stdlib_module_names)
+    assert refused > len(names.supported_stdlib_module_names())
 
 
 def test_the_reserved_scenario_names_are_walked_as_before() -> None:
@@ -456,3 +463,108 @@ def test_a_scenario_class_is_not_doubled() -> None:
         "MyScenario",
         "MyScenarioConfig",
     )
+
+
+# ---------------------------------------------------------------------------
+# The stdlib modules of every supported Python (#3151)
+# ---------------------------------------------------------------------------
+
+
+def _version(text: str) -> tuple[int, int]:
+    major, minor = text.split(".")
+    return int(major), int(minor)
+
+
+@pytest.mark.parametrize(
+    "package_name",
+    [
+        "tomllib",  # 3.11
+        "annotationlib",  # 3.14
+        "compression",  # 3.14
+        "binhex",  # gone in 3.11
+        "asyncore",  # gone in 3.12
+        "distutils",  # gone in 3.12
+        "telnetlib",  # gone in 3.13
+    ],
+)
+def test_a_stdlib_module_of_any_supported_python_is_refused(
+    package_name: str,
+) -> None:
+    """Not only the running interpreter's: the package declares the whole range.
+
+    ``annotationlib`` accepted on 3.12 is a broken package on 3.14, and
+    ``telnetlib`` accepted on 3.13 shadows the stdlib module on 3.10.
+    """
+    with pytest.raises(ValueError, match="shadow the standard library"):
+        generator._check_package_name(package_name)
+    with pytest.raises(ValueError, match="shadow the standard library"):
+        generator.resolve_names(package_name)
+
+
+def test_the_supported_stdlib_names_cover_the_running_interpreter() -> None:
+    supported = names.supported_stdlib_module_names()
+    assert supported >= sys.stdlib_module_names
+    for added, removed in names.STDLIB_MODULE_CHANGES.values():
+        assert supported >= added | removed
+
+
+def test_the_stdlib_changes_cover_every_supported_python() -> None:
+    """One entry per minor version after the floor, up to the ceiling.
+
+    The ceiling of the framework's ``requires-python`` is the generated
+    package's: raise it and the new version's stdlib modules must be listed
+    too, or ``scenario-new`` run on an older Python accepts their names.
+    """
+    from packaging.specifiers import SpecifierSet  # noqa: PLC0415
+
+    from autoware_carla_scenario.authoring.framework_pin import (  # noqa: PLC0415
+        framework_source_root,
+    )
+    from autoware_carla_scenario.authoring.wheelhouse import (  # noqa: PLC0415
+        TESTED_PYTHONS,
+    )
+
+    declared: list[str] = []
+    pyproject = framework_source_root() / "pyproject.toml"
+    if pyproject.is_file():
+        declared.append(
+            tomllib.loads(pyproject.read_text())["project"]["requires-python"]
+        )
+    from autoware_carla_scenario.authoring.package_export import (  # noqa: PLC0415
+        _requires_python,
+    )
+
+    declared.append(_requires_python())
+    for requires_python in declared:
+        admitted = [
+            f"3.{minor}"
+            for minor in range(6, 40)
+            if SpecifierSet(requires_python).contains(f"3.{minor}")
+        ]
+        assert list(names.STDLIB_MODULE_CHANGES) == admitted[1:], requires_python
+    assert list(names.STDLIB_MODULE_CHANGES) == list(TESTED_PYTHONS[1:])
+
+
+def test_the_stdlib_changes_agree_with_the_running_interpreter() -> None:
+    """Replaying the changes up to the running version gives its stdlib.
+
+    A module is present before its first change if that change removes it,
+    and then follows every change up to the running version; checked on
+    every interpreter CI runs, so a wrong entry fails on one of them.
+    """
+    running = sys.version_info[:2]
+    changes = sorted(
+        names.STDLIB_MODULE_CHANGES.items(), key=lambda kv: _version(kv[0])
+    )
+    listed = set().union(*(added | removed for _, (added, removed) in changes))
+    for name in sorted(listed):
+        events = [
+            (_version(version), name in added)
+            for version, (added, removed) in changes
+            if name in added or name in removed
+        ]
+        present = not events[0][1]
+        for version, is_added in events:
+            if version <= running:
+                present = is_added
+        assert (name in sys.stdlib_module_names) is present, name

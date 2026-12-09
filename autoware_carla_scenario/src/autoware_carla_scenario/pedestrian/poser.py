@@ -6,14 +6,14 @@ the pedestrian by role, takes its skeleton over through CARLA's custom pose
 poses it one frame of bone directions at a time
 (:class:`~autoware_carla_scenario.pedestrian.skeleton.WalkerRetarget`),
 places it when the motion carries the walker too, and hands it back to its
-animation.  Numpy-free, so Codon checks it.
+animation.  Numpy-free.
 """
 
 from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Optional
+from typing import Optional, cast
 
 import typesafe_carla.carla as carla
 
@@ -246,7 +246,4 @@ class WalkerPoser:
 
 def _as_walker(actor: carla.Actor) -> carla.Walker:
     """*actor* as the walker whose bones are set (a spawned walker is one)."""
-    if TYPE_CHECKING:
-        return actor.as_walker()
-    else:
-        return actor
+    return cast(carla.Walker, actor)

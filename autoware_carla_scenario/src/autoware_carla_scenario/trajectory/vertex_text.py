@@ -11,8 +11,7 @@ one-line summaries of parsed rows (:func:`vertices_summary`,
 line split into its kind and pairs (:func:`route_tokens`).
 
 Split out of ``trajectory.authoring``, which keeps the dispatch on document
-values of any type (YAML rows, mappings) and calls these, so that the library
-check compiles it (``docs/typecheck.md``, "Checking the framework itself").
+values of any type (YAML rows, mappings) and calls these.
 """
 
 from __future__ import annotations
@@ -90,8 +89,7 @@ def cell_text(value: Optional[float]) -> str:
     The shortest of 15, 16 and 17 significant digits that reads back as
     *value* exactly (17 always does), so saving a card never rounds its
     vertices (#2709); a whole number is written without a point (``100``).
-    The text is spelled out by precision rather than with ``repr()`` so that
-    Python and Codon write the same.
+    The text is spelled out by precision rather than with ``repr()``.
     """
     if value is None:
         return ""

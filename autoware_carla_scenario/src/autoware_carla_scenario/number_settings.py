@@ -14,7 +14,7 @@ not even for an integer too long for ``repr()``.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Union
+from typing import Union
 
 from .value_text import shown
 
@@ -45,9 +45,7 @@ def number_setting(key: str, value: Union[float, str], *, text: bool = False) ->
     """
     if isinstance(value, bool) or (isinstance(value, str) and not text):
         raise ValueError(f"{key} must be a number, got {shown(value)}")
-    if TYPE_CHECKING:
-        pass
-    elif getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
+    if getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
         # numpy's ndim is an int; a stand-in's (a mock's) is not (#1906).
         isinstance(getattr(value, "ndim", 0), int) and getattr(value, "ndim", 0) != 0
     ):

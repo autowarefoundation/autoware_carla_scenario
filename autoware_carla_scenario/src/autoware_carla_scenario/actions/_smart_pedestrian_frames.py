@@ -4,9 +4,8 @@ file's poses, the walk to its waypoints and the frame number each falls on.
 :class:`~autoware_carla_scenario.actions.smart_pedestrian.SmartPedestrianControllerAction`
 hands these to the motion generator once it knows the generator's joint order
 and frame rate.  Plain arithmetic on the contract's values
-(:mod:`~autoware_carla_scenario.pedestrian.contract`), with no grpc, so this
-module is checked by Codon; the action, which imports grpc, re-exports every
-name.
+(:mod:`~autoware_carla_scenario.pedestrian.contract`), with no grpc; the
+action, which imports grpc, re-exports every name.
 """
 
 from __future__ import annotations

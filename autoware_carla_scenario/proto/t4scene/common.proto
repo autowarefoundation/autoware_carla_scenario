@@ -1,0 +1,83 @@
+// Data and geometry messages shared by the Scene and plan contracts.
+// See README.md for the wire contract.
+syntax = "proto3";
+package t4scene.protobuf;
+
+// Component timestamps identify the time represented by the accompanying data.
+// Raw samples use measurement time; interpolated or motion-compensated results
+// use their target time. Selecting a nearby sample or changing spatial axes alone
+// does not retime it. All times use int64 nanoseconds on a source-established
+// common clock. Missing times stay absent/masked; no implicit Scene-time fallback.
+// Original acquisition history and processing/arrival times are not encoded here.
+
+message OutputProducer {
+  string name = 1; // Nonempty method or module name.
+  optional string revision = 2; // Model or code revision, when known.
+}
+
+// Dense C-order, little-endian numeric data. Missing message = absent array.
+// Byte length must equal product(shape) * sizeof(dtype). Empty shape = scalar.
+// Each field fixes its dtype and every dimension but the leading count(s) in
+// its comment, e.g. "float64 [T,3]"; readers reject any other dtype or width.
+// Symbolic dimensions denote variable counts.
+message NumericArray {
+  enum DType {
+    UNSPECIFIED = 0;
+    BOOL = 1; // One byte per value, exactly 0 or 1.
+    INT32 = 2;
+    INT64 = 3;
+    FLOAT32 = 4;
+    FLOAT64 = 5;
+    UINT8 = 6;
+    UINT32 = 7;
+    UINT64 = 8;
+    INT8 = 9;
+    INT16 = 10;
+    UINT16 = 11;
+    FLOAT16 = 12; // IEEE 754 binary16.
+  }
+  DType dtype = 1;
+  repeated uint64 shape = 2;
+  bytes data = 3;
+  // Absent = unmasked ndarray. Present = one byte per element; 1 = missing.
+  // Underlying bytes at missing positions are zeroed by the encoder.
+  optional bytes mask = 4;
+}
+
+// Fixed-size values. Every field is required: absence is the enclosing
+// message field being unset, never a missing element.
+message Vector3 {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+message Matrix3x3 { // Row-major: m<row><column>.
+  double m00 = 1;
+  double m01 = 2;
+  double m02 = 3;
+  double m10 = 4;
+  double m11 = 5;
+  double m12 = 6;
+  double m20 = 7;
+  double m21 = 8;
+  double m22 = 9;
+}
+// Planar pose; (cos_yaw, sin_yaw) is a unit heading.
+message Pose2D {
+  double x = 1; // metres
+  double y = 2; // metres
+  double cos_yaw = 3;
+  double sin_yaw = 4;
+}
+// Rigid transform; the homogeneous [4,4] form has bottom row 0,0,0,1.
+message RigidTransform3D {
+  Matrix3x3 rotation = 1; // Proper rotation (orthonormal, det = +1).
+  Vector3 translation = 2; // metres
+}
+
+message OptionalString {
+  optional string value = 1;
+}
+message StringColumn {
+  repeated OptionalString values = 1;
+}

@@ -10,8 +10,7 @@ a sweep's points by height; :data:`SENSOR_ENTITIES` and
 ``rerun rrd print``; and :func:`carries_sensors` scans a recording's bytes for
 the sensors' entity paths.  rerun_lidar re-exports every name and keeps what
 needs the Rerun SDK (held as ``Any``) and its CLI; this module is pure numpy,
-``re``, file reads and :mod:`.sensor.base`'s focal length, so the library check compiles it (``docs/typecheck.md``, "Checking
-the framework itself", #1688, #1697).
+``re``, file reads and :mod:`.sensor.base`'s focal length (#1688, #1697).
 """
 
 from __future__ import annotations
@@ -20,6 +19,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 
 from .sensor.base import focal_length_px
 
@@ -54,9 +54,8 @@ def chunk_entities(
     *line* (its group 1), and the first chunk line *line* does not read.
 
     That line is ``""`` when every chunk line is read (a chunk line is never
-    empty), and the list is empty when there is no chunk line: Codon refuses
-    an ``Optional[str]`` inside a returned tuple.  The entities are read up to
-    the first line that is not.
+    empty), and the list is empty when there is no chunk line.  The entities
+    are read up to the first line that is not.
     """
     entities: list[str] = []
     for chunk in printed.splitlines():
@@ -65,7 +64,7 @@ def chunk_entities(
         match = line.match(chunk)
         if match is None:
             return entities, chunk
-        # str(): Codon's group() is an Optional[str]; group 1 always matched.
+        # str(): group() is an Optional[str]; group 1 always matched.
         entities.append(str(match.group(1)))
     return entities, ""
 
@@ -109,7 +108,7 @@ class CameraMount:
         x, y, z = self.position
         return [float(x), -float(y), float(z)]
 
-    def rotation(self) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    def rotation(self) -> npt.NDArray[np.float64]:
         """CARLA's ``yaw * pitch * roll``, rebuilt right-handed: yaw and pitch
         negated, roll kept (as the driver's camera extrinsics)."""
         yaw, pitch, roll = (
@@ -138,8 +137,8 @@ class CameraMount:
 
 
 def _height_colours(
-    heights: np.ndarray[tuple[int], np.dtype[np.float32]],
-) -> np.ndarray[tuple[int, int], np.dtype[np.uint8]]:
+    heights: npt.NDArray[np.float32],
+) -> npt.NDArray[np.uint8]:
     """Blue (low) through green to red (high), over the ego's surroundings."""
     t = np.clip((heights - _COLOUR_LOW_M) / (_COLOUR_HIGH_M - _COLOUR_LOW_M), 0.0, 1.0)
     colours = np.empty((len(t), 3), dtype=np.uint8)
@@ -168,7 +167,6 @@ def carries_sensors(recording: Path) -> bool:
     needles = [f"{root}/".encode() for root in SENSOR_ENTITIES]
     overlap = max(len(needle) for needle in needles) - 1
     tail = b""
-    # str(): Codon's open() does not take a Path; the same file in Python.
     with open(str(recording), "rb") as stream:
         while block := stream.read(_SCAN_BLOCK):
             window = tail + block

@@ -27,9 +27,11 @@ to keep its timing (`driver`).
     `time_domain` (the card's default is now `none`). A document that still
     has a `follow_trajectory` card is refused with a message saying so; there
     is no automatic conversion.
-Reading a dataset is left to tools outside the framework (see
-[Replaying a recorded scene](#replaying-a-recorded-scene)), so the framework
-carries no dataset format.
+Transcribing a dataset into routes is left to tools outside the framework (see
+[Replaying a recorded scene](#replaying-a-recorded-scene)). To replay a
+recording's road users as they were, with no entity for each, the framework
+reads T4Scenes and T4 datasets itself
+([`ReplayTrafficAction`](#replaying-a-recordings-road-users-replaytrafficaction)).
 
 ## The action
 
@@ -1118,3 +1120,59 @@ the other way round.
     Map-frame vertices are Autoware's `map` frame, so a document replaying a
     recording has to run on **the map the scene was recorded on**, loaded with
     the same projector.
+
+## Replaying a recording's road users: `ReplayTrafficAction`
+
+Where a transcribed scene makes every road user an entity to edit,
+`ReplayTrafficAction` replays them as background: an **environment action**
+(the editor's *Replay Traffic* card, `type: replay_traffic`, on the
+Environment track) that reads a recording and, every tick, places each of its
+road users but the ego where the recording has it then -- a kinematic replay,
+as Position mode is, with no entity behind it.
+
+```python
+from autoware_carla_scenario import ElapsedTimeCondition, ReplayTrafficAction
+
+# The recorded traffic, from 2 s into the recording, for the scenario's start.
+self.register_init(ReplayTrafficAction("recordings/Run.t4scene.pb", start_time_s=2.0))
+# A T4 dataset, its pedestrians too, from 5 s into the run.
+self.register_pre_tick(
+    ReplayTrafficAction(
+        "recordings/Shinjuku.t4",
+        include_pedestrians=True,
+        condition=ElapsedTimeCondition(5.0, label="after_5s"),
+    )
+)
+```
+
+| Recording | `path` | What is read |
+|---|---|---|
+| T4Scene | a file (`.t4scene.pb`, as `scenario-t4scene` writes, [T4 Scene](t4_scene.md)) | The boxes and cylinders of its reference objects (`annotations`): each with a track id and a road user's label; its polygons are not |
+| T4 dataset | a directory: the dataset (its highest version), a version, or its `annotation/` | `sample`, `sample_annotation`, `instance` and `category`: no sensor data is needed. A category is read by its words, so `car` and `vehicle.car`, `pedestrian` and `pedestrian.adult` are known; `animal` or `movable_object.*` is not a road user |
+
+- **Time.** The recording's clock starts when the action fires, at
+  `start_time_s` into it, and runs at the simulation's pace. Between two of a
+  road user's samples it is interpolated (its centre linearly, its heading the
+  short way round) unless they are more than `max_gap_s` (default 1 s) apart:
+  then it was not seen, and it waits out of sight, under the map. It is held at
+  its first and last samples for half the recording's frame interval; at its
+  first it is already given its speed towards the second, so a road user
+  recorded on the move does not stand still for a tick.
+- **Coming and going.** A road user is brought in when the recording first has
+  it, as `replay<N>` (recorded in the run's log as a spawn by the action), and
+  taken out of the world after its last sample. When the recording ends, or
+  `until` fires, every one left is taken out, and the action completes: an
+  *Action state* condition on it reaching *Complete* waits for the end of the
+  recording.
+- **Place.** Positions are Autoware's `map` frame, so the run has to be on
+  **the map the scene was recorded on**, loaded with the same projector: a
+  box's centre is put in CARLA's frame with the map's offsets, and the actor's
+  origin where that puts its own box's centre.
+- **Who plays them.** Cars, trucks, buses, motorcycles and bicycles (a
+  recording's vehicle of no subtype is a car, a trailer a truck);
+  pedestrians with `include_pedestrians`. `blueprints` (Python) names the
+  blueprint of a kind (`{"truck": "vehicle.carlamotors.carlacola"}`), else a
+  car is a vehicle entity's default and the other kinds the server's first of
+  their `base_type`. A vehicle keeps its physics and is given the velocity
+  between the samples it is placed between, so what reads its speed sees the
+  recording's; a pedestrian is walked at it.

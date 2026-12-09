@@ -35,6 +35,7 @@ __all__ = [
     "PARENT_PID_PARAMETER",
     "POSITIVE_PARAMETERS",
     "ROUTE_WATCH_PERIOD_S",
+    "ZERO_MEANS_PARAMETERS",
     "bridge_command",
     "bridge_package_dir",
     "bridge_ros_args",
@@ -76,6 +77,7 @@ MISSION_POLL_TIMEOUT_S: float = 1.0
 #: declaration, so a whole number given for one of these (``2``) is passed as
 #: ``2.0`` (#2187).
 DOUBLE_PARAMETERS: tuple[str, ...] = (
+    "localization_report_period_s",
     "mission_poll_timeout_s",
     "route_watch_period_s",
     "rpc_timeout_s",
@@ -131,13 +133,21 @@ PARENT_PID_PARAMETER: str = "parent_pid"
 #: at, each.  A NaN, zero or negative one would never let a readiness report
 #: through (``rpc_timeout_s``), expire every startup request as soon as it is
 #: sent (``step_timeout_s``), or reach ``create_timer`` unchecked
-#: (``tick_period_s``) (#2275).  ``route_watch_period_s`` is not among them:
-#: 0 or less turns the re-route watch off.
+#: (``tick_period_s``) (#2275).  The others are :data:`ZERO_MEANS_PARAMETERS`.
 POSITIVE_PARAMETERS: tuple[str, ...] = (
     "mission_poll_timeout_s",
     "rpc_timeout_s",
     "step_timeout_s",
     "tick_period_s",
+)
+
+#: The double parameters that are not :data:`POSITIVE_PARAMETERS`: 0 means
+#: something of its own.  0 or less turns the re-route watch off
+#: (``route_watch_period_s``); 0 forwards every localization estimate
+#: (``localization_report_period_s``).
+ZERO_MEANS_PARAMETERS: tuple[str, ...] = (
+    "localization_report_period_s",
+    "route_watch_period_s",
 )
 
 
@@ -294,7 +304,6 @@ def bridge_command(
         BRIDGE_MODULE,
         *bridge_ros_args(bridge_address, parameters),
     ]
-    # Concatenated: Codon 0.19 cannot parse `{{` in an f-string.
     # `$$` left unquoted, for the shell to expand.
     return (
         "PYTHONPATH="

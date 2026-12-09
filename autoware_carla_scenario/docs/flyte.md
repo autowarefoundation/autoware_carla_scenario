@@ -21,7 +21,7 @@ a chunk of its cases and the collector; only who runs the tasks differs.
 | Prepares the batch (expands, labels, builds, checks it, writes `slurm/manifest.json`) | `scenario ... launcher=slurm` | `scenario ... launcher=flyte` |
 | Starts the tasks | `sbatch --array` | nothing: the workflow's `map_task`, over `scenario-flyte tasks` |
 | Runs a task's cases, each task on a CARLA of its own | the job script, `slurm.worker` | `scenario-flyte run-task`, the same `slurm.worker` |
-| Follows, cancels | `scenario-slurm wait`, `cancel`, the viewer | the Flyte console |
+| Follows, cancels | `scenario-slurm wait`, `cancel`, the viewer | the Flyte console; the viewer follows it from its tasks' records |
 | Collects (`batch_results.json`, the summary) | `scenario-slurm collect` | `scenario-flyte collect`, the same collector |
 | Runs cases again | `scenario-slurm resubmit` | `scenario-flyte resubmit`, then the workflow's tasks over its new submission |
 
@@ -196,6 +196,19 @@ failed workflow; `collect` fails only when the batch cannot be collected.
 - **Backends run as docker containers** (`backends.*`, `autoware.launcher.type:
   docker`) need a docker daemon, which a pod does not have: a batch that uses
   them runs under SLURM or locally.
+- **Ports on the host's network.** A pod on the host's network
+  (`hostNetwork: true`) shares the node's ports with every other such pod, so
+  each task takes a slot of ports, as a SLURM task does (`port_base`,
+  `port_slots`, `port_lock_dir`). The slot it tries first is made of its
+  batch's directory, its submission and its task index, so the tasks of one
+  `map_task` start on consecutive slots (wrapping round after `port_slots`
+  tasks, as SLURM's do). The slot locks -- and the ROS domains, which share
+  them -- coordinate the tasks on a node only when `port_lock_dir` is a
+  directory every such pod on the node shares: a `hostPath` volume mounted at
+  the same path in each pod. The default, under `/dev/shm`, is the pod's own,
+  so two tasks that start on one slot (two batches, say) may both take it, and
+  co-located pods that ask for one ROS domain all get it. A pod on its own
+  network needs none of this.
 
 ## `scenario-flyte`
 
@@ -240,8 +253,15 @@ Each command refuses a SLURM batch, and `scenario-slurm` refuses a Flyte
 batch but for `collect`: a Flyte batch has no SLURM job to follow, resubmit or
 cancel. A batch directory that cannot be read is one `Error: ...` line, exit 1.
 The results viewer shows a Flyte batch's cases and results as it shows a SLURM
-batch's; its SLURM panel's *Collect* works on it, while *Resubmit* and
-*Cancel*, which run `scenario-slurm`, are refused.
+batch's. Its batch panel is titled *Flyte* and asks no `squeue`: each case is
+where its task's record says -- `running` while its task runs it; `pending`
+while its task runs another case, or until its task starts when its
+submission is the latest; `missing` when the task ended `done`, `failed` or
+`cancelled` without its result, or never started and a later submission is
+the one the workflow runs -- and the batch is running while a task runs or
+one of the latest submission's has not started. *Collect* works on it; *Resubmit* and *Cancel*,
+which `scenario-slurm` refuses for a Flyte batch, are not shown: run
+`scenario-flyte resubmit`, and stop the workflow in the Flyte console.
 
 ## Configuration
 
@@ -255,7 +275,7 @@ resources, retries and timeout are the workflow's.
 | `max_tasks` | `5000` | without `cases_per_task`, the cases spread over no more tasks than this: set it to your Flyte deployment's limit on a `map_task`'s size |
 | `headless` | `true` | unset `DISPLAY` in the task, so CARLA renders off-screen |
 | `start_stagger_seconds` | `0` | no task of the batch starts sooner than this after another did (a lock in the batch's directory) |
-| `port_base`, `port_slots`, `port_lock_dir` | `20000`, `1000`, `null` | each task's ports, as [SLURM's](slurm.md#ports): they matter only to pods on the host's network |
+| `port_base`, `port_slots`, `port_lock_dir` | `20000`, `1000`, `null` | each task's ports, as [SLURM's](slurm.md#ports): they matter only to pods on the host's network, which want `port_lock_dir` on a `hostPath` the node's pods share ([Pods and nodes](#pods-and-nodes)) |
 
 Each value is checked as the SLURM launcher checks it, before anything is
 built, and an unknown key is refused, naming it. `--no-wait` and

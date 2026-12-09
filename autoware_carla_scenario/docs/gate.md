@@ -376,10 +376,12 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   never ran -- the sweep was killed before it got there -- and counts. (A job
   with a result and no record ran a scenario without a gate.) A sweep that
   is refused before it runs writes no plan; a sweep planned again into the
-  same directory (`hydra.sweep.dir=` naming it again, a `--resume-from`
-  rerun) replaces the entries of the jobs it runs and keeps the others, whose
-  outputs are still there. A job it runs replaces the earlier run's outputs
-  too: before the job's first attempt the sweeper removes the run outputs
+  same directory (`hydra.sweep.dir=` naming it again) replaces the plan there.
+  A `--resume-from` rerun keeps the entries of the jobs it skips, whose
+  outputs are still there; every other earlier entry goes, so a new sweep
+  into the directory, or a rerun that now expands to fewer jobs, is not
+  refused for the earlier sweep's jobs it no longer has. A job the sweep runs
+  replaces the earlier run's outputs too: before the job's first attempt the sweeper removes the run outputs
   (result, gate record, coverage file, ...) the earlier sweep left in its job
   directory, so each job is judged on its new run alone, not counted twice
   ([Lanelet Constraint Sweeping](usage.md#lanelet-constraint-sweeping)). A
@@ -536,7 +538,12 @@ paths and a comparison per scenario (`comparisons`): `passed` (the candidate's g
 both verdicts, each criterion's `change` and `delta` (candidate less
 baseline), the `newly_failing` and `fixed` cases, and the `warnings`: the
 baseline verdict's (each prefixed `baseline: `), then the candidate verdict's
-(`candidate: `), then the comparison's own.
+(`candidate: `), then the comparison's own. With nothing to judge (no
+record, every record unreadable, or no record of the scenario asked for with
+`--scenario`/`--document`) both outputs are still written, the `verdicts` or
+`comparisons` empty, and the run exits `2`. A run refused before judging (a
+bad `--document`, an unrecorded batch without `--allow-unrecorded`, an
+unreadable batch summary, manifest or sweep plan) writes neither.
 
 Either way it also holds, after those:
 

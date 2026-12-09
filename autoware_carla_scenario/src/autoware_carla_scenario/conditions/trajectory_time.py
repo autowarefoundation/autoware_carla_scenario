@@ -72,7 +72,6 @@ class TrajectoryTimeCondition(BaseCondition):
         return self._time == other._time
 
     def __hash__(self) -> int:
-        # The class by name: Codon cannot hash a class.
         return hash(("TrajectoryTimeCondition", self._time))
 
     def __repr__(self) -> str:

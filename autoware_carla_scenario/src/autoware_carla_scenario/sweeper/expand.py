@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import logging
 import random
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence, cast
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
@@ -60,7 +60,7 @@ from ..seed import DEFAULT_SEED
 from ..value_text import shown
 from .bindings import Binding, parse_binding
 
-# The lanelet key a walk-back moves is the checked bindings's (#1697); the
+# The lanelet key a walk-back moves is bindings's (#1697); the
 # name it had here stays importable from here.
 from .bindings import _walk_back_lanelet_key as _walk_back_lanelet_key
 from .case_choice import case_lanelet as _case_lanelet
@@ -90,8 +90,8 @@ from .relations import (
     parse_relations,
 )
 
-# A route sweep's case count and the parameters drawn for each case are the
-# checked route_counts's (#2813); DRAWN_PARAMS_KEY stays importable from here.
+# A route sweep's case count and the parameters drawn for each case are
+# route_counts's (#2813); DRAWN_PARAMS_KEY stays importable from here.
 from .route_counts import DRAWN_PARAMS_KEY as DRAWN_PARAMS_KEY
 from .route_counts import with_route_counts as _route_counts
 from .route_counts import without_case_count as _without_case_count
@@ -504,7 +504,7 @@ def _with_route_counts(
 ) -> list[list[str]]:
     """*cases*, each with ``scenario.route.case_count`` rewritten to the
     number of *route_cases* that ``sweep.relations`` keep, and the document
-    parameters drawn for it named (:data:`DRAWN_PARAMS_KEY`): the checked
+    parameters drawn for it named (:data:`DRAWN_PARAMS_KEY`):
     :func:`.route_counts.with_route_counts`, with the key document
     parameters are under (#2813)."""
     from ..authoring.parameters import PARAMS_KEY  # noqa: PLC0415 -- pure
@@ -1282,7 +1282,8 @@ def check_constraint_keys(
     ``sweep.route`` is refused rather than silently dropped (#2454); so are,
     in a sweep that expands, bindings without a lanelet constraint,
     ``sweep.exclude`` without one or a route search, and a ``sweep.samples``
-    above 1 without a distribution (#2607); ``sweep.distinct`` is a list of
+    above 1 without a distribution (#2607), and a ``sweep.seed`` without one
+    (#3125, in a sweep that expands nothing too); ``sweep.distinct`` is a list of
     keys, refused without a lanelet constraint; and, in a sweep that expands
     nothing, ``sweep.derived``, ``sweep.tags`` and ``sweep.case_tags_filter``
     (#2813).
@@ -1307,7 +1308,8 @@ def check_constraint_keys(
         ValueError: If ``sweep.constraints`` has more than one key, or one of
             those sections is not shaped as above (#1951), or a route search
             has bindings, or bindings, ``exclude``, ``samples`` or
-            ``distinct`` would be ignored (#2607), or ``derived``, ``tags``
+            ``distinct`` would be ignored (#2607), or ``seed`` would
+            (#3125), or ``derived``, ``tags``
             or ``case_tags_filter`` would (#2813), or ``distinct`` is not a
             list of keys.
     """
@@ -1390,6 +1392,8 @@ def check_constraint_keys(
         _check_used(sweep, lanelet, _drawn(distributions), bindings_cfg, exclude_cfg)
     else:
         _check_grid_unused(sweep)
+        # A seed draws nothing in a sweep that runs as concrete either.
+        _check_seed_used(sweep, _drawn(distributions))
     return lanelet, distributions
 
 
@@ -1417,11 +1421,12 @@ def _check_used(
     bindings: Mapping[Any, Any],
     exclude: Mapping[Any, Any],
 ) -> None:
-    """Refuse a ``sweep.bindings``, ``sweep.exclude`` or ``sweep.samples``
-    (above 1) that nothing in the sweep would read, rather than ignore it
-    (#2607): bindings derive from a lanelet constraint's pick, ``exclude``
-    drops lanelet cases and route matches, and ``samples`` repeats the
-    distributions' draws."""
+    """Refuse a ``sweep.bindings``, ``sweep.exclude``, ``sweep.samples``
+    (above 1) or ``sweep.seed`` that nothing in the sweep would read, rather
+    than ignore it (#2607, #3125): bindings derive from a lanelet
+    constraint's pick, ``exclude`` drops lanelet cases and route matches,
+    ``samples`` repeats the distributions' draws and ``seed`` seeds them
+    (:func:`_check_seed_used`)."""
     if bindings and not lanelet:
         raise ValueError(
             "sweep.bindings derive values from the lanelet a constraint picks, "
@@ -1439,6 +1444,23 @@ def _check_used(
             "sweep.samples repeats each case with values drawn from the "
             "distributions in sweep.constraints, and the sweep has none; drop "
             "sweep.samples"
+        )
+    _check_seed_used(sweep, distributions)
+
+
+def _check_seed_used(
+    sweep: Mapping[Any, Any], distributions: Mapping[str, Any]
+) -> None:
+    """Refuse a ``sweep.seed`` in a sweep with no distribution, whose draws
+    are all it seeds (#3125): the ODD sample's draws follow
+    ``sweep.odd_sample.seed`` (else the run's ``seed``), and a grid
+    enumerates its values, so the seed would change nothing."""
+    if _draw_seed(sweep.get("seed")) is not None and not distributions:
+        raise ValueError(
+            "sweep.seed seeds the values drawn from the distributions in "
+            "sweep.constraints, and the sweep has none; drop sweep.seed (the "
+            "ODD sample's draws follow sweep.odd_sample.seed, else the run's "
+            "seed)"
         )
 
 
@@ -2037,7 +2059,8 @@ def scenario_controls(cfg: DictConfig) -> dict[str, Any]:
     errors = [d for d in validate_controls(controls, cfg) if d.severity == "error"]
     if errors:
         raise ControlsError(errors)
-    return {str(k): v for k, v in controls.items()}  # type: ignore[union-attr]
+    # A mapping: validate_controls refuses anything else.
+    return {str(k): v for k, v in cast("dict[Any, Any]", controls).items()}
 
 
 def scenario_rules(cfg: DictConfig) -> dict[str, Any] | None:

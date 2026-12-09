@@ -29,7 +29,8 @@ adversarial thing now, else None:
   as for CUT_IN, moving, and the lanelet lasting more than 1 s more at its
   speed -- drift half a lane toward that side and back, in 1 s;
 * :attr:`AdversityKind.HEAD_ON` (Headon): IGNORE_LEADER's command, where the
-  leader's lanelet starts more than 120 degrees off the agent's;
+  leader's lanelet runs more than 120 degrees off the agent's, each where
+  the vehicle on it is;
 * :attr:`AdversityKind.MERGE` (Merge): not already changing lanes (turned
   5 degrees or more off its lane), beside a lane merging toward it, on its
   right or its left, with traffic on it
@@ -68,7 +69,7 @@ from enum import Enum
 from typing import Optional
 
 from ..route.geometry import MapFeatures
-from ..trajectory.relative_lane import _centreline, _point_at, _start_heading, _turn
+from ..trajectory.relative_lane import _centreline, _heading_at, _point_at, _turn
 from .checks import check_non_negative, check_positive
 from .command import AdversarialCommand, _crossing_speed, _times, drift_path
 from .geometry import PredictedState
@@ -163,7 +164,8 @@ class TriggerThresholds:
         merge_headway: MERGE's least time headway (s) to a vehicle in the
             lane it changes into, closing in ahead or behind.
         head_on_angle: HEAD_ON's least difference (degrees) between the
-            directions the agent's and its leader's lanelets start in.
+            directions the agent's and its leader's lanelets run in, each
+            where the vehicle on it is.
         pedestrian_speed: A standing pedestrian's speed (m/s) when it goes.
         pedestrian_speed_factor: The random factor on a jaywalker's speed.
         jaywalk_duration: The most (s) a jaywalk lasts.
@@ -395,7 +397,6 @@ def lane_change_abort(
     side = _blocked_side(seen, speed, limits)
     if side is None:
         return None
-    # A typed local: Codon unwraps the Optional here, not at each use.
     beside: SideLane = side
     ox, oy = _point_at(_centreline(lane.lanelet), lane.s)
     nx, ny = _point_at(_centreline(beside.lanelet), beside.s)
@@ -415,7 +416,11 @@ def head_on(
     """HEAD_ON: IGNORE_LEADER at a leader coming the other way.
 
     TeraSim's ``is_head_on``: the lanelets the agent and its leader
-    (*leader_lane*) are on start more than ``head_on_angle`` apart.
+    (*leader_lane*) are on run more than ``head_on_angle`` apart, each
+    where the vehicle on it is -- not where the lanelet starts: the leader
+    is on the agent's own lane chain, so an agent at the end of a sharp
+    turn, its leader just into the lanelet after, would otherwise read as
+    meeting it head on while both point the same way.
     """
     lane = seen.lane
     if lane is None or leader_lane is None:
@@ -425,7 +430,10 @@ def head_on(
     command = ignore_leader(seen, limits)
     if command is None:
         return None
-    apart = _turn(_start_heading(lane.lanelet), _start_heading(leader_lane.lanelet))
+    apart = _turn(
+        _heading_at(_centreline(lane.lanelet), lane.s),
+        _heading_at(_centreline(leader_lane.lanelet), leader_lane.s),
+    )
     if math.degrees(apart) <= limits.head_on_angle:
         return None
     return command
@@ -441,7 +449,6 @@ def _merging(features: MapFeatures, side: Optional[SideLane], into: str) -> bool
     with a vehicle on it, near."""
     if side is None:
         return False
-    # A typed local: Codon unwraps the Optional here, not at each use.
     lane: SideLane = side
     if lane.leader is None and lane.follower is None:
         return False
@@ -455,7 +462,6 @@ def _within_headway(
     the headway."""
     if other is None:
         return False
-    # A typed local: Codon unwraps the Optional here, not at each use.
     near: Neighbour = other
     closing = speed - near.speed if ahead else near.speed - speed
     return closing > 0.0 and near.gap / closing <= limits.merge_headway
@@ -480,7 +486,6 @@ def merge(
     lane = seen.lane
     if near is None or lane is None:
         return None
-    # Typed locals: Codon unwraps the Optionals here, not at each use.
     beside: SideLane = near
     toward = _other_side(side)
     on: LanePosition = lane
@@ -605,7 +610,6 @@ def running_red_light(
     near = seen.nearest_crosswalk
     if agent.speed > limits.waiting_speed or near is None:
         return None
-    # A typed local: Codon unwraps the Optional here, not at each use.
     crossing: NearCrosswalk = near
     if crossing.distance > limits.crosswalk_reach:
         return None

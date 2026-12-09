@@ -6,8 +6,8 @@ is named for that version (``odd.dynamic.vehicle_ahead_gap@v2``), so
 openodd's merge, which keys an item by its name, never adds hits of one
 definition to another's (docs/odd.md, "Measure versions").  These are plain
 string functions, split out of :mod:`~autoware_carla_scenario.coverage.collector`
-(which derives openodd's collector, a Rust extension) so the library check
-compiles them; the collector re-exports them.
+(which derives openodd's collector, a Rust extension); the collector
+re-exports them.
 """
 
 from __future__ import annotations

@@ -223,7 +223,6 @@ class ConstructionZoneAction(_BackendAction):
     def tick(self, world: "carla.World", elapsed: float) -> None:
         """Remember the scenario time, which :meth:`execute` is not given."""
         self._elapsed = elapsed
-        # Named, not super(): Codon 0.19 cannot dispatch super() two classes up.
         BaseAction.tick(self, world, elapsed)
 
     def execute(self, world: "carla.World") -> None:
@@ -306,7 +305,7 @@ class ConstructionZoneAction(_BackendAction):
         ground = road_height(run_carla_map(world))
         available: set[str] = set()
         for kind, name in self._blueprints.items():
-            if len(library.filter(name)) == 0:  # no truth value in Codon
+            if len(library.filter(name)) == 0:
                 logger.warning(
                     "%s: CARLA has no prop %r for a %s", self.label, name, kind
                 )

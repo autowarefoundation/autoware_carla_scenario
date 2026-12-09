@@ -10,8 +10,8 @@ runs of one scenario ran one concrete scenario, each with a seed of its own
 (:func:`trajectory_rows`, :func:`same_rows`); and the shards a submission is
 written as (:func:`shard_name`, :func:`shard_bounds`).
 
-Pure: it reads no file and builds no protobuf message, so the library check
-compiles it (docs/typecheck.md); :mod:`.pack` re-exports its names.
+Pure: it reads no file and builds no protobuf message; :mod:`.pack`
+re-exports its names.
 """
 
 from __future__ import annotations

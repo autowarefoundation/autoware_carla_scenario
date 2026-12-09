@@ -24,7 +24,7 @@ from typing import IO, Any, ClassVar, Mapping, Optional
 from ..seed import check_whole_number
 
 # The ``<host>:<pid>`` owner label, and whether the process it names runs,
-# are the checked utils.owner_label's, which the Autoware stack's containers
+# are utils.owner_label's, which the Autoware stack's containers
 # carry too (#2182).
 from ..utils.owner_label import owner_alive
 from ..utils.owner_label import owner_value as _owner

@@ -1820,6 +1820,264 @@ def test_a_secret_named_argument_is_filtered(text: str, want: str) -> None:
     assert crash_report._scrub_argument(text) == want
 
 
+#: Dict- and list-valued Hydra overrides holding a secret-named key, and
+#: what is sent of them: the key's value to the argument's end, what follows
+#: it too -- no end of the value is read, which a value Hydra rejects, an
+#: escape or a quote can put in the wrong place (#3102).
+_HYDRA_DICT_OVERRIDES = [
+    ("+db={user:root,password:hunter2}", "+db={user:root,password:[Filtered]"),
+    ("db={user: root, password: hunter2}", "db={user: root, password: [Filtered]"),
+    ("services=[{name:gh,token:ghp_SECRET}]", "services=[{name:gh,token:[Filtered]"),
+    ("+db={password:p,user:root}", "+db={password:[Filtered]"),
+    ("x=choice({password:a},{password:b})", "x=choice({password:[Filtered]"),
+    ("+x=[{password:a},plain]", "+x=[{password:[Filtered]"),
+    ("db={a:[1,{token:x,y:[2,3]}],user:me}", "db={a:[1,{token:[Filtered]"),
+    ("db={password: correct horse battery, user: root}", "db={password: [Filtered]"),
+    ("db={password:'a,b',user:root}", "db={password:[Filtered]"),
+    ("db={password:https://u:p@h/x}", "db={password:[Filtered]"),
+    # Hydra's escapes and interpolations: never read, so never misread.
+    (r"+db={password:abc\,def,user:root}", "+db={password:[Filtered]"),
+    # Hydra reads `password\\` as the key: ended before its escaped `:` too.
+    (r"+db={password\\:SECRET}", r"+db={password\\:[Filtered]"),
+    (r"+db={password:p\}ss,user:root}", "+db={password:[Filtered]"),
+    ("+db={password:${x)y,SECRET}}", "+db={password:[Filtered]"),
+    (r"+db={password:\${x]y,SECRET},user:me}", "+db={password:[Filtered]"),
+    (r"+db={password:a\\${x)y,SECRET}}", "+db={password:[Filtered]"),
+    ("+db={password://SECRET}", "+db={password:[Filtered]"),
+    # Any key Hydra's `dictKey` takes, a part of it named like a secret.
+    ("+db={db.auth:x,user:y}", "+db={db.auth:[Filtered]"),
+    ("+db={db.session:x,user:y}", "+db={db.session:[Filtered]"),
+    ("+db={2fa_token:SECRET}", "+db={2fa_token:[Filtered]"),
+    ("{user:x,1password:SECRET}", "{user:x,1password:[Filtered]"),
+    ("+db={aws/secret_key:SECRET}", "+db={aws/secret_key:[Filtered]"),
+    ("{$password:SECRET}", "{$password:[Filtered]"),
+    ("{api+token:SECRET}", "{api+token:[Filtered]"),
+    ("{db password:SECRET}", "{db password:[Filtered]"),
+    (r"{x\ password:SECRET}", r"{x\ password:[Filtered]"),
+    ("{x auth:SECRET,user:y}", "{x auth:[Filtered]"),
+    (r"+db={\(token:SECRET}", r"+db={\(token:[Filtered]"),
+    (r"+db={a\}token:SECRET}", r"+db={a\}token:[Filtered]"),
+    (r"+db={my_token\):SECRET}", r"+db={my_token\):[Filtered]"),
+    (r"+db={token\,:SECRET}", r"+db={token\,:[Filtered]"),
+    (r"+db={x:1,\(password:SECRET}", r"+db={x:1,\(password:[Filtered]"),
+    (r"+db={a\\\(password:SECRET}", r"+db={a\\\(password:[Filtered]"),
+    (r"+db={a\,connect.sid:SECRET}", r"+db={a\,connect.sid:[Filtered]"),
+    # Overrides Hydra rejects: their value may hold what would end it.
+    ("+db={user:root,password: my,pass}", "+db={user:root,password: [Filtered]"),
+    ("+db={user:root,password:my,pass}", "+db={user:root,password:[Filtered]"),
+    ("+db={password:a 'b,c'}", "+db={password:[Filtered]"),
+    ("+db={password:a)b,c}", "+db={password:[Filtered]"),
+    ("-p={token: a b, c}", "-p={token: [Filtered]"),
+    ("--msg=user:bob,password: pa ss}word", "--msg=user:bob,password: [Filtered]"),
+    (r"+db={password:ab\\,token:'x,k:SEKRIT'}", "+db={password:[Filtered]"),
+    (
+        r"+db={password: C:\\temp\\, api_key: 'k3y},SEKRIT'}",
+        "+db={password: [Filtered]",
+    ),
+    ("+db={password: Xy7}]q9QQ,user: root}", "+db={password: [Filtered]"),
+    ("+db={password: ab}}cdQQ", "+db={password: [Filtered]"),
+    ("services=[{name: gh, token: abc}]]QQ", "services=[{name: gh, token: [Filtered]"),
+    ("x {token:{password: a}b, c: QQ}", "x {token:[Filtered]"),
+]
+
+#: Text a Hydra dict's unquoted key leaves as it is: no secret name, a URL,
+#: a port, a time, JSON (#3102).
+_KEPT_HYDRA_TEXT = [
+    "url=https://x/{a,b}",
+    "{host:example.com:8080}",
+    "db={host:example.com:8080,user:root}",
+    "map={lane_key:k,author:a}",
+    "at 12:30:45, done",
+    '{"overrides": ["seed=3"], "host": "example.com:8080"}',
+]
+
+
+@pytest.mark.parametrize(("override", "want"), _HYDRA_DICT_OVERRIDES)
+def test_a_secret_key_of_a_dict_valued_override_is_filtered_to_the_end(
+    override: str, want: str
+) -> None:
+    assert crash_report._scrub_argument(override) == want
+    context = crash_report._scrubbed_context(
+        {"argv": ["run", override], "repro": ["run", override], "overrides": [override]}
+    )
+    assert context["argv"] == context["repro"] == ["run", want]
+    assert context["overrides"] == [want]
+    assert context["repro_filtered"] is True
+    event: dict[str, Any] = {"extra": {"sys.argv": ["run", override]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == ["run", want]
+    # The log: to the line's end.
+    logged = crash_report._scrub_log_text("Overrides: " + override + " seed=3")
+    assert logged.startswith("Overrides: " + want)
+    assert logged.endswith("[Filtered]")
+
+
+@pytest.mark.parametrize("text", _KEPT_HYDRA_TEXT)
+def test_a_dict_valued_override_without_a_secret_is_kept(text: str) -> None:
+    assert crash_report._scrub_argument(text) == text
+    assert crash_report._scrub_text(text) == text
+    assert crash_report._scrub_log_text(text) == text
+
+
+@pytest.mark.parametrize(
+    ("override", "leaked"),
+    [
+        (r"+db={user:root,password:abc\,LEAK}", "LEAK"),
+        (r"+db={user:root,password:abc\}LEAK}", "LEAK"),
+        ("+db={\tpassword\t:\tLEAK\t}", "LEAK"),
+        ("+db={\tauth\t:\tLEAK\t}", "LEAK"),
+        (r"+db={\(token:LEAK}", "LEAK"),
+        (r"+db={password:\${x)y,LEAK}}", "LEAK"),
+        ("+db={user:root,password: my,LEAK}", "LEAK"),
+        (r"+db={password: C:\\temp\\, api_key: 'k3y},LEAK'}", "LEAK"),
+    ],
+)
+def test_a_dict_valued_override_in_a_repr_or_an_exception_is_sent_filtered(
+    override: str, leaked: str
+) -> None:
+    """A repr() writes Hydra's `\\,` as `\\\\,`, a tab as `\\t`, an escaped key
+    `\\(` as `\\\\(` (#3102)."""
+    for text in (override, str(["run", override])):
+        event: dict[str, Any] = {
+            "extra": {"argv": text, "sys.argv": ["run", text]},
+            "exception": {"values": [{"value": "bad override " + text}]},
+        }
+        crash_report._scrub_event(event)
+        assert leaked not in json.dumps(event)
+        assert leaked not in crash_report._scrub_log_text(text)
+        assert leaked not in crash_report._scrub_argument(text)
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (
+            "+tls={private_key:'-----BEGIN KEY-----\nMIIEvQIBADANBg\n"
+            "-----END KEY-----',port:443}",
+            "+tls={private_key:[Filtered]",
+        ),
+        ('+db={password:"line1\nSECRET"}', "+db={password:[Filtered]"),
+        ("+db={password:'a\r\nSECRET',u:1}", "+db={password:[Filtered]"),
+        ("+db={password:${x\nSECRET}}", "+db={password:[Filtered]"),
+        ("+db={password:my\npass word,x}", "+db={password:[Filtered]"),
+    ],
+)
+def test_a_dict_valued_override_s_value_runs_to_the_argument_s_end(
+    override: str, want: str
+) -> None:
+    """An argument's value can hold a line break, a key's PEM: it is
+    filtered to the argument's end, not the line's (#3102)."""
+    assert crash_report._scrub_argument(override) == want
+    context = crash_report._scrubbed_context({"overrides": [override]})
+    assert context["overrides"] == [want]
+    event: dict[str, Any] = {"extra": {"sys.argv": ["run", override]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == ["run", want]
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        # In the log, to the line's end, the lines after it kept.
+        (
+            "WARN got 3, token: [can't parse]\nline2 ok\nline3 ok",
+            "WARN got 3, token: [Filtered]\nline2 ok\nline3 ok",
+        ),
+        ("cfg {a: 1, secret: (don't)}\nline2", "cfg {a: 1, secret: [Filtered]\nline2"),
+        ("x,password:${x'y}\nline2", "x,password:[Filtered]\nline2"),
+        ("{a:1,token:x}\n{b:2}", "{a:1,token:[Filtered]\n{b:2}"),
+        ("ws://x,token://y", "ws://x,token:[Filtered]"),
+        # A logged `name: value` runs to the line's end, as before.
+        (
+            "login {user: root, password: p,ss9}",
+            "login {user: root, password: [Filtered]",
+        ),
+        ("creds: {password: s3cr]et9]}", "creds: {password: [Filtered]"),
+        ("[user: root, password: p,ss9]", "[user: root, password: [Filtered]"),
+        ("{password: a'b, c9'}", "{password: [Filtered]"),
+        ("Template { x ,password: abc, def", "Template { x ,password: [Filtered]"),
+    ],
+)
+def test_a_secret_key_of_the_log_is_filtered_to_the_line_s_end(
+    text: str, want: str
+) -> None:
+    assert crash_report._scrub_log_text(text) == want
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps({"overrides": ['+db={password:"a,SECRET"}']}),
+        json.dumps({"overrides": ['+db={password:"a b}SECRET"}']}),
+        json.dumps({"overrides": ['+db={password:"x\\"y,SECRET"}']}),
+        str(['+db={password:\'a",SECRET\',x:"y"}']),
+        str(["+db={\\(token:SECRET}"]),
+    ],
+)
+def test_a_quoted_dict_valued_override_is_filtered(text: str) -> None:
+    """A JSON dump or a repr() of an override: its quotes escaped (#3102)."""
+    assert "SECRET" not in crash_report._scrub_log_text("got " + text)
+    event: dict[str, Any] = {"extra": {"local": text}}
+    crash_report._scrub_event(event)
+    assert "SECRET" not in event["extra"]["local"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "'token\\t: S1 {password:S2}'",
+        "'auth: \\nS1, {cookie: S2}\n'",
+        "u'x_token : \\nS0Q, cookie\\t: S1Q\\n'",
+        "b'token: \\nS0Q {password: 'a\\nS1Q}\\n",
+        "b'api_key=a S0Q {a:[1,{auth:S1Q}]}'",
+        "bytearray(b'api_key=a S0Q\\n{x:1,token:S1Q}\\n')",
+    ],
+)
+def test_a_literal_an_argument_s_filter_cuts_short_loses_no_less(text: str) -> None:
+    """An argument that looks like a literal's repr() and that the argument's
+    filter cuts short: read as if closed, and as it is, in the event's
+    sys.argv and its run's overrides -- never keeping what it lost whole
+    (#3102)."""
+    event: dict[str, Any] = {
+        "extra": {"sys.argv": ["run", text]},
+        "contexts": {"run": {"overrides": crash_report._scrubbed_arguments([text])}},
+    }
+    crash_report._scrub_event(event)
+    for sent in (
+        event["extra"]["sys.argv"][1],
+        event["contexts"]["run"]["overrides"][0],
+    ):
+        assert "[Filtered]" in sent
+        for secret in ("S0", "S1", "S2"):
+            assert secret not in sent, sent
+
+
+def test_hydra_keys_are_found_in_linear_time_and_memory() -> None:
+    """A key is read once, not again from each `,` inside it (`\\,`), and
+    no list as long as the text is kept (#3102)."""
+    import time
+    import tracemalloc
+
+    for text in (
+        ",token: " * 100_000,
+        "{" + "\\," * 400_000 + ":x",
+        "{" + "\\(" * 400_000 + "token:x",
+        "," + "\\(" * 400_000,
+        "{a:1," * 160_000,
+        "{" + "a\\\\:" * 200_000,
+    ):
+        start = time.monotonic()
+        crash_report._scrub_text(text)
+        crash_report._scrub_argument(text)
+        assert time.monotonic() - start < 5.0
+    text = "{token:x}\n" + "{a:1,b:2}\n" * 100_000
+    tracemalloc.start()
+    crash_report._scrub_text(text)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert peak < 4 * len(text)
+
+
 def test_secret_named_pairs_of_the_log_are_sent_filtered_and_written_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1924,6 +2182,296 @@ def test_a_secret_assignment_of_the_log_is_filtered_to_its_line_s_end(
     text: str, want: str
 ) -> None:
     assert crash_report._scrub_log_text(text) == want
+
+
+@dataclass
+class _BytesCreds:
+    user: str
+    password: bytes
+    token: bytes
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        # A bytes value's `b` is no unquoted value ending at the quote.
+        (
+            repr(_BytesCreds("me", b"hunter2", b"ghp_abc123")),
+            "_BytesCreds(user='me', password=[Filtered], token=[Filtered])",
+        ),
+        ('Cfg(password=b"hunter2", n=1)', "Cfg(password=[Filtered], n=1)"),
+        # Escaped quotes inside the literal, as repr() writes them.
+        (
+            repr({"password": b'it\'s "q"', "x": 1}),
+            "{'password': [Filtered], 'x': 1}",
+        ),
+        ("Cfg(token=b'it\\'s, a', n=1)", "Cfg(token=[Filtered], n=1)"),
+        # Every string prefix, in any case.
+        (
+            "f(password=rb'a', token=BR\"b\", secret=u'c', api_key=F'd',"
+            " passwd=Rb'e', n=1)",
+            "f(password=[Filtered], token=[Filtered], secret=[Filtered],"
+            " api_key=[Filtered], passwd=[Filtered], n=1)",
+        ),
+        # Nested dicts.
+        (
+            repr({"lvl": {"api_key": b"sk-live-abc", "x": 1}}),
+            "{'lvl': {'api_key': [Filtered], 'x': 1}}",
+        ),
+        # A name that only looks like a prefix stays an unquoted value.
+        ("f(password=rbx, n=1)", "f(password=[Filtered], n=1)"),
+        ("f(lane_key=b'k')", "f(lane_key=b'k')"),
+    ],
+)
+def test_a_secret_named_bytes_or_prefixed_string_is_filtered_whole(
+    text: str, want: str
+) -> None:
+    assert crash_report._scrub_text(text) == want
+    assert "hunter2" not in crash_report._scrub_log_text(text)
+
+
+def test_a_secret_named_bytes_in_the_log_is_filtered_whole() -> None:
+    text = "got " + repr({"private_key": b"-----BEGIN KEY-----"})
+    assert crash_report._scrub_log_text(text) == "got {'private_key': [Filtered]}"
+
+
+def _scrubbed_frame_vars(frame_vars: dict[str, Any]) -> dict[str, Any]:
+    """*frame_vars* as :func:`crash_report._scrub_event` sends a frame's."""
+    event = {
+        "exception": {
+            "values": [
+                {
+                    "type": "ValueError",
+                    "value": "x",
+                    "stacktrace": {"frames": [{"function": "f", "vars": frame_vars}]},
+                }
+            ]
+        }
+    }
+    crash_report._scrub_event(event)
+    return frame_vars
+
+
+def test_a_frame_local_holding_an_unquoted_override_is_filtered_whole() -> None:
+    """A frame local holding a Hydra override with spaces in it kept all but
+    its first word (#2937 fixed only contexts, sys.argv and log text).
+    sentry-sdk writes every local as its repr()."""
+    override = "db.password=correct horse battery"
+    plain = repr("a=b c=d url=http://x/?q=1&r=2")
+    frame_vars = _scrubbed_frame_vars(
+        {
+            "overrides": [repr("scenario=foo"), repr(override), repr("x=1")],
+            "line": repr(override),
+            "unrepred": override,
+            "nested": {"args": [repr(override)]},
+            "creds": repr("Creds(user='me', password='x', other=1)"),
+            "plain": plain,
+        }
+    )
+    assert frame_vars["overrides"] == [
+        "'scenario=foo'",
+        "'db.password=[Filtered]'",
+        "'x=1'",
+    ]
+    assert frame_vars["line"] == "'db.password=[Filtered]'"
+    assert frame_vars["unrepred"] == "db.password=[Filtered]"
+    assert "horse" not in json.dumps(frame_vars["nested"])
+    # A repr() pair loses the punctuation after it rather than leak.
+    assert "'x'" not in frame_vars["creds"]
+    # A string with `=` and no secret-named name is left as it is.
+    assert frame_vars["plain"] == plain
+
+
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        # Multi-line: after the escaped line break, `\napi_key` is no name.
+        (
+            repr("scenario=foo\napi_key=sk live 123\nauth=a b\ncookie=c d"),
+            repr(
+                "scenario=foo\napi_key=[Filtered]\nauth=[Filtered]\ncookie=[Filtered]"
+            ),
+        ),
+        (
+            repr("x=1\nsession=e f\nprivate_key=-----BEGIN KEY-----\ny=2"),
+            repr("x=1\nsession=[Filtered]\nprivate_key=[Filtered]\ny=2"),
+        ),
+        # Both quote kinds, so repr() escapes one of them.
+        (repr('db.password=it\'s "q" SEKRETA'), "'db.password=[Filtered]'"),
+        (repr("db.password=SEKRETA'\""), "'db.password=[Filtered]'"),
+        # A trailing backslash.
+        (repr("db.password=SEKRETA\\"), "'db.password=[Filtered]'"),
+        # bytes and bytearray.
+        (repr(b"db.password=correct horse battery"), "b'db.password=[Filtered]'"),
+        (repr(bytearray(b"token=x f")), "bytearray(b'token=[Filtered]')"),
+        (repr(b"\xe3\x81\x82 token=q r"), repr(b"\xe3\x81\x82 token=[Filtered]")),
+        # The repr's opening quote is no override's quote.
+        (repr("auth=ok status=200"), "'auth=[Filtered] status=200'"),
+        # `name: value`, as the log.
+        (repr("password: hunter2"), "'password: [Filtered]'"),
+        # Cut short by sentry-sdk, even inside an escape.
+        (
+            repr("x\ndb.password=" + "z" * 50)[:30] + "...",
+            "'x\\ndb.password=[Filtered]'...",
+        ),
+        (
+            repr("x\ndb.password=\u00e9\u00e9")[:22] + "...",
+            "'x\\ndb.password=[Filtered]'...",
+        ),
+        # Not read back as a repr (unclosed): escaped line breaks still split.
+        ("'x\\napi_key=sk live", "'x\\napi_key=[Filtered]"),
+        # Left as it is.
+        (repr("a=b c=d"), repr("a=b c=d")),
+        (repr(b"lane_key=k"), repr(b"lane_key=k")),
+    ],
+)
+def test_a_repr_d_frame_local_is_scrubbed_as_the_text_it_holds(
+    value: str, want: str
+) -> None:
+    got = _scrubbed_frame_vars({"v": value, "l": [value]})
+    assert got == {"v": want, "l": [want]}
+    # Idempotent: scrubbing the result again changes nothing.
+    assert _scrubbed_frame_vars({"v": want}) == {"v": want}
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["password=hunter2)", "password=),]}", "db.password=p@ss,", "token=a,b) c"],
+)
+def test_the_punctuation_after_a_filtered_value_is_filtered_too(text: str) -> None:
+    """The characters at which a repr() value ends may be the secret's own."""
+    name = text.split("=")[0]
+    assert crash_report._scrub_log_text(text) == f"{name}=[Filtered]"
+    assert _scrubbed_frame_vars({"v": text}) == {"v": f"{name}=[Filtered]"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "'abc' # password=hunter2",
+        "b'x' # token=SEKRET",
+        "bytearray(b'x') # token=SEKRET",
+        "u'x'#auth=SEKRET z",
+        "'x'\n# password=hunter2",
+    ],
+)
+def test_a_literal_with_a_comment_after_it_is_scrubbed_as_text(text: str) -> None:
+    """The parser takes `'abc' # ...` as the literal `'abc'`: the text is no
+    repr() of it, so it is scrubbed as it is, the comment too."""
+    got = _scrubbed_frame_vars({"v": text})["v"]
+    assert "hunter2" not in got and "SEKRET" not in got
+    assert got == crash_report._scrub_log_text(text)
+    assert _scrubbed_frame_vars({"v": got}) == {"v": got}
+
+
+def test_a_long_text_is_not_parsed_as_a_repr() -> None:
+    text = "'" + "(" * (crash_report._LITERAL_LIMIT + 1) + "'"
+    assert crash_report._literal_value(text) is None
+    long_repr = repr("x" * crash_report._LITERAL_LIMIT + " token=SEKRET y")
+    assert "SEKRET" not in _scrubbed_frame_vars({"v": long_repr})["v"]
+
+
+_SECRET_TOKEN = "Zq7SEKRET9x"
+
+
+def _secret_syntaxes(name: str) -> list[str]:
+    t = _SECRET_TOKEN
+    return [
+        f"{name}={t}",
+        f"{name}={t} more words",
+        f"++{name}={t}",
+        f"--{name}={t}",
+        f"{name}: {t}",
+        f"'{name}': '{t}'",
+        f'"{name}": "{t}"',
+        f"{name}='{t}'",
+        f"{name}=b'{t}'",
+        f'{name}="it\'s {t}"',
+        f"{name}={t})",
+        f"{name}={t},",
+        f"C(user='u', {name}={t!r})",
+        f"{{'a': {{'{name}': b'{t}'}}}}",
+        f"x=1\n{name}={t} y\nz=2",
+        f"'{name}={t} y'",
+    ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["password", "db.password", "api_key", "auth", "cookie", "session",
+     "private_key", "token", "github_token", "client_secret"],
+)  # fmt: skip
+def test_a_secret_never_survives_in_any_syntax(name: str) -> None:
+    values: list[Any] = []
+    for text in _secret_syntaxes(name):
+        encoded = text.encode()
+        values += [
+            text,
+            repr(text),
+            repr(encoded),
+            repr(bytearray(encoded)),
+            repr(text + "x" * 40)[:-20] + "...",
+        ]
+    frame_vars = _scrubbed_frame_vars(
+        {"vs": list(values), "v": dict(enumerate(values))}
+    )
+    assert _SECRET_TOKEN not in json.dumps(frame_vars)
+    assert _SECRET_TOKEN not in json.dumps(_scrubbed_frame_vars({"s": values}))
+    for text in _secret_syntaxes(name):
+        assert _SECRET_TOKEN not in crash_report._scrub_log_text(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A cut repr is closed again dropping only a split escape.
+        "'x'auth=abc...",
+        "'x'token=ab...",
+        "b'x'auth=abc...",
+        "'x'\nauth=ab...",
+        "bytearray(b'x')auth=a...",
+        # A byte read back as a letter took the name's word boundary.
+        repr(b"\xe9password=SEKRET z"),
+        repr(bytearray(b"\xb5token=SEKRET z")),
+        repr(b"\xffpassword=SEKRET z"),
+        repr("\u00ea token=SEKRET z".encode() + b"\xaatoken=SEKRET z"),
+    ],
+)
+def test_a_cut_window_or_a_high_byte_hides_no_secret(text: str) -> None:
+    got = _scrubbed_frame_vars({"v": text})["v"]
+    for secret in ("abc", "=ab", "=a.", "SEKRET"):
+        assert secret not in got
+    assert _scrubbed_frame_vars({"v": got}) == {"v": got}
+
+
+def test_bytes_read_back_are_written_back_byte_for_byte() -> None:
+    every = bytes(range(256))
+    for value in (every, bytearray(every)):
+        text = repr(value) + "token=x"
+        assert _scrubbed_frame_vars({"v": repr(value)}) == {"v": repr(value)}
+        got = _scrubbed_frame_vars({"v": repr(value + b" token=S z")})["v"]
+        assert got == repr(value + b" token=[Filtered]"), text
+
+
+@pytest.mark.parametrize(
+    "name", ["password", "auth", "token", "cookie", "session", "db.password"]
+)
+def test_a_secret_never_survives_a_high_byte_or_a_cut_window(name: str) -> None:
+    values: list[str] = []
+    for high in range(0x80, 0x100):
+        encoded = bytes([high]) + f"{name}={_SECRET_TOKEN} z".encode()
+        values += [repr(encoded), repr(bytearray(encoded))]
+        values.append(repr(b"a\n" + encoded))
+    token = "Zq9"
+    for start in ("'x'", '"x"', "b'x'", "bytearray(b'x')", "'x'\n", "'x\\\\"):
+        for tail in range(1, len(token) + 1):
+            values.append(f"{start}{name}={token[:tail]}...")
+            values.append(f"{start} {name}={token[:tail]}...")
+    got = _scrubbed_frame_vars({"vs": list(values)})
+    dumped = json.dumps(got)
+    assert _SECRET_TOKEN not in dumped
+    assert f"={token[:1]}" not in dumped
+    assert _scrubbed_frame_vars({"vs": list(got["vs"])}) == got
 
 
 def test_a_config_that_is_no_mapping_has_its_secret_lines_filtered() -> None:

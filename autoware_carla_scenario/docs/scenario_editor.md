@@ -832,7 +832,11 @@ and shown so; route vertices take expressions inside their text
 (`lane ds=${target_distance_m} offset=${o / 100 * w}`). The validator
 evaluates each at the defaults and at every combination of the sweep's grid,
 naming the combination where one has no value. A document without parameters
-keeps its number inputs.
+keeps its number inputs, except for a field that still holds an expression
+(its parameters since removed): it stays a text input, showing the expression
+for the validator to report. In any document, the timeout or an initial speed
+posted blank keeps what it holds, a number or an expression: type `0` to set
+it to zero.
 
 Every action card, and every entity card but the ego's, has an *Enabled*
 checkbox: unchecked, the action is not built, the entity not spawned (nor its
@@ -1260,10 +1264,20 @@ a phase's `off` may be written unquoted. A `bool` field still takes `yes` /
 Integers are YAML 1.2's too: decimal, `0o17` and `0x1F`. A leading zero is
 still decimal (`road_id: 010` is 10, `lanelet_id: 0123` is 123, where YAML 1.1
 read octal 8 and 83), and colons make no base-60 number (`1:30` is text, not
-90); nor do underscores or `0b`. A mapping may not give a key twice: a second
-`trigger:` or `fail:` would otherwise replace the first without a word, so the
-document is refused with both places' lines and columns, and the editor's
-draft list skips such a file with a warning in the server log.
+90); nor do underscores or `0b`. Floats are YAML 1.2's as well: an exponent
+needs neither a dot nor a sign, so `1e1`, `2e-3` and `5E2` are numbers, where
+YAML 1.1 read them as text, and a sweep's `values: [1e1, 2e1]` reads as in a
+Hydra config. Underscores are the exception: Hydra (OmegaConf) reads `1_0e3`
+as a number, a document keeps it as text. A mapping may not give a key twice:
+a second `trigger:` or `fail:` would otherwise replace the first without a
+word, so the document is refused with both places' lines and columns, and the
+editor's draft list skips such a file with a warning in the server log. A
+value Python cannot build (an impossible date, or an explicit tag its value
+does not fit: `!!bool maybe`, `!!int ''`, a bare `!!float`, `!!timestamp foo`)
+is refused too: the route search reports it inline, and the draft list skips
+the file with a warning. The list also skips, with a warning, a draft whose
+document the models refuse (a typo'd key such as `timeout_secs:`). Opening or deleting such a draft answers "not found" while
+its file stays; fix it by hand.
 
 **Export Wheelhouse** produces a `.zip` **the browser downloads**, holding every
 wheel the scenario needs:

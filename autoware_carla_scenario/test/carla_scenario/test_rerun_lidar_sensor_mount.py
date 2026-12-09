@@ -1,7 +1,7 @@
-"""rerun_sensor_mount, the typed core of rerun_lidar split out so the library
-check compiles it (#1688): rerun_lidar still exports every name it did, as the
-same objects, its ``_CHUNK_LINE`` stays patchable, and :func:`chunk_entities`
-and :func:`extract_sensors` read ``rerun rrd print`` exactly as the parse they
+"""rerun_sensor_mount, the typed core of rerun_lidar split out (#1688):
+rerun_lidar still exports every name it did, as the same objects, its
+``_CHUNK_LINE`` stays patchable, and :func:`chunk_entities` and
+:func:`extract_sensors` read ``rerun rrd print`` exactly as the parse they
 replace did."""
 
 from __future__ import annotations

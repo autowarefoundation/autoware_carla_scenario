@@ -172,7 +172,6 @@ def _number(element: Element, key: str, default: float) -> float:
 def _attribute(element: Element, key: str, default: str) -> str:
     """*element*'s attribute *key*, or *default* where it has none or an
     empty one."""
-    # Branched: Codon types `get(key) or default` as an Optional.
     value = element.get(key)
     if value is None or not value:
         return default
@@ -315,7 +314,7 @@ def read_crg(path: Path) -> CrgGrid:
             field = record[start : start + width].strip()
             if not field:
                 continue
-            # Not `value`, the header's text above: Codon gives a name one type.
+            # Not `value`, the header's text above.
             try:
                 number = float(field)
             except ValueError:
@@ -445,8 +444,10 @@ def _outline(
         at_last = grid.values[row][last]
         right.append((u_low, v_low, at_first))
         right.append((u_high, v_low, at_first))
-        left.append((u_high, v_high, at_last))
+        # Appended low to high so that, reversed, the left side runs back
+        # from the last cross section's high edge to the first's low one.
         left.append((u_low, v_high, at_last))
+        left.append((u_high, v_high, at_last))
     left.reverse()
     points: list[tuple[float, float, float]] = []
     for point in right + left:

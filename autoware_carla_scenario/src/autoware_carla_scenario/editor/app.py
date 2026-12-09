@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import errno
 import logging
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from pathlib import Path, PurePath
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from ..authoring import registry
 from ..authoring._builders_generated import (
@@ -39,6 +40,7 @@ from ..trajectory.authoring import (
     route_trajectory_summary,
     trajectory_summary,
 )
+from ..value_text import display_text
 from ..web_guard import HostAllowlist, RequestGuard
 from .forms import bool_choice, is_nullable_bool
 from .map_viewer import DEFAULT_MAP_VIEWER_URL as DEFAULT_MAP_VIEWER_URL
@@ -124,6 +126,20 @@ def build_service(
     )
 
 
+def _shown(value: Any) -> Any:
+    """What a template shows of *value*: a string with its lone surrogates as
+    U+FFFD (:func:`~autoware_carla_scenario.value_text.display_text`), which a
+    page could not encode, whatever file it came from (a path, a map name);
+    a :class:`~pathlib.PurePath`, which a page shows as its text, too."""
+    if isinstance(value, Markup):
+        return Markup(display_text(value))
+    if isinstance(value, str):
+        return display_text(value)
+    if isinstance(value, PurePath):
+        return display_text(str(value))
+    return value
+
+
 def create_app(
     draft_dir: str | Path | None = None,
     export_dir: str | Path | None = None,
@@ -153,9 +169,14 @@ def create_app(
     )
 
     templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
+    # A string a page shows has its lone surrogates replaced by U+FFFD: a file
+    # name that is not UTF-8 (the drafts directory, a map's file) could not be
+    # encoded, and the page failed with a 500, as the viewer's did (#2767).
+    templates.env.finalize = _shown
     # The templates render primitives from their metadata rather than branching
     # on type, so the registry is the one global they genuinely need.
-    templates.env.globals.update(
+    # jinja types its globals as the values it ships with; any value works.
+    cast("dict[str, Any]", templates.env.globals).update(
         map_viewer_url=map_viewer_url,
         picker_matches_id=picker_matches_id,
         action_specs=registry.action_specs,

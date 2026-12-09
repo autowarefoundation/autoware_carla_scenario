@@ -52,6 +52,16 @@ value with the aggregation in the last column (`Metric.aggregation`).
 | `speed_reduction_kmh` | km/h | Not AlpaSim's: the ego's highest speed up to its first impact less its speed at it, Euro NCAP's Vreduction; nothing until it hits one ([Impact](#impact)) | last |
 | `impact_location_pct` | % | Not AlpaSim's: where the road user hit the ego, Euro NCAP's impact location; nothing until it hits one ([Impact](#impact)) | last |
 | `impact_face` | | Not AlpaSim's: the face of the ego hit, `1` front, `2` rear, `3` left, `4` right; nothing until it hits one ([Impact](#impact)) | last |
+| `localization_error_m` | m | Not AlpaSim's: how far the ego's stack's localization estimate puts its `base_link` from where it really was at the estimate's stamp, horizontally; nothing without an estimate ([Localization](#localization)) | max |
+| `localization_lateral_error_m` | m | Not AlpaSim's: that error across the ego's heading ([Localization](#localization)) | max |
+| `localization_longitudinal_error_m` | m | Not AlpaSim's: that error along the ego's heading ([Localization](#localization)) | max |
+| `localization_yaw_error_deg` | deg | Not AlpaSim's: how far the estimated heading is from the ego's at the stamp ([Localization](#localization)) | max |
+| `localization_age_s` | s | Not AlpaSim's: how old the newest estimate is: the frame's simulated time less its stamp ([Localization](#localization)) | max |
+| `progress` | ratio | How far along the route the point of it nearest the ego is, as a fraction of the route's length; needs a route ([Route](#route)) | last |
+| `progress_rel` | ratio | The same along the route so far: the route sampled at the run's frames up to this one; needs a timed route ([Route](#route)) | min |
+| `dist_to_gt_trajectory` | m | From the ego to the nearest point of the route, whenever the route is there; needs a route ([Route](#route)) | max |
+| `dist_to_gt_location` | m | From the ego to where the route has it at the frame's time; needs a timed route ([Route](#route)) | max |
+| `gt_dist_traveled_m` | m | The route's length, every frame; needs a route ([Route](#route)) | last |
 
 Where AlpaSim's geometry is not CARLA's, the reading follows CARLA: AlpaSim
 asks whether the union of the lane polygons around the ego covers its box,
@@ -349,18 +359,35 @@ before the event's frame (the sensor's listener, on CARLA's own thread, only
 queues the event), the velocities checked against each actor's motion since
 the tick kept before it, as the metrics check them. Its details in the run's result carry it: `ego_speed_mps`, `ego_speed_kmh`, `other_speed_mps`,
 `other_speed_kmh`, `relative_speed_mps`, `relative_speed_kmh`,
-`impact_face` (`front`, `rear`, `left`, `right`), `impact_location_pct`,
+`relative_speed_magnitude_mps`, `relative_speed_magnitude_kmh` (the
+magnitude of the ego's velocity less the other's, below), `impact_face` (`front`, `rear`, `left`, `right`), `impact_location_pct`,
 `impact_lateral_pct` and `impact_longitudinal_pct` (the contact point
 across the width and along the length, both ways). The sensor reports the
 vehicles' meshes, not their boxes, so the boxes may already meet in the tick
 before (they are then swept back to first touch, as far as a tick) or not
 meet along their motion at all: the contact is then that tick's, the point
-of the ego's outline nearest the other box when they are apart. An event
-with no tick kept before it is measured from the actors as they are. A
+of the ego's outline nearest the other box when they are apart. The
+sensor is attached, and a tick kept, just before the runner releases the
+vehicles' brakes, so a contact in the three ticks before the first check
+(the two brake-release ticks at 20 Hz and the first loop tick) is heard. That
+tick has every vehicle held still, before any initial speed: a contact on
+the brake-release ticks is measured from it (at no speed, as the vehicles
+had), one on the first loop tick from the actors as they are, and the tick
+is let go once the first loop tick is kept, so no later contact is measured
+from it. A contact that begins on a brake-release tick and goes on into
+the first loop tick is reported with the speeds of its first contact, the
+held ones, at rest, unless `min_relative_speed_kmh` ignores that at-rest
+contact: the loop-tick event is then measured from the actors as they are.
+An event with no other tick kept before it (an actor spawned the
+tick before) is measured from the actors as they are too. A
 collision with map geometry has the speeds (the other's `0`) and no face or
-location. Its `min_relative_speed_kmh` ignores an impact slower than that,
-either way (the magnitude of `relative_speed_kmh`), without consuming the
-latch, so a document can fail only on an impact faster than a threshold:
+location. Its `min_relative_speed_kmh` ignores an impact whose relative
+velocity's magnitude (`relative_speed_magnitude_kmh`) is below that, without
+consuming the latch, so a document can fail only on an impact faster than a
+threshold. That magnitude is never smaller than the longitudinal
+`relative_speed_kmh`, so a side impact is judged by its full speed: a car
+standing still and hit on its side at 50 km/h counts at 50 km/h, though its
+`relative_speed_kmh` is `0`:
 
 ```yaml
 assertions:
@@ -371,6 +398,194 @@ assertions:
 
 A collision that cannot be measured (no ego on the event, an actor no
 longer readable) counts whatever the threshold.
+
+### Localization
+
+Five metrics read how well the stack driving the ego knows where it is: its
+localization estimate against the CARLA ground truth. An Autoware ego
+(`AutowareEgoEntity`, and any `BridgedEgoEntity`) gets the estimate over the
+bridge: the `scenario_bridge` node forwards `/localization/kinematic_state`
+with `ReportLocalization` ([Autoware](autoware.md)), the entity converts the
+newest one from Autoware's `map` frame into CARLA's every tick
+(`autoware_carla_scenario.ego_localization`), and the run's frames record it
+with CARLA's own simulated time, the clock Autoware's stamps are on. An ego
+whose stack reports no estimate -- any other ego, or a node whose
+`localization_topic` is empty -- reads nothing in these metrics.
+
+Each estimate is compared with where the ego really was **at the estimate's
+stamp**, not in the frame that holds it: the ego's recorded positions are
+interpolated at the stamp (the heading the short way round), so a stack
+whose estimate arrives a tick late is not charged the 0.5 m the ego drove
+meanwhile at 36 km/h. How late it is reads apart, as `localization_age_s`. A
+stamp more than 25 ms outside the frames recorded has no ground truth, and
+the errors read nothing there.
+
+The comparison is at `base_link`, where the stack localizes, and horizontal:
+the ground truth is the ego actor's origin moved along its heading by the
+`base_link` offset the bridge hands the stack (`autoware.base_link_offset_m`,
+by default the rear axle), so a heading error is not also counted as a
+position error. Heights are not compared: the actor's origin is not at the
+height of the road, where Autoware puts `base_link`.
+
+- `localization_error_m` is the distance between the two, and
+  `localization_lateral_error_m` and `localization_longitudinal_error_m` its
+  parts across and along the ego's true heading, unsigned.
+- `localization_yaw_error_deg` is the heading error, unsigned, in degrees.
+- `localization_age_s` is how old the newest estimate is in the frame. It
+  grows by a tick a tick when the stack's localization stops publishing,
+  while the errors keep reading that last estimate against the ego at its
+  stamp.
+
+Like the weight, they are read off the recorded frames when the run is over:
+`read_metric` reads nothing of them off a live world. They have no failure
+category of their own: a condition on them says `other` unless it is given
+one.
+
+```python
+from autoware_carla_scenario import ComparisonRule, MetricCondition
+from autoware_carla_scenario.metrics import (
+    LOCALIZATION_AGE_S,
+    LOCALIZATION_LATERAL_ERROR_M,
+)
+
+self.register_fail_condition(
+    MetricCondition(
+        LOCALIZATION_LATERAL_ERROR_M,
+        ComparisonRule.GREATER_THAN,
+        0.3,
+        max_ng_seconds=0.5,
+        label="localization off by more than 0.3 m across the lane",
+    )
+)
+self.register_fail_condition(
+    MetricCondition(
+        LOCALIZATION_AGE_S,
+        ComparisonRule.GREATER_THAN,
+        0.5,
+        label="localization stalled",
+    )
+)
+```
+
+### Route
+
+Five metrics read how the ego kept to the route it was expected to drive:
+AlpaSim's ground-truth metrics (`GroundTruthScorer`,
+`src/eval/src/eval/scorers/ground_truth.py`), under its names. AlpaSim reads
+the route off the ego's logged drive; a CARLA scenario has none, so it gives
+the route itself, as a `ReferenceRoute` handed to the condition that judges a
+route metric (`autoware_carla_scenario.reference_route`):
+
+- `points`: the route's points in order, CARLA world `(x, y)` in metres, at
+  least two and the route longer than zero;
+- `times_s` (optional): when the ego is expected at each point, in the run's
+  simulated seconds (the clock of its frames, `0` as the scenario starts),
+  strictly increasing. `progress_rel` and `dist_to_gt_location` need it; a
+  condition on either refuses a route without it. Before the first time and
+  after the last, the route holds the ego at its first or last point.
+
+A condition on a route metric refuses to be built without a route, and a
+condition on any other metric with one. The conditions of one scenario judge
+the ego against one route: `register_fail_condition` refuses a route metric
+whose route is not equal to the one registered before it
+(`BaseScenario.reference_route()` returns it).
+
+A route can be given in Autoware's `map` frame instead, as a `MapRoute`, which
+the runner places on the run's map once the run is over, while the map is
+still loaded -- a route that cannot be placed (a lanelet the map does not
+have) fails the run with `MetricEvaluationError`:
+
+- `MapRoute(points=...)`: `map`-frame `(x, y)` points (the frame `MapPose` is
+  in), at least two. Not timed.
+- `MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)`:
+  along the centrelines of a route of lanelets, in the order they are driven,
+  `lateral_offset_m` to their left; timed when `speed_kmh` is above `0`, the
+  ego expected at the first lanelet's start `start_s` seconds into the run and
+  driving on at that speed.
+
+The scenario editor's Metric card takes its route in the same two ways
+(`Route`: None, Vertices or Lanelets, then `Route vertices`, or `Route
+lanelets` with `Route speed`, `Route start` and `Route lateral offset`), and
+its validator refuses what the runtime would: a route metric without a route,
+a route on another metric, `progress_rel` or `dist_to_gt_location` without a
+timed route (lanelets with a speed), and route metrics on two cards whose
+routes differ.
+
+The ego is measured at the centre of its box on the ground -- AlpaSim's
+centroid of the ego's polygon -- in every frame with an ego, on the ground
+plane (heights are not compared). Each reading is AlpaSim's:
+
+- `progress` is how far along the whole route the point of it nearest the
+  ego is, as a fraction of the route's length, `[0, 1]`. It is a fresh
+  projection every frame, not held at its best: an ego that backs up reads
+  it falling, and one on a route that doubles back on itself can read it
+  jump to the nearer leg.
+- `progress_rel` is the same on the route *so far*: the route sampled at the
+  times of the frames with an ego up to this one. `1` is where the route has
+  the ego now or ahead of it; it reads nothing while the route so far has no
+  length (the route's ego has not moved yet).
+- `dist_to_gt_trajectory` is the distance from the ego to the nearest point
+  of the whole route (to a segment, not only its points), whenever the route
+  is there: it reads how far the ego left the path, not whether it was late.
+- `dist_to_gt_location` is the distance from the ego to where the route has
+  it at the frame's time: it counts lagging or leading too.
+- `gt_dist_traveled_m` is the route's length, the same in every frame.
+
+Like AlpaSim, which measures from its third step, the ego's first two frames
+are not measured but given: `0` for the distances, `1` for `progress_rel`, and
+`progress` rising evenly from `0` to its third frame's. A condition with
+`max_ng_seconds=0` therefore cannot fail in those first two frames (0.1 s at
+20 Hz).
+
+Like the localization metrics, they are read off the recorded frames when the
+run is over: `read_metric` reads nothing of them off a live world. They have
+no failure category of their own: a condition on them says `other` unless it
+is given one.
+
+```python
+from autoware_carla_scenario import (
+    ComparisonRule,
+    MapRoute,
+    MetricCondition,
+    ReferenceRoute,
+)
+from autoware_carla_scenario.metrics import (
+    DIST_TO_GT_LOCATION,
+    DIST_TO_GT_TRAJECTORY,
+    PROGRESS,
+)
+
+route = ReferenceRoute(
+    [(0.0, 0.0), (50.0, 0.0), (80.0, 30.0)],
+    times_s=[0.0, 5.0, 9.0],
+)
+# Or along lanelets 242 and 243 at 30 km/h, placed on the map after the run:
+# route = MapRoute(lanelet_ids=(242, 243), speed_kmh=30.0)
+self.register_fail_condition(
+    MetricCondition(
+        DIST_TO_GT_TRAJECTORY,
+        ComparisonRule.GREATER_THAN,
+        1.5,
+        max_ng_seconds=0.5,
+        reference=route,
+        label="left the route by more than 1.5 m",
+    )
+)
+self.register_fail_condition(
+    MetricCondition(
+        DIST_TO_GT_LOCATION,
+        ComparisonRule.GREATER_THAN,
+        10.0,
+        reference=route,
+        label="more than 10 m off the route's schedule",
+    )
+)
+```
+
+A route metric that should hold *at the end* -- the ego reached 90 % of the
+route -- is no fail condition on a frame: `progress` folds with `last`, and
+a condition fails a run on any NG frame. Read it from the run's trajectory log
+(its `metric` records) instead.
 
 ### CommonRoad metrics
 
@@ -393,14 +608,14 @@ of the collisions.
 | `crime_ttc_s` | s | Until the ego hits a road user ahead in its lane, both holding their acceleration until they stop (CriMe TTC); `inf` when they never meet, however far off | min |
 | `crime_thw_s` | s | Until the ego reaches where the road user ahead is now (CriMe THW) | min |
 | `crime_hw_m` | m | From the ego's front to the rear of the road user ahead, along the lane (CriMe HW) | min |
-| `crime_ttb_s` | s | Left before the ego must brake at full to avoid a collision (CriMe TTB); `inf` when it hits no one, `0` when braking at full no longer avoids it even now | min |
+| `crime_ttb_s` | s | Left before the ego must brake at full to avoid a collision (CriMe TTB); `inf` when it hits no one within the horizon, `0` when braking at full no longer avoids it even now. Predicted in a straight line, like WTTR (see the straight-line predictions below) | min |
 | `crime_ttce_s` | s | Until the ego and a road user come closest (CriMe TTCE) | min |
 | `crime_dce_m` | m | Between the ego and a road user when they come closest; `0` when they would collide (CriMe DCE) | min |
 | `crime_a_long_req_mps2` | m/s^2 | The longitudinal acceleration the ego needs not to hit the road user ahead, negative to brake: the least deceleration that avoids it, counting a contact within the prediction horizon (`horizon_s`, 3 s) after the ego has stopped (CriMe ALongReq); `-inf` when braking alone cannot avoid a contact within it | min |
 | `crime_a_lat_req_mps2` | m/s^2 | The lateral acceleration the ego needs to steer clear of a road user (CriMe ALatReq) | max |
 | `crime_btn` | ratio | The deceleration the ego needs not to hit the road user ahead over the most it can brake (11.5 m/s^2); above `1` braking alone no longer avoids it, `inf` when no braking avoids a contact within the prediction horizon (`horizon_s`, 3 s) (CriMe BTN) | max |
 | `crime_stn` | ratio | The lateral acceleration the ego needs to steer clear of a road user over the most it can steer (8 m/s^2); above `1` steering alone no longer avoids it (CriMe STN) | max |
-| `crime_ttr_s` | s | How long the ego can go on as it goes before no evasive manoeuvre -- braking, kick-down, steering left or right, each simulated -- avoids the collision (CriMe TTR); at or under WTTR; `inf` when it hits no one, `0` when none does even now. Evaluated every 0.5 s by default | min |
+| `crime_ttr_s` | s | How long the ego can go on as it goes before no evasive manoeuvre -- braking, kick-down, steering left or right, each simulated -- avoids the collision (CriMe TTR); at or under WTTR; `inf` when it hits no one within the horizon, `0` when none does even now. Predicted in a straight line, like WTTR (see the straight-line predictions below). Evaluated every 0.5 s by default | min |
 | `crime_wttr_s` | s | How long the ego can go on as it goes before no way it can go is free of collisions to the end of the horizon, by CommonRoad-Reach's reachable set (CriMe WTTR); `inf` when it hits no one, `0` when no way is left even now. Every road user is predicted in a straight line along its velocity, so on a bend it can read `inf` with a lead closing fast (see the straight-line predictions below) | min |
 | `reach_drivable_area_m2` | m^2 | The road the ego can still reach without a collision at the end of the horizon (CommonRoad-Reach); `0` when every way it can go meets a road user: a collision it can no longer avoid | min |
 | `reach_drivable_area_sum_m2` | m^2 | The same, summed over the horizon's steps (CriMe's DA) | min |
@@ -414,9 +629,10 @@ STN `0`. The same frame with no one ahead thus reads nothing alone on the
 road and `inf` or `0` with a car in the next lane. TTCE and DCE read the
 closest road user within `radius_m`, in the ego's lane or not. TTB, TTR, WTTR
 and the drivable area read the ego's own way on: TTB and TTR `inf` when its
-predicted path hits nothing (CriMe's TTC\*, which counts the road's boundary
-as an obstacle too), whoever is around. Every measure reads nothing while the
-ego is on no lanelet. A run failed on a CommonRoad metric is a `safety_margin`
+predicted path hits no road user within the horizon (CriMe's TTC\*, without
+the road's boundary, which CriMe counts as an obstacle: the straight
+prediction leaves the lane on any bend), whoever is around. Every measure
+reads nothing while the ego is on no lanelet. A run failed on a CommonRoad metric is a `safety_margin`
 failure. They are watched like any other metric:
 
 ```python
@@ -524,13 +740,45 @@ The worker predicts every road user -- the ego's own trajectory too, though
 not its reachable set -- in a straight line along its velocity, each holding
 its acceleration until it stops; no prediction follows its lane. TTC, HW, THW
 and ALongReq (and BTN, ALatReq and STN) measure along the lane and follow a
-bend, but what is read from where the predictions meet does not: WTTR, the
-drivable area, TTCE and DCE. On a bend
+bend, but what is read from where the predictions meet does not: TTB, TTR,
+WTTR, the drivable area, TTCE and DCE. THW advances the ego along the lane by
+how far its prediction takes it, so it follows a bend as HW and TTC do. On a bend
 the two straight paths part sideways before the road users would touch: with
 the ego at 15 m/s 30 m behind a lead at 5 m/s round a 300 m bend, TTC is
-2.5 s but WTTR reads `inf` and DCE 0.7 m, where on a straight road WTTR is
-2.2 s and DCE `0`. A WTTR of `inf` on a curved road is not evidence that
-nothing closes in; watch TTC there.
+2.5 s but TTB, TTR and WTTR read `inf` and DCE 0.7 m, where on a straight
+road TTB and TTR are 1.9 s, WTTR 2.2 s and DCE `0`. A TTB, TTR or WTTR of
+`inf` on a curved road is not evidence that nothing closes in; there, pair a
+`crime_ttb_s` (or `crime_ttr_s`, `crime_wttr_s`) condition with a
+`crime_ttc_s` one, which reads along the lane:
+
+```python
+from autoware_carla_scenario import ComparisonRule, MetricCondition
+from autoware_carla_scenario.metrics import CRIME_TTB_S, CRIME_TTC_S
+
+self.register_fail_condition(
+    MetricCondition(CRIME_TTB_S, ComparisonRule.LESS_THAN, 0.5, label="TTB under 0.5 s")
+)
+self.register_fail_condition(
+    MetricCondition(CRIME_TTC_S, ComparisonRule.LESS_THAN, 1.5, label="TTC under 1.5 s")
+)
+```
+
+On a gentle bend, before the straight paths part for good, TTB and TTR can
+read somewhat less critical than the same gap on a straight road: with the
+ego at 15 m/s 25 m behind a lead at 5 m/s round a 300 m bend they read 1.5 s,
+against 1.3 s on a straight road. A lead close enough that the straight paths still meet -- one stopped
+or crawling 15 m ahead -- reads as on a straight road. The ego's straight path
+leaving the lane is no collision for any of them: TTB and TTR search it, and
+the ego's braking and kick-down, for road users only, where CriMe's TTC\*
+also counts the road's boundary (and read `0` round every bend with nobody
+ahead, #3131). So TTB and TTR no longer count the ego leaving the road at
+all: an ego heading 5 to 30 degrees toward the edge of a straight road with
+nobody ahead read TTB `0` (or near it) before and reads `inf` now. Watch a
+departure with `offroad` and `min_distance_to_lane_boundary_m` instead.
+Steering left or right, the rest of TTR, still counts the
+boundary: steering off the road is no evasion, and round a bend a straight
+steering path meets it sooner than a driver steering round the bend would,
+which can only lower TTR, never below TTB.
 
 A slow metric is evaluated less often than every `period_s` (0.1 s): at its
 own period, `metric_periods_s`, by default 0.5 s for `crime_ttr_s`
@@ -658,11 +906,12 @@ itself for every reachable set (`planning.dt`, `planning.step_start`,
 refused by the worker as it starts, before the first frame. A timeout far past what `poll()` waits at once
 (about 25 days) is waited in pieces.
 
-AlpaSim's other metrics need more than the world, and are not metrics here:
+AlpaSim's other metrics need more than the world and a route, or are not
+ported yet, and are not metrics here:
 
 | AlpaSim metric | Needs |
 |---|---|
-| `progress`, `progress_rel`, `dist_to_gt_trajectory`, `dist_to_gt_location`, `gt_dist_traveled_m` | The logged ground-truth trajectory of the ego |
+| `lateral_dist_to_gt_trajectory`, `left_corridor_laterally`, `progress_rel_to_total` | The rest of the ground-truth scorer; the route metrics are its other five ([Route](#route)) |
 | `min_ade@*`, `plan_deviation`, `open_loop_collision` | The driver's planned trajectories |
 | `safety_monitor_triggered` | The driver's safety monitor |
 | `img_is_black` | A camera image |
@@ -760,8 +1009,9 @@ metric `collision`, `offroad` and `min_distance_to_lane_boundary_m`
 `lane_keeping`, `wrong_lane` `traffic_rule`, `min_distance_to_obstacle_m` and
 the CommonRoad metrics `safety_margin`, and the weaving metrics and
 `turn_indicator_changes` `stability`. `offroad_or_collision` and its at-fault
-twin read two things and say neither, nor does the importance-sampling weight:
-register a condition on them with its `category`.
+twin read two things and say neither, nor do the importance-sampling weight,
+the localization metrics and the route metrics: register a condition on them
+with its `category`.
 
 ### How metrics are computed
 

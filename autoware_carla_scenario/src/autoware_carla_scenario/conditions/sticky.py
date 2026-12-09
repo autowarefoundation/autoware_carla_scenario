@@ -60,6 +60,10 @@ class StickyCondition(BaseCondition):
         self._condition = condition
         self._latched_result: Optional[ScenarioResult] = None
 
+    def prepare(self, world: "carla.World") -> None:
+        """Prepare the child (:meth:`BaseCondition.prepare`)."""
+        self._condition.prepare(world)
+
     def close(self) -> None:
         """Close the child (:meth:`BaseCondition.close`).  The latched
         result stays for the run's report; :meth:`reset` lets it go."""

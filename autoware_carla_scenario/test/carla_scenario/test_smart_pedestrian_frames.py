@@ -4,7 +4,7 @@
 ``_OldKeyframe``, ``_old_timed_waypoints``, ``_old_frame_at`` and
 ``_OLD_MAX_FRAME`` below are ``actions/smart_pedestrian.py``'s ``_Keyframe``,
 ``_timed_waypoints``, ``_frame_at`` and ``_MAX_FRAME`` as they were before
-they moved into the library check, copied verbatim but for their names.  What
+they moved into their own module, copied verbatim but for their names.  What
 ``actions._smart_pedestrian_frames`` has now, and ``actions.smart_pedestrian``
 re-exports, must behave the same on every input: the same values, and the
 same errors with the same messages.

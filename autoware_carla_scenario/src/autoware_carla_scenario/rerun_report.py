@@ -6,8 +6,7 @@ them, in the lines :func:`summary_lines` makes, which ``batch_report`` prints
 a batch's with too (#2582); :func:`_draw_radius_argument` is the converter's keyword for the radius
 a recording draws in.  :mod:`.rerun`, which converts the logs, re-exports them
 under the names they had there (#2124): free of the converter, the thread
-pool and the Rerun SDK, they are compiled by the library check
-(docs/typecheck.md).  :func:`strict_coverage_refusal` is why
+pool and the Rerun SDK.  :func:`strict_coverage_refusal` is why
 :func:`.rerun.check_strict_coverage` refuses a strict conversion, and
 :func:`rerun_errors` which cases' recordings failed, for ``examples.run``'s
 summary (#2364).

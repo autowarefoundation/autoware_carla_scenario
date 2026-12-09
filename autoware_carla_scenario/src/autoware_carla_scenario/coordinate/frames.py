@@ -51,8 +51,7 @@ def frame_of(pose: Lanelet2Pose | OpenDrivePose | CarlaWorldPose) -> CoordinateF
     Raises:
         TypeError: If *pose* does not have a ``FRAME`` attribute.
     """
-    # hasattr() rather than getattr() with a default: Codon decides it when
-    # it compiles, and a pose type without FRAME gets only the raise.
+    # A pose type without FRAME gets only the raise.
     if hasattr(pose, "FRAME"):
         frame = pose.FRAME
         if isinstance(frame, CoordinateFrame):
@@ -63,8 +62,6 @@ def frame_of(pose: Lanelet2Pose | OpenDrivePose | CarlaWorldPose) -> CoordinateF
     )
 
 
-# Last, not first: poses.py imports CoordinateFrame from here, and Codon (for
-# which TYPE_CHECKING is true) resolves the cycle only once CoordinateFrame is
-# defined (docs/typecheck.md, "Making a module compile").
+# Last, not first: poses.py imports CoordinateFrame from here.
 if TYPE_CHECKING:
     from .poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose  # noqa: E402

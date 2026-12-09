@@ -1,6 +1,6 @@
 """The typed core of ``scenario-gate``'s report: its Markdown, and what changed.
 
-The parts of :mod:`.evaluate` that read only the checked :mod:`.criteria`
+The parts of :mod:`.evaluate` that read only :mod:`.criteria`
 types and the per-run records (:mod:`.record`): a verdict's and a
 comparison's Markdown, a criterion's cell in a comparison, the criteria and
 the cases compared from a baseline's runs to a candidate's, the records

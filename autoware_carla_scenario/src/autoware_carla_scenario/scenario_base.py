@@ -26,6 +26,7 @@ import typesafe_carla.carla as carla
 from .actions import BaseAction, RoutingAction
 from .actions.environment import follow_tire_friction
 from .conditions.base import BaseCondition, find_actor_by_role_name, is_post_run
+from .reference_route import MapRoute, ReferenceRoute, RouteInput
 from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME
 from .coverage.items import CoverItem, CrossItem, SamplingEvent
 from .coordinate import (
@@ -47,7 +48,6 @@ from .failure import FailureCategory
 from .measures import BUILT_IN_MEASURES, Measure, check_measure_key
 from .seed import check_seed
 from .traffic.base import DrivenEntity, TrafficBackend, WalkedEntity
-from .traffic.driven import BackendDriven
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +65,7 @@ class _Registrations:
     That is what its ``__init__`` registered, which every run starts from
     (:meth:`BaseScenario._reset_registrations`).  The scenario copies each
     list on the way in and on the way out, so a run that appends to the
-    scenario's lists leaves this one as it was.  Filled field by field rather
-    than through a constructor: the check cannot spell a parameter of a list
-    of callables unless its type is named with a ``TypeAlias``, as
-    ``_TickCallbacks`` is (docs/typecheck.md).
+    scenario's lists leaves this one as it was.
     """
 
     entities: List[VehicleEntity]
@@ -87,8 +84,7 @@ class _Registrations:
     measures: dict[str, Measure]
 
     def __init__(self) -> None:
-        # Empty, to be filled; an explicit __init__, or Codon makes one that
-        # takes every field.
+        # Empty, to be filled.
         self.entities = []
         self.init_callbacks = []
         self.init_actions = []
@@ -109,8 +105,7 @@ def _own_ego_config(config: EgoConfig) -> EgoConfig:
     """A copy of *config* for one scenario to write its goal, waypoints and
     snapped spawn into (#2747).
 
-    Built from the fields, not with :func:`copy.copy`, so the static check
-    (docs/typecheck.md) compiles it; the waypoint list is a list of its own.
+    Built from the fields; the waypoint list is a list of its own.
     The poses and the spawn location are replaced, never changed in place, so
     sharing them is safe.  The copy is an :class:`EgoConfig`: a subclass's own
     state is not kept.
@@ -151,8 +146,8 @@ class BaseScenario(ABC):
     #: TrafficManager before the main tick loop begins.
     STABILIZE_TICKS: int = 5
 
-    # Declared for the static check (docs/typecheck.md): Codon types an
-    # attribute from its declaration; to Python each is a bare annotation.
+    # Declared for the static check (docs/typecheck.md); to Python each is a
+    # bare annotation.
     ego_config: EgoConfig
     ego_type: type[EgoVehicle]
     ego_entity: Optional[EgoVehicle]
@@ -208,8 +203,7 @@ class BaseScenario(ABC):
         *,
         spawn_pose: Lanelet2Pose | None = None,
         ground_projection: GroundProjectionConfig | None = None,
-        # DEFAULT_RANDOM_SEED's value: Codon cannot name a class attribute in
-        # a default, which Python evaluates once, when the class is created.
+        # DEFAULT_RANDOM_SEED's value.
         random_seed: int = 0,
         ego_type: type[EgoVehicle] | None = None,
         ego_entity: EgoVehicle | None = None,
@@ -264,10 +258,7 @@ class BaseScenario(ABC):
         # writes are its own, not those of the next scenario built from the
         # same config (#2747).
         self.ego_config = _own_ego_config(ego_config)
-        if not TYPE_CHECKING:
-            # Codon cannot hold a class as a value (docs/typecheck.md): the
-            # check compiles the rest of the constructor, with no `ego_type`.
-            self.ego_type = ego_type or _EgoVehicle
+        self.ego_type = ego_type or _EgoVehicle
         self.ego_entity = ego_entity
         self._spawn_pose = spawn_pose
         self._ground_projection = ground_projection or GroundProjectionConfig()
@@ -341,12 +332,7 @@ class BaseScenario(ABC):
         """
         if self.ego_entity is not None:
             return self.ego_entity
-        if TYPE_CHECKING:
-            # Codon cannot hold a class as a value (docs/typecheck.md), so the
-            # check has no `ego_type`: it builds a plain EgoVehicle.
-            return EgoVehicle()
-        else:
-            return self.ego_type()
+        return self.ego_type()
 
     # ------------------------------------------------------------------
     # Client injection
@@ -495,9 +481,7 @@ class BaseScenario(ABC):
         built from :attr:`ego_type`, off that class.
         """
         entity = self.ego_entity
-        # Two returns rather than one conditional expression over the class,
-        # for the static check (docs/typecheck.md): Codon cannot hold a class
-        # as a value.  Read off the instance, ``requires_goal`` is the class's
+        # Read off the instance, ``requires_goal`` is the class's
         # unless the entity set its own (a driver-policy ego given a bridge).
         if entity is not None:
             return entity.requires_goal
@@ -673,14 +657,7 @@ class BaseScenario(ABC):
             waypoints=self.waypoint_poses,
             label="route_ego_to_goal",
         )
-        if TYPE_CHECKING:
-            # register_init() takes a Union and dispatches on isinstance, and
-            # Codon compiles both branches (docs/typecheck.md): the check does
-            # for this action what register_init() does for one.
-            self._init_actions.append(action)
-            self._hand_backend_to(action)
-        else:
-            self.register_init(action)
+        self.register_init(action)
 
     @abstractmethod
     def setup(self) -> None:
@@ -744,11 +721,7 @@ class BaseScenario(ABC):
         needs it the way a vehicle entity does.  Whichever of registration and
         :meth:`set_traffic_backend` comes second hands it over.
         """
-        # hasattr() rather than getattr() with a default, for the static check
-        # (docs/typecheck.md), which decides it when it compiles.
-        if not hasattr(action, "set_traffic_backend"):
-            return
-        inject = action.set_traffic_backend
+        inject = getattr(action, "set_traffic_backend", None)
         if callable(inject) and self._traffic_backend is not None:
             inject(self._traffic_backend)
 
@@ -848,14 +821,11 @@ class BaseScenario(ABC):
         # Also by role, so an action that names this entity can find it.  The
         # list above is walked to apply initial speeds; the registry answers
         # "who is 'npc1'?", which is what a scenario document asks.  Handed on
-        # as the vehicle it is (a typed local: the static check upcasts there);
-        # anything else (a duck-typed double) goes through register_entity,
-        # which keeps an object of neither kind as both, as it always has.
-        # Codon resolves isinstance() by the static type, so it compiles only
-        # the typed branch.
+        # as the vehicle it is; anything else (a duck-typed double) goes
+        # through register_entity, which keeps an object of neither kind as
+        # both, as it always has.
         if isinstance(entity, VehicleEntity):
-            driven: BackendDriven = entity
-            _register_vehicle_entity(entity.role_name, driven)
+            _register_vehicle_entity(entity.role_name, entity)
         else:
             _register_entity(entity.role_name, entity)
         # And whatever drives it.  One of the two, never both: the backend is
@@ -863,9 +833,7 @@ class BaseScenario(ABC):
         # a run -- no runner, so no backend -- has always meant instead.
         if self._traffic_backend is not None:
             entity.set_traffic_backend(self._traffic_backend)
-            # Through a local of the type adopt() takes: Codon passes a
-            # subclass to a method a backend overrides only once it is that
-            # type (docs/typecheck.md).
+            # Through a local of the type adopt() takes.
             adopted: DrivenEntity = entity
             self._traffic_backend.adopt(adopted)
         elif self._client is not None:
@@ -900,7 +868,6 @@ class BaseScenario(ABC):
 
     def registered_actions(self) -> List[BaseAction]:
         """Every action the scenario registered: init, pre-tick and post-tick."""
-        # Concatenated rather than unpacked into a tuple, which Codon cannot.
         return self._init_actions + self._pre_tick_actions + self._post_tick_actions
 
     def _cover_events(self) -> List[BaseCondition]:
@@ -992,9 +959,39 @@ class BaseScenario(ABC):
                 condition say (:meth:`BaseCondition.failure_category`).  Give
                 one for a combination of conditions (AND, OR, NOT), which
                 says nothing.
+
+        Raises:
+            ValueError: *condition* is a MetricCondition on a route metric
+                whose route is not the one another registered condition's
+                route metric reads: a run is judged against one route.
         """
+        reference = getattr(condition, "reference", None)
+        route = (
+            self.reference_route()
+            if is_post_run(condition) and reference is not None
+            else None
+        )
+        if route is not None and reference != route:
+            raise ValueError(
+                f"register_fail_condition: {condition.label!r} reads the ego "
+                "against another route than the conditions registered before "
+                "it: a run is judged against one reference route"
+            )
         self._fail_conditions.append(condition)
         self._fail_categories.append(category)
+
+    def reference_route(self) -> Optional[RouteInput]:
+        """The route the registered MetricConditions' route metrics read the
+        ego against, as they were given (a
+        :class:`~autoware_carla_scenario.reference_route.ReferenceRoute`, or
+        a :class:`~autoware_carla_scenario.reference_route.MapRoute` not yet
+        placed on the map); ``None`` when none reads a route metric."""
+        for registered in self._fail_conditions:
+            if is_post_run(registered):
+                reference = getattr(registered, "reference", None)
+                if isinstance(reference, (ReferenceRoute, MapRoute)):
+                    return reference
+        return None
 
     def fail_category(self, index: int) -> FailureCategory:
         """The category of a run that fail condition *index* ends: the one it

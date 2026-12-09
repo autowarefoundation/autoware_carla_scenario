@@ -273,6 +273,12 @@ def test_the_metrics_are_alpasim_s() -> None:
         "speed_reduction_kmh",
         "impact_location_pct",
         "impact_face",
+        # Not AlpaSim's: the ego's stack's localization estimate against the
+        # ground truth (test_ego_localization.py).
+        *metrics.LOCALIZATION_METRICS,
+        # AlpaSim's ground-truth metrics, against the route a condition gives
+        # (test_reference_route.py).
+        *metrics.ROUTE_METRICS,
         # Not AlpaSim's: CriMe's and CommonRoad-Reach's, by the worker.
         *metrics.COMMONROAD_METRICS,
     }
@@ -293,6 +299,10 @@ def test_the_metrics_are_alpasim_s() -> None:
             continue  # test_impact.py
         if key == "speed_reduction_kmh":
             continue
+        if key in metrics.LOCALIZATION_METRICS:
+            continue  # test_ego_localization.py
+        if key in metrics.ROUTE_METRICS:
+            continue  # test_reference_route.py
         if metric.unit not in ("ratio", "count") and metric is not wobble:
             assert metric.aggregation == ("min" if metric.unit == "m" else "max")
     assert read_metric("no_such_metric", _world()) is None  # type: ignore[arg-type]
@@ -1598,7 +1608,12 @@ def test_the_replay_reads_what_the_world_read() -> None:
         _world(_car(2, (8.0, -3.5), yaw=180.0), yaw=170.0),
         _world(_car(2, (20.0, 0.0)), at=(0.0, 9.0)),
     ]
-    keys = [k for k in BUILT_IN_METRICS if k not in metrics.COMMONROAD_METRICS]
+    # Not the route metrics, which read a route (test_reference_route.py).
+    keys = [
+        k
+        for k in BUILT_IN_METRICS
+        if k not in metrics.COMMONROAD_METRICS and k not in metrics.ROUTE_METRICS
+    ]
     recorder = FrameRecorder()
     for i, world in enumerate(worlds):
         recorder.record(world, float(i), None)  # type: ignore[arg-type]
@@ -2164,7 +2179,12 @@ def test_the_replay_keeps_the_live_progress_and_reads_as_it_did() -> None:
         ego.lights = _LEFT if 1.0 <= t < 2.0 else 0
         world.frame = next(_FRAMES)
         recorder.record(world, t, 0.5 + 0.1 * i)  # type: ignore[arg-type]
-    keys = [k for k in BUILT_IN_METRICS if k not in metrics.COMMONROAD_METRICS]
+    # Not the route metrics, which read a route (test_reference_route.py).
+    keys = [
+        k
+        for k in BUILT_IN_METRICS
+        if k not in metrics.COMMONROAD_METRICS and k not in metrics.ROUTE_METRICS
+    ]
 
     try:
         replayed = evaluate_metrics(recorder.frames, _TWO_WAY, keys)

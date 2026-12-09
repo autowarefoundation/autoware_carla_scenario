@@ -24,6 +24,7 @@ from .turn import TurnAction, TurnDirection
 from .turn_indicator import TurnIndicatorAction
 from .vehicle_lights import VehicleLightsAction
 from .background_traffic import TrafficSinkAction, TrafficSourceAction
+from .replay_traffic import ReplayTrafficAction
 from .traffic_parameters import TrafficParametersAction
 from .walk_straight import WalkStraightAction
 
@@ -42,6 +43,7 @@ __all__ = [
     "LaneChangeDirection",
     "PerceptionFaultInjectionAction",
     "PlayMotionAction",
+    "ReplayTrafficAction",
     "RoutingAction",
     "RoutingMode",
     "SetSpeedAction",

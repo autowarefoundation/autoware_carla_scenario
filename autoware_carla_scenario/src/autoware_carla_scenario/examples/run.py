@@ -40,6 +40,7 @@ import json
 import logging
 import math
 import importlib.util
+import itertools
 import os
 import signal
 import sys
@@ -142,8 +143,8 @@ from autoware_carla_scenario.run_dirs import (
 )
 
 # _lanelet_sweeper_requested_in_argv() and _result_json_line() are
-# run_dirs' and run_outputs', which the library check compiles, as are
-# _batch_output_dir_refusal() and _remove_if_empty() (#2306); RESULT_SUFFIX
+# run_dirs' and run_outputs', as are _batch_output_dir_refusal() and
+# _remove_if_empty() (#2306); RESULT_SUFFIX
 # and those two stay importable from here, as they were.
 from autoware_carla_scenario.run_outputs import (
     RESULT_SUFFIX,  # noqa: F401
@@ -1906,17 +1907,28 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
     or ``None`` when the config names none.
 
     The pack is the one *map_paths* (:func:`resolve_map_paths`) read the map
-    files from -- its resolved reference and SHA-256 -- so the server mounts
-    the very artifact the files came from; it is installed into
-    ``server.packs_dir`` (:func:`~autoware_carla_scenario.maps.pack.packs_dir`).
+    files from -- its resolved reference and SHA-256 -- so a server that
+    mounts it mounts the very artifact the files came from; it is installed
+    into ``server.packs_dir``
+    (:func:`~autoware_carla_scenario.maps.pack.packs_dir`).  A ``map.pack``
+    naming a pack repository is deployed as one
+    (:attr:`~autoware_carla_scenario.maps.config.MapPaths.deploy_reference`),
+    pinned to that SHA-256 and carrying the pack resolved: a server that
+    already has the map is used as it is, and nothing is mounted, unless it
+    has the map from another mounted pack or version, which is refused
+    (#3149).
 
     Raises:
         ValueError: ``map.pack`` or ``map.pack_sha256`` is malformed, or
             ``server.packs_dir`` is not text or is blank (#2198).
     """
-    reference = getattr(map_paths, "pack", None)
-    if not isinstance(reference, str) or not reference:
+    pack = getattr(map_paths, "pack", None)
+    if not isinstance(pack, str) or not pack:
         return None
+    reference: str = map_paths.deploy_reference
+    # For a repository, the pack the search resolved, whose files the run
+    # reads (none when it was not fetched: pack is the repository then).
+    resolved = pack if reference != pack else None
     sha256 = getattr(map_paths, "pack_sha256", None)
     configured = (cfg.get("server") or {}).get("packs_dir")
     if configured is not None and not isinstance(configured, str):
@@ -1925,6 +1937,7 @@ def build_map_pack(cfg: DictConfig, map_paths: Any) -> MapPack | None:
         reference,
         sha256=sha256 if isinstance(sha256, str) and sha256 else None,
         packs_dir=packs_dir(configured),
+        resolved=resolved,
     )
 
 
@@ -2693,7 +2706,7 @@ def _reserve_output_dir(root: str) -> Path:
     are, so it can be handed to Hydra as an override whatever characters the
     working directory's path holds.
 
-    Reads the clock, and reserves the directory with the checked
+    Reads the clock, and reserves the directory with
     :func:`~autoware_carla_scenario.run_dirs.reserve_timestamped_dir`.
     """
     from datetime import datetime  # noqa: PLC0415
@@ -4228,8 +4241,8 @@ def build_scenario(
         raise ValueError(msg)
 
     scenario_dict = _to_dict(cfg.scenario)
-    # Compile the scenario before building anything of it: one that does not
-    # type-check is refused here, before the runner touches CARLA.
+    # Type-check the scenario before building anything of it: one that does
+    # not pass is refused here, before the runner touches CARLA.
     check_registered_scenario(scenario_name, scenario_dict, typecheck_mode(cfg))
 
     ego, spawn_pose, ground_projection = build_ego_and_spawn(cfg)
@@ -5266,33 +5279,84 @@ def client_environment(ref: str) -> dict[str, str]:
     return env
 
 
-def _configured_backend(scenario: str | None, overrides: list[str]) -> str:
-    """``server.backend`` of *scenario* (the default one when ``None``)
-    composed with the command line's *overrides*; when they do not compose,
-    the one they set (``server.backend=`` or ``server=``), else ``carla``
-    (the run reports what is wrong itself)."""
-    plain = _plain_overrides(overrides)
+def _composed_backend(overrides: list[str]) -> str:
+    """``server.backend`` of the config composed with *overrides*; raises
+    what composing (or reading the setting) raises."""
     try:
         GlobalHydra.instance().clear()
         with initialize_config_dir(config_dir=str(_CONF_DIR), version_base=None):
-            cfg = compose(
-                config_name="config",
-                overrides=(
-                    [f"scenario={scenario}", *plain] if scenario is not None else plain
-                ),
-            )
+            cfg = compose(config_name="config", overrides=overrides)
         return server_backend(cfg)
-    except Exception:  # noqa: BLE001 -- the run reports it
-        # A sweep's overrides (seed=1,2) do not compose: what the command
-        # line says itself, then.
-        logger.debug("Cannot read server.backend", exc_info=True)
-        for arg in reversed(plain):
-            name, _, value = arg.lstrip("+").partition("=")
-            if name in ("server.backend", "server") and value in BACKENDS:
-                return value
-        return BACKEND_CARLA
     finally:
         GlobalHydra.instance().clear()
+
+
+#: What decides a run's ``server.backend``: a sweep over one of these may
+#: give its cases different backends.
+_BACKEND_KEYS = ("scenario", "server", "server.backend")
+
+
+def _swept_backends(overrides: list[str]) -> set[str] | None:
+    """The ``server.backend`` values of the cases *overrides*' sweeps make
+    (#3114): the config composed with the sweeps over what does not decide
+    the backend (``seed=1,2``) left out, once per value of those over what
+    does (``scenario``, ``server``, ``server.backend``).  ``None`` when the
+    overrides do not parse, a sweep over a deciding key cannot be listed,
+    or a case does not compose."""
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    try:
+        parsed = OverridesParser.create().parse_overrides(overrides)
+        # One list of choices per override kept, in the command line's order
+        # (the last of a repeated key wins, as in Hydra's own cases).
+        slots: list[list[str]] = []
+        for text, override in zip(overrides, parsed):
+            if not override.is_sweep_override():
+                slots.append([text])
+            elif override.key_or_group in _BACKEND_KEYS:
+                key = override.get_key_element()
+                slots.append(
+                    [f"{key}={value}" for value in override.sweep_string_iterator()]
+                )
+        backends: set[str] = set()
+        for case in itertools.product(*slots):
+            backends.add(_composed_backend(list(case)))
+            if len(backends) > 1:
+                break  # The cases differ: no need to compose the rest.
+        return backends
+    except Exception:  # noqa: BLE001 -- the run reports it
+        logger.debug("Cannot read server.backend of the sweep", exc_info=True)
+        return None
+
+
+def _configured_backend(scenario: str | None, overrides: list[str]) -> str:
+    """``server.backend`` of *scenario* (the default one when ``None``)
+    composed with the command line's *overrides*.
+
+    A sweep (``seed=1,2``) does not compose: its cases' backend then, the
+    config composed without the sweeps that do not decide it, and once per
+    value of those that do (``server=carla,mini_carla``, ``scenario=a,b``)
+    when they agree (#3114).  Otherwise what the command line sets itself
+    (``server.backend=`` or ``server=``), else ``carla`` (the run reports
+    what is wrong itself)."""
+    plain = _plain_overrides(overrides)
+    given = [f"scenario={scenario}", *plain] if scenario is not None else plain
+    try:
+        return _composed_backend(given)
+    except Exception:  # noqa: BLE001 -- the run reports it
+        logger.debug("Cannot read server.backend", exc_info=True)
+    backends = _swept_backends(given)
+    if backends is not None and len(backends) == 1:
+        return backends.pop()
+    # Cases on different backends, or overrides that do not compose: what
+    # the command line says itself.
+    for arg in reversed(plain):
+        name, _, value = arg.lstrip("+").partition("=")
+        if name in ("server.backend", "server") and value in BACKENDS:
+            return value
+    return BACKEND_CARLA
 
 
 def _select_backend_client(scenario: str | None, overrides: list[str]) -> None:
@@ -5571,7 +5635,13 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
 
     from ..slurm.settings import launcher_requested_in_argv  # noqa: PLC0415
 
-    scenario_value, remaining = _extract_scenario_override(sys.argv)
+    # A repeated scenario= is refused (exit 2); the refusal suggests a Hydra
+    # list only where one runs: not in a SLURM or Flyte batch, which reads
+    # the value as one scenario name (#3144).
+    scenario_value, remaining = _extract_scenario_override(
+        sys.argv,
+        hydra_list=launcher_requested_in_argv(sys.argv) not in _REMOTE_LAUNCHERS,
+    )
     # A SLURM launcher runs a batch, so a single scenario selected with it runs
     # as one too: --multirun's cases, or the scenario once, as SLURM tasks.
     # So does a Flyte launcher (docs/flyte.md), which prepares one.

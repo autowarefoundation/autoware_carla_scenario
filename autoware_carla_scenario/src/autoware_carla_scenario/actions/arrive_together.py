@@ -28,6 +28,8 @@ from ..constants import EGO_ROLE_NAME, tick_seconds
 from ..control_domain import ControlDomain
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..entity_role import EntityRole, canonical_role_name
+from ..kinematics import Vector3
+from ..kinematics.walker_motion import WalkerVelocities, simulated_seconds
 from ..trajectory.model import (
     MapPose,
     RelativeLanePose,
@@ -390,8 +392,10 @@ class ArriveTogetherAction(BaseAction):
     _entity_name: str
     _partner: str
     _meet: MeetingPoint
-    # The points, held as vertices: Codon types an attribute of a union
-    # through it (docs/typecheck.md).
+    # The partner's velocity, measured from its moves where it is a walker
+    # (one on CARLA's controller is placed, so reports standing).
+    _velocities: WalkerVelocities
+    # The points, held as vertices.
     _at: Optional[TrajectoryVertex]
     _partner_at: Optional[TrajectoryVertex]
     _final_speed: Optional[float]
@@ -550,7 +554,6 @@ class ArriveTogetherAction(BaseAction):
                     f"{max_speed_ms}"
                 )
         outcome = _Outcome()
-        # Typed as the base: Codon passes no subclass for an Optional of it.
         over: BaseCondition = _Over(outcome, label=f"{label}_arrived")
         super().__init__(
             label=label,
@@ -595,6 +598,7 @@ class ArriveTogetherAction(BaseAction):
         self._outcome = outcome
         self._elapsed = 0.0
         self._said = set()
+        self._velocities = WalkerVelocities()
         self._forget()
 
     def _forget(self) -> None:
@@ -615,6 +619,7 @@ class ArriveTogetherAction(BaseAction):
         self._committed = None
         self._speeds = []
         self._said = set()
+        self._velocities.clear()
 
     def reset(self) -> None:
         """Back to standby (:meth:`BaseAction.reset`), forgetting the points
@@ -1209,8 +1214,14 @@ class ArriveTogetherAction(BaseAction):
             return none
         transform = actor.get_transform()
         location = transform.location
-        velocity = actor.get_velocity()
-        speed = math.hypot(velocity.x, velocity.y)
+        # A walker's measured from its moves: one walked by CARLA's
+        # controller is placed, and reports standing (kinematics/walker_motion).
+        # Not known on the first read: standing until the next.
+        read = self._velocities.velocity(actor, simulated_seconds(world))
+        speed = 0.0
+        if read is not None:
+            velocity: Vector3 = read
+            speed = math.hypot(velocity.x, velocity.y)
         if self._partner_is_ego():
             from ..route.active import scenario_route  # noqa: PLC0415
 

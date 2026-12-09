@@ -279,10 +279,7 @@ def test_the_sweep_interval_is_whole_ticks() -> None:
 def test_the_listener_hands_the_measurement_to_receive() -> None:
     lidar = CarlaLidarSensor(DriverLidarConfig())
     lidar._on_sensor_data(_measurement(7))  # type: ignore[arg-type]  # noqa: SLF001
-    # typesafe_carla's Codon library hands over the SensorData instead.
-    data = SimpleNamespace(as_lidar=lambda: _measurement(8))
-    lidar._on_sensor_data(data)  # type: ignore[arg-type]  # noqa: SLF001
-    assert [lidar._sweeps.get_nowait()[0] for _ in range(2)] == [7, 8]  # noqa: SLF001
+    assert lidar._sweeps.get_nowait()[0] == 7  # noqa: SLF001
 
 
 def test_sweeps_nobody_reads_stay_bounded_and_the_newest_is_kept(

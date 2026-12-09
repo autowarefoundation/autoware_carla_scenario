@@ -26,6 +26,7 @@ from autoware_carla_scenario.t4_scene import (
     write_t4_scene,
 )
 from autoware_carla_scenario.t4_scene.__main__ import main
+from autoware_carla_scenario.t4_scene._proto import common_pb2 as common
 from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
 from autoware_carla_scenario.t4_scene.map_resource import (
     CENTERLINE_INVERTED_TAG,
@@ -113,11 +114,11 @@ def _write_log(path: Path, *records: dict, map_record: Optional[dict] = None) ->
     return path
 
 
-def _numeric(array: pb.NumericArray) -> np.ma.MaskedArray:
+def _numeric(array: common.NumericArray) -> np.ma.MaskedArray:
     dtypes: dict[int, np.dtype[Any]] = {
-        pb.NumericArray.BOOL: np.dtype(np.bool_),
-        pb.NumericArray.INT64: np.dtype("<i8"),
-        pb.NumericArray.FLOAT64: np.dtype("<f8"),
+        common.NumericArray.BOOL: np.dtype(np.bool_),
+        common.NumericArray.INT64: np.dtype("<i8"),
+        common.NumericArray.FLOAT64: np.dtype("<f8"),
     }
     dtype = dtypes[array.dtype]
     data = np.frombuffer(array.data, dtype=dtype).reshape(tuple(array.shape))
@@ -451,6 +452,7 @@ def test_rows_are_a_uniform_grid_and_a_missing_tick_is_unavailable(
     assert list(_numeric(scene.annotations.box_offsets)) == [0, 1, 2, 2, 3, 4]
     assert scene.scene_metadata.scene_id == "Run"
     assert scene.scene_metadata.recording_id == "7"
+    assert scene.scene_metadata.object_annotation_source == pb.SceneMetadata.SIMULATOR
 
 
 def test_step_must_be_a_multiple_of_the_tick(tmp_path: Path) -> None:
@@ -1076,11 +1078,11 @@ def test_the_map_is_a_resource_the_scene_names(map_export: T4SceneExport) -> Non
     assert reference.has_elevation
     assert reference.map_id.startswith("lanelet2-sha256:")
     # Both in Autoware's map frame: registered alike, at the identity.
-    assert reference.global_origin == pb.Pose2D(cos_yaw=1.0)
+    assert reference.global_origin == common.Pose2D(cos_yaw=1.0)
     for registered in (export.scene, reference):
         rotation = registered.global_origin_3d.rotation
         assert (rotation.m00, rotation.m11, rotation.m22) == (1.0, 1.0, 1.0)
-        assert registered.global_origin_3d.translation == pb.Vector3()
+        assert registered.global_origin_3d.translation == common.Vector3()
 
 
 def _group_rows(lights: Any) -> list[dict[int, tuple[int, int, int]]]:
@@ -1302,6 +1304,60 @@ def test_the_route_is_the_lanelets_the_ego_drove_along(route_log: Path) -> None:
     assert [list(seg.lane_ids) for seg in route.segments] == [[4], [98], [102]]
     assert not any(seg.HasField("preferred_lane_id") for seg in route.segments)
     assert not route.HasField("timestamp_ns")
+
+
+def test_the_route_is_the_one_the_log_recorded_at_the_anchor(
+    tmp_path: Path, fixture_map: tuple[Any, tuple[float, float]]
+) -> None:
+    lanelet_map, (ox, oy) = fixture_map
+    record = _map_record((ox, oy), 0.0)
+    record["lanelet2"] = {"path": str(OSM), "sha256": None, "bytes": 0}
+    record["opendrive"] = {"path": str(XODR), "sha256": None, "bytes": 0}
+    ticks = _drive_along(
+        lanelet_map, (ox, oy), [(4, 0.0, 0.4), (98, 0.6, 1.0), (102, 0.0, 1.0)]
+    )
+
+    def route(frame: int, ids: list[int]) -> dict:
+        return {
+            "type": "route",
+            "frame": frame,
+            "t": 0.0,
+            "actor": 1,
+            "lanelet_ids": ids,
+            "points": [],
+        }
+
+    log = _write_log(
+        tmp_path / "Routed.trajectory.jsonl",
+        EGO,
+        {"type": "rear_axle", "id": 1, "offset": 0.0},
+        *ticks,
+        # Made on the policy's first step, a tick in; then routed anew.
+        route(102, [4, 5]),
+        route(120, [4, 98, 102]),
+        map_record=record,
+    )
+
+    def lanes(current_index: int) -> list[list[int]]:
+        scene = trajectory_log_to_t4_scene(log, current_index=current_index).scene
+        return [list(seg.lane_ids) for seg in scene.routes.rows[0].segments]
+
+    # What the policy was shown, not the lanes the ego drove (4, 98, 102):
+    # before the first route the first, then the one held at the anchor.
+    assert lanes(0) == [[4], [5]]
+    assert lanes(5) == [[4], [5]]
+    assert lanes(10) == [[4], [98], [102]]
+
+
+def test_a_route_with_no_lanelets_leaves_the_driven_one() -> None:
+    from autoware_carla_scenario.t4_scene.convert import _Log
+
+    log = _Log()
+    assert log.route_at(100) is None
+    log.feed({"type": "route", "frame": 100, "lanelet_ids": [1, 2]})
+    log.feed({"type": "route", "frame": 110, "lanelet_ids": []})
+    assert log.route_at(99) == [1, 2] and log.route_at(105) == [1, 2]
+    assert log.route_at(110) is None
 
 
 def test_the_route_can_be_left_out(route_log: Path, tmp_path: Path) -> None:

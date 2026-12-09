@@ -13,7 +13,7 @@ the singleton's.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Iterable, Optional, Union
+from typing import TYPE_CHECKING, Iterable, Optional, Union, cast
 
 if TYPE_CHECKING:
     from autoware_lanelet2_extension_python.regulatory_elements import (
@@ -97,9 +97,8 @@ def regulatory_element_stop_lines(
     3. **Road marking RE**: ``refers`` parameter with ``type="stop_line"``
 
     Which pattern applies is asked of the element (``hasattr``, its
-    ``subtype``), whatever its class: the annotation lists the classes the
-    static check compiles this for, since Codon decides ``hasattr`` by the
-    static type (docs/typecheck.md).
+    ``subtype``), whatever its class: the annotation lists the classes it is
+    called with.
     """
     results: list[ConstLineString3d] = []
 
@@ -109,13 +108,12 @@ def regulatory_element_stop_lines(
             stop_line = reg_elem.stopLine
             # A DetectionArea's (or NoStoppingArea's) stopLine is a method:
             # its bound method is no line (pattern 2 reads it).  A line
-            # string (or None) has no __call__; Codon decides the hasattr by
-            # the static type, where the model declares stopLine only as a
-            # property.
-            is_line = not hasattr(stop_line, "__call__")
-            if is_line and stop_line is not None and stop_line.id not in seen_ids:
-                seen_ids.add(stop_line.id)
-                results.append(stop_line)
+            # string (or None) has no __call__.
+            if not hasattr(stop_line, "__call__"):
+                line = cast("Optional[ConstLineString3d]", stop_line)
+                if line is not None and line.id not in seen_ids:
+                    seen_ids.add(line.id)
+                    results.append(line)
         except Exception:
             pass
 
@@ -141,13 +139,7 @@ def regulatory_element_stop_lines(
 
     # Pattern 3: Road marking — refers with type="stop_line"
     if subtype == "road_marking":
-        if TYPE_CHECKING:
-            # A `refers` parameter may be any of lanelet2's primitives, which
-            # the model types as what they all have; this pattern returns them
-            # as line strings, so Codon does not compile it (UNCALLED).
-            pass
-        else:
-            results.extend(_road_marking_stop_lines(reg_elem, seen_ids))
+        results.extend(_road_marking_stop_lines(reg_elem, seen_ids))
 
     return results
 

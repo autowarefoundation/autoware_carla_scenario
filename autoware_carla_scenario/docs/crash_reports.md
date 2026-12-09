@@ -30,6 +30,7 @@ outputs/2026-11-22/10-15-00/crash_reports/20261122T011500Z-RuntimeError-1a2b3c4d
 | A single run, or a `--multirun` case | `crash_reports/` in that run's or case's directory |
 | A batch (a scenario glob) | `crash_reports/` in the batch's directory |
 | A SLURM task (`launcher=slurm`) | `crash_reports/` in the batch's directory, from every task |
+| A Flyte task (`launcher=flyte`, `scenario-flyte run-task`) | `crash_reports/` in the batch's directory, from every task, as a SLURM task |
 | Anything before that (composing the config, ...) | `$SCENARIO_CRASH_REPORT_DIR`, else `outputs/crash_reports/` |
 
 `repro.sh` changes to the directory the run started in, exports the
@@ -40,7 +41,9 @@ its own. A SLURM case's runs locally, without the batch's `launcher=` and
 `launcher.*` overrides, and with `launcher=local` when the case's config
 selects SLURM (a launcher its scenario's config sets, which a single run
 refuses); a report of a SLURM task that failed outside any case
-runs the task's worker again. A report written outside any case (a batch's,
+runs the task's worker again, and one of a Flyte task, from the batch's
+working directory, `python -m autoware_carla_scenario.flyte.cli run-task
+<absolute batch directory> <task> --submission <k>`. A report written outside any case (a batch's,
 before its cases are known) runs the command line again, without its
 `hydra.run.dir=` and `hydra.sweep.dir=`: the batch's directory is no longer
 empty, and a batch refuses one that is not, so the rerun writes to a new one.
@@ -109,6 +112,8 @@ sh .../repro.sh "map.source='https://oauth2:$TOKEN@host/o/r@<commit>'"
 - A SLURM task that raised, every failed attempt of its cases, and anything
   else its worker raises. The task's status names the report of a task that
   failed (`crash_report`; see [Running a Batch on SLURM](slurm.md)).
+- The same of a Flyte task (`scenario-flyte run-task`), which runs the SLURM
+  launcher's worker (see [Running a Batch on Flyte](flyte.md)).
 - Anything else `scenario` raises before it exits.
 
 An exception is reported once: the queue's "failed after N attempts" error,
@@ -222,7 +227,23 @@ The rule applies to:
   dict nested deeper than five levels, a dataclass, a pydantic model, an
   `argparse.Namespace`): in that `repr()`, the value of `'password': ...` or
   `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
-  the text kept;
+  the text kept -- a `bytes` or prefixed string value (`b'...'`, `rb"..."`)
+  whole;
+- every string value of a local (and of the request, the extra data, the
+  user, the contexts and the breadcrumbs' and spans' data), or in a list of
+  them, scrubbed as the log below is: its `repr()` pairs, and on each line a
+  secret-named `name=value` to the next ` name=` or the line's end, and a
+  secret-named `name: value` to the line's end. An unquoted override such as
+  `db.password=correct horse battery` becomes `db.password=[Filtered]`, not
+  `[Filtered] horse battery`, and `password: hunter2` becomes
+  `password: [Filtered]`. The SDK sends every local as its `repr()`
+  (`'...'`, `b'...'`, `bytearray(b'...')`, cut short with `...` when long):
+  that is read back to the text it holds (never run; only an exact `repr()`
+  of up to 100,000 characters, anything else scrubbed as it is), so its escaped line
+  breaks are lines and its quotes are no override's, scrubbed, and written as
+  its `repr()` again. The filter errs on the side of filtering: in
+  `WHERE password='abc' AND id=3` the ` AND` goes too, and a `repr()` pair
+  loses the `,` or `)` after its value;
 - the event's contexts (the run's overrides, such as `db.password=...`) and
   its `sys.argv`, each argument whole as `context.json` below: an unquoted
   `db.password=correct horse battery`, which Hydra takes, is no longer sent
@@ -231,6 +252,13 @@ The rule applies to:
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
   the sent `repro.sh`, written again from that, says to put the values back;
+- in a dict- or list-valued override, a key that looks like a secret
+  (any key Hydra takes, checked a part at a time: `{password:...}`,
+  `{db.auth:...}`, `{aws/secret_key:...}`) has its value filtered to the end
+  of the argument in `context.json`, `repro.sh` and the event's `sys.argv`,
+  and to the end of the line in the log and the event's other strings:
+  `+db={user:root,password:hunter2,port:5432}` is sent as
+  `+db={user:root,password:[Filtered]` (#3102);
 - the breadcrumbs' messages, the message of a captured log record, the
   event's exception messages, and the sent `log.txt` and `traceback.txt`
   (an exception's message can quote an override; a traceback line naming an

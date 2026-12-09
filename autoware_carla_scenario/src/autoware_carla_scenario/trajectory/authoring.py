@@ -29,8 +29,7 @@ The parsing here is pure Python, so the editor process -- which never imports
 CARLA or lanelet2 -- can check a document with it.  Building a lanelet path
 needs the loaded map and imports it only then.  The builders that take
 values already typed -- the goal, the via lanelets, the timing and the
-lanelet path -- are :mod:`.authored`'s, which the library check compiles,
-re-exported here.
+lanelet path -- are :mod:`.authored`'s, re-exported here.
 """
 
 from __future__ import annotations
@@ -387,7 +386,7 @@ def _relative_row(index: int, row: Any) -> RelativeVertexRow:
     d_lane = _number(index, cells[2], "d_lane", False)
     yaw = _number(index, cells[3], "yaw", False)
     assert ds is not None
-    if d_lane is not None and not d_lane.is_integer():
+    if d_lane is not None and not float(d_lane).is_integer():
         raise ValueError(
             f"vertex {index}: d_lane is a number of lanes, a whole number, "
             f"got {cells[2]!r}"
@@ -494,7 +493,7 @@ def _route_value(index: int, kind: str, key: str, raw: Any) -> Any:
     number = _number(index, raw, key, True)
     assert number is not None
     if key in _WHOLE_KEYS:
-        if not number.is_integer():
+        if not float(number).is_integer():
             raise ValueError(f"vertex {index}: {key} is a whole number, got {raw!r}")
         return int(number)
     return number

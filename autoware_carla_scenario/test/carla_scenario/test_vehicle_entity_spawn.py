@@ -1,5 +1,6 @@
-"""A vehicle's spawn: a transform it is placed at is finite, and a spawn called
-again does not leave the first actor in the world (#2761).
+"""A vehicle's spawn: a transform it is placed at is finite, a spawn called
+again does not leave the first actor in the world (#2761), and a destroy that
+raises does not keep the next spawn from spawning (#3119).
 
 A NaN or infinite location used to go to ``try_spawn_actor`` as it was, and
 a NaN yaw made every retry's offset NaN.  A second ``spawn()`` overwrote the
@@ -124,3 +125,82 @@ class TestASpawnCalledAgain:
         second = ego.spawn(None, config)  # type: ignore[arg-type]
         assert not spawned[0].destroyed
         assert ego.actor is second
+
+
+class _DeadActor:
+    """An actor whose server is gone: its destroy() RPC raises."""
+
+    def __init__(self) -> None:
+        self.destroy_calls = 0
+
+    def destroy(self) -> bool:
+        self.destroy_calls += 1
+        raise RuntimeError("rpc: timeout (server gone)")
+
+
+class TestADestroyThatRaises:
+    """The handle is forgotten even when the actor's destroy() raises, so the
+    next attempt's spawn() spawns rather than raising again (#3119)."""
+
+    def test_an_npc_forgets_its_actor_and_spawns_again(
+        self, spawned: List[_Actor]
+    ) -> None:
+        npc = VehicleEntity(
+            VehicleEntityConfig(
+                role_name="npc1", spawn_location=SpawnTransform(_transform())
+            )
+        )
+        dead = _DeadActor()
+        npc._vehicle = dead  # type: ignore[assignment]
+        with pytest.raises(RuntimeError, match="server gone"):
+            npc.destroy()
+        assert npc.actor is None
+        actor = npc.spawn(None)  # type: ignore[arg-type]
+        assert spawned == [actor]
+        assert dead.destroy_calls == 1
+
+    def test_an_npc_forgets_its_lane_change_first(
+        self, spawned: List[_Actor], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        npc = VehicleEntity(
+            VehicleEntityConfig(
+                role_name="npc1", spawn_location=SpawnTransform(_transform())
+            )
+        )
+        forgotten: List[bool] = []
+        monkeypatch.setattr(npc, "forget_lane_change", lambda: forgotten.append(True))
+        npc._vehicle = _DeadActor()  # type: ignore[assignment]
+        npc._left_as = 41
+        with pytest.raises(RuntimeError):
+            npc.destroy()
+        assert forgotten == [True]
+        assert npc._left_as is None
+
+    def test_the_ego_forgets_its_actor_and_spawns_again(
+        self, spawned: List[_Actor]
+    ) -> None:
+        ego = EgoVehicle()
+        dead = _DeadActor()
+        ego._vehicle = dead  # type: ignore[assignment]
+        with pytest.raises(RuntimeError, match="server gone"):
+            ego.destroy()
+        assert ego.actor is None
+        actor = ego.spawn(None, EgoConfig(SpawnTransform(_transform())))  # type: ignore[arg-type]
+        assert spawned == [actor]
+        assert dead.destroy_calls == 1
+
+    def test_an_ego_attached_to_an_actor_never_destroys_it(
+        self, spawned: List[_Actor]
+    ) -> None:
+        class _Attached(EgoVehicle):
+            attaches_to_existing_actor = True
+
+        ego = _Attached()
+        dead = _DeadActor()
+        ego._vehicle = dead  # type: ignore[assignment]
+        ego.destroy()
+        assert ego.actor is None
+        assert dead.destroy_calls == 0
+        ego.spawn(None, EgoConfig(SpawnTransform(_transform())))  # type: ignore[arg-type]
+        assert len(spawned) == 1
+        assert dead.destroy_calls == 0

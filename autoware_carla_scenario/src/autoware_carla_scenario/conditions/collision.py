@@ -30,9 +30,19 @@ __all__ = ["CollisionCondition", "CollisionTargetType"]
 _NOT_AN_ACTOR = "not an actor"
 
 #: The speeds a collision event measures (:meth:`CollisionCondition._read_speeds`):
-#: the ego's, the other's, and the ego's relative to it along its own axis
-#: (m/s).
-_Speeds = tuple[float, float, float]
+#: the ego's, the other's, the ego's relative to it along its own axis, and
+#: the magnitude of the ego's velocity less the other's (m/s).
+_Speeds = tuple[float, float, float, float]
+
+
+def _relative_magnitude(
+    velocity: tuple[float, float], other_velocity: tuple[float, float]
+) -> float:
+    """The magnitude (m/s) of *velocity* less *other_velocity*: how fast the
+    two meet whatever face is hit, never less than the part of it along the
+    ego's axis (*Vrel_impact*) or across it (#3077)."""
+    return math.hypot(velocity[0] - other_velocity[0], velocity[1] - other_velocity[1])
+
 
 #: How many ticks of the ego's and its neighbours' state are kept, to find
 #: the last before a collision the sensor reports late: a tick or two, and up
@@ -124,8 +134,7 @@ def _measured(
     speeds: Optional[_Speeds], impact: Optional[ImpactMeasurement]
 ) -> tuple[Optional[_Speeds], Optional[ImpactMeasurement]]:
     """The speeds and the impact as :meth:`CollisionCondition._measure_event`
-    returns them: through a function, so Codon types each as the Optional
-    it is."""
+    returns them."""
     return (speeds, impact)
 
 
@@ -196,9 +205,12 @@ class CollisionCondition(BaseCondition):
     """Fail condition that triggers when the ego vehicle collides with anything.
 
     Uses the CARLA ``sensor.other.collision`` sensor attached to the ego vehicle
-    (identified by ``role_name == EGO_ROLE_NAME``).  The sensor is attached lazily on the
-    first call to :meth:`check` so that it works even when the ego vehicle is
-    spawned after the condition is registered.
+    (identified by ``role_name == EGO_ROLE_NAME``).  The runner attaches it in
+    :meth:`prepare`, once the ego has spawned and just before the brakes that
+    held every vehicle still come off, so a contact on the brake-release ticks
+    (two at 20 Hz) or the tick loop's first is heard (#3122).  A condition checked outside
+    the runner, never prepared, attaches it on its first call to :meth:`check`
+    instead (lazily: the ego may spawn after the condition is registered).
 
     By default it fires on a collision with *anything*, which is the honest
     reading of "did the ego crash" but a poor pass/fail assertion in a scenario
@@ -223,9 +235,16 @@ class CollisionCondition(BaseCondition):
     and :meth:`check` measures it on the main thread from the last tick kept
     before the event's frame, the boxes swept along their motion to the
     instant they first touch
-    (:func:`~autoware_carla_scenario.impact.first_contact`).  An event with no
-    tick kept before it (the other actor spawned the tick before, the
-    collision in the first tick) is measured from the actors as they are.
+    (:func:`~autoware_carla_scenario.impact.first_contact`).  The first tick
+    is kept where the sensor is attached.  In :meth:`prepare` that is a tick
+    with every vehicle still held, before any initial speed: only a contact
+    on the brake-release ticks is measured from it (at the speeds it had,
+    none), and it is let go once the tick loop's first tick is kept, so
+    nothing later -- the overlap walk back included -- reaches it.  An event
+    with no tick kept before it (the other actor spawned the tick before, a
+    contact on the tick loop's first tick, or, with a lazily attached
+    sensor, on the tick it was attached on) is measured from the actors as
+    they are.
     Its details say what it found -- Euro NCAP's impact measurements:
 
     * ``ego_speed_mps`` and ``ego_speed_kmh``: the ego's speed (*Vimpact*);
@@ -233,6 +252,10 @@ class CollisionCondition(BaseCondition):
     * ``relative_speed_mps`` and ``relative_speed_kmh``: the ego's velocity
       along its own axis less the other's along it (*Vrel_impact*), negative
       when the other runs into the ego from behind faster than it goes;
+    * ``relative_speed_magnitude_mps`` and ``relative_speed_magnitude_kmh``:
+      the magnitude of the ego's velocity less the other's on the ground,
+      never less than the magnitude of ``relative_speed_kmh``: what
+      *min_relative_speed_kmh* compares;
     * ``impact_face``: the face of the ego hit, ``front``, ``rear``,
       ``left`` or ``right``;
     * ``impact_location_pct``: Euro NCAP's impact location, across the ego's
@@ -258,9 +281,13 @@ class CollisionCondition(BaseCondition):
         target_type: A class of object the ego must hit.  Defaults to
             :attr:`CollisionTargetType.ANY`.
         label: Human-readable identifier for this condition.
-        min_relative_speed_kmh: Ignore a collision whose relative speed
-            (``relative_speed_kmh`` above, either way: its magnitude) is
-            below this, in km/h: "fail on an impact faster than 10 km/h".
+        min_relative_speed_kmh: Ignore a collision whose relative velocity's
+            magnitude (``relative_speed_magnitude_kmh`` above) is below
+            this, in km/h: "fail on an impact faster than 10 km/h".  It is
+            never less than the magnitude of ``relative_speed_kmh``, the
+            part along the ego's axis, so a side impact is judged by its
+            full speed: a car standing still hit on its side at 50 km/h
+            counts, though its ``relative_speed_kmh`` is 0 (#3077).
             Such a collision does not consume the latch, as one below
             *min_impulse* does not.  A collision that cannot be measured
             counts.  Defaults to ``0.0``: every collision counts.
@@ -303,6 +330,8 @@ class CollisionCondition(BaseCondition):
     _neighbours: list["carla.Actor"]
     _neighbours_read_at: float
     _history: list[_Tick]
+    _held_frame: int
+    _held_until: int
     _pending: list[_Event]
     _last_attach_attempt: float
     _cached_result: Optional[ScenarioResult]
@@ -354,6 +383,12 @@ class CollisionCondition(BaseCondition):
         self._neighbours = []
         self._neighbours_read_at = -math.inf
         self._history = []
+        # The frame of the tick prepare() kept, the vehicles still held
+        # (-1: none), and the frame from which no event is measured from it:
+        # the tick loop's first, whose initial speeds it predates (-1: not
+        # known yet).  Dropped once the loop's first tick is kept.
+        self._held_frame = -1
+        self._held_until = -1
         self._pending = []
         self._last_attach_attempt: float = -math.inf
         self._cached_result: Optional[ScenarioResult] = None
@@ -378,13 +413,15 @@ class CollisionCondition(BaseCondition):
                 )
             speeds = self._speeds
             if speeds is not None:
-                ego_speed, other_speed, relative = speeds
+                ego_speed, other_speed, relative, magnitude = speeds
                 details["ego_speed_mps"] = ego_speed
                 details["ego_speed_kmh"] = ego_speed * MPS_TO_KMH
                 details["other_speed_mps"] = other_speed
                 details["other_speed_kmh"] = other_speed * MPS_TO_KMH
                 details["relative_speed_mps"] = relative
                 details["relative_speed_kmh"] = relative * MPS_TO_KMH
+                details["relative_speed_magnitude_mps"] = magnitude
+                details["relative_speed_magnitude_kmh"] = magnitude * MPS_TO_KMH
                 impact = self._impact
                 if impact is None:
                     details["impact_face"] = None
@@ -432,7 +469,12 @@ class CollisionCondition(BaseCondition):
             return None
         forward_x, forward_y = math.cos(heading), math.sin(heading)
         relative = (vx - other_vx) * forward_x + (vy - other_vy) * forward_y
-        return (math.hypot(vx, vy), math.hypot(other_vx, other_vy), relative)
+        return (
+            math.hypot(vx, vy),
+            math.hypot(other_vx, other_vy),
+            relative,
+            _relative_magnitude((vx, vy), (other_vx, other_vy)),
+        )
 
     @staticmethod
     def _locate(
@@ -455,18 +497,29 @@ class CollisionCondition(BaseCondition):
         except Exception:
             return None
 
+    def _usable(self, tick: _Tick, frame: int) -> bool:
+        """Whether an event on *frame* may be measured from *tick*: any tick
+        but the one :meth:`prepare` kept, with every vehicle held still,
+        which only an event before the tick loop's first tick -- on the
+        brake-release ticks, before any initial speed -- may be (#3122)."""
+        if tick.frame != self._held_frame:
+            return True
+        return frame < self._held_until
+
     def _tick_before(self, frame: Optional[int]) -> Optional[_Tick]:
-        """The last tick kept before *frame*; ``None`` when none is, or the
+        """The last tick kept before *frame* that an event on it may be
+        measured from (:meth:`_usable`); ``None`` when none is, or the
         event's frame is unknown."""
         if frame is None:
             return None
+        at: int = frame
         found: Optional[_Tick] = None
         for tick in self._history:
-            if tick.frame < frame:
+            if tick.frame < at and self._usable(tick, at):
                 found = tick
         return found
 
-    def _tick_apart(self, tick: _Tick, key: int) -> _Tick:
+    def _tick_apart(self, tick: _Tick, key: int, frame: int) -> _Tick:
         """*tick*, or -- where the ego's box and actor *key*'s overlap in it
         already -- the latest tick kept before it in which they do not: the
         sensor reports a contact up to a few ticks after the boxes meet (a
@@ -477,6 +530,8 @@ class CollisionCondition(BaseCondition):
         found = tick
         for earlier in self._history:
             if earlier.frame >= tick.frame or key not in earlier.others:
+                continue
+            if not self._usable(earlier, frame):
                 continue
             if not _overlapping(earlier, key):
                 found = earlier
@@ -499,14 +554,14 @@ class CollisionCondition(BaseCondition):
         on_event = event.ego
         if on_event is None:
             return _measured(None, None)
-        # Annotated, so Codon unwraps its Optional (docs/typecheck.md).
         ego: "carla.Actor" = on_event
         other = event.other
         tick = self._tick_before(event.frame)
-        if tick is not None and other is not None:
+        if tick is not None and other is not None and event.frame is not None:
             # The last tick before the boxes met, should the sensor have
             # reported the contact ticks after they did.
-            tick = self._tick_apart(tick, int(other.id))
+            at: int = event.frame
+            tick = self._tick_apart(tick, int(other.id), at)
         if tick is not None:
             kept: _Tick = tick
             if other is None:
@@ -514,7 +569,8 @@ class CollisionCondition(BaseCondition):
                 heading = math.radians(body.yaw_deg)
                 vx, vy = body.velocity
                 along = vx * math.cos(heading) + vy * math.sin(heading)
-                return _measured((math.hypot(vx, vy), 0.0, along), None)
+                speed = math.hypot(vx, vy)
+                return _measured((speed, 0.0, along, speed), None)
             hit: "carla.Actor" = other
             key = int(hit.id)
             if key in kept.others:
@@ -545,6 +601,7 @@ class CollisionCondition(BaseCondition):
                     measured.ego_speed_mps,
                     measured.other_speed_mps,
                     measured.relative_speed_mps,
+                    _relative_magnitude(body.velocity, neighbour.velocity),
                 )
                 return _measured(speeds, measured)
         impact: Optional[ImpactMeasurement] = None
@@ -582,7 +639,6 @@ class CollisionCondition(BaseCondition):
         on_sensor = self._ego
         if on_sensor is None:
             return
-        # Annotated, so Codon unwraps its Optional (docs/typecheck.md).
         ego: "carla.Actor" = on_sensor
         try:
             snapshot = world.get_snapshot()
@@ -593,6 +649,12 @@ class CollisionCondition(BaseCondition):
             return
         if self._history and self._history[-1].frame == frame:
             return
+        if self._held_frame >= 0:
+            # The tick loop's first tick: the held tick prepare() kept is let
+            # go, neither measured from nor checked against again (#3122).
+            held = self._held_frame
+            self._history = [t for t in self._history if t.frame != held]
+            self._held_frame = -1
         ego_id = int(ego.id)
         if elapsed - self._neighbours_read_at >= self._ATTACH_RETRY_INTERVAL:
             self._neighbours_read_at = elapsed
@@ -648,8 +710,6 @@ class CollisionCondition(BaseCondition):
             # The ego under any of its role names (canonical_role_name).
             target: str = self._target
             return _role_name(other) == canonical_role_name(target)
-        # Not attributes.get(), which Codon's dict needs a default of the
-        # value type for.
         attributes = other.attributes
         base_type = attributes["base_type"] if "base_type" in attributes else ""
         return self._target_type.matches(other.type_id, base_type)
@@ -683,7 +743,6 @@ class CollisionCondition(BaseCondition):
             if self._target_type is not CollisionTargetType.ANY:
                 return
         else:
-            # Annotated, so Codon unwraps its Optional (docs/typecheck.md).
             actor: "carla.Actor" = other
             if not self._wanted(actor):
                 return
@@ -704,13 +763,15 @@ class CollisionCondition(BaseCondition):
 
     def _latch(self, event: _Event) -> bool:
         """Measure a queued collision (:meth:`_measure_event`) and latch it,
-        unless it is slower than *min_relative_speed_kmh*; whether it was
-        latched."""
+        unless its relative velocity's magnitude is below
+        *min_relative_speed_kmh*; whether it was latched."""
         speeds, impact = self._measure_event(event)
         if speeds is not None and self._min_relative_speed_kmh > 0.0:
             measured: _Speeds = speeds
-            # An impact too slow to count, either way: not latched.
-            if abs(measured[2]) * MPS_TO_KMH < self._min_relative_speed_kmh:
+            # An impact too slow to count, whatever face it hit: not latched.
+            # The whole relative velocity, not its part along the ego's axis,
+            # which reads 0 for a stopped ego hit on its side (#3077).
+            if measured[3] * MPS_TO_KMH < self._min_relative_speed_kmh:
                 return False
         with self._lock:
             if self._collided:
@@ -725,22 +786,16 @@ class CollisionCondition(BaseCondition):
 
     def _on_sensor_data(
         self,
-        data: Union["carla.CollisionEvent", "carla.SensorData"],
+        data: "carla.CollisionEvent",
         generation: Optional[int] = None,
     ) -> None:
         """The sensor's listener: hands the collision event to :meth:`_on_collision`.
 
-        CARLA's Python API, and typesafe_carla's CPython package, call it with
-        the ``carla.CollisionEvent`` itself.  typesafe_carla's Codon library
-        calls it with the ``carla.SensorData``, which ``as_collision()`` turns
-        into the event; the static check sees that branch, and Python, whose
-        ``CollisionEvent`` has no ``as_collision``, never takes it.
-        *generation* is the listener's (:meth:`_on_collision`).
+        typesafe_carla, like CARLA's Python API, calls it with the
+        ``carla.CollisionEvent`` itself.  *generation* is the listener's
+        (:meth:`_on_collision`).
         """
-        if hasattr(data, "as_collision"):
-            self._on_collision(data.as_collision(), generation)
-        else:
-            self._on_collision(data, generation)
+        self._on_collision(data, generation)
 
     def _try_attach_sensor(self, world: "carla.World", elapsed: float) -> None:
         """Search for the ego vehicle and attach a collision sensor to it.
@@ -765,12 +820,54 @@ class CollisionCondition(BaseCondition):
         blueprint_library = world.get_blueprint_library()
         sensor_bp = blueprint_library.find("sensor.other.collision")
         sensor = world.spawn_actor(sensor_bp, carla.Transform(), attach_to=ego)
-        self._sensor = sensor
         with self._lock:
             generation = self._generation
-        sensor.listen(lambda data: self._on_sensor_data(data, generation))
+        try:
+            sensor.listen(lambda data: self._on_sensor_data(data, generation))
+        except Exception:
+            # Not kept half attached: a sensor that does not listen would
+            # leave the condition deaf for the run, never attaching again.
+            # The next attempt starts over (#3122); the error still goes up.
+            try:
+                sensor.destroy()
+            except Exception:  # noqa: BLE001 - the listen error is the one raised
+                pass
+            raise
+        self._sensor = sensor
         self._listening = True
         self._ego = ego
+
+    def prepare(self, world: "carla.World") -> None:
+        """Attach the collision sensor and keep the actors' current tick,
+        before the vehicles are released (:meth:`BaseCondition.prepare`).
+
+        What :meth:`check` does on its first call, done before the
+        brake-release ticks and the tick loop's first, so a contact on any of
+        them is heard (#3122).  The tick kept here, every vehicle held, only
+        measures a contact on the brake-release ticks: one from the tick
+        loop's first on predates no initial speed that way
+        (:meth:`_usable`).  Nothing when
+        the sensor is already attached, the condition is closed or the ego
+        is not there yet; :meth:`check` then keeps looking for it as it would
+        have, its rate limit and the neighbours' listing left as they were.
+        """
+        if self._sensor is not None or self._closed or self._collided:
+            return
+        try:
+            self._try_attach_sensor(world, 0.0)
+        finally:
+            # The first check looks for the ego again, even when attaching
+            # raised here, and lists the actors near it again (one a
+            # pre-tick action spawns on the first tick): neither waits out
+            # _ATTACH_RETRY_INTERVAL from here.
+            self._last_attach_attempt = -math.inf
+        if self._sensor is None:
+            return
+        self._record_tick(world, 0.0)
+        self._neighbours_read_at = -math.inf
+        if self._history:
+            self._held_frame = self._history[-1].frame
+            self._held_until = -1
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a failure result if the ego vehicle has collided.
@@ -788,6 +885,15 @@ class CollisionCondition(BaseCondition):
 
         if self._sensor is None and not self._closed:
             self._try_attach_sensor(world, elapsed)
+        if self._held_frame >= 0 and self._held_until < 0:
+            # The first check after prepare(): this tick is the tick loop's
+            # first, and an event on it or later is not measured from the
+            # held tick, which predates the initial speeds (_usable).  An
+            # unreadable frame lets no event be.
+            try:
+                self._held_until = int(world.get_snapshot().frame)
+            except Exception:
+                self._held_until = 0
 
         # The collisions the listener queued, measured here, on the main
         # thread, from the ticks kept before them.
@@ -846,7 +952,6 @@ class CollisionCondition(BaseCondition):
         self._closed = True
         if self._sensor is None:
             return
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         sensor: "carla.Actor" = self._sensor
         self._sensor = None
         if self._listening:
@@ -880,6 +985,8 @@ class CollisionCondition(BaseCondition):
         self._neighbours = []
         self._neighbours_read_at = -math.inf
         self._history = []
+        self._held_frame = -1
+        self._held_until = -1
         self._cached_result = None
         self._last_attach_attempt = -math.inf
         self._closed = False

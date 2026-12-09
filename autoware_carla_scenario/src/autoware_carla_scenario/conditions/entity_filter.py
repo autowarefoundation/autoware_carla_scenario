@@ -201,7 +201,6 @@ class EntityFilter:
         found = self.try_select(world)
         if found is None:
             return []
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         taken: list[SelectedEntity] = found
         return taken
 
@@ -231,7 +230,6 @@ class EntityFilter:
         origin = (0.0, 0.0, 0.0)
         forward = (1.0, 0.0)
         if reference is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             found: "carla.Actor" = reference
             transform = found.get_transform()
             origin = (
@@ -409,7 +407,6 @@ def _name_of(world: "carla.World", actor: "carla.Actor") -> str:
     name = _role_name_in(world, actor)
     if name is None:
         return ""
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     found: str = name
     return found
 

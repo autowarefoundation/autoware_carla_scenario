@@ -4,13 +4,18 @@ itself (traffic.final_approach), instead of being held short of its goal."""
 from __future__ import annotations
 
 import logging
+import math
 from types import SimpleNamespace
 from typing import Any, List
 
 import pytest
 import typesafe_carla.carla as carla
 
+from autoware_carla_scenario.actions._trajectory_run import FOLLOW_MIN_LOOKAHEAD_M
+from autoware_carla_scenario.driver.control import ControlConfig
 from autoware_carla_scenario.traffic.final_approach import FinalApproach
+
+from ._vehicle_physics import mkz_physics
 
 from .test_routing_trajectory_action import _DT
 from .test_routing_trajectory_action import _Actor as _Vehicle
@@ -833,6 +838,150 @@ def test_a_vehicle_wedged_beyond_full_throttle_stops_where_it_is(
     assert approach.done
     assert vehicle.control.brake == pytest.approx(1.0)
     assert any("stops there" in r.getMessage() for r in caplog.records)
+
+
+class _Bus(_Vehicle):
+    """An 11 m bus, its wheels 7 m apart, its rear axle half its box behind
+    its origin (where the kinematic bicycle of the test double puts it), as
+    CARLA 1.0's physics reports them: in world metres."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.bounding_box = SimpleNamespace(
+            extent=SimpleNamespace(x=5.5, y=1.25, z=1.5),
+            location=carla.Location(0.0, 0.0, 0.0),
+        )
+        self.config = ControlConfig(wheelbase_m=7.0)
+
+    def get_physics_control(self) -> Any:
+        physics = mkz_physics()
+        yaw = math.radians(self.yaw)
+        cos, sin = math.cos(yaw), math.sin(yaw)
+        rear = -self.bounding_box.extent.x / 2.0
+
+        def wheel(ahead: float, left: float) -> Any:
+            return SimpleNamespace(
+                wheel_radius=35.5,
+                max_brake_torque=1000.0,
+                friction_force_multiplier=3.5,
+                location=carla.Location(
+                    self.x + ahead * cos - left * sin,
+                    self.y + ahead * sin + left * cos,
+                    0.0,
+                ),
+            )
+
+        base = self.config.wheelbase_m
+        physics.wheels = [
+            wheel(rear + base, -1.0),
+            wheel(rear + base, 1.0),
+            wheel(rear, -1.0),
+            wheel(rear, 1.0),
+        ]
+        return physics
+
+
+def _turn() -> List[Any]:
+    """Along +x to the origin, a 10 m radius right turn (CARLA's +y is to
+    the right), then on along +y."""
+    points = [(float(x), 0.0) for x in range(-10, 1)]
+    for i in range(1, 16):
+        angle = i / 15 * math.pi / 2
+        points.append((10.0 * math.sin(angle), 10.0 * (1.0 - math.cos(angle))))
+    points += [(10.0, 10.0 + float(d)) for d in range(1, 25)]
+    return points
+
+
+def _off_path(x: float, y: float, points: List[Any]) -> float:
+    """How far (m) *(x, y)* is from the polyline through *points*."""
+    best = math.inf
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        dx, dy = bx - ax, by - ay
+        span = dx * dx + dy * dy
+        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / span))
+        best = min(best, math.hypot(x - ax - t * dx, y - ay - t * dy))
+    return best
+
+
+def test_a_long_vehicle_keeps_to_its_path_through_a_turn() -> None:
+    """Steered as a ``follow`` run steers -- its rear axle along the axle's
+    own track, with its own wheelbase -- an 11 m bus led out round a 10 m
+    radius corner keeps its box's centre on its path; steered from its centre
+    with a car's 2.8 m wheelbase, it ran 1.2 m wide (#3116)."""
+    points = _turn()
+    bus = _Bus(x=-10.0, speed=5.0)
+    approach = FinalApproach(
+        bus,  # type: ignore[arg-type]
+        carla.Location(-10.0, 0.0, 0.0),
+        [carla.Location(x, y, 0.0) for x, y in points[1:]],
+        stop=False,
+        speed=5.0,
+    )
+    worst = 0.0
+    elapsed = 0.0
+    while not approach.done and elapsed < 30.0:
+        approach.step(_DT, elapsed)
+        bus.step(_DT, driven=True)
+        elapsed += _DT
+        worst = max(worst, _off_path(bus.x, bus.y, points))
+    assert approach.done
+    assert bus.y > 20.0  # round the corner
+    assert worst < 0.4
+    # As a FOLLOW run: its own wheelbase, FOLLOW's least lookahead.
+    assert approach._follower.config.wheelbase_m == pytest.approx(7.0)
+    assert approach._follower.config.min_lookahead_m == FOLLOW_MIN_LOOKAHEAD_M
+
+
+@pytest.mark.parametrize("first", [(0.0, 0.3), (-0.1, 0.3), (0.15, 0.25), (0.4, 0.3)])
+def test_a_long_vehicle_whose_path_starts_beside_it_does_not_swerve(
+    first: Any,
+) -> None:
+    """A bus heading +x 0.3 m off its route, whose path starts at its own
+    place with the route's nearest point right beside it: its axle's track
+    starts where its axle is, on the heading it has, not behind it on the
+    path's sideways first piece -- from there the plan had its axle 2.75 m
+    to the side, and it swerved up to 2 m the other way (#3116)."""
+    bus = _Bus(speed=4.0)
+    points = [first] + [(float(x), 0.3) for x in range(1, 31)]
+    approach = FinalApproach(
+        bus,  # type: ignore[arg-type]
+        carla.Location(0.0, 0.0, 0.0),
+        [carla.Location(x, y, 0.0) for x, y in points],
+        stop=False,
+        speed=4.0,
+    )
+    lowest = highest = 0.0
+    elapsed = 0.0
+    while not approach.done and elapsed < 20.0:
+        approach.step(_DT, elapsed)
+        bus.step(_DT, driven=True)
+        elapsed += _DT
+        lowest = min(lowest, bus.y)
+        highest = max(highest, bus.y)
+    assert approach.done
+    assert lowest > -0.1
+    assert highest < 0.45
+
+
+def test_a_long_vehicle_on_a_two_point_path_ends_on_it() -> None:
+    """A path of the bus's own place and its end, off to the side of the way
+    it heads: its axle starts where it is, as on a longer path, and it ends
+    on the line to its end; started behind it on that line, it stopped 0.36 m
+    off it (#3116)."""
+    bus = _Bus(speed=2.0)
+    approach = FinalApproach(
+        bus,  # type: ignore[arg-type]
+        carla.Location(0.0, 0.0, 0.0),
+        [carla.Location(4.0, 1.0, 0.0)],
+        speed=2.0,
+    )
+    elapsed = 0.0
+    while not approach.done and elapsed < 20.0:
+        approach.step(_DT, elapsed)
+        bus.step(_DT, driven=True)
+        elapsed += _DT
+    assert approach.done
+    assert _off_path(bus.x, bus.y, [(0.0, 0.0), (4.0, 1.0)]) < 0.15
 
 
 def test_a_path_whose_corners_would_stand_on_a_sidewalk_is_moved_off_it() -> None:

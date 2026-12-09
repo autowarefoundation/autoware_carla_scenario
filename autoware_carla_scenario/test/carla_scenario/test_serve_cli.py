@@ -545,8 +545,8 @@ def test_the_console_script_answers_help(prog: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pins of what serve_cli does, byte for byte, kept as it is when its checkable
-# part moves into a module the library check compiles.
+# Pins of what serve_cli does, byte for byte, kept as it is when part of it
+# moves into a module of its own.
 # ---------------------------------------------------------------------------
 
 

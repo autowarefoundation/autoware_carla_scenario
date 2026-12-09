@@ -65,9 +65,8 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from ..templating import code_environment
 
-# The requirements pinning is plain string work and lives in requirements_pin,
-# which the library check compiles (docs/typecheck.md); its names stay
-# importable from here under the names they had.
+# The requirements pinning is plain string work and lives in requirements_pin;
+# its names stay importable from here under the names they had.
 from .requirements_pin import DIRECT_SCHEMES as _DIRECT_SCHEMES  # noqa: F401
 from .requirements_pin import canonical_name as _canonical  # noqa: F401
 from .requirements_pin import pin_direct_references as _pin_direct_references

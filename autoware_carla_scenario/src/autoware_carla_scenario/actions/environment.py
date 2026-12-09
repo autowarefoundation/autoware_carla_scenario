@@ -284,7 +284,6 @@ def _tire_state(world_id: int) -> tuple[dict[int, list[float]], set[int]]:
     """The world's base frictions and seen actors; another world's are dropped
     (an episode once left is not come back to)."""
     for old in [w for w in _TIRE_BASES if w != world_id]:
-        # `in` and `del` rather than pop() with a default, which Codon lacks.
         del _TIRE_BASES[old]
         if old in _TIRE_SEEN:
             del _TIRE_SEEN[old]
@@ -350,7 +349,6 @@ def _scale_vehicles(
         # Looked at once: a vehicle gone since the list was read, or one
         # without wheels, is left as it is rather than tried every tick.
         seen.add(actor.id)
-        # One `except` per exception: Codon takes no tuple (docs/typecheck.md).
         try:
             share = _vehicle_factor(world_id, actor, factor)
             _scale_wheels(bases, actor, share)
@@ -485,7 +483,6 @@ def forget_tire_friction(world: "carla.World") -> None:
         for actor in world.get_actors().filter("vehicle.*"):
             if actor.id not in bases:
                 continue
-            # One `except` per exception: Codon takes no tuple (docs/typecheck.md).
             try:
                 _scale_wheels(bases, actor, 1.0)
             except RuntimeError:
@@ -528,8 +525,8 @@ def _set_weather_field(
     """Set the ``carla.WeatherParameters`` attribute constructor parameter *name* sets.
 
     Every parameter sets the attribute of its own name.  Spelled out rather
-    than ``setattr(weather, name, value)``, which the static check (Codon)
-    cannot compile: a new knob is a parameter, an entry in
+    than ``setattr(weather, name, value)``, which no type checker sees
+    through: a new knob is a parameter, an entry in
     ``EnvironmentAction``'s settings and a branch here.
     """
     if name == "cloudiness":
@@ -878,7 +875,6 @@ class EnvironmentAction(BaseAction):
                     raise ValueError(f"EnvironmentAction: {name} {refusal}")
         self._rainfall_rate_mm_h = rainfall_rate_mm_h
         self._fog_visibility_range_m = fog_visibility_range_m
-        # str(): Codon's Optional[str] `in` a tuple is always False.
         if cloud_cover is not None and str(cloud_cover) not in _CLOUD_COVERS:
             raise ValueError(
                 f"EnvironmentAction: cloud_cover must be one of "

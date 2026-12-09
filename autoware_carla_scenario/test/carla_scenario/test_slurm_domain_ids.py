@@ -2,7 +2,7 @@
 (``slurm.worker._env_domain_id`` and ``_take_domain``).
 
 The ``_old_*`` oracles below are ``slurm/worker.py``'s ``_env_domain_id()``
-and ``_take_domain()`` as they were before they moved into the library check
+and ``_take_domain()`` as they were before they moved into their own module
 (#2124), copied verbatim but for their names and docstrings.  What the worker
 has now must return the same, raise the same (type and message), and ask the
 domains for the same ids in the same order.
@@ -162,7 +162,7 @@ def test_a_real_domain_is_taken_as_it_was(tmp_path: Any) -> None:
 
 
 def test_the_worker_re_exports_the_checked_functions() -> None:
-    # The library check compiles slurm.ports (#2124).
+    # They live in slurm.ports (#2124).
     assert worker._env_domain_id is ports._env_domain_id
     assert worker._take_domain is ports._take_domain
 

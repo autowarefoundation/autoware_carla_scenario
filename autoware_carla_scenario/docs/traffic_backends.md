@@ -801,7 +801,11 @@ log says why, once each time the entity becomes mesoscopic. The parts that are t
   through. Nobody overtakes within a road: a vehicle is held a jam spacing
   behind the one `lanes` places ahead of it in the queue, so a faster one
   catches a slower one up and follows it at its speed, and drives on from
-  there once that one leaves the model (#2928). It knows no simulator: a
+  there once that one leaves the model (#2928). A vehicle moved in stays at
+  its own offset, and one moved in or taken out moves none of the others
+  back: one now held behind a vehicle that is behind it waits where it is
+  until there is room, and one released where it was held goes no faster
+  than the one ahead. It knows no simulator: a
   backend builds it from its own roads (`MesoLink`), moves a vehicle in when
   it becomes mesoscopic and reads where it is to decide when to bring it
   back.
@@ -1152,7 +1156,8 @@ spawn point then.
   the path, which goes on, to there. Then, since the TrafficManager plans past a
   path's end into the dead end beyond it, the vehicle is not held short of its
   goal but taken off autopilot and drives the rest of its path itself, with the
-  controller a `RoutingAction` in `follow` mode drives with
+  controller a `RoutingAction` in `follow` mode drives with, steering its rear
+  axle along the axle's own track with the vehicle's own wheelbase
   (`traffic.final_approach.FinalApproach`, at 4 m/s, slowing onto the end), and
   is stopped and held braking on the path's last point, logged once. Off
   autopilot, the TrafficManager cannot destroy it; a new route puts it back on.
@@ -1805,11 +1810,12 @@ uv run scenario ... traffic=sumo traffic.options.mesoscopic.enabled=true \
 | `engine` | `sumo` | the mesoscopic model, above: any registered engine |
 | `micro_radius_m` | `200` | a mesoscopic vehicle this close to a focus point comes back |
 | `meso_radius_m` | `1.25 × micro_radius_m` | a microscopic one further than this from all of them leaves |
-| `update_interval_s` | `1.0` | simulated seconds between two decisions; the mesoscopic model steps every tick |
+| `update_interval_s` | `1.0` | simulated seconds between two decisions; the mesoscopic model steps every tick (`engine: sumo`: every `step_interval_s`) |
 | `scenario_vehicles` | `false` | let the scenario's vehicles SUMO drives (`scenario_vehicles=sumo`) leave CARLA too |
 | `horizon_s` | `0` | look this far ahead: a vehicle's distance is the closest it and a focus point come within this time, each at its velocity now (below) |
 | `max_microscopic` | `null` | at most this many of the vehicles that may leave are microscopic at once, the nearest; `null`: no limit (below) |
 | `segment_length_m` | `20` | `engine: sumo`: the segments SUMO's mesoscopic model cuts a road into (`--meso-edgelength`) |
+| `step_interval_s` | `0.5` | `engine: sumo`: the step of SUMO's mesoscopic simulation (`--step-length`), rounded to a whole number of the microscopic step; it is stepped this often, one step of its own at a time. Between two steps a vehicle moves on in its segment at its speed, and a vehicle leaving its segment, a signal change or a vehicle put in waits for the next step. A step reads every vehicle back over TraCI and runs the whole network: at the tick's step, the most a tick costs with a thousand vehicles out of CARLA. `0`: the microscopic step, every tick |
 | `headway_s`, `jam_spacing_m` | `1.5`, `7.5` | `engine: queue`: the queue model's capacity per lane, and the road a queued vehicle takes up |
 | `junction_control` | `true` | hold a mesoscopic vehicle at a SUMO signal unless it is green (`G`, `g`) or switched off (`o`, `O`) on some lane of its move: red, red-yellow, yellow and a right turn on red (`s`) hold it. Under `engine: sumo`, SUMO's `--meso-junction-control`, with the microscopic SUMO's signal states |
 

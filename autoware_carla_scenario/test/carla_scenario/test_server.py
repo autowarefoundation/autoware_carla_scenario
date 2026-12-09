@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import socket
+import subprocess
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -406,6 +409,51 @@ def test_a_launched_server_that_exits_fails_though_another_answers(
     assert str(tmp_path / "CarlaUnreal" / "Saved" / "Logs") in message
     assert manager._process is None
     assert not manager.reused
+
+
+def test_starting_a_started_server_keeps_it_its_owners_to_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second start() of a manager whose launched process still runs (as a
+    queue lent the server makes, #56) does nothing: the server, which would
+    answer a ping, is not marked reused, and stop() still kills it."""
+    manager = CarlaServerManager(host="127.0.0.1", port=2000, reuse_if_running=True)
+    process = subprocess.Popen(["sleep", "300"], start_new_session=True)
+    manager._process = process
+    try:
+        monkeypatch.setattr(manager, "_ping", lambda: True)
+        manager.start()
+        assert not manager.reused
+        assert manager._process is process
+        manager.stop()
+        assert process.poll() is not None
+        assert manager._process is None
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
+def test_a_launched_server_that_died_is_launched_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, free_port: int
+) -> None:
+    """start() does nothing only while its process runs: one that exited is
+    launched again, not taken for a started server."""
+    _marking_launcher(monkeypatch, tmp_path)
+    manager = CarlaServerManager(
+        host="127.0.0.1", port=free_port, timeout=30.0, reuse_if_running=False
+    )
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    manager._process = dead
+    monkeypatch.setattr(manager, "_wait_until_ready", lambda: None)
+    try:
+        manager.start()
+        assert manager._process is not None
+        assert manager._process is not dead
+        assert not manager.reused
+    finally:
+        manager.stop()
 
 
 def test_a_taken_port_is_not_launched_onto(

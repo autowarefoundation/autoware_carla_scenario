@@ -320,7 +320,6 @@ class _Standing(BaseCondition):
         read = self._velocities.velocity(walker, elapsed)
         if read is None:
             return None  # not known yet: nothing measured since it came in
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         velocity: Vector3 = read
         speed = velocity.magnitude()
         if speed > STANDING_SPEED_MS:

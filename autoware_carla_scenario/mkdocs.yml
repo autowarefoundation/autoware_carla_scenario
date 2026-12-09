@@ -31,11 +31,6 @@ theme:
     - search.highlight
     - content.code.copy
 
-# Fills in docs/typecheck.md's counts and lists of the library check from
-# typecheck/library.py when the docs are built (#789).
-hooks:
-  - mkdocs_hooks/typecheck_library.py
-
 plugins:
   - search
   - git-revision-date-localized:
@@ -105,6 +100,7 @@ nav:
   - Adversarial Actions and NADE: adversity.md
   - Logical Scenarios from Routes: logical_scenarios.md
   - Gates for Logical Scenarios: gate.md
+  - Difftests of Scenario Packages: difftest.md
   - Running a Batch on SLURM: slurm.md
   - Running a Batch on Flyte: flyte.md
   - Crash Reports: crash_reports.md

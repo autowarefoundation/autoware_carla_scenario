@@ -36,9 +36,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-# What needs neither carla-pack-registry nor the CARLA client, which the
-# library check compiles from its own module; every name of it is re-exported
-# here, where it has always been imported from.
+# What needs neither carla-pack-registry nor the CARLA client, from its own
+# module; every name of it is re-exported here, where it has always been
+# imported from.
 from .pack_reference import _NAME as _NAME
 from .pack_reference import _REFERENCE as _REFERENCE
 from .pack_reference import _REFRESH as _REFRESH
@@ -134,14 +134,21 @@ class MapPack:
             file would.
         packs_dir: Where the pack is installed for the server; ``None`` is
             :func:`packs_dir`'s default.
+        resolved: For a pack repository, the pack the search resolved
+            (``OWNER/REPO/PACK@VERSION``, :attr:`~...maps.config.MapPaths.pack`),
+            whose map files the run reads: :meth:`deploy` refuses a server
+            that has the map from another pack, or another version of it.
     """
 
     reference: str
     sha256: Optional[str] = None
     packs_dir: Optional[Path] = None
+    resolved: Optional[str] = None
 
     def __post_init__(self) -> None:
         check_reference(self.reference, self.sha256)
+        if self.resolved is not None:
+            check_reference(self.resolved, None)
 
     @property
     def is_repository(self) -> bool:
@@ -278,7 +285,15 @@ class MapPack:
         the server already lists *map_name*; otherwise the newest readable
         pack providing it is installed and mounted.  A named pack is
         installed and mounted unless it is already; another version of it
-        mounted is refused (unmount it, or restart the server).
+        mounted is refused (unmount it, or restart the server).  Either way,
+        with :attr:`sha256` set the pack is pinned to that artifact.
+
+        A repository whose map the server already has is checked against
+        :attr:`resolved`: when a mounted pack provides *map_name* and is
+        another pack, or another version of it, the run would read one
+        pack's map files on another's world, so it is refused (#3149).  A
+        map the server ships, or one mounted from the resolved pack, is used
+        as it is.
 
         Raises:
             MapPackError: carla-pack or the CARLA client is not installed,
@@ -312,6 +327,7 @@ class MapPack:
                     client=client,
                 )
                 if pack is None:
+                    self._check_mounted(carla_client, host, port, map_name)
                     logger.info(
                         "The CARLA server at %s:%d already has %s: no pack "
                         "mounted from %s",
@@ -350,4 +366,64 @@ class MapPack:
             host,
             port,
             pack.get("path"),
+        )
+
+    def _check_mounted(
+        self, carla_client: Any, host: str, port: int, map_name: str
+    ) -> None:
+        """Refuse a server whose *map_name* comes from a mounted pack that is
+        not :attr:`resolved` (:meth:`deploy`).  Every mounted pack providing
+        the map must be the resolved one: the map is loaded by its short
+        name, so with several mounted nothing says whose world CARLA loads.
+        Nothing to check without :attr:`resolved`, or on a server that cannot
+        list its content packs (one that predates them)."""
+        if self.resolved is None or self.resolved.count("/") != 2:
+            return
+        try:
+            packs = list(carla_client.get_content_packs())
+        except Exception:  # noqa: BLE001 -- a server without content packs
+            logger.info(
+                "Cannot list the content packs of %s:%d: not checking that its "
+                "%s comes from %s",
+                host,
+                port,
+                map_name,
+                self.resolved,
+            )
+            return
+        name, _, version = self.resolved.split("/", 2)[2].partition("@")
+        wanted = _short(map_name)
+        providers: list[tuple[str, str]] = []
+        for info in packs:
+            if not getattr(info, "mounted", False):
+                continue
+            maps = [str(m) for m in getattr(info, "maps", None) or []]
+            if any(m == map_name or _short(m) == wanted for m in maps):
+                providers.append(
+                    (str(getattr(info, "name", "")), str(getattr(info, "version", "")))
+                )
+        others = [
+            (n, v) for n, v in providers if n != name or (version and v != version)
+        ]
+        if not others:
+            return
+        mounted = ", ".join(f"{n}@{v}" for n, v in providers)
+        repository = _repository(self.reference)
+        if len(providers) > 1:
+            raise MapPackError(
+                f"The CARLA server at {host}:{port} has {wanted} from "
+                f"{len(providers)} mounted packs ({mounted}), so which world "
+                f"loads is ambiguous, and map.pack={self.reference} resolved to "
+                f"{self.resolved}, whose map files the run reads: restart the "
+                "server, or unmount every pack providing it but "
+                f"{name}@{version or 'any version'}"
+            )
+        other_name, other_version = others[0]
+        raise MapPackError(
+            f"The CARLA server at {host}:{port} has {wanted} from the "
+            f"mounted pack {other_name}@{other_version}, but "
+            f"map.pack={self.reference} resolved to {self.resolved}, whose "
+            "map files the run reads: restart the server (or unmount "
+            f"{other_name}), or set map.pack to the mounted pack "
+            f"({repository}/{other_name}@{other_version})"
         )

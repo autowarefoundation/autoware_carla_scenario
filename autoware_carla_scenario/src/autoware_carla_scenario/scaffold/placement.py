@@ -5,9 +5,8 @@ re-exports every name of it: whether anything is at the target
 (:func:`_occupied`), the plain rename that refuses an occupied one, or the
 replacement that keeps the old package until the new one is in place
 (:func:`_move_into_place`), and the error of a target that already exists
-(:class:`PackageExistsError`). It needs nothing Codon lacks, so the library
-check compiles it from its source (``docs/typecheck.md``); the rendering of the
-templates (jinja2) and the command line stay in ``scaffold.generator``.
+(:class:`PackageExistsError`). The rendering of the templates (jinja2) and the
+command line stay in ``scaffold.generator``.
 """
 
 from __future__ import annotations

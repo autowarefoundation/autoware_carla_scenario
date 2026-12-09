@@ -10,8 +10,8 @@ a batch of routes (:func:`add_buckets`) and put in a cover item's label order
 (:func:`round_buckets`).
 
 Kept apart from :mod:`.route` (which reads each lanelet's attribute values as
-a ``dict[str, Any]`` and hands them to openodd, a Rust extension) so the
-library check compiles it (docs/typecheck.md); :mod:`.route` re-exports it.
+a ``dict[str, Any]`` and hands them to openodd, a Rust extension);
+:mod:`.route` re-exports it.
 """
 
 from __future__ import annotations

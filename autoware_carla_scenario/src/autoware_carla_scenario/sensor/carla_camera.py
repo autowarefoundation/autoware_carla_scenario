@@ -12,9 +12,10 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from ..constants import FIXED_DELTA_SECONDS
 from .base import (
@@ -252,93 +253,10 @@ def configure_camera_blueprint(
 
     # -- Post-processing, exposure, lens: only what the config overrides, and
     # only what this server's camera has (CARLA versions add and drop them)
-    if TYPE_CHECKING:
-        # Codon has no getattr() of a name known only at run time: the
-        # BLUEPRINT_ATTRIBUTES, in their order, spelled out.
+    for name in BLUEPRINT_ATTRIBUTES:
         override_blueprint_attribute(
-            blueprint, "bloom_intensity", cfg.bloom_intensity, cfg.sensor_type
+            blueprint, name, getattr(cfg, name), cfg.sensor_type
         )
-        override_blueprint_attribute(blueprint, "fstop", cfg.fstop, cfg.sensor_type)
-        override_blueprint_attribute(blueprint, "iso", cfg.iso, cfg.sensor_type)
-        override_blueprint_attribute(blueprint, "gamma", cfg.gamma, cfg.sensor_type)
-        override_blueprint_attribute(
-            blueprint, "lens_flare_intensity", cfg.lens_flare_intensity, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "motion_blur_intensity",
-            cfg.motion_blur_intensity,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "motion_blur_max_distortion",
-            cfg.motion_blur_max_distortion,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "motion_blur_min_object_screen_size",
-            cfg.motion_blur_min_object_screen_size,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_mode", cfg.exposure_mode, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "exposure_compensation",
-            cfg.exposure_compensation,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_min_bright", cfg.exposure_min_bright, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_max_bright", cfg.exposure_max_bright, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_speed_up", cfg.exposure_speed_up, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "exposure_speed_down", cfg.exposure_speed_down, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "chromatic_aberration_intensity",
-            cfg.chromatic_aberration_intensity,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "chromatic_aberration_offset",
-            cfg.chromatic_aberration_offset,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(
-            blueprint, "lens_circle_falloff", cfg.lens_circle_falloff, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint,
-            "lens_circle_multiplier",
-            cfg.lens_circle_multiplier,
-            cfg.sensor_type,
-        )
-        override_blueprint_attribute(blueprint, "lens_k", cfg.lens_k, cfg.sensor_type)
-        override_blueprint_attribute(
-            blueprint, "lens_kcube", cfg.lens_kcube, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "lens_x_size", cfg.lens_x_size, cfg.sensor_type
-        )
-        override_blueprint_attribute(
-            blueprint, "lens_y_size", cfg.lens_y_size, cfg.sensor_type
-        )
-    else:
-        for name in BLUEPRINT_ATTRIBUTES:
-            override_blueprint_attribute(
-                blueprint, name, getattr(cfg, name), cfg.sensor_type
-            )
 
 
 class CarlaCameraSensor(CameraSensorBase):
@@ -439,7 +357,7 @@ class CarlaCameraSensor(CameraSensorBase):
 
     def _on_sensor_data(
         self,
-        data: Union["carla.Image", "carla.SensorData"],
+        image: "carla.Image",
         generation: Optional[int] = None,
     ) -> None:
         """The sensor's listener: queues the frame for :meth:`get_image`.
@@ -450,12 +368,8 @@ class CarlaCameraSensor(CameraSensorBase):
         never block: when the queue is full it drops the oldest frame.  Once the
         policy stops calling :meth:`get_image` (a finished scenario), a blocking
         ``put`` would hang that thread for good, and no sensor attached after it
-        would get a frame.  CARLA's
-        Python API, and typesafe_carla's CPython package, call it with the
-        ``carla.Image`` itself.  typesafe_carla's Codon library calls it with
-        the ``carla.SensorData``, which ``as_image()`` turns into the image; the
-        static check sees that branch, and Python, whose ``Image`` has no
-        ``as_image``, never takes it.
+        would get a frame.  typesafe_carla, like CARLA's Python API, calls it
+        with the ``carla.Image`` itself.
 
         *generation* is the one the listener was attached in (``None`` for
         the current one): CARLA may still be inside the callback when
@@ -464,7 +378,6 @@ class CarlaCameraSensor(CameraSensorBase):
         lock :meth:`destroy` moves it on under before draining the queue
         (#2323).
         """
-        image = data.as_image() if hasattr(data, "as_image") else data
         on_frame = self._on_frame
         if on_frame is not None:
             if generation is None or self._current(generation):
@@ -505,9 +418,7 @@ class CarlaCameraSensor(CameraSensorBase):
         ticks, rounded up."""
         return self._interval_ticks
 
-    def latest_image(
-        self, frame: int
-    ) -> Optional[Tuple[int, np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]]]:
+    def latest_image(self, frame: int) -> Optional[Tuple[int, npt.NDArray[np.uint8]]]:
         """The newest frame as of simulator frame *frame*: ``(the frame it was
         rendered on, HxWx3 BGR pixels)``.
 
@@ -567,7 +478,7 @@ class CarlaCameraSensor(CameraSensorBase):
 
     def get_image(
         self,
-    ) -> Optional[np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]]:
+    ) -> Optional[npt.NDArray[np.uint8]]:
         """Return the *newest* captured frame as an HxWx3 BGR NumPy array.
 
         Frames arrive asynchronously into a bounded FIFO, and at the default
@@ -599,13 +510,9 @@ class CarlaCameraSensor(CameraSensorBase):
 
 def _bgr(
     image: "carla.Image",
-) -> np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]:
+) -> npt.NDArray[np.uint8]:
     """*image*'s pixels as an HxWx3 BGR array (CARLA's BGRA, alpha dropped)."""
-    if TYPE_CHECKING:
-        # typesafe_carla's Codon raw_data is a view, and Codon's frombuffer
-        # takes the bytes (a str).
-        array = np.frombuffer(image.raw_data.tobytes(), dtype=np.uint8)
-    else:
-        array = np.frombuffer(image.raw_data, dtype=np.uint8)
+    # raw_data supports the buffer protocol, which its stub does not say.
+    array = np.frombuffer(cast(Any, image.raw_data), dtype=np.uint8)
     array = array.reshape((image.height, image.width, 4))  # BGRA
     return np.ascontiguousarray(array[:, :, :3])  # BGR

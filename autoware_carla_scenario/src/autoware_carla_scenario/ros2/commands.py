@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
+import numpy.typing as npt
 
 from ..driver.geometry import Pose
 from .config import FLOAT32_MAX, CommandSourceConfig
@@ -55,8 +56,8 @@ class EgoState:
 
     stamp_us: int
     pose: Pose
-    linear_velocity: np.ndarray[tuple[int], np.dtype[np.float64]]
-    angular_velocity: np.ndarray[tuple[int], np.dtype[np.float64]]
+    linear_velocity: npt.NDArray[np.float64]
+    angular_velocity: npt.NDArray[np.float64]
     speed_mps: float
     steering_tire_angle_rad: float
     turn_indicators: int = 1
@@ -152,8 +153,6 @@ def command_is_finite(command: Command) -> bool:
     follower, in doubles.  What a ``steer_accel`` command becomes once its
     source's settings apply is checked by :func:`command_is_applicable`.
     """
-    # Each branch names the command as its class: Codon 0.19 reads no
-    # attribute of a union (docs/typecheck.md).
     if isinstance(command, TrajectoryCommand):
         trajectory: TrajectoryCommand = command
         for point in trajectory.points:

@@ -11,10 +11,12 @@ marker, nor a result as one that never ran
 (:func:`~autoware_carla_scenario.gate.evaluate.unrecorded_cases`, #1833).
 
 A sweep planned again into the same directory (``hydra.sweep.dir=`` naming
-it again, as a ``--resume-from`` rerun does to finish an interrupted sweep)
-merges its plan into the one there: a job it runs again is replaced, and the
-jobs of the earlier plan it does not run (those a resume skips) are kept,
-since their outputs are still there to be judged.  Each entry records when
+it again) replaces the plan there.  A ``--resume-from`` rerun, which does so
+to finish an interrupted sweep, keeps the earlier entries of the jobs it
+skips, since their outputs are still there to be judged; every other earlier
+entry goes -- a job the sweep no longer has (a rerun that expands to fewer
+jobs, a new sweep into the same directory) is not part of it, and would
+otherwise count as never run (#3146).  Each entry records when
 it was planned (``"since"``, the plan file's modification time when it was
 written): the outputs an earlier sweep left in the directory of a job that
 the rerun planned but never reached are older than that, and do not count
@@ -23,8 +25,10 @@ as the job's run (#2922).
 Each job's directory is written relative to the plan's when it lies under
 it, so a sweep directory moved or copied whole keeps its plan.  The name
 ends in neither a run output's suffix nor ``_result.json``, and the plan sits
-beside the job directories, not in one: the viewer, which lists a sweep's
-numbered job directories, and the coverage merge do not read it.
+beside the job directories, not in one: neither the coverage merge nor the
+viewer's listing of a sweep's numbered job directories takes it for a case's
+file.  The viewer reads it on purpose, to list a planned job that never
+started as pending (``ui.case_paths.planned_jobs``, #3147).
 
 Hydra's basic sweeper creates its job directories one at a time and has no
 plan: there, only the job running when the sweep died leaves a trace (its
@@ -95,8 +99,6 @@ def _read_entries(path: Path) -> list[dict[str, Any]]:
     if not isinstance(data, dict):
         raise ValueError("not a sweep plan (not a JSON object)")
     schema = data.get("schema")
-    # `str(schema)`: Codon holds the str json.loads() read as a JSON value,
-    # which compares with no str (gate.unrecorded's _recorded_at_stem()).
     if not isinstance(schema, str) or str(schema) != SWEEP_PLAN_SCHEMA:
         raise ValueError(
             f"not a sweep plan (schema {schema!r}, expected {SWEEP_PLAN_SCHEMA!r})"
@@ -116,13 +118,19 @@ def _indented(text: str, indent: str) -> str:
     return "\n".join(indent + line for line in text.split("\n"))
 
 
-def write_sweep_plan(sweep_dir: Path, jobs: list[PlannedJob]) -> Path:
-    """Write the plan of *jobs* into *sweep_dir*, in one rename, merged into
-    the plan already there, and return its path.
+def write_sweep_plan(
+    sweep_dir: Path, jobs: list[PlannedJob], keep: Optional[list[Path]] = None
+) -> Path:
+    """Write the plan of *jobs* into *sweep_dir*, in one rename, and return
+    its path.
 
-    An entry of the earlier plan for a directory among *jobs* is replaced;
-    the others are kept, in their order, before the new ones.  An earlier
-    plan that cannot be read is replaced whole.
+    Of the plan already there, the entries for a directory among *keep* (the
+    job directories a ``--resume-from`` rerun skips) and not among *jobs*
+    are kept, in their order and with their own ``"since"``, before the new
+    ones; every other earlier entry is dropped, so a sweep that is not
+    resuming (*keep* empty, the default) or that now has fewer jobs plans
+    only its own (#3146).  An earlier plan that cannot be read is replaced
+    whole.
     """
     sweep_dir.mkdir(parents=True, exist_ok=True)
     path = sweep_dir / SWEEP_PLAN
@@ -138,14 +146,18 @@ def write_sweep_plan(sweep_dir: Path, jobs: list[PlannedJob]) -> Path:
         else:
             keys.append(key)
             planned.append(listed)
+    kept_dirs: set[str] = set()
+    for job_dir in keep if keep is not None else []:
+        kept_dirs.add(_entry_dir(sweep_dir, job_dir))
     kept: list[str] = []
-    if path.is_file():
+    if kept_dirs and path.is_file():
         try:
             earlier = _read_entries(path)
         except (OSError, ValueError):
             earlier = []
         for job in earlier:
-            if str(job["dir"]) not in keys:
+            key = str(job["dir"])
+            if key in kept_dirs and key not in keys:
                 kept.append(json.dumps(job, indent=2, ensure_ascii=False))
     # Written twice: once to learn when (the file system's clock, which the
     # job's outputs are stamped by), then with that time as each new entry's
@@ -166,9 +178,8 @@ def _write_plan(
     directory of *keys* with its overrides of *planned*, planned *since*
     (no ``"since"`` when ``None``)."""
     # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
-    # member and an entry at a time: the plan's values are of mixed types,
-    # which one dict of them all could not be in Codon (docs/typecheck.md),
-    # as gate.errored's write_case_errored() writes its marker.  Each entry
+    # member and an entry at a time, as gate.errored's write_case_errored()
+    # writes its marker.  Each entry
     # is laid out as the object it is, then indented to where it sits.
     entries: list[str] = []
     for key, listed in zip(keys, planned):

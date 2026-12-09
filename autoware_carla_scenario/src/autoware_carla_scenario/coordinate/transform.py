@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Optional, Union, overload
 
 import typesafe_carla.carla as carla
 import numpy as np
+import numpy.typing as npt
 
 if TYPE_CHECKING:
     import lxml.etree
@@ -471,7 +472,6 @@ def lane_beside(lanelet_id: int, direction: str) -> Optional[int]:
     mm = MapManager.get_instance()
     lanelet = mm.lanelet_map.laneletLayer[lanelet_id]
     graph = mm.routing_graph
-    # One call per side: Codon cannot type a bound method held in a variable.
     if direction == "left":
         beside = graph.left(lanelet)
         if beside is None:
@@ -915,21 +915,21 @@ def _xml_length(road: Road) -> float:
 #: begin in that stack, and each road's arc lengths by its id. A road's arc
 #: lengths never change, and the brute-force search measures every vertex of
 #: the map on every call.
-_REF_LINES: "Optional[tuple[RoadNetwork, list[tuple[str, Road, np.ndarray[tuple[int, int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]]], np.ndarray[tuple[int, int], np.dtype[np.float64]], list[int], dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]]]]" = None
+_REF_LINES: "Optional[tuple[RoadNetwork, list[tuple[str, Road, npt.NDArray[np.float64], npt.NDArray[np.float64]]], npt.NDArray[np.float64], list[int], dict[str, npt.NDArray[np.float64]]]]" = None
 
 
 def _ref_lines(
     network: "RoadNetwork",
-) -> "tuple[RoadNetwork, list[tuple[str, Road, np.ndarray[tuple[int, int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]]], np.ndarray[tuple[int, int], np.dtype[np.float64]], list[int], dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]]]":
+) -> "tuple[RoadNetwork, list[tuple[str, Road, npt.NDArray[np.float64], npt.NDArray[np.float64]]], npt.NDArray[np.float64], list[int], dict[str, npt.NDArray[np.float64]]]":
     """What :data:`_REF_LINES` keeps of *network*, read on first use."""
     global _REF_LINES
 
     kept = _REF_LINES
     if kept is not None and kept[0] is network:
         return kept
-    roads: "list[tuple[str, Road, np.ndarray[tuple[int, int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]]]" = []
+    roads: "list[tuple[str, Road, npt.NDArray[np.float64], npt.NDArray[np.float64]]]" = []
     starts: list[int] = []
-    arcs: "dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]]" = {}
+    arcs: "dict[str, npt.NDArray[np.float64]]" = {}
     count = 0
     for road_id, road in network.road_ids_to_object.items():
         ref_line = road.reference_line
@@ -948,7 +948,7 @@ def _ref_lines(
 
 def _road_arc_lengths(
     network: "RoadNetwork", road_id: str
-) -> "np.ndarray[tuple[int], np.dtype[np.float64]]":
+) -> "npt.NDArray[np.float64]":
     """The arc lengths of road *road_id*'s reference line, kept with
     *network*'s reference lines (computed for one of fewer than two vertices,
     which they leave out)."""
@@ -1177,9 +1177,9 @@ def _beats(
 
 
 def _project_onto_ref_line(
-    ref_line: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    point: np.ndarray[tuple[int], np.dtype[np.float64]],
-    arc_lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ref_line: npt.NDArray[np.float64],
+    point: npt.NDArray[np.float64],
+    arc_lengths: npt.NDArray[np.float64],
 ) -> tuple[int, float, float, float, float]:
     """Project *point* onto *ref_line* at the foot of the perpendicular.
 
@@ -1199,9 +1199,9 @@ def _project_onto_ref_line(
 
 
 def _overshoot_along(
-    ref_line: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    ref_line: npt.NDArray[np.float64],
     nearest_idx: int,
-    point: np.ndarray[tuple[int], np.dtype[np.float64]],
+    point: npt.NDArray[np.float64],
 ) -> float:
     """How far (m) *point* lies past the start or end of *ref_line*.
 
@@ -1338,8 +1338,8 @@ def _project_with_height(
 
 
 def _compute_arc_lengths_2d(
-    points: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+    points: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
     """Compute cumulative arc lengths along a 2D polyline (shape N×2)."""
     deltas = np.diff(points, axis=0)
     seg_lengths = np.linalg.norm(deltas, axis=1)
@@ -1433,8 +1433,8 @@ def _interpolate_at_s(
 
 
 def _heading_at_s(
-    ref_line: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    arc_lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ref_line: npt.NDArray[np.float64],
+    arc_lengths: npt.NDArray[np.float64],
     s: float,
 ) -> float:
     """Return the tangent heading (radians) at arc length s along a 2D polyline.
@@ -1448,8 +1448,8 @@ def _heading_at_s(
 
 
 def _segment_heading(
-    xs: np.ndarray[tuple[int], np.dtype[np.float64]],
-    ys: np.ndarray[tuple[int], np.dtype[np.float64]],
+    xs: npt.NDArray[np.float64],
+    ys: npt.NDArray[np.float64],
     idx: int,
 ) -> float:
     """The direction (rad) of segment *idx* of the polyline ``(xs, ys)``,
@@ -1514,8 +1514,8 @@ def _project_to_centerline(
 
 
 def _foot_on_polyline(
-    xy: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    arc_lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
+    xy: npt.NDArray[np.float64],
+    arc_lengths: npt.NDArray[np.float64],
     x: float,
     y: float,
 ) -> tuple[int, float, float, float, float]:
@@ -1541,10 +1541,10 @@ def _foot_on_polyline(
 
 
 def _foot_on_segments(
-    xy: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    arc_lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
-    deltas: np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    lengths: np.ndarray[tuple[int], np.dtype[np.float64]],
+    xy: npt.NDArray[np.float64],
+    arc_lengths: npt.NDArray[np.float64],
+    deltas: npt.NDArray[np.float64],
+    lengths: npt.NDArray[np.float64],
     x: float,
     y: float,
 ) -> tuple[int, float, float, float, float]:
@@ -1560,7 +1560,7 @@ def _foot_on_segments(
 
     offsets = point - xy[:-1]
     # Fraction of each segment at the foot of the perpendicular, clamped.
-    # (Row-wise dot products written out: Codon's numpy has no einsum.)
+    # (Row-wise dot products written out.)
     dot = offsets[:, 0] * deltas[:, 0] + offsets[:, 1] * deltas[:, 1]
     u = np.clip(dot / np.where(has_length, lengths**2, 1.0), 0.0, 1.0)
     gap_x = offsets[:, 0] - u * deltas[:, 0]
@@ -1594,18 +1594,18 @@ def _foot_on_segments(
 #: vertex to the next road's first is in them too, outside every road's slice.
 _SEGMENTS: Optional[
     tuple[
-        np.ndarray[tuple[int, int], np.dtype[np.float64]],
-        np.ndarray[tuple[int, int], np.dtype[np.float64]],
-        np.ndarray[tuple[int], np.dtype[np.float64]],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
     ]
 ] = None
 
 
 def _segments(
-    stacked: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    stacked: npt.NDArray[np.float64],
 ) -> tuple[
-    np.ndarray[tuple[int, int], np.dtype[np.float64]],
-    np.ndarray[tuple[int], np.dtype[np.float64]],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
 ]:
     """What :data:`_SEGMENTS` keeps of *stacked*, computed on first use."""
     global _SEGMENTS
@@ -1658,8 +1658,7 @@ def _lane_offset_at_s(road: Road, s: float) -> float:
     lanes_xml = road.road_xml.find("lanes")
     if lanes_xml is None:
         return 0.0
-    # The last record starting at or before s, if any: counted rather than
-    # held in a local that starts as None, which Codon cannot type.
+    # The last record starting at or before s, if any, found by counting.
     offsets = lanes_xml.findall("laneOffset")
     started = 0
     for elem in offsets:

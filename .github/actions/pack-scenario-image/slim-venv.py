@@ -4,10 +4,11 @@
 Two passes, both aimed at third-party manylinux wheels rather than at anything
 this repository controls:
 
-* delete what only a test runner, compiler or type checker reads -- byte-code
-  caches, vendored test suites, C headers, Cython sources and type stubs --
-  except the type checker the image runs itself: mypy reads the standard
-  library's stubs from its bundled typeshed (:data:`PRUNE_KEEP_TREES`);
+* delete what only a test runner or compiler reads -- byte-code caches,
+  vendored test suites, C headers and Cython sources.  Type stubs stay: the
+  image runs the scenario check, whose ty reads every ``.pyi`` in the
+  virtualenv (some packages ship their API only as stubs) and whose mypy reads
+  the standard library from its bundled typeshed (:data:`PRUNE_KEEP_TREES`);
 * run ``strip --strip-unneeded`` over the bundled shared objects, which the
   wheels for scipy, numpy and OpenCV ship unstripped.
 
@@ -41,8 +42,16 @@ from pathlib import Path
 
 #: Directories that only a test runner, compiler or type checker reads.
 PRUNE_DIRS = frozenset({"__pycache__", "tests", "include"})
-#: Files in the same category.
-PRUNE_SUFFIXES = (".pyi", ".pyx", ".pxd", ".a")
+#: Files that only a compiler reads.  Not ``.pyi``: the image runs the scenario
+#: check, and ty resolves imports from stubs.  simple-lanelet2 ships
+#: ``lanelet2.core``, ``lanelet2.geometry`` and the rest only as ``.pyi``
+#: beside its extension module, and OpenCV's API is only in
+#: ``cv2/__init__.pyi`` -- without them ``import lanelet2.geometry`` is
+#: ``import-not-found`` and the runner refuses the built-in ``cut_in`` (#3139).
+#: Nor only the stub-only ones: where a ``.pyi`` sits beside a ``.py``, ty reads
+#: the stub, not the source (numpy's), so dropping it would change what the
+#: check reports.  All of them together are a few MB.
+PRUNE_SUFFIXES = (".pyx", ".pxd", ".a")
 #: Files inside a pruned directory that run-time code imports, relative to
 #: site-packages.  numpy 2 moved part of ``numpy.testing`` into its own test
 #: suite -- ``numpy/testing/_private/utils.py`` imports ``pd_NA`` from
@@ -51,11 +60,12 @@ PRUNE_SUFFIXES = (".pyi", ".pyx", ".pxd", ".a")
 #: ``__init__.py``; the one file is enough for the import to resolve.
 PRUNE_KEEP = frozenset({"numpy/_core/tests/_natype.py"})
 #: Directories, relative to site-packages, that neither pass touches.  The
-#: image runs mypy (the scenario check's None check), and mypy reads the
-#: standard library from the typeshed it bundles -- ``.pyi`` stubs plus the
-#: ``stdlib/VERSIONS`` table.  Without the stubs every mypy run stops with
-#: "Failed to find builtin module 'typing', perhaps typeshed is broken?", which
-#: the check reports as skipped rather than failed (#1542).
+#: image runs mypy (the scenario check's always-false comparisons and failing
+#: ``%`` formats), and mypy reads the standard library from the typeshed it
+#: bundles -- ``.pyi`` stubs plus the ``stdlib/VERSIONS`` table.  Without the
+#: stubs every mypy run stops with "Failed to find builtin module 'typing',
+#: perhaps typeshed is broken?", which the check reports only as a warning
+#: rather than a failure (#1542, #3136).
 PRUNE_KEEP_TREES = frozenset({"mypy/typeshed"})
 #: The page sizes a Linux kernel maps segments at, smallest first: x86-64 has
 #: 4 KiB pages, while an aarch64 kernel may be built for 4, 16 or 64 KiB, and

@@ -311,8 +311,7 @@ def _snap_opendrive_via_waypoint_xodr(
     ``s`` -- the ray starts from the OpenDRIVE map's own height at the pose
     instead, so the pose is still put on the ground (#2545).
     """
-    # Here rather than at the top, as below: map_manager imports pyxodr, whose
-    # Codon model imports this package's coordinate back (scenario-check --library).
+    # Imported here rather than at the top, as elsewhere in this module.
     from .map_manager import run_carla_map  # noqa: PLC0415
 
     from .transform import to_carla_world  # noqa: PLC0415

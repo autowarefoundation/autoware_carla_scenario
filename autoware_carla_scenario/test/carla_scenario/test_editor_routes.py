@@ -28,6 +28,8 @@ from autoware_carla_scenario.authoring.models import (
     AUTO_MODEL,
     ActionNode,
     ConditionNode,
+    DocumentParameter,
+    DocumentSweep,
     Entity,
     EntitySize,
     ScenarioDocument,
@@ -46,9 +48,9 @@ from autoware_carla_scenario.editor.service import EditorError, EditorService
 T = TypeVar("T")
 
 #: How long a test waits on another thread before it calls that a hang. It
-#: bounds a hang and nothing else: on a loaded machine (a full ``-n auto`` run
-#: beside a Codon build) the thread it waits for can take tens of seconds to be
-#: scheduled, which must not fail the test.
+#: bounds a hang and nothing else: on a loaded machine (a full ``-n auto``
+#: run) the thread it waits for can take tens of seconds to be scheduled,
+#: which must not fail the test.
 _HANG_S = 120.0
 
 
@@ -1941,6 +1943,11 @@ class TestScenarioMetadata:
             "segments: [{kind: junction, turn: " + "9" * 5000 + "}]",
             # Not a date, though it reads as one: also a ValueError.
             "segments: 2001-13-45",
+            # An explicit tag its value does not fit: a KeyError, an
+            # IndexError and an AttributeError in PyYAML (#3112).
+            "segments: []\nseed: !!bool maybe",
+            "segments: []\nseed: !!int",
+            "segments: []\nseed: !!timestamp foo",
         ],
     )
     def test_a_route_yaml_python_cannot_build_is_reported_not_stored(
@@ -1969,6 +1976,29 @@ class TestScenarioMetadata:
             store.get(draft_id)
         assert client.get(f"/draft/{draft_id}").status_code == 404
         assert client.get("/").status_code == 200
+
+    def test_a_badly_tagged_draft_file_hides_no_other_draft(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        other = (
+            client.post(
+                "/new",
+                data={"kind": "cut_in", "title": "Other"},
+                follow_redirects=False,
+            )
+            .headers["location"]
+            .rsplit("/", 1)[-1]
+        )
+        path = store.path_for(draft_id)
+        path.write_text(
+            "notes: !!bool maybe\n" + path.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        assert client.get(f"/draft/{draft_id}").status_code == 404
+        index = client.get("/")
+        assert index.status_code == 200
+        assert other in index.text
+        assert draft_id not in index.text
 
     def test_an_invalid_value_a_model_refuses_is_reported(
         self,
@@ -2496,6 +2526,7 @@ class TestEnvironmentTrack:
             "construction_zone",
             "despawn",
             "environment",
+            "replay_traffic",
             "spawn",
             "traffic_signal",
             "traffic_parameters",
@@ -4595,6 +4626,75 @@ class TestTheJunctionEditor:
             (9999, "off")
         ]
 
+    def test_a_state_of_an_undeclared_group_survives_the_form(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A group the map does not declare is not shown, so it is kept (#3159).
+
+        It used to be dropped by any edit of the phase -- its name or its
+        duration -- because only the declared groups were rebuilt and only the
+        groupless states were carried over.
+        """
+        from autoware_carla_scenario.authoring.models import SignalStateRef
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+
+        draft = _draft(store, draft_id)
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states[0:0] = [SignalStateRef(group="south", state="yellow")]
+        phase.states.append(
+            SignalStateRef(lanelet2_regulatory_element_id=42, state="red")
+        )
+        phase.states.append(SignalStateRef(group="west", state="green"))
+        store.save(draft)
+
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "12", "state_ns": "green"},
+        )
+
+        phase = self._map(store, draft_id).traffic_signal_controllers[0].phases[0]
+        assert phase.duration_seconds == 12.0
+        assert [
+            (s.group, s.lanelet2_regulatory_element_id, s.state) for s in phase.states
+        ] == [
+            ("ns", None, "green"),
+            ("south", None, "yellow"),
+            (None, 42, "red"),
+            ("west", None, "green"),
+        ]
+
+    def test_the_panel_names_the_undeclared_groups_it_keeps(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """The form keeps them (#3159), so the panel says they are there.
+
+        Names match exactly, as everywhere else: ``South`` is not ``south``.
+        """
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(
+            store, draft_id, ns="green", south="yellow", west="red", South="red"
+        )
+
+        body = client.get(f"/draft/{draft_id}/inspector/environment").text
+        text = " ".join(re.sub(r"<[^>]+>", " ", body).split())
+        assert (
+            "Also sets groups south, west, South, which map.signal_groups does not "
+            "declare. Left untouched by this form."
+        ) in text
+
+    def test_the_panel_has_no_undeclared_group_note_when_all_are_declared(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        self._groups(client, draft_id, "ns", "ew")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(store, draft_id, ns="green", ew="red")
+
+        body = client.get(f"/draft/{draft_id}/inspector/environment").text
+        assert "map.signal_groups does not declare" not in body
+
     def test_moving_a_phase_reorders_the_cycle(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:
@@ -4705,6 +4805,241 @@ class TestTheJunctionEditor:
 
         assert "There is already a signal group called &#39;ew&#39;" in response.text
         assert self._map(store, draft_id).model_dump() == before
+
+    def test_renaming_onto_a_name_a_phase_already_sets_is_refused(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """The carry would leave the phase setting one group twice (#3160).
+
+        ``south`` is not declared, so the taken-name check let it through, and
+        the next edit of the phase kept only one of the two colours.
+        """
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(store, draft_id, ns="green", south="yellow")
+        before = self._map(store, draft_id).model_dump()
+
+        response = client.post(
+            f"/draft/{draft_id}/signal-group/0",
+            data={"name": "south", "lanelet2_regulatory_element_ids": "1330"},
+        )
+
+        assert (
+            "Phase &#39;phase_1&#39; of &#39;junction_1&#39; already sets signal "
+            "group &#39;south&#39;; renaming &#39;ns&#39; to it would set it twice."
+        ) in response.text
+        assert self._map(store, draft_id).model_dump() == before
+
+    def test_renaming_onto_a_name_only_phases_use_declares_it(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A phase that does not set the old name has nothing to double.
+
+        Renaming a fresh group onto a name the phases already use is how that
+        group gets declared, so it must stay allowed, and its colour with it.
+        """
+        self._groups(client, draft_id, "ns", "ew")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(store, draft_id, ns="green", south="yellow")
+
+        client.post(
+            f"/draft/{draft_id}/signal-group/1",
+            data={"name": "south", "lanelet2_regulatory_element_ids": "1331"},
+        )
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "9"},
+        )
+
+        signal_map = self._map(store, draft_id)
+        assert [g.name for g in signal_map.signal_groups] == ["ns", "south"]
+        phase = signal_map.traffic_signal_controllers[0].phases[0]
+        assert [(s.group, s.state) for s in phase.states] == [
+            ("ns", "green"),
+            ("south", "yellow"),
+        ]
+
+    def test_a_hand_written_doubled_state_survives_the_phase_form(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A declared group set twice is the validator's to report (#3160).
+
+        The form shows the last of the two, so that is the one it sets; the
+        other is kept ahead of it rather than merged away unseen.
+        """
+        from autoware_carla_scenario.authoring.models import SignalStateRef
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [
+            SignalStateRef(group="ns", state="green"),
+            SignalStateRef(group="ns", state="yellow"),
+        ]
+        store.save(draft)
+
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "9", "state_ns": "red"},
+        )
+
+        phase = self._map(store, draft_id).traffic_signal_controllers[0].phases[0]
+        assert [(s.group, s.state) for s in phase.states] == [
+            ("ns", "green"),
+            ("ns", "red"),
+        ]
+        ns = self._colour_select(client, draft_id, "ns")
+        assert re.search(r'<option value="red"\s+selected>', ns)
+
+    def test_a_blank_group_name_does_not_break_the_phase_form(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A blank group is declarable, and a bare state may carry it as "".
+
+        The doubled-state check must not look such a state up among the named
+        ones (#3160 review): the post used to raise ``KeyError: ''``.
+        """
+        from autoware_carla_scenario.authoring.models import (
+            SignalGroupRef,
+            SignalStateRef,
+        )
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        draft.document.map.signal_groups.insert(0, SignalGroupRef(name=""))
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [
+            SignalStateRef(group="", lanelet2_regulatory_element_id=5, state="green"),
+            SignalStateRef(group="ns", state="red"),
+        ]
+        store.save(draft)
+
+        response = client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "9", "state_ns": "yellow"},
+        )
+
+        assert response.status_code == 200
+        phase = self._map(store, draft_id).traffic_signal_controllers[0].phases[0]
+        assert phase.duration_seconds == 9.0
+        bare = [s for s in phase.states if s.lanelet2_regulatory_element_id == 5]
+        assert [(s.group, s.state) for s in bare] == [("", "green")]
+        assert [(s.group, s.state) for s in phase.states if s.group == "ns"] == [
+            ("ns", "yellow")
+        ]
+
+    def test_a_rename_is_refused_by_a_phase_of_another_controller(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Every controller's phases are checked, not only the first's (#3160)."""
+        from autoware_carla_scenario.authoring.models import SignalStateRef
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        first, second = draft.document.map.traffic_signal_controllers
+        first.phases[0].states = [SignalStateRef(group="ns", state="green")]
+        second.phases[0].states = [
+            SignalStateRef(group="ns", state="red"),
+            SignalStateRef(group="south", state="yellow"),
+        ]
+        store.save(draft)
+        before = self._map(store, draft_id).model_dump()
+
+        response = client.post(
+            f"/draft/{draft_id}/signal-group/0",
+            data={"name": "south", "lanelet2_regulatory_element_ids": "1330"},
+        )
+
+        assert (
+            "Phase &#39;phase_1&#39; of &#39;junction_2&#39; already sets signal "
+            "group &#39;south&#39;; renaming &#39;ns&#39; to it would set it twice."
+        ) in response.text
+        assert self._map(store, draft_id).model_dump() == before
+
+    @staticmethod
+    def _edit_three_times(
+        client: TestClient, store: DraftStore, draft_id: str
+    ) -> "list[list[tuple[Any, Any, str]]]":
+        """Post the first phase's form three times; return its states after each."""
+        seen = []
+        for _ in range(3):
+            response = client.post(
+                f"/draft/{draft_id}/signal-controller/0/phase/0",
+                data={"name": "phase_1", "duration_seconds": "9"},
+            )
+            assert response.status_code == 200
+            phase = (
+                _document(store, draft_id).map.traffic_signal_controllers[0].phases[0]
+            )
+            seen.append(
+                [
+                    (s.group, s.lanelet2_regulatory_element_id, s.state)
+                    for s in phase.states
+                ]
+            )
+        return seen
+
+    def test_a_name_declared_twice_does_not_grow_the_phase(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Each edit rebuilt one state per group, so two ``ns`` gave two (#3160).
+
+        The next edit then kept the extra one as a doubled state and rebuilt
+        two more: the phase grew by one state per edit.
+        """
+        from autoware_carla_scenario.authoring.models import (
+            SignalGroupRef,
+            SignalStateRef,
+        )
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        draft.document.map.signal_groups.append(SignalGroupRef(name="ns"))
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [SignalStateRef(group="ns", state="green")]
+        store.save(draft)
+
+        first, _, third = self._edit_three_times(client, store, draft_id)
+
+        assert first == third == [("ns", None, "green")]
+
+    def test_a_blank_declared_group_does_not_grow_the_phase(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A blank group's states are kept as written, so it is not rebuilt.
+
+        It was, as one more ``("", red)`` per edit on top of the kept ones.
+        """
+        from autoware_carla_scenario.authoring.models import (
+            SignalGroupRef,
+            SignalStateRef,
+        )
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        draft.document.map.signal_groups.insert(0, SignalGroupRef(name=""))
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [
+            SignalStateRef(group="", state="green"),
+            SignalStateRef(group="ns", state="red"),
+        ]
+        store.save(draft)
+
+        first, _, third = self._edit_three_times(client, store, draft_id)
+
+        assert first == third
+        assert sorted(first, key=str) == sorted(
+            [("", None, "green"), ("ns", None, "red")], key=str
+        )
+        body = client.get(f"/draft/{draft_id}/inspector/environment")
+        assert body.status_code == 200
+        assert 'name="state_ns"' in body.text
 
     def test_renaming_a_group_to_its_own_name_is_no_rename(
         self, client: TestClient, store: DraftStore, draft_id: str
@@ -6738,6 +7073,88 @@ class TestAMapPathNoFileCanHave:
         assert getattr(_document(store, draft_id).map, field) is None
 
 
+def _name_not_utf8(directory: Path, name: bytes) -> Path:
+    """*directory*/*name*, a name that is not UTF-8, as Python reads it: with
+    its bytes that are no UTF-8 as lone surrogates (``os.fsdecode``)."""
+    return Path(os.fsdecode(os.fsencode(directory) + b"/" + name))
+
+
+class TestAFileNameNotUtf8IsShownReplaced:
+    """A file name that is not UTF-8 is shown with U+FFFD, not a 500 (#2767).
+
+    The viewer was fixed for it; the editor rendered such a name (the drafts
+    directory, a map's file) into a page Starlette could not encode, and
+    offered the map's ``.osm`` under a name it could not quote.  Only what is
+    shown is replaced: the path stays as read, so the file is still found.
+    """
+
+    def test_a_drafts_directory_not_utf8(
+        self, tmp_path: Path, at_repo_root: Path
+    ) -> None:
+        drafts = _name_not_utf8(tmp_path, b"brouillons_\xe9")
+        try:
+            drafts.mkdir()
+        except (OSError, UnicodeEncodeError):
+            pytest.skip("the file system refuses a file name that is not UTF-8")
+        client = TestClient(
+            create_app(draft_dir=drafts, export_dir=tmp_path / "packages"),
+            base_url="http://127.0.0.1",
+        )
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "brouillons_\ufffd" in html.unescape(page.text)
+        made = client.post(
+            "/new", data={"kind": "cut_in", "title": "Cut in"}, follow_redirects=False
+        )
+        assert made.status_code == 303
+        draft_id = made.headers["location"].rsplit("/", 1)[-1]
+        assert client.get(f"/draft/{draft_id}").status_code == 200
+        saved = client.post(f"/draft/{draft_id}/save", data={"title": "Saved"})
+        assert saved.status_code == 200
+        message = html.unescape(saved.text)
+        assert "Draft saved to" in message
+        assert "brouillons_\ufffd" in message
+        # The draft is written where the directory is, as its name was read.
+        assert _document(DraftStore(drafts), draft_id).title == "Saved"
+        assert client.get("/").status_code == 200
+
+    def test_a_map_file_not_utf8(
+        self,
+        client: TestClient,
+        store: DraftStore,
+        draft_id: str,
+        tmp_path: Path,
+        at_repo_root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from autoware_carla_scenario.editor import map_preview
+
+        map_dir = tmp_path / "maps" / "mymap"
+        map_dir.mkdir(parents=True)
+        osm = _name_not_utf8(map_dir, b"carte_\xe9.osm")
+        content = (at_repo_root / "data" / "nishishinjuku.osm").read_bytes()
+        try:
+            osm.write_bytes(content)
+        except (OSError, UnicodeEncodeError):
+            pytest.skip("the file system refuses a file name that is not UTF-8")
+        monkeypatch.setenv(map_preview.MAP_ROOTS_ENV, str(tmp_path / "maps"))
+        draft = _draft(store, draft_id)
+        draft.document.map.directory = str(map_dir)
+        draft.document.map.lanelet2_path = None
+        draft.document.map.xodr_path = None
+        draft.document.map.source = None
+        store.save(draft)
+
+        page = client.get(f"/draft/{draft_id}")
+        assert page.status_code == 200
+        assert "carte_\ufffd.osm" in html.unescape(page.text)
+        assert client.get(f"/draft/{draft_id}/inspector/scenario").status_code == 200
+        served = client.get(f"/draft/{draft_id}/map.osm")
+        assert served.status_code == 200
+        assert served.content == content
+        assert "carte_%EF%BF%BD.osm" in served.headers["content-disposition"]
+
+
 class TestAnEditThatChangesNothingKeepsTheRevision:
     """An edit that leaves the draft as it was saves nothing (#2759).
 
@@ -6944,6 +7361,137 @@ class TestAnEditThatChangesNothingKeepsTheRevision:
         assert response.status_code == 200
         assert _action(store, draft_id, action.id).params["route_junction"] is None
         assert _draft(store, draft_id).revision == before
+
+    @staticmethod
+    def _scenario_form(client: TestClient, draft_id: str, field: str) -> dict[str, Any]:
+        """What the one Scenario inspector form holding *field* posts as
+        rendered; the panel has several forms posting to the same URL."""
+        target = f"/draft/{draft_id}/scenario"
+        page = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        chunks = [
+            "<form" + chunk.split("</form>")[0] + "</form>"
+            for chunk in page.split("<form")[1:]
+            if f'name="{field}"' in chunk.split("</form>")[0]
+        ]
+        assert len(chunks) == 1, f"{len(chunks)} Scenario forms hold {field}"
+        form = _FormPost(target)
+        form.feed(chunks[0])
+        assert form.found, f"the form holding {field} posts elsewhere"
+        return form.data
+
+    @pytest.mark.parametrize(
+        "sweep",
+        [
+            pytest.param(
+                {
+                    "constraints": {
+                        "speed_kmh": [{"type": "values", "values": [20, 30, 40]}]
+                    }
+                },
+                id="values",
+            ),
+            pytest.param(
+                {
+                    "constraints": {
+                        "speed_kmh": [{"type": "uniform", "low": 20, "high": 40}]
+                    },
+                    "samples": 5,
+                },
+                id="uniform",
+            ),
+            pytest.param(
+                {
+                    "constraints": {
+                        "speed_kmh": [
+                            {
+                                "type": "normal",
+                                "mean": 30,
+                                "std": 5,
+                                "low": 10,
+                                "high": 50,
+                            }
+                        ]
+                    },
+                    "samples": 7,
+                    "seed": 3,
+                },
+                id="normal",
+            ),
+        ],
+    )
+    def test_the_sweep_form_posted_unchanged_keeps_whole_numbers(
+        self,
+        client: TestClient,
+        store: DraftStore,
+        draft_id: str,
+        sweep: dict[str, Any],
+    ) -> None:
+        """The tables post every number back as a float; a sweep whose file
+        says ``20`` was rewritten as ``20.0`` and saved (#3126)."""
+        draft = _draft(store, draft_id)
+        draft.document.parameters = [
+            DocumentParameter(name="speed_kmh", default=30, min=0, max=120)
+        ]
+        draft.document.sweep = DocumentSweep.model_validate(sweep)
+        store.save(draft)
+        before = _draft(store, draft_id)
+        content = EditorService.content(before)
+        form = self._scenario_form(client, draft_id, "sweep_form")
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        after = _draft(store, draft_id)
+        assert after.revision == before.revision
+        assert EditorService.content(after) == content
+        assert after.document.to_yaml_dict()["sweep"] == sweep
+
+        # A value changed in the same form is still saved.
+        if sweep["constraints"]["speed_kmh"][0]["type"] == "values":
+            form["sweep_grid.0.values"] = "20, 30, 50"
+        else:
+            form["sweep_grid.0.high"] = "45"
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        changed = _draft(store, draft_id)
+        assert changed.revision == before.revision + 1
+        (item,) = changed.document.to_yaml_dict()["sweep"]["constraints"]["speed_kmh"]
+        if item["type"] == "values":
+            assert item["values"] == [20, 30, 50]
+        else:
+            assert item["high"] == 45
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            pytest.param("A block scalar.\n", id="trailing-newline"),
+            pytest.param("Two\nlines", id="crlf"),
+            pytest.param("  padded  ", id="padded"),
+        ],
+    )
+    def test_the_scenario_form_posted_unchanged_keeps_the_description(
+        self, client: TestClient, store: DraftStore, draft_id: str, description: str
+    ) -> None:
+        """The field posts the description stripped, and a browser posts a
+        textarea's line breaks as CRLF: neither is an edit (#3126)."""
+        draft = _draft(store, draft_id)
+        draft.document.description = description
+        store.save(draft)
+        before = _draft(store, draft_id)
+        content = EditorService.content(before)
+        form = self._scenario_form(client, draft_id, "description")
+        # What a browser sends: CRLF line breaks, no surrounding whitespace
+        # once the author's own is trimmed by the field.
+        form["description"] = form["description"].replace("\n", "\r\n")
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        after = _draft(store, draft_id)
+        assert after.revision == before.revision
+        assert EditorService.content(after) == content
+
+        form["description"] = "Rewritten\r\nby hand"
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        assert _document(store, draft_id).description == "Rewritten\nby hand"
+        assert _draft(store, draft_id).revision == before.revision + 1
 
     def test_an_edit_that_changes_something_still_saves(
         self, client: TestClient, store: DraftStore, draft_id: str

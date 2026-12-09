@@ -6,8 +6,7 @@ case's ``scenario.route.case_count``, rewritten to the number of route cases
 and the document parameters drawn for it, named under
 :data:`DRAWN_PARAMS_KEY`.  The cases are given as their overrides and the key
 document parameters are under as text, so nothing here reads a sweep, the
-map or a config, and the library check compiles it (docs/typecheck.md);
-:mod:`.expand` lays the cases out and uses it.
+map or a config; :mod:`.expand` lays the cases out and uses it.
 """
 
 from __future__ import annotations
@@ -36,8 +35,7 @@ DRAWN_PARAMS_KEY = "scenario.route.drawn_params"
 def route_case_key(overrides: Sequence[str]) -> str:
     """One text that tells *overrides* apart from every other sequence of
     overrides: each override after its length and a colon.  A route case's
-    key in :func:`route_case_of`'s index (a text, where a tuple of any
-    length is not a key Codon can hold)."""
+    key in :func:`route_case_of`'s index."""
     parts: List[str] = []
     for override in overrides:
         parts.append(f"{len(override)}:{override}")

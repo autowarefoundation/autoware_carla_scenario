@@ -70,9 +70,11 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    cast,
 )
 
 import numpy as np
+import numpy.typing as npt
 
 from ..canvas import use_canvas
 from ..constants import FIXED_DELTA_SECONDS
@@ -82,7 +84,7 @@ from .config import DeviceSpec, HilsConfig, MessageSpec, SensorSpec, StepSpec
 from .link import Event, RunnerLink
 from .sensor_spec import check_lidar_tick
 
-# Re-exported: the cuts' sides and what they stop together are the checked
+# Re-exported: the cuts' sides and what they stop together are
 # .cuts' (#2386).
 from .cuts import _DIRECTION_SIDES as _DIRECTION_SIDES
 from .cuts import _SIDES as _SIDES
@@ -616,7 +618,12 @@ class _SensorDevice:
                 )
                 self._arcs[self._next_arc] = arc
                 self._next_arc += 1
-            revolution = self._revolution.add(timestamp, points)
+            # Tagged with their arc the points are float64: the revolution
+            # keeps the rows as they come, whatever their float type.
+            revolution = self._revolution.add(
+                timestamp,
+                cast("npt.NDArray[np.float32]", points),
+            )
             if revolution is None:
                 return None
             fields: Dict[str, Any]
@@ -667,7 +674,8 @@ class _SensorDevice:
             arcs = [self._arcs[int(k)] for k in known]
             measured = np.array([a[0] for a in arcs])[index]
             motion = np.array([a[1] for a in arcs])[index]
-            period = self._revolution.period  # type: ignore[union-attr]
+            # Set: the revolution being spun came from it, under the same lock.
+            period = cast(LidarRevolution, self._revolution).period
             rays = ray_times(revolution, period)
             # The start that centres the rays' times on the measuring times,
             # kept on the sensor's period.

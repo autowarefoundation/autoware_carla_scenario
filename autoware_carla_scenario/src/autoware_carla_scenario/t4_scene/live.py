@@ -40,14 +40,13 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Optional, Sequence
+from typing import IO, Any, Optional, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
 
 from ..coordinate.projection import LOCAL_XY
 from ..perception_fault import perception_faults
-from ..t4_settings import t4_lidar_points
 from ..trajectory_recorder import TrajectoryRecorder
 from ._proto import t4_scene_pb2 as pb
 from .convert import (
@@ -66,6 +65,11 @@ from .convert import (
     log_to_scene,
     map_of,
 )
+
+# The level rig's rotations and the LiDAR sweep in T4's layout are
+# t4_scene._live_geometry's, re-exported here under their old names.
+from ._live_geometry import _t4_points as _t4_points
+from ._live_geometry import _yaw_rotations as _yaw_rotations
 from .grid import checked_max_distance, step_frames
 from .route import RouteGraph
 
@@ -124,7 +128,8 @@ class _LiveRecorder(TrajectoryRecorder):
         self._log = log
 
     def _open(self) -> IO[bytes]:
-        return _Discard()  # type: ignore[return-value]
+        # Written to only, as a file is.
+        return cast(IO[bytes], _Discard())
 
     def _discard_unstarted(self) -> None:
         """Nothing: no file was opened, and :attr:`path` is ``os.devnull``,
@@ -500,20 +505,6 @@ class LiveT4Scene:
             ego.shape.wheel_base = float(self.wheel_base_m)
 
 
-def _yaw_rotations(poses: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-    """(N, 3, 3) rotations about z by the yaw of each of (N, 4, 4) *poses*:
-    the level rig's axes in the scene's, the pitch and roll left out."""
-    yaw = np.arctan2(poses[:, 1, 0], poses[:, 0, 0])
-    cos, sin = np.cos(yaw), np.sin(yaw)
-    rotations = np.zeros((len(poses), 3, 3))
-    rotations[:, 0, 0] = cos
-    rotations[:, 0, 1] = -sin
-    rotations[:, 1, 0] = sin
-    rotations[:, 1, 1] = cos
-    rotations[:, 2, 2] = 1.0
-    return rotations
-
-
 def _ego_z(ego: pb.EgoSequence) -> float:
     """The map-frame elevation of the ego's ``base_link`` on the latest row it
     is on, from its ``poses_3d``; ``0`` when it is on none."""
@@ -570,14 +561,3 @@ def _manager_map() -> Optional[_Map]:
     return loaded._replace(
         digest=loaded.resource.sha256, route=RouteGraph.of(lanelet_map, owned=False)
     )
-
-
-def _t4_points(points: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
-    """``[N, 4]`` ``base_link``-frame x, y, z, intensity in ``[0, 1]`` as T4's ``[N, 5]``:
-    intensity on the 0-255 scale, as the T4 dataset's sweeps
-    (:func:`~autoware_carla_scenario.t4_settings.t4_lidar_points`), the fifth
-    (source-defined) column zero."""
-    scaled = t4_lidar_points(points)
-    out = np.zeros((len(scaled), 5), dtype=np.float32)
-    out[:, :4] = scaled
-    return out

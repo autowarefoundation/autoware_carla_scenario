@@ -12,8 +12,7 @@ handshake -- the stack drives -- and
 :class:`~autoware_carla_scenario.entity.autoware_entity.AutowareEgoEntity` is the
 Autoware stack on top of it; an ego the framework drives itself, such as
 :class:`~autoware_carla_scenario.entity.carla_driver_entity.CarlaDriverEntity`,
-holds one alongside its own loop.  It is held rather than inherited because the
-static check takes single inheritance only (docs/typecheck.md).
+holds one alongside its own loop.
 
 What the handshake does around the bridge:
 
@@ -51,11 +50,22 @@ if TYPE_CHECKING:
     from ..autoware_stack.launcher import AutowareLauncher
     from ..coordinate import GroundProjectionConfig, Lanelet2Pose
 
-from ..autoware_bridge.base import AutowareBridgeConfig, BridgePose, Vector3
+from ..autoware_bridge.base import (
+    AutowareBridgeConfig,
+    BridgePose,
+    LocalizationReport,
+    Vector3,
+)
 from ..constants import EGO_ROLE_NAME
 from ..coordinate.poses import CarlaWorldPose
-from ..coordinate.transform import to_map_frame
+from ..coordinate.map_manager import MapManager
+from ..coordinate.transform import map_xy_to_carla, to_map_frame
 from ..ego_base_link import clear_ego_base_link, set_ego_base_link
+from ..ego_localization import (
+    LocalizationEstimate,
+    clear_ego_localization,
+    publish_ego_localization,
+)
 from ..utils.turn_indicator import show_autoware_command
 from .externally_driven import ExternallyDrivenEgo
 
@@ -158,11 +168,7 @@ class BridgeHandshake:
         #: Whether the booting stack's first ask for the mission was logged.
         self._mission_taken_logged: bool = False
         self._base_link_offset_m: float = 0.0
-        if TYPE_CHECKING:
-            # The node's parameters are a `Mapping[str, Any]`, which Codon
-            # cannot express (typecheck/library.py: UNCALLED).
-            pass
-        elif launcher is not None:
+        if launcher is not None:
             from ..autoware_stack.bridge_node import (  # noqa: PLC0415 - wanted only with a launcher
                 launcher_bridge_parameters,
                 liveness_timeout_problem,
@@ -330,8 +336,6 @@ class BridgeHandshake:
 
         snapped_waypoints = [_snap(pose, "Routing via") for pose in waypoints]
         snapped_goal = _snap(goal, "Routing to")
-        # An if statement, not a conditional expression: Codon narrows no
-        # Optional, and unwraps one assigned to an annotated local.
         initial: Optional["BridgePose"] = None
         if initial_pose is not None:
             known: CarlaWorldPose = initial_pose
@@ -430,15 +434,8 @@ class BridgeHandshake:
         # Waypoints only when there are some, so a bridge implementing the
         # two-argument configure() it was written against keeps working for
         # every mission that names none.
-        # Codon calls configure(), which bridges override, through a dispatch
-        # thunk, which fills in no default and does not wrap a list in the
-        # Optional it takes (docs/typecheck.md): the check passes an Optional.
         if waypoint_poses:
-            waypoints: Optional[list["BridgePose"]] = waypoint_poses
-            self._bridge.configure(initial_pose, goal_pose, waypoints)
-        elif TYPE_CHECKING:
-            no_waypoints: Optional[list["BridgePose"]] = None
-            self._bridge.configure(initial_pose, goal_pose, no_waypoints)
+            self._bridge.configure(initial_pose, goal_pose, waypoint_poses)
         else:
             self._bridge.configure(initial_pose, goal_pose)
         self._configured = True
@@ -454,7 +451,7 @@ class BridgeHandshake:
         """
         offset = self._base_link_offset_m
         goal_pose = goal.moved_forward(offset)
-        # An Optional, as configure()'s is, for Codon's dispatch thunk (see start()).
+        # An Optional, as configure()'s is (see start()).
         moved: Optional[list["BridgePose"]] = [
             pose.moved_forward(offset) for pose in waypoints
         ]
@@ -526,7 +523,6 @@ class BridgeHandshake:
         actual = to_map_frame(
             CarlaWorldPose.from_carla_transform(actor.get_transform())
         )
-        # An annotated local unwraps the Optional for Codon, which narrows none.
         if self._initial_pose is None:
             logger.info(
                 "No initial pose was set; localizing at the ego's own pose "
@@ -537,8 +533,7 @@ class BridgeHandshake:
             )
             return actual
         expected: BridgePose = self._initial_pose
-        # math.hypot of the differences, which is math.dist's own computation:
-        # Codon's math has no dist().
+        # math.hypot of the differences, which is math.dist's own computation.
         offset = math.hypot(
             expected.position.x - actual.position.x,
             expected.position.y - actual.position.y,
@@ -684,7 +679,6 @@ class BridgeHandshake:
         age = self._bridge.seconds_since_mission_poll()
         if age is None:
             return None
-        # An annotated local: Codon unwraps the Optional there.
         silent_s: float = age
         if not self._liveness_armed:
             if time.monotonic() - silent_s <= self._ready_at:
@@ -787,6 +781,10 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
     #: the first.
     _turn_command: Optional[int]
 
+    #: The stack's localization report published last; ``None`` before the
+    #: first.
+    _localization_report: Optional[LocalizationReport]
+
     def __init__(
         self,
         config: Optional["AutowareBridgeConfig"] = None,
@@ -808,6 +806,7 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             episode_name,
         )
         self._turn_command = None
+        self._localization_report = None
 
     # ------------------------------------------------------------------
     # Mission
@@ -885,6 +884,7 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
             )
         actor: "carla.Actor" = self.actor
         self._reset_termination()
+        self._localization_report = None
         # A new attempt applies the stack's command afresh, even one the last
         # attempt applied: the interface node reports it again for that.
         self._turn_command = None
@@ -896,12 +896,46 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
         set_ego_base_link(self._handshake.base_link_offset_m)
 
     def on_tick(self, world: "carla.World", elapsed: float) -> None:
-        """Poll the stack's readiness and turn indicators; end the run if it fails."""
+        """Poll the stack's readiness and turn indicators, publish its
+        localization estimate; end the run if it fails."""
         reason = self._handshake.poll()
         if reason is not None:
             known: str = reason
             self._terminate(known)
         self._show_turn_indicators()
+        self._publish_localization()
+
+    def _publish_localization(self) -> None:
+        """Publish the stack's newest localization estimate, in CARLA's
+        world frame, for the run's metric frames to record
+        (:mod:`~autoware_carla_scenario.ego_localization`).
+
+        The stack reports its ``base_link`` in Autoware's ``map`` frame; this
+        undoes :func:`~autoware_carla_scenario.coordinate.transform.to_map_frame`:
+        the projector offset and the y flip, the map's height offset, and the
+        heading's sign (radians to CARLA's degrees).
+        """
+        report = self._handshake.bridge.latest_localization()
+        if report is None:
+            self._localization_report = None
+            publish_ego_localization(None)
+            return
+        if report is self._localization_report:
+            return  # the estimate published last tick still stands
+        self._localization_report = report
+        pose = report.pose
+        mm = MapManager.get_instance()
+        x, y = map_xy_to_carla(pose.position.x, pose.position.y, mm.mgrs_offset)
+        publish_ego_localization(
+            LocalizationEstimate(
+                report.stamp_s,
+                x,
+                y,
+                pose.position.z - mm.z_offset,
+                -math.degrees(pose.yaw()),
+                self._handshake.base_link_offset_m,
+            )
+        )
 
     def _show_turn_indicators(self) -> None:
         """Light the ego's indicators when the stack's command changes.
@@ -940,4 +974,5 @@ class BridgedEgoEntity(ExternallyDrivenEgo):
     def on_scenario_end(self, world: "carla.World") -> None:
         """Stop this scenario's stack, then close the bridge.  Never raises."""
         clear_ego_base_link()
+        clear_ego_localization()
         self._handshake.close(type(self).__name__)

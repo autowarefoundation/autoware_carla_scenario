@@ -37,7 +37,7 @@ import bisect
 import enum
 import logging
 import math
-from typing import TYPE_CHECKING, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Optional, Sequence, Union, cast
 
 from ..carla_release import walker_max_speed_mps
 from ..conditions.base import BaseCondition
@@ -236,22 +236,26 @@ def _finish_from(
     if written is not None:
         # And from before where its trajectory as written leaves its lanes'
         # middle (vehicle_96, moved over early to pass a bus's corner, which
-        # its driver -- keeping to the middle -- ran into).
-        off = _leaves_lanes(path, written)
-        if off is not None and path.length - off <= _OFF_LANE_WITHIN_M:
+        # its driver -- keeping to the middle -- ran into): the first such
+        # waypoint within _OFF_LANE_WITHIN_M of the goal, however many lie
+        # off the middle before it (a recording starting at the kerb).
+        off = _leaves_lanes(path, written, path.length - _OFF_LANE_WITHIN_M)
+        if off is not None:
             finish = max(finish, path.length - off + _BEFORE_LANE_CHANGE_M)
     return finish
 
 
 def _leaves_lanes(
-    path: ResolvedTrajectory, written: ResolvedTrajectory
+    path: ResolvedTrajectory, written: ResolvedTrajectory, from_s: float = 0.0
 ) -> Optional[float]:
     """How far (m) along *path* the first of *written*'s waypoints more than
-    :data:`_OFF_LANE_M` off it lies, or ``None``."""
+    :data:`_OFF_LANE_M` off it lies, of those projecting at or past *from_s*
+    m along it, or ``None``.  Every waypoint still moves the projection on,
+    so one before *from_s* keeps the next from snapping back."""
     near = 0.0
     for x, y in zip(written.xs, written.ys):
         near = path.project(x, y, near=near)
-        if abs(_side(path, near, x, y)) > _OFF_LANE_M:
+        if near >= from_s and abs(_side(path, near, x, y)) > _OFF_LANE_M:
             return near
     return None
 
@@ -639,7 +643,6 @@ class RoutingAction(TrajectoryRun):
         (:meth:`TrajectoryRun._stopped`)."""
         self._stop_walk()
         self._end_route(world)
-        # Named, not super(): Codon 0.19 cannot dispatch super() two classes up.
         TrajectoryRun._stopped(self, world)
 
     def close(self) -> None:
@@ -903,9 +906,9 @@ class RoutingAction(TrajectoryRun):
 
     def _drive_route(self, world: "carla.World", entity: BackendDriven) -> None:
         """One tick of ``driver`` mode for a vehicle."""
-        actor: Optional["carla.Actor"] = None
-        if hasattr(entity, "actor"):
-            actor = entity.actor
+        actor: Optional["carla.Actor"] = cast(
+            "Optional[carla.Actor]", getattr(entity, "actor", None)
+        )
         if self._begun:
             if actor is not None:
                 moving: "carla.Actor" = actor
@@ -983,27 +986,13 @@ class RoutingAction(TrajectoryRun):
         """Give *entity* the route through *stops*, the last the goal."""
         goal = stops[-1]
         via = stops[:-1]
-        if TYPE_CHECKING:
-            # Codon calls a method subclasses override (ExternallyDrivenEgo's,
-            # BridgedEgoEntity's) through a dispatch thunk, which takes no
-            # keyword argument (docs/typecheck.md): the check calls
-            # BackendDriven's own, and each override through its class.
-            BackendDriven.route_to(
-                entity,
-                world,
-                goal,
-                initial_pose=initial,
-                ground_projection=self._ground_projection,
-                waypoints=via,
-            )
-        else:
-            entity.route_to(
-                world,
-                goal,
-                initial_pose=initial,
-                ground_projection=self._ground_projection,
-                waypoints=via,
-            )
+        entity.route_to(
+            world,
+            goal,
+            initial_pose=initial,
+            ground_projection=self._ground_projection,
+            waypoints=via,
+        )
 
     def _plan_vehicle_pacing(
         self, start: CarlaWorldPose, stops: list[Lanelet2Pose], actor: "carla.Actor"
@@ -1166,8 +1155,9 @@ class RoutingAction(TrajectoryRun):
         end = written.end()
         here = written.project(location.x, location.y)
         placed = _finish_points(written, self._path, location.x, location.y)
-        if hasattr(entity, "actor") and entity.actor is not None:
-            moving: "carla.Actor" = entity.actor
+        entity_actor = cast("Optional[carla.Actor]", getattr(entity, "actor", None))
+        if entity_actor is not None:
+            moving: "carla.Actor" = entity_actor
             placed = _kerb_free(world, moving, placed, location.x, location.y)
         points = [carla.Location(x=x, y=y, z=z) for x, y, z in placed]
         points.append(carla.Location(x=end.x, y=end.y, z=end.z))
@@ -1414,8 +1404,6 @@ class RoutingAction(TrajectoryRun):
                     continue  # the vertex it stands on
             position = vertex.position
             if isinstance(position, Lanelet2Pose):
-                # Named as the class: Codon does not narrow a union by
-                # isinstance() (docs/typecheck.md).
                 lane: Lanelet2Pose = position
                 stops.append(lane)
                 self._mark_lanes.append((index, lane))

@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import textwrap
+from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
@@ -184,6 +185,100 @@ def test_a_sweep_that_does_not_compose_reads_the_command_line() -> None:
     )
 
 
+@pytest.fixture
+def mini_conf(tmp_path: Path) -> Iterator[Path]:
+    """A package's conf dir: a server group of its own on mini-carla, and a
+    scenario whose YAML selects mini-carla (#3114)."""
+    from autoware_carla_scenario.registry import (
+        register_conf_dir,
+        unregister_conf_dir,
+    )
+
+    conf = tmp_path / "conf"
+    (conf / "server").mkdir(parents=True)
+    (conf / "server" / "my_mini.yaml").write_text(
+        "# @package _global_\ndefaults:\n  - mini_carla\nserver:\n  port: 2010\n"
+    )
+    (conf / "scenario" / "probe").mkdir(parents=True)
+    (conf / "scenario" / "probe" / "mini.yaml").write_text(
+        "# @package _global_\ndefaults:\n  - /scenario/cut_in/left@_here_\n"
+        "  - override /server: mini_carla\n"
+    )
+    register_conf_dir(conf)
+    try:
+        yield conf
+    finally:
+        unregister_conf_dir(conf)
+
+
+@pytest.mark.parametrize("sweep", ["seed=1,2", "seed=range(0,32)"])
+def test_a_sweep_keeps_the_backend_of_a_server_group_of_its_own(
+    mini_conf: Path, sweep: str
+) -> None:
+    # server=my_mini (defaults: [mini_carla]) names no backend itself: the
+    # sweep is left out of the composed config, not read off the text (#3114).
+    assert run._configured_backend(None, ["server=my_mini"]) == BACKEND_MINI_CARLA
+    assert (
+        run._configured_backend(None, ["server=my_mini", sweep]) == BACKEND_MINI_CARLA
+    )
+
+
+@pytest.mark.parametrize("sweep", ["seed=1,2", "seed=range(0,32)"])
+def test_a_sweep_keeps_the_backend_of_the_scenario_yaml(
+    mini_conf: Path, sweep: str
+) -> None:
+    assert run._configured_backend("probe/mini", []) == BACKEND_MINI_CARLA
+    assert run._configured_backend("probe/mini", [sweep]) == BACKEND_MINI_CARLA
+
+
+@pytest.mark.parametrize(
+    ("scenario", "overrides", "expected"),
+    [
+        # Every case agrees: that backend.
+        (None, ["server=mini_carla,my_mini", "seed=1,2"], BACKEND_MINI_CARLA),
+        ("probe/mini,cut_in/left", ["server=my_mini"], BACKEND_MINI_CARLA),
+        ("cut_in/left", ["server.backend=mini_carla,mini_carla"], BACKEND_MINI_CARLA),
+        # Cases on different backends: what the command line says itself.
+        (None, ["server=localhost,my_mini", "seed=1,2"], BACKEND_CARLA),
+        ("probe/mini,cut_in/left", ["seed=1,2"], BACKEND_CARLA),
+        ("cut_in/left", ["server.backend=carla,mini_carla"], BACKEND_CARLA),
+        (
+            "probe/mini,cut_in/left",
+            ["seed=1,2", "server.backend=mini_carla"],
+            BACKEND_MINI_CARLA,
+        ),
+    ],
+)
+def test_a_sweep_over_the_backend_composes_each_of_its_values(
+    mini_conf: Path, scenario: str | None, overrides: list[str], expected: str
+) -> None:
+    assert run._configured_backend(scenario, overrides) == expected
+
+
+def test_a_sweep_that_does_not_parse_reads_the_command_line() -> None:
+    assert (
+        run._configured_backend("cut_in/left", ["seed=[1,", "server=mini_carla"])
+        == BACKEND_MINI_CARLA
+    )
+
+
+def test_a_sweep_of_the_scenario_yaml_starts_again_with_the_client(
+    mini_conf: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    monkeypatch.delenv(run._BACKEND_CLIENT_ENV, raising=False)
+    argv = ["scenario", "--multirun", "scenario=probe/mini", "seed=1,2"]
+    monkeypatch.setattr(run, "_process_argv", argv)
+    monkeypatch.setattr(
+        sys, "orig_argv", ["/venv/bin/python3", "/venv/bin/scenario", *argv[1:]]
+    )
+    calls: list[tuple[str, list[str], dict[str, str]]] = []
+    monkeypatch.setattr(os, "execve", lambda *args: calls.append(args))
+    run._select_backend_client("probe/mini", ["--multirun", "seed=1,2"])
+    ((_, _, env),) = calls
+    assert env[CARLA_REF_ENV] == MINI_CARLA_CLIENT_REF
+
+
 # --- the client -------------------------------------------------------------
 
 
@@ -263,7 +358,76 @@ def test_the_cli_starts_again_with_the_client(monkeypatch: pytest.MonkeyPatch) -
 
 def test_the_xodr_path_is_served(tmp_path: Path) -> None:
     xodr = tmp_path / "Map.xodr"
+    xodr.write_text("<OpenDRIVE/>")
     assert _mini_carla_xodr(BACKEND_MINI_CARLA, "Map", xodr, None) == xodr
+
+
+def test_a_missing_xodr_path_is_refused(tmp_path: Path) -> None:
+    # Served as is, it became a dangling link mini-carla listed as the map
+    # and then said was "not found" (#3163).
+    missing = tmp_path / "data" / "nishishinjuku_carla.xodr"
+    with pytest.raises(FileNotFoundError, match="xodr_path") as raised:
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "NishishinjukuMap", missing, None)
+    assert str(missing.resolve()) in str(raised.value)
+    # A directory is no map either.
+    with pytest.raises(FileNotFoundError, match="xodr_path"):
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "NishishinjukuMap", tmp_path, None)
+
+
+def test_a_missing_relative_xodr_path_names_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    relative = Path("data/nishishinjuku_carla.xodr")
+    with pytest.raises(FileNotFoundError) as raised:
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "NishishinjukuMap", relative, None)
+    message = str(raised.value)
+    assert str(tmp_path.resolve() / relative) in message
+    assert "relative path" in message
+
+
+def test_a_home_relative_xodr_path_is_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "~" is expanded, as serve_map and the served maps directory expand it.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "m.xodr").write_text("<OpenDRIVE/>")
+    served = _mini_carla_xodr(BACKEND_MINI_CARLA, "Map", Path("~/m.xodr"), None)
+    assert served == tmp_path / "m.xodr"
+    with pytest.raises(FileNotFoundError, match="xodr_path") as raised:
+        _mini_carla_xodr(BACKEND_MINI_CARLA, "Map", Path("~/missing.xodr"), None)
+    assert str((tmp_path / "missing.xodr").resolve()) in str(raised.value)
+
+
+def test_the_queue_refuses_a_missing_xodr_path(tmp_path: Path) -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    missing = tmp_path / "missing.xodr"
+    with pytest.raises(FileNotFoundError, match="xodr_path"):
+        ScenarioQueue(
+            xodr_path=missing,
+            overwrite_xodr=True,
+            map_name="NishishinjukuMap",
+            server_backend=BACKEND_MINI_CARLA,
+        )
+
+
+def test_a_missing_xodr_path_is_not_checked_where_it_is_not_served(
+    tmp_path: Path,
+) -> None:
+    # CARLA reads it only to install it; a pack's map is mounted instead.
+    missing = tmp_path / "missing.xodr"
+    assert _mini_carla_xodr(BACKEND_CARLA, "Map", missing, None) is None
+    assert _mini_carla_xodr(BACKEND_MINI_CARLA, "PackMap", missing, _PACK) is None
+
+
+def test_serve_map_refuses_a_missing_file(tmp_path: Path) -> None:
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    missing = tmp_path / "missing.xodr"
+    with pytest.raises(FileNotFoundError, match="xodr_path") as raised:
+        manager.serve_map("NishishinjukuMap", str(missing))
+    assert str(missing.resolve()) in str(raised.value)
+    assert manager._maps == {}
 
 
 def test_a_map_by_name_is_not_served() -> None:

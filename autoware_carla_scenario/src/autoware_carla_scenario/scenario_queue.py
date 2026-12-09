@@ -12,6 +12,7 @@ from .conditions import ScenarioResult
 from .failure import Failure, FailureCategory
 from .constants import DEFAULT_TM_PORT
 from .coordinate.map_manager import MapManager
+from .coordinate.projection import missing_map_file
 from .maps import capture_opendrive
 from .maps.pack import MapPack
 from .odd import OddCase, OddDefinition, resolve_odd
@@ -27,19 +28,19 @@ from .server import (
     BACKEND_CARLA,
     BACKEND_MINI_CARLA,
     CarlaServerManager,
+    _host_port,
     _unbracketed_host,
     check_backend,
 )
 from .traffic.base import TrafficBackend
 from .world_reset import RESET_RELOAD, check_world_reset
 
+from tqdm import tqdm
+
 if TYPE_CHECKING:
     from .autoware_stack.launcher import AutowareLauncher
     from .prepare import BackendPreparer
-else:
-    # tqdm has no Codon model: the check (docs/typecheck.md), which reads
-    # TYPE_CHECKING as true, waits without the progress bar.
-    from tqdm import tqdm
+
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +84,32 @@ def _mini_carla_xodr(
     an ``.xodr`` -- ``map.xodr_path``, or the one a ``map.directory`` or
     ``map.source`` ships -- is served under *map_name* instead, as CARLA has
     it installed (``map.overwrite_xodr``).
+
+    Raises:
+        FileNotFoundError: If *xodr_path* is to be served but is not an
+            existing file, naming the key and the resolved path (#3163).
+            mini-carla would otherwise list a dangling link as the map and
+            then fail to load it with a "not found" that names neither.
     """
     if backend != BACKEND_MINI_CARLA or map_pack is not None:
         return None
     if map_name is None or xodr_path is None:
         return None
+    # Expanded as serve_map and the served maps directory expand it.
+    xodr_path = xodr_path.expanduser()
+    if not xodr_path.is_file():
+        # The framework's missing-map message (as MapManager's on CARLA),
+        # behind the key; a relative path also gets where it resolves to.
+        if xodr_path.is_absolute():
+            message = "xodr_path: " + missing_map_file(
+                "OpenDRIVE", xodr_path.resolve(), "xodr_path"
+            )
+        else:
+            message = "xodr_path: " + missing_map_file(
+                "OpenDRIVE", xodr_path, "xodr_path"
+            )
+            message += f"; it resolves to {xodr_path.resolve()}"
+        raise FileNotFoundError(message)
     return xodr_path
 
 
@@ -210,8 +232,13 @@ class ScenarioQueue:
 
         Args:
             server: An externally-managed :class:`CarlaServerManager`.  When
-                provided the queue borrows it (does not start/stop it).  When
-                *None* a new manager is created and owned by this queue.
+                provided the queue borrows it: it never stops it, nor restarts
+                it when it dies, and its :meth:`~CarlaServerManager.start` is
+                called only to start one not started yet (on a started one it
+                does nothing, so its owner still stops it).  The queue
+                connects to the server's ``host`` and ``port``, not to its own
+                *host* and *port*.  When *None* a new manager is created and
+                owned by this queue.
             xodr_path: OpenDRIVE map file path (optional).  Read for the
                 coordinate transforms; it is written into the CARLA
                 installation only when *overwrite_xodr* is set.
@@ -235,8 +262,11 @@ class ScenarioQueue:
                 OpenDRIVE) work.
             map_name: Built-in CARLA map name to load on start (optional).
                 Used alone or together with *xodr_path*.
-            host: CARLA RPC host (an IPv6 address bracketed or not).
-            port: CARLA RPC port.
+            host: CARLA RPC host (an IPv6 address bracketed or not).  With a
+                *server*, its ``host`` is used instead; one other than the
+                default and the server's raises.
+            port: CARLA RPC port.  With a *server*, its ``port`` is used
+                instead; one other than the default and the server's raises.
             tm_port: CARLA TrafficManager port.
             timeout_seconds: Default per-scenario timeout, for a scenario
                 that registers no timeout of its own.
@@ -337,7 +367,9 @@ class ScenarioQueue:
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
                 *map_name*, or *server_backend* is unknown, or
-                *max_tick_rate_hz* is positive but below 1e-9 Hz.
+                *max_tick_rate_hz* is positive but below 1e-9 Hz,
+                or *server* is given with a *host* or *port* that is neither
+                the default nor the server's.
         """
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).
@@ -378,6 +410,20 @@ class ScenarioQueue:
             server_backend, map_name, xodr_path, map_pack
         )
         if server is not None:
+            # The server's address is the one to connect to (#56): the queue's
+            # own host and port, defaults unless given, name no server.  Only
+            # one given, other than the default, can be told apart from them.
+            bad_host = host != "localhost" and _unbracketed_host(host) != server.host
+            if bad_host or (port != 2000 and port != server.port):
+                raise ValueError(
+                    f"ScenarioQueue: host={host!r}, port={port} name another "
+                    f"server than the one given, at "
+                    f"{_host_port(server.host, server.port)}. The queue "
+                    "connects to the server it is given: leave host and port "
+                    "out, or set them on the CarlaServerManager."
+                )
+            host = server.host
+            port = server.port
             self._server = server
             self._owns_server = False
         else:
@@ -841,10 +887,11 @@ class ScenarioQueue:
 
         :meth:`CarlaServerManager.start` is called unconditionally so that
         the server is always reachable by the time the map is loaded.
-        When the server is already running (``reuse_if_running=True``, the
-        default) the call is effectively a no-op — it just records that the
-        server was reused and returns immediately.  Only the queue that
-        *owns* its server will stop it in :meth:`stop`.
+        On a manager whose own launched server is still running (a borrowed
+        server its owner started) the call does nothing, so the server stays
+        its owner's to stop; a server found running that the manager did not
+        launch is reused (``reuse_if_running=True``, the default).  Only the
+        queue that *owns* its server will stop it in :meth:`stop`.
 
         If it fails (the runner cannot connect, the map name is unknown, the
         Lanelet2 map does not load, Ctrl-C), it calls :meth:`stop` before the
@@ -1009,7 +1056,6 @@ class ScenarioQueue:
             return None
         if destination.is_file():
             return destination
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         runner: ScenarioRunner = self._runner
         world = runner._world
         if world is None:
@@ -1197,14 +1243,9 @@ def _use_log_stem(launcher: "AutowareLauncher", stem: Optional[str]) -> None:
     :class:`~autoware_carla_scenario.autoware_stack.AutowareLauncher` protocol:
     a launcher of one's own without it names its logs as it does.
     """
-    if TYPE_CHECKING:
-        # Codon cannot look a method up by name on a protocol; the built-in
-        # launchers' use_log_stem() is compiled with them.
-        pass
-    else:
-        use = getattr(launcher, "use_log_stem", None)
-        if use is not None:
-            use(stem)
+    use = getattr(launcher, "use_log_stem", None)
+    if use is not None:
+        use(stem)
 
 
 def _last_rerun_recording(runner: Optional[ScenarioRunner]) -> Optional[str]:
@@ -1213,22 +1254,15 @@ def _last_rerun_recording(runner: Optional[ScenarioRunner]) -> Optional[str]:
     runner of one's own that does not say."""
     if runner is None:
         return None
-    if TYPE_CHECKING:
-        return runner.last_rerun_recording
-    else:
-        recording = getattr(runner, "last_rerun_recording", None)
-        return recording if isinstance(recording, str) else None
+    recording = getattr(runner, "last_rerun_recording", None)
+    return recording if isinstance(recording, str) else None
 
 
 def _wait_with_progress(seconds: float, *, desc: str = "Waiting") -> None:
     """Sleep for *seconds* with a tqdm progress bar (0.1 s resolution)."""
     steps = max(1, int(seconds * _COOLDOWN_STEPS_PER_SECOND))
     interval = seconds / steps
-    if TYPE_CHECKING:
-        for _ in range(steps):
-            time.sleep(interval)
-    else:
-        for _ in tqdm(
-            range(steps), desc=desc, bar_format="{desc}: {bar}| {elapsed}<{remaining}"
-        ):
-            time.sleep(interval)
+    for _ in tqdm(
+        range(steps), desc=desc, bar_format="{desc}: {bar}| {elapsed}<{remaining}"
+    ):
+        time.sleep(interval)

@@ -392,6 +392,52 @@ def test_a_task_that_cannot_enter_the_working_directory_is_recorded_failed(
     assert layout.submissions() == [0, 1]
 
 
+def test_run_task_sets_the_process_up_as_the_slurm_worker_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As ``python -m ...slurm.worker`` (worker.main): the worker's progress
+    logged at INFO, and the crash reporter installed while the task runs."""
+    import logging  # noqa: PLC0415
+
+    from autoware_carla_scenario import crash_report  # noqa: PLC0415
+    from autoware_carla_scenario.slurm import worker  # noqa: PLC0415
+
+    monkeypatch.setenv(crash_report.CRASH_REPORT_ENV, "1")
+    monkeypatch.setenv(crash_report.CRASH_REPORT_DIR_ENV, str(tmp_path / "reports"))
+    monkeypatch.delenv(crash_report.DSN_ENV, raising=False)
+    # pytest's own log handlers on the root logger would make the real one
+    # a no-op: what it is asked is recorded instead.
+    configured: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        logging, "basicConfig", lambda **kwargs: configured.append(kwargs)
+    )
+    prepared = tmp_path / "prepared"
+    prepared.mkdir()
+    _flyte_batch(tmp_path / "batch", str(prepared), [[0], [1]])
+    seen: list[bool] = []
+
+    def run_task(manifest: Path, submission: int, task: int) -> int:
+        seen.append(crash_report.installed())
+        raise RuntimeError("the task broke")
+
+    monkeypatch.setattr(worker, "run_task", run_task)
+    monkeypatch.chdir(tmp_path)
+    assert flyte_cli.main(["run-task", str(tmp_path / "batch"), "1"]) == 1
+    assert [c.get("level") for c in configured] == [logging.INFO]
+    assert seen == [True]
+    assert not crash_report.installed()
+    # The failure was reported, naming the task again as the pod ran it.
+    reports = list((tmp_path / "reports").iterdir())
+    assert len(reports) == 1
+    repro = (reports[0] / "repro.sh").read_text()
+    assert "autoware_carla_scenario.flyte.cli run-task" in repro
+    assert "--submission 0" in repro
+    # Installed once in the batch's working directory, as on SLURM: the
+    # report runs the task again from there.
+    context = json.loads((reports[0] / "context.json").read_text())
+    assert context["cwd"] == str(prepared.resolve())
+
+
 @pytest.mark.parametrize(
     ("records", "said"),
     [
@@ -557,3 +603,31 @@ def test_settings_give_the_task_what_the_worker_reads() -> None:
     assert FlyteSettings.from_mapping(settings.to_dict()) == settings
     assert settings.replace(cases_per_task=None) == settings
     assert settings.replace(cases_per_task=4).cases_per_task == 4
+
+
+def test_a_flyte_task_starts_on_a_slot_of_its_own_not_of_its_pid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Two tasks of one map_task, each in a pod of its own with the same pid
+    and no SLURM variables, start on different slots (#3118); a SLURM task
+    still starts from its array job and task ids."""
+    from autoware_carla_scenario.slurm import worker
+    from autoware_carla_scenario.slurm.port_slots import first_slot
+
+    for name in ("SLURM_ARRAY_JOB_ID", "SLURM_JOB_ID", "SLURM_ARRAY_TASK_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("os.getpid", lambda: 17)
+    flyte = {"type": "flyte"}
+    settings = FlyteSettings().task_settings()
+    starts = [worker._first_slot(flyte, settings, tmp_path, 0, t) for t in (0, 1)]
+    assert starts[0] != starts[1]
+
+    slurm = {"type": "slurm"}
+    assert worker._first_slot(slurm, settings, tmp_path, 0, 1) == 17
+    monkeypatch.setenv("SLURM_ARRAY_JOB_ID", "120")
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "3")
+    assert worker._first_slot(slurm, settings, tmp_path, 0, 1) == 123
+    assert (
+        first_slot({"SLURM_ARRAY_JOB_ID": "120", "SLURM_ARRAY_TASK_ID": "3"}, 1000)
+        == 123
+    )

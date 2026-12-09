@@ -824,6 +824,75 @@ class TestCli:
     def test_nothing_to_judge_exits_2(self, tmp_path: Path) -> None:
         assert main([str(tmp_path)]) == EXIT_ERROR
 
+    def test_only_unreadable_records_still_write_the_outputs(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # Nothing to judge still writes the JSON and the Markdown the docs
+        # promise: no verdicts, the unreadable record and the exit code.
+        runs = tmp_path / "runs"
+        runs.mkdir()
+        bad = runs / "x_gate.json"
+        bad.write_text("{")
+        markdown = tmp_path / "gate.md"
+        verdict = tmp_path / "v.json"
+        argv = [str(runs), "--markdown", str(markdown), "--json", str(verdict)]
+        assert main(argv) == EXIT_ERROR
+        out, err = capsys.readouterr()
+        assert out == ""
+        assert "scenario-gate: no gate record to judge" in err
+        payload = json.loads(verdict.read_text())
+        assert payload["verdicts"] == []
+        assert [r["path"] for r in payload["unreadable_records"]] == [str(bad)]
+        assert payload["unwritable_outputs"] == []
+        assert payload["exit_code"] == EXIT_ERROR
+        text = markdown.read_text()
+        assert "No gate record to judge" in text
+        assert "## Records that could not be read" in text
+        assert str(bad) in text
+
+    def test_a_scenario_matching_nothing_still_writes_the_json(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        runs = tmp_path / "runs"
+        runs.mkdir()
+        _write(runs, "a", _record())
+        verdict = tmp_path / "v.json"
+        argv = [str(runs), "--scenario", "nowhere", "--json", str(verdict)]
+        assert main(argv) == EXIT_ERROR
+        out, err = capsys.readouterr()
+        assert "No gate record to judge" in out
+        assert "`nowhere`" in out
+        assert "scenario-gate: no gate record to judge" in err
+        payload = json.loads(verdict.read_text())
+        assert payload["verdicts"] == []
+        assert payload["unreadable_records"] == []
+        assert payload["exit_code"] == EXIT_ERROR
+
+    def test_two_sets_with_nothing_to_compare_still_write_the_json(
+        self, tmp_path: Path
+    ) -> None:
+        base = tmp_path / "base"
+        cand = tmp_path / "cand"
+        base.mkdir()
+        cand.mkdir()
+        verdict = tmp_path / "v.json"
+        assert main([str(base), str(cand), "--json", str(verdict)]) == EXIT_ERROR
+        payload = json.loads(verdict.read_text())
+        assert payload["comparisons"] == []
+        assert payload["exit_code"] == EXIT_ERROR
+
+    def test_nothing_to_judge_with_an_unwritable_json_names_it(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        verdict = tmp_path / "v.json"
+        verdict.mkdir()
+        runs = tmp_path / "runs"
+        runs.mkdir()
+        assert main([str(runs), "--json", str(verdict)]) == EXIT_ERROR
+        err = capsys.readouterr().err
+        assert f"scenario-gate: cannot write {verdict}: " in err
+        assert "Traceback" not in err
+
     def test_a_missing_markdown_directory_exits_2(
         self, tmp_path: Path, capsys: Any
     ) -> None:
@@ -2004,7 +2073,9 @@ class TestSweepPlan:
 
         self._sweep(tmp_path)
         write_sweep_plan(
-            tmp_path, [(tmp_path / str(i), [f"+case={i}", "+new"]) for i in (2, 3, 4)]
+            tmp_path,
+            [(tmp_path / str(i), [f"+case={i}", "+new"]) for i in (2, 3, 4)],
+            [tmp_path / "0", tmp_path / "1"],
         )
         jobs = read_sweep_plan(tmp_path / "sweep_plan.json")
         assert [(j.name, o) for j, o in jobs] == [
@@ -2017,6 +2088,55 @@ class TestSweepPlan:
         # Relative to the plan: a sweep directory moved whole keeps its plan.
         data = json_module.loads((tmp_path / "sweep_plan.json").read_text())
         assert [j["dir"] for j in data["jobs"]] == ["0", "1", "2", "3", "4"]
+
+    def test_a_sweep_planned_again_without_resuming_drops_the_earlier_jobs(
+        self, tmp_path: Path
+    ) -> None:
+        """#3146: a new sweep of 2 jobs into the directory of one of 5 that
+        stopped after job 2 plans its own jobs alone: run to the end, it is
+        judged, not refused for the earlier sweep's jobs 2-4."""
+        from autoware_carla_scenario.gate.sweep_plan import (
+            read_sweep_plan,
+            write_sweep_plan,
+        )
+
+        self._sweep(tmp_path, killed=False)
+        assert len(unrecorded_cases(tmp_path)) == 1
+        write_sweep_plan(tmp_path, [(tmp_path / str(i), ["+b"]) for i in range(2)])
+        jobs = read_sweep_plan(tmp_path / "sweep_plan.json")
+        assert [(j.name, o) for j, o in jobs] == [("0", ["+b"]), ("1", ["+b"])]
+        # Both jobs run again, replacing the earlier run's outputs.
+        for i in range(2):
+            job = tmp_path / str(i)
+            for stale in job.iterdir():
+                stale.unlink()
+            _write(job, "App", _record(gate={"min_success_rate": 0.5}))
+        assert unrecorded_cases(tmp_path) == []
+        assert main([str(tmp_path)]) == EXIT_PASSED
+
+    def test_a_resume_that_expands_to_fewer_jobs_drops_those_past_its_end(
+        self, tmp_path: Path
+    ) -> None:
+        """#3146: a ``--resume-from 2`` rerun of a sweep that now has 3 jobs
+        keeps job 0, which it skips, and drops the earlier plan's jobs 3-4,
+        which the sweep no longer has."""
+        from autoware_carla_scenario.gate.sweep_plan import (
+            read_sweep_plan,
+            write_sweep_plan,
+        )
+
+        self._sweep(tmp_path)
+        write_sweep_plan(
+            tmp_path,
+            [(tmp_path / str(i), [f"+case={i}", "+new"]) for i in (1, 2)],
+            [tmp_path / "0"],
+        )
+        jobs = read_sweep_plan(tmp_path / "sweep_plan.json")
+        assert [(j.name, o) for j, o in jobs] == [
+            ("0", ["+case=0"]),
+            ("1", ["+case=1", "+new"]),
+            ("2", ["+case=2", "+new"]),
+        ]
 
     def test_a_job_outside_the_sweep_directory_is_written_absolute(
         self, tmp_path: Path

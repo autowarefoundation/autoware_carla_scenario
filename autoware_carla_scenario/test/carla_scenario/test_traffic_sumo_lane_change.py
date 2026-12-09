@@ -3,7 +3,7 @@
 ``_OldLaneChangeRequest`` and the ``_OLD_*`` constants below are
 ``traffic/sumo/backend.py``'s ``_LaneChangeRequest``,
 ``_CROSSING_MAX_LATERAL_SPEED_MPS`` and ``_CROSSING_LATERAL_ACCEL_MPS2`` as
-they were before they moved into the library check, copied verbatim but for
+they were before they moved into their own module, copied verbatim but for
 their names (and a comment's non-ASCII superscript).  What
 ``traffic.sumo.lane_change`` has now must do the same: hold the same values,
 and build a record with the same attributes, of the same types, from the same

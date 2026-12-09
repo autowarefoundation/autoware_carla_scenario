@@ -96,8 +96,8 @@ class EntityRole:
     """
 
     __slots__ = ("_value",)
-    # Declared for the static check (docs/typecheck.md): Codon types an
-    # attribute from its declaration; to Python it is a bare annotation.
+    # Declared for the static check (docs/typecheck.md); to Python it is a
+    # bare annotation.
     _value: str
 
     def __init__(self, value: str) -> None:
@@ -159,8 +159,6 @@ def _role_name(actor: "carla.Actor") -> Optional[str]:
     it was spawned as ``Ego`` or, for CARLA's native Autoware interface, as
     ``ego``.
     """
-    # Not attributes.get(): Codon's dict.get() requires a default of the
-    # value type, and no string means "absent".
     attributes = actor.attributes
     if "role_name" not in attributes:
         return None

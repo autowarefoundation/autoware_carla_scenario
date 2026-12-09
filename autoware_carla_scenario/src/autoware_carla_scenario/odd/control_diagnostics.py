@@ -4,8 +4,8 @@
 reports: the path in the config, what is wrong and how bad it is.
 :meth:`ControlDiagnostic.format` and :func:`format_diagnostics` write it as
 the line ``scenario-check`` and ``scenario-expand`` print.  Split out of
-:mod:`.controls` so the library check compiles them (#846); checking a config
-(omegaconf, values of any type) stays there.
+:mod:`.controls` (#846); checking a config (omegaconf, values of any type)
+stays there.
 """
 
 from __future__ import annotations

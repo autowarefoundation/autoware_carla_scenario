@@ -576,8 +576,8 @@ def test_an_untimed_trajectory_is_timed_from_its_speeds() -> None:
 
 
 def test_an_untimed_segment_length_is_math_dist() -> None:
-    # plan_from_trajectory spells math.dist as math.hypot of the differences
-    # (Codon's math has no dist()): the two give the same number.
+    # plan_from_trajectory spells math.dist as math.hypot of the differences:
+    # the two give the same number.
     start = Pose.from_xyz_yaw(0.1, 0.7, 5.0, 0.0)
     end = Pose.from_xyz_yaw(3.3, -2.9, -1.0, 0.0)
     command = TrajectoryCommand(

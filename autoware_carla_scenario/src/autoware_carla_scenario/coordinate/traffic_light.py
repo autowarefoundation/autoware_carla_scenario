@@ -131,7 +131,6 @@ def find_traffic_lights_for_lanelet2_id(
             return []
         lanelet_map, offset = loaded
         return lights_of_element(world, lanelet_map, offset, lanelet2_tl_id)
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     controller: int = controller_id
     signal_ids = set(get_signal_ids_for_controller(controller))
     if not signal_ids:

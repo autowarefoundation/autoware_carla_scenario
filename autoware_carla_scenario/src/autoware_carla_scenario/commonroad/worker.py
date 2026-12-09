@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-# The command that starts the worker and the worker's error are the checked
+# The command that starts the worker and the worker's error are
 # worker_start's (#2116): the same objects, re-exported.
 from .worker_start import _EXCERPT_CHARS as _EXCERPT_CHARS
 from .worker_start import WORKER_ENV, CommonRoadWorkerError, worker_command

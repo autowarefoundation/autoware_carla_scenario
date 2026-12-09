@@ -852,7 +852,7 @@ class DeclarativeScenario(BaseScenario):
         return _hidden_if_asked(entity, base, self._waiting)
 
     def _parked_declared(
-        self, entity: Entity, world: "object"
+        self, entity: Entity, world: "carla.World"
     ) -> Optional[tuple["carla.Transform", Lanelet2Pose]]:
         """Where a parked *entity* was declared to spawn, as a pose it is
         brought in at would be (a vehicle snapped to the road, a pedestrian
@@ -923,7 +923,9 @@ class DeclarativeScenario(BaseScenario):
                 entity.spawn.s.value,
             )
 
-    def _build_pedestrian(self, entity: Entity, world: "object") -> PedestrianEntity:
+    def _build_pedestrian(
+        self, entity: Entity, world: "carla.World"
+    ) -> PedestrianEntity:
         """Return the :class:`PedestrianEntity` for *entity*.
 
         Deliberately **not** snapped to the road.  ``snap_to_carla_road`` puts a
@@ -956,7 +958,7 @@ class DeclarativeScenario(BaseScenario):
             )
         )
 
-    def _build_npc(self, entity: Entity, world: "object") -> VehicleEntity:
+    def _build_npc(self, entity: Entity, world: "carla.World") -> VehicleEntity:
         """Return the :class:`VehicleEntity` for *entity*, snapped to the road:
         a :class:`MotorcycleEntity` for a ``motorcycle``, a
         :class:`BicycleEntity` for a ``bicycle``."""
@@ -1020,7 +1022,7 @@ def entity_color(entity: Entity) -> Optional[str]:
     return color_attribute(entity.color)
 
 
-def _vehicle_type(entity: Entity, world: "object") -> str:
+def _vehicle_type(entity: Entity, world: "carla.World") -> str:
     """*entity*'s blueprint: the one it names, or with ``vehicle_type: auto``
     the vehicle of *world* nearest its size (the kind's default where there
     is none)."""

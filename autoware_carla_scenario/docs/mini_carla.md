@@ -50,8 +50,16 @@ mini-carla speaks LibCarla **ue58-dev**'s RPC, whose world snapshot the CARLA
 1.0 client (the framework's default) cannot read. `scenario` reads
 `server.backend` before it starts anything and, for mini-carla, starts itself
 again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded when
-typesafe_carla is first imported). A program that drives the framework itself,
-or a pytest suite, sets the variable before anything imports typesafe_carla:
+typesafe_carla is first imported). With a sweep on the command line
+(`seed=1,2`, `'seed=range(0,32)'`) it reads the setting from the config
+composed without the sweep, so a backend a scenario's YAML or a server group
+of its own selects is still found; a sweep over what selects the backend
+(`scenario=a,b`, `server=...`, `server.backend=...`) is composed once per
+value, and when the cases' backends differ only a literal
+`server.backend=`/`server=` on the command line is read. A glob
+(`scenario=cut_in/*`) is decided by its first match, as without a sweep. A
+program that drives the framework itself, or a pytest suite, sets the variable
+before anything imports typesafe_carla:
 
 ```bash
 TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run pytest ...
@@ -79,7 +87,9 @@ it unchanged:
   `map.directory` or a `map.source` repository ships: served under `map.name`,
   so `load_world(map.name)` loads it as on CARLA, whether or not
   `map.overwrite_xodr` is set (nothing is installed into a CARLA
-  installation);
+  installation). An `xodr_path` that is not an existing file is refused before
+  mini-carla starts, with a `FileNotFoundError` naming the key and the resolved
+  path -- a relative one is resolved against the current directory;
 - `map.name: GridTown`, mini-carla's built-in town (3x3 junctions, traffic
   lights, sidewalks, hills).
 
@@ -104,3 +114,9 @@ for the details.
 
 The Traffic Manager runs in the client, so `traffic.backend=traffic_manager`
 works as on CARLA.
+
+## Difftests
+
+Being deterministic -- a case run twice logs the same ticks -- mini-carla is
+what `scenario-difftest` compares two versions of a scenario package on:
+[Difftests of Scenario Packages](difftest.md).

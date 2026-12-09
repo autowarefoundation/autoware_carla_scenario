@@ -15,7 +15,7 @@ class MyScenario(BaseScenario):
     """What the scenario verifies."""
 
     # Every attribute assigned on self, declared at class level: the static
-    # check (Codon) refuses one it has not seen declared.
+    # check (ty) types it from that declaration.
     _config: MyScenarioConfig
 
     def __init__(

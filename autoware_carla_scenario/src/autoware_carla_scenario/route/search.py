@@ -77,12 +77,7 @@ class _Exhausted(Exception):
     """The search ran out of steps."""
 
     def __init__(self) -> None:
-        # Written out: Codon 0.19 raises no exception class without one, and
-        # its Exception takes a message, where Python's takes none.
-        if TYPE_CHECKING:
-            super().__init__("")
-        else:
-            super().__init__()
+        super().__init__()
 
 
 def lane_shape(heading_change_rad: float) -> str:
@@ -98,8 +93,8 @@ class _Search:
     spec: RouteSearchSpec
     features: MapFeatures
     expansions: int = 0
-    # Set by __post_init__; declared, as Codon needs, but no part of what
-    # the dataclass compares or shows.
+    # Set by __post_init__; declared, but no part of what the dataclass
+    # compares or shows.
     found: dict[tuple[tuple[int, ...], float, float, tuple[int, ...]], RouteMatch] = (
         field(init=False, repr=False, compare=False)
     )
@@ -331,8 +326,6 @@ class _Search:
         f = self.features
         end = starts[k + 1] if k + 1 < len(starts) else len(path)
         way = path[starts[k] : end]
-        # An if statement: Codon types no conditional expression whose
-        # branches are a lanelet and an Optional of one.
         entry: Optional[ConstLanelet] = None
         if starts[k] > 0:
             entry = path[starts[k] - 1]
@@ -500,7 +493,6 @@ def find_route_matches(
         from ..sweeper.constraints import create_routing_graph  # noqa: PLC0415
 
         routing_graph = create_routing_graph(lanelet_map)
-    # An if statement: Codon types no `or` of an Optional and its value.
     if features is None:
         features = MapFeatures(lanelet_map, routing_graph)
     search = _Search(spec, features)

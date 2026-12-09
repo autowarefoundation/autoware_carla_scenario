@@ -36,6 +36,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    cast,
     get_args,
 )
 
@@ -48,6 +49,7 @@ from ..authoring.models import (
     ConstraintNode,
     EgoDriver,
     Entity,
+    EntityKind,
     GoalSpec,
     LaneletMode,
     LaneletSlot,
@@ -181,7 +183,7 @@ class StaleDraftError(Exception):
 
 
 #: How many of a draft's latest saves, and of drafts, the editor remembers the
-#: writers of: the checked editor.revisions's (#2355).  _WRITER_DRAFTS is read
+#: writers of: editor.revisions's (#2355).  _WRITER_DRAFTS is read
 #: at each save, _WRITER_HISTORY when the service is built.
 _WRITER_HISTORY = WRITER_HISTORY
 _WRITER_DRAFTS = WRITER_DRAFTS
@@ -805,10 +807,18 @@ class EditorService:
         Raises:
             EditorError: If a submitted value is not usable.
         """
+        # The fields show a text as stored, and post it back stripped -- and a
+        # browser posts a textarea's line breaks as CRLF -- so a text whose
+        # stripped form is what was posted is kept as stored: posting the form
+        # unchanged must not rewrite it (#3126).
         if "title" in form:
-            document.title = str(form["title"]).strip() or document.title
+            title = str(form["title"]).strip()
+            if title and title != document.title.strip():
+                document.title = title
         if "description" in form:
-            document.description = str(form["description"]).strip()
+            description = str(form["description"]).replace("\r\n", "\n").strip()
+            if description != document.description.replace("\r\n", "\n").strip():
+                document.description = description
         if "scenario_id" in form:
             new_id = str(form["scenario_id"]).strip()
             if new_id and new_id != document.id:
@@ -823,7 +833,12 @@ class EditorService:
         if "parameters_form" in form:
             document.parameters = _parse_parameters(form)
         if "sweep_form" in form:
-            document.sweep = _parse_sweep(document, form)
+            sweep = _parse_sweep(document, form)
+            # The tables show every number as a float, so the sweep a form
+            # posts back unchanged holds 20.0 where the file says 20: equal,
+            # and kept, so the save stores nothing new (#3126, as #2759).
+            if sweep != document.sweep:
+                document.sweep = sweep
         if "route_yaml" in form:
             document.route = parse_route_yaml(str(form["route_yaml"]))
         if "gate_form" in form:
@@ -959,6 +974,7 @@ class EditorService:
                     other is not group and other.name == old_name
                     for other in document.map.signal_groups
                 ):
+                    _refuse_doubled_phase_state(document, old_name, new_name)
                     self._rename_signal_group(document, old_name, new_name)
                 group.name = new_name
         if "lanelet2_regulatory_element_ids" in form:
@@ -1159,7 +1175,10 @@ class EditorService:
         States naming a bare regulatory element are left exactly as they are:
         they are the escape hatch for a junction the groups cannot describe,
         they are written by hand, and a form that does not show them must not
-        be able to delete them either.
+        be able to delete them either.  States naming a group the map does not
+        declare are kept as written for the same reason: the form shows only
+        the declared groups, and the state may be for a group not declared
+        yet, or one the validator is reporting (#3159).
 
         A rename carries into every card naming this controller and the old
         phase name.  A card names a phase by the pair, so while another phase
@@ -1198,18 +1217,45 @@ class EditorService:
                 form["duration_seconds"], "Duration", phase.duration_seconds
             )
 
-        kept = [state for state in phase.states if not state.group]
+        declared = set(_signal_group_names(document))
+        kept = [
+            state
+            for state in phase.states
+            if not state.group or state.group not in declared
+        ]
         by_group = {state.group: state for state in phase.states if state.group}
+        # A declared group set twice -- written by hand, or left by an earlier
+        # version of this form while two declared groups shared the name; the
+        # editor refuses the rename that would do it (#3160) -- is shown by its
+        # last state, as ``by_group`` reads it.  The earlier ones are kept,
+        # ahead of the rebuilt states so the shown one stays last, for the
+        # validator to report rather than merged away unseen.
+        doubled = [
+            state
+            for state in phase.states
+            if state.group
+            and state.group in declared
+            and by_group[state.group] is not state
+        ]
+        # One state per distinct declared name, in first-seen order: a name
+        # declared twice must not be rebuilt twice, or ``doubled`` would keep
+        # the extra one on the next edit and the phase would grow with every
+        # edit.  A blank name has no form field to speak of, and its states
+        # are already in ``kept`` as written, so rebuilding it would add one
+        # more state per edit as well.
+        names = list(
+            dict.fromkeys(name for name in _signal_group_names(document) if name)
+        )
         rebuilt: list[Any] = []
-        for group in document.map.signal_groups:
-            key = f"state_{group.name}"
+        for name in names:
+            key = f"state_{name}"
             if key in form:
                 colour = str(form[key]).strip().lower()
             else:
-                existing = by_group.get(group.name)
+                existing = by_group.get(name)
                 colour = existing.state if existing is not None else "red"
-            rebuilt.append(SignalStateRef(group=group.name, state=colour))
-        phase.states = rebuilt + kept
+            rebuilt.append(SignalStateRef(group=name, state=colour))
+        phase.states = doubled + rebuilt + kept
 
     def delete_signal_phase(
         self, document: ScenarioDocument, index: int, phase_index: int
@@ -1523,7 +1569,7 @@ class EditorService:
         entity = Entity(
             id=entity_id,
             # The blueprint follows from the kind; `Entity` fills it in.
-            kind=kind,  # type: ignore[arg-type]
+            kind=cast(EntityKind, kind),
             title="Ego" if kind == "ego" else entity_id.upper(),
             spawn=SpawnSpec(lanelet_id=document.entities[0].spawn.lanelet_id)
             if document.entities
@@ -1592,7 +1638,7 @@ class EditorService:
         if entity.kind == "ego" and "driven_by" in form:
             driven_by = str(form["driven_by"])
             if driven_by in get_args(EgoDriver):
-                entity.driven_by = driven_by  # type: ignore[assignment]
+                entity.driven_by = cast(EgoDriver, driven_by)
 
         self._update_goal(entity, form)
 
@@ -1700,7 +1746,7 @@ class EditorService:
             raise EditorError(f"Unknown lanelet mode {mode!r}.")
         slot = self.require_slot(document, slot_key)
         choice = slot.attach()
-        choice.mode = mode  # type: ignore[assignment]
+        choice.mode = cast(LaneletMode, mode)
         if mode == "derived" and choice.binding is None:
             choice.binding = BindingRef(type="matched")
         return slot.owner_id
@@ -2147,6 +2193,29 @@ def _refuse_taken_name(what: str, name: str, rows: "Sequence[Any]", row: Any) ->
         raise EditorError(f"There is already a {what} called {name!r}.")
 
 
+def _refuse_doubled_phase_state(document: ScenarioDocument, old: str, new: str) -> None:
+    """Raise when renaming group *old* to *new* would set a group twice in a phase.
+
+    A rename carries into every phase state naming *old*, so a phase that
+    already sets *new* -- a group the map does not declare (yet) -- would end
+    up with two states for it, and the next edit of that phase could keep
+    only one (#3160).  A phase that sets only *new* is fine: renaming onto it
+    is how a group the phases already use gets declared.
+
+    Raises:
+        EditorError: If some phase holds a state for both names.
+    """
+    for controller in document.map.traffic_signal_controllers:
+        for phase in controller.phases:
+            groups = {state.group for state in phase.states}
+            if old in groups and new in groups:
+                raise EditorError(
+                    f"Phase {phase.name!r} of {controller.name!r} already sets "
+                    f"signal group {new!r}; renaming {old!r} to it would set it "
+                    "twice."
+                )
+
+
 def _fill_phase_states(document: ScenarioDocument, phase: Any) -> None:
     """Give *phase* one state per declared group, all red.
 
@@ -2208,11 +2277,18 @@ def _check_map_path(value: str, label: str) -> None:
 def _as_number_or_expression(raw: Any, label: str, fallback: Any) -> Any:
     """*raw* as a number field that may hold an expression over the
     document's parameters takes it: a ``${...}`` kept as written (the
-    validator checks it), anything else a number (:func:`_as_float`)."""
+    validator checks it), anything else a number (:func:`_as_float`).
+
+    Left blank, the field keeps what it holds, as a number does
+    (:func:`_as_float`'s *fallback*) -- an expression too, so a form that
+    showed one blank (a number input refuses to hold it) does not drop it.
+    """
     from ..authoring.parameters import is_expression  # noqa: PLC0415
 
     if is_expression(raw):
         return str(raw).strip()
+    if is_expression(fallback) and not str(raw).strip():
+        return fallback
     return _as_float(raw, label, fallback if isinstance(fallback, float) else 0.0)
 
 
@@ -2291,7 +2367,7 @@ def _optional_int(raw: Any, label: str) -> Optional[int]:
 def _as_float(raw: Any, label: str, fallback: float) -> float:
     """Return *raw* as a float, or raise a user-facing error.
 
-    The parsing and its messages are the checked editor.form_values' (#2386).
+    The parsing and its messages are editor.form_values' (#2386).
     """
     try:
         return float_field(str(raw).strip(), repr(raw), label, fallback)
@@ -2302,7 +2378,7 @@ def _as_float(raw: Any, label: str, fallback: float) -> float:
 def as_int(raw: Any, label: str, fallback: int) -> int:
     """Return *raw* as an int, or raise a user-facing error.
 
-    The parsing and its message are the checked editor.form_values' (#2386).
+    The parsing and its message are editor.form_values' (#2386).
     """
     try:
         return int_field(str(raw).strip(), repr(raw), label, fallback)

@@ -21,7 +21,9 @@
   </div>
   <div class="ed-field">
     <label class="ed-labelled"><span class="ed-label">Timeout <span class="unit">(s)</span></span>
-    {% if document.parameters %}
+    {# An expression stays a text input once its parameters are gone: a
+       number input would show it blank, and the next post would drop it. #}
+    {% if document.parameters or document.timeout_seconds is string %}
     <input type="text" inputmode="decimal" name="timeout_seconds" class="ed-input mono"
            value="{{ document.timeout_seconds }}" placeholder="a number or ${expression}"></label>
     {% else %}

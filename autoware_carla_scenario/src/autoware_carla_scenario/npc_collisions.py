@@ -39,8 +39,9 @@ from __future__ import annotations
 import logging
 import math
 import threading
+from functools import partial
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Optional, cast
 
 from .constants import EGO_ROLE_NAME
 from .entity_role import canonical_role_name
@@ -269,6 +270,22 @@ class NpcCollisionMonitor:
 
     # ------------------------------------------------------------------
 
+    def prepare(self, world: "carla.World") -> None:
+        """Attach the sensors of the vehicles in the world now, before the
+        first :meth:`tick`: the runner calls it just before the vehicles are
+        released, so a contact on the ticks before the tick loop's first
+        check is heard, and logged on the first :meth:`tick` (#3122).
+        Without it, the first :meth:`tick` attaches them."""
+        if self._broken:
+            return
+        try:
+            self._scan(world)
+        except Exception:  # noqa: BLE001 - a log aid never fails the run
+            logger.warning(
+                "NPC collision logging stopped after an error", exc_info=True
+            )
+            self._broken = True
+
     def tick(
         self, world: "carla.World", elapsed: float
     ) -> tuple[list[NpcCollision], list[WalkerFallen], list[tuple[str, int]]]:
@@ -460,7 +477,7 @@ class NpcCollisionMonitor:
                 present.discard(actor.id)
                 continue
             parent = actor.id
-            sensor.listen(_Listener(self, parent))
+            sensor.listen(partial(self._on_sensor_data, parent))
             self._sensed[parent] = _Sensed(sensor, name)
         for gone in [i for i in self._sensed if i not in present]:
             _release(self._sensed.pop(gone).sensor)
@@ -473,23 +490,11 @@ class NpcCollisionMonitor:
             self._down.pop(gone, None)
             self._fallen.discard(gone)
 
-    def _on_sensor_data(
-        self, parent: int, data: Union["carla.CollisionEvent", "carla.SensorData"]
-    ) -> None:
-        """*parent*'s sensor's listener (:class:`_Listener`), on CARLA's thread.
-
-        CARLA's Python API, and typesafe_carla's CPython package, call it with
-        the ``carla.CollisionEvent`` itself.  typesafe_carla's Codon library
-        calls it with the ``carla.SensorData``, which ``as_collision()`` turns
-        into the event; the static check sees that branch, and Python, whose
-        ``CollisionEvent`` has no ``as_collision``, never takes it
-        (:meth:`~autoware_carla_scenario.conditions.CollisionCondition._on_sensor_data`
-        does the same).
-        """
-        if hasattr(data, "as_collision"):
-            self._on_event(parent, data.as_collision())
-        else:
-            self._on_event(parent, data)
+    def _on_sensor_data(self, parent: int, data: "carla.CollisionEvent") -> None:
+        """*parent*'s sensor's listener, on CARLA's thread:
+        typesafe_carla, like CARLA's Python API, calls it with the
+        ``carla.CollisionEvent`` itself."""
+        self._on_event(parent, data)
 
     def _on_event(self, parent: int, event: "carla.CollisionEvent") -> None:
         """Queue the collision *parent*'s sensor heard (on CARLA's thread)."""
@@ -651,9 +656,8 @@ def _entity_actor_id(role: str) -> int:
         vehicle = find_vehicle_entity(role)
         if vehicle is not None:
             # As despawn_entity reads it: BackendDriven, the mixin, declares
-            # no actor (docs/typecheck.md).
-            if hasattr(vehicle, "actor"):
-                actor = vehicle.actor
+            # no actor.
+            actor = cast("Optional[carla.Actor]", getattr(vehicle, "actor", None))
     if actor is None:
         return -1
     known: "carla.Actor" = actor
@@ -689,23 +693,3 @@ def _release(sensor: "carla.Actor") -> None:
         sensor.destroy()
     except RuntimeError:
         pass
-
-
-class _Listener:
-    """A vehicle's collision sensor's listener: hands *parent*'s events to
-    *monitor*.
-
-    An object rather than a lambda with a default argument (``parent=parent``),
-    which the static check (docs/typecheck.md) cannot compile; ``listen()``
-    takes any callable.
-    """
-
-    monitor: NpcCollisionMonitor
-    parent: int
-
-    def __init__(self, monitor: NpcCollisionMonitor, parent: int) -> None:
-        self.monitor = monitor
-        self.parent = parent
-
-    def __call__(self, data: Union["carla.CollisionEvent", "carla.SensorData"]) -> None:
-        self.monitor._on_sensor_data(self.parent, data)

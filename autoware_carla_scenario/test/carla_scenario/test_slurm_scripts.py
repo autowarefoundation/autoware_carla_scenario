@@ -1,6 +1,6 @@
-"""slurm.scripts, split out of slurm.submit so the library check compiles it
-(#732): submit still exports every name it did, and the job scripts and
-sbatch command lines it builds are, byte for byte, the ones it built before.
+"""slurm.scripts, split out of slurm.submit (#732): submit still exports every
+name it did, and the job scripts and sbatch command lines it builds are, byte
+for byte, the ones it built before.
 
 ``data/slurm_scripts/golden.json`` holds what submit built before the split,
 for the settings below; regenerate it only for a change meant to alter them::

@@ -58,6 +58,11 @@ flowchart LR
 build` emits `py3-none-any` wheels for the framework's workspace package and
 for the scenario package — so the stage needs
 neither glibc nor a compiler, and nothing but the wheels survives it.
+Both builds run on the stage's own interpreter (`uv build --python`), the
+`python-version` the image is built for, whatever the scenario package's
+`.python-version` pins: the stage has that one Python and does not download
+others, and a package exported from the Scenario Editor pins the exact patch
+release it was exported with.
 
 The runtime is **not** Alpine, and cannot be. `typesafe-carla` and its Codon
 toolchain, `opencv-python-headless` and `simple-lanelet2` publish manylinux
@@ -182,15 +187,23 @@ adds to these totals):
   carries no apt layer (the `with-ffmpeg` input went with the video in
   15.0.0).
 - **The `slim` pass** (on by default, `slim: "false"` to disable) drops
-  byte-code caches, vendored test suites, C headers, Cython sources and type
-  stubs (about 26 MB), then runs `strip --strip-unneeded` over every bundled
+  byte-code caches, vendored test suites, C headers and Cython sources (about
+  23 MB: the earlier 26 MB less the stubs now kept). It keeps every type
+  stub (`.pyi`, a few MB): the scenario check's ty resolves imports from them, and some packages ship their API only as stubs
+  -- simple-lanelet2's `lanelet2.core`, `lanelet2.geometry` and the rest sit
+  beside its extension module as `.pyi` alone, and OpenCV's API is only in
+  `cv2/__init__.pyi`. Without them the check refuses the built-in `cut_in`
+  with *"Cannot resolve imported module `lanelet2.geometry`"* (#3139), so the
+  build also runs ty on a program that imports both and fails if ty reports an
+  error. The pass then runs `strip --strip-unneeded` over every bundled
   shared object (64 MB) — the manylinux wheels for scipy, numpy and OpenCV
   ship unstripped. Stripping leaves the dynamic symbol table intact. The
-  stubs of mypy's bundled typeshed (`mypy/typeshed/`, about 3 MB) are kept:
-  the image runs mypy for the scenario check's None check, and without the
-  standard library's stubs mypy stops with *"Failed to find builtin module
-  'typing', perhaps typeshed is broken?"*, which the check reports only as
-  skipped. The build checks a small program with mypy and fails if mypy does
+  whole of mypy's bundled typeshed (`mypy/typeshed/`, about 3 MB) is kept,
+  its `include` and `tests` directories too: the image runs mypy for the scenario check's always-false comparisons and
+  failing `%` formats, and without the standard library's stubs mypy stops
+  with *"Failed to find builtin module 'typing', perhaps typeshed is
+  broken?"*, which the check reports only as a warning that those two were
+  not checked (docs/typecheck.md). The build checks a small program with mypy and fails if mypy does
   not report its error.
 
     GNU binutils up to 2.40 — the version in Debian bookworm — rewrites some

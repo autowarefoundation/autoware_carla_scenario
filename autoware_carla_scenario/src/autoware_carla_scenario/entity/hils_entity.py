@@ -552,8 +552,7 @@ def find_hils_entity(role_name: Union[EntityRole, str]) -> Optional[HilsEgoEntit
 
     :func:`~autoware_carla_scenario.entity.registry.find_vehicle_entity`,
     narrowed to a :class:`HilsEgoEntity`: typed, so the static check follows
-    a caller that acts on the HILS ego (docs/typecheck.md), where Codon would
-    resolve an ``isinstance()`` of the vehicle it returns by the static type.
+    a caller that acts on the HILS ego (docs/typecheck.md).
 
     Args:
         role_name: The role to look up.

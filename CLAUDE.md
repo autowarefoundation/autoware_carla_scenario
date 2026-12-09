@@ -53,7 +53,7 @@ uv run pytest -n auto
 
 # Fast iteration loop: only re-run tests whose executed code changed.
 # Opt-in -- testmon never re-selects tests that depend on the set of files
-# or on docs text (e.g. the test_typecheck_library.py count tests), so a
+# or on docs text (e.g. the docs-matching tests), so a
 # green --testmon run does not mean CI is green.
 uv run pytest --testmon
 
@@ -273,35 +273,32 @@ If pre-commit hooks fail:
   ceiling, 3.10 and 3.14 (on x86_64 and on aarch64); the nightly run on
   master adds 3.11, 3.12 and 3.13 on x86_64 (`.github/workflows/ci.yml`)
 
-## Static Check (Codon)
+## Static Check (ty)
 
-Scenarios are compiled with Codon before they run
-(`autoware_carla_scenario/typecheck/`, `docs/typecheck.md`). Codon compiles
-against the typed model in `typecheck/codon/`, not the Python package, so:
+Scenarios are type-checked with [ty](https://github.com/astral-sh/ty) before
+they run (`autoware_carla_scenario/typecheck/`, `docs/typecheck.md`). The check
+writes a small driver that builds the scenario from its YAML config and runs
+ty on it and on the scenario's package; mypy adds the two codes ty does not
+report (`comparison-overlap`, `str-format`: `typecheck/mypy_pass.py`). So:
 
-- A change to the public API (a parameter added, renamed or made keyword-only,
-  a method, an enum member) needs the same change in the model;
-  `test_typecheck_model.py` fails until it has it.
-- The CARLA API is typesafe_carla's (the `typesafe-carla` package), at run
-  time and in the check alike: code imports it as
-  `import typesafe_carla.carla as carla` (never `import carla`, never
-  `from typesafe_carla import carla`, which Codon 0.19 cannot resolve). At
-  run time that is typesafe_carla's CPython package; in the check, its Codon
-  library, which the checker links into its workspace. Model framework
-  functions that take or return CARLA types with typesafe_carla's types.
+- The framework is checked from its own annotations: there is no model to
+  keep in step. Annotate the public API precisely; an `Any` the check meets
+  checks nothing.
+- The CARLA API is typesafe_carla's (the `typesafe-carla` package): code
+  imports it as `import typesafe_carla.carla as carla` (never `import carla`).
+  The check writes strict stubs for it from typesafe_carla's inventory
+  (`typecheck/carla_stubs.py`): a misspelled CARLA method or a wrong argument
+  type is an error.
 - A scenario class declares the attributes it assigns on `self` at class level
   (`_config: MyConfig`): a bare annotation, so nothing changes at run time.
-- The framework's own source is checked too, a module at a time
-  (`uv run scenario-check --library`, `test_typecheck_library.py`):
-  `typecheck/library.py` lists every module of the package as `CHECKED` or
-  `EXCLUDED` (with a reason). A new module needs an entry there; moving a
-  module into `CHECKED` means making it compile with annotations and
-  Codon-friendly rewrites only, no change in behaviour (`docs/typecheck.md`,
-  "Checking the framework itself").
-- Codon is the `typesafe-carla-toolchain` that `typesafe-carla` depends on (a
-  run-time dependency, Linux x86_64 and aarch64), found by typesafe_carla's own
-  lookup (`typecheck/toolchain.py` wraps `typesafe_carla.toolchain` and
-  `typesafe_carla.paths`).
+- The framework's own source is checked too (`uv run scenario-check --library`,
+  every module of the package but the generated `_proto` code, with
+  `typecheck/ty_library.toml`). A new module needs no entry anywhere; it has
+  to pass. Silence a diagnostic only where ty is wrong, with
+  `# ty: ignore[<rule>]` and a comment saying why.
+- `ty` is a pinned run-time dependency (`ty==...` in the package's
+  `pyproject.toml`): bump it deliberately, and fix what the new version
+  reports in the same change.
 
 ## Development Guidelines
 
@@ -557,11 +554,12 @@ This formatting requirement is integrated into the commit workflow described in 
 
 The link checker workflow is configured in `.github/workflows/link-checker.yml` and runs:
 
-1. **On pull requests**: Checks links in every matching file of the repository
-   (not only the modified ones), and reports broken links without failing the
-   job (`fail: false`)
-2. **Weekly schedule**: Runs every Sunday at 00:00 UTC to catch external link rot
-3. **Manual trigger**: Can be triggered manually via workflow_dispatch
+1. **Weekly schedule**: Runs every Sunday at 00:00 UTC to catch external link
+   rot, and opens (or updates) an issue when links are broken
+2. **Manual trigger**: Can be triggered manually via workflow_dispatch
+
+It does not run on pull requests: there it never failed the job (`fail: false`),
+so its report went unread. Run lychee locally (below) to check a change.
 
 ### How It Works
 

@@ -11,14 +11,14 @@ network is the singleton's.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, Union
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
     from pyxodr.road_objects.network import RoadNetwork
 
 
-def traffic_light_state_name(state: "carla.TrafficLightState") -> str:
+def traffic_light_state_name(state: Union[carla.TrafficLightState, int]) -> str:
     """Return the member name ("Red", "Green", ...) of a traffic light state.
 
     typesafe_carla's ``TrafficLight.get_state()`` and ``.state`` give a plain
@@ -35,8 +35,7 @@ def traffic_light_state_name(state: "carla.TrafficLightState") -> str:
     except ValueError:
         return "Unknown"
     # The member of that value, by name: ``TrafficLightState(value).name``
-    # without calling the enumeration, which typesafe_carla's Codon library
-    # has as a value, not a type (docs/typecheck.md).
+    # without calling the enumeration.
     for name, member in carla.TrafficLightState.names.items():
         if int(member) == value:
             return name

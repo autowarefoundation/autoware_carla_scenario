@@ -9,7 +9,7 @@ what :mod:`.submit` does once a submission's array is submitted (by
 ``scenario ... launcher=slurm`` or ``scenario-slurm resubmit``): follow it,
 or say how to.  Both read the batch's files through :mod:`.manifest`'s typed
 records; split out of :mod:`.submit` (which imports OmegaConf), which
-re-exports them, so the library check compiles them.
+re-exports them.
 """
 
 from __future__ import annotations
@@ -183,7 +183,6 @@ def follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int:
     job = submission.text("job_id")
     cases = submission.chunk_cases()
     last = ""
-    # Annotated: Codon 0.19 refuses None for the local without.
     unknown_since: float | None = None
     try:
         while True:

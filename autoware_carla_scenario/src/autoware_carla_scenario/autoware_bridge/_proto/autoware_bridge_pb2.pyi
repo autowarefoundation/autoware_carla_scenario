@@ -81,3 +81,15 @@ class ReportTurnIndicatorsRequest(_message.Message):
 class ReportTurnIndicatorsResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class ReportLocalizationRequest(_message.Message):
+    __slots__ = ("stamp_s", "pose")
+    STAMP_S_FIELD_NUMBER: _ClassVar[int]
+    POSE_FIELD_NUMBER: _ClassVar[int]
+    stamp_s: float
+    pose: Pose
+    def __init__(self, stamp_s: _Optional[float] = ..., pose: _Optional[_Union[Pose, _Mapping]] = ...) -> None: ...
+
+class ReportLocalizationResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...

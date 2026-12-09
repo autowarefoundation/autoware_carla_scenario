@@ -70,9 +70,9 @@ import time
 import zlib
 from email.message import Message
 from pathlib import Path, PurePosixPath
-from typing import IO, Callable, Iterator, Optional, cast
+from typing import IO, Any, Callable, Iterator, Optional, cast
 
-# The path logic, which the library check compiles from its own module; every
+# The path logic, in its own module; every
 # name of it is re-exported here, where it has always been imported from.
 from .carla_install_paths import (
     _LAUNCHER,
@@ -989,10 +989,11 @@ def _dated_commits_between(
 
 def _commit(ref: str) -> tuple[str, datetime.date]:
     """The full hash of commit *ref* of CARLA and the day (UTC) it was committed."""
-    answer = _github(f"{NIGHTLY_COMMITS_API}/{ref}")
+    # JSON of any shape: a wrong one raises KeyError or TypeError below.
+    answer = cast(Any, _github(f"{NIGHTLY_COMMITS_API}/{ref}"))
     try:
-        sha = str(answer["sha"])  # type: ignore[index]
-        committed = str(answer["commit"]["committer"]["date"])  # type: ignore[index]
+        sha = str(answer["sha"])
+        committed = str(answer["commit"]["committer"]["date"])
     except (KeyError, TypeError):
         raise OSError(f"unexpected answer for commit {ref} from GitHub") from None
     return sha, datetime.date.fromisoformat(committed[:10])

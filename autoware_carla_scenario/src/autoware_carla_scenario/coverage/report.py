@@ -76,7 +76,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     reads them through its module's ``load_coverage_files``, which is set to
     this one while it runs (openodd has no hook for it).
     """
-    _report.load_coverage_files = load_coverage_files
+    # Its own function's type, not this one's: set by name.
+    setattr(_report, "load_coverage_files", load_coverage_files)  # noqa: B010
     try:
         return _main(argv, prog="scenario-coverage")
     except KeyboardInterrupt:

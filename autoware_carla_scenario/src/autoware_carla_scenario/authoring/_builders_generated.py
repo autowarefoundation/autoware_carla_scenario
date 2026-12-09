@@ -85,6 +85,7 @@ __all__ = [
     "build_stalled_object_action",
     "build_stop_crossing_action",
     "build_urban_construction_zone_action",
+    "build_replay_traffic_action",
     "build_traffic_signal_controller_action",
     "build_traffic_signal_action",
     "build_environment_action",
@@ -154,6 +155,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "pedestrian_run_red_light",
         "run_traffic_rule",
         "stop_crossing",
+        "replay_traffic",
         "traffic_signal_controller",
         "traffic_signal",
         "environment",
@@ -959,9 +961,18 @@ def build_metric_condition(
 ) -> "BaseCondition":
     """Build a :class:`MetricCondition`."""
     from ..conditions import MetricCondition  # noqa: PLC0415
+    from ..reference_route import authored_reference_route  # noqa: PLC0415
     from ..conditions import ComparisonRule  # noqa: PLC0415
 
     params = compiled.params
+    reference = authored_reference_route(
+        route_source=str(params["route_source"]),
+        vertices=params["route_vertices"],
+        lanelet_ids=params["route_lanelet_ids"],
+        speed_kmh=params["route_speed_kmh"],
+        start_s=params["route_start_s"],
+        lateral_offset_m=params["route_lateral_offset_m"],
+    )
     return MetricCondition(
         metric=str(params["metric"]),
         rule=ComparisonRule[str(params["rule"]).upper()],
@@ -969,6 +980,7 @@ def build_metric_condition(
         tolerance=params["tolerance"],
         max_ng_seconds=params["max_ng_seconds"],
         label=compiled.label,
+        reference=reference,
     )
 
 
@@ -1442,6 +1454,28 @@ def build_urban_construction_zone_action(
         condition=condition,
         timing=timing,
         label=compiled.label,
+    )
+
+
+def build_replay_traffic_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`ReplayTrafficAction`."""
+    from ..actions import ReplayTrafficAction  # noqa: PLC0415
+
+    params = compiled.params
+    return ReplayTrafficAction(
+        path=str(params["path"]),
+        start_time_s=params["start_time_s"],
+        include_pedestrians=params["include_pedestrians"],
+        max_gap_s=params["max_gap_s"],
+        label=compiled.label,
+        condition=condition,
+        timing=timing,
+        once=compiled.node.once,
     )
 
 

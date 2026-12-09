@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Collection, List, Optional, Tuple
+from typing import TYPE_CHECKING, Collection, List, Optional, Tuple, cast
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -128,16 +128,10 @@ def as_vehicle(actor: "carla.Actor") -> "carla.Vehicle":
     """*actor* as the vehicle a control, a light state or a physics control is
     read from and applied to.
 
-    At run time that is *actor* itself, which typesafe_carla's Python API
-    takes as it is.  Its Codon library has these on a ``carla.Vehicle`` only,
-    which the check gets with the checked conversion: Codon reads
-    ``TYPE_CHECKING`` as a compile-time true (docs/typecheck.md), and Python
-    as false.
+    That is *actor* itself, which typesafe_carla's Python API takes as it is;
+    the cast only tells the type checker so.
     """
-    if TYPE_CHECKING:
-        return actor.as_vehicle()
-    else:
-        return actor
+    return cast("carla.Vehicle", actor)
 
 
 def _siren_bit() -> int:

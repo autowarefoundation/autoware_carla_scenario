@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+import numpy.typing as npt
 
 from ..config_flags import check_flag
 from ..constants import FIXED_DELTA_SECONDS, tick_multiple
@@ -198,8 +199,6 @@ class DriverCameraLens:
         Raises:
             ValueError: If *mapping* holds a key this config does not define.
         """
-        # Imported here: the Codon check does not compile this method, and
-        # utils.config reads a dataclass's fields from its class (docs/typecheck.md).
         from ..utils.config import checked_options as _checked  # noqa: PLC0415
 
         values = _checked(cls, mapping)
@@ -306,8 +305,6 @@ class DriverCameraConfig:
             ValueError: If *mapping* holds a key this config does not define,
                 or a setting out of its domain.
         """
-        # Imported here: the Codon check does not compile this method, and
-        # utils.config reads a dataclass's fields from its class (docs/typecheck.md).
         from ..utils.config import (  # noqa: PLC0415
             checked_options,
             entry_id,
@@ -378,8 +375,6 @@ class DriverLidarConfig(CarlaLidarSensorConfig):
             ValueError: If *mapping* holds a key this config does not define,
                 or a setting out of its domain.
         """
-        # Imported here: the Codon check does not compile this method, and
-        # utils.config reads a dataclass's fields from its class (docs/typecheck.md).
         from ..utils.config import (  # noqa: PLC0415
             checked_options,
             entry_id,
@@ -856,8 +851,6 @@ class DriverClientConfig:
         Raises:
             ValueError: If *mapping* holds a key this config does not define.
         """
-        # Imported here: the Codon check does not compile this method, and
-        # utils.config reads a dataclass's fields from its class (docs/typecheck.md).
         from ..utils.config import checked_mapping_list  # noqa: PLC0415
         from ..utils.config import checked_str_list  # noqa: PLC0415
         from ..utils.config import checked_options as _checked  # noqa: PLC0415
@@ -904,9 +897,9 @@ class EgoObservation:
 
     timestamp_us: int
     pose: Pose
-    linear_velocity: np.ndarray[tuple[int], np.dtype[np.float64]]
-    angular_velocity: np.ndarray[tuple[int], np.dtype[np.float64]]
-    linear_acceleration: np.ndarray[tuple[int], np.dtype[np.float64]]
+    linear_velocity: npt.NDArray[np.float64]
+    angular_velocity: npt.NDArray[np.float64]
+    linear_acceleration: npt.NDArray[np.float64]
     speed_mps: float
 
 
@@ -984,7 +977,7 @@ class BaseEgoDriverClient(ABC):
     def submit_route(
         self,
         timestamp_us: int,
-        waypoints_in_rig: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+        waypoints_in_rig: npt.NDArray[np.float64],
     ) -> None:
         """Send the route the ego should follow.
 

@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 from ..entity_role import find_actor_in_world
 from ..lanelet_junction import is_junction_lanelet
@@ -57,7 +57,7 @@ from ..constants import EGO_ROLE_NAME
 from ..kinematics import Vector3
 from ..visibility import world_visibility
 
-# The levels the weather rules read: the checked weather_inputs's.
+# The levels the weather rules read: weather_inputs's.
 from ..weather_inputs import cloud_cover_level as cloud_cover_level
 from ..weather_inputs import time_of_day_level as time_of_day_level
 from ..world_reset import episode_of
@@ -289,10 +289,7 @@ def _frame(world: carla.World) -> _Frame:
 
 def _alive(actor: carla.Actor) -> bool:
     """Whether *actor* is still in the world (one that cannot tell is)."""
-    if TYPE_CHECKING:
-        return actor.is_alive
-    else:
-        return bool(getattr(actor, "is_alive", True))
+    return bool(getattr(actor, "is_alive", True))
 
 
 def _ego(world: carla.World) -> Optional[carla.Actor]:
@@ -390,8 +387,7 @@ def _lanelet2_loaded() -> bool:
 
 def _as_const(lanelet: ConstLanelet) -> ConstLanelet:
     """*lanelet* as a ``ConstLanelet``: what the lane count and the junction
-    read take (Codon widens a ``Lanelet`` passed as an argument, not one
-    stored in an ``Optional``)."""
+    read take."""
     return lanelet
 
 
@@ -574,10 +570,7 @@ def speed_limit_kph(world: carla.World) -> Optional[float]:
     if ego is None:
         return None
     # The speed limit is a vehicle's: a plain carla.Actor does not have it.
-    if TYPE_CHECKING:
-        vehicle = ego.as_vehicle()
-    else:
-        vehicle = ego.as_vehicle() if hasattr(ego, "as_vehicle") else ego
+    vehicle = ego.as_vehicle() if hasattr(ego, "as_vehicle") else ego
     carla_limit = float(vehicle.get_speed_limit() or 0.0)
     if carla_limit > 0.0:
         return carla_limit
@@ -845,9 +838,7 @@ def pedestrian_nearby(world: carla.World) -> Optional[bool]:
 
 
 #: What :func:`speed_limit_kph` reads off a lanelet: the tag's number, or
-#: :data:`~autoware_carla_scenario.odd.model.UNDECIDED`.  An alias, so the
-#: check keeps the union (it drops one written out in an annotation) and
-#: Codon converts each return to it.
+#: :data:`~autoware_carla_scenario.odd.model.UNDECIDED`.
 _SpeedLimitOnLanelet = Union[float, "Undecided"]
 
 
@@ -988,16 +979,14 @@ def _drivable_area_on_lanelet(
 
 
 # Each probe the map decides has the function reading it off a lanelet as its
-# ``on_lanelet`` attribute, which odd.route looks for.  A function attribute
-# is Python's alone (Codon has none), so the check compiles each reader on its
-# own, as it compiles every function of the module.
-if not TYPE_CHECKING:
-    in_junction.on_lanelet = _in_junction_on_lanelet
-    junction_type.on_lanelet = _junction_type_on_lanelet
-    lanelet_speed_limit_kph.on_lanelet = _lanelet_speed_limit_on_lanelet
-    speed_limit_kph.on_lanelet = _speed_limit_on_lanelet
-    lane_count.on_lanelet = _lane_count_on_lanelet
-    lanelet_location.on_lanelet = _location_on_lanelet
-    lanelet_subtype.on_lanelet = _subtype_on_lanelet
-    road_type.on_lanelet = _road_type_on_lanelet
-    drivable_area_type.on_lanelet = _drivable_area_on_lanelet
+# ``on_lanelet`` attribute, which odd.route looks for (set through ``Any``:
+# a function has no such attribute to the type checker).
+cast(Any, in_junction).on_lanelet = _in_junction_on_lanelet
+cast(Any, junction_type).on_lanelet = _junction_type_on_lanelet
+cast(Any, lanelet_speed_limit_kph).on_lanelet = _lanelet_speed_limit_on_lanelet
+cast(Any, speed_limit_kph).on_lanelet = _speed_limit_on_lanelet
+cast(Any, lane_count).on_lanelet = _lane_count_on_lanelet
+cast(Any, lanelet_location).on_lanelet = _location_on_lanelet
+cast(Any, lanelet_subtype).on_lanelet = _subtype_on_lanelet
+cast(Any, road_type).on_lanelet = _road_type_on_lanelet
+cast(Any, drivable_area_type).on_lanelet = _drivable_area_on_lanelet

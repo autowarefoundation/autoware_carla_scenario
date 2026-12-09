@@ -307,7 +307,7 @@ thing on every map:
 | `segment:K:start`, `segment:K:end` | where segment `K` (from 0, all segments) starts / ends |
 | `junction:K:entry`, `junction:K:exit` | where junction segment `K` (from 0, junction segments only) starts / ends |
 | `junction:K:centre` | the route s nearest junction `K`'s **centre**: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing; looked for on junction `K`'s own stretch, as `cross:K:...` is |
-| `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach`, `turn` (`left`, `right`, `straight`, or `any`/left out) and `path` would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
+| `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach`, `turn` (`left`, `right`, `straight`, or `any`/left out) and `path` (counted within a turn, so only after `left`, `right` or `straight`: `cross:0:left:any:1` is refused) would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
 
 The last two are placed on the map's geometry, once a run: the validator
 checks their junction index; a path that does not cross the route (or a
@@ -1120,11 +1120,11 @@ The sweeper's sections over the parameters' names
 
 | Key | Meaning |
 |-----|---------|
-| `constraints` | parameter -> `[{type: values, values: [...]}]` (each value a case; several such parameters, their product), `[{type: uniform, low, high}]` or `[{type: normal, mean, std, low?, high?}]` (drawn `samples` times per case). |
+| `constraints` | parameter -> `[{type: values, values: [...]}]` (each value a case; several such parameters, their product), `[{type: uniform, low, high}]` or `[{type: normal, mean, std, low?, high?}]` (drawn `samples` times per case; a normal on a parameter with a `min` needs a `low`, with a `max` a `high`, inside the range). |
 | `derived` | parameter -> an expression (the relations' grammar: `+ - * /`, `abs`, `min`, `max`) over the enumerated parameters, earlier derived ones and the defaults, worked out per combination: Euro NCAP CCRm's target speed tied to the VUT's, `{gvt_speed_kmh: "vut_speed_kmh / 2"}`. Not over a drawn one. |
 | `relations` | conditions every case meets; a combination they do not hold for is dropped (an N/A cell). |
 | `tags` | tag -> condition; a case carries every tag that holds for it, `scenario.case_tags=[standard]`. |
-| `samples`, `seed` | as `sweep.samples` / `sweep.seed`. |
+| `samples`, `seed` | as `sweep.samples` / `sweep.seed`. A `seed` is refused without a drawn (`uniform` / `normal`) parameter, the only values it seeds (#3125). |
 
 An export renders it into the config's `sweep`, each parameter spelled as its
 key, `scenario.params.<name>`, with the parameters' defaults as
@@ -1252,13 +1252,23 @@ actions:
 
 ### What the validator checks
 
-As written: each parameter's name (pattern, uniqueness, not a function name),
-range (`min <= max`, the default inside it); the sweep's constraints (a
-declared parameter, a well-formed distribution, every value inside the
-parameter's range), derived keys, relations and tags (they parse, and name
-declared parameters); every expression's syntax and names (an undeclared one
-is an error at the field, listing the declared ones). A parameter no
-expression reads is a warning.
+As written: each parameter's name (pattern, uniqueness, not a function or
+constant name, not a Python keyword such as `lambda` or `in`, which no
+expression could read), range (`min <= max`, the default inside it); the
+sweep's constraints (a declared parameter, a well-formed distribution, every
+value and every bound inside the parameter's range, and a `normal` on a
+parameter with a `min` or `max` truncated to it: a finite `low` for a `min`,
+a finite `high` for a `max`, since an untruncated normal draws past them),
+derived keys, relations and tags (they
+parse, and name declared parameters); every expression's syntax and names (an
+undeclared one is an error at the field, listing the declared ones). A
+parameter no expression reads is a warning. A parameter a derived key reads
+counts as read, and so does an unswept one a relation or a tag reads (read at
+its default, it decides which cases expand or carry the tag); a swept one --
+a key of the constraints or of the derived keys, whose value each case sets --
+that only a relation or a tag reads is still warned of, since the value a case
+gives it changes nothing in the scenario (a constrained one makes the grid
+repeat the same scenario).
 
 Then the document is evaluated at the defaults and at **every combination of
 the grid** the relations keep (up to 5000): an expression with no value there
@@ -1267,8 +1277,11 @@ field, naming the combination (`At vut_speed_kmh=40, impact_location_pct=-50:
 '10 / (vut_speed_kmh - 40)' divides by zero ...`), and the concrete scenario
 each of the first 200 combinations makes is validated as any document is (a
 negative speed, an `all` with one child), an error the defaults' scenario does
-not have named with its combination. A relation that drops every combination
-is an error.
+not have named with its combination. Each derived key's value at every
+combination the relations keep, as the case writes it (rounded to 1e-9), must
+be inside its parameter's range: one outside is an error at
+`sweep.derived.<key>`, naming the first such combination. A relation that
+drops every combination is an error.
 
 ## Matching semantics
 
@@ -1518,8 +1531,8 @@ matches = find_route_matches(spec, lanelet_map, routing_graph)
 set_scenario_route(matches[0])          # laid on the loaded map when first used
 ```
 
-Every name imported from the top-level package is mirrored in the Codon model,
-so a hand-written scenario using them passes the [static check](typecheck.md).
+Every name imported from the top-level package is annotated, so a
+hand-written scenario using them is checked by the [static check](typecheck.md).
 
 ## Limits
 

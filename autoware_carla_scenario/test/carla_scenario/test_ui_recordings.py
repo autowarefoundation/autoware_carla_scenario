@@ -118,6 +118,110 @@ def test_cases_with_the_same_result_are_told_apart_by_their_case(
     assert stems[1:3] == ["Case-2", "Case-1"]
 
 
+def _named(entries: list[dict[str, Any]], stems: list[str | None]) -> None:
+    """Each entry naming its stem, as a batch writes them since #1957."""
+    for entry, stem in zip(entries, stems):
+        entry["stem"] = stem
+
+
+def test_a_batch_entry_takes_the_stem_it_names(tmp_path: Path) -> None:
+    """#3108: two cases with the same result, of classes whose stems sort
+    the other way round: each takes the stem its entry names."""
+    directory = tmp_path / "outputs" / "2026-01-01" / "10-00-00"
+    result = _result(True, 20.0)
+    for stem in ("Zeta", "Alpha"):
+        _write_case(directory, stem, result)
+    entries = [
+        {"scenario": "zeta/cfg", "overrides": [], "stem": "Zeta"} | result,
+        {"scenario": "alpha/cfg", "overrides": [], "stem": "Alpha"} | result,
+    ]
+    (directory / "batch_results.json").write_text(json.dumps(entries))
+    assert cases.match_batch_stems(directory, entries) == ["Zeta", "Alpha"]
+    files = cases.batch_case_files(directory)
+    assert [f.stem if f else None for f in files] == ["Zeta", "Alpha"]
+
+
+def test_named_stems_override_a_match_by_result(tmp_path: Path) -> None:
+    directory, entries = _batch(tmp_path)
+    # Named the other way round from the order their results would match.
+    _named(entries, ["Case-1", "Case", "Case-2", "Case-99"])
+    stems = cases.match_batch_stems(directory, entries)
+    assert stems[:3] == ["Case-1", "Case", "Case-2"]
+    # The errored case's named stem has no file: it takes none.
+    assert stems[3] is None
+    # The rest name none, and match among the stems no entry names.
+    assert stems[4:] == [f"Case-{i}" for i in range(3, 11)]
+
+
+def test_an_errored_entry_takes_the_stem_it_names_when_it_left_files(
+    tmp_path: Path,
+) -> None:
+    directory, entries = _batch(tmp_path)
+    # Case 3 raised once its log was open: its own stem holds that log.
+    _write_case(directory, "Raised", None)
+    entries[3]["stem"] = "Raised"
+    stems = cases.match_batch_stems(directory, entries)
+    assert stems[3] == "Raised"
+    assert stems[4] == "Case-3"
+
+
+def test_a_summary_without_stems_still_matches_by_result(tmp_path: Path) -> None:
+    directory, entries = _batch(tmp_path)
+    assert all("stem" not in entry for entry in entries)
+    stems = cases.match_batch_stems(directory, entries)
+    assert stems[:5] == ["Case", "Case-1", "Case-2", None, "Case-3"]
+
+
+@pytest.mark.parametrize(
+    "stem",
+    ["../Case-1", "Case-1/x", "..", "", 7, None, "Missing", "C" * 300],
+)
+def test_a_stem_the_entry_cannot_take_falls_back_to_its_result(
+    tmp_path: Path, stem: object
+) -> None:
+    directory, entries = _batch(tmp_path)
+    entries[0]["stem"] = stem
+    stems = cases.match_batch_stems(directory, entries)
+    assert stems[:3] == ["Case", "Case-1", "Case-2"]
+
+
+def test_a_stem_one_entry_names_is_handed_to_no_other(tmp_path: Path) -> None:
+    directory, entries = _batch(tmp_path)
+    # Case 2 names Case-1; case 1 names none and, without overrides, matches
+    # Case-1 by its result (both pass in 5.7 s) before Case-2.
+    entries[2]["stem"] = "Case-1"
+    del entries[1]["overrides"]
+    stems = cases.match_batch_stems(directory, entries)
+    assert stems[1:3] == ["Case-2", "Case-1"]
+
+
+def test_a_stem_two_entries_name_is_the_first_one_s(tmp_path: Path) -> None:
+    directory, entries = _batch(tmp_path)
+    entries[0]["stem"] = "Case"
+    entries[1]["stem"] = "Case"
+    stems = cases.match_batch_stems(directory, entries)
+    assert stems[:3] == ["Case", "Case-1", "Case-2"]
+
+
+def test_a_pending_entry_takes_no_stem_and_keeps_the_one_it_names(
+    tmp_path: Path,
+) -> None:
+    directory, entries = _batch(tmp_path)
+    # Case 1 is still running into Case-1; case 2, without overrides, would
+    # match Case-1 by its result before Case-2.
+    entries[1] = {
+        "scenario": "s#1",
+        "overrides": [],
+        "stem": "Case-1",
+        "passed": None,
+        "pending": True,
+    }
+    del entries[2]["overrides"]
+    stems = cases.match_batch_stems(directory, entries)
+    assert stems[1] is None
+    assert stems[2] == "Case-2"
+
+
 def test_a_slurm_batch_names_its_stems_in_its_manifest(tmp_path: Path) -> None:
     directory, entries = _batch(tmp_path)
     manifest = {

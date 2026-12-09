@@ -1,8 +1,8 @@
 """The files a map cache entry keeps: ``meta.json`` and ``tip.json`` (maps.cache).
 
-The module writes them by hand (the library check cannot compile a mixed-value
-``dict``), so these hold the bytes to what ``json.dumps(..., indent=2)`` wrote
-when they were dicts, and the reader to the files that wrote.  Both are read
+The module writes them by hand, so these hold the bytes to what
+``json.dumps(..., indent=2)`` wrote when they were dicts, and the reader to the
+files that wrote.  Both are read
 without a lock while another thread or process rewrites them, so they are
 replaced whole, never truncated and written in place (#1261).
 """

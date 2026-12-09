@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional  # noqa: UP035
+from typing import Any, Optional
 
 from ..atomic_file import write_text_atomically
 from ..seed import check_whole_number

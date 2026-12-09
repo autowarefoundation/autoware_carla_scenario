@@ -273,7 +273,6 @@ def bumpers_of_box(box: "carla.BoundingBox") -> Bumpers:
 
 def bumpers_of(actor: "carla.Actor") -> Bumpers:
     """*actor*'s bumpers, from its bounding box; zero when it has none."""
-    # Not getattr() with a default, which Codon lacks (docs/typecheck.md).
     try:
         box = actor.bounding_box
     except AttributeError:
@@ -1107,8 +1106,6 @@ class _LaneFrame:
                 _s, d2, _yaw = _line(lanelet_id).project(x, y)
                 if d2 < on_lane_d2:
                     on_lane, on_lane_d2 = lanelet_id, d2
-        # One Optional[int] for every return: Codon narrows on_lane to int
-        # past a None check, and a tuple of int is not one of Optional[int].
         found: Optional[int] = on_lane
         if found is not None:
             return found, False
@@ -1702,10 +1699,6 @@ def check_measure_key(key: str, where: str) -> None:
 # ---------------------------------------------------------------------------
 
 #: The running scenario, if one is: empty, or the one scenario the runner set.
-#: Not an ``Optional`` holding ``None``: Codon 0.19 lowers that ``None`` when it
-#: reads this module, and a subclass of ``BaseScenario`` defined after it (a
-#: scenario module that imports measures before its class) then fails its code
-#: generation (#263, docs/typecheck.md).
 _MEASURED: list["BaseScenario"] = []
 
 

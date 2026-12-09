@@ -1023,9 +1023,7 @@ def test_an_outcome_a_resubmission_did_not_replace_is_stale(
         assert shown[1].state == "passed"
         return
     assert shown[1].state == "missing"
-    assert json.loads(shown[1].message_json) == (
-        f"no result: task 0 of job 71 {state}: boom"
-    )
+    assert shown[1].message == (f"no result: task 0 of job 71 {state}: boom")
     assert shown[0].state == "passed"
     assert reason == (
         f"submission 1 was to run the case again, but task 0 of job 71 {state} "

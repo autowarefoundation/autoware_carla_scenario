@@ -6,9 +6,9 @@ t4_scene.convert (the offline converter), t4_scene.live (the scenes written
 as a run goes) and the ``scenario-t4scene`` command share these, so they
 agree on what a step, a stem and a row mean.  The command finds the logs it
 converts here too, and the two of one stem it refuses to write into one
-directory (:func:`trajectory_logs`, :func:`stem_collision`), so that the
-library check compiles them (docs/typecheck.md): the command itself parses
-its arguments with argparse.  Nothing here reads a log or builds a message.
+directory (:func:`trajectory_logs`, :func:`stem_collision`); the command
+itself parses its arguments with argparse.  Nothing here reads a log or builds
+a message.
 """
 
 from __future__ import annotations
@@ -117,7 +117,7 @@ def checked_max_distance(
 def scene_stem(name: str) -> str:
     """The run's stem of a trajectory log's file *name*: the name without
     ``.trajectory.jsonl``, or without its last suffix for any other name:
-    the checked run_outputs's rule (:func:`.run_outputs.trajectory_stem`,
+    run_outputs's rule (:func:`.run_outputs.trajectory_stem`,
     #2298), which names the run's other outputs too."""
     return trajectory_stem(Path(name))
 

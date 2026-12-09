@@ -47,10 +47,7 @@ def _speed_limit(actor: carla.Actor) -> Optional[float]:
     """The simulator's speed limit for a vehicle (km/h), as the ODD's
     ``speed_limit_kph`` falls back to it; None where it reports none."""
     # The speed limit is a vehicle's: a plain carla.Actor does not have it.
-    if TYPE_CHECKING:
-        vehicle = actor.as_vehicle()
-    else:
-        vehicle = actor.as_vehicle() if hasattr(actor, "as_vehicle") else actor
+    vehicle = actor.as_vehicle() if hasattr(actor, "as_vehicle") else actor
     limit = float(vehicle.get_speed_limit() or 0.0)
     if limit > 0.0:
         return limit

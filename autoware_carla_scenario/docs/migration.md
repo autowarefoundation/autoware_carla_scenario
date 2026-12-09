@@ -1,5 +1,41 @@
 # Migrating
 
+## The vendored T4Scene contract follows T4Scene's commit `217d8c6`
+
+The vendored T4Scene contract (`proto/t4scene/`) is now tier4/T4Scene's at
+commit `217d8c6`, which splits `t4_scene.proto` into `t4_scene.proto`,
+`common.proto` and `objects.proto` ([The contract](t4_scene.md#the-contract)).
+The wire format of the scenes a run writes is unchanged -- same package, same
+field numbers -- and `SceneMetadata.object_annotation_source` is now
+`SIMULATOR`. Code using the vendored bindings
+(`autoware_carla_scenario.t4_scene._proto`) changes:
+
+- `NumericArray`, `Vector3`, `Matrix3x3`, `Pose2D`, `RigidTransform3D`,
+  `OptionalString` and `StringColumn` moved to `common_pb2`: `t4_scene_pb2`
+  no longer has them.
+- `Annotations`, `BoxAnnotations`, `CylinderAnnotations`,
+  `PolygonAnnotations` and `AnnotationSequence` are now `Objects`,
+  `BoxObjects`, `CylinderObjects`, `PolygonObjects` and `ObjectSequence`,
+  defined in `objects_pb2` (and still reachable from `t4_scene_pb2`).
+
+A process that loads these bindings and the `t4scene` package needs the
+`t4scene` package at the same revision: the two register the same file names,
+which protobuf refuses with different contents. Install it with
+`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@217d8c699b3b9c40855cd3abadd4dc09c06a927f"`.
+
+## `sweep.seed` without a distribution is refused
+
+`sweep.seed` seeds only the values drawn from the distributions in
+`sweep.constraints` (`type: uniform` / `type: normal`), but a sweep without
+one took it and ignored it: a grid of `type: values` enumerates its values,
+and an ODD sample's draws follow `sweep.odd_sample.seed` (else the run's
+`seed`), so `sweep: {odd_sample: {count: 2}, seed: 7}` drew the same cases as
+no seed at all (#3125). Such a sweep, or a scenario document's, is now
+refused, as an unread `sweep.samples` is (#2607,
+[Usage](usage.md#drawing-scalar-parameters-from-distributions)). Drop
+`sweep.seed`, or, to draw other ODD cases, move it to
+`sweep.odd_sample.seed`.
+
 ## The default rain rules have more points
 
 The default weather rules' rain parts are written at more points (#2826,
@@ -56,7 +92,7 @@ run's) still draw identically: give each its own `label` to draw apart.
 There is nothing to change in a config or a scenario; re-run a seed whose
 traffic a result was compared against to get its new reference.
 
-## Scenario documents read integers as YAML 1.2
+## Scenario documents read integers and floats as YAML 1.2
 
 A scenario document reads integers as YAML 1.2 does (#2771,
 [Save Draft vs Export Wheelhouse](scenario_editor.md#save-draft-vs-export-wheelhouse)):
@@ -64,6 +100,13 @@ an unquoted all-digit value with a leading zero, such as `09` or `0123`, is
 now a decimal integer, where YAML 1.1 read it as text (`09`) or octal
 (`0123` is 83), so a text parameter loses the leading zero; quote such values
 (`'09'`).
+
+Floats are YAML 1.2's too: an exponent without a dot or a sign, such as `1e1`,
+`2e-3` or `5E2`, is now a number (10.0, 0.002, 500.0), where YAML 1.1 read it
+as text, and a sweep's `values` refused it as not a number. A text value
+spelled that way, such as an id `1e3`, must now be quoted (`'1e3'`). The editor
+quotes such text from this release on, but drafts saved before it may hold it
+unquoted; quote it.
 
 A mapping that gives a key twice -- a second `trigger:` or `fail:`, which
 YAML 1.1 readers let replace the first without a word -- is now refused with

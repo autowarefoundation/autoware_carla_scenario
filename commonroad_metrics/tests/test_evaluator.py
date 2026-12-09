@@ -1293,6 +1293,183 @@ def test_following_a_slower_car_round_a_bend(
     assert values["crime_btn"] > 0.1
 
 
+def _tight_bend(tmp_path: Path, radius: float) -> tuple[Evaluator, Line]:
+    """An evaluator on a lane bending left at *radius* metres, a little under
+    half a turn long."""
+    centre = _bend(radius, 1, n=int(radius * math.pi * 0.9))
+    path = tmp_path / f"bend{int(radius)}.xml"
+    _write_lane(path, centre)
+    return Evaluator(str(path)), centre
+
+
+@pytest.mark.parametrize(("radius", "gap"), [(30.0, 40), (40.0, 40), (60.0, 45)])
+def test_thw_follows_a_tight_bend(tmp_path: Path, radius: float, gap: int) -> None:
+    """#3132: THW advances the ego along the lane, not each of its straight
+    predicted positions projected onto it -- which falls out of the frame's
+    domain (an error at R=30) or ever further behind the distance driven
+    (inf at R=40 and R=60) -- so it reads what HW and TTC read.
+
+    THW is the first step at which the ego's front, at 15 m/s, is past where
+    the lead's rear is now: the bumper-to-bumper gap along the arc (the
+    centres *gap* m apart less a 4.5 m car) over 15 m/s, rounded up to the
+    next 0.1 s step (or that step itself: the frame's smoothed reference path
+    reads the arc a few centimetres short, 2.7 s for 40.5 m at R=60).  HW
+    reads the gap a little short on a bend (34.48 m for the 35.5 m arc at
+    R=40), so THW is within a step and a half of HW / 15 m/s: 0.1 s of
+    rounding up, and HW's shortfall over 15 m/s (0.07 s)."""
+    evaluator, centre = _tight_bend(tmp_path, radius)
+    ego = _on_line(centre, 10, 15.0, 1)
+    lead = _on_line(centre, 10 + gap, 5.0, 2)
+    values, errors = evaluator.evaluate(ego, [lead], ["crime_hw_m", "crime_thw_s", "crime_ttc_s"])
+    assert errors == {}
+    assert math.isfinite(values["crime_hw_m"])
+    assert math.isfinite(values["crime_ttc_s"])
+    arc = (gap - 4.5) / 15.0
+    assert arc - 0.01 < values["crime_thw_s"] <= arc + 0.1 + 1e-9
+    assert values["crime_thw_s"] == pytest.approx(values["crime_hw_m"] / 15.0, abs=0.15)
+
+
+def test_thw_beyond_the_horizon_on_a_bend_is_inf(tmp_path: Path) -> None:
+    """A lead the ego reaches within the 3 s horizon reads its THW; one it
+    would reach only after the horizon reads inf, as CriMe's."""
+    evaluator, centre = _tight_bend(tmp_path, 40.0)
+    ego = _on_line(centre, 10, 15.0, 1)
+    within = _on_line(centre, 10 + 47, 5.0, 2)  # 42.5 m: 2.83 s
+    beyond = _on_line(centre, 10 + 52, 5.0, 2)  # 47.5 m: 3.17 s
+    values, errors = evaluator.evaluate(ego, [within], ["crime_thw_s"])
+    assert errors == {}
+    assert values["crime_thw_s"] == pytest.approx(2.9)
+    values, errors = evaluator.evaluate(ego, [beyond], ["crime_thw_s"])
+    assert errors == {}
+    assert values["crime_thw_s"] == math.inf
+
+
+def _angled(actor: Actor, turn: float, ax: float = 0.0) -> Actor:
+    """*actor* turned *turn* rad off its heading, going and accelerating at
+    *ax* m/s^2 that way."""
+    yaw = actor.yaw + turn
+    speed = math.hypot(actor.vx, actor.vy)
+    return replace(
+        actor,
+        yaw=yaw,
+        vx=speed * math.cos(yaw),
+        vy=speed * math.sin(yaw),
+        ax=ax * math.cos(yaw),
+        ay=ax * math.sin(yaw),
+    )
+
+
+def test_thw_on_a_straight_road_is_crimes(
+    evaluator: Evaluator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a straight lane advancing the ego along the lane is projecting its
+    predicted positions: THW reads what CriMe's own does, for an ego along
+    the lane, turned off it (changing lanes), braking or speeding up, and for
+    a lead beyond the horizon (inf), and a gap of a whole number of steps'
+    travel (25.5 m at 15 m/s: 1.8 s, the ego's front level with the lead's
+    rear at 1.7 s and not yet past it)."""
+    from commonroad_crime.measure import THW
+
+    from commonroad_metrics.evaluator import _signed_crime_measures
+
+    cases = [
+        (on_road(50, 1.75, 15.0, 1), on_road(80, 1.75, 5.0, 2)),
+        (on_road(50, -1.75, 15.0, 1), on_road(80, -1.75, 5.0, 2)),
+        (on_road(50, 1.75, 15.0, 1), on_road(80.4, 1.75, 5.0, 2)),
+        (on_road(50, 1.75, 12.0, 1), on_road(70.3, 1.75, 0.0, 2)),
+        (_angled(on_road(50, 1.75, 15.0, 1), 0.15), on_road(76, 1.75, 5.0, 2)),
+        (_angled(on_road(50, 1.75, 15.0, 1), -0.1, ax=-3.0), on_road(72, 1.75, 5.0, 2)),
+        (_angled(on_road(50, 1.75, 10.0, 1), 0.0, ax=2.0), on_road(78, 1.75, 5.0, 2)),
+        (on_road(50, 1.75, 15.0, 1), on_road(105, 1.75, 5.0, 2)),
+    ]
+    ours = [evaluator.evaluate(ego, [lead], ["crime_thw_s"]) for ego, lead in cases]
+    signed_thw = _signed_crime_measures()["THW"]
+    monkeypatch.setattr(
+        signed_thw,
+        "_along_lane_headway",
+        lambda self, verbose: THW.cal_headway(self, verbose=verbose),
+    )
+    crimes = [evaluator.evaluate(ego, [lead], ["crime_thw_s"]) for ego, lead in cases]
+    assert ours == crimes
+    assert all(errors == {} for _, errors in ours)
+    thws = [values["crime_thw_s"] for values, _ in ours]
+    assert all(math.isfinite(thw) for thw in thws[:-1])
+    assert thws[0] == thws[1] == 1.8
+    assert thws[-1] == math.inf
+
+
+_TIME_LEFT = ["crime_ttb_s", "crime_ttr_s"]
+
+
+@pytest.mark.parametrize(("radius", "sign"), [(100.0, 1), (100.0, -1), (300.0, 1), (300.0, -1)])
+def test_no_one_ahead_round_a_bend_leaves_all_the_time(
+    bends: Bends, radius: float, sign: int
+) -> None:
+    """TTB and TTR read ``inf`` round a bend with nobody ahead, as on a
+    straight road: the ego's straight prediction leaving the lane is no
+    collision (#3131; CriMe's TTC* counts the road's boundary, and both read
+    ``0``)."""
+    evaluator, centre = bends[radius, sign]
+    ego = _on_line(centre, 100, 15.0, 1)
+    behind = _on_line(centre, 80, 15.0, 2)
+    values, errors = evaluator.evaluate(ego, [behind], _TIME_LEFT)
+    assert errors == {}
+    assert values == {"crime_ttb_s": math.inf, "crime_ttr_s": math.inf}
+
+
+@pytest.mark.parametrize(("radius", "sign"), [(100.0, 1), (100.0, -1), (300.0, 1), (300.0, -1)])
+def test_a_slow_car_ahead_round_a_bend_leaves_the_time_of_a_straight(
+    evaluator: Evaluator, bends: Bends, radius: float, sign: int
+) -> None:
+    """A car at 2 m/s 15 m ahead of the ego at 10 m/s: TTB and TTR are
+    finite and read what the same frame reads on a straight road, not the
+    time the ego's straight prediction takes to reach the road's boundary."""
+    straight, errors = evaluator.evaluate(
+        on_road(60, 5.25, 10.0, 1), [on_road(75, 5.25, 2.0, 2)], _TIME_LEFT
+    )
+    assert errors == {}
+    bend, centre = bends[radius, sign]
+    values, errors = bend.evaluate(
+        _on_line(centre, 100, 10.0, 1), [_on_line(centre, 115, 2.0, 2)], _TIME_LEFT
+    )
+    assert errors == {}
+    assert 0.0 < values["crime_ttb_s"] <= values["crime_ttr_s"] < math.inf
+    assert values["crime_ttb_s"] == pytest.approx(straight["crime_ttb_s"], abs=0.1)
+    assert values["crime_ttr_s"] == pytest.approx(straight["crime_ttr_s"], abs=0.1)
+
+
+def test_the_time_left_on_a_straight_road(evaluator: Evaluator) -> None:
+    """On a straight road TTB and TTR read as CriMe reads them, the road's
+    boundary still counting for steering: ``inf`` with nobody ahead, and
+    braking the latest evasion left behind a slow car (steering off the
+    one-lane road is none)."""
+    nobody, errors = evaluator.evaluate(
+        on_road(60, 5.25, 15.0, 1), [on_road(40, 5.25, 15.0, 2)], _TIME_LEFT
+    )
+    assert errors == {}
+    assert nobody == {"crime_ttb_s": math.inf, "crime_ttr_s": math.inf}
+    slow, errors = evaluator.evaluate(
+        on_road(60, 5.25, 10.0, 1), [on_road(75, 5.25, 2.0, 2)], _TIME_LEFT
+    )
+    assert errors == {}
+    assert slow == {"crime_ttb_s": pytest.approx(0.7), "crime_ttr_s": pytest.approx(0.7)}
+
+
+def test_the_road_boundary_is_restored_after_the_time_left() -> None:
+    """CriMe's TTC* and TTM are themselves again once TTB and TTR are read,
+    and when reading them fails."""
+    import commonroad_crime.measure.time.ttc_star as ttc_star
+    import commonroad_crime.measure.time.ttm as ttm
+
+    from commonroad_metrics.evaluator import _road_users_only_ttc_star
+
+    made = ttc_star.TTCStar.__init__, ttc_star.TTCStar.detect_collision, ttm.TTM.__init__
+    with pytest.raises(RuntimeError), _road_users_only_ttc_star():
+        assert ttc_star.TTCStar.__init__ is not made[0]
+        raise RuntimeError
+    assert (ttc_star.TTCStar.__init__, ttc_star.TTCStar.detect_collision, ttm.TTM.__init__) == made
+
+
 def test_a_lane_heading_is_read_across_zero() -> None:
     """Two segments either side of heading 0, as CriMe stores them in
     [0, 2pi): halfway between them is 0, not pi."""

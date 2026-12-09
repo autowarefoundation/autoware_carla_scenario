@@ -1,7 +1,6 @@
-"""ui.case_paths, split out of ui.cases so the library check compiles it
-(#741): the viewer's path guard still refuses every way out of its base, and
-ui.cases still exports every name it did, as the same objects (and
-ui.results the helpers moved from it, #1637)."""
+"""ui.case_paths, split out of ui.cases (#741): the viewer's path guard still
+refuses every way out of its base, and ui.cases still exports every name it
+did, as the same objects (and ui.results the helpers moved from it, #1637)."""
 
 from __future__ import annotations
 

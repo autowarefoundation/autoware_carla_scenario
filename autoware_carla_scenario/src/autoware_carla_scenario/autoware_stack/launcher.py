@@ -39,7 +39,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     IO,
-    TYPE_CHECKING,
     Any,
     Mapping,
     Optional,
@@ -86,13 +85,7 @@ class AutowareStackError(RuntimeError):
 #: The ``scenario_bridge`` node's ROS parameters besides its address: CARLA
 #: drives the clock in a scenario, so the poses and routes it stamps carry
 #: simulation time like everything else it talks to.
-if TYPE_CHECKING:
-    # Codon cannot hold a dict of values of any type: the check holds an
-    # empty one of the declared type (bridge_command(), which reads it, is
-    # not compiled; typecheck/library.py).
-    DEFAULT_BRIDGE_PARAMETERS: Mapping[str, Any] = dict[str, Any]()
-else:
-    DEFAULT_BRIDGE_PARAMETERS = {"use_sim_time": True}
+DEFAULT_BRIDGE_PARAMETERS: Mapping[str, Any] = {"use_sim_time": True}
 
 
 @dataclass(frozen=True)
@@ -266,15 +259,11 @@ def _check_argument_list(name: str, value: Sequence[str]) -> None:
     Raises:
         ValueError: ``<name> must be a sequence of arguments, not a str ...``.
     """
-    if not TYPE_CHECKING:
-        # The static check takes `value` as the list it declares, so the test
-        # would be statically false there (docs/typecheck.md); Python can be
-        # handed a str.
-        if isinstance(value, (str, bytes)):
-            raise ValueError(
-                f"{name} must be a sequence of arguments (a list or a tuple), "
-                f"not a {type(value).__name__}: {value!r}"
-            )
+    if isinstance(value, (str, bytes)):
+        raise ValueError(
+            f"{name} must be a sequence of arguments (a list or a tuple), "
+            f"not a {type(value).__name__}: {value!r}"
+        )
 
 
 def _start_session(
@@ -282,12 +271,8 @@ def _start_session(
     env: Optional[Mapping[str, str]],
     stdout: Union[IO[bytes], int],
 ) -> subprocess.Popen[bytes]:
-    """*argv* started in a session of its own, its output to *stdout*.
-
-    A function of its own, called with the log file or ``DEVNULL``: Codon 0.19
-    types a conditional expression by its first branch, so one cannot choose
-    between the two.
-    """
+    """*argv* started in a session of its own, its output to *stdout* (the
+    log file or ``DEVNULL``)."""
     return subprocess.Popen(  # noqa: S603 - argv comes from the user's own config
         _dying_with_parent(argv),
         env=None if env is None else dict(env),
@@ -520,13 +505,7 @@ def _finish_topic_rates(rates: _TopicRatesRun) -> None:
 
     Never raises.
     """
-    if TYPE_CHECKING:
-        # write_summary() reads the probe's jsonl logs into dicts of mixed
-        # value types, which Codon cannot express (typecheck/library.py:
-        # UNCALLED).
-        pass
-    else:
-        write_summary(rates.directory, rates.summary, rates.stack)
+    write_summary(rates.directory, rates.summary, rates.stack)
 
 
 @dataclass
@@ -628,15 +607,9 @@ class CommandAutowareLauncher:
         extra: dict[str, str] = {}
         if _uses_scenario_bridge(self.argv):
             root = _bridge_root()
-            if TYPE_CHECKING:
-                # bridge_command() takes the ROS parameters as
-                # `Mapping[str, Any]`, which Codon cannot express
-                # (typecheck/library.py: UNCALLED).
-                bridge = root
-            else:
-                bridge = bridge_command(
-                    root, episode.bridge_address, self.bridge_parameters
-                )
+            bridge = bridge_command(
+                root, episode.bridge_address, self.bridge_parameters
+            )
             extra["scenario_bridge"] = bridge
         self._episodes += 1
         argv = [fill_placeholders(arg, episode, extra) for arg in self.argv]
@@ -828,8 +801,7 @@ def fill_placeholders(
     values["bridge_address"] = episode.bridge_address
     values["index"] = str(episode.index)
     values["name"] = _safe_name(episode.name)
-    # A hand-written scan rather than re.sub() with a callback, which Codon
-    # does not compile (typecheck/library.py checks this module).
+    # A hand-written scan for the `{name}` placeholders.
     parts: list[str] = []
     done = 0
     opening = text.find("{")

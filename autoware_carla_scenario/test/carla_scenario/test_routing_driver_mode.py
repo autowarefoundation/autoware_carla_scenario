@@ -642,26 +642,6 @@ class TestNpcCollisions:
         assert len(world.sensors) == 2  # still logging: npc3 is sensed
         monitor.close()
 
-    def test_a_sensor_data_is_heard_through_its_collision_event(self) -> None:
-        """#648: typesafe_carla's Codon library hands the listener a
-        SensorData, read through as_collision(); CPython hands it the
-        CollisionEvent itself (the test above). Both are one collision."""
-        a = _actor(2, "vehicle.mini", "npc1")
-        b = _actor(3, "vehicle.mini", "npc2")
-        world = _MonitoredWorld([a, b])
-        monitor = NpcCollisionMonitor()
-        monitor.tick(world, 0.0)  # type: ignore[arg-type]
-        for sensor, other in zip(world.sensors, (b, a)):
-            event = SimpleNamespace(
-                frame=7,
-                other_actor=other,
-                normal_impulse=SimpleNamespace(x=0.0, y=0.0, z=2.0),
-            )
-            sensor.listener(SimpleNamespace(as_collision=lambda e=event: e))
-        collisions, _, _ = monitor.tick(world, 0.05)  # type: ignore[arg-type]
-        assert [(c.actors, c.impulse) for c in collisions] == [(["npc1", "npc2"], 2.0)]
-        monitor.close()
-
     def test_a_walker_that_falls_is_logged_once(self) -> None:
         walker = _actor(5, "walker.pedestrian.0001", "w1")
         world = _MonitoredWorld([walker])
@@ -2647,6 +2627,37 @@ def test_a_goal_route_is_driven_only_from_a_lane_change_near_its_goal() -> None:
     )
     # A route written out keeps its rule: from before the change, however far.
     assert routing_module._finish_from(far) > 150.0
+
+
+def test_an_off_lane_waypoint_near_the_goal_is_not_masked_by_an_earlier_one() -> None:
+    """A written waypoint 2 m off the lanes' middle 20 m before the goal is
+    driven from 5 m before it, whether or not one 200 m before the goal (a
+    recording starting at the kerb) is off the middle too; one only that far
+    out is its driver's to keep to, and the last _FINISH_M are driven."""
+    from autoware_carla_scenario.actions import routing as routing_module
+    from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
+
+    xs = [float(i) for i in range(0, 201, 2)]
+    planned = ResolvedTrajectory(xs, [0.0] * len(xs), [0.0] * len(xs), [None] * len(xs))
+
+    def written(ys: list[float]) -> ResolvedTrajectory:
+        wx = [0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 200.0]
+        return ResolvedTrajectory(wx, ys, [0.0] * len(wx), [None] * len(wx))
+
+    only_late = written([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0])
+    early_and_late = written([2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0])
+    only_early = written([2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    expected = 200.0 - 180.0 + routing_module._BEFORE_LANE_CHANGE_M
+    assert routing_module._finish_from(planned, only_late) == pytest.approx(expected)
+    assert routing_module._finish_from(planned, early_and_late) == pytest.approx(
+        expected
+    )
+    assert routing_module._finish_from(planned, only_early) == routing_module._FINISH_M
+    # Looking from 160 m on, the earlier waypoint is passed over.
+    assert routing_module._leaves_lanes(planned, early_and_late) == pytest.approx(0.0)
+    assert routing_module._leaves_lanes(
+        planned, early_and_late, 160.0
+    ) == pytest.approx(180.0)
 
 
 def test_a_spawn_at_speed_keeps_its_place_behind_one_driving_away(

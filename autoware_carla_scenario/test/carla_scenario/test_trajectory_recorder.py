@@ -23,6 +23,7 @@ from autoware_carla_scenario.debug_markers import DebugMarkers, DebugPolyline
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
 from autoware_carla_scenario.ego_plan import EgoPlan, PlanMarkers, ego_plan_markers
 from autoware_carla_scenario import trajectory_recorder
+from autoware_carla_scenario.ego_route import EgoRoute
 from autoware_carla_scenario.trajectory_recorder import (
     CANVAS_CONFIG_ENV,
     CANVAS_PLUGIN_ENV,
@@ -1156,6 +1157,36 @@ def test_markers_are_written_when_they_change(tmp_path) -> None:
             "point_size": 0.1,
         }
     ]
+
+
+def test_a_route_is_written_when_it_changes(tmp_path) -> None:
+    recorder, world = _run(tmp_path)
+    first = EgoRoute((10, 11), ((0.0, 1.0, 0.0), (5.0, 1.00001, 0.25)))
+    world.snapshot = [_ActorSnapshot(1, 0.0, 0.0)]
+    handed = [
+        None,
+        first,
+        EgoRoute((10, 11), first.points),  # the same route, made again
+        EgoRoute((10, 12), ()),  # one the map could not draw
+        None,
+        None,
+    ]
+    for tick, route in enumerate(handed):
+        world.frame = 100 + tick
+        recorder.record(world, 0.05 * tick)
+        recorder.record_route(route)
+    recorder.close()
+
+    routes = [r for r in _lines(recorder.path) if r["type"] == "route"]
+    # Nothing before the first route, each route once, then none once.
+    assert [(r["frame"], r["lanelet_ids"]) for r in routes] == [
+        (101, [10, 11]),
+        (103, [10, 12]),
+        (104, []),
+    ]
+    assert routes[0]["actor"] == 1
+    assert routes[0]["points"] == [[0.0, 1.0, 0.0], [5.0, 1.0, 0.25]]
+    assert routes[1]["points"] == [] and routes[2]["points"] == []
 
 
 def _ego_plan(step: int, *xs: float) -> PlanMarkers:

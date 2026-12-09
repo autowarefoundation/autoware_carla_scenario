@@ -76,6 +76,10 @@ CRIME_TTB_S = "crime_ttb_s"
 #: ``0`` here: the time left is none, not less than none, and ``min``
 #: aggregation must not report ``-inf`` as a run's least time left.
 _NO_TIME_LEFT: frozenset[str] = frozenset({CRIME_TTR_S, CRIME_TTB_S})
+#: The measures that search the ego's predicted path with CriMe's TTC*: TTB
+#: and TTR (through TTM, and TTK and TTS within TTR).  They are evaluated with
+#: :func:`_road_users_only_ttc_star`.
+_ON_TTC_STAR: frozenset[str] = frozenset({CRIME_TTR_S, CRIME_TTB_S})
 #: CommonRoad-Reach's: the area of the ego's drivable area at the end of the
 #: horizon (m^2), and summed over the horizon's steps (CriMe's DA, m^2 * steps).
 REACH_DRIVABLE_AREA_M2 = "reach_drivable_area_m2"
@@ -95,6 +99,10 @@ MEASURES: tuple[str, ...] = (*CRIME_MEASURES, *REACH_MEASURES)
 #: How far off +x the ego's lane is turned (rad): some of CriMe's measures
 #: (ALongReq) take a lane heading of exactly 0 for one they could not read.
 _TILT = 1e-3
+
+#: How far past the lead's rear the ego's front must be for THW to read it
+#: passed (m): a float's rounding, not a distance anyone would measure.
+_THW_TIE_M = 1e-6
 
 #: The least length and width a box is given (m): CommonRoad's shapes and
 #: Reach's discs need a positive extent.  Obstacles and the ego alike.
@@ -583,9 +591,11 @@ class Evaluator:
         ):
             for key in wanted:
                 name = CRIME_MEASURES[key]
+                on_path = _road_users_only_ttc_star() if key in _ON_TTC_STAR else nullcontext()
                 try:
-                    measure = signed.get(name, getattr(crime_measure, name))(config)
-                    value = _finite_or_none(measure.compute_criticality(0, verbose=False))
+                    with on_path:
+                        measure = signed.get(name, getattr(crime_measure, name))(config)
+                        value = _finite_or_none(measure.compute_criticality(0, verbose=False))
                     if key in _NO_TIME_LEFT and value == -math.inf:
                         value = 0.0
                     values[key] = value
@@ -999,6 +1009,78 @@ def _clcs_distance(clcs: Any, veh_rear_pos: Any, veh_front_pos: Any) -> tuple[fl
 
 
 @contextmanager
+def _road_users_only_ttc_star() -> Iterator[None]:
+    """Make CriMe's TTC* look for road users only on the ego's predicted path,
+    and on the paths of the ego's braking and kick-down, as
+    :meth:`_ReachFrame.first_collision_step` does for WTTR.
+
+    CriMe's TTC* adds the road's boundary to its collision checker.  The
+    worker predicts the ego in a straight line along its velocity
+    (:meth:`Evaluator._obstacle`), and CriMe simulates braking and kick-down
+    along it too, so on any bend those paths leave the lane: TTC* read the
+    boundary as a collision, and TTB and TTR (the TTMs behind them) ``0``
+    with nobody ahead.  While this holds, TTC* -- the step TTB and TTR search
+    up to, ``inf`` when none -- and the braking and kick-down paths count the
+    other road users alone: the ego going on as it goes, braking or kicking
+    down keeps to its lane.  Steering left or right (TTS, within TTR) still
+    counts the boundary: steering off the road is no evasion.  On a bend the
+    straight steering paths may meet it where a driver steering round the
+    bend would not, which can only lower TTR, never below TTB.
+    """
+    import commonroad_crime.measure.time.ttc_star as ttc_star
+    import commonroad_crime.measure.time.ttm as ttm
+    from commonroad_crime.utility.simulation import Maneuver
+
+    star, made_init, made_detect = (
+        ttc_star.TTCStar,
+        ttc_star.TTCStar.__init__,
+        ttc_star.TTCStar.detect_collision,
+    )
+    made_ttm_init = ttm.TTM.__init__
+    steering = (Maneuver.STEERLEFT, Maneuver.STEERRIGHT)
+
+    def init(self: Any, config: Any) -> None:
+        # CriMe's own, without the road's boundary.
+        super(star, self).__init__(config)
+        self.sce.remove_obstacle(self.ego_vehicle)
+        try:
+            self.collision_checker = ttc_star.create_collision_checker(self.sce)
+        finally:
+            self.sce.add_objects(self.ego_vehicle)
+        self.keeps_road_boundary = False
+        self.boundary_checker = None
+
+    def detect_collision(self: Any, state_list: Any) -> Any:
+        if not self.keeps_road_boundary:
+            return made_detect(self, state_list)
+        if self.boundary_checker is None:
+            # CriMe's own checker, the road's boundary with the road users.
+            with_boundary = star.__new__(star)
+            made_init(with_boundary, self.configuration)
+            self.boundary_checker = with_boundary.collision_checker
+        road_users = self.collision_checker
+        self.collision_checker = self.boundary_checker
+        try:
+            return made_detect(self, state_list)
+        finally:
+            self.collision_checker = road_users
+
+    def ttm_init(self: Any, config: Any, maneuver: Any) -> None:
+        made_ttm_init(self, config, maneuver)
+        self.ttc_object.keeps_road_boundary = maneuver in steering
+
+    star.__init__ = init  # type: ignore[method-assign]
+    star.detect_collision = detect_collision  # type: ignore[method-assign]
+    ttm.TTM.__init__ = ttm_init  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        star.__init__ = made_init  # type: ignore[method-assign]
+        star.detect_collision = made_detect  # type: ignore[method-assign]
+        ttm.TTM.__init__ = made_ttm_init  # type: ignore[method-assign]
+
+
+@contextmanager
 def _shared_frame() -> Iterator[None]:
     """Let CriMe's measures share one frame's scenario instead of copying it.
 
@@ -1322,14 +1404,64 @@ def _signed_crime_measures() -> dict[str, type]:
             return headway
 
     class SignedTHW(THW):
-        # CriMe's THW, but 0 rather than inf for a road user overlapping the
-        # ego from ahead, as SignedHW: the ego's front is already past its rear.
-        # (CriMe's inf also means not reached within the horizon.)
+        # CriMe's THW -- when the ego's front bumper, along its predicted
+        # trajectory, first passes where the other's rear bumper is now -- but
+        # with the ego advanced along the lane rather than each predicted
+        # position projected onto it, and 0 rather than inf for a road user
+        # overlapping the ego from ahead, as SignedHW: the ego's front is
+        # already past its rear.  (CriMe's inf also means not reached within
+        # the horizon.)
         def cal_headway(self, verbose: bool = True) -> Any:
-            headway = super().cal_headway(verbose=verbose)
+            headway = self._along_lane_headway(verbose)
             if headway == math.inf and overlapping_ahead(self, bumpers=True):
                 return 0.0
             return headway
+
+        def _along_lane_headway(self, verbose: bool) -> Any:
+            # CriMe projects every predicted ego position onto the lane's
+            # curvilinear frame.  The prediction runs straight on
+            # (Evaluator._obstacle), so on a bend it leaves the lane: its
+            # projection falls ever further behind the distance driven (THW
+            # inf at R=40 m for a lead 40 m ahead) or out of the frame's
+            # domain (an error at R=30 m).  Here the ego advances along the
+            # lane by its predicted displacement along the lane's tangent
+            # where it is now: what its projection advances by on a straight
+            # lane, so a straight road reads what CriMe reads, and the
+            # distance driven along a bend.  The lead's position, the add-ons,
+            # the strict comparison and the rounding are CriMe's; a front
+            # bumper within _THW_TIE_M of the lead's rear is not yet past it,
+            # so a gap of a whole number of steps' travel (25.5 m at 15 m/s)
+            # reads the same step whichever way the frame is turned, rather
+            # than one or the other by rounding.
+            time_step = self.time_step
+            try:
+                other_position = self.other_vehicle.state_at_time(time_step).position
+                other_s, _ = self.clcs.convert_to_curvilinear_coords(*other_position)
+            except ValueError as exc:
+                logger.debug(
+                    "THW: the other road user %s is out of the frame at step %s: %s",
+                    self.other_vehicle.obstacle_id,
+                    time_step,
+                    exc,
+                )
+                return math.inf  # out of the projection's domain: far away
+            try:
+                ego_start = np.asarray(self.ego_vehicle.state_at_time(time_step).position)
+                ego_s, _ = self.clcs.convert_to_curvilinear_coords(*ego_start)
+                tangent = np.asarray(self.clcs.tangent(ego_s), dtype=float)
+            except ValueError as exc:
+                logger.debug("THW: the ego is out of its frame at step %s: %s", time_step, exc)
+                return math.nan  # the reference path is at fault, as CriMe reads it
+            ego_s += self._compute_vehicle_add_on(self.ego_vehicle)
+            other_s -= self._compute_vehicle_add_on(self.other_vehicle)
+            if ego_s > other_s:
+                return math.inf
+            digits = str(self.dt)[::-1].find(".")
+            for ts in range(time_step + 1, self.ego_vehicle.prediction.final_time_step + 1):
+                position = np.asarray(self.ego_vehicle.state_at_time(ts).position)
+                if ego_s + float(np.dot(position - ego_start, tangent)) > other_s + _THW_TIE_M:
+                    return utils_gen.int_round((ts - time_step) * self.dt, digits)
+            return math.inf
 
     class SignedTTC(TTC):
         def __init__(self, config: Any) -> None:

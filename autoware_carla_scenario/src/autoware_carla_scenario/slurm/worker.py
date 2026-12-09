@@ -37,7 +37,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -63,6 +63,7 @@ from .ports import (
 )
 from .ports import _env_domain_id as _env_domain_id
 from .ports import _take_domain as _take_domain
+from .port_slots import flyte_first_slot
 from .same_files import SameFiles
 from .settings import SlurmSettings, launcher_type
 from .start_lock import _NO_FLOCK_ERRNOS as _NO_FLOCK_ERRNOS
@@ -714,6 +715,20 @@ def repro_overrides(case: dict[str, Any], cfg: Any = None) -> list[str]:
     )
 
 
+def _first_slot(
+    launcher: Any, settings: SlurmSettings, batch_dir: Path, submission: int, task: int
+) -> int:
+    """The slot task *task* of submission *submission* tries first: a SLURM
+    task's from its array job and task ids, a Flyte task's from its batch,
+    submission and index (``flyte_first_slot``), not from its process id,
+    the same in every pod (#3118)."""
+    from ..flyte.settings import is_flyte_launcher  # noqa: PLC0415
+
+    if is_flyte_launcher(launcher):
+        return flyte_first_slot(str(batch_dir), submission, task, settings.port_slots)
+    return first_slot(os.environ, settings.port_slots)
+
+
 def _task_settings(launcher: Any) -> SlurmSettings:
     """What a task reads of the batch's ``launcher`` settings: a SLURM
     batch's as they are, a Flyte batch's (``launcher.type: flyte``,
@@ -758,7 +773,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
 
     if manifest.get("typechecked"):
         # Checked by the submitting process, once a config shape: building the
-        # same configs here does not compile them again.
+        # same configs here does not check them again.
         from ..typecheck.mode import TYPECHECK_ENV  # noqa: PLC0415
 
         os.environ[TYPECHECK_ENV] = "off"
@@ -801,7 +816,13 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         slot = acquire_slot(
             settings.port_base,
             settings.port_slots,
-            start=first_slot(os.environ, settings.port_slots),
+            start=_first_slot(
+                manifest["launcher"],
+                settings,
+                batch_dir,
+                submission_index,
+                task_index,
+            ),
             lock_dir=lock_dir,
         )
         # Taken as the configs ask for them (worker_overrides), beside the
@@ -1005,6 +1026,22 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
     return exit_status
 
 
+@contextlib.contextmanager
+def task_process(command: Sequence[str]) -> Iterator[None]:
+    """Set up the process to run a task, for the ``with`` block.
+
+    Logs the worker's progress at INFO and installs the crash reporter.
+    *command* is the command line that runs the task again; a crash report
+    written outside any case records it as its repro command.  main() and
+    ``scenario-flyte run-task`` both call this, so that the two runners of
+    run_task() set up the process the same way."""
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
+    )
+    with crash_report.reporting(command):
+        yield
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m autoware_carla_scenario.slurm.worker <manifest> <k> <task>``."""
     args = sys.argv[1:] if argv is None else argv
@@ -1015,12 +1052,9 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    logging.basicConfig(
-        level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
-    )
     # The task again, as the job script runs it, for a report of no case.
     command = [sys.executable, "-m", "autoware_carla_scenario.slurm.worker", *args]
-    with crash_report.reporting(command):
+    with task_process(command):
         return run_task(Path(args[0]), int(args[1]), int(args[2]))
 
 

@@ -5,8 +5,7 @@ predicting how it wraps, which holds only while every line it renders fits
 within the formatter's line width.  The checks of that -- a builder's
 ``kwarg=expression,`` lines and the one-line ``raise`` of a discriminated
 argument -- and the error the generator raises live here, free of the runtime
-introspection and the templates, so that the library check compiles them;
-:mod:`.codegen` re-exports them.
+introspection and the templates; :mod:`.codegen` re-exports them.
 """
 
 from __future__ import annotations

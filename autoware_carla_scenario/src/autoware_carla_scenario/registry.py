@@ -38,7 +38,7 @@ import logging
 import re
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 from .scenario_glob import config_files
 
@@ -98,8 +98,8 @@ BuildScenarioFn = Callable[["DictConfig"], "tuple[EgoConfig, BaseScenario]"]
 _SCENARIO_REGISTRY: dict[str, ScenarioBuilder] = {}
 
 #: The classes given to :func:`register_scenario`, for the static check
-#: (:mod:`autoware_carla_scenario.typecheck`), which compiles the scenario the
-#: way its builder constructs it.  A custom builder has no entry.
+#: (:mod:`autoware_carla_scenario.typecheck`), which checks the scenario built
+#: the way its builder constructs it.  A custom builder has no entry.
 _SCENARIO_CLASSES: dict[str, tuple[type[BaseScenario], type]] = {}
 
 #: The documents of declarative scenarios (an exported scenario package's), by
@@ -136,7 +136,9 @@ def register_scenario(
         ground_projection: GroundProjectionConfig,
     ) -> BaseScenario:
         config = config_cls(**scenario_dict)
-        return scenario_cls(  # type: ignore[call-arg]
+        # A registered class takes the config BaseScenario itself does not.
+        construct = cast("Callable[..., BaseScenario]", scenario_cls)
+        return construct(
             ego,
             config=config,
             spawn_pose=spawn_pose,

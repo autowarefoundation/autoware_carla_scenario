@@ -5,9 +5,8 @@ what followed the key's ``:`` on its line when the value starts on a later
 one, :func:`comment_start` where a comment starts in that text, and
 :func:`insert_after_line` adds an entry after the line a section's last value
 ends on.  :mod:`.detect_no_3d_model_lanelets`, which finds where the YAML
-nodes are (PyYAML), re-exports them under the names they had there (#2364):
-free of YAML, CARLA and argparse, they are compiled by the library check
-(docs/typecheck.md).
+nodes are (PyYAML), re-exports them under the names they had there (#2364);
+they are free of YAML, CARLA and argparse.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ def comment_start(tail: str) -> int:
 
     A comment starts at a ``#`` at the start of *tail* or after whitespace
     (an anchor may hold one).  What ``re.search(r"\\s*(?:^|(?<=\\s))#", tail)``
-    found, whose lookbehind Codon's re (RE2) lacks: the leftmost match starts
+    finds: the leftmost match starts
     the run of whitespace before the first such ``#`` (``\\s`` is
     :meth:`str.isspace` for a ``str`` pattern).
     """

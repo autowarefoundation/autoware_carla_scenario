@@ -51,7 +51,7 @@ __all__ = [
 ]
 
 # The naming and the ranges (PARAMETER_RANGES, _PREFIX, probe_name(),
-# knob_key(), knob_limits()) are the checked odd.traffic_ranges'; this module
+# knob_key(), knob_limits()) are odd.traffic_ranges'; this module
 # builds the probes and openodd's knobs from them.
 
 

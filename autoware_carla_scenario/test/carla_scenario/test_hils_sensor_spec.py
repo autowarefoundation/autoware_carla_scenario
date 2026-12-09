@@ -1,6 +1,6 @@
 """``hils.sensor_spec`` and ``hils.wire.command_value``: the plain-typed
-parts of ``hils.config`` and ``hils.protocol`` the library check compiles
-(#1622), still re-exported where they were."""
+parts of ``hils.config`` and ``hils.protocol`` (#1622), still re-exported
+where they were."""
 
 from __future__ import annotations
 

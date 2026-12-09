@@ -24,7 +24,7 @@ import yaml
 
 from ..utils.yaml12 import Yaml12Loader
 
-# The text parsers live in the checked devcontainer_text.
+# The text parsers live in devcontainer_text.
 from .devcontainer_text import (
     _interpolate,
     _interpolate_devcontainer,

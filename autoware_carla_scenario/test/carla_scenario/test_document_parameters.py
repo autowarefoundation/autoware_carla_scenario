@@ -283,6 +283,30 @@ def test_a_parameter_may_not_be_named_pi() -> None:
     )
 
 
+@pytest.mark.parametrize("name", ["lambda", "in", "is", "if", "or", "not", "and"])
+def test_a_parameter_may_not_be_named_after_a_python_keyword(name: str) -> None:
+    # No ${...} can read such a name: the expression would not parse, and
+    # the error would blame the expression, not the name.
+    document = _document()
+    document.parameters[0].name = name
+    assert any(
+        e.path == "parameters[0].name" and "Python keyword" in e.message
+        for e in validate_document(document).errors
+    )
+
+
+def test_soft_keywords_stay_valid_parameter_names() -> None:
+    # ``match``, ``case`` and ``type`` are names to an expression.
+    assert parse_expression("match + case * type").names == frozenset(
+        {"match", "case", "type"}
+    )
+    document = _document()
+    document.parameters[2].name = "match"
+    assert not any(
+        e.path == "parameters[2].name" for e in validate_document(document).errors
+    )
+
+
 def test_substitution_keeps_hydra_references_and_formats_numbers() -> None:
     values = {"d": 1.5, "o": 0.1}
     assert substitute("${d * 2}", values) == 3 and isinstance(
@@ -481,6 +505,39 @@ def test_undefined_names_and_syntax_errors_name_their_field() -> None:
     assert not any(".params." in path for path, _ in errors)
 
 
+def test_a_failing_expression_leaves_its_siblings_substituted() -> None:
+    # Only the expression that does not evaluate is kept as written: a valid
+    # one beside it in the same params is not reported as a word (#3106).
+    # Its route_vertices, an expression text, stays valid beside it.
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["actions"][1]["params"]["speed_ms"] = "${10 / (vut_speed_kmh - 50)}"
+
+    errors = _issues(_with(mutate))
+    assert [path for path, _ in errors] == ["actions[1].speed_ms"], errors
+    assert errors[0][1].startswith("At the defaults: ")
+    assert "divides by zero" in errors[0][1]
+
+
+def test_not_strict_substitutes_a_mapping_item_by_item() -> None:
+    document = ScenarioDocument.model_validate(yaml.safe_load(ROUTED))
+    document.actions = []
+    raw = document.model_dump(mode="python", by_alias=True)
+    raw["assertions"]["pass"][0]["params"] = {
+        "value": "${run_up_s}",
+        "nested": {"bad": "${1 / 0}", "good": "${run_up_s * 2}"},
+        "listed": ["${nope}", "${run_up_s + 1}", "at ${run_up_s}"],
+    }
+    document = ScenarioDocument.model_validate(raw)
+    params = resolve_document(document, strict=False).assertions.pass_conditions[0]
+    assert params.params == {
+        "value": 6,
+        "nested": {"bad": "${1 / 0}", "good": 12},
+        "listed": ["${nope}", 7, "at 6"],
+    }
+    with pytest.raises(ExpressionError):
+        resolve_document(document)
+
+
 def test_a_division_by_zero_at_a_grid_point_is_named_with_its_values() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         raw["actions"][1]["params"]["speed_ms"] = "${10 / (vut_speed_kmh - 40)}"
@@ -538,6 +595,69 @@ def test_parameter_checks() -> None:
     ) in warnings
 
 
+@pytest.mark.parametrize(
+    "section",
+    [
+        {"relations": ["vut_speed_kmh < max_speed_kmh"]},
+        {"tags": {"fast": "max_speed_kmh > 50"}},
+    ],
+    ids=["relation", "tag"],
+)
+def test_a_parameter_read_by_the_sweep_alone_is_read(
+    section: dict[str, Any],
+) -> None:
+    """#3157: a relation or a tag reads an unswept parameter at its default,
+    so it decides which cases expand or carry a tag: no expression need
+    name it."""
+
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"].append({"name": "max_speed_kmh", "default": 90})
+        raw["sweep"]["relations"] = []
+        raw["sweep"]["tags"] = {}
+        raw["sweep"].update(section)
+
+    document = _with(mutate)
+    assert not _issues(document)
+    assert not [(p, m) for p, m in _issues(document, "warning") if "max_speed_kmh" in m]
+
+
+@pytest.mark.parametrize(
+    ("swept", "section"),
+    [
+        ("constraint", {"relations": ["vut_speed_kmh > w"]}),
+        ("constraint", {"tags": {"high_w": "w > 1"}}),
+        ("derived", {"relations": ["w < 1000"]}),
+        ("derived", {"tags": {"high_w": "w > 50"}}),
+    ],
+    ids=["constraint-relation", "constraint-tag", "derived-relation", "derived-tag"],
+)
+def test_a_swept_parameter_read_by_the_sweep_alone_is_unread(
+    swept: str, section: dict[str, Any]
+) -> None:
+    """A swept parameter -- constrained or derived, its value set by each
+    case -- that only a relation or a tag reads changes no scenario, so it
+    is still warned of."""
+
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"].append({"name": "w", "default": 2.0})
+        if swept == "constraint":
+            raw["sweep"]["constraints"]["w"] = [
+                {"type": "values", "values": [1.0, 2.0]}
+            ]
+        else:
+            raw["sweep"]["derived"] = {"w": "vut_speed_kmh * 2"}
+        raw["sweep"]["relations"] = []
+        raw["sweep"]["tags"] = {}
+        raw["sweep"].update(section)
+
+    document = _with(mutate)
+    assert not _issues(document)
+    assert (
+        "parameters[4]",
+        "Parameter 'w' is not read by any expression.",
+    ) in _issues(document, "warning")
+
+
 def test_sweep_checks() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         constraints = raw["sweep"]["constraints"]
@@ -560,6 +680,87 @@ def test_sweep_checks() -> None:
     assert "'zero'" in errors["sweep.derived.target_distance_m"]
 
 
+@pytest.mark.parametrize("keep_grid", [True, False])
+def test_a_document_sweep_seed_without_a_distribution_is_an_error(
+    keep_grid: bool,
+) -> None:
+    # #3125: the export wrote it, and the sweep ignored it (a grid enumerates
+    # its values); a document with no other sweep section dropped it unread.
+    def mutate(raw: dict[str, Any]) -> None:
+        if not keep_grid:
+            raw["sweep"] = {}
+            del raw["route"]
+        raw["sweep"]["seed"] = 7
+
+    errors = _issues(_with(mutate))
+    assert any(
+        path == "sweep" and "sweep.seed seeds the values drawn" in message
+        for path, message in errors
+    ), errors
+
+
+def test_a_document_sweep_seed_with_a_distribution_is_taken() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["sweep"]["constraints"]["target_distance_m"] = [
+            {"type": "uniform", "low": 80, "high": 120}
+        ]
+        raw["sweep"]["seed"] = 7
+
+    assert not [p for p, _ in _issues(_with(mutate)) if p == "sweep"]
+
+
+def _normal_sweep_errors(
+    normal: dict[str, Any], parameter: str = "vut_speed_kmh", **bounds: Any
+) -> list[str]:
+    """The errors on ``sweep.constraints.<parameter>`` when it draws from
+    *normal*, the parameter's ``min``/``max`` replaced by *bounds* (None
+    removes one)."""
+
+    def mutate(raw: dict[str, Any]) -> None:
+        (declared,) = [p for p in raw["parameters"] if p["name"] == parameter]
+        for key, value in bounds.items():
+            declared.pop(key, None)
+            if value is not None:
+                declared[key] = value
+        raw["sweep"]["constraints"][parameter] = [{"type": "normal", **normal}]
+
+    path = f"sweep.constraints.{parameter}"
+    return [m for p, m in _issues(_with(mutate)) if p == path]
+
+
+def test_an_untruncated_normal_on_a_ranged_parameter_is_an_error() -> None:
+    # A normal of mean 50, std 30 draws -16 or 132 km/h (#3124).
+    (message,) = _normal_sweep_errors({"mean": 50, "std": 30})
+    assert message == (
+        "A normal has no low or high, so it draws values outside "
+        "vut_speed_kmh's range [10, 80]; truncate it to that range with low "
+        "and high."
+    )
+
+
+def test_a_normal_truncated_on_one_side_is_an_error() -> None:
+    (message,) = _normal_sweep_errors({"mean": 50, "std": 30, "low": 10})
+    assert message.startswith("A normal has no high, so it draws values outside")
+    assert message.endswith("truncate it to that range with high.")
+    (message,) = _normal_sweep_errors({"mean": 50, "std": 30, "high": 80})
+    assert message.startswith("A normal has no low,")
+    # A one-sided range needs only that side.
+    assert not _normal_sweep_errors({"mean": 50, "std": 30, "low": 10}, max=None)
+    assert _normal_sweep_errors({"mean": 50, "std": 30, "high": 80}, max=None)
+
+
+def test_a_normal_truncated_to_the_range_is_accepted() -> None:
+    assert not _normal_sweep_errors({"mean": 50, "std": 30, "low": 10, "high": 80})
+    # A bound outside the range is still refused, as a uniform's is.
+    (message,) = _normal_sweep_errors({"mean": 50, "std": 30, "low": 5, "high": 80})
+    assert message == "5 is outside vut_speed_kmh's range [10, 80]."
+
+
+def test_an_untruncated_normal_on_an_unranged_parameter_is_accepted() -> None:
+    assert not _normal_sweep_errors({"mean": 1.8, "std": 0.1}, "vut_width_m")
+    assert not _normal_sweep_errors({"mean": 50, "std": 30}, min=None, max=None)
+
+
 def test_relations_that_drop_every_combination_are_an_error() -> None:
     def mutate(raw: dict[str, Any]) -> None:
         raw["sweep"]["relations"] = ["vut_speed_kmh > 100"]
@@ -575,6 +776,60 @@ def test_a_grid_point_the_relations_drop_is_not_checked() -> None:
         )
 
     assert validate_document(_with(mutate)).ok
+
+
+def test_a_derived_value_outside_its_parameter_range_is_an_error() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"][3].update({"min": 0, "max": 300})
+        # target_distance_m = 4 * vut_speed_kmh: 320 at 80 km/h, and at 90.
+        raw["sweep"]["derived"] = {"target_distance_m": "vut_speed_kmh * 4"}
+
+    errors = [(p, m) for p, m in _issues(_with(mutate)) if p.startswith("sweep")]
+    # Said once, naming the first point outside the range.
+    assert errors == [
+        (
+            "sweep.derived.target_distance_m",
+            "At vut_speed_kmh=80, impact_location_pct=-50: 320 is outside "
+            "target_distance_m's range [0, 300].",
+        )
+    ]
+
+
+def test_a_derived_value_at_its_bound_after_float_rounding_is_in_range() -> None:
+    # 30 / 10 * 1.1 is 3.3000000000000003; the case writes 3.3.
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"][2].update({"min": 0, "max": 3.3})
+        raw["sweep"]["constraints"]["vut_speed_kmh"][0]["values"] = [10, 20, 30]
+        raw["sweep"]["derived"] = {"vut_width_m": "vut_speed_kmh / 10 * 1.1"}
+
+    assert 30 / 10 * 1.1 > 3.3
+    assert not any(p.startswith("sweep") for p, _ in _issues(_with(mutate)))
+
+
+def test_a_derived_value_over_its_bound_by_more_than_rounding_is_an_error() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["parameters"][2].update({"min": 0, "max": 3.3})
+        raw["sweep"]["constraints"]["vut_speed_kmh"][0]["values"] = [10, 20, 30]
+        raw["sweep"]["derived"] = {"vut_width_m": "vut_speed_kmh / 10 * 1.1 + 1e-8"}
+
+    errors = dict(_issues(_with(mutate)))
+    assert errors["sweep.derived.vut_width_m"] == (
+        "At vut_speed_kmh=30, impact_location_pct=-50: 3.30000001 is outside "
+        "vut_width_m's range [0, 3.3]."
+    )
+
+
+def test_a_derived_value_at_a_point_the_relations_drop_is_not_range_checked() -> None:
+    def mutate(raw: dict[str, Any]) -> None:
+        # The distance is negative only at 10 km/h with a negative impact
+        # location, which the relation drops: 10 km/h runs at 0 alone.
+        raw["parameters"][3].update({"min": 0})
+        raw["sweep"]["derived"] = {
+            "target_distance_m": "impact_location_pct + 50 * min(vut_speed_kmh - 10, 1)"
+        }
+        raw["sweep"]["relations"] = ["vut_speed_kmh >= 20 or impact_location_pct == 0"]
+
+    assert not any(p.startswith("sweep") for p, _ in _issues(_with(mutate)))
 
 
 # -- the export, the resolver, the expansion ---------------------------------------
@@ -797,6 +1052,33 @@ def test_a_route_bound_min_above_max_is_named_with_its_grid_point() -> None:
     raw["route"]["segments"][0]["length"]["max"] = 60
     errors = _issues(ScenarioDocument.model_validate(raw))
     assert any(m.startswith("At vut_speed_kmh=54") for _, m in errors), errors
+
+
+def test_a_route_bound_its_field_refuses_is_named_without_the_segment_kind() -> None:
+    # Pydantic puts the segment union's tag ("lane", "junction") in the
+    # error's loc; the issue names the field as every other check does (#3106).
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][0]["length"]["min"] = "${20 - vut_speed_kmh}"
+    raw["route"]["segments"][1] = {
+        "kind": "junction",
+        "paths": [
+            {
+                "approach": "left",
+                "turn": "straight",
+                "before": {"max": "${vut_speed_kmh - 30}"},
+            }
+        ],
+    }
+    errors = _issues(ScenarioDocument.model_validate(raw))
+    assert (
+        "route.segments[0].length.min",
+        "At the defaults: Input should be greater than or equal to 0.",
+    ) in errors
+    assert (
+        "route.segments[1].paths[0].before.max",
+        "At the defaults: Input should be greater than 0.",
+    ) in errors
+    assert not any(".lane." in path or ".junction." in path for path, _ in errors)
 
 
 def test_a_route_expression_naming_no_parameter_is_an_error() -> None:

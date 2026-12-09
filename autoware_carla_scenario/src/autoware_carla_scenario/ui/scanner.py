@@ -7,21 +7,29 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..gate.sweep_plan import SWEEP_PLAN
 from ..registry import get_conf_dirs, load_scenario_plugins
 from ..run_outputs import RESULT_SUFFIX
 from ..scenario_glob import scenario_names
 from . import cases
 from .case_paths import (
     MAX_INDEX,
+    STALE_MESSAGE,
+    UNSTARTED_MESSAGE,
+    PlannedCase,
     _job_of,
     _only_case,
+    _override_label,
     _stat,
     display_text,
     job_index,
     own_file,
+    planned_jobs,
     result_path,
     scenario_overrides,
     session_order,
+    stale_result,
+    unstarted_jobs,
 )
 from .cases import _hydra_overrides as _read_overrides
 from .cases import _passed as _passed
@@ -198,7 +206,7 @@ def _entry_overrides(entry: dict[str, Any]) -> list[str]:
     batch's label for the case, less the ``#k`` it is numbered with when its
     sweep gave the scenario more than one case
     (``examples.argv._case_labels``).  None is added for an entry that names
-    no scenario (the checked :func:`.case_paths.scenario_overrides`, #2354).
+    no scenario (:func:`.case_paths.scenario_overrides`, #2354).
 
     They are not all the case ran with: a batch records no command line, so
     the overrides it gave every case are not among them, and the scenario
@@ -252,19 +260,30 @@ def _scan_multirun_session(
         (d for d in entries if _job_of(session_dir, d) is not None),
         key=lambda d: int(d.name),
     )
-    if not job_dirs:
+    # The jobs its sweep planned that never started: pending, as a batch's
+    # cases it has not run are (#1831, #3147).
+    planned = planned_jobs(session_dir)
+    unstarted = unstarted_jobs(session_dir, planned)
+    if not job_dirs and not unstarted:
         return None
 
     passed_count = 0
-    pending_count = 0
-    total_count = len(job_dirs)
+    pending_count = len(unstarted)
+    total_count = len(job_dirs) + len(unstarted)
     scenario_names: set[str] = set()
+    for index in unstarted:
+        label = _override_label(planned[index].overrides)
+        if label is not None:
+            scenario_names.add(label)
 
     for job_dir in job_dirs:
         result_file = result_path(job_dir)
         data = _read_result_json(result_file) if result_file is not None else None
         if result_file is not None:
             scenario_names.add(_extract_scenario_name(data, job_dir))
+            if stale_result(result_file, planned.get(int(job_dir.name))):
+                # An earlier sweep's result, not this one's (#2922).
+                data = None
         if not has_result(data):
             # A missing or unreadable result: without a result, as the
             # session page counts it (#2285).
@@ -385,6 +404,21 @@ def scan_sessions(base_path: Path) -> list[SessionSummary]:
     return sessions
 
 
+def _unstarted_item(index: int, planned: PlannedCase) -> SessionItem:
+    """The session page's item of job *index*, which its sweep planned
+    (*planned*) and never started: pending, named by its ``scenario=``
+    override, as a batch's case it has not run is listed (#1831, #3147)."""
+    return SessionItem(
+        index=index,
+        scenario_name=_override_label(planned.overrides) or "unknown",
+        passed=None,
+        elapsed_seconds=None,
+        overrides=list(planned.overrides),
+        message=UNSTARTED_MESSAGE,
+        pending=True,
+    )
+
+
 def load_session(
     base_path: Path, session_type: str, date: str, time: str
 ) -> list[SessionItem]:
@@ -414,18 +448,43 @@ def load_session(
         if entries is None:
             # Not cached: it is read again once it can be.
             return items
-        indices = sorted(
+        indices = [
             index
             for index in (_job_of(directory, d) for d in entries)
             if index is not None
-        )
-        for index in indices:
+        ]
+        # The jobs its sweep planned that never started: listed pending, as
+        # a batch's cases it has not run are, so that the page counts them
+        # as scenario-gate does, never "All passed" (#1831, #3147).
+        planned = planned_jobs(directory)
+        unstarted = set(unstarted_jobs(directory, planned))
+        for index in sorted([*indices, *unstarted]):
+            if index in unstarted:
+                final = False
+                items.append(_unstarted_item(index, planned[index]))
+                continue
             job = cases.job_dir(base_path, date, time, index)
             if job is None:
                 continue
             overrides = _read_overrides(job)
             result_file = result_path(job)
-            if result_file is not None:
+            if result_file is not None and stale_result(
+                result_file, planned.get(index)
+            ):
+                # An earlier sweep's result, not this one's (#2922).
+                final = False
+                items.append(
+                    SessionItem(
+                        index=index,
+                        scenario_name=_extract_scenario_name(None, job),
+                        passed=None,
+                        elapsed_seconds=None,
+                        overrides=overrides,
+                        message=STALE_MESSAGE,
+                        pending=True,
+                    )
+                )
+            elif result_file is not None:
                 data = _read_result_json(result_file)
                 if has_result(data):
                     items.append(
@@ -653,7 +712,12 @@ def load_scenario(
     if session_type == "multirun":
         # The case's own directory: the job's files, not its siblings'.
         job = cases.job_dir(base_path, date, time, index)
-        stamp = _entries_stamp(job) if job is not None else ()
+        # And the sweep plan, which tells an earlier sweep's result (#3147).
+        stamp = (
+            (_entries_stamp(job), _stat(directory / SWEEP_PLAN))
+            if job is not None
+            else ()
+        )
     else:
         stamp = _stamp(directory, session_type)
     hit, value = _cached(cache_key, stamp)
@@ -669,12 +733,27 @@ def load_scenario(
 
     if session_type == "multirun":
         job = cases.job_dir(base_path, date, time, index)
+        planned = planned_jobs(directory)
         if job is None or not job.is_dir():
+            # A job its sweep planned and never started: its overrides and
+            # why it has no result (#3147).
+            if index in unstarted_jobs(directory, planned):
+                item = _unstarted_item(index, planned[index])
+                return ScenarioResultView(
+                    passed=None,
+                    message=item.message,
+                    elapsed_seconds=None,
+                    condition_statuses=[],
+                    overrides=item.overrides,
+                )
             return None
         job_path = job
         overrides = _read_overrides(job_path)
         result_file = result_path(job_path)
-        if result_file is not None:
+        if result_file is not None and stale_result(result_file, planned.get(index)):
+            # An earlier sweep's result, not this one's (#2922).
+            no_result = STALE_MESSAGE
+        elif result_file is not None:
             data = _read_result_json(result_file)
 
     elif session_type == "batch":

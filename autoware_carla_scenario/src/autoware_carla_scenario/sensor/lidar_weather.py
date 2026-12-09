@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = [
     "CARLA_FOG_DENSITY_SCALE",
@@ -96,13 +97,13 @@ def _fraction(intensity: float, gain: float) -> float:
 
 
 def apply_weather(
-    raw: np.ndarray[tuple[int, int], np.dtype[np.float32]],
+    raw: npt.NDArray[np.float32],
     weather: LidarWeather,
     gain: float,
     seed: int,
     frame: int,
     stream: Optional[int] = None,
-) -> np.ndarray[tuple[int, int], np.dtype[np.float32]]:
+) -> npt.NDArray[np.float32]:
     """*raw* (``[N, 4]`` x, y, z, intensity, in the sensor frame) as seen through *weather*.
 
     A new array: fewer points (lost to attenuation), the rest moved along their
@@ -111,7 +112,7 @@ def apply_weather(
     sweep's *frame* (both non-negative), so a sweep's noise repeats; with
     *stream* (non-negative) too, so sensors sharing a seed draw apart (#2018).
     """
-    count = raw.shape[0]
+    count = int(raw.shape[0])
     if gain <= 0.0 or weather.clear or count == 0:
         return raw
     rain = _fraction(weather.precipitation, gain)

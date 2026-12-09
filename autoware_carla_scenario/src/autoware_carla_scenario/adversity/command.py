@@ -135,7 +135,6 @@ class _LaneWalk:
             if successor is None:
                 self.end_of_lane = True
                 break
-            # A typed local: Codon unwraps the Optional here, not at each use.
             following: ConstLanelet = successor
             self.start += self.length
             self.lanelet = following
@@ -300,7 +299,6 @@ def _side_lane(observation: VehicleObservation, side: str) -> SideLane:
         beside = observation.left
     if beside is None:
         raise ValueError(f"there is no lane on the {side} to change into")
-    # A typed local: Codon unwraps the Optional here, not at the caller.
     lane: SideLane = beside
     return lane
 

@@ -118,6 +118,7 @@ if TYPE_CHECKING:
         TrafficParametersAction as TrafficParametersAction,
         TrafficSinkAction as TrafficSinkAction,
         TrafficSourceAction as TrafficSourceAction,
+        ReplayTrafficAction as ReplayTrafficAction,
         WalkStraightAction as WalkStraightAction,
         PerceptionFaultInjectionAction as PerceptionFaultInjectionAction,
         PlayMotionAction as PlayMotionAction,
@@ -230,6 +231,8 @@ if TYPE_CHECKING:
         WaypointCondition as WaypointCondition,
         find_actor_by_role_name as find_actor_by_role_name,
     )
+    from .reference_route import MapRoute as MapRoute
+    from .reference_route import ReferenceRoute as ReferenceRoute
     from .constants import EGO_ROLE_NAME as EGO_ROLE_NAME
     from .coordinate import (
         CarlaWorldPose as CarlaWorldPose,
@@ -456,6 +459,8 @@ __all__ = [
     "ComparisonRule",
     "ElapsedTimeCondition",
     "MetricCondition",
+    "MapRoute",
+    "ReferenceRoute",
     "TrajectoryTimeCondition",
     "EntityLaneOfCondition",
     "EntityLanePositionCondition",
@@ -593,6 +598,7 @@ __all__ = [
     "TrafficParametersAction",
     "TrafficSinkAction",
     "TrafficSourceAction",
+    "ReplayTrafficAction",
     "WalkStraightAction",
     "PerceptionFaultInjectionAction",
     "PerceivedCategory",
@@ -708,6 +714,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "PerceivedCategory": (".perception_fault", "PerceivedCategory"),
     "PlayMotionAction": (".actions", "PlayMotionAction"),
     "TrafficSourceAction": (".actions", "TrafficSourceAction"),
+    "ReplayTrafficAction": (".actions", "ReplayTrafficAction"),
     "TrafficParametersAction": (".actions", "TrafficParametersAction"),
     "TrafficSinkAction": (".actions", "TrafficSinkAction"),
     "TurnDirection": (".actions", "TurnDirection"),
@@ -752,6 +759,8 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "ComparisonRule": (".conditions", "ComparisonRule"),
     "ElapsedTimeCondition": (".conditions", "ElapsedTimeCondition"),
     "MetricCondition": (".conditions", "MetricCondition"),
+    "MapRoute": (".reference_route", "MapRoute"),
+    "ReferenceRoute": (".reference_route", "ReferenceRoute"),
     "TrajectoryTimeCondition": (".conditions", "TrajectoryTimeCondition"),
     "EntityLaneOfCondition": (".conditions", "EntityLaneOfCondition"),
     "EntityLanePositionCondition": (".conditions", "EntityLanePositionCondition"),

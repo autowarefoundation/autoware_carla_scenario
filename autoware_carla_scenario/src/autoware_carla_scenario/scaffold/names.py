@@ -6,8 +6,8 @@ refuses as an identifier, and which names it refuses for clashing once the
 package is installed (:func:`check_package_name`) or with the package around
 the scenario (:func:`check_scenario_name`, over the names the generator reads
 off its templates and the framework's conf tree, #2364).  Kept apart from the
-generator, which imports argparse, ast, importlib.metadata and jinja2, so the
-static check compiles these rules (#1654); the generator re-exports them.  The rule that a package
+generator, which imports argparse, ast, importlib.metadata and jinja2
+(#1654); the generator re-exports them.  The rule that a package
 must not take the framework's own name is shared with the Scenario Editor's
 export (:mod:`authoring.package_names`, #1695), so the two paths agree.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import keyword
 import re
+import sys
 
 
 def _split_camel_case(raw: str) -> str:
@@ -23,9 +24,8 @@ def _split_camel_case(raw: str) -> str:
     the ASCII upper-case letter that follows it (``fooBar9Baz`` ->
     ``foo_Bar9_Baz``).
 
-    What ``re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", raw)`` did, which Codon's re
-    (RE2) has no lookbehind or lookahead for.  The ranges are ASCII-only, as
-    the pattern's were: ``EteScenario`` gets a ``_`` before ``S``, but
+    What ``re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", raw)`` would do.  The ranges
+    are ASCII-only, as the pattern's are: ``EteScenario`` gets a ``_`` before ``S``, but
     ``ÉtéScenario`` none, ``é`` being no ASCII lower-case letter.
     """
     parts: list[str] = []
@@ -214,8 +214,8 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
 #: ``test_scaffold.py`` checks the two agree), of the framework's own
 #: companion distributions its extras pull in (``autoware-carla-scenario-rerun``
 #: of ``rerun``/``rerun-lidar``/``viewer``, ``autoware-carla-scenario-t4`` of
-#: ``t4``) and of ``typesafe-carla-toolchain`` (the Codon the static check
-#: runs, which ``typesafe-carla`` pulls in), kept as a floor under what
+#: ``t4``) and of ``typesafe-carla-toolchain`` (the Codon compiler
+#: ``typesafe-carla`` pulls in), kept as a floor under what
 #: ``scaffold.generator._dependency_distribution_names()`` reads off the
 #: installed metadata.  A scaffolded package whose distribution name is one of
 #: these replaces that distribution on ``uv pip install -e`` (or cannot be
@@ -251,6 +251,7 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "starlette",
         "tomli",
         "tqdm",
+        "ty",
         "typesafe-carla",
         "typesafe-carla-toolchain",
         "uvicorn",
@@ -278,11 +279,123 @@ def generated_module_names(
         if out_template.startswith(package_dir) or not out_template.endswith(".py"):
             continue
         stem = out_template.rsplit("/", 1)[-1]
-        # str.removesuffix(".py"), which Codon's str lacks.
-        stem = stem[: len(stem) - len(".py")]
+        stem = stem.removesuffix(".py")
         if "{" not in stem:
             reserved.add(stem)
     return frozenset(reserved)
+
+
+#: The top-level standard-library modules each minor version of the Pythons a
+#: generated package supports added and removed, against the version before
+#: it: ``"3.11": (added, removed)``.  A generated package declares the
+#: framework's ``requires-python`` (``>=3.10,<3.15``), so it must not take the
+#: name of a stdlib module of *any* of them, not only of the interpreter
+#: ``scenario-new`` runs on (``sys.stdlib_module_names``): ``annotationlib``,
+#: accepted on 3.12, is a 3.14 stdlib module that the package's entry point
+#: then cannot load, and that would hijack ``dataclasses``' own import of it
+#: placed ahead of the stdlib; ``telnetlib``, accepted on 3.13, shadows the
+#: stdlib module on 3.12 and older (#3151).  Read off ``sys.stdlib_module_names``
+#: of each interpreter (CPython's ``Python/stdlib_module_names.h`` for 3.10).
+#: One entry per supported minor version after the floor, up to the ceiling:
+#: raise the ceiling and add one (``test_scaffold_names.py`` checks the keys
+#: against ``requires-python``, and the entries against the running
+#: interpreter).
+STDLIB_MODULE_CHANGES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "3.11": (
+        frozenset({"_tokenize", "_typing", "tomllib"}),
+        frozenset({"binhex"}),
+    ),
+    "3.12": (
+        frozenset({"_pydatetime", "_pylong", "_sha2"}),
+        frozenset(
+            {
+                "_bootsubprocess",
+                "_sha256",
+                "_sha512",
+                "asynchat",
+                "asyncore",
+                "distutils",
+                "imp",
+                "smtpd",
+            }
+        ),
+    ),
+    "3.13": (
+        frozenset(
+            {
+                "_android_support",
+                "_apple_support",
+                "_colorize",
+                "_interpchannels",
+                "_interpqueues",
+                "_interpreters",
+                "_ios_support",
+                "_opcode_metadata",
+                "_pyrepl",
+                "_suggestions",
+                "_sysconfig",
+                "_wmi",
+            }
+        ),
+        frozenset(
+            {
+                "_crypt",
+                "_msi",
+                "aifc",
+                "audioop",
+                "cgi",
+                "cgitb",
+                "chunk",
+                "crypt",
+                "imghdr",
+                "lib2to3",
+                "mailcap",
+                "msilib",
+                "nis",
+                "nntplib",
+                "ossaudiodev",
+                "pipes",
+                "sndhdr",
+                "spwd",
+                "sunau",
+                "telnetlib",
+                "uu",
+                "xdrlib",
+            }
+        ),
+    ),
+    "3.14": (
+        frozenset(
+            {
+                "_ast_unparse",
+                "_hmac",
+                "_py_warnings",
+                "_remote_debugging",
+                "_types",
+                "_zstd",
+                "annotationlib",
+                "compression",
+            }
+        ),
+        frozenset({"_compression"}),
+    ),
+}
+
+
+def supported_stdlib_module_names() -> frozenset[str]:
+    """Return the top-level stdlib modules of every supported Python.
+
+    The running interpreter's ``sys.stdlib_module_names`` joined with every
+    module :data:`STDLIB_MODULE_CHANGES` adds or removes in the supported
+    range, so a package name is refused for shadowing a stdlib module of any
+    Python the generated package's ``requires-python`` admits, whichever of
+    them runs ``scenario-new`` (#3151).
+    """
+    names = set(sys.stdlib_module_names)
+    for added, removed in STDLIB_MODULE_CHANGES.values():
+        names |= added
+        names |= removed
+    return frozenset(names)
 
 
 def check_package_name(
@@ -298,7 +411,8 @@ def check_package_name(
     A package named after the framework depends on itself and replaces the
     installed framework on ``uv pip install -e``; one named after another
     top-level module the framework ships (``hydra_plugins``, #2031), a stdlib
-    module (one of *stdlib_names*, ``sys.stdlib_module_names``) or a
+    module (one of *stdlib_names*, :func:`supported_stdlib_module_names`:
+    of any supported Python, #3151) or a
     dependency of the framework (one of *dependency_names*, the import names
     the generator reads off the installed metadata) shadows it (#1451).  One
     whose distribution name, PEP 503-normalised, is a dependency's (one of
@@ -389,9 +503,7 @@ def reserved_scenario_names(
         if "{" in top:
             # Named after the scenario itself, so it cannot collide.
             continue
-        # str.removesuffix(".py"), which Codon's str lacks.
-        if top.endswith(".py"):
-            top = top[: len(top) - len(".py")]
+        top = top.removesuffix(".py")
         reserved.add(top)
     reserved |= init_globals
     # A scenario name is lower case once normalised (``CONF_DIR`` and the

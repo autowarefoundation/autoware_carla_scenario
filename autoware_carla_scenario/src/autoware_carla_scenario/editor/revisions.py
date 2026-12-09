@@ -6,8 +6,7 @@ whether a post is current -- the revision it names, who wrote the saves since
 (:class:`WriterHistory`), and whether a row-addressed form still points at
 its row -- is here; :mod:`.service` holds the lock and raises
 ``StaleDraftError``, and :mod:`.routes` reads the form.  Kept apart from
-them (yaml, zipfile, pydantic, fastapi) so the library check compiles it
-(#2355).
+them (yaml, zipfile, pydantic, fastapi) (#2355).
 """
 
 from __future__ import annotations

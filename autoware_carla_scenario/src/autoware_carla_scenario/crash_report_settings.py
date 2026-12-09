@@ -13,8 +13,7 @@ crashed case again (:func:`repro_command`, :func:`pin_map_source`,
 
 Split out of :mod:`.crash_report`, which re-exports every name moved here and
 keeps what reads the environment (``read_settings()``) and writes and sends
-the reports (sentry_sdk, faulthandler), so that the library check compiles it
-(``docs/typecheck.md``, "Checking the framework itself").
+the reports (sentry_sdk, faulthandler).
 """
 
 from __future__ import annotations

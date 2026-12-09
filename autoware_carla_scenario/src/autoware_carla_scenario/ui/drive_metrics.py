@@ -5,9 +5,7 @@ the viewer reads off a trajectory log, fed one tick at a time.
 type) and hands each of the ego's ticks to a :class:`DriveMetrics`, and the
 gap of the ego's box (:func:`box`) to each other road user's
 (:func:`box_distance`, the metrics' own, ``utils.polygon``'s). Split out
-of ``ui.results``, which re-exports what it used of it, so that the library
-check compiles the arithmetic (``docs/typecheck.md``, "Checking the framework
-itself").
+of ``ui.results``, which re-exports what it used of it.
 """
 
 from __future__ import annotations
@@ -102,7 +100,7 @@ class DriveMetrics:
         if self.last is not None:
             metrics["distance_m"] = round(self.distance, 2)
             metrics["max_speed_kmh"] = round(self.max_speed, 2)
-            # `final_speed or 0.0`, written out for Codon.
+            # `final_speed or 0.0`.
             final = self.final_speed
             metrics["final_speed_kmh"] = round(
                 final if final is not None and final else 0.0, 2

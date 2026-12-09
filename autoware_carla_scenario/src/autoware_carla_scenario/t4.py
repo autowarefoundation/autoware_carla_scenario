@@ -28,7 +28,7 @@ and hands it over; what the dataset holds (:class:`T4Settings`), its names
 and categories, the OpenCV model of an F-theta camera and which of what a
 driver entity fed is written are
 :mod:`autoware_carla_scenario.t4_settings`'s, which this module re-exports
-and the library check compiles (#731).
+(#731).
 
 Frames (docs/t4_dataset.md): the map frame is Autoware's (the Lanelet2 map's:
 CARLA's with ``y`` flipped, plus the map's MGRS and elevation offsets); the
@@ -51,6 +51,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
+import numpy.typing as npt
 from carla_driver_interface.geometry import body_to_optical
 
 from .constants import FIXED_DELTA_SECONDS
@@ -239,7 +240,7 @@ class _FrameCamera:
         self.config = config
         self._interval_ticks = interval_ticks
         self._sensor: Optional[Any] = None
-        self._frames: dict[int, np.ndarray[Any, np.dtype[np.uint8]]] = {}
+        self._frames: dict[int, npt.NDArray[np.uint8]] = {}
         self._arrived = threading.Condition()
 
     def attach(self, world: Any, actor: Any) -> None:
@@ -259,11 +260,10 @@ class _FrameCamera:
         self._sensor = world.spawn_actor(blueprint, transform, attach_to=actor)
         self._sensor.listen(self._receive)
 
-    def _receive(self, data: Any) -> None:
+    def _receive(self, image: Any) -> None:
         """On a CARLA thread: copy the BGRA frame out of CARLA's buffer, which
         is reused, and keep the newest few only."""
         try:
-            image = data.as_image() if hasattr(data, "as_image") else data
             pixels = (
                 np.frombuffer(image.raw_data, dtype=np.uint8)
                 .reshape(int(image.height), int(image.width), 4)
@@ -284,7 +284,7 @@ class _FrameCamera:
 
     def image_at(
         self, frame: int, timeout_s: float = _FRAME_TIMEOUT_S
-    ) -> Optional[np.ndarray[Any, np.dtype[np.uint8]]]:
+    ) -> Optional[npt.NDArray[np.uint8]]:
         """The frame taken on *frame*, waiting up to *timeout_s* for it."""
         deadline = time.monotonic() + timeout_s
         with self._arrived:

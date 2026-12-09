@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "30.13.21"
+version = "31.5.0"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -30,10 +30,9 @@ classifiers = [
 ]
 dependencies = [
     # The CARLA client: `import typesafe_carla.carla as carla` at run time (its
-    # CPython package, prebuilt in the wheel; docs/installation.md), and its
-    # Codon library for the static check (typecheck/). It pulls in
-    # typesafe-carla-toolchain, the pinned Codon the check needs. Both ship for
-    # Linux x86_64 and aarch64 (aarch64 from typesafe-carla 0.4.0 on).
+    # CPython package, prebuilt in the wheel; docs/installation.md), whose
+    # Codon-generated API the static check stubs for ty (typecheck/). It ships
+    # for Linux x86_64 and aarch64 (aarch64 from typesafe-carla 0.4.0 on).
     # Pinned to one release: the `mini-carla` extra's simulator is released
     # with typesafe-carla under the same version and tested against that
     # client alone, so the two pins move together (test_mini_carla.py checks
@@ -52,9 +51,13 @@ dependencies = [
     "opencv-python-headless>=4.8",
     "numpy>=1.21",
     "pytest>=9.0.1",
-    # The static check's None check (typecheck/none_check.py, #239): Codon
-    # unwraps an Optional implicitly, so mypy's strict Optional reports a
-    # value that may be None used where it may not be.
+    # The static check (typecheck/, docs/typecheck.md): ty type-checks a
+    # scenario's modules and the program that builds it from its config.
+    # Pinned: a release of ty adds and changes diagnostics, so a scenario that
+    # passed could fail after an upgrade; bump it on purpose, with the suite.
+    "ty==1.3.0",
+    # The two checks ty does not make (typecheck/mypy_pass.py): a comparison
+    # that is always False (--strict-equality) and a % format Python fails on.
     "mypy>=1.19.0",
     "python-dotenv>=1.2.2",
     # `lanelet2` and `autoware_lanelet2_extension_python` are provided by
@@ -116,7 +119,7 @@ dependencies = [
     # major: the contract revision each side declares on the wire
     # (`carla_driver_interface.contract`) covers that.
     # 2.6.0: its T4SceneDriver decodes scenes with tier4/T4Scene's `t4scene`
-    # package, the contract this package vendors (v0.0.0) and sends; earlier
+    # package, the contract this package vendors (T4Scene commit 217d8c6) and sends; earlier
     # releases read the devkit's older contract, which misreads them.
     "carla-driver-interface>=2.6.0,<3",
     "grpcio>=1.60",
@@ -273,18 +276,21 @@ module-name = [
 [project.scripts]
 scenario = "autoware_carla_scenario.examples.run:main"
 scenario-expand = "autoware_carla_scenario.examples.expand:main"
-# Compile scenarios with Codon (the static check the runner makes before a run).
+# Type-check scenarios with ty (the static check the runner makes before a run).
 scenario-check = "autoware_carla_scenario.typecheck.cli:main"
 # Merge the coverage files of scenario runs into an ODD/scenario coverage report.
 scenario-coverage = "autoware_carla_scenario.coverage.report:main"
 # Judge logical scenarios' gates (runs, success rate, coverage, trajectory
 # consistency) from their runs' gate records (docs/gate.md).
 scenario-gate = "autoware_carla_scenario.gate.evaluate:main"
+# Run two versions of a scenario package on mini-carla and compare their runs
+# case by case (docs/difftest.md).
+scenario-difftest = "autoware_carla_scenario.difftest.cli:main"
 # Follow, collect, resubmit or cancel a batch run with launcher=slurm.
 scenario-slurm = "autoware_carla_scenario.slurm.cli:main"
 # Run, collect or resubmit the tasks of a launcher=flyte batch (docs/flyte.md).
 scenario-flyte = "autoware_carla_scenario.flyte.cli:main"
-# Check an ODD (Python with Codon, or OpenODD YAML) and show its buckets.
+# Check an ODD (Python with ty, or OpenODD YAML) and show its buckets.
 scenario-odd = "autoware_carla_scenario.odd.cli:main"
 scenario-new = "autoware_carla_scenario.scaffold.generator:main"
 # Download a CARLA server (CARLA 1.0 by default) for the runner to launch.

@@ -426,7 +426,6 @@ class BaseAction(ABC):
         self._release_control()
         self._condition.close()
         if self._until is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             until: BaseCondition = self._until
             until.close()
 
@@ -446,7 +445,6 @@ class BaseAction(ABC):
         self._missing_reported = False
         self._condition.reset()
         if self._until is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             until: BaseCondition = self._until
             until.reset()
 

@@ -4,9 +4,8 @@ The parser-free half of :mod:`.config`'s refusal of unquoted YAML 1.1 forms:
 given the tag a plain scalar resolved to and its text, whether it is one of
 the forms YAML 1.2 reads differently -- octal ``0102``, sexagesimal ``1:30``,
 ``yes``/``no``/``on``/``off`` -- and, if so, what YAML 1.1 reads and how to
-write it instead.  Nothing here imports yaml or walks a document, so the
-library check compiles it (docs/typecheck.md); :mod:`.config` uses it and
-re-exports it.
+write it instead.  Nothing here imports yaml or walks a document;
+:mod:`.config` uses it and re-exports it.
 """
 
 from __future__ import annotations

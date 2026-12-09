@@ -5,7 +5,7 @@ object's start and end (:func:`check_spans`, with a highway construction
 zone's length against its tapers and buffer, :func:`check_highway_zone_length`)
 and of a trajectory's vertex times (:func:`check_vertex_times`), over the
 numbers the validator reads off the card.  Kept apart from the validator,
-which imports pydantic, so the static check compiles these rules (#2386).
+which imports pydantic (#2386).
 The validator turns the ``(severity, path, message)`` triples they return
 back into its issues, in the order they are returned.
 """
@@ -95,7 +95,7 @@ def check_highway_zone_length(
         return found
     if taper_length_out is None:
         return found
-    # Unwrapped into floats first: Codon types a tuple of an Optional as one.
+    # Unwrapped into floats first.
     taper_in: float = taper_length_in
     buffer: float = buffer_zone_length
     taper_out: float = taper_length_out

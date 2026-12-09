@@ -50,7 +50,6 @@ _NOT_SHIPPED: dict[str, str] = {
     "my_scenario/sweep": "the tutorial's own logical scenario (docs/tutorial.md)",
     "reach_goal/default": "examples/scenario_package_template's scenario",
     "reach_goal/*": "examples/scenario_package_template's scenarios",
-    "my_package/*": "any package author's scenarios (docs/typecheck.md)",
     "my_cut_in": "the package docs/scenario_editor.md exports (conf/scenario/my_cut_in.yaml)",
     "new_scenario": "the blank draft's id, in docs/scenario_editor.md's migration note (#1358)",
     "ccrs": "a Euro NCAP CCRs grid a reader writes (docs/usage.md, sweep.tags)",

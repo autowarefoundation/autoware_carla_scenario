@@ -4,7 +4,7 @@
 empty list: ``take_adversity_events()``, ``take_waypoint_arrivals()``,
 ``take_spawns()`` (#658) and ``take_despawns()``. The actions that have something to log override them,
 and the runner calls them directly, with no ``getattr``, so that the
-library check compiles the logging.
+library check sees the calls.
 """
 
 from __future__ import annotations

@@ -22,6 +22,14 @@ scenario started over learns the command in force; the entity applies a command
 only when it differs from the last one it applied in this attempt, so indicators
 a scenario set (`TurnIndicatorAction`) stay until Autoware asks for others.
 
+So does Autoware's localization estimate. `scenario_bridge` forwards
+`/localization/kinematic_state` (`nav_msgs/Odometry`, its `localization_topic`
+parameter; empty turns it off) with the bridge's `ReportLocalization`, at most
+one estimate every `localization_report_period_s` of their stamps (0.05 s, a
+tick at 20 Hz; 0 forwards every one). The entity records the newest with every
+tick, and the run's localization metrics compare it with where the ego really
+was at the estimate's stamp ([Localization](metrics.md#localization)).
+
 The route Autoware is given is the scenario's: the goal and, when the scenario
 names them (a `RoutingAction`'s waypoints, or the route it asserts), the
 waypoints on the way there, in order. `scenario_bridge` puts both in the
@@ -361,7 +369,8 @@ is checked the same way.
 `timeout_s` is still accepted but deprecated: it never had an effect, and
 setting it only logs a warning. The `scenario_bridge` node's RPC timeouts are
 its own ROS parameters, `rpc_timeout_s` (5 s, `ReportReadiness`) and
-`mission_poll_timeout_s` (1 s, `GetMission` and `ReportTurnIndicators`): set
+`mission_poll_timeout_s` (1 s, `GetMission`, `ReportTurnIndicators` and
+`ReportLocalization`): set
 them in `autoware.launcher.bridge_parameters`, or on the node you start
 yourself.
 

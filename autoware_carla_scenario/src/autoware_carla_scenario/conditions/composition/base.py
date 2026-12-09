@@ -141,10 +141,17 @@ class CompositionCondition(BaseCondition):
             else None
         )
 
+    def prepare(self, world: "carla.World") -> None:
+        """Prepare the child and the entity guard (:meth:`BaseCondition.prepare`)."""
+        if self._child is not None:
+            self._child.prepare(world)
+        if self._entity_existence is not None:
+            guard: EntityExistenceCondition = self._entity_existence
+            guard.prepare(world)
+
     def close(self) -> None:
         """Close the child and the entity guard (:meth:`BaseCondition.close`)."""
         if self._child is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             child: BaseCondition = self._child
             child.close()
         if self._entity_existence is not None:
@@ -155,7 +162,6 @@ class CompositionCondition(BaseCondition):
         """Reset the child and the entity guard (:meth:`BaseCondition.reset`)."""
         super().reset()
         if self._child is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             child: BaseCondition = self._child
             child.reset()
         if self._entity_existence is not None:

@@ -324,6 +324,7 @@ def _build_sumo(request: MesoscopicEngineRequest) -> MesoscopicModel:
         segment_length_m=config.segment_length_m,
         junction_control=config.junction_control,
         signal_states=request.signal_states,
+        step_interval_s=config.step_interval_s,
         additional_files=request.additional_files,
         log_file=request.log_file,
     )

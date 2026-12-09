@@ -54,9 +54,6 @@ LAUNCHER_TYPES = ("local", "slurm", "flyte")
 #: script holding them is a file in the batch's output directory, and a name
 #: :data:`SENSITIVE_NAME_PATTERNS` matches is left out even when a pattern
 #: here matches it (:func:`snapshot_environment`).
-#: ``tuple([...])``, not a tuple display: the library check reads it as the
-#: ``List[str]`` the ``env_passthrough`` field it defaults is checked as
-#: (docs/typecheck.md).
 DEFAULT_ENV_PASSTHROUGH: tuple[str, ...] = tuple(
     [
         "PATH",

@@ -86,7 +86,7 @@ from autoware_carla_scenario.maps.opendrive import (
 from autoware_carla_scenario.scenario_config import EntityConfig
 from autoware_carla_scenario.serve_cli import port
 
-# The file writers and how their errors are reported are the checked
+# The file writers and how their errors are reported are
 # tools.file_writes' (#2135); the names they had here stay importable from here.
 from autoware_carla_scenario.tools.file_writes import (
     _describe_os_error as _describe_os_error,
@@ -101,7 +101,7 @@ from autoware_carla_scenario.tools.file_writes import (
     _write_in_place as _write_in_place,
 )
 
-# The YAML text it writes is the checked tools.yaml_text's (#2364); the names
+# The YAML text it writes is tools.yaml_text's (#2364); the names
 # it had here stay importable from here.
 from autoware_carla_scenario.tools.yaml_text import NO_3D_MODEL_KEY as NO_3D_MODEL_KEY
 from autoware_carla_scenario.tools.yaml_text import (
@@ -332,7 +332,7 @@ def _content_start(node: yaml.Node) -> int:
 
 def _key_line_tail(text: str, key_node: yaml.Node, value_node: yaml.Node) -> str:
     """Return the text after the key's ``:`` up to the end of its line when
-    the value's content starts on a later line, ``""`` otherwise: the checked
+    the value's content starts on a later line, ``""`` otherwise:
     :func:`.yaml_text.key_line_tail`, at the nodes' indices."""
     return _key_line_tail_at(
         text, int(key_node.end_mark.index), _content_start(value_node)

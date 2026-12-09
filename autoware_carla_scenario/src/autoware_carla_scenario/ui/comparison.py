@@ -6,9 +6,7 @@ The cases come as :class:`ComparedCase` records, which ``ui.results`` builds
 from what a case left on disk (``CaseResult.compared()``): the buckets it was
 drawn in and the key it is matched by -- its overrides, else the ODD values it
 was drawn at -- are read off its coverage document (JSON of any type) there.
-Split out of ``ui.results``, which re-exports what it used of it, so that the
-library check compiles the comparison (``docs/typecheck.md``, "Checking the
-framework itself").
+Split out of ``ui.results``, which re-exports what it used of it.
 """
 
 from __future__ import annotations
@@ -82,8 +80,7 @@ def override_key(scenario: str, overrides: list[str]) -> Optional[str]:
 
 
 def _metric(label: str, more_is_better: bool | None) -> tuple[str, bool | None]:
-    """A metric's entry of :data:`METRICS` (a function, so that Codon types
-    each entry's verdict ``Optional[bool]``, ``None`` or not)."""
+    """A metric's entry of :data:`METRICS`."""
     return label, more_is_better
 
 
@@ -350,6 +347,18 @@ def _bucket_of(buckets: dict[str, str], attribute: str | None) -> str:
     return buckets.get(attribute, "")
 
 
+def _drawn_bucket(case: MatchedCase, attribute: str | None) -> str:
+    """The bucket of *attribute* the first run of *case* drawn in one was
+    drawn in, oldest session first (``""`` when no run was): a run that
+    errored before it was drawn has no buckets, and a later session may have
+    drawn the case (#3109)."""
+    for run in case.ran:
+        bucket = _bucket_of(run.buckets, attribute)
+        if bucket:
+            return bucket
+    return ""
+
+
 #: The order of the cases: what changed first.
 _CHANGE_ORDER = {
     "regression": 0,
@@ -393,14 +402,13 @@ def compare(
     cells: dict[tuple[str, str], CellComparison] = {}
     x_labels: set[str] = set()
     y_labels: set[str] = set()
-    # Every run of a key is tallied in the key's cell (where its first run
-    # was drawn: a run that errored before it was drawn has no buckets), so
-    # that the cells add up to the totals, less the keys drawn in no bucket
-    # of x or y.
+    # Every run of a key is tallied in the key's cell (along each axis, the
+    # bucket of the first run drawn in one of it: a run that errored before
+    # it was drawn has no buckets, #3109), so that the cells add up to the
+    # totals, less the keys no run drew in a bucket of x or y.
     for case in matched.values():
-        buckets = case.first.buckets
-        bx = _bucket_of(buckets, x)
-        by = _bucket_of(buckets, y)
+        bx = _drawn_bucket(case, x)
+        by = _drawn_bucket(case, y)
         if (x is not None and x and not bx) or (y is not None and y and not by):
             continue
         x_labels.add(bx)

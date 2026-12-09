@@ -31,7 +31,7 @@ The format has a version, `schema_version` in the `world` line: **2**. Version
 `action` and `result`, and `schema_version` itself; a file of version 1 has no
 `schema_version` and none of those records, and still follows the schema.
 The records marked (2) in the table below that are not in that list
-(`rear_axle`, `turn_indicators`, `plan`, `adversity`, `waypoint_arrival`, `collision`, `walker_fallen`, `metric`,
+(`rear_axle`, `turn_indicators`, `plan`, `route`, `adversity`, `waypoint_arrival`, `collision`, `walker_fallen`, `metric`,
 `spawn`, `despawn`, `run`, `sensors`) came later within version 2: a reader of version 2 that does not
 know one skips it. So did the `tick`'s optional `angular_velocity` field,
 the `collision`'s optional `start_frame` field and the `adversity`'s optional
@@ -49,7 +49,7 @@ then one `traffic_light` line per light, one `run` line and one `warmup` line. A
 (an ego's followed by a `rear_axle` line, unless its rear axle cannot be read or is not finite) and
 an `actor_gone` line for every one that has gone since the last, and followed
 by a `turn_indicators` line when a vehicle's turn indicators changed on it, a `markers` line when the ego's plan changed on it (and a `plan` line after
-it, the plan timed), then an `action` line for each action that moved on (each
+it, the plan timed), a `route` line when the ego's route to its goal changed on it, then an `action` line for each action that moved on (each
 followed by the `adversity`, `waypoint_arrival`, `spawn` and `despawn` lines its
 tick brought), the `collision`, `walker_fallen` and fallen walkers' `despawn`
 lines, and last a `condition` line for each condition that changed. A run judged on a `MetricCondition` then has, after its last tick, a `metric` line for each frame its metrics were computed for, in frame order, and then, for each metric condition in turn, its `condition` lines, whether its metric was NG, from its first frame again: after the ticks, `frame` goes back each time a new block starts, so a reader wanting one timeline sorts these lines by `frame` ([Metrics](metrics.md#how-metrics-are-computed)). The `collision` lines ending the contacts still going when the run ended (at its last tick's `frame`) come after all of these. A run that reached a verdict ends with `result`: its final one, the one `_result.json` holds, after the `MetricCondition`s are judged. A run that raises before that -- in its tick loop, or after it (a CommonRoad worker that died while the metrics were computed, a Ctrl-C) -- writes no `_result.json` and ends without a `result` line (#2067).
@@ -64,6 +64,7 @@ lines, and last a `condition` line for each condition that changed. A run judged
 {"type":"rear_axle","id":1,"offset":-1.4}
 {"type":"tick","frame":100,"t":0.0,"actors":[[1,0.0,1.0,0.0,0.0,0.0,90.0,0.0,0.0,0.0]],"control":{"1":[0.5,0.0,0.0,1]},"lights":{"9":"Red"}}
 {"type":"markers","frame":100,"t":0.0,"actor":1,"polylines":[{"points":[[0.0,1.0,0.3],[5.0,1.0,0.3]],"color":[0,255,0],"thickness":0.1,"point_size":0.1}]}
+{"type":"route","frame":100,"t":0.0,"actor":1,"lanelet_ids":[54,1011,362],"points":[[0.0,1.0,0.0],[30.0,1.0,0.0],[42.0,13.0,0.0]]}
 {"type":"plan","frame":100,"t":0.0,"actor":1,"step":1,"planned_at_us":3050000,"policy":"resworld","inference_seconds":0.031,"turn_indicator":1,"debug_scalars":{},"points":[[0.1,0.0,1.0,0.0,90.0],[0.2,5.0,1.0,0.0,90.0]]}
 {"type":"action","frame":101,"t":0.05,"phase":"post_tick","index":0,"label":"cut_in","action_type":"LaneChangeAction","state":"startTransition"}
 {"type":"condition","frame":101,"t":0.05,"role":"pass","index":0,"label":"arrived","satisfied":false}
@@ -86,6 +87,7 @@ lines, and last a `condition` line for each condition that changed. A run judged
 | `turn_indicators` (2) | after a tick on which a recorded vehicle's turn indicators changed (every vehicle's on the first tick it is in) | `frame`, `t`, `states` `{id: state}`, each `off`, `left`, `right` or `hazard` (only the vehicles whose indicators changed; the blinker bits of their CARLA light state, both being `hazard`); a vehicle's hold until the next line that names it |
 | `markers` (2) | after a tick on which the ego's debug markers changed | `frame`, `t`, `actor` (the ego, or null), `polylines` `[{points [[x,y,z]], color [r,g,b], thickness, point_size}]`; they hold until the next `markers` line, and none (`[]`) clears them |
 | `plan` (2) | right after the `markers` line of a driver's plan (a driver policy's, `CarlaDriverEntity`, or an Autoware ego's trajectory command, `Ros2EgoEntity`; `ego_plan.PlanMarkers`), once per plan, even an empty one | `frame`, `t`, `actor` (the ego, or null), `step` (the plan's number in the driver's session, from 1), `planned_at_us` (when it was made, on the driver's clock -- a policy's microseconds since its session began, an Autoware command's stamp -- not `t`), `policy`, `inference_seconds` (0 when not said, null for NaN or infinity), `turn_indicator` (0 no command, 1 off, 2 left, 3 right), `debug_scalars` `{name: value}` (null for NaN or infinity), `points` `[[dt,x,y,z,yaw]]` (the rig's planned poses, `dt` seconds after the plan was made; world frame, not lifted as the markers are; a pose that is not finite left out) |
+| `route` (2) | after a tick on which the route the ego drives to its goal changed (`EgoVehicle.mission_route()`: a driver policy's, `CarlaDriverEntity`, whose road ahead runs along it, fixed until the goal is routed to again) | `frame`, `t`, `actor` (the ego, or null), `lanelet_ids` (the route's Lanelet2 lanelets, in order), `points` `[[x,y,z]]` (their centre line in the world frame; `[]` when the map could not draw it); it holds until the next `route` line, and one with no lanelets says the ego has no route from then on. It is the route the policy was shown, which the lanes the ego drove need not be: a scene made from the log takes it as its route (`t4_scene`) |
 | `condition` (2) | when a condition is first checked, and when it changes | `frame`, `t`, `role` (`pass`/`fail`), `index` (in its list), `label`, `satisfied` |
 | `action` (2) | on the first tick of the loop, and when the action's state changes | `frame`, `t`, `phase` (`pre_tick`/`post_tick`), `index` (in its list), `label`, `action_type` (its class), `state` (`standbyState`, `startTransition`, `runningState`, `endTransition`, `completeState`: OpenSCENARIO's, `ActionState`) |
 | `adversity` (2) | on the tick NADE samples an adversity (`AdversarialTrafficAction`) | `frame`, `t`, `label` (the action's), `agent`, `kind` (`AdversityKind`), `location` (`AdversityLocation`), `probability` (`p`, cut for an unavoidable one), `is_probability` (`q`), `weight` (the sampling action's own, `AdversarialTrafficAction.weight`, once sampled: a factor of the run's, the whole of it only when no other action samples importance-sampled), `avoidable`, `victims`, `response` (`avoid`, `accept` or empty), `run_weight` (optional: the run's weight so far, `BaseScenario.importance_sampling_weight` at the end of the tick -- every action's sampling up to and including that tick; NADE keeps multiplying it by `(1-p)/(1-q)` on later ticks, so the run's final weight, to reweight a run with, is the `importance_sampling_weight` metric (or the coverage file's `outcome.weight`)) |
@@ -161,7 +163,8 @@ SHA-256, so a reader can load the very map the run was on.
   line says so before the first tick it is missing from.
 - **Markers, conditions and actions are deltas too.** A `markers` line holds
   until the next one, and a `plan` line until the next `plan` line (markers
-  that carry no plan clear the drawing, not the plan); a `condition` line until the next of the same `role` and
+  that carry no plan clear the drawing, not the plan); a `route` line until the
+  next `route` line; a `condition` line until the next of the same `role` and
   `index`; an `action` line until the next of the same `phase` and `index`
   (`startTransition` and `endTransition` hold for one tick; an action with no
   `until` that does not reissue its command goes from `startTransition`

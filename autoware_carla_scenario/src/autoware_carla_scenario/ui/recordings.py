@@ -40,15 +40,15 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-# The viewer's file helpers, compiled by the library check (ui.recording_files,
-# #2124); the names they had here stay importable from here.
+# The viewer's file helpers (ui.recording_files, #2124); the names they had
+# here stay importable from here.
 from .recording_files import _fresh as _fresh
 from .recording_files import _publish as _publish
 from .recording_files import _swap_into_place as _swap_into_place
 from .recording_files import cached_recording_name
 
-# The web viewer's selection and the path rules, compiled by the library check
-# (ui.web_viewer_paths); the names they had here stay importable from here.
+# The web viewer's selection and the path rules (ui.web_viewer_paths); the
+# names they had here stay importable from here.
 from .web_viewer_paths import _ENV_CACHE as _ENV_CACHE
 from .web_viewer_paths import _ENV_WEB_VIEWER as _ENV_WEB_VIEWER
 from .web_viewer_paths import _TRAJECTORY as _TRAJECTORY

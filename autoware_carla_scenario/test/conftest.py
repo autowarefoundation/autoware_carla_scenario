@@ -46,9 +46,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 #: Runs only the K-th of N shards of the selected tests, given as ``K/N``
-#: (CI's Codon legs). A test's shard is a stable hash of its node id, the same
-#: in every process, xdist worker and run, so the N shards of one selection
-#: together run each of its tests exactly once. An environment variable rather
+#: (to split one run across jobs). A test's shard is a stable hash of its node
+#: id, the same in every process, xdist worker and run, so the N shards of one
+#: selection together run each of its tests exactly once. An environment variable rather
 #: than an option: the option of a conftest below the root is unknown to a run
 #: that names no path, and every xdist worker inherits the variable.
 TEST_SHARD_ENV = "AUTOWARE_CARLA_SCENARIO_TEST_SHARD"
@@ -126,20 +126,3 @@ def _openodd_cache_restored(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(name, "" if value is None else value)
     if value is None:
         monkeypatch.delenv(name)
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _typecheck_cache(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
-    """Share the Codon verdicts between the xdist workers of a run.
-
-    A directory already given (CI restores one from its previous runs) is kept.
-    """
-    from autoware_carla_scenario.typecheck.check import CACHE_DIR_ENV  # noqa: PLC0415
-
-    if os.environ.get(CACHE_DIR_ENV):
-        yield
-        return
-    root = tmp_path_factory.getbasetemp().parent / "typecheck_cache"
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv(CACHE_DIR_ENV, str(root))
-        yield

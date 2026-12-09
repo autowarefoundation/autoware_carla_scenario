@@ -8,8 +8,6 @@ bounded FIFO stays full and blocks the delivery callback.
 
 from __future__ import annotations
 
-import ast
-import inspect
 import queue
 import threading
 import time
@@ -152,33 +150,10 @@ def test_an_attribute_the_server_lacks_is_skipped(
     assert "bloom_intensity" in caplog.text
 
 
-def test_the_attributes_spelled_out_for_codon_are_the_blueprint_attributes() -> None:
-    """configure_camera_blueprint() names each attribute in its
-    `if TYPE_CHECKING:` branch, which Codon compiles: the same ones, in the
-    same order, as the loop Python runs."""
-    tree = ast.parse(inspect.getsource(carla_camera.configure_camera_blueprint))
-    spelled = [
-        (call.args[1].value, ast.unparse(call.args[2]))
-        for call in ast.walk(tree)
-        if isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Name)
-        and call.func.id == "override_blueprint_attribute"
-        and isinstance(call.args[1], ast.Constant)
-    ]
-    # Each with the config's value of the attribute it names.
-    assert spelled == [
-        (name, f"cfg.{name}") for name in carla_camera.BLUEPRINT_ATTRIBUTES
-    ]
-
-
 def test_the_listener_queues_the_frame_it_is_handed() -> None:
     sensor = _sensor()
     frame = _frame(3)
     sensor._on_sensor_data(frame)  # type: ignore[arg-type]
-    assert sensor._frame_queue.get_nowait() is frame
-    # typesafe_carla's Codon library hands over the SensorData instead.
-    data = SimpleNamespace(as_image=lambda: frame)
-    sensor._on_sensor_data(data)  # type: ignore[arg-type]
     assert sensor._frame_queue.get_nowait() is frame
 
 
@@ -189,8 +164,7 @@ def test_the_listener_hands_the_frame_to_on_frame_instead_of_queueing_it() -> No
     )
     frame = _frame(3)
     sensor._on_sensor_data(frame)  # type: ignore[arg-type]
-    sensor._on_sensor_data(SimpleNamespace(as_image=lambda: frame))  # type: ignore[arg-type]
-    assert seen == [frame, frame]
+    assert seen == [frame]
     assert sensor._frame_queue.empty()
 
 

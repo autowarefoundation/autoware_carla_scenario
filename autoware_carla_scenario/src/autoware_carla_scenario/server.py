@@ -433,6 +433,11 @@ class CarlaServerManager:
         """Launch (or reuse) the CARLA server.
 
         Behaviour:
+        0. If the process an earlier :meth:`start` launched is still running,
+           return: starting a started manager does nothing, so it stays the
+           server's owner and :meth:`stop` still stops it (a queue handed the
+           server, ``ScenarioQueue(server=...)``, starts it again).  One that
+           has exited is launched again, by the steps below.
         1. If *reuse_if_running* is ``True`` and the server is already
            reachable, record that we are reusing it and return immediately.
         2. If *host* is not this machine, raise: a server launched here would
@@ -466,6 +471,11 @@ class CarlaServerManager:
                 the executable does not exist, or the server does not become
                 reachable within *timeout* seconds.
         """
+        process = self._process
+        if process is not None and process.poll() is None:
+            # Its own server, still running: pinged, it would answer and be
+            # marked reused, which stop() and atexit never stop (#56).
+            return
         remote = not _is_local_host(self.host)
         # A remote server is the one there or none: never launched here, so
         # reuse_if_running=False has nothing to launch instead of it.
@@ -513,11 +523,11 @@ class CarlaServerManager:
         log = self._mini_carla_log()
         if log is not None and self.backend == BACKEND_MINI_CARLA:
             # mini-carla's own output, which an error quotes (_log_hint).
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             log_path: Path = log
-            # A descriptor rather than a file object: Codon's open() makes
-            # no file object Popen takes.  420 is 0o644, which Codon cannot read.
-            output = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 420)
+            # A descriptor rather than a file object.
+            output = os.open(
+                str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644
+            )
             try:
                 self._process = subprocess.Popen(  # noqa: S603 - the extra's simulator
                     _dying_with_this_process(cmd),
@@ -553,7 +563,18 @@ class CarlaServerManager:
         map *name* (its short name: ``load_world(name)`` loads it).
 
         Only for ``backend="mini_carla"``; takes effect at the next launch.
+
+        Raises:
+            FileNotFoundError: If *xodr_path* is not an existing file: it
+                would be linked as a dangling ``<Name>.xodr`` that mini-carla
+                lists but cannot load (#3163).
         """
+        if not Path(xodr_path).expanduser().is_file():
+            raise FileNotFoundError(
+                f"serve_map: xodr_path is not an existing file: "
+                f"{Path(xodr_path).expanduser().resolve()} (to serve as the "
+                f"map {name!r})"
+            )
         self._maps[name.split("/")[-1]] = xodr_path
 
     def _mini_carla_maps(self) -> str:
@@ -822,7 +843,6 @@ class CarlaServerManager:
         mini_log = self._mini_carla_log()
         if mini_log is not None and self.backend == BACKEND_MINI_CARLA:
             # Quoted, not pointed to: stop() removes the file with the maps.
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             mini_log_path: Path = mini_log
             try:
                 text = mini_log_path.read_text(errors="replace")

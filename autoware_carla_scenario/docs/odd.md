@@ -11,7 +11,7 @@ An ODD is written in one of two ways. Both build the same objects, so they
 are measured, judged and reported the same way:
 
 - **Python**: openodd's model ([Writing an ODD in Python](https://github.com/hakuturu583/openodd_py/blob/main/docs/python_odd.md)),
-  with this framework's probes. It is checked with Codon before it is used,
+  with this framework's probes. It is type-checked with ty before it is used,
   like a scenario ([Static Check](typecheck.md)).
 - **[ASAM OpenODD](https://www.asam.net/standards/detail/openodd/) 1.0 YAML**
   (the standard's chapter 10). It is read into the same objects. A **binding
@@ -20,7 +20,7 @@ are measured, judged and reported the same way:
 ```
  OpenODD YAML + binding file ──(load_odd_binding)──┐
                                                     ├──▶ OddDefinition ──▶ coverage + inside/outside per tick
- Python (checked by Codon) ─────────────────────────┘
+ Python (checked by ty) ────────────────────────────┘
 ```
 
 OpenODD also maps its model to OpenSCENARIO DSL (chapter 9, model to DSL only)
@@ -92,7 +92,7 @@ An ODD is a function that takes nothing and returns an `OddDefinition`. The
 model, the registry and the reading of a name are openodd's (its
 [Writing an ODD in Python](https://github.com/hakuturu583/openodd_py/blob/main/docs/python_odd.md));
 this framework re-exports them, gives them its probes, and checks the ODD
-with Codon:
+with ty:
 
 ```python
 from __future__ import annotations
@@ -267,8 +267,7 @@ as for a missing one). The adversities' location gate reads them
 (`autoware_carla_scenario.adversity.location`).
 
 Import them from `autoware_carla_scenario.odd` itself
-(`from autoware_carla_scenario.odd import rain`). The Codon model that checks
-an ODD has no `probes` submodule.
+(`from autoware_carla_scenario.odd import rain`).
 
 ### Scenario measures
 
@@ -450,12 +449,11 @@ probes:
 
 The attribute then reads the running scenario's measure, its replacement
 included, in the measure's unit: an attribute mapped onto a built-in measure
-takes its unit, and one given that is not it is refused.  The keys are in the
-Codon model (`from autoware_carla_scenario.measures import VEHICLE_AHEAD_GAP_M`),
-so a scenario or a Python ODD naming them is checked like any other
-([Static Check](typecheck.md)): `autoware_carla_scenario.measures` is modelled
-whole, `Measure`, `BUILT_IN_MEASURES`, `read_measure()`, `check_measure_key()`
-and `measured_scenario()` included. A `Measure` is frozen, as a `Metric` is:
+takes its unit, and one given that is not it is refused.  The keys are
+constants of `autoware_carla_scenario.measures`
+(`from autoware_carla_scenario.measures import VEHICLE_AHEAD_GAP_M`), so a
+scenario or a Python ODD naming them is checked like any other
+([Static Check](typecheck.md)). A `Measure` is frozen, as a `Metric` is:
 assigning to one of its fields fails the check, as it fails the run. A
 scenario may build its own (`Measure("my_measure", read, "m")`); the check
 calls its `read` with a world and refuses one that returns anything but a
@@ -1165,9 +1163,10 @@ case's `quantities`, which the flaky search moves). A condition the ODD only
 measures -- bound to a probe or a measure of its own, with no knob
 (`rainfall_rate: {probe: my_package.probes:rain_rate_mm_h}`) -- sets nothing:
 no case writes CARLA's rain, fog, wind or sky for it, so the scenario
-config's weather stands; nor does a case write a field that reads it beside
-a condition the ODD draws -- CARLA's cloudiness, which reads the sky and the
-rain, with the rainfall rate drawn and the cloud cover only measured, or the
+config's weather stands; nor does a case write a field that reads it, or a
+condition the ODD has no attribute of, beside a condition the ODD draws --
+CARLA's cloudiness, which reads the sky and the rain, with the rainfall rate
+drawn and the cloud cover only measured or not in the ODD at all, or the
 other way round -- which the runner works out from the config's
 (#2826). A config that names a
 condition gets the rest at its median
@@ -1945,14 +1944,14 @@ ones' outputs, and every sweep looks where the last left the outcome unsure.
 ## Checking an ODD
 
 ```bash
-uv run scenario-odd check my_package.odds:urban_odd   # compile with Codon
+uv run scenario-odd check my_package.odds:urban_odd   # type-check with ty
 uv run scenario-odd check path/to/urban.yaml          # read the binding and OpenODD files
 uv run scenario-odd show path/to/urban.yaml           # attributes, buckets in and out
 uv run scenario-odd list                              # ODDs known by name
 ```
 
-`check` compiles a Python ODD with Codon, the same way a scenario is
-compiled. It catches the following:
+`check` type-checks a Python ODD with ty, the same way a scenario is
+checked. It catches the following:
 
 - a misspelt name;
 - a condition of the wrong type (`between("0", 60)`);

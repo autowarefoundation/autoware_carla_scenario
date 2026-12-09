@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:autoware-carla-scenario:schema:trajectory",
   "title": "TrajectoryRecord",
-  "description": "One line of a run's `{stem}.trajectory.jsonl`, written by `autoware_carla_scenario.trajectory_recorder.TrajectoryRecorder`, format version 2: one of twenty-three records, told apart by `type`. Units, frames and the order of a file: docs/trajectory_log.md.",
+  "description": "One line of a run's `{stem}.trajectory.jsonl`, written by `autoware_carla_scenario.trajectory_recorder.TrajectoryRecorder`, format version 2: one of twenty-four records, told apart by `type`. Units, frames and the order of a file: docs/trajectory_log.md.",
   "x-schema-version": 2,
   "oneOf": [
     {
@@ -40,6 +40,9 @@
     },
     {
       "$ref": "#/definitions/MarkersRecord"
+    },
+    {
+      "$ref": "#/definitions/RouteRecord"
     },
     {
       "$ref": "#/definitions/PlanRecord"
@@ -90,6 +93,7 @@
       "tick": "#/definitions/TickRecord",
       "turn_indicators": "#/definitions/TurnIndicatorsRecord",
       "markers": "#/definitions/MarkersRecord",
+      "route": "#/definitions/RouteRecord",
       "plan": "#/definitions/PlanRecord",
       "condition": "#/definitions/ConditionRecord",
       "action": "#/definitions/ActionRecord",
@@ -651,6 +655,58 @@
         "t",
         "actor",
         "polylines"
+      ],
+      "additionalProperties": false
+    },
+    "RouteRecord": {
+      "title": "RouteRecord",
+      "description": "The route the ego drives to its goal (`EgoVehicle.mission_route()`: the route a driver policy's road ahead runs along, fixed until the goal is routed to again), written after a tick when it changed: it holds from that tick until the next `route` record. No lanelets: the ego has no route from then on. What the policy was shown, which the lanes the ego drove need not be.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "route"
+        },
+        "frame": {
+          "description": "The CARLA frame of the tick it belongs to: the `frame` of a tick record (or of a tick left out for having no vehicle or walker in it).",
+          "$ref": "#/definitions/SafeUInt"
+        },
+        "t": {
+          "description": "That tick's simulated time, seconds since the scenario clock started.",
+          "type": "number"
+        },
+        "actor": {
+          "description": "The ego actor it belongs to, or null when there was no ego actor on that tick.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ActorId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lanelet_ids": {
+          "description": "The route's Lanelet2 lanelets, in the order it runs along them.",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "points": {
+          "description": "Their centre line, in order, in the world frame (m); empty when the map could not draw it (the road ahead then follows the lane the ego is on, taking the route's way at a fork).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Vector3"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "frame",
+        "t",
+        "actor",
+        "lanelet_ids",
+        "points"
       ],
       "additionalProperties": false
     },

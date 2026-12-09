@@ -4,8 +4,7 @@ Which bound of the route an anchor is pinned to, whatever the map
 (:func:`route_bound`), and the warning a ``route_progress`` condition gets
 when its target lies before the route's start or past its end
 (:func:`route_progress_warning`, #1385, #1389).  Kept apart from
-:mod:`authoring.validator`, which imports pydantic, so the static check
-compiles these rules (#2386); the validator reads the anchor, the segment
+:mod:`authoring.validator`, which imports pydantic (#2386); the validator reads the anchor, the segment
 kinds, the value, the rule and the tolerance off the document and reports
 what these return.
 """

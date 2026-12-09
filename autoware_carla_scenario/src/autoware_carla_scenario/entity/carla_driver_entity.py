@@ -37,6 +37,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    cast,
 )
 
 from ..constants import FIXED_DELTA_SECONDS
@@ -52,6 +53,7 @@ from ..driver.control import (
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
 from ..ego_plan import ego_plan_markers
+from ..ego_route import EgoRoute
 from ..utils.powertrain import ChaosPowertrain
 from ..utils.turn_indicator import (
     TurnIndicatorState,
@@ -83,6 +85,7 @@ from .externally_driven import tire_steering_angle as _tire_steering_angle
 
 if TYPE_CHECKING:
     import numpy as np
+    import numpy.typing as npt
     import typesafe_carla.carla as carla
 
     from ..autoware_bridge.base import AutowareBridge, AutowareBridgeConfig
@@ -250,6 +253,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: Whether this run already tried to draw the route line: a route the
         #: map cannot draw is not tried again each step.
         self._route_line_tried = False
+        #: That route as the run records it (:meth:`mission_route`): made with
+        #: its centre line, one object per route.
+        self._mission_route: Optional[EgoRoute] = None
         #: The road ahead last sent: the ego's pose then and the rig-frame points.
         self._road_ahead: Optional[Tuple[Pose, Any]] = None
         #: The goal as ``(x, y, yaw, z)`` in Autoware's ``map`` frame, a
@@ -321,6 +327,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._route_lanelet_ids = lanelet_ids
             self._route_line = None
             self._route_line_tried = False
+            if lanelet_ids is None:
+                # No route to this goal: the one before it no longer holds.
+                self._mission_route = None
         self._goal_in_map = _in_map_frame(goal)
         if self._handshake is not None:
             self._handshake.route_to(
@@ -801,7 +810,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         recorder: "SensorRecorder",
         logical_id: str,
         frame: int,
-        points: "np.ndarray[tuple[int, int], np.dtype[np.float32]]",
+        points: "npt.NDArray[np.float32]",
         pose: Pose,
     ) -> None:
         """Write a sweep into the run's LiDAR recording, once (a sweep is read
@@ -819,7 +828,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     def _ego_observation(self, actor: "carla.Actor") -> EgoObservation:
         """Return the ego's state at the current simulation time."""
         if self._warmup is not None:
-            actor = _CarriedActor(actor, self._warmup, self._rear_axle_offset_m)
+            # Duck-typed as the actor it carries.
+            actor = cast(
+                "carla.Actor",
+                _CarriedActor(actor, self._warmup, self._rear_axle_offset_m),
+            )
         return self._acceleration(
             ego_observation(actor, self._sim_time_us, self._rear_axle_offset_m)
         )
@@ -843,6 +856,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # Made once a run: a route the map cannot draw is not tried again
             # each step.  The lanelets are kept for the next run's map.
             self._route_line_tried = True
+            self._mission_route = _mission_route(
+                self._route_lanelet_ids, self._route_line
+            )
         waypoints = route_waypoints_in_rig(
             self._map,
             actor,
@@ -1208,6 +1224,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         plan itself (:class:`~autoware_carla_scenario.ego_plan.PlanMarkers`)."""
         return self._plan_markers
 
+    def mission_route(self) -> Optional[EgoRoute]:
+        """The route the road ahead runs along, from the first time it is sent
+        and anew after each :meth:`route_to`; ``None`` without one."""
+        return self._mission_route
+
     def debug_state(self) -> Dict[str, float]:
         """Return a snapshot of the loop's state, for tests and debugging
         (nothing in the framework logs it)."""
@@ -1312,6 +1333,14 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
         return None
 
 
+def _mission_route(lanelet_ids: Sequence[int], line: Optional[RouteLine]) -> EgoRoute:
+    """*lanelet_ids*' route as the run records it: *line*'s points back in
+    CARLA's world frame (the local frame is CARLA's with y flipped), none when
+    the map could not draw it."""
+    points = () if line is None else tuple((x, -y, z) for x, y, z in line.points)
+    return EgoRoute(tuple(int(i) for i in lanelet_ids), points)
+
+
 def _lanelet_length(lanelet: Any) -> float:
     """*lanelet*'s centre line length in plan view."""
     points = [(p.x, p.y) for p in lanelet.centerline]
@@ -1332,8 +1361,7 @@ def _in_map_frame(
     except Exception:  # noqa: BLE001 - a scene goes on without its goal
         logger.debug("Could not place the goal in the map frame", exc_info=True)
         return None
-    q = placed.rotation
-    yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+    yaw = placed.yaw()
     return (
         float(placed.position.x),
         float(placed.position.y),

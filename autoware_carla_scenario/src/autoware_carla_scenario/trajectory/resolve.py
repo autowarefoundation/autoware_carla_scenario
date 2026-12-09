@@ -11,7 +11,7 @@ height is put on the road surface under it.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union, cast
 
 from ..coordinate.map_manager import MapManager
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
@@ -44,8 +44,7 @@ __all__ = [
     "road_height",
 ]
 
-# The signatures below spell these aliases out: the static check
-# (docs/typecheck.md) reads a callable or a union through an alias as no type.
+# The signatures below spell these aliases out.
 
 #: Turns one vertex position into its ``(x, y, z, yaw_deg)`` in CARLA world
 #: coordinates.
@@ -84,9 +83,7 @@ def map_pose_to_carla(
 def _resolved(
     x: float, y: float, z: Optional[float], yaw: Optional[float]
 ) -> Tuple[float, float, Optional[float], Optional[float]]:
-    """``(x, y, z, yaw_deg)``: a function, so Codon 0.19 makes a float of *z*
-    and *yaw* the Optional the tuple holds, which it does not in a tuple
-    display (docs/typecheck.md)."""
+    """``(x, y, z, yaw_deg)``."""
     return x, y, z, yaw
 
 
@@ -135,7 +132,7 @@ def position_resolver(
         ],
     ) -> Tuple[float, float, Optional[float], Optional[float]]:
         # The route classes spelled out, rather than unpacked from
-        # ROUTE_POSITIONS, which the static check cannot unpack.
+        # ROUTE_POSITIONS.
         if isinstance(
             position,
             (
@@ -149,7 +146,7 @@ def position_resolver(
             return _resolve_route_position(position, reference, ego_on_route)
         if not isinstance(position, RelativeLanePose):
             # With the reference, which a pose of any other class does not
-            # read, so Codon types it as this one (docs/typecheck.md).
+            # read.
             return resolve_position(position, reference)
         if reference is None:
             raise ValueError(
@@ -162,7 +159,6 @@ def position_resolver(
             relative_lane_pose,
         )
 
-        # Named as the class: Codon does not narrow a union by isinstance().
         relative: RelativeLanePose = position
         key = "" if relative.entity_ref is None else str(relative.entity_ref)
         if key not in lanes:
@@ -183,12 +179,7 @@ def _ego_route_s(
     reference: Optional[Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose]],
     ego_on_route: list[float],
 ) -> float:
-    """The ego's route s, looked up once for the whole trajectory.
-
-    A function of its own rather than a closure in :func:`position_resolver`:
-    Codon 0.19 does not pass a closure's captures on to another closure it
-    calls (docs/typecheck.md).
-    """
+    """The ego's route s, looked up once for the whole trajectory."""
     if not ego_on_route:
         if reference is None:
             raise ValueError(
@@ -221,8 +212,6 @@ def _resolve_route_position(
     The ego's route s is looked up (:func:`_ego_route_s`) only for a pose
     without an anchor; a crossing or a crosswalk has none.
     """
-    # Each class on its own, named as the class: Codon reads no attribute of
-    # a union, and places one class at a time (docs/typecheck.md).
     if isinstance(position, RouteLanePose):
         on_lane: RouteLanePose = position
         return _place_on_route(
@@ -321,7 +310,6 @@ def resolve_position(
     ):
         return position_resolver(reference)(position)
     if isinstance(position, CarlaWorldPose):
-        # Named as the class: Codon reads no attribute of a union.
         world: CarlaWorldPose = position
         return _resolved(world.x, world.y, world.z, world.yaw)
     if isinstance(position, MapPose):
@@ -366,8 +354,6 @@ def resolve_along_lane(
     a relative pose nor one counted from the ego).  Any other position is
     resolved as it is.
     """
-    # Each class on its own, named as the class: Codon reads no attribute of
-    # a union (docs/typecheck.md).
     if isinstance(position, RelativeLanePose):
         relative: RelativeLanePose = position
         if relative.yaw is None:
@@ -500,8 +486,6 @@ def resolve_trajectory(
     Raises:
         ValueError: If a vertex cannot be placed, naming the vertex.
     """
-    # The default resolver and the one given are two types to Codon, which
-    # types a variable once (docs/typecheck.md): each goes to _resolve_vertices.
     if resolve is None:
         return _resolve_vertices(
             trajectory,
@@ -515,8 +499,7 @@ def resolve_trajectory(
 def _way_point(
     x: float, y: float, z: Optional[float]
 ) -> Tuple[float, float, Optional[float]]:
-    """``(x, y, z)``: a function, so Codon makes the Optional the list holds
-    of *z* (as :func:`_resolved`)."""
+    """``(x, y, z)``."""
     return x, y, z
 
 
@@ -550,7 +533,6 @@ def _lane_placement(
     none: Optional[Lanelet2Pose] = None
     try:
         placed: Union[Lanelet2Pose, MapPose, None] = None
-        # Each class on its own, named as the class (docs/typecheck.md).
         if isinstance(position, RouteLanePose):
             on_lane: RouteLanePose = position
             ego_s: Optional[float] = None
@@ -700,8 +682,6 @@ def _resolve_vertices(
             else:
                 hint = float(stated)
     # The first height known, or 0; then each vertex's, or the last known.
-    # Statements rather than next() and conditional expressions, each of
-    # whose values Codon would have to type as one (docs/typecheck.md).
     known = 0.0
     for value in zs:
         if value is not None:
@@ -714,7 +694,8 @@ def _resolve_vertices(
         heights.append(known)
     times: Optional[list[float]] = None
     if trajectory.is_timed:
-        times = [float(vertex.time) for vertex in trajectory.vertices]  # type: ignore[arg-type]
+        # Timed: every vertex carries a time.
+        times = [float(cast(float, vertex.time)) for vertex in trajectory.vertices]
     return ResolvedTrajectory(
         xs=xs,
         ys=ys,

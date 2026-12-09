@@ -37,10 +37,10 @@ from collections.abc import Mapping
 from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 # Re-exported under the names they had: the heavy metrics' settings live in
-# the checked heavy_metrics (#1689).
+# heavy_metrics (#1689).
 from ..heavy_metrics import (  # noqa: F401
     DEFAULT_METRIC_PERIODS_S,
     HEAVY_METRICS,
@@ -57,13 +57,15 @@ from .frame import read_frame
 from .map import commonroad_map
 from .worker import CommonRoadWorker, CommonRoadWorkerError, worker_command
 
-# Re-exported: the checks of a worker's answers are the checked
+# Re-exported: the checks of a worker's answers are
 # .worker_start's (#2386).
 from .worker_start import _UNKNOWN_MEASURE as _UNKNOWN_MEASURE
 from .worker_start import answer_problem, unknown_measures_problem
 
 
 if TYPE_CHECKING:
+    import typesafe_carla.carla as carla
+
     from ..metric_batch import Frame
 
 __all__ = [
@@ -539,10 +541,10 @@ def _start_workers(map_path: Path) -> list[CommonRoadWorker]:
         raise
     starting.shutdown()
     started = [f.result() for f in futures if f.exception() is None]
-    failed = [f.exception() for f in futures if f.exception() is not None]
+    failed = [exc for f in futures if (exc := f.exception()) is not None]
     if failed:
         _close_all(started)
-        raise failed[0]  # type: ignore[misc]
+        raise failed[0]
     return started
 
 
@@ -574,7 +576,8 @@ def evaluate_commonroad(
     requests: list[Optional[tuple[dict[str, Any], list[dict[str, Any]]]]] = []
     for frame in frames:
         world.show(frame)
-        read = read_frame(world, settings.radius_m)  # type: ignore[arg-type]
+        # A ReplayWorld reads as the carla.World read_frame takes.
+        read = read_frame(cast("carla.World", world), settings.radius_m)
         requests.append(None if read is None else (read.ego, read.others))
     reported: set[str] = set()
     # Set when the evaluation is given up: the shares stop at their next
@@ -604,8 +607,10 @@ def evaluate_commonroad(
     try:
         wait(futures, return_when=FIRST_EXCEPTION)
         for future in futures:
-            if future.done() and future.exception() is not None:
-                raise future.exception()  # type: ignore[misc]
+            if future.done():
+                exc = future.exception()
+                if exc is not None:
+                    raise exc
         shares = [future.result() for future in futures]
     except BaseException:
         stop.set()

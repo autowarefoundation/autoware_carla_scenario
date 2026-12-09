@@ -66,7 +66,6 @@ from autoware_carla_scenario.slurm.manifest import (
     manifest_of_text,
     recorded_verdict,
 )
-from autoware_carla_scenario.slurm.records import JsonMembers
 
 BATCH_RESULTS = "batch_results.json"
 _RESULT_SUFFIX = "_result.json"
@@ -1046,10 +1045,6 @@ def test_a_case_s_stem_name_and_repr_are_as_the_dict_gave_them() -> None:
                 partial_of(case.name, index),
             )
         assert case.case_repr() == repr(raw)
-        # The members the checked readers read stay what they were: the
-        # scenario is not one of them.
-        if isinstance(raw, dict):
-            assert "scenario" not in case.members.keys()
 
 
 def partial_of(function: Callable[..., Any], *args: Any) -> Callable[[], Any]:
@@ -1057,25 +1052,23 @@ def partial_of(function: Callable[..., Any], *args: Any) -> Callable[[], Any]:
 
 
 def test_a_case_not_read_from_a_manifest_shows_what_it_holds() -> None:
-    members = JsonMembers()
-    members.put("index", "3")
-    members.put("label", '""')
-    members.put("stem", '"run"')
-    case = ManifestCase(members, "", '"demo"')
+    case = ManifestCase({"index": 3, "label": "", "stem": "run", "scenario": "demo"})
     assert case.name(3) == "demo"
     assert case.string_stem() == "run"
-    assert case.case_repr() == repr({"index": 3, "label": "", "stem": "run"})
-    assert ManifestCase(members).name(3) == "3"
-    members.put("stem", "1")
-    assert case.string_stem() is None
-    for shape, value in (("[]", []), ('""', ""), ("0", 0), ("null", None)):
-        typed = ManifestCase(JsonMembers(), shape)
+    assert case.case_repr() == repr(
+        {"index": 3, "label": "", "stem": "run", "scenario": "demo"}
+    )
+    assert ManifestCase({"index": 3, "label": ""}).name(3) == "3"
+    assert ManifestCase({"stem": 1}).string_stem() is None
+    values: list[Any] = [[], "", 0, None]
+    for value in values:
+        typed = ManifestCase(value)
         assert typed.case_repr() == repr(value)
         for call in (typed.string_stem, lambda: typed.name(0)):
             with pytest.raises(AttributeError) as error:
                 call()
             with pytest.raises(AttributeError) as expected:
-                value.get("stem")  # type: ignore[union-attr]
+                value.get("stem")
             assert str(error.value) == str(expected.value)
 
 
@@ -1222,7 +1215,8 @@ def test_a_kept_entry_keeps_when_it_was_planned(tmp_path: Path) -> None:
     for entry in data["jobs"]:
         entry["since"] = old
     plan.write_text(json.dumps(data))
-    write_sweep_plan(sweep, [(sweep / "1", ["x=1"])])
+    # A --resume-from 2 rerun: job 0 is skipped, and kept.
+    write_sweep_plan(sweep, [(sweep / "1", ["x=1"])], [sweep / "0"])
     times = [t for _j, _o, t in read_sweep_plan_since(plan)]
     assert times[0] == old and times[1] is not None and times[1] > old
     # A plan of before #2922: no "since", so any output counts, as before.

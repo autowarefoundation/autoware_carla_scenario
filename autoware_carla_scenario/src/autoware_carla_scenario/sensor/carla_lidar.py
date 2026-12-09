@@ -27,9 +27,10 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Optional, Tuple, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from ..constants import FIXED_DELTA_SECONDS, tick_multiple
 from ..seed import check_seed, check_whole_number, resolve_seed
@@ -249,10 +250,10 @@ class CarlaLidarSensor:
     #: stack still booting), so the listener drops the oldest sweep when it is
     #: full rather than block or hold every sweep.  A sweep dropped is one older
     #: than one kept, which :meth:`_keep` would have thrown away anyway.
-    _sweeps: queue.Queue[Tuple[int, np.ndarray[tuple[int, int], np.dtype[np.float32]]]]
+    _sweeps: queue.Queue[Tuple[int, npt.NDArray[np.float32]]]
     _interval_ticks: int
     #: The newest sweep received, kept until a newer one arrives.
-    _newest: Optional[Tuple[int, np.ndarray[tuple[int, int], np.dtype[np.float32]]]]
+    _newest: Optional[Tuple[int, npt.NDArray[np.float32]]]
     #: The world whose weather the sweeps are degraded by, once attached.
     _world: Optional["carla.World"]
     #: The frame of the sweep the weather was last put on (in :attr:`_newest`).
@@ -360,22 +361,16 @@ class CarlaLidarSensor:
 
     def _on_sensor_data(
         self,
-        data: Union["carla.LidarMeasurement", "carla.SensorData"],
+        data: "carla.LidarMeasurement",
         generation: Optional[int] = None,
     ) -> None:
         """The sensor's listener, on a CARLA thread: hands the sweep to :meth:`_receive`.
 
-        CARLA's Python API, and typesafe_carla's CPython package, call it with
-        the ``carla.LidarMeasurement`` itself.  typesafe_carla's Codon library
-        calls it with the ``carla.SensorData``, which ``as_lidar()`` turns into
-        the measurement; the static check sees that branch, and Python, whose
-        ``LidarMeasurement`` has no ``as_lidar``, never takes it.
-        *generation* is the listener's (:meth:`_receive`).
+        typesafe_carla, like CARLA's Python API, calls it with the
+        ``carla.LidarMeasurement`` itself.  *generation* is the listener's
+        (:meth:`_receive`).
         """
-        if hasattr(data, "as_lidar"):
-            self._receive(data.as_lidar(), generation)
-        else:
-            self._receive(data, generation)
+        self._receive(data, generation)
 
     def _receive(
         self, measurement: "carla.LidarMeasurement", generation: Optional[int] = None
@@ -391,12 +386,8 @@ class CarlaLidarSensor:
         before draining the queue (#2323).
         """
         try:
-            if TYPE_CHECKING:
-                # typesafe_carla's Codon raw_data is a view, and Codon's
-                # frombuffer takes the bytes (a str).
-                raw = np.frombuffer(measurement.raw_data.tobytes(), dtype=np.float32)
-            else:
-                raw = np.frombuffer(measurement.raw_data, dtype=np.float32)
+            # raw_data supports the buffer protocol, which its stub does not say.
+            raw = np.frombuffer(cast(Any, measurement.raw_data), dtype=np.float32)
             sweep = (int(measurement.frame), raw.reshape(-1, 4).copy())
             with self._generation_lock:
                 if generation is not None and generation != self._generation:
@@ -424,9 +415,7 @@ class CarlaLidarSensor:
         self._weathered_frame = -1
         self._schedule.reset()
 
-    def latest_sweep(
-        self, frame: int
-    ) -> Optional[Tuple[int, np.ndarray[tuple[int, int], np.dtype[np.float32]]]]:
+    def latest_sweep(self, frame: int) -> Optional[Tuple[int, npt.NDArray[np.float32]]]:
         """The newest sweep as of simulator frame *frame*: ``(its frame, raw [N, 4])``.
 
         The buffer is in the sensor frame, with the world's rain and fog on it
@@ -475,9 +464,7 @@ class CarlaLidarSensor:
             logger.debug("LiDAR swept frame %d for frame %d", newest[0], frame)
         return self._weathered_sweep(newest)
 
-    def get_sweep(
-        self, frame: int
-    ) -> Optional[np.ndarray[tuple[int, int], np.dtype[np.float32]]]:
+    def get_sweep(self, frame: int) -> Optional[npt.NDArray[np.float32]]:
         """:meth:`latest_sweep`'s raw buffer alone."""
         sweep = self.latest_sweep(frame)
         if sweep is None:
@@ -485,8 +472,8 @@ class CarlaLidarSensor:
         return sweep[1]
 
     def _weathered_sweep(
-        self, sweep: Tuple[int, np.ndarray[tuple[int, int], np.dtype[np.float32]]]
-    ) -> Tuple[int, np.ndarray[tuple[int, int], np.dtype[np.float32]]]:
+        self, sweep: Tuple[int, npt.NDArray[np.float32]]
+    ) -> Tuple[int, npt.NDArray[np.float32]]:
         """*sweep* (:attr:`_newest`) with the weather on it, put on once.
 
         The sweep counts as weathered only once the weather was read and put
@@ -545,9 +532,7 @@ class CarlaLidarSensor:
             fog_density_scale=self._config.fog_density_scale,
         )
 
-    def _keep(
-        self, sweep: Tuple[int, np.ndarray[tuple[int, int], np.dtype[np.float32]]]
-    ) -> None:
+    def _keep(self, sweep: Tuple[int, npt.NDArray[np.float32]]) -> None:
         """Make *sweep* the newest, unless a later one already is."""
         if self._schedule.keep(sweep[0]):
             self._newest = sweep

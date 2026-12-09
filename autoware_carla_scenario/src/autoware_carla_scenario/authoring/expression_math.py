@@ -6,8 +6,7 @@ number to a fractional power, the square root of a negative number, an
 ``asin``/``acos`` outside -1..1, a value that is not finite), the arguments
 each function takes, and how a number is written into a text.  Kept apart
 from :mod:`.parameters`, which parses an expression with :mod:`ast` and
-substitutes values of any type, so the static check compiles these rules;
-:mod:`.parameters` walks the tree and re-exports what it uses.
+substitutes values of any type; :mod:`.parameters` walks the tree and re-exports what it uses.
 """
 
 from __future__ import annotations
@@ -33,9 +32,8 @@ class ExpressionError(ValueError):
     """An expression that does not parse, names something it may not, or has
     no finite value at the values it is evaluated at."""
 
-    # Codon 0.19 raises no subclass of a built-in exception without a
-    # constructor of its own (docs/typecheck.md). This one hands on what it
-    # is given, so Python builds it as ValueError's would: the same args,
+    # A constructor of its own that hands on what it is given, so Python
+    # builds it as ValueError's would: the same args,
     # message and repr for any arguments, and the same TypeError for a
     # keyword.
     def __init__(self, *args: str, **kwargs: str) -> None:
@@ -76,8 +74,7 @@ def _inverse(name: str, function: Callable[[float], float]) -> Callable[[float],
 
 
 def _arity(least: int, most: Optional[int]) -> tuple[int, Optional[int]]:
-    """``(least, most)``, typed: Codon types a literal ``(1, None)`` as a
-    tuple of an int and None, which no ``(1, 1)`` beside it matches."""
+    """``(least, most)``, typed."""
     return (least, most)
 
 
@@ -118,12 +115,6 @@ def divides_by_zero(symbol: str, right: float) -> bool:
     return symbol in ("/", "%") and right == 0
 
 
-def _is_whole(value: float) -> bool:
-    """``value.is_integer()``, which Codon's float lacks: a finite value with
-    no fractional part."""
-    return math.isfinite(value) and math.floor(value) == value
-
-
 def binary_value(symbol: str, left: float, right: float, text: str) -> float:
     """*left* *symbol* *right*, for one of ``+ - * / % **`` (a division by
     zero is refused before, by :func:`divides_by_zero`).
@@ -138,7 +129,7 @@ def binary_value(symbol: str, left: float, right: float, text: str) -> float:
             raise ExpressionError(f"{text!r}: the exponent {right:g} is too large")
         if left == 0 and right < 0:
             raise ExpressionError(f"{text!r} divides by zero (0 ** {right:g})")
-        if left < 0 and not _is_whole(right):
+        if left < 0 and not float(right).is_integer():
             raise ExpressionError(f"{text!r}: a negative number to a fractional power")
     try:
         if symbol == "+":

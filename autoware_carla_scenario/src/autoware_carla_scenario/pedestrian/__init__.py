@@ -19,6 +19,5 @@
 ``PlayMotionAction`` plays a file through them;
 ``SmartPedestrianControllerAction`` a motion generated as the run goes.
 
-The package imports nothing itself, so its numpy-free modules stay checkable
-by Codon.
+The package imports nothing itself.
 """

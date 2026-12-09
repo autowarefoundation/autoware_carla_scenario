@@ -3,8 +3,7 @@ number is shown in one, and the key each row of a table must name alone.
 
 Kept apart from :mod:`.parameter_fields` (which reads authoring.registry's
 :class:`FieldSpec` and turns records of mixed value types into a document's
-sweep) so the library check compiles it; :mod:`.parameter_fields` re-exports
-what it uses.
+sweep); :mod:`.parameter_fields` re-exports what it uses.
 """
 
 from __future__ import annotations
@@ -19,16 +18,10 @@ __all__ = [
 ]
 
 
-def _is_whole(value: float) -> bool:
-    """``value.is_integer()``, which Codon's float lacks: a finite value with
-    no fractional part."""
-    return math.isfinite(value) and math.floor(value) == value
-
-
 def number_text(value: float) -> str:
     """*value* as a Values cell shows it: a whole number without a decimal
     point, else its repr as a float."""
-    return str(int(value)) if _is_whole(float(value)) else repr(float(value))
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
 
 
 def parse_values(text: str, row: int) -> list[float]:

@@ -4,8 +4,7 @@ How :mod:`authoring.package_export` turns a document id into the import,
 distribution and directory names of the package it writes, which ids it
 refuses, and the lines of the package's README and ``pyproject.toml`` that
 describe the framework pin.  Kept apart from the exporter, which imports
-pydantic, yaml and jinja2, so the static check compiles these rules (#1695);
-the exporter re-exports them.
+pydantic, yaml and jinja2 (#1695); the exporter re-exports them.
 
 The id itself is restricted by the document model to ``^[a-z][a-z0-9_]*$``
 (:data:`scaffold.names.SCENARIO_NAME_PATTERN`, the rule ``scenario-new`` holds

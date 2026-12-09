@@ -67,8 +67,6 @@ def _box_yaw_degrees(box: "carla.BoundingBox") -> float:
     zero -- which is exactly why it has to be read rather than assumed: the
     cases where it is not are the ones nobody would think to check.
     """
-    # Not getattr() with a default, which Codon lacks; one except clause per
-    # type, the only form Codon takes (docs/typecheck.md).
     try:
         rotation = box.rotation
     except AttributeError:
@@ -85,7 +83,6 @@ def _box_yaw_degrees(box: "carla.BoundingBox") -> float:
 
 def _bounding_box(actor: "carla.Actor") -> "Optional[carla.BoundingBox]":
     """Return *actor*'s bounding box, or ``None`` if it has none."""
-    # Not getattr() with a default, which Codon lacks (docs/typecheck.md).
     try:
         return actor.bounding_box
     except AttributeError:

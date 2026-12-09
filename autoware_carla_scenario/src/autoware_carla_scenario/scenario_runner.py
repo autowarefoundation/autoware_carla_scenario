@@ -6,7 +6,7 @@ import logging
 import math
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Collection, Dict, Optional, Union
+from typing import TYPE_CHECKING, Any, Collection, Dict, Optional, Union, cast
 
 import typesafe_carla.carla as carla
 
@@ -23,6 +23,7 @@ from .entity.registry import (
 )
 from .conditions import (
     EntityExistenceCondition,
+    MetricCondition,
     NotCondition,
     OrCondition,
     ScenarioResult,
@@ -39,6 +40,7 @@ from .actions.base import reset_control_slots
 from .perception_fault import reset_perception_faults
 from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME, FIXED_DELTA_SECONDS
 from .debug_markers import DebugMarkers
+from .ego_route import EgoRoute
 from .failure import Failure, FailureCategory, progress_detail
 from .maps.opendrive import install_xodr, map_asset_env_var, map_asset_path
 from .maps.resolver import _short_map_name
@@ -58,6 +60,7 @@ from .coordinate.transform import _clear_clamped_s_warnings, to_opendrive
 from .entity.vehicle_entity import _clear_entry_speeds, _set_warmup_done
 from .entity_role import canonical_role_name
 from .ego_base_link import clear_ego_base_link
+from .ego_localization import clear_ego_localization
 from .scenario_base import BaseScenario
 from .signals.registry import clear_signal_controllers
 from .run_timeout import check_run_timeout
@@ -377,7 +380,7 @@ def _build_condition_status(
     )
 
 
-def _collect_condition_statuses(
+def _condition_statuses(
     scenario: "BaseScenario",
     world: "carla.World",
     elapsed: float,
@@ -415,25 +418,6 @@ def _collect_condition_statuses(
     return statuses
 
 
-def _condition_statuses(
-    scenario: "BaseScenario",
-    world: "carla.World",
-    elapsed: float,
-    scenario_name: str,
-) -> list[ConditionStatus]:
-    """The condition statuses a result records (:func:`_collect_condition_statuses`).
-
-    A status holds its condition's details (``get_details()``, a
-    ``dict[str, Any]`` of mixed value types), which Codon cannot express, so
-    the check (docs/typecheck.md) does not compile how they are collected.
-    """
-    if TYPE_CHECKING:
-        statuses: list[ConditionStatus] = []
-        return statuses
-    else:
-        return _collect_condition_statuses(scenario, world, elapsed, scenario_name)
-
-
 def _npc_collision_monitor(backend: TrafficBackend) -> "NpcCollisionMonitor":
     """The run's :class:`~autoware_carla_scenario.npc_collisions.NpcCollisionMonitor`:
     the road users' own collisions and falls, logged, not judged; a fallen
@@ -441,6 +425,31 @@ def _npc_collision_monitor(backend: TrafficBackend) -> "NpcCollisionMonitor":
     from .npc_collisions import NpcCollisionMonitor  # noqa: PLC0415
 
     return NpcCollisionMonitor(traffic_backend=backend)
+
+
+def _prepare_conditions(
+    scenario: BaseScenario, world: "carla.World", scenario_name: str
+) -> None:
+    """Prepare every pass and fail condition of the run
+    (:meth:`~autoware_carla_scenario.conditions.base.BaseCondition.prepare`),
+    just before its vehicles are released: a collision sensor attached then
+    hears the brake-release ticks and the tick loop's first, which no
+    condition is checked before (#3122).  A condition whose prepare raises is
+    logged, and the others are still prepared; it sets itself up on its first
+    check instead."""
+    conditions: list[BaseCondition] = (
+        scenario._pass_conditions + scenario._fail_conditions
+    )
+    for condition in conditions:
+        try:
+            condition.prepare(world)
+        except Exception:  # noqa: BLE001 - the rest must still be prepared
+            logger.warning(
+                "[%s] Preparing condition %s failed",
+                scenario_name,
+                condition.label,
+                exc_info=True,
+            )
 
 
 def _metric_recorder(scenario: BaseScenario) -> Optional[FrameRecorder]:
@@ -464,7 +473,7 @@ def _record_metrics(
     trajectory: Any,
     frames: list[Any],
     series: dict[str, Any],
-    judged: list[tuple[int, BaseCondition]],
+    judged: list[tuple[int, MetricCondition]],
 ) -> None:
     """Write the metrics of *series* into the *trajectory* log, a ``metric``
     record per frame evaluated, and each condition of *judged* as
@@ -480,10 +489,10 @@ def _record_metrics(
     for t in sorted(rows):
         trajectory.record_metric(frame_at.get(t, 0), t, rows[t])
     for i, condition in judged:
-        metric = series[condition.metric]  # type: ignore[attr-defined]
+        metric = series[condition.metric]
         last: Optional[bool] = None
         for t, value in zip(metric.times, metric.values):
-            ng = condition.is_ng(value)  # type: ignore[attr-defined]
+            ng = condition.is_ng(value)
             if ng != last:
                 trajectory.record_condition_at(
                     frame_at.get(t, 0), t, "fail", i, condition.label, ng
@@ -516,27 +525,32 @@ def _judge_metrics(
             metric that read nothing does not pass the run.
         ~autoware_carla_scenario.metric_batch.MetricEvaluationError: Any
             other metric judged raised in every frame evaluated, for the same
-            reason.
+            reason; or the route the route metrics read cannot be placed on
+            the run's map.
     """
     if recorder is None:
         return result
-    from .metric_batch import evaluate_metrics  # noqa: PLC0415
+    from .metric_batch import MetricEvaluationError, evaluate_metrics  # noqa: PLC0415
 
     from .commonroad.session import (  # noqa: PLC0415
         HEAVY_METRICS_ENV,
         commonroad_settings,
     )
 
+    # A condition judged once the run is over is a MetricCondition (the one
+    # class that carries the IS_POST_RUN marker).
     post_run = [
-        (i, c) for i, c in enumerate(scenario._fail_conditions) if is_post_run(c)
+        (i, cast(MetricCondition, c))
+        for i, c in enumerate(scenario._fail_conditions)
+        if is_post_run(c)
     ]
     settings = commonroad_settings()
-    judged: list[tuple[int, BaseCondition]] = []
+    judged: list[tuple[int, MetricCondition]] = []
     # Not judged: the run neither fails nor passes on them, and their
     # statuses say so (docs/metrics.md).
-    skipped: list[tuple[int, BaseCondition]] = []
+    skipped: list[tuple[int, MetricCondition]] = []
     for i, condition in post_run:
-        metric = condition.metric  # type: ignore[attr-defined]
+        metric = condition.metric
         if not settings.evaluates(metric):
             logger.warning(
                 "[%s] Metric condition [%d](%s) not judged: %s is a heavy "
@@ -547,7 +561,7 @@ def _judge_metrics(
                 metric,
                 HEAVY_METRICS_ENV,
             )
-            condition.mark_not_judged("heavy metrics off")  # type: ignore[attr-defined]
+            condition.mark_not_judged("heavy metrics off")
             skipped.append((i, condition))
         else:
             judged.append((i, condition))
@@ -560,7 +574,7 @@ def _judge_metrics(
                 i,
                 condition.label,
             )
-            condition.mark_not_judged("no frame recorded")  # type: ignore[attr-defined]
+            condition.mark_not_judged("no frame recorded")
         skipped.extend(judged)
         judged = []
     if not judged:
@@ -569,7 +583,7 @@ def _judge_metrics(
         )
         skipped_labels = {_status_label("fail", i, c) for i, c in skipped}
         return _merge_metric_verdicts(scenario, result, skipped_labels, None, statuses)
-    keys = [c.metric for _, c in judged]  # type: ignore[attr-defined]
+    keys = [c.metric for _, c in judged]
     logger.info(
         "[%s] Computing %d metric(s) over %d recorded frames: %s",
         scenario_name,
@@ -577,7 +591,17 @@ def _judge_metrics(
         len(recorder.frames),
         ", ".join(sorted(set(keys))),
     )
-    series = evaluate_metrics(recorder.frames, run_carla_map(world), keys)
+    # The route a route metric reads, placed on the run's map (still loaded)
+    # when it was given in the map frame.
+    route = scenario.reference_route()
+    try:
+        placed = None if route is None else route.resolve()
+    except ValueError as error:
+        raise MetricEvaluationError(
+            f"the reference route of the route metrics cannot be placed on the "
+            f"run's map: {error}"
+        ) from error
+    series = evaluate_metrics(recorder.frames, run_carla_map(world), keys, placed)
     if trajectory is not None:
         _record_metrics(trajectory, recorder.frames, series, judged)
     # The run's end, in the frames' time base: a metric sampled less often
@@ -585,8 +609,8 @@ def _judge_metrics(
     end: Optional[float] = recorder.frames[-1].t if recorder.frames else None
     first: Optional[tuple[int, BaseCondition, ScenarioResult]] = None
     for i, condition in judged:
-        metric = series[condition.metric]  # type: ignore[attr-defined]
-        verdict = condition.judge(metric.times, metric.values, end)  # type: ignore[attr-defined]
+        measured = series[condition.metric]
+        verdict = condition.judge(measured.times, measured.values, end)
         if verdict is None:
             logger.info(
                 "[%s] Metric condition [%d](%s) held: %s",
@@ -683,8 +707,7 @@ def _traffic_record(backend: TrafficBackend, scenario_name: str) -> Optional[Any
 
     Read before the backend closes, which forgets both.  ``None`` when the
     backend cannot say: a record must not end a run.  Dicts of mixed value
-    types, which Codon cannot express: the check (docs/typecheck.md) does not
-    compile it.
+    types.
     """
     try:
         record = dict(backend.describe())
@@ -711,8 +734,7 @@ def _follow_weather_rules(scenario: "BaseScenario") -> None:
     -- not its grip, its visibility, nor the ``rules`` its coverage file
     records.  :func:`~.weather_rules.use_weather_rules` reads rule files with
     openodd (a Rust extension) and takes ``environment.rules`` as
-    ``Mapping[str, Any]``, which Codon cannot express: the check
-    (docs/typecheck.md) does not compile it.
+    ``Mapping[str, Any]``.
 
     Raises:
         RulesError: When a rule file can no longer be read, or its rules are
@@ -741,10 +763,8 @@ def _write_result(
     What it ran with: the lock and the environment beside the result, and
     their summary (with the environment's id) in it, and what drove the
     traffic (*traffic*, :func:`_traffic_record`).  It merges values of mixed
-    types (the traffic record, ``Any``, and :mod:`.environment`'s record, a
-    module the check does not compile: platform, importlib.metadata) into the
-    result document, which Codon cannot express: the check (docs/typecheck.md)
-    does not compile it.
+    types (the traffic record, ``Any``, and :mod:`.environment`'s record:
+    platform, importlib.metadata) into the result document.
     """
     import json  # noqa: PLC0415
 
@@ -833,8 +853,7 @@ def _record_run(
     """Record in *coverage* the case the run ran, if it was drawn from the ODD,
     and its outcome: what the merged report assesses the flakiness of and a
     later sweep's flaky search learns from, with openodd's collector (a Rust
-    extension), which the check (docs/typecheck.md) compiles against the
-    coverage model.
+    extension).
 
     A failed run also records when it failed -- ``result.elapsed_seconds``,
     on the simulated clock the collector was started and ticked on -- so the
@@ -886,8 +905,6 @@ def _kept_by_role(actor: "carla.Actor", keep_role_names: "frozenset[str]") -> bo
     is one of *keep_role_names*, read the same way: an ego spawned as ``ego``
     or ``hero`` for CARLA's native Autoware interface is kept as ``"Ego"``,
     and a keep set naming the ego ``ego`` or ``hero`` keeps it too (#2046)."""
-    # Not attributes.get(): Codon's dict.get() requires a default of the
-    # value type, and no string means "absent".
     attributes = actor.attributes
     if "role_name" not in attributes:
         return False
@@ -993,6 +1010,15 @@ def _ego_markers(ego: "EgoVehicle") -> Optional[DebugMarkers]:
     for the trajectory log; None when the entity fails to say."""
     try:
         return ego.debug_markers()
+    except Exception:  # noqa: BLE001 - must never fail the run
+        return None
+
+
+def _ego_route(ego: "EgoVehicle") -> Optional[EgoRoute]:
+    """The route *ego* drives to its goal on the tick the world has just
+    ticked to, for the trajectory log; None when it has none or fails to say."""
+    try:
+        return ego.mission_route()
     except Exception:  # noqa: BLE001 - must never fail the run
         return None
 
@@ -1275,7 +1301,8 @@ class ScenarioRunner:
         into them, and the backend knows its own port.
         """
         if hasattr(self._traffic_backend, "port"):
-            return int(self._traffic_backend.port)
+            # A backend with a TrafficManager has one; TrafficBackend does not say.
+            return int(cast(Any, self._traffic_backend).port)
         return self._tm_port
 
     @property
@@ -1539,7 +1566,6 @@ class ScenarioRunner:
         """Load the runs' map again, the way it was loaded first, capturing
         the soft reset's baseline only when *capture_baseline*."""
         if self._batch_xodr is not None:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             xodr: Path = self._batch_xodr
             self._overwrite_xodr_and_load(xodr, self._batch_map, capture_baseline)
         else:
@@ -1569,7 +1595,6 @@ class ScenarioRunner:
         if not self._batch_map:
             if self._world is None:
                 self._world = self._client.get_world()
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             held: "carla.World" = self._world
             return held
         world = self._client.get_world()
@@ -1963,8 +1988,10 @@ class ScenarioRunner:
         # again in this run's log.
         _clear_clamped_s_warnings()
         # And where the last run's ego had its base_link: this run's ego says
-        # where its own is when its scenario starts.
+        # where its own is when its scenario starts.  Nor is its stack's
+        # localization estimate this run's.
         clear_ego_base_link()
+        clear_ego_localization()
 
         # The ego is built before the cleanup, not after it: an entity that
         # attaches to an actor someone else spawned has to be able to say so
@@ -1972,8 +1999,7 @@ class ScenarioRunner:
         ego = scenario.create_ego()
         # Handed on as the vehicle it is (a typed local: the static check
         # upcasts there); anything else (a test double) goes through
-        # register_entity, which keeps it as it always has.  Codon resolves
-        # isinstance() by the static type, so it compiles the typed branch.
+        # register_entity, which keeps it as it always has.
         if isinstance(ego, EgoVehicle):
             driven: BackendDriven = ego
             register_vehicle_entity(EGO_ROLE_NAME, driven)
@@ -2067,14 +2093,7 @@ class ScenarioRunner:
             # A batch builds every case before any runs, and building one
             # follows its rules, so without this every case would run under
             # the rules of the last one built (#1936).
-            if TYPE_CHECKING:
-                # use_weather_rules() reads rule files with openodd (a Rust
-                # extension) and takes `environment.rules` as
-                # `Mapping[str, Any]`, which Codon cannot express
-                # (weather_rules is EXCLUDED in typecheck/library.py).
-                pass
-            else:
-                _follow_weather_rules(scenario)
+            _follow_weather_rules(scenario)
             # CARLA's pedestrian navigation (the AI walker controllers' choice
             # of where to go) from the run's seed, before any walker is spawned:
             # after the map's navigation mesh is probed, so that the probe's
@@ -2105,12 +2124,7 @@ class ScenarioRunner:
                 backend.pedestrian_parameters,
                 backend.bicycle_parameters,
             )
-            if TYPE_CHECKING:
-                # describe() is a dict of mixed value types, which Codon
-                # cannot express (UNCALLED in typecheck/library.py).
-                pass
-            else:
-                logger.info("[%s] Traffic: %s", scenario_name, backend.describe())
+            logger.info("[%s] Traffic: %s", scenario_name, backend.describe())
 
             logger.info("[%s] === Setup start ===", scenario_name)
             # A retry, or a re-run, of the same scenario object calls setup()
@@ -2165,8 +2179,7 @@ class ScenarioRunner:
                 ego_actor.id,
                 ego_actor.type_id,
             )
-            # A typed local: Codon passes a subclass to a method a backend
-            # overrides only once it is that type (docs/typecheck.md).
+            # A typed local of the type adopt() takes.
             adopted: DrivenEntity = ego
             backend.adopt(adopted)
 
@@ -2246,7 +2259,15 @@ class ScenarioRunner:
             else:
                 # The init phase is over: the ego is ready and the clock is about to
                 # start, so the brakes that held everything still come off before
-                # anything is handed to TrafficManager or given a speed.
+                # anything is handed to TrafficManager or given a speed.  The
+                # conditions are prepared first, and the road users' collision
+                # sensors attached: from here on the vehicles move, and a
+                # contact on the ticks before the first check is heard
+                # (#3122).
+                _prepare_conditions(scenario, world, scenario_name)
+                # The road users' own collisions and falls, logged (not judged).
+                npc_events = _npc_collision_monitor(backend)
+                npc_events.prepare(world)
                 self._release_vehicles(world)
                 # ... and are let come off: a vehicle's inputs follow its control
                 # at Chaos's rates (a full brake falls at 10/s, the handbrake at
@@ -2268,14 +2289,7 @@ class ScenarioRunner:
                 if not ego.use_autopilot and ego_actor is not None:
                     skip_ids.add(ego_actor.id)
 
-                if TYPE_CHECKING:
-                    # Codon 0.19 calls an overridden method through a dispatch
-                    # thunk, which takes no keyword argument (docs/typecheck.md):
-                    # the check calls TrafficBackend's own, and checks each
-                    # backend's start() on its own, through its class.
-                    TrafficBackend.start(backend, world, skip_actor_ids=skip_ids)
-                else:
-                    backend.start(world, skip_actor_ids=skip_ids)
+                backend.start(world, skip_actor_ids=skip_ids)
 
                 # Initial speeds last of all, so they are the speeds the scenario
                 # starts at rather than ones a long wait has bled off.
@@ -2340,19 +2354,14 @@ class ScenarioRunner:
                     )
                 trajectory.record(world, clock.simulated)
                 trajectory.record_markers(_ego_markers(ego))
+                trajectory.record_route(_ego_route(ego))
                 # What the run covers: the attributes of the run's ODD, sampled
                 # on every tick and judged against its modules, then the
                 # scenario's own items, declared in setup() with register_cover().
                 reset_probes()
                 # An ODD that maps its taxonomy onto scenario measures reads this
                 # scenario's, its own replacements included.
-                if TYPE_CHECKING:
-                    # measures holds the model's BaseScenario (it imports
-                    # scenario_base through the model: MODELLED_IMPORTS in
-                    # typecheck/library.py), which the checked one is not.
-                    pass
-                else:
-                    set_measured_scenario(scenario)
+                set_measured_scenario(scenario)
                 reset_ego_progress()
                 metric_recorder = _metric_recorder(scenario)
                 # Walkers measured outside a run (or by a run that never reached
@@ -2368,9 +2377,6 @@ class ScenarioRunner:
                     effect_measures=effect_measures,
                 )
                 coverage.start(world, clock.simulated)
-
-                # The road users' own collisions and falls, logged (not judged).
-                npc_events = _npc_collision_monitor(backend)
 
                 # Tick loop
                 while not scenario.is_done():
@@ -2413,6 +2419,7 @@ class ScenarioRunner:
                     if t4_recording is not None:
                         t4_recording.record(world)
                     trajectory.record_markers(_ego_markers(ego))
+                    trajectory.record_route(_ego_route(ego))
 
                     # Then the traffic, which reacts to where the ego now is.
                     # See TrafficBackend.tick for what a backend does with this.
@@ -2606,22 +2613,16 @@ class ScenarioRunner:
                         ),
                     )
 
-                if TYPE_CHECKING:
-                    # Recorded frames replayed as a world of duck-typed actors,
-                    # and worker processes spoken to in JSON (UNCALLED in
-                    # typecheck/library.py).
-                    pass
-                else:
-                    # The MetricConditions, on the metrics of the recorded frames,
-                    # while the run's map is still loaded.
-                    result = _judge_metrics(
-                        scenario,
-                        metric_recorder,
-                        world,
-                        result,
-                        scenario_name,
-                        trajectory,
-                    )
+                # The MetricConditions, on the metrics of the recorded frames,
+                # while the run's map is still loaded.
+                result = _judge_metrics(
+                    scenario,
+                    metric_recorder,
+                    world,
+                    result,
+                    scenario_name,
+                    trajectory,
+                )
 
                 # Sampled before teardown, while the ego still exists.
                 coverage.end(world, clock.simulated)
@@ -2656,7 +2657,10 @@ class ScenarioRunner:
             # The ego's base_link was this run's: the ego forgets it in its
             # on_scenario_end, which may have failed before it did.  Right
             # here, before any later step of the cleanup can raise past it.
+            # So is its stack's localization estimate, which the frames the
+            # metrics are judged on hold already.
             clear_ego_base_link()
+            clear_ego_localization()
 
             # Stop and destroy the sensors the conditions started listening,
             # through their own handles, while the world is still the run's:
@@ -2767,14 +2771,8 @@ class ScenarioRunner:
                     exporter: T4SceneExporter = self.t4scene
                     exporter.export(trajectory.path)
 
-            if TYPE_CHECKING:
-                # describe() and fidelity_census() are dicts of mixed value
-                # types, which Codon cannot express (UNCALLED in
-                # typecheck/library.py).
-                pass
-            else:
-                # Before close(), which forgets what it counts.
-                traffic_record = _traffic_record(backend, scenario_name)
+            # Before close(), which forgets what it counts.
+            traffic_record = _traffic_record(backend, scenario_name)
             # Close the backend so the next run starts with a fresh one --
             # for the TrafficManager that resets its InMemoryMap cache and
             # internal state, for a backend with a process of its own it is
@@ -2828,34 +2826,21 @@ class ScenarioRunner:
                             scenario_name,
                             coverage_path,
                         )
-                if TYPE_CHECKING:
-                    # A logical scenario's gate record: _write_gate_record
-                    # calls a scenario method found with getattr() and writes
-                    # JSON of mixed value types (UNCALLED in
-                    # typecheck/library.py).
-                    pass
-                else:
-                    _write_gate_record(
-                        self.output_dir,
-                        file_stem,
-                        scenario,
-                        result,
-                        result_follows=True,
-                    )
-                if TYPE_CHECKING:
-                    # The result document of mixed value types, with the
-                    # traffic and environment records (UNCALLED in
-                    # typecheck/library.py).
-                    pass
-                else:
-                    _write_result(
-                        json_path,
-                        self.output_dir,
-                        file_stem,
-                        scenario,
-                        result,
-                        traffic_record,
-                    )
+                _write_gate_record(
+                    self.output_dir,
+                    file_stem,
+                    scenario,
+                    result,
+                    result_follows=True,
+                )
+                _write_result(
+                    json_path,
+                    self.output_dir,
+                    file_stem,
+                    scenario,
+                    result,
+                    traffic_record,
+                )
             finally:
                 if rerun_log is not None and self.rerun is not None:
                     written: RerunConverter = self.rerun
@@ -2878,7 +2863,6 @@ def _brake_release_ticks(world: "carla.World") -> int:
     from .constants import tick_seconds  # noqa: PLC0415
 
     # A world whose tick cannot be read (a stand-in) ticks the default.
-    # One except per exception: Codon takes no tuple (docs/typecheck.md).
     try:
         dt = tick_seconds(world)
     except AttributeError:

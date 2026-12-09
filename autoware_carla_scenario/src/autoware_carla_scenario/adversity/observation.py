@@ -589,8 +589,6 @@ class Scene:
         for distance, lanelet in found:
             if MapFeatures.is_crosswalk(lanelet):
                 if near is None:
-                    # A typed local: Codon upcasts a Lanelet to a ConstLanelet,
-                    # not to an Optional of one.
                     nearest: ConstLanelet = lanelet
                     near = NearCrosswalk(
                         nearest, distance, self._crosswalk_signal(nearest)

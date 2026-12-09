@@ -5,14 +5,15 @@ authored in this repository; its Python modules are generated into
 `src/autoware_carla_scenario/autoware_bridge/_proto/`.
 
 `t4scene/t4_scene.proto` is the T4Scene exchange contract of
-[tier4/T4Scene](https://github.com/tier4/T4Scene), copied byte for byte from its
-`t4scene/proto/t4_scene.proto` at the `v0.0.0` release (Apache-2.0, its `LICENSE`
-beside it); its Python modules are generated into
+[tier4/T4Scene](https://github.com/tier4/T4Scene), with the files it imports
+(`common.proto`, `objects.proto`), copied byte for byte from its `t4scene/proto/`
+at commit `217d8c699b3b9c40855cd3abadd4dc09c06a927f` (Apache-2.0, its `LICENSE`
+beside them); their Python modules are generated into
 `src/autoware_carla_scenario/t4_scene/_proto/` for the trajectory log's T4Scene export
-([docs/t4_scene.md](../docs/t4_scene.md)). It is compiled from its own directory so the
-descriptor keeps T4Scene's name, `t4_scene.proto`, and package, `t4scene.protobuf`,
-and the `t4scene` package's bindings and these load into one process. Update it by
-copying the file of a newer T4Scene release; do not edit it here.
+([docs/t4_scene.md](../docs/t4_scene.md)). They are compiled from their own directory so the
+descriptors keep T4Scene's names (`t4_scene.proto`, ...) and package, `t4scene.protobuf`,
+and the `t4scene` package's bindings and these load into one process. Update them by
+copying the files of a newer T4Scene revision; do not edit them here.
 
 `pedestrian_motion/v0/pedestrian_motion.proto` is the `PedestrianMotion` contract
 between `SmartPedestrianControllerAction` (the client) and a pedestrian motion

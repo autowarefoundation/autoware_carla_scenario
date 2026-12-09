@@ -42,7 +42,7 @@ made with ``mkdtemp`` for a whole directory's conversion, not one stem's.
 Free of imports beyond ``pathlib``, ``shutil`` and the gate's record (whose
 :data:`~autoware_carla_scenario.gate.record.GATE_RECORD_SUFFIX` it lists, and
 which imports only the standard library and the package's ``atomic_file``):
-the SLURM worker and the library check read it.
+the SLURM worker reads it.
 """
 
 from __future__ import annotations

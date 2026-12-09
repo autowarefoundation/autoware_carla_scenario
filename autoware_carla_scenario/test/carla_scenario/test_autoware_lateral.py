@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -183,6 +185,66 @@ def test_the_tso_puts_the_curve_s_steering_on_the_plan() -> None:
     assert out[0, 5] == pytest.approx(0.1)
     assert np.allclose(out[5:40, 6], steer, atol=0.01)
     assert np.allclose(out[:, 3], 5.0, atol=0.2)
+
+
+def _braking(v0: float = 10.0, a: float = -3.0, seconds: float = 6.0) -> np.ndarray:
+    """A node trajectory along +x braking from *v0* at *a* to a stop."""
+    t = 0.1 * np.arange(round(seconds / 0.1) + 1)
+    stop = min(-v0 / a, seconds)
+    tt = np.minimum(t, stop)
+    pts = np.zeros((len(t), 8))
+    pts[:, 0] = v0 * tt + 0.5 * a * tt**2
+    pts[:, 3] = v0 + a * tt
+    pts[:, 4] = np.where(t < stop, a, 0.0)
+    pts[:, 5] = t
+    return pts
+
+
+def _tso_file(tmp_path: Path, min_jerk: Optional[str]) -> Path:
+    """The bundled TSO file with *min_jerk* as its min_jerk_mps3 line (None: none)."""
+    lines = DEFAULT_TSO_PARAM_FILE.read_text(encoding="utf-8").splitlines()
+    (i,) = [k for k, line in enumerate(lines) if "min_jerk_mps3:" in line]
+    if min_jerk is None:
+        del lines[i]
+    else:
+        lines[i] = lines[i].split(":")[0] + ": " + min_jerk
+    path = tmp_path / "tso.param.yaml"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_the_tso_honours_an_asymmetric_jerk_bound(tmp_path: Path) -> None:
+    q = load_tso_params(_tso_file(tmp_path, "-1.0"))
+    assert (q.j_min, q.j_max) == (-1.0, 5.0)
+    symmetric = dataclasses.replace(q, j_min=-q.j_max)
+    for params in (q, symmetric):
+        params.bounds = True
+        params.upstream_short = True
+        params.v0_from_ego = True
+    # Braking at 3 m/s^2 from 10 m/s and no acceleration yet: the symmetric bound
+    # lets the jerk reach below -1 m/s^3, the file's minimum does not.
+    _, u_free, _, _ = tso_optimized_points(
+        symmetric, _braking(seconds=3.0), 10.0, 0.0, 0.0, _L
+    )
+    assert u_free[:, 0].min() < -1.5
+    _, u, _, _ = tso_optimized_points(q, _braking(seconds=3.0), 10.0, 0.0, 0.0, _L)
+    assert u[:, 0].min() >= -1.0 - 1e-9
+    assert u[:, 0].max() <= 5.0 + 1e-9
+
+
+def test_a_tso_file_without_a_minimum_jerk_keeps_the_symmetric_bound(
+    tmp_path: Path,
+) -> None:
+    q = load_tso_params(_tso_file(tmp_path, None))
+    assert (q.j_min, q.j_max) == (-5.0, 5.0)
+
+
+@pytest.mark.parametrize("min_jerk", ["1.0", "6.0"])
+def test_a_tso_file_s_minimum_jerk_must_be_below_zero_and_the_maximum(
+    tmp_path: Path, min_jerk: str
+) -> None:
+    with pytest.raises(ValueError, match="min_jerk_mps3"):
+        load_tso_params(_tso_file(tmp_path, min_jerk))
 
 
 # -- the chain --------------------------------------------------------------------

@@ -11,7 +11,11 @@ check that spots that, since a false negative silently ships a broken image.
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
 import struct
+import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -120,10 +124,10 @@ def test_prune_removes_test_suites(slim: ModuleType, tmp_path: Path) -> None:
     suite = tmp_path / "pkg" / "tests"
     suite.mkdir(parents=True)
     (suite / "test_pkg.py").write_text("")
-    (tmp_path / "pkg" / "__init__.pyi").write_text("")
+    (tmp_path / "pkg" / "_speedups.pyx").write_text("")
     slim.prune(tmp_path)
     assert not suite.exists()
-    assert not (tmp_path / "pkg" / "__init__.pyi").exists()
+    assert not (tmp_path / "pkg" / "_speedups.pyx").exists()
 
 
 def test_prune_keeps_what_numpy_testing_imports(
@@ -145,9 +149,9 @@ def test_prune_keeps_mypys_typeshed(slim: ModuleType, tmp_path: Path) -> None:
 
     Pruning those stubs leaves mypy stopping with "Failed to find builtin
     module 'typing', perhaps typeshed is broken?", and the scenario check's
-    None check skipped (#1542).  The whole tree stays -- stubs, the
+    mypy codes unchecked, with only a warning (#1542, #3136).  The whole tree stays -- stubs, the
     ``VERSIONS`` table, and directories with pruned names alike -- while the
-    other stubs, mypy's own included, still go.
+    rest of mypy is pruned like any other package.
     """
     typeshed = tmp_path / "mypy" / "typeshed"
     kept = [
@@ -158,9 +162,9 @@ def test_prune_keeps_mypys_typeshed(slim: ModuleType, tmp_path: Path) -> None:
         typeshed / "stdlib" / "include" / "kept.pyi",
     ]
     pruned = [
-        tmp_path / "mypy" / "nodes.pyi",
+        tmp_path / "mypy" / "nodes.pyx",
         tmp_path / "mypy" / "__pycache__" / "nodes.cpython-312.pyc",
-        tmp_path / "pkg" / "__init__.pyi",
+        tmp_path / "pkg" / "__init__.pxd",
     ]
     for path in kept + pruned:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -182,3 +186,114 @@ def test_kept_tree_survives_a_pruned_parent(
     slim.prune(tmp_path)
     assert stub.is_file()
     assert not (tmp_path / "pkg" / "tests" / "test_pkg.py").exists()
+
+
+def test_prune_keeps_stub_only_modules(slim: ModuleType, tmp_path: Path) -> None:
+    """ty resolves a module from its stub; some packages ship nothing else.
+
+    simple-lanelet2 ships ``lanelet2.core``, ``lanelet2.geometry`` and the rest
+    only as ``.pyi`` beside its one extension module, and OpenCV's API is only
+    in ``cv2/__init__.pyi``.  Pruning them made the scenario check refuse the
+    built-in ``cut_in`` in a slim image with "Cannot resolve imported module
+    `lanelet2.geometry`" (#3139).
+    """
+    kept = [
+        tmp_path / "lanelet2" / "__init__.py",
+        tmp_path / "lanelet2" / "__init__.pyi",
+        tmp_path / "lanelet2" / "_lanelet2.abi3.so",
+        tmp_path / "lanelet2" / "core.pyi",
+        tmp_path / "lanelet2" / "geometry.pyi",
+        tmp_path / "cv2" / "__init__.py",
+        tmp_path / "cv2" / "__init__.pyi",
+        tmp_path / "cv2" / "dnn" / "__init__.pyi",
+    ]
+    for path in kept:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    slim.prune(tmp_path)
+    assert [path for path in kept if not path.is_file()] == []
+
+
+def test_prune_keeps_stubs_beside_their_sources(
+    slim: ModuleType, tmp_path: Path
+) -> None:
+    """A stub beside its ``.py`` stays too: ty reads the stub, not the source.
+
+    numpy ships both, and its stubs say more than its sources do, so dropping
+    them would change what the scenario check reports.  The compiler-only
+    files beside them still go.
+    """
+    kept = [
+        tmp_path / "numpy" / "__init__.py",
+        tmp_path / "numpy" / "__init__.pyi",
+        tmp_path / "numpy" / "linalg" / "linalg.py",
+        tmp_path / "numpy" / "linalg" / "linalg.pyi",
+    ]
+    pruned = [
+        tmp_path / "numpy" / "random" / "_generator.pyx",
+        tmp_path / "numpy" / "random" / "c_distributions.pxd",
+        tmp_path / "numpy" / "random" / "lib" / "libnpyrandom.a",
+    ]
+    for path in kept + pruned:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    slim.prune(tmp_path)
+    assert [path for path in kept if not path.is_file()] == []
+    assert [path for path in pruned if path.exists()] == []
+
+
+def test_ty_resolves_lanelet2_after_pruning(slim: ModuleType, tmp_path: Path) -> None:
+    """The installed lanelet2, pruned as the image prunes it, still type-checks.
+
+    The same program the image build checks with ty (the Dockerfile's last
+    check), run on a pruned copy of the real package put ahead of the
+    environment's own.
+    """
+    import lanelet2  # noqa: PLC0415 - only to find the installed package
+
+    from autoware_carla_scenario.typecheck.check import ty_binary  # noqa: PLC0415
+
+    binary = ty_binary()
+    assert binary is not None, "ty is a dependency of the framework"
+    site = tmp_path / "site"
+    shutil.copytree(Path(lanelet2.__file__).parent, site / "lanelet2")
+    slim.prune(site)
+    program = tmp_path / "program.py"
+    program.write_text("import lanelet2.geometry\n\nlanelet2.geometry.distance\n")
+    done = subprocess.run(
+        [
+            binary,
+            "check",
+            "--python",
+            sys.executable,
+            "--config-file",
+            os.devnull,
+            "--extra-search-path",
+            str(site),
+            "--no-progress",
+            "--output-format",
+            "concise",
+            str(program),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_image_build_checks_ty_on_stub_only_modules() -> None:
+    """The image build runs ty on the stub-only modules, and fails if it reports.
+
+    The unit tests above only cover the rule; the build is where a rule that
+    drops a stub ty needs would be caught for the packages the image holds.
+    """
+    dockerfile = (_SCRIPT.parent / "Dockerfile").read_text()
+    check = dockerfile[dockerfile.index("RUN --mount=type=tmpfs,target=/opt/venv") :]
+    check = check[: check.index("\n\n")]
+    assert "/opt/venv/bin/ty check --python /opt/venv/bin/python" in check
+    assert "import lanelet2.geometry" in check
+    assert "import cv2" in check
+    assert "cv2.imencode" in check
+    assert "exit 1" in check.split("/opt/venv/bin/ty check", 1)[1]

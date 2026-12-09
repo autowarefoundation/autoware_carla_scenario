@@ -105,11 +105,18 @@ def _narrow(
     across the bracket it ends on: it jumps over the target there (the
     vehicle ahead changes, a stop line is passed) rather than crossing it,
     and :func:`solve_along` keeps scanning for a real crossing.  Across a
-    smaller step the end nearer the target is taken.
+    smaller step the side nearer the target is taken, either end of the
+    bracket included.  Whatever the step, a point -- either end of the
+    bracket included -- that reads within the loose tolerance of *target*
+    is taken rather than refused as a jump.
     """
     below = low_value < target
+    # Both ends are candidates: across a small step the target may lie nearer
+    # the high end, which the bisection never reads again.
     best = low
     best_error = abs(low_value - target)
+    if abs(high_value - target) < best_error:
+        best, best_error = high, abs(high_value - target)
     while high - low > _MIN_INTERVAL_M:
         mid = 0.5 * (low + high)
         value = read_at(mid)
@@ -157,6 +164,9 @@ def solve_along(
     jump, and the scan goes on -- unless the step is no larger than
     *max_step* (in the measure's unit; none by default): then the side of
     it nearer *target* is taken, which reads up to ``max_step / 2`` off it.
+    Whatever the step, a side of it that reads within
+    :data:`_LOOSE_TOLERANCE_FACTOR` times *tolerance* of *target* is taken
+    too, rather than scanned past.
 
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The

@@ -319,6 +319,28 @@ class TestValidation:
         warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
         assert not [m for m in warnings if "does not ask for one" in m]
 
+    def test_a_crossing_of_any_turn_is_hinted_a_paths_entry_with_a_turn(
+        self,
+    ) -> None:
+        # A paths entry needs its turn: the hint for a cross: anchor of any
+        # turn must not suggest an entry without one.
+        raw = _raw()
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:opposite"
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        unasked = [m for m in warnings if "does not ask for one" in m]
+        assert unasked, warnings
+        assert "turn: <left|right|straight>" in unasked[0]
+        assert "name the same turn" in unasked[0]
+
+    def test_a_cross_anchor_counting_a_path_of_any_turn_is_refused(self) -> None:
+        raw = _raw()
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:opposite:any:1"
+        errors = _messages(ScenarioDocument.model_validate(raw))
+        assert any(
+            m.startswith("Route progress:") and "counted within a turn" in m
+            for m in errors
+        ), errors
+
     def test_a_distance_condition_measures_to_a_route_pose(self) -> None:
         from autoware_carla_scenario.authoring.builders import instantiate_condition
         from autoware_carla_scenario.conditions import EntityPositionDistanceCondition
@@ -348,6 +370,71 @@ class TestValidation:
         )
         messages = _messages(ScenarioDocument.model_validate(raw))
         assert any("junction" in m for m in messages)
+
+    def test_condition_route_issues_name_the_field_not_the_id(self) -> None:
+        # #3156: a route check on a condition is reported at its dotted
+        # document path, as the same checks on an action are, its node id
+        # going in object_id.
+        raw = _raw()
+        raw["actions"][0]["advance_conditions"][0]["condition"]["params"]["anchor"] = (
+            "junction:4:entry"
+        )
+        raw["assertions"]["pass"][0]["params"] = {"value": 5.0, "anchor": "end"}
+        raw["assertions"]["fail"].append(
+            {
+                "type": "any",
+                "children": [
+                    {
+                        "type": "distance",
+                        "params": {
+                            "entity": "ego",
+                            "route_pose": [
+                                {"kind": "lane", "anchor": "junction:4:entry"}
+                            ],
+                            "rule": "less_than",
+                            "distance": 30.0,
+                        },
+                    }
+                ],
+            }
+        )
+        document = ScenarioDocument.model_validate(raw)
+        issues = {
+            i.path: i
+            for i in validate_document(document).issues
+            if i.message.startswith(("Route progress", "Route vertex"))
+        }
+        gate = document.actions[0].advance_conditions[0].condition
+        anchor = issues["actions[0].advance_conditions[0].condition.anchor"]
+        assert anchor.severity == "error" and anchor.object_id == gate.id
+        bound = issues["assertions.pass[0].value"]
+        assert bound.severity == "warning"
+        assert bound.object_id == document.assertions.pass_conditions[0].id
+        pose = issues["assertions.fail[1].children[0].route_pose"]
+        child = document.assertions.fail_conditions[1].children[0]
+        assert pose.object_id == child.id
+        assert not [i for i in issues.values() if i.path == i.object_id]
+
+    def test_condition_route_issues_without_a_route_name_the_node(self) -> None:
+        raw = _raw()
+        del raw["route"]
+        document = ScenarioDocument.model_validate(raw)
+        found = {
+            (i.path, i.object_id)
+            for i in validate_document(document).issues
+            if i.message.startswith("Route progress is measured")
+        }
+        trigger = document.actions[0].trigger
+        assert trigger is not None
+        assert ("actions[0].trigger", trigger.id) in found
+        assert (
+            "actions[0].advance_conditions[0].condition",
+            document.actions[0].advance_conditions[0].condition.id,
+        ) in found
+        assert (
+            "assertions.pass[0]",
+            document.assertions.pass_conditions[0].id,
+        ) in found
 
     def test_a_traffic_signal_on_a_route_junction(self) -> None:
         from autoware_carla_scenario.actions import (

@@ -6,8 +6,8 @@ pydantic model: the blueprint each kind gets when nothing says otherwise
 the kind an entity performs actions as (:func:`actor_kind`), and the colours
 an entity may name and the blueprint ``color`` attribute each stands for
 (:data:`NAMED_COLORS`, :data:`COLOR_KINDS`, :func:`color_attribute`).  Kept
-apart from the models, which import pydantic, so the static check compiles
-these rules; :mod:`authoring.models` re-exports every name here.
+apart from the models, which import pydantic; :mod:`authoring.models`
+re-exports every name here.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """How ``scenario-setup`` opens its lock file (``carla_install._open_lock``).
 
 The ``_old_*`` oracles below are ``carla_install.py``'s ``_UNWRITABLE_ERRNOS``
-and ``_open_lock()`` as they were before they moved into the library check
+and ``_open_lock()`` as they were before they moved into their own module
 (#2144), copied verbatim but for their names (``_old_`` in front).  What
 ``carla_install`` has now must do the same: return a stream of the same kind
 (type, mode, name, encoding, position) or ``None``, raise the same error
@@ -393,8 +393,8 @@ def test_the_stream_is_the_lock_opened_for_appending(tmp_path: Path) -> None:
 
 
 def test_carla_install_re_exports_the_checked_modules_own_objects() -> None:
-    """``carla_install``'s names are ``carla_install_paths``' objects, which
-    the library check compiles (#2144); ``_locked()`` stays."""
+    """``carla_install``'s names are ``carla_install_paths``' objects
+    (#2144); ``_locked()`` stays."""
     from autoware_carla_scenario import carla_install_paths
 
     for name in ("_open_lock", "_UNWRITABLE_ERRNOS"):

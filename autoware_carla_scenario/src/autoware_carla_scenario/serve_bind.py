@@ -142,8 +142,6 @@ def is_loopback(host: str) -> bool:
         number = ipv4_number(host.strip("[]"))
         return number is not None and number >> 24 == 127
     if isinstance(address, ipaddress.IPv6Address):
-        # The member, for Codon, which reads no attribute of one member off
-        # the union ip_address() gives (docs/typecheck.md).
         v6: ipaddress.IPv6Address = address
         if v6.ipv4_mapped:
             return v6.ipv4_mapped.is_loopback

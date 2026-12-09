@@ -1,6 +1,6 @@
-"""ui.drive_metrics, split out of ui.results so the library check compiles
-it (#741): ui.results still exports every name it did, and case_metrics reads
-the same metrics, to the last bit, off every log it read them off before.
+"""ui.drive_metrics, split out of ui.results (#741): ui.results still exports
+every name it did, and case_metrics reads the same metrics, to the last bit,
+off every log it read them off before.
 
 ``data/ui_drive_metrics/golden.json`` holds what ui.results read before the
 split, off the logs below, but for the gaps of boxes of no area (#2590: the

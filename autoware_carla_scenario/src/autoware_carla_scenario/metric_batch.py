@@ -4,7 +4,8 @@ A run with a :class:`~autoware_carla_scenario.conditions.MetricCondition`
 records its road users every tick
 (:class:`~autoware_carla_scenario.metric_frames.FrameRecorder`, re-exported
 here): each vehicle's and walker's place, velocity, acceleration and box, the
-ego's steering and light state, the run's importance-sampling weight.  When the run ends, while its
+ego's steering and light state, the run's importance-sampling weight, CARLA's
+simulated time and the ego's stack's localization estimate.  When the run ends, while its
 CARLA map is still loaded, :func:`evaluate_metrics` replays those frames:
 
 * AlpaSim's metrics, and the run's own, by the very code that reads them off a
@@ -12,7 +13,11 @@ CARLA map is still loaded, :func:`evaluate_metrics` replays those frames:
   stand-in world (:class:`ReplayWorld`) that answers with the recorded actors
   and the run's map -- every tick, in order, so the weaving metrics see the
   run as it went -- a metric that raises in every frame failing the
-  evaluation (:class:`MetricEvaluationError`);
+  evaluation (:class:`MetricEvaluationError`); the localization metrics
+  read each frame's estimate against the ego interpolated at the estimate's
+  stamp, from every frame recorded; the route metrics read the ego's track
+  against the route the conditions give
+  (:class:`~autoware_carla_scenario.reference_route.ReferenceRoute`);
 * CriMe's and CommonRoad-Reach's (:data:`~autoware_carla_scenario.metrics.COMMONROAD_METRICS`)
   by the CommonRoad workers, every
   :attr:`~autoware_carla_scenario.commonroad.CommonRoadSettings.period_s` of
@@ -31,7 +36,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 from .metric_frames import (
     ActorFrame,
@@ -42,6 +47,8 @@ from .metric_frames import (
     sampled,
 )
 from . import metrics as _metrics
+from .ego_localization import localization_reading, truth_at
+from .reference_route import ReferenceRoute, RouteReading, route_readings
 from .metrics import (
     BUILT_IN_METRICS,
     COMMONROAD_METRICS,
@@ -49,6 +56,9 @@ from .metrics import (
     set_importance_sampling_weight,
     track_ego_motion,
 )
+
+if TYPE_CHECKING:
+    import typesafe_carla.carla as carla
 
 __all__ = [
     "ActorFrame",
@@ -178,17 +188,75 @@ class ReplayWorld:
 # ---------------------------------------------------------------------------
 
 
+def _ego_track(frames: list[Frame]) -> list[tuple[float, float, float, float]]:
+    """The ego's ``(time, x, y, yaw)`` in every frame whose CARLA simulated
+    time is known, in recorded order: the ground truth a localization
+    estimate is compared with at its stamp."""
+    track: list[tuple[float, float, float, float]] = []
+    for frame in frames:
+        pose = frame.ego_pose()
+        if frame.world_t is not None and pose is not None:
+            track.append((frame.world_t, *pose))
+    return track
+
+
+def _publish_localization(
+    frame: Frame, track: list[tuple[float, float, float, float]]
+) -> None:
+    """Publish, under their keys, how far *frame*'s localization estimate was
+    off from the ego in *track* at its stamp; nothing for a frame without
+    one."""
+    run = _metrics._RUN  # noqa: SLF001
+    estimate = frame.localization
+    if estimate is None:
+        for key in _metrics.LOCALIZATION_METRICS:
+            run[key] = None
+        return
+    reading = localization_reading(
+        estimate, truth_at(track, estimate.stamp_s), frame.world_t
+    )
+    run[_metrics.LOCALIZATION_ERROR_M] = reading.position_m
+    run[_metrics.LOCALIZATION_LATERAL_ERROR_M] = reading.lateral_m
+    run[_metrics.LOCALIZATION_LONGITUDINAL_ERROR_M] = reading.longitudinal_m
+    run[_metrics.LOCALIZATION_YAW_ERROR_DEG] = reading.yaw_deg
+    run[_metrics.LOCALIZATION_AGE_S] = reading.age_s
+
+
+def _route_track(frames: list[Frame]) -> list[Optional[tuple[float, float, float]]]:
+    """The run's time and the centre of the ego's box on the ground in each
+    of *frames*, ``None`` in one without an ego: the track a route is
+    compared with."""
+    track: list[Optional[tuple[float, float, float]]] = []
+    for frame in frames:
+        centre = frame.ego_centre()
+        track.append(None if centre is None else (frame.t, *centre))
+    return track
+
+
+def _publish_route(reading: RouteReading) -> None:
+    """Publish, under their keys, how the ego kept to its route in a frame."""
+    run = _metrics._RUN  # noqa: SLF001
+    run[_metrics.PROGRESS] = reading.progress
+    run[_metrics.PROGRESS_REL] = reading.progress_rel
+    run[_metrics.DIST_TO_GT_TRAJECTORY] = reading.dist_to_gt_trajectory
+    run[_metrics.DIST_TO_GT_LOCATION] = reading.dist_to_gt_location
+    run[_metrics.GT_DIST_TRAVELED_M] = reading.gt_dist_traveled_m
+
+
 def _replay(
     frames: list[Frame],
     world: ReplayWorld,
     carla_map: Any,
     keys: list[str],
     series: dict[str, MetricSeries],
+    reference: Optional[ReferenceRoute] = None,
 ) -> None:
     """Read the world metrics *keys* in every one of *frames*, in order, on
-    *world* replaying them on *carla_map*, into *series*.
+    *world* replaying them on *carla_map*, into *series*; the route metrics
+    against *reference*.
 
-    The ego's motion and the weight read are the replay's own, and what the
+    The ego's motion and the values it publishes (the weight, the
+    localization errors, the route readings) are the replay's own, and what the
     module held before is put back after: the live run's state survives it.
 
     Raises:
@@ -197,18 +265,29 @@ def _replay(
     failed: dict[str, int] = {}
     first_error: dict[str, str] = {}
     held_motion = _metrics._MOTION[0]  # noqa: SLF001
-    held_weight = _metrics._RUN["weight"]  # noqa: SLF001
+    held_run = dict(_metrics._RUN)  # noqa: SLF001
+    wants_localization = any(key in _metrics.LOCALIZATION_METRICS for key in keys)
+    track = _ego_track(frames) if wants_localization else []
+    route: list[RouteReading] = []
+    if reference is not None and any(key in _metrics.ROUTE_METRICS for key in keys):
+        route = route_readings(reference, _route_track(frames))
+    # The replay answers as the carla.World the metrics read.
+    as_world = cast("carla.World", world)
     try:
         reset_ego_motion()
-        _metrics._use_map(world, carla_map)  # type: ignore[arg-type]  # noqa: SLF001
-        for frame in frames:
+        _metrics._use_map(as_world, carla_map)  # noqa: SLF001
+        for index, frame in enumerate(frames):
             world.show(frame)
             set_importance_sampling_weight(frame.weight)
-            track_ego_motion(world, frame.t)  # type: ignore[arg-type]
+            if wants_localization:
+                _publish_localization(frame, track)
+            if route:
+                _publish_route(route[index])
+            track_ego_motion(as_world, frame.t)
             for key in keys:
                 value: Optional[float] = None
                 try:
-                    value = BUILT_IN_METRICS[key].read(world)  # type: ignore[arg-type]
+                    value = BUILT_IN_METRICS[key].read(as_world)
                 except Exception as error:  # noqa: BLE001 - counted, logged once
                     failed[key] = failed.get(key, 0) + 1
                     if key not in first_error:
@@ -223,10 +302,11 @@ def _replay(
                 series[key].values.append(_not_nan(value))
     finally:
         _metrics._MOTION[0] = held_motion  # noqa: SLF001
-        _metrics._RUN["weight"] = held_weight  # noqa: SLF001
+        _metrics._RUN.clear()  # noqa: SLF001
+        _metrics._RUN.update(held_run)  # noqa: SLF001
         # Nor is the replay's world and map kept: a live world read next
         # reads its own (and the recorded frames are let go).
-        _metrics._hold(None)  # type: ignore[arg-type]  # noqa: SLF001
+        _metrics._hold(None)  # noqa: SLF001
     # A metric that raised in every frame read nothing at all: a fail
     # condition on it would pass the run without having judged it.
     always = [key for key in keys if frames and failed.get(key, 0) == len(frames)]
@@ -242,11 +322,14 @@ def evaluate_metrics(
     frames: list[Frame],
     carla_map: Any,
     keys: list[str],
+    reference: Optional[ReferenceRoute] = None,
 ) -> dict[str, MetricSeries]:
     """The metrics *keys* over the recorded *frames*, on the run's
     *carla_map* (the map-based ones on it, whichever map
     :class:`~autoware_carla_scenario.coordinate.map_manager.MapManager`
-    holds).
+    holds), the route metrics
+    (:data:`~autoware_carla_scenario.metrics.ROUTE_METRICS`) against the route
+    *reference*.
 
     A frame a metric raises in reads nothing (``None``), as one with nothing
     to read does; the first exception of each metric is logged.  The ego's
@@ -255,7 +338,10 @@ def evaluate_metrics(
     :func:`~autoware_carla_scenario.metrics.ego_progress`) is left as it is.
 
     Raises:
-        ValueError: A key is not a built-in metric's.
+        ValueError: A key is not a built-in metric's, a route metric is asked
+            for without a *reference*, or one of
+            :data:`~autoware_carla_scenario.metrics.TIMED_ROUTE_METRICS`
+            with a reference that is not timed.
         MetricEvaluationError: A metric that is not a CommonRoad one raised in
             every frame evaluated.
         ~autoware_carla_scenario.commonroad.CommonRoadWorkerError: A
@@ -268,6 +354,12 @@ def evaluate_metrics(
     unknown = [key for key in keys if key not in BUILT_IN_METRICS]
     if unknown:
         raise ValueError(f"not metrics: {unknown}")
+    route_keys = [key for key in keys if key in _metrics.ROUTE_METRICS]
+    if route_keys and reference is None:
+        raise ValueError(f"the route metrics {route_keys} need a reference route")
+    untimed = [key for key in route_keys if key in _metrics.TIMED_ROUTE_METRICS]
+    if untimed and reference is not None and not reference.timed:
+        raise ValueError(f"the route metrics {untimed} need a timed reference route")
     wanted = list(dict.fromkeys(keys))
     series = {key: MetricSeries(key) for key in wanted}
     world_keys = [key for key in wanted if key not in COMMONROAD_METRICS]
@@ -275,7 +367,7 @@ def evaluate_metrics(
     world = ReplayWorld(carla_map)
 
     if world_keys:
-        _replay(frames, world, carla_map, world_keys, series)
+        _replay(frames, world, carla_map, world_keys, series, reference)
 
     if commonroad_keys:
         from .commonroad.session import (  # noqa: PLC0415

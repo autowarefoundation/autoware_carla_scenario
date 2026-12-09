@@ -33,7 +33,7 @@ import math
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -92,14 +92,10 @@ class TopicRates:
     expected: Optional[str] = None
 
     def __post_init__(self) -> None:
-        if not TYPE_CHECKING:
-            # The static check takes the fields as they are declared.
-            if not isinstance(self.library, str):
-                raise ValueError(f"library must be text, got {self.library!r}")
-            if self.expected is not None and not isinstance(self.expected, str):
-                raise ValueError(
-                    f"expected must be a path or null, got {self.expected!r}"
-                )
+        if not isinstance(self.library, str):
+            raise ValueError(f"library must be text, got {self.library!r}")
+        if self.expected is not None and not isinstance(self.expected, str):
+            raise ValueError(f"expected must be a path or null, got {self.expected!r}")
         # LD_PRELOAD separates libraries with `:` and spaces.
         if (
             not self.library

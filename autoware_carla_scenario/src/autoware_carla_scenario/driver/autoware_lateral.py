@@ -45,8 +45,8 @@ from scipy.interpolate import CubicSpline
 from scipy.optimize import least_squares
 from scipy.special import expit
 
-# The chain's settings, which the library check compiles from their own module;
-# every name of it is re-exported here, where it has always been imported from.
+# The chain's settings, from their own module; every name of it is
+# re-exported here, where it has always been imported from.
 from .autoware_lateral_config import (
     LATERAL_CONTROLLERS,
     TRAJECTORY_OPTIMIZERS,
@@ -66,13 +66,22 @@ from .control import (
 from .geometry import Pose, Trajectory
 
 # The MPC's table lookup and curvature, and the TSO's kinematic model, RK4
-# step and Jacobians are the checked driver._autoware_lateral_numerics's,
+# step and Jacobians are driver._autoware_lateral_numerics's,
 # re-exported here under their old names.
 from ._autoware_lateral_numerics import _curvature as _curvature
 from ._autoware_lateral_numerics import _tso_f as _tso_f
 from ._autoware_lateral_numerics import _tso_rk4 as _tso_rk4
 from ._autoware_lateral_numerics import _tso_step_jac as _tso_step_jac
 from ._autoware_lateral_numerics import _zoh_interp as _zoh_interp
+
+# The TSO's stage poses and previous solution at this cycle's stages, and the
+# MPC stop handling's look ahead of the nearest point, are
+# driver._autoware_lateral_samples's, re-exported here under their old names.
+from ._autoware_lateral_samples import _previous_at as _previous_at
+from ._autoware_lateral_samples import (
+    _remaining_after_nearest as _remaining_after_nearest,
+)
+from ._autoware_lateral_samples import _stage_samples as _stage_samples
 
 __all__ = [
     "LATERAL_CONTROLLERS",
@@ -477,6 +486,8 @@ def load_tso_params(path: Path) -> TsoParams:
         w_dr=q["weight_steering_rate"],
         term=q["terminal_weight_scale"],
         j_max=q["max_jerk_mps3"],
+        # An older file without the key keeps its symmetric bound.
+        j_min=q.get("min_jerk_mps3", -q["max_jerk_mps3"]),
         dr_max=q["max_steering_rate_rps"],
         a_min=q["min_acceleration_mps2"],
         a_max=q["max_acceleration_mps2"],
@@ -486,6 +497,11 @@ def load_tso_params(path: Path) -> TsoParams:
         stopped_velocity=q.get("stopped_velocity_threshold_mps", 0.15),
         stopped_length=q.get("stopped_trajectory_max_length_m", 1.5),
     )
+    if not params.j_min <= 0.0 <= params.j_max or params.j_min >= params.j_max:
+        raise ValueError(
+            f"{path}: min_jerk_mps3 ({params.j_min}) and max_jerk_mps3 "
+            f"({params.j_max}) must bracket zero, the minimum below the maximum"
+        )
     tc = q.get("temporal_consistency")
     if tc and tc.get("enable"):
         params.tc = dict(
@@ -656,7 +672,7 @@ def tso_optimize(
                 J[base + 3 * k + i, : 2 * N] = w_hard * S[k + 1][3 + i]
         return J
 
-    lo = np.tile([-q.j_max, -q.dr_max], N)
+    lo = np.tile([q.j_min, -q.dr_max], N)
     hi = np.tile([q.j_max, q.dr_max], N)
     z0 = (
         np.zeros(2 * N)
@@ -675,34 +691,6 @@ def tso_optimize(
     )
     U, X, _ = roll(sol.x, False)
     return X, U, int(sol.status)
-
-
-def _stage_samples(pts: np.ndarray, q: TsoParams) -> Tuple[np.ndarray, np.ndarray]:
-    """The trajectory's poses at stages t = dt k (k = 1 .. horizon), as far as it
-    reaches (sampled by time_from_start, a t = 0 point is the start, a shorter
-    trajectory is tracked to its own end)."""
-    t = pts[:, 5]
-    yaw = np.unwrap(pts[:, 2])
-    ts = q.dt * np.arange(1, q.horizon + 1)
-    ts = ts[ts <= t[-1] + 1e-6]
-    return (
-        np.c_[
-            np.interp(ts, t, pts[:, 0]),
-            np.interp(ts, t, pts[:, 1]),
-            np.interp(ts, t, yaw),
-        ],
-        ts,
-    )
-
-
-def _previous_at(prev_X: np.ndarray, age_s: float, N: int, dt: float) -> np.ndarray:
-    """The previous solution (states [M + 1, 6], stage 0 = its x0) at this cycle's
-    stages 1 .. N: index k + age/dt, clamped to its horizon end."""
-    idx = np.clip(np.arange(1, N + 1) + age_s / dt, 0, len(prev_X) - 1)
-    out = np.empty((N, 4))
-    for j in range(4):
-        out[:, j] = np.interp(idx, np.arange(len(prev_X)), prev_X[:, j])
-    return out
 
 
 def tso_optimized_points(
@@ -1214,18 +1202,3 @@ class AutowareLateralChain:
                         self.mpc.reset(cmd)
         self._cmd_prev = cmd
         return cmd
-
-
-def _remaining_after_nearest(
-    pts: np.ndarray, pose: Tuple[float, float, float]
-) -> Tuple[float, float]:
-    """(min target speed within 1 m after the nearest point, arc length from it to the
-    end): getMinTargetVelocityAhead, getReferenceRemainingArcLength (nearest without
-    the soft yaw constraint)."""
-    d = np.hypot(pts[:, 0] - pose[0], pts[:, 1] - pose[1])
-    i = int(np.argmin(d))
-    seg = np.hypot(np.diff(pts[i:, 0]), np.diff(pts[i:, 1]))
-    covered = np.cumsum(seg)
-    j = i + 1 + int(np.searchsorted(covered, 1.0, side="right")) if len(seg) else i
-    min_v = float(np.min(pts[i : min(j + 1, len(pts)), 3]))
-    return min_v, float(seg.sum())

@@ -2,7 +2,7 @@
 (``submit.after_submit``) and ``resubmit --cases`` make of a SLURM batch.
 
 Pinned against the code that followed a submission and picked the cases to
-resubmit before they moved into the library check (the ``_old_*`` oracles
+resubmit before they moved into their own module (the ``_old_*`` oracles
 below, copied from ``slurm/submit.py`` and ``slurm/cli.py`` as they were),
 over generated batches: normal ones, records of every JSON type, keys named
 twice, chunks missing, of every type and holding values of every type,

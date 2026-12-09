@@ -138,9 +138,10 @@ check `server.host` and `server.port` when the message appears.
 The Python client is
 [typesafe_carla](https://github.com/hakuturu583/typesafe_carla), a plain
 dependency of the package (`typesafe-carla==0.11.2`, from PyPI, Linux
-x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. It also
-provides the Codon library the static check compiles scenarios against, and
-pulls in `typesafe-carla-toolchain`, the pinned Codon compiler. The official
+x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. The
+static check writes ty stubs of its API ([Static Check](typecheck.md)). It
+pulls in `typesafe-carla-toolchain`, the Codon compiler typesafe_carla is
+built with. The official
 `carla` wheels are not used, and no extra has to be requested.
 
 The released wheel on PyPI carries its CPython package prebuilt

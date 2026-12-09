@@ -47,9 +47,6 @@ repos:
         # configuration cannot change mypy's verdict.
         files: '(\.pyi?|^pyproject\.toml|^uv\.lock)$'
 
-  # There is no pytest hook. The fast suite compiles ~260 scenarios with
-  # Codon (~13 s each), and their cached verdicts are keyed by the whole
-  # package's source (typecheck/check.py's _python_digest), so any commit that
-  # touched the package recompiled every one of them: minutes per commit. The
-  # CI `test` jobs run the suite on every pull request; run it locally with
-  # `uv run pytest` (see CLAUDE.md).
+  # There is no pytest hook: the fast suite takes minutes. The CI `test` jobs
+  # run it on every pull request; run it locally with `uv run pytest` (see
+  # CLAUDE.md).

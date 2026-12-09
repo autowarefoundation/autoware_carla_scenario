@@ -1,0 +1,24 @@
+# ty's rules for the framework's own modules (`scenario-check --library`,
+# docs/typecheck.md).
+[rules]
+possibly-unresolved-reference = "warn"
+
+[analysis]
+# Optional dependencies a module imports only where they are installed: ROS 2
+# and its messages (the Autoware bridge), Ansible (the HILS host setup), the
+# CARLA canvas plugin, Cyclone DDS and Rerun (neither installed on Python 3.14),
+# and lxml, which ships no type information.
+allowed-unresolved-imports = [
+    "rclpy",
+    "rclpy.**",
+    "geometry_msgs.**",
+    "nav_msgs.**",
+    "autoware_adapi_v1_msgs.**",
+    "autoware_vehicle_msgs.**",
+    "ansible_runner",
+    "carla_canvas.**",
+    "cyclonedds.**",
+    "rerun",
+    "rerun.**",
+    "lxml.**",
+]

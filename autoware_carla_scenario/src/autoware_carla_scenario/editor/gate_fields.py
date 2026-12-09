@@ -1,8 +1,7 @@
 """The gate's thresholds as the editor's inspector edits them.
 
 Kept apart from :mod:`.service` (which imports yaml, zipfile and pydantic)
-so the library check compiles it (#1727); the service parses the form
-against these fields.
+(#1727); the service parses the form against these fields.
 """
 
 from __future__ import annotations

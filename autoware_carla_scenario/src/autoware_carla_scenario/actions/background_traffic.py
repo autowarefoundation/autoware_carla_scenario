@@ -206,13 +206,7 @@ class LaneletRegion:
                 find_matching_lanelets,
             )
 
-            if TYPE_CHECKING:
-                # The constraints were parsed by __init__ (parse_constraints,
-                # which Codon cannot express: it takes Hydra nodes); the check
-                # sees the parsed list they became.
-                parsed: list[Constraint] = []
-            else:
-                parsed = list(self._constraints)
+            parsed: list[Constraint] = list(self._constraints)
             manager = MapManager.get_instance()
             lanelet_map = manager.lanelet_map
             # Vehicle lanelets only: find_matching_lanelets keeps no other.
@@ -264,8 +258,6 @@ class _BackendAction(BaseAction):
     def __init__(
         self, label: str, *, until: Optional[BaseCondition] = None, **kwargs: Any
     ) -> None:
-        # Branched into a local of the common base: Codon 0.19 cannot type a
-        # conditional expression whose branches are different classes.
         stop: BaseCondition
         if until is not None:
             stop = until
@@ -461,9 +453,7 @@ class TrafficSourceAction(_BackendAction):
     def reset(self) -> None:
         """Start the next run as the first (:meth:`BaseAction.reset`): its
         initial vehicles placed again, the same draws from the seed."""
-        BaseAction.reset(
-            self
-        )  # named: Codon 0.19 cannot dispatch super() two classes up
+        BaseAction.reset(self)
         self._rng = random.Random(self._stream_seed)
         self._handles = set()
         self._started = False
@@ -547,26 +537,14 @@ class TrafficSourceAction(_BackendAction):
             if _too_near(pose.x, pose.y, pose.z, occupied, self._min_gap):
                 continue
             handle: Optional[str] = None
-            if TYPE_CHECKING:
-                # Through the class: Codon 0.19 calls a method the backends
-                # override through a dispatch thunk, which takes no keyword
-                # argument (docs/typecheck.md).
-                handle = TrafficBackend.spawn_background(
-                    backend,
-                    world,
-                    pose.to_carla_transform(),
-                    speed_kmh=self._speed_kmh,
-                    blueprint=self._blueprint,
-                )
-            else:
-                handle = backend.spawn_background(
-                    world,
-                    pose.to_carla_transform(),
-                    speed_kmh=self._speed_kmh,
-                    blueprint=self._blueprint,
-                )
+            handle = backend.spawn_background(
+                world,
+                pose.to_carla_transform(),
+                speed_kmh=self._speed_kmh,
+                blueprint=self._blueprint,
+            )
             if handle is not None:
-                placed_z: Optional[float] = pose.z  # the list's type, for Codon
+                placed_z: Optional[float] = pose.z  # the list's type
                 occupied.append((pose.x, pose.y, placed_z))
                 return handle
         return None
@@ -616,9 +594,7 @@ class TrafficSinkAction(_BackendAction):
 
     def reset(self) -> None:
         """Count the next run's removals from nothing (:meth:`BaseAction.reset`)."""
-        BaseAction.reset(
-            self
-        )  # named: Codon 0.19 cannot dispatch super() two classes up
+        BaseAction.reset(self)
         self.removed = 0
 
     def execute(self, world: "carla.World") -> None:
@@ -681,6 +657,6 @@ def _vehicle_positions(
         # One parked under the map until its spawn takes no room (#853).
         if location.z < HIDDEN_BELOW_M:
             continue
-        z: Optional[float] = location.z  # the list's type, for Codon
+        z: Optional[float] = location.z  # the list's type
         out.append((location.x, location.y, z))
     return out

@@ -3,7 +3,7 @@
 Pins what ``local_meters_osm()`` writes and ``resource_digest()`` hashes, and
 the refusals of a map the ``LOCAL_METERS`` profile cannot hold, on small maps
 built here and on the fixture map, so that moving the helpers into a module
-the library check compiles (#2116) changes nothing.
+of their own (#2116) changes nothing.
 
 The float text in the bytes -- the auxiliary ``lat``/``lon`` the Mercator
 projector gives, and on the fixture map every coordinate, which loading
@@ -462,8 +462,8 @@ def test_the_module_exports_these_names() -> None:
 
 
 def test_map_resource_re_exports_the_checked_osm_helpers() -> None:
-    # The helpers live in t4_scene.osm, which the library check compiles
-    # (#2116); t4_scene.map_resource re-exports the same objects.
+    # The helpers live in t4_scene.osm (#2116); t4_scene.map_resource
+    # re-exports the same objects.
     osm = importlib.import_module("autoware_carla_scenario.t4_scene.osm")
     module = importlib.import_module("autoware_carla_scenario.t4_scene.map_resource")
     assert osm.__all__ == [

@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 from ..constants import EGO_ROLE_NAME
 from ..coordinate import Lanelet2Pose
 from ..debug_markers import DebugMarkers
+from ..ego_route import EgoRoute
 from ._spawn import SpawnLocation, spawn_vehicle_actor
 from .vehicle_entity import (
     VehicleEntityConfig,
@@ -66,7 +67,6 @@ class EgoConfig(VehicleEntityConfig):
             spawn_retry_z_step=spawn_retry_z_step,
         )
         self.goal_pose = goal_pose
-        # Not `list(waypoint_poses or ())`, which has no one type in Codon.
         poses: List[Lanelet2Pose] = []
         if waypoint_poses:
             poses = list(waypoint_poses)
@@ -123,8 +123,8 @@ class EgoVehicle(BackendDriven):
     #: reads this to leave that actor out of the cleanup it does before a run.
     attaches_to_existing_actor: bool = False
 
-    # Declared for the static check (docs/typecheck.md): Codon types an
-    # attribute from its declaration; to Python it is a bare annotation.
+    # Declared for the static check (docs/typecheck.md); to Python it is a
+    # bare annotation.
     _vehicle: Optional["carla.Actor"]
 
     def __init__(self) -> None:
@@ -270,6 +270,17 @@ class EgoVehicle(BackendDriven):
         """
         return DebugMarkers()
 
+    def mission_route(self) -> Optional[EgoRoute]:
+        """The route this entity drives to its goal, as it stands now.
+
+        :class:`ScenarioRunner` asks after every tick of the scenario, as it
+        asks for :meth:`debug_markers`, and writes the answer into the run's
+        trajectory log when it changes (a ``route`` record,
+        docs/trajectory_log.md).  Nothing here; an entity that drives along a
+        route of its own says which.
+        """
+        return None
+
     def on_scenario_end(self, world: "carla.World") -> None:
         """Called during teardown, before the actor is destroyed.
 
@@ -280,7 +291,9 @@ class EgoVehicle(BackendDriven):
     def destroy(self) -> None:
         """Destroy the vehicle actor -- or, when it is not this entity's
         (:attr:`attaches_to_existing_actor`), only let go of it."""
-        if self._vehicle is not None:
-            if not self.attaches_to_existing_actor:
-                self._vehicle.destroy()
-            self._vehicle = None
+        # Forgotten before the RPC: a destroy that raises (the server gone)
+        # must not leave a dead handle for the next spawn() to trip on (#3119).
+        vehicle = self._vehicle
+        self._vehicle = None
+        if vehicle is not None and not self.attaches_to_existing_actor:
+            vehicle.destroy()

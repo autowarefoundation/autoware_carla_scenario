@@ -9,6 +9,7 @@ the same shape.
 
 from __future__ import annotations
 
+import builtins
 import logging
 import os
 import re
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+from pydantic import ValidationError
 
 try:  # The C parser when PyYAML was built with libyaml -- ~10x on a draft.
     from yaml import CSafeDumper as _SafeDumper
@@ -39,14 +41,15 @@ _MERGE_TAG = "tag:yaml.org,2002:merge"
 #: ``0o`` octal and ``0x`` hexadecimal.  No underscores, no ``0b``, no YAML 1.1
 #: octal (``010`` is 8 there) and no sexagesimal (``1:30`` is 90 there).
 _INT_PATTERN = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
-#: YAML 1.1's floats without the sexagesimal form (``1:30.5``) and without
-#: underscores, which YAML 1.2 does not have either.  The exponent still needs
-#: a dot and a sign (``1.0e+3``), as in YAML 1.1: a plain ``1e3`` stays text,
-#: which is what the dumper (1.1's resolvers) assumes when it writes one
-#: unquoted.
+#: YAML 1.2's core-schema floats: a dot, an exponent or both, the exponent's
+#: sign optional (``1e3``, ``2e-3``, ``5E2``, ``1.0e+3``, ``.5``, ``1.``), as
+#: OmegaConf reads them, so a sweep value reads the same in a document as in a
+#: Hydra config -- except with underscores (``1_0e3``), which OmegaConf reads
+#: as a number and this pattern leaves text.  No sexagesimal form
+#: (``1:30.5``) and no underscores, which YAML 1.1 has and YAML 1.2 does not.  A plain integer matches too, but
+#: :data:`_INT_PATTERN` is tried first.
 _FLOAT_PATTERN = re.compile(
-    r"""^(?:[-+]?[0-9]+\.[0-9]*(?:[eE][-+][0-9]+)?
-    |\.[0-9]+(?:[eE][-+][0-9]+)?
+    r"""^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?
     |[-+]?\.(?:inf|Inf|INF)
     |\.(?:nan|NaN|NAN))$""",
     re.X,
@@ -77,7 +80,11 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     so ``road_id: 010`` reached the run as ``"8"``, ``lanelet_id: 0123`` as
     83 and ``1:30`` as 90; here ``010`` is 10 and ``1:30`` is text, and so is
     a sexagesimal float (``1:30.5``) and a number written with underscores or
-    ``0b``.  Nulls and timestamps resolve as before.
+    ``0b``.  Floats are YAML 1.2's as well: an exponent needs neither a dot
+    nor a sign, so ``1e1`` is 10.0, as OmegaConf reads it, where YAML 1.1 read
+    it as text -- which reached a sweep's ``values`` unconverted.  Underscores
+    are the exception: OmegaConf reads ``1_0e3`` as a number, this loader as
+    text.  Nulls and timestamps resolve as before.
 
     A mapping that names a key twice is refused (#2771) with a
     :class:`DuplicateKeyError` that gives both places' lines and columns: PyYAML
@@ -157,15 +164,18 @@ DocumentLoader.add_constructor(_INT_TAG, DocumentLoader.construct_yaml_int)
 
 class DocumentDumper(_SafeDumper):  # type: ignore[misc,valid-type]
     """PyYAML's safe dumper, quoting the strings :class:`DocumentLoader` reads
-    as integers.
+    as integers or floats.
 
     The dumper quotes a string its resolvers -- YAML 1.1's -- would read as
-    something else, but YAML 1.2 reads a few strings 1.1 does not as integers:
-    ``09`` and ``0o17``.  Written plain, they would come back as 9 and 15.
+    something else, but YAML 1.2 reads a few strings 1.1 does not as numbers:
+    ``09``, ``0o17`` and ``1e3``.  Written plain, they would come back as 9,
+    15 and 1000.0.  A float is written as PyYAML writes it, with a dot before
+    any exponent (``1.0e-07``), which both rule sets read as a float.
     """
 
 
 DocumentDumper.add_implicit_resolver(_INT_TAG, _INT_PATTERN, list("-+0123456789"))
+DocumentDumper.add_implicit_resolver(_FLOAT_TAG, _FLOAT_PATTERN, list("-+0123456789."))
 
 
 #: How deep a document read by :func:`load_yaml` may nest its mappings and
@@ -196,22 +206,43 @@ def load_yaml(text: str) -> Any:
     """Return the YAML *text* as Python data, read as a document is read.
 
     See :class:`DocumentLoader`: only ``true`` / ``false`` are booleans,
-    integers are YAML 1.2's, and a mapping may not repeat a key.
+    integers and floats are YAML 1.2's, and a mapping may not repeat a key.
 
     Raises:
         yaml.YAMLError: If *text* is not YAML, repeats a key in a mapping
             (#2771), or holds a value Python cannot build: an integer longer
             than ``sys.get_int_max_str_digits()`` allows, a date that is no
-            date, nesting deeper than the recursion limit, or than
-            :data:`MAX_YAML_NESTING` (#2957).  The constructors
-            raise ``ValueError`` (or ``RecursionError``) for those, which
-            every caller here -- the editor's forms, the draft store -- would
-            otherwise let escape as a 500 (#1963).
+            date, an explicit tag its value does not fit (``!!bool maybe``,
+            ``!!int ''``, a bare ``!!float``, ``!!timestamp foo``), nesting
+            deeper than the recursion limit, or than
+            :data:`MAX_YAML_NESTING` (#2957).  The constructors raise
+            ``ValueError``, ``LookupError``, ``AttributeError``,
+            ``TypeError`` (or ``RecursionError``) for those, which every
+            caller here -- the editor's forms, the draft store -- would
+            otherwise let escape as a 500 (#1963, #3112).
     """
     try:
         too_deep = _nests_too_deep(text)
         if not too_deep:
-            return yaml.load(text, Loader=DocumentLoader)  # noqa: S506 - a SafeLoader
+            # yaml.load()'s steps, so that only building the values -- not
+            # the parser or the composer -- has its lookup, attribute and
+            # type errors read as the document's fault.
+            loader = DocumentLoader(text)
+            try:
+                node = loader.get_single_node()
+                if node is None:
+                    return None
+                try:
+                    return loader.construct_document(node)
+                except (LookupError, AttributeError, TypeError) as exc:
+                    # An explicit tag its value does not fit: PyYAML's
+                    # constructors index, look up and call on the text
+                    # without checking it (#3112).
+                    raise yaml.YAMLError(
+                        f"cannot be read: a tagged value cannot be built ({exc!r})"
+                    ) from exc
+            finally:
+                loader.dispose()
     except (ValueError, RecursionError) as exc:
         raise yaml.YAMLError(f"cannot be read: {exc}") from exc
     raise yaml.YAMLError(
@@ -428,7 +459,7 @@ class DraftStore:
         raw["id"] = draft_id
         return Draft.from_dict(raw)
 
-    def list(self) -> list[Draft]:
+    def list(self) -> builtins.list[Draft]:
         """Return every stored draft, most recently updated first.
 
         A file that is not a draft is skipped, and so is one that cannot be
@@ -436,7 +467,9 @@ class DraftStore:
         lacks the permission to open -- so one bad file never hides the rest
         (#1747).  A file that repeats a key is skipped with a warning too: it
         is most likely a draft edited by hand, which would otherwise vanish
-        from the list without a word (#2771).
+        from the list without a word (#2771), and so is one whose document
+        fails validation (a typo'd key) or holds a value Python cannot build
+        (a tag its value does not fit, #3112).
         """
         if not self.root.is_dir():
             return []
@@ -450,9 +483,21 @@ class DraftStore:
                 # or turns unreadable mid-listing.
                 logger.warning("Skipping %s: cannot be read (%s)", path, exc)
                 continue
+            except ValidationError as exc:
+                # A document the models refuse -- a typo'd key, a value of the
+                # wrong type -- is most likely a draft edited by hand, too.
+                logger.warning("Skipping %s: not a valid document (%s)", path, exc)
+                continue
             except (ValueError, yaml.YAMLError) as exc:
+                cause = exc.__cause__
                 if isinstance(
-                    exc.__cause__, (OSError, UnicodeDecodeError, DuplicateKeyError)
+                    cause, (OSError, UnicodeDecodeError, DuplicateKeyError)
+                ) or (
+                    # A value Python cannot build (an impossible date, a tag
+                    # its value does not fit): load_yaml chains the original
+                    # error.  Other YAML errors (bad syntax, a tag PyYAML
+                    # refuses itself) are skipped silently, as before.
+                    isinstance(cause, yaml.YAMLError) and cause.__cause__ is not None
                 ):
                     logger.warning("Skipping %s", exc)
                 continue

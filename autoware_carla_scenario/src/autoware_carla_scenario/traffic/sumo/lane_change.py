@@ -5,8 +5,7 @@ change_lane` keeps of a lane change asked for at a given place or over a
 given length, and the lateral limits a stretched crossing is given while it
 lasts (:data:`_CROSSING_MAX_LATERAL_SPEED_MPS`,
 :data:`_CROSSING_LATERAL_ACCEL_MPS2`).  A plain record that imports neither
-simulator, so that the library check compiles it; :mod:`.backend`
-re-exports each name.
+simulator; :mod:`.backend` re-exports each name.
 """
 
 from __future__ import annotations

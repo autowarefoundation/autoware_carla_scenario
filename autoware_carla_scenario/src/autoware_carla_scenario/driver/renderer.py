@@ -18,8 +18,7 @@ against that runtime sees the same numbers here.  The two subtleties worth
 keeping are documented at
 :meth:`~autoware_carla_scenario.driver.stop_lines.StopLines.governing_light` and
 :meth:`~autoware_carla_scenario.driver.stop_lines.StopLines.stop_line_points`
-(:mod:`~autoware_carla_scenario.driver.stop_lines`, which the library check
-compiles); both were derived from measurements on ``Town10HD_Opt`` upstream, and
+(:mod:`~autoware_carla_scenario.driver.stop_lines`); both were derived from measurements on ``Town10HD_Opt`` upstream, and
 re-deriving them by intuition produces a policy that brakes too late and stops
 too early.
 """
@@ -28,9 +27,10 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from ..coordinate.map_manager import run_carla_map
 from ..kinematics.walker_motion import WalkerVelocities, is_walker
@@ -248,10 +248,7 @@ class RendererDataBuilder:
                 Tuple["carla.TrafficLight", str, List[carla_driver_pb2.StopPoint]]
             ] = []
             for actor in self._world.get_actors().filter("traffic.traffic_light*"):
-                if TYPE_CHECKING:
-                    light = actor.as_traffic_light()
-                else:
-                    light = actor
+                light = cast("carla.TrafficLight", actor)
                 lights.append(
                     (
                         light,
@@ -465,6 +462,6 @@ class RendererDataBuilder:
         return states
 
 
-def _vec3(values: np.ndarray[tuple[int], np.dtype[np.float64]]) -> common_pb2.Vec3:
+def _vec3(values: npt.NDArray[np.float64]) -> common_pb2.Vec3:
     """Return *values* as a protobuf ``Vec3``."""
     return common_pb2.Vec3(x=values[0], y=values[1], z=values[2])

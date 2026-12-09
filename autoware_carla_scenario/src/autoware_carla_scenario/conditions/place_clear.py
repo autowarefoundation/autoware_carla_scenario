@@ -63,8 +63,7 @@ class PlaceClearCondition(BaseCondition):
     """
 
     # Declared for the static check (docs/typecheck.md).
-    # The position, held as a vertex: Codon types an attribute of a union
-    # through it (docs/typecheck.md).
+    # The position, held as a vertex.
     _at: TrajectoryVertex
     _length: float
     _width: float
@@ -137,8 +136,6 @@ class PlaceClearCondition(BaseCondition):
         }
         position = self._at.position
         if isinstance(position, Lanelet2Pose):
-            # Named as the class: Codon does not narrow a union by isinstance()
-            # (docs/typecheck.md).
             lane: Lanelet2Pose = position
             details["lanelet_id"] = int(lane.lanelet_id)
             details["s"] = float(lane.s)
@@ -246,8 +243,6 @@ class PlaceClearCondition(BaseCondition):
                 self._said_unplaced = True
                 logger.warning("%s: no place to look at: %s", self.label, exc)
             return None
-        # Branched: Codon types no conditional expression of a None and a
-        # float.
         yaw_deg = 0.0
         if yaw0 is not None:
             yaw_deg = float(yaw0)

@@ -143,11 +143,7 @@ class MapManager:
         return cls._instance
 
     def __init__(self) -> None:
-        """Nothing: ``__new__`` sets up the one instance, once.
-
-        Declared for the static check (docs/typecheck.md), whose constructor
-        of a class without one would take every attribute declared above.
-        """
+        """Nothing: ``__new__`` sets up the one instance, once."""
 
     @classmethod
     def get_instance(cls) -> "MapManager":
@@ -484,7 +480,6 @@ class MapManager:
         # The map _build_carla_map() just built for this world, when it could:
         # CARLA builds a whole new one on every get_map().
         held = self._carla_map
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         carla_map: carla.Map = held if held is not None else carla_world.get_map()
         spawn_points = carla_map.get_spawn_points()
         if not spawn_points:
