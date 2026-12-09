@@ -12,6 +12,7 @@ from .conditions import ScenarioResult
 from .failure import Failure, FailureCategory
 from .constants import DEFAULT_TM_PORT
 from .coordinate.map_manager import MapManager
+from .coordinate.projection import missing_map_file
 from .maps import capture_opendrive
 from .maps.pack import MapPack
 from .odd import OddCase, OddDefinition, resolve_odd
@@ -83,11 +84,32 @@ def _mini_carla_xodr(
     an ``.xodr`` -- ``map.xodr_path``, or the one a ``map.directory`` or
     ``map.source`` ships -- is served under *map_name* instead, as CARLA has
     it installed (``map.overwrite_xodr``).
+
+    Raises:
+        FileNotFoundError: If *xodr_path* is to be served but is not an
+            existing file, naming the key and the resolved path (#3163).
+            mini-carla would otherwise list a dangling link as the map and
+            then fail to load it with a "not found" that names neither.
     """
     if backend != BACKEND_MINI_CARLA or map_pack is not None:
         return None
     if map_name is None or xodr_path is None:
         return None
+    # Expanded as serve_map and the served maps directory expand it.
+    xodr_path = xodr_path.expanduser()
+    if not xodr_path.is_file():
+        # The framework's missing-map message (as MapManager's on CARLA),
+        # behind the key; a relative path also gets where it resolves to.
+        if xodr_path.is_absolute():
+            message = "xodr_path: " + missing_map_file(
+                "OpenDRIVE", xodr_path.resolve(), "xodr_path"
+            )
+        else:
+            message = "xodr_path: " + missing_map_file(
+                "OpenDRIVE", xodr_path, "xodr_path"
+            )
+            message += f"; it resolves to {xodr_path.resolve()}"
+        raise FileNotFoundError(message)
     return xodr_path
 
 

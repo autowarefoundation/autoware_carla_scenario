@@ -87,7 +87,9 @@ it unchanged:
   `map.directory` or a `map.source` repository ships: served under `map.name`,
   so `load_world(map.name)` loads it as on CARLA, whether or not
   `map.overwrite_xodr` is set (nothing is installed into a CARLA
-  installation);
+  installation). An `xodr_path` that is not an existing file is refused before
+  mini-carla starts, with a `FileNotFoundError` naming the key and the resolved
+  path -- a relative one is resolved against the current directory;
 - `map.name: GridTown`, mini-carla's built-in town (3x3 junctions, traffic
   lights, sidewalks, hills).
 
