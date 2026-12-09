@@ -192,8 +192,8 @@ class BridgeSessionState:
         The RPCs are handled on a thread pool, so two reports can land out of
         order: the one with the later stamp wins.  One stamped more than
         :data:`_RESTART_S` before the one kept is a simulation that restarted
-        -- the next world's clock, or the one kept was the last world's -- and
-        replaces it, as the client reports it at once: kept, the stale one
+        -- it is on the new world's clock, or the one kept was on the last
+        world's -- and replaces it, as the client reports it at once: kept, the stale one
         would hold off every estimate of the run until its clock caught up
         (#3193).  Not contact (:attr:`client_connected`), as the turn
         indicators are not.
