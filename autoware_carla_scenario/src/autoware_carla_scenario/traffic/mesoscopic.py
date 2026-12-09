@@ -6,7 +6,9 @@ queue, a vehicle that enters it may leave it once it has driven its length at
 the road's speed (or its own, or the speed it was told to keep), and then only
 
 * first in, first out,
-* one per ``headway_s / lanes`` seconds -- the road's capacity,
+* one per ``headway_s / lanes`` seconds at most -- the road's capacity; on
+  a slow road the ones queued behind drive up from where they stood, slower
+  than that (#3188),
 * when the road it goes on to is not full -- ``lanes * length / jam_spacing_m``
   vehicles -- so a queue spills back road by road, and
 * when the junction lets it through (an optional *gate*: a red light).
@@ -21,7 +23,8 @@ arrives in is, and those the model keeps.
 
 A step costs a look at the vehicle at the head of every road that has one,
 not a look at every vehicle: a road whose head is still driving costs one
-comparison.  Nothing here knows a simulator.  A backend builds the roads from
+comparison, one whose head leaves a pass over its queue (the ones it held
+drive on from where they stand).  Nothing here knows a simulator.  A backend builds the roads from
 its own network (:class:`MesoLink`), moves a vehicle in when it becomes
 mesoscopic (:meth:`MesoscopicTraffic.add`), reads where it is to decide when to
 bring it back (:meth:`MesoscopicTraffic.position`), and takes it out again
@@ -388,6 +391,9 @@ class MesoscopicTraffic:
                 if vehicle.index + 1 >= len(vehicle.route) or not self.has_link(
                     vehicle.route[vehicle.index + 1]
                 ):
+                    # The ones it held back drive on from where they are, as
+                    # when it is removed (#2928, #3188).
+                    self._release_held(link_id)
                     queue.vehicles.pop(0)
                     del self._vehicles[vehicle.id]
                     self._version += 1
@@ -398,6 +404,7 @@ class MesoscopicTraffic:
                     break
                 if len(self._queue(to_link.id).vehicles) >= self._capacity(to_link):
                     break
+                self._release_held(link_id)
                 queue.vehicles.pop(0)
                 queue.next_exit_s = now + self._headway_s / max(link.lanes, 1)
                 vehicle.index += 1
