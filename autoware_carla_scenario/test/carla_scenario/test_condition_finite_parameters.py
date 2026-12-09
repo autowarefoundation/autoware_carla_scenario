@@ -12,12 +12,14 @@ import pytest
 
 from autoware_carla_scenario.conditions import (
     AccelerationCondition,
+    AreaGround,
     CollisionCondition,
     ComparisonRule,
     ElapsedTimeCondition,
     EntityDistanceCondition,
     EntityFilter,
     EntityPositionDistanceCondition,
+    MapArea,
     MetricCondition,
     OffRoadFractionCondition,
     PersistentCondition,
@@ -263,3 +265,46 @@ def test_entity_filter_refuses_a_bool_bound(bound: str) -> None:
     with pytest.raises(ValueError, match=f"{bound} must be a number, not True"):
         fields: dict[str, Any] = {bound: True}
         EntityFilter(**fields).validate()
+
+
+@pytest.mark.parametrize("name", sorted(_TOLERANCE))
+def test_refuses_a_bool_tolerance(name: str) -> None:
+    with pytest.raises(ValueError):
+        _TOLERANCE[name](tolerance=True)
+
+
+@pytest.mark.parametrize("name", sorted(_VALUE))
+def test_refuses_a_bool_value(name: str) -> None:
+    with pytest.raises(ValueError):
+        _VALUE[name](True)
+
+
+_BOOL_NUMBER: dict[str, Callable[[], object]] = {
+    "collision min_impulse": lambda: CollisionCondition(min_impulse=True, label="t"),
+    "collision min_relative_speed_kmh": lambda: CollisionCondition(
+        min_relative_speed_kmh=True, label="t"
+    ),
+    "metric max_ng_seconds": lambda: MetricCondition(
+        _METRIC, ComparisonRule.LESS_THAN, 1.0, max_ng_seconds=True, label="t"
+    ),
+    "waypoint distance": lambda: WaypointCondition("ego", True, label="t"),
+    "place_clear length": lambda: PlaceClearCondition(_AT, True, 2.0, label="t"),
+    "place_clear width": lambda: PlaceClearCondition(_AT, 4.0, True, label="t"),
+    "place_clear margin": lambda: PlaceClearCondition(
+        _AT, 4.0, 2.0, margin=True, label="t"
+    ),
+    "temporary_stop s_margin": lambda: TemporaryStopCondition(
+        "ego",
+        stop_positions=[OpenDrivePose(road_id="1", lane_id=-1, s=50.0)],
+        s_margin=True,
+        label="t",
+    ),
+    "map_area relief_m": lambda: MapArea(AreaGround.ROAD, relief_m=True).validate(),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_BOOL_NUMBER))
+def test_refuses_a_bool_for_a_number(name: str) -> None:
+    """True passed `math.isfinite` and a range check as 1 (#3183)."""
+    with pytest.raises(ValueError):
+        _BOOL_NUMBER[name]()

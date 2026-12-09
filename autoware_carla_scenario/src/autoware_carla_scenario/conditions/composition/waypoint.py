@@ -53,7 +53,7 @@ class WaypointCondition(CompositionCondition):
         *,
         label: str,
     ) -> None:
-        if not math.isfinite(distance) or distance <= 0:
+        if isinstance(distance, bool) or not math.isfinite(distance) or distance <= 0:
             raise ValueError("distance must be positive and finite")
         super().__init__(entity_name=entity_name, label=label)
         self._distance = distance

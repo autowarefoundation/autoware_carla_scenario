@@ -353,10 +353,18 @@ class CollisionCondition(BaseCondition):
         super().__init__(label=label)
         # A NaN slips past ``< 0`` and an infinity past every collision:
         # either way the condition never fires (#1501).
-        if not math.isfinite(min_impulse) or min_impulse < 0.0:
+        if (
+            isinstance(min_impulse, bool)
+            or not math.isfinite(min_impulse)
+            or min_impulse < 0.0
+        ):
             raise ValueError("min_impulse must be non-negative and finite")
         self._min_impulse = float(min_impulse)
-        if not math.isfinite(min_relative_speed_kmh) or min_relative_speed_kmh < 0.0:
+        if (
+            isinstance(min_relative_speed_kmh, bool)
+            or not math.isfinite(min_relative_speed_kmh)
+            or min_relative_speed_kmh < 0.0
+        ):
             raise ValueError("min_relative_speed_kmh must be non-negative and finite")
         self._min_relative_speed_kmh = float(min_relative_speed_kmh)
         self._target = str(target) if target is not None else None

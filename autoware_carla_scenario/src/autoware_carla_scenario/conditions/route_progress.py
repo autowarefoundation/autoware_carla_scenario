@@ -130,9 +130,9 @@ class RouteProgressCondition(BaseCondition):
         from ..route.model import parse_anchor  # noqa: PLC0415
 
         super().__init__(label=label)
-        if not math.isfinite(tolerance) or tolerance < 0:
+        if isinstance(tolerance, bool) or not math.isfinite(tolerance) or tolerance < 0:
             raise ValueError("tolerance must be non-negative and finite")
-        if not math.isfinite(value):
+        if isinstance(value, bool) or not math.isfinite(value):
             raise ValueError("value must be finite")
         if anchor is not None and str(anchor).strip():
             parse_anchor(anchor)

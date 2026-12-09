@@ -99,11 +99,11 @@ class PlaceClearCondition(BaseCondition):
         label: str,
     ) -> None:
         super().__init__(label=label)
-        if not math.isfinite(length) or length <= 0.0:
+        if isinstance(length, bool) or not math.isfinite(length) or length <= 0.0:
             raise ValueError("length must be positive and finite")
-        if not math.isfinite(width) or width <= 0.0:
+        if isinstance(width, bool) or not math.isfinite(width) or width <= 0.0:
             raise ValueError("width must be positive and finite")
-        if not math.isfinite(margin) or margin < 0.0:
+        if isinstance(margin, bool) or not math.isfinite(margin) or margin < 0.0:
             raise ValueError("margin must be non-negative and finite")
         self._at = TrajectoryVertex(position)
         self._length = float(length)
