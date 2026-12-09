@@ -323,7 +323,7 @@ def _open_quote(text: str, i: int, stop: int, rest: bool = False) -> str:
     openers = "[{(,: =" if rest else "[{(,:"
     while i < stop:
         char = text[i]
-        if char == "'" and quote != '"' and text.startswith(_SHELL_QUOTE, i, stop):
+        if char == "'" and text.startswith(_SHELL_QUOTE, i, stop):
             i += len(_SHELL_QUOTE) - 1  # one ' of a shell-quoted argument
         if quote:
             if char == "\\":
@@ -354,11 +354,12 @@ def _open_quote(text: str, i: int, stop: int, rest: bool = False) -> str:
 _CONTINUED_LINES = 200
 
 #: A line of a key or token a secret value goes on over (#3105): base64
-#: (also URL-safe) or hex characters only, or a PEM armour line; blanks
+#: (also URL-safe) or hex characters only, ``=`` only as padding at its end
+#: (no ``name=``), or a PEM armour line; blanks
 #: around it. The trailing blanks follow only a non-empty key, so a long run
 #: of blanks has one way to match, not one per split (linear time).
 _BODY_LINE = re.compile(
-    r"[ \t]*(?:(?:[A-Za-z0-9+/=_-]+|-----(?:BEGIN|END) [A-Z0-9 ]+-----)[ \t]*)?"
+    r"[ \t]*(?:(?:[A-Za-z0-9+/_-]+=*|-----(?:BEGIN|END) [A-Z0-9 ]+-----)[ \t]*)?"
 )
 
 #: The start of the line a secret value's quote closes on: one of
@@ -367,7 +368,7 @@ _BODY_LINE = re.compile(
 #: of the line (another key, another override) follows.
 _CLOSING_LINE = {
     quote: re.compile(
-        r"[ \t]*(?:[A-Za-z0-9+/=_-]*|-----(?:BEGIN|END) [A-Z0-9 ]+-----)"
+        r"[ \t]*(?:[A-Za-z0-9+/_-]*=*|-----(?:BEGIN|END) [A-Z0-9 ]+-----)"
         + quote
         + r"(?=[,\]}) \t'\"]|\Z)"
     )
@@ -548,6 +549,9 @@ def _scrub_text_lines(
     breaks = [found.start() for found in re.finditer("\n", scrubbed)]
     left_out: list[tuple[int, int, int]] = []
     for value, closing in continued:
+        index = bisect.bisect_right(firsts, closing) - 1
+        if index >= 0 and closing < merged[index][1]:
+            continue  # its quote is of a value filtered: the value goes on
         after = bisect.bisect_left(breaks, moved(value))
         cut = moved(closing + 1)
         through = bisect.bisect_left(breaks, cut)
@@ -691,11 +695,23 @@ def _scrub_log_assignments(line: str) -> tuple[str, str]:
     out: list[str] = []
     pos = 0
     open_quote = ""
+    shell_from, shell_to = -1, -1
     for start, name_end, quote, name in _log_assignments(line):
         if start < pos or not _key_named_like_a_secret(name):
             continue
         if quote:
-            closing = _find_quote(line, quote, name_end)
+            closing = line.find(quote, name_end)
+            if quote == "'" and closing >= 0:
+                # A shell's '"'"' is of the value: none but those, it goes
+                # on.  The search is kept: a later one from before its end
+                # finds the same (linear over the line).
+                if not shell_from <= name_end <= shell_to:
+                    shell_from = name_end
+                    shell_to = _find_quote(line, quote, name_end)
+                    if shell_to < 0:
+                        shell_to = len(line)
+                if shell_to == len(line):
+                    closing = -1
             end = len(line) if closing < 0 else closing
             if closing < 0:
                 open_quote = quote

@@ -276,7 +276,8 @@ The rule applies to:
   open anywhere in the rest of a line a secret value is filtered to the end
   of, such as a later secret's) goes on to a later line only
   when all of these hold: every line between is a key or base64 line
-  (blanks around it, then only `A-Z a-z 0-9 + / = _ -`) or a PEM armour line
+  (blanks around it, then only `A-Z a-z 0-9 + / _ -`, and `=` only as
+  padding at its end) or a PEM armour line
   (`-----BEGIN ` or `-----END `, then upper-case letters, digits and spaces,
   then `-----`); the line it closes on starts with
   such a line followed by the same quote and then the line's end, a `,`, a

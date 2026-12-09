@@ -2410,6 +2410,38 @@ def test_a_shell_quoted_secret_value_goes_on_to_its_quote(
     assert crash_report._scrub_string(repr(text)) == repr(expected)
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A secret name= on the line a value would close on: not a key line.
+        (
+            "+db={private_key:'AAAA\ntoken=SECRETA' SECRETB tail\nafter",
+            "+db={private_key:[Filtered]\ntoken=[Filtered]\nafter",
+        ),
+        # A quote after a shell's '"'"' closes the value as before.
+        (
+            "'db.password=abc'\"'\"'private_key: 'SECRETB",
+            "'db.password=[Filtered]'\"'\"'private_key: [Filtered]",
+        ),
+        # A shell's '"'"' inside a "-quoted value is one '.
+        (
+            shlex.join(["run", '+db={private_key:"it\'s\nKEY1\nKEY2"}']) + "\nafter",
+            "run '+db={private_key:[Filtered]\n}'\nafter",
+        ),
+        (
+            shlex.join(["run", 'private_key: "it\'s\nKEY1"']) + "\nafter",
+            "run 'private_key: [Filtered]\n'\nafter",
+        ),
+    ],
+)
+def test_a_secret_value_goes_on_only_over_key_lines(text: str, expected: str) -> None:
+    """A secret value goes on over lines of a key only, and to a quote
+    read as a shell writes it (#3105)."""
+    assert crash_report._scrub_log_text(text) == expected
+    assert "SECRET" not in crash_report._scrub_string(text)
+    assert "KEY" not in crash_report._scrub_string(text)
+
+
 def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
     """A literal read as if closed is scrubbed again after
     (:func:`crash_report._scrub_string`): that first scrub does not leave
