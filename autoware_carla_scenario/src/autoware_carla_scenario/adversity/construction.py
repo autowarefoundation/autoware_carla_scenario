@@ -319,21 +319,26 @@ def construction_zones(
         taper_in *= share
         buffer *= share
         taper_out *= share
-    buffer_start = start + taper_in
     taper_out_start = end - taper_out
-    # The buffer ends where the exit taper starts in a shortened zone, which
-    # the sum's rounding could otherwise put a hair before or after it: no
-    # sliver of a work zone between them (#3177).
-    work_start = (
-        taper_out_start if shortened else min(buffer_start + buffer, taper_out_start)
-    )
-    if taper_in > 0.0:
+    buffer_start = min(start + taper_in, taper_out_start)
+    work_start = min(buffer_start + buffer, taper_out_start)
+    # The buffer ends where the exit taper starts in a shortened zone, or one
+    # just as long as the two tapers and the buffer, which the sums' rounding
+    # could otherwise put a hair before it: no sliver of a work zone between
+    # them, and a cone on the exit taper's first (#3177).
+    if shortened or math.isclose(
+        work_start, taper_out_start, rel_tol=1e-12, abs_tol=1e-9
+    ):
+        work_start = taper_out_start
+        if buffer <= 0.0:
+            buffer_start = taper_out_start  # the entry taper meets the exit's
+    if buffer_start > start:
         zones.append(("taper_in", start, buffer_start))
     if buffer > 0.0 and work_start > buffer_start:
         zones.append(("buffer", buffer_start, work_start))
     if taper_out_start > work_start:
         zones.append(("work", work_start, taper_out_start))
-    if taper_out > 0.0:
+    if end > taper_out_start:
         zones.append(("taper_out", taper_out_start, end))
     if settings.termination_zone_length > 0.0:
         zones.append(("termination", end, end + settings.termination_zone_length))

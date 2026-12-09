@@ -112,6 +112,52 @@ def test_no_length_of_a_short_zone_leaves_a_sliver_of_work_zone(length: int) -> 
             assert abs(s - other_s) > 1e-6 or abs(t - other_t) > 1e-6
 
 
+@pytest.mark.parametrize(
+    ("start", "end", "settings"),
+    [
+        # Exactly as long as its tapers and buffer, but for rounding.
+        (28.3, 128.3, ConstructionSettings()),
+        (-1093.9, -993.9, ConstructionSettings()),
+        (
+            -372.7,
+            -243.0,
+            ConstructionSettings(
+                taper_length_in=95.6, buffer_zone_length=28.4, taper_length_out=5.7
+            ),
+        ),
+        # Shortened, with no buffer: the tapers meet, not overlap.
+        (
+            -0.1,
+            35.05542054408201,
+            ConstructionSettings(
+                taper_length_in=37.02531911379256,
+                buffer_zone_length=0.0,
+                taper_length_out=30.0,
+            ),
+        ),
+        (
+            -1687.8,
+            -1653.6,
+            ConstructionSettings(
+                taper_length_in=13.1, buffer_zone_length=0.0, taper_length_out=21.1
+            ),
+        ),
+    ],
+)
+def test_a_zone_as_long_as_its_tapers_and_buffer_but_for_rounding_has_no_work_zone(
+    start: float, end: float, settings: ConstructionSettings
+) -> None:
+    """The zones from the entry taper to the exit taper meet, none of no
+    length, and no sliver of a work zone is left between (#3177)."""
+    zones = construction_zones(start, end, settings)
+    inner = [z for z in zones if z[0] in ("taper_in", "buffer", "work", "taper_out")]
+    assert "work" not in [z for z, _, _ in inner]
+    assert all(to > since for _, since, to in inner)
+    for (_, _, before), (_, after, _) in zip(inner, inner[1:]):
+        assert after == before
+    assert inner[0][1] == start and inner[-1][2] == end
+
+
 def test_a_zone_exactly_as_long_as_its_tapers_and_buffer_keeps_them() -> None:
     assert construction_zones(100.0, 200.0)[1:4] == [
         ("taper_in", 100.0, 160.0),
