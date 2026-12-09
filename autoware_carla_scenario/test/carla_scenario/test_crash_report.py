@@ -2123,6 +2123,33 @@ def test_an_unclosed_quoted_value_does_not_eat_the_next_pair() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "pair", ["'password': 'a, ", "password='a, ", "'password': \"a, 'token': 'b, "]
+)
+def test_many_unclosed_quoted_values_are_scrubbed_in_linear_time(pair: str) -> None:
+    """Each unclosed quoted value no longer scans again to the text's end:
+    the time grew with the square of the length, 17 s for 100k characters
+    (#3103).  Four times the text takes about four times as long now, and
+    sixteen times as long before; the bound leaves room for a slow runner."""
+    import time
+
+    def seconds(text: str) -> float:
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_text(text)
+            crash_report._scrub_log_text(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = pair * (20_000 // len(pair))
+    large = pair * (80_000 // len(pair))
+    assert seconds(large) < max(10 * seconds(small), 0.5)
+    scrubbed = crash_report._scrub_text(small)
+    assert "'a" not in scrubbed and "'b" not in scrubbed and '"a' not in scrubbed
+    assert scrubbed.count("[Filtered]") == small.count(": ") + small.count("=")
+
+
 def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
