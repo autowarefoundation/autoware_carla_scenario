@@ -96,6 +96,126 @@ def test_a_zone_shorter_than_its_tapers_and_buffer_does_not_overlap_itself(
     assert start <= min(placed) and max(placed) < end
 
 
+@pytest.mark.parametrize("length", range(1, 100))
+def test_no_length_of_a_short_zone_leaves_a_sliver_of_work_zone(length: int) -> None:
+    """The rounding of the shortened buffer's end and exit taper's start put
+    a work zone of 1e-14 m between them, and a cone on the exit taper's
+    first (#3177)."""
+    end = 100.0 + length
+    zones = construction_zones(100.0, end)
+    assert "work" not in [z for z, _, _ in zones]
+    placed = [
+        (o.s, o.t) for o in construction_layout(100.0, end, 3.5) if o.kind != SIGN
+    ]
+    for i, (s, t) in enumerate(placed):
+        for other_s, other_t in placed[i + 1 :]:
+            assert abs(s - other_s) > 1e-6 or abs(t - other_t) > 1e-6
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "settings"),
+    [
+        # Exactly as long as its tapers and buffer, but for rounding.
+        (28.3, 128.3, ConstructionSettings()),
+        (-1093.9, -993.9, ConstructionSettings()),
+        (
+            -372.7,
+            -243.0,
+            ConstructionSettings(
+                taper_length_in=95.6, buffer_zone_length=28.4, taper_length_out=5.7
+            ),
+        ),
+        # Shortened, with no buffer: the tapers meet, not overlap.
+        (
+            -0.1,
+            35.05542054408201,
+            ConstructionSettings(
+                taper_length_in=37.02531911379256,
+                buffer_zone_length=0.0,
+                taper_length_out=30.0,
+            ),
+        ),
+        (
+            -1687.8,
+            -1653.6,
+            ConstructionSettings(
+                taper_length_in=13.1, buffer_zone_length=0.0, taper_length_out=21.1
+            ),
+        ),
+        # The exit taper alone, as long as the zone but for rounding.
+        (
+            23.2,
+            23.2 + 89.0,
+            ConstructionSettings(
+                taper_length_in=0.0, buffer_zone_length=0.0, taper_length_out=89.0
+            ),
+        ),
+        (
+            134.9,
+            239.10000000000002,
+            ConstructionSettings(
+                taper_length_in=0.0, buffer_zone_length=0.0, taper_length_out=104.2
+            ),
+        ),
+        # Shortened to the exit taper alone: it starts at start, not before.
+        (0.0, 7.9, ConstructionSettings(taper_length_in=0.0, buffer_zone_length=0.0)),
+        # Far along the lane, where rounding goes with |end|.
+        (
+            44.8,
+            9251319.589261074,
+            ConstructionSettings(
+                taper_length_in=24.0,
+                buffer_zone_length=62.4,
+                taper_length_out=9251188.389261073,
+            ),
+        ),
+    ],
+)
+def test_a_zone_as_long_as_its_tapers_and_buffer_but_for_rounding_has_no_work_zone(
+    start: float, end: float, settings: ConstructionSettings
+) -> None:
+    """The zones from the entry taper to the exit taper meet, none of no
+    length, and no sliver of a work zone is left between (#3177)."""
+    zones = construction_zones(start, end, settings)
+    inner = [z for z in zones if z[0] in ("taper_in", "buffer", "work", "taper_out")]
+    assert "work" not in [z for z, _, _ in inner]
+    assert all(to > since for _, since, to in inner)
+    for (_, _, before), (_, after, _) in zip(inner, inner[1:]):
+        assert after == before
+    assert inner[0][1] == start and inner[-1][2] == end
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [(100.0, 200.0000000005), (0.0, 100.0000000005), (100.0, 200.0000000001)],
+)
+def test_a_work_zone_longer_than_rounding_is_kept(start: float, end: float) -> None:
+    """A work zone the settings ask for, if far longer than rounding, is
+    kept however short (#3177)."""
+    assert [z for z, _, _ in construction_zones(start, end)].count("work") == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [(0.0, 5e-10), (-317.8, -317.79999999999995), (1e6, 1e6 + 5e-10)],
+)
+def test_a_zone_with_no_tapers_or_buffer_is_all_work(start: float, end: float) -> None:
+    settings = ConstructionSettings(
+        taper_length_in=0.0, buffer_zone_length=0.0, taper_length_out=0.0
+    )
+    zones = construction_zones(start, end, settings)
+    assert [z for z in zones if z[0] not in ("warning", "termination")] == [
+        ("work", start, end)
+    ]
+
+
+def test_a_short_work_zone_far_along_the_lane_is_kept() -> None:
+    """Only rounding, a few ulps of the zone's s, closes a work zone: one of
+    0.1 mm at s = 1e9 is longer than that (#3177)."""
+    zones = construction_zones(1e9, 1e9 + 100.0001)
+    assert [z for z, _, _ in zones].count("work") == 1
+
+
 def test_a_zone_exactly_as_long_as_its_tapers_and_buffer_keeps_them() -> None:
     assert construction_zones(100.0, 200.0)[1:4] == [
         ("taper_in", 100.0, 160.0),

@@ -77,7 +77,7 @@ def _road_direction(s: float, *, road: str = ROAD) -> tuple[float, float]:
 
     A vehicle's velocity has to be built from the tangent **at its own
     position**.  On a sharp bend that matters a great deal: road 192's
-    tangents at ``s = 1.5`` and ``s = 21.5`` are about 110 degrees apart, so borrowing one end's
+    tangents at ``s = 1.5`` and ``s = 12.5`` are about 155 degrees apart, so borrowing one end's
     tangent for a car at the other end describes a car driving across the road
     rather than along it -- and then a test proves nothing about the thing it
     names.
@@ -326,12 +326,14 @@ class TestWhenThereIsNoAnswer:
 # ---------------------------------------------------------------------------
 
 #: A tight bend in the fixture map, and what makes it worth naming: a leader
-#: 20 m ahead **along the lane** from ``s = 1.5`` reads 0.10 m in the entity
-#: frame, because at that curvature the chord to it is very nearly square to
-#: the direction of travel.  Same geometry, same threshold, opposite answers.
+#: 11 m ahead **along the lane** from ``s = 1.5`` reads 1.8 m in the entity
+#: frame, because at that curvature the chord to it is nearly square to the
+#: direction of travel.  (The road is a U-turn whose reference line cuts
+#: across it; further up the lane, a point lies over road 196 and is placed
+#: there, so the gap stays short of that.)  Same geometry, same threshold, opposite answers.
 BEND = "192"
 BEND_START = 1.5
-BEND_GAP = 20.0
+BEND_GAP = 11.0
 
 
 def _actor(
@@ -353,7 +355,7 @@ def _world(*actors: MagicMock) -> MagicMock:
 
 
 def _on_the_bend(speed: float = 10.0) -> "tuple[MagicMock, float, float]":
-    """Return a world with a follower on the bend and a leader 20 m up the lane.
+    """Return a world with a follower on the bend and a leader 11 m up the lane.
 
     Also returns the follower's velocity, so a caller can reason about what the
     two frames should each make of it.
@@ -386,9 +388,9 @@ class TestTheConditionsInLaneFrame:
     ) -> None:
         """The failure the whole issue is about, on real road geometry.
 
-        The leader is 20 m up the lane, which at 10 m/s is a headway of about
-        2.0 s -- a perfectly safe following distance.  The entity frame
-        measures the chord to it as 0.10 m and calls that 0.01 s, so a "closer
+        The leader is 11 m up the lane, which at 10 m/s is a headway of about
+        1.1 s -- a safe following distance.  The entity frame measures the
+        chord to it as 1.8 m and calls that 0.18 s, so a "closer
         than 1 s" tailgating rule fires on a vehicle that is nowhere near
         tailgating.
         """
@@ -437,8 +439,8 @@ class TestTheConditionsInLaneFrame:
 
         A lane-measured gap over a straight-line closing speed would count the
         follower's cornering as approach and make the TTC short for a reason
-        that has nothing to do with the road.  20 m of lane at ~10 m/s is about
-        2 s, so a "< 1 s" rule must stay quiet and a "< 5 s" rule must fire.
+        that has nothing to do with the road.  11 m of lane at ~10 m/s is about
+        1.1 s, so a "< 1 s" rule must stay quiet and a "< 5 s" rule must fire.
         """
         world, _, _ = _on_the_bend(speed=10.0)
 
@@ -458,7 +460,7 @@ class TestTheConditionsInLaneFrame:
     def test_lane_headway_fires_on_the_lane_gap(self, loaded_map: MapManager) -> None:
         """The lane frame does fire, and on the gap along the lane.
 
-        20 m of lane at 10 m/s is about 2 s of headway: a "< 3 s" rule must
+        11 m of lane at 10 m/s is about 1.1 s of headway: a "< 3 s" rule must
         fire and a "< 1 s" one stay quiet.  Without the first half a lane
         frame that never measured anything would pass every test here.
         """
@@ -550,12 +552,13 @@ class TestTheConditionsInLaneFrame:
     ) -> None:
         """A stop line on a bend, which is where the frame changes the answer.
 
-        The place is 20 m up the lane at 10 m/s, so about 2 s away along the
-        road.  The entity frame reads about **170 s**: the chord to the stop
-        line is very nearly square to the direction of travel on this bend, so
-        the component of the speed along it nearly vanishes and the quotient
-        blows up.  A "TTC to the stop line under 4 s" rule therefore never
-        fires there, on an approach that is two seconds out.
+        The place is 11 m up the lane at 10 m/s, so about 1.1 s away along the
+        road.  The entity frame reads about **4.3 s**: the chord to the stop
+        line is nearly square to the direction of travel on this bend, so the
+        component of the speed along it is a fifth of the speed and the
+        quotient is four times too long.  A "TTC to the stop line under 4 s"
+        rule therefore does not fire there, on an approach that is 1.1 seconds
+        out.
 
         A place does not move, so in the lane frame the closing speed reduces
         to the subject's own speed along the road -- which is what "time to the
