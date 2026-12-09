@@ -85,6 +85,7 @@ __all__ = [
     "build_stalled_object_action",
     "build_stop_crossing_action",
     "build_urban_construction_zone_action",
+    "build_replay_traffic_action",
     "build_traffic_signal_controller_action",
     "build_traffic_signal_action",
     "build_environment_action",
@@ -154,6 +155,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "pedestrian_run_red_light",
         "run_traffic_rule",
         "stop_crossing",
+        "replay_traffic",
         "traffic_signal_controller",
         "traffic_signal",
         "environment",
@@ -1452,6 +1454,28 @@ def build_urban_construction_zone_action(
         condition=condition,
         timing=timing,
         label=compiled.label,
+    )
+
+
+def build_replay_traffic_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`ReplayTrafficAction`."""
+    from ..actions import ReplayTrafficAction  # noqa: PLC0415
+
+    params = compiled.params
+    return ReplayTrafficAction(
+        path=str(params["path"]),
+        start_time_s=params["start_time_s"],
+        include_pedestrians=params["include_pedestrians"],
+        max_gap_s=params["max_gap_s"],
+        label=compiled.label,
+        condition=condition,
+        timing=timing,
+        once=compiled.node.once,
     )
 
 

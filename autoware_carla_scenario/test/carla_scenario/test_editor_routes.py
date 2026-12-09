@@ -2526,6 +2526,7 @@ class TestEnvironmentTrack:
             "construction_zone",
             "despawn",
             "environment",
+            "replay_traffic",
             "spawn",
             "traffic_signal",
             "traffic_parameters",

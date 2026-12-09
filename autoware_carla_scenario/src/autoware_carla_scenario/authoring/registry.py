@@ -1595,6 +1595,63 @@ register_action_spec(
     )
 )
 
+register_action_spec(
+    ActionSpec(
+        type_id="replay_traffic",
+        title="Replay Traffic",
+        category="Environment",
+        builder="build_replay_traffic_action",
+        target="..actions:ReplayTrafficAction",
+        scope="environment",
+        visual_kind="continuous",
+        fields=(
+            FieldSpec(
+                name="path",
+                label="Recording",
+                kind="text",
+                help=(
+                    "A T4Scene (.t4scene.pb) file or a T4 dataset directory.  "
+                    "Relative to the working directory."
+                ),
+            ),
+            FieldSpec(
+                name="start_time_s",
+                label="Start at",
+                kind="number",
+                minimum=0.0,
+                default=0.0,
+                unit="s",
+                help="How far into the recording the replay starts when it fires.",
+            ),
+            FieldSpec(
+                name="include_pedestrians",
+                label="Pedestrians too",
+                kind="bool",
+                default=False,
+                help="Replay the recording's pedestrians as well as its vehicles.",
+            ),
+            FieldSpec(
+                name="max_gap_s",
+                label="Longest unseen gap",
+                kind="number",
+                minimum=0.0,
+                default=1.0,
+                unit="s",
+                help=(
+                    "A road user is hidden between two of its samples farther "
+                    "apart than this."
+                ),
+            ),
+        ),
+        description=(
+            "Replays every road user of a recorded scene but its ego -- a "
+            "T4Scene or a T4 dataset -- placing each where the recording has "
+            "it, every tick, from when the card fires.  Run on the map the "
+            "scene was recorded on.  Runs until the recording ends."
+        ),
+    )
+)
+
 #: The turn-back thresholds of WalkStraight, and of a routed pedestrian
 #: stepped over a road stretch: one test (actions._road_threat).
 _TURN_BACK_FIELDS: tuple[FieldSpec, ...] = (

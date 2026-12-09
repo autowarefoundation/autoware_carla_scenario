@@ -31,6 +31,7 @@ from autoware_carla_scenario.authoring.models import (
     ScenarioDocument,
 )
 from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.replay import Recording
 
 #: The entity of each kind in :func:`_document`, by kind.
 ACTORS = {"ego": "ego", "vehicle": "car", "pedestrian": "walker"}
@@ -59,6 +60,7 @@ NEEDED_PARAMS: dict[str, dict[str, Any]] = {
     },
     "traffic_signal_controller": {"controller": "crossing", "signal_phase": "ns_green"},
     "play_motion": {"motion_path": "wave.npz"},
+    "replay_traffic": {"path": "Run.t4scene.pb"},
     "smart_pedestrian": {
         "prompts": [{"time_s": 0.0, "text": "walk"}],
         "waypoints": [{"x": 1.0, "y": 2.0}],
@@ -152,11 +154,17 @@ def _document(type_id: str, **fields: Any) -> ScenarioDocument:
 
 @pytest.fixture(autouse=True)
 def _no_motion_file() -> Iterator[None]:
-    """A motion is read off disk when the action is built; its content is
-    beside the point here."""
-    with mock.patch(
-        "autoware_carla_scenario.actions.play_motion.load_soma_motion",
-        return_value=object(),
+    """A motion, and a recording, is read off disk when the action is built;
+    its content is beside the point here."""
+    with (
+        mock.patch(
+            "autoware_carla_scenario.actions.play_motion.load_soma_motion",
+            return_value=object(),
+        ),
+        mock.patch(
+            "autoware_carla_scenario.actions.replay_traffic.load_recording",
+            return_value=Recording(tracks=(), duration_s=0.0, step_s=0.0, source="-"),
+        ),
     ):
         yield
 

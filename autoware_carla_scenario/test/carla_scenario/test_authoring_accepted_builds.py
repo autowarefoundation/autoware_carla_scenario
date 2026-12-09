@@ -45,6 +45,7 @@ from autoware_carla_scenario.sweeper.bindings import parse_binding
 from autoware_carla_scenario.sweeper.constraints import parse_constraint
 
 from .test_play_motion import _write_motion
+from .test_replay_traffic import write_t4_dataset
 
 _DATA = Path(__file__).resolve().parents[3] / "data"
 #: A road lanelet of the fixture map.
@@ -679,8 +680,12 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[str, str], A
             {"keyframes": [{"time_s": 0.5, "joints": {"Head": [0.0, 0.0, 1.7]}}]}
         )
     )
+    recording = write_t4_dataset(
+        folder / "Run.t4", {"car": ("car", [(0, (0.0, 0.0, 0.0), 0.0)])}
+    )
     return {
         ("play_motion", "motion_path"): str(motion),
+        ("replay_traffic", "path"): str(recording),
         ("smart_pedestrian", "poses"): str(keyframes),
     }
 
