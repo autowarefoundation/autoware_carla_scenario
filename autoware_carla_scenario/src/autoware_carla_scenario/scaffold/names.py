@@ -299,14 +299,15 @@ def generated_module_names(
 #: One entry per supported minor version after the floor, up to the ceiling:
 #: raise the ceiling and add one (``test_scaffold_names.py`` checks the keys
 #: against ``requires-python``, and the entries against the running
-#: interpreter).
+#: interpreter).  An entry is the latest patch release's list: 3.12 lists
+#: ``_wmi`` from 3.12.7 on (``STDLIB_PATCH_ADDITIONS``).
 STDLIB_MODULE_CHANGES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "3.11": (
         frozenset({"_tokenize", "_typing", "tomllib"}),
         frozenset({"binhex"}),
     ),
     "3.12": (
-        frozenset({"_pydatetime", "_pylong", "_sha2"}),
+        frozenset({"_pydatetime", "_pylong", "_sha2", "_wmi"}),
         frozenset(
             {
                 "_bootsubprocess",
@@ -334,7 +335,6 @@ STDLIB_MODULE_CHANGES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
                 "_pyrepl",
                 "_suggestions",
                 "_sysconfig",
-                "_wmi",
             }
         ),
         frozenset(
@@ -380,6 +380,11 @@ STDLIB_MODULE_CHANGES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"_compression"}),
     ),
 }
+
+#: The modules a minor version's list gained in a patch release rather than
+#: its first one, with that release: an older interpreter of that minor
+#: version does not list them (``test_scaffold_names.py`` allows for that).
+STDLIB_PATCH_ADDITIONS: dict[str, tuple[int, int, int]] = {"_wmi": (3, 12, 7)}
 
 
 def supported_stdlib_module_names() -> frozenset[str]:
