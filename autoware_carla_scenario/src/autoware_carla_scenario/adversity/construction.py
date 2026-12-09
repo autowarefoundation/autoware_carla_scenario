@@ -331,9 +331,12 @@ def construction_zones(
     if shortened or taper_out_start - work_start <= rounding:
         work_start = taper_out_start
         if buffer <= 0.0:
-            if buffer_start <= start:
+            if buffer_start <= start and taper_out > 0.0:
                 # No entry taper either: the exit taper fills the zone.
                 taper_out_start = work_start = buffer_start = start
+            elif buffer_start <= start:
+                # No taper or buffer at all: the zone is all work.
+                work_start = buffer_start = start
             else:
                 buffer_start = taper_out_start  # the entry taper meets the exit's
     if buffer_start > start:

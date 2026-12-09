@@ -195,12 +195,18 @@ def test_a_work_zone_longer_than_rounding_is_kept(start: float, end: float) -> N
     assert [z for z, _, _ in construction_zones(start, end)].count("work") == 1
 
 
-def test_a_zone_with_no_tapers_or_buffer_is_all_work() -> None:
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [(0.0, 5e-10), (-317.8, -317.79999999999995), (1e6, 1e6 + 5e-10)],
+)
+def test_a_zone_with_no_tapers_or_buffer_is_all_work(start: float, end: float) -> None:
     settings = ConstructionSettings(
         taper_length_in=0.0, buffer_zone_length=0.0, taper_length_out=0.0
     )
-    zones = construction_zones(0.0, 5e-10, settings)
-    assert [z for z in zones if z[0] != "termination"] == [("work", 0.0, 5e-10)]
+    zones = construction_zones(start, end, settings)
+    assert [z for z in zones if z[0] not in ("warning", "termination")] == [
+        ("work", start, end)
+    ]
 
 
 def test_a_short_work_zone_far_along_the_lane_is_kept() -> None:
