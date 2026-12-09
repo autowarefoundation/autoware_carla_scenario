@@ -388,6 +388,9 @@ class MesoscopicTraffic:
                 if vehicle.index + 1 >= len(vehicle.route) or not self.has_link(
                     vehicle.route[vehicle.index + 1]
                 ):
+                    # The ones it held back drive on from where they are, as
+                    # when it is removed (#2928, #3188).
+                    self._release_held(link_id)
                     queue.vehicles.pop(0)
                     del self._vehicles[vehicle.id]
                     self._version += 1
@@ -398,6 +401,7 @@ class MesoscopicTraffic:
                     break
                 if len(self._queue(to_link.id).vehicles) >= self._capacity(to_link):
                     break
+                self._release_held(link_id)
                 queue.vehicles.pop(0)
                 queue.next_exit_s = now + self._headway_s / max(link.lanes, 1)
                 vehicle.index += 1
