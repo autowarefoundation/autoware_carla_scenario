@@ -2191,6 +2191,71 @@ def test_a_quote_never_closed_keeps_the_lines_after_its_own() -> None:
     assert crash_report._scrub_log_text("token: 'a\nb\n") == "token: [Filtered]\nb\n"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The next `"` is a File line's, before `/`: it closes nothing.
+        'session: "abc\nTraceback (most recent call last):\n'
+        '  File "/a/b.py", line 10, in f\n    g()\nRuntimeError: boom\n',
+        # The next `'` is 2000 lines on, and opens a string.
+        "token: 'abc\n"
+        + "".join(f"line {i} ok\n" for i in range(2000))
+        + "ValueError('bad value')\nafter\n",
+        # `'it` is the quote of `comment`, no secret: its value is not read.
+        "+db={password:'p',comment:'it\nA\nB\nKeyError: 'x'\nafter\n",
+    ],
+)
+def test_an_unrelated_later_quote_does_not_continue_a_secret_value(
+    text: str,
+) -> None:
+    """Only the first quote on a later line can close a secret value, and
+    only one in the secret's own value can open it: an unrelated string's
+    quote ate the lines between, a traceback's among them (#3105)."""
+    first, rest = text.split("\n", 1)
+    if first.startswith("+db"):
+        kept = "+db={password:[Filtered]"
+    else:
+        kept = first[: first.index(":")] + ": [Filtered]"
+    assert crash_report._scrub_log_text(text) == f"{kept}\n{rest}"
+
+
+def test_a_cut_literal_is_scrubbed_again_without_continuing() -> None:
+    """A literal read as if closed is scrubbed again after
+    (:func:`crash_report._scrub_string`): that first scrub does not leave
+    lines out (``continued=False``), so the second reads the same text as
+    before #3105, and loses nothing it filtered then."""
+    value = "private_key: '-----BEGIN\nBODY\nEND'\nafter"
+    text = repr(value)
+    assert crash_report._scrub_literal(text, '"') == repr(
+        "private_key: [Filtered]\nBODY\nEND'\nafter"
+    )
+    assert crash_report._scrub_literal(text, "") == repr(
+        "private_key: [Filtered]\nafter"
+    )
+    cut = crash_report._scrub_string(text[:-1])
+    assert "BODY" not in cut and "END" not in cut, cut
+
+
+@pytest.mark.parametrize(
+    ("text", "scrubbed"),
+    [
+        ("{a\\,password:v}", "{a\\,password:[Filtered]"),
+        ("x{a\\{token:v}", "x{a\\{token:[Filtered]"),
+        ("{k:1,a\\,b\\,token\\:v}", "{k:1,a\\,b\\,token\\:[Filtered]"),
+        ("{a\\:b\\,password\\:v}", "{a\\:b\\,password\\:v}"),
+        ("{a\\\\,token:v}", "{a\\\\,token:[Filtered]"),
+    ],
+)
+def test_the_key_search_does_not_skip_to_an_escaped_comma_or_brace(
+    text: str, scrubbed: str
+) -> None:
+    """The search for keys skips to the `{` or `,` before a secret name,
+    but not to one after a `\\`, which ends an escape a key holds: the key
+    is read from its start, as before the skip (#3105)."""
+    assert crash_report._scrub_text(text) == scrubbed
+    assert crash_report._scrub_text(text, whole=True) == scrubbed
+
+
 def test_dense_hydra_key_text_reads_only_the_keys_near_a_secret_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

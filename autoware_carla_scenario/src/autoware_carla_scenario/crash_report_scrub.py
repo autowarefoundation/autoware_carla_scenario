@@ -301,12 +301,14 @@ _SECRET_SUBSTRING = re.compile(
 
 def _open_quote(text: str, i: int, stop: int) -> str:
     """The quote of the string that the Hydra value from *i* of *text*
-    opens and leaves open at *stop* (the line's end), or ``""``: a ``'`` or
-    ``"`` that starts the value or an element of it (after ``[``, ``{``,
-    ``(``, ``,`` or ``:`` and blanks), up to its next quote not escaped
-    with a ``\\``."""
+    opens and leaves open at *stop* (the line's end), or ``""``.  Only that
+    value is read, up to the ``,`` or closing bracket that ends it outside
+    the brackets it opens and its strings: a ``'`` or ``"`` that starts it
+    or an element of it (after ``[``, ``{``, ``(``, ``,`` or ``:`` and
+    blanks), up to its next quote not escaped with a ``\\``."""
     previous = ":"
     quote = ""
+    depth = 0
     while i < stop:
         char = text[i]
         if quote:
@@ -317,10 +319,46 @@ def _open_quote(text: str, i: int, stop: int) -> str:
                 previous = char
         elif char in "'\"" and previous in "[{(,:":
             quote = char
+        elif char in "[{(":
+            depth += 1
+            previous = char
+        elif char in "]})" or char == ",":
+            if depth == 0:
+                return ""  # the value ends here
+            if char != ",":
+                depth -= 1
+            previous = char
         elif char != " " and char != "\t":
             previous = char
         i += 1
     return quote
+
+
+def _next_quote_closes(
+    text: str, quote: str, first: int, found: dict[str, tuple[int, int]]
+) -> int:
+    """Where the first *quote* of *text* at or after *first* is, when it
+    closes a string: not escaped with a ``\\``, and before a ``,``, a
+    closing bracket, a blank or the end; ``len(text)`` otherwise, also when
+    there is none.  Only the first one is taken: a later one is another
+    string's, a value never closed going on to it would eat the lines
+    between (#3105).
+
+    *found* keeps each quote's last search as ``(first, at)`` and answers
+    from it when a later *first* is between the two: in linear time over
+    the searches of one text, not again to the end for each (#3103)."""
+    known = found.get(quote)
+    if known is not None and known[0] <= first and (known[1] < 0 or first <= known[1]):
+        at = known[1]
+    else:
+        at = text.find(quote, first)
+        found[quote] = (first, at)
+    size = len(text)
+    if at < 0 or (at > 0 and text[at - 1] == "\\"):
+        return size
+    if at + 1 < size and text[at + 1] not in ",}]) \t\n":
+        return size
+    return at
 
 
 def _scrub_text(text: str, whole: bool = False) -> str:
@@ -347,8 +385,10 @@ def _scrub_text_lines(
     each as ``(after, through)``: a Hydra key's value that opens a quote
     and leaves it open at the end of its line (:func:`_open_quote`) runs on
     to the line of its closing quote, ``through``, which with the lines
-    between the ``[Filtered]`` line ``after`` and it goes (#3105).  A quote
-    never closed leaves out nothing: the value ends with its line."""
+    between the ``[Filtered]`` line ``after`` and it goes (#3105).  When
+    the next such quote, on a later line, closes no string, or there is
+    none (:func:`_next_quote_closes`), the value ends with its line and
+    nothing is left out."""
     if "=" not in text and ":" not in text:
         return text, []
     pairs: list[tuple[int, int]] = []
@@ -397,7 +437,7 @@ def _scrub_text_lines(
                     stop = line_end
                     quote = _open_quote(text, value, stop)
                     if quote:
-                        closing = _closing_quote(text, quote, stop + 1, closings)
+                        closing = _next_quote_closes(text, quote, stop + 1, closings)
                         if closing < size:
                             continued.append((value, closing))
             keys.append((value, stop))
@@ -616,10 +656,11 @@ def _scrub_log_text(text: str, continued: bool = True) -> str:
     A secret-named value that opens a quote and leaves it open at the end
     of its line -- a quoted ``'name=...``, a ``name: '...``, a Hydra dict
     key's ``'...'`` (:func:`_scrub_text_lines`), such as a PEM key -- goes
-    on to the line of its closing quote (one before a ``,``, closing
-    bracket, blank or the end, :func:`_closing_quote`): the lines up to and
-    with that one are left out (#3105).  A quote never closed leaves out
-    none.  Not when *continued* is false: for a text scrubbed again after,
+    on to the line of its closing quote: the lines up to and with that one
+    are left out (#3105).  Only the next such quote, on a later line, is
+    taken, and only when it closes a string (:func:`_next_quote_closes`);
+    otherwise, or when there is none, the value ends with its line and no
+    line is left out.  Not when *continued* is false: for a text scrubbed again after,
     whose scrub is then the same as before #3105 (:func:`~autoware_carla_scenario.crash_report._scrub_string`)."""
     scrubbed, left_out = _scrub_text_lines(text)
     if not continued:
@@ -651,7 +692,7 @@ def _scrub_log_text(text: str, continued: bool = True) -> str:
         through = followed.get(index, index)
         if continued and index + 1 < len(lines):
             for quote in quotes:
-                closing = _closing_quote(scrubbed, quote, starts[index + 1], scans)
+                closing = _next_quote_closes(scrubbed, quote, starts[index + 1], scans)
                 if closing < len(scrubbed):
                     through = max(through, bisect.bisect_right(starts, closing) - 1)
         skip_through = through

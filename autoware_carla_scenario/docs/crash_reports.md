@@ -274,8 +274,11 @@ The rule applies to:
   line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
   dict-valued override's `{private_key:'-----BEGIN ...`) goes on to the line
   of its closing quote (one before a `,`, a closing bracket, a blank or the
-  end): those lines are left out, and the lines after them kept. A quote
-  never closed ends the value with its line (#3105);
+  end): those lines are left out, and the lines after them kept. Only the
+  next such quote on a later line, and only a quote in the secret's own
+  value, is taken: when that next quote closes no string (it is escaped, or
+  not before a `,`, a closing bracket, a blank or the end), or there is
+  none, the value ends with its line and no line is left out (#3105);
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` (a config that holds none is written as composed).
 
