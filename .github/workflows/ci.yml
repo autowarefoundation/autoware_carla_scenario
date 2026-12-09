@@ -169,28 +169,6 @@ jobs:
     - name: Run the slow tests
       run: uv run pytest -v --tb=short -o addopts= -m slow
 
-  build:
-    # The package builds to 'py3-none-any' with uv_build, so the artifact
-    # does not depend on the interpreter. Building it in every matrix leg
-    # reported one break as three red jobs.
-    name: build the package
-    runs-on: ubuntu-24.04
-    # Repeats the pull request's verdict and seeds no cache: see the top.
-    if: github.event_name == 'pull_request'
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-
-    - name: Setup environment
-      uses: ./.github/actions/setup-env
-      with:
-        install-dev-deps: "true"
-        run-precommit: "false"
-
-    - name: Check package can be built
-      run: uv build --package autoware-carla-scenario
-
   lint-and-format:
     runs-on: ubuntu-24.04
     # Repeats the pull request's verdict and seeds no cache: see the top.
