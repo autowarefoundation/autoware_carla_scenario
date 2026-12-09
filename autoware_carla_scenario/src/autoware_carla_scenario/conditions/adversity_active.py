@@ -84,6 +84,13 @@ class AdversityActiveCondition(BaseCondition):
             "active": [f"{a.agent}: {a.kind}" for a in self._active],
         }
 
+    def reset(self) -> None:
+        """Forget the adversities the last check found
+        (:meth:`BaseCondition.reset`): the next run has found none yet
+        (#3184)."""
+        super().reset()
+        self._active = []
+
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Hold while one of the road users taken carries out a kind counted."""
         under_way: list[ActiveAdversity] = []

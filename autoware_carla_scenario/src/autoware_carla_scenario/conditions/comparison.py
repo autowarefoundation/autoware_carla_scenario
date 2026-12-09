@@ -84,6 +84,11 @@ class ScalarComparisonRule:
     def __post_init__(self) -> None:
         # NaN fails every comparison, so a NaN value or tolerance would make
         # the rule never hold and the condition never fire (#1327).
+        # A bool would pass as 0 or 1 (#3183).
+        if isinstance(self.value, bool) or isinstance(self.tolerance, bool):
+            raise ValueError(
+                f"{self.field}: value and tolerance must be numbers, not bools"
+            )
         if not math.isfinite(self.value):
             raise ValueError(f"{self.field}: value must be finite")
         if not math.isfinite(self.tolerance) or self.tolerance < 0:

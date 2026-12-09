@@ -255,6 +255,17 @@ class TestEntityCountCondition:
         assert "npc1" in result.message and "background7" in result.message
         assert ahead.matched == ["npc1", "background7"]
 
+    def test_reset_forgets_the_last_run_s_matches(self) -> None:
+        """The next run has taken none yet (#3184)."""
+        ahead = EntityCountCondition(
+            EntityFilter(min_ahead_m=0.0, max_ahead_m=25.0, kind=RoadUserKind.VEHICLE),
+            label="vehicle_ahead",
+        )
+        assert ahead.check(WORLD, 1.0) is not None
+        ahead.reset()
+        assert ahead.matched == []
+        assert ahead.get_details()["matched"] == []
+
     def test_none_is_a_count_too(self) -> None:
         clear = EntityCountCondition(
             EntityFilter(kind=RoadUserKind.PEDESTRIAN, max_distance_m=10.0),

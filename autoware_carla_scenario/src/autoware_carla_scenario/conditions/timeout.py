@@ -44,11 +44,19 @@ class TimeoutCondition(BaseCondition):
 
         Raises:
             ValueError: If *timeout_seconds* is not positive, or not finite:
-                NaN fails every comparison, so a NaN timeout would never fire.
+                NaN fails every comparison, so a NaN timeout would never fire;
+                or a bool.
         """
         super().__init__(label=label)
-        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive and finite")
+        # A bool would pass as 0 or 1 (#3183).
+        if (
+            isinstance(timeout_seconds, bool)
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError(
+                f"timeout_seconds must be positive and finite, not {timeout_seconds!r}"
+            )
         self.timeout_seconds = timeout_seconds
 
     def failure_category(self) -> Optional[FailureCategory]:

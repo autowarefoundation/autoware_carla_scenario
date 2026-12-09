@@ -59,8 +59,15 @@ class ElapsedTimeCondition(BaseCondition):
         label: str,
     ) -> None:
         super().__init__(label=label)
-        if not math.isfinite(duration_seconds) or duration_seconds <= 0:
-            raise ValueError("duration_seconds must be positive and finite")
+        # A bool would pass as 0 or 1 (#3183).
+        if (
+            isinstance(duration_seconds, bool)
+            or not math.isfinite(duration_seconds)
+            or duration_seconds <= 0
+        ):
+            raise ValueError(
+                f"duration_seconds must be positive and finite, not {duration_seconds!r}"
+            )
         self._comparison = ScalarComparisonRule(
             field="elapsed", rule=rule, value=duration_seconds, tolerance=tolerance
         )

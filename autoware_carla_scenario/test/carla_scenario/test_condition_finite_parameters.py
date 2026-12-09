@@ -19,6 +19,8 @@ from autoware_carla_scenario.conditions import (
     EntityFilter,
     EntityPositionDistanceCondition,
     MetricCondition,
+    OffRoadFractionCondition,
+    PersistentCondition,
     PlaceClearCondition,
     RelativeSpeedCondition,
     RouteProgressCondition,
@@ -28,6 +30,7 @@ from autoware_carla_scenario.conditions import (
     TemporaryStopCondition,
     TimeHeadwayCondition,
     TimeToCollisionCondition,
+    TimeoutCondition,
     WaypointCondition,
 )
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, OpenDrivePose
@@ -226,3 +229,37 @@ def test_collision_refuses_a_min_relative_speed_that_is_negative_or_not_finite(
 def test_collision_takes_a_non_negative_finite_min_impulse(impulse: float) -> None:
     condition = CollisionCondition(min_impulse=impulse, label="t")
     assert condition.get_details()["min_impulse"] == impulse
+
+
+# A bool passes `math.isfinite` and a range check as 0 or 1 (#3183).
+
+
+def test_scalar_rule_refuses_a_bool_value_or_tolerance() -> None:
+    with pytest.raises(ValueError, match="must be numbers, not bools"):
+        ScalarComparisonRule("s", ComparisonRule.GREATER_THAN, True)
+    with pytest.raises(ValueError, match="must be numbers, not bools"):
+        ScalarComparisonRule("s", ComparisonRule.EQUAL_TO, 1.0, False)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: TimeoutCondition(True, label="t"),
+        lambda: ElapsedTimeCondition(True, label="t"),
+        lambda: PersistentCondition(ElapsedTimeCondition(1.0, label="c"), True),
+        lambda: OffRoadFractionCondition(True, label="t"),
+    ],
+    ids=["timeout", "elapsed", "persistent", "off_road_fraction"],
+)
+def test_a_condition_refuses_a_bool_for_a_number(make: Callable[[], Any]) -> None:
+    with pytest.raises(ValueError, match="True"):
+        make()
+
+
+@pytest.mark.parametrize(
+    "bound", ["min_distance_m", "max_distance_m", "max_ahead_m", "min_left_m"]
+)
+def test_entity_filter_refuses_a_bool_bound(bound: str) -> None:
+    with pytest.raises(ValueError, match=f"{bound} must be a number, not True"):
+        fields: dict[str, Any] = {bound: True}
+        EntityFilter(**fields).validate()

@@ -92,6 +92,12 @@ class EntityCountCondition(BaseCondition):
             "matched": list(self._matched),
         }
 
+    def reset(self) -> None:
+        """Forget the names the last check took (:meth:`BaseCondition.reset`):
+        the next run has taken none yet (#3184)."""
+        super().reset()
+        self._matched = []
+
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Hold while the number taken compares to the count; pending while
         a relative bound of the filter cannot be measured (its reference

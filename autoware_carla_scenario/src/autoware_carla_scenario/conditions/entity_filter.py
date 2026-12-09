@@ -421,7 +421,12 @@ def _within(value: float, low: Optional[float], high: Optional[float]) -> bool:
 
 def _check_range(what: str, low: Optional[float], high: Optional[float]) -> None:
     # NaN passes `< 0` and `low > high`, and would match nothing (#1327);
-    # an absent bound is None, not an infinity.
+    # an absent bound is None, not an infinity; a bool would pass as 0 or 1
+    # (#3183).
+    if isinstance(low, bool):
+        raise ValueError(f"min_{what}_m must be a number, not {low!r}")
+    if isinstance(high, bool):
+        raise ValueError(f"max_{what}_m must be a number, not {high!r}")
     if low is not None and not math.isfinite(low):
         raise ValueError(f"min_{what}_m must be finite")
     if high is not None and not math.isfinite(high):
