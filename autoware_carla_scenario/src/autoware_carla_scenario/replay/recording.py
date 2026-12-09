@@ -57,7 +57,8 @@ class RecordedPose:
     """Where a track is at a time, in the ``map`` frame: its box's centre
     ``(x, y, z)`` (m), its heading *yaw* (rad, counter-clockwise from x), and
     its velocity ``(vx, vy)`` (m/s) and *yaw_rate* (rad/s) on the samples it
-    is between (0 for a track held at its first or last one)."""
+    is between: at or before its first sample, those towards its second; 0
+    after its last."""
 
     x: float
     y: float
@@ -119,7 +120,9 @@ class RecordedTrack:
         if t < times[0] - hold_s or t > times[-1] + hold_s:
             return None
         if t <= times[0]:
-            return self._sample(0)
+            # Already moving, so that the tick it is placed on carries it on
+            # to where the next sample has it rather than holding it a tick.
+            return self._sample(0, self._rates(0, max_gap_s))
         if t >= times[-1]:
             return self._sample(len(times) - 1)
         i = int(np.searchsorted(times, t, side="right")) - 1
@@ -141,9 +144,26 @@ class RecordedTrack:
             yaw_rate=turn / dt,
         )
 
-    def _sample(self, i: int) -> RecordedPose:
+    def _rates(self, i: int, max_gap_s: float) -> tuple[float, float, float]:
+        """``(vx, vy, yaw_rate)`` between samples *i* and *i* + 1; zero where
+        there is no next sample or the two are more than *max_gap_s* apart."""
+        if i + 1 >= len(self.times_s):
+            return (0.0, 0.0, 0.0)
+        dt = float(self.times_s[i + 1] - self.times_s[i])
+        if dt > max_gap_s:
+            return (0.0, 0.0, 0.0)
+        c0, c1 = self.centres[i], self.centres[i + 1]
+        turn = normalize_angle_rad(float(self.yaws[i + 1]) - float(self.yaws[i]))
+        return (float(c1[0] - c0[0]) / dt, float(c1[1] - c0[1]) / dt, turn / dt)
+
+    def _sample(
+        self, i: int, rates: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    ) -> RecordedPose:
         x, y, z = self.centres[i].tolist()
-        return RecordedPose(float(x), float(y), float(z), float(self.yaws[i]))
+        vx, vy, yaw_rate = rates
+        return RecordedPose(
+            float(x), float(y), float(z), float(self.yaws[i]), vx, vy, yaw_rate
+        )
 
 
 @dataclass(frozen=True)

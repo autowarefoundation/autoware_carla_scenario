@@ -1155,7 +1155,9 @@ self.register_pre_tick(
   road user's samples it is interpolated (its centre linearly, its heading the
   short way round) unless they are more than `max_gap_s` (default 1 s) apart:
   then it was not seen, and it waits out of sight, under the map. It is held at
-  its first and last samples for half the recording's frame interval.
+  its first and last samples for half the recording's frame interval; at its
+  first it is already given its speed towards the second, so a road user
+  recorded on the move does not stand still for a tick.
 - **Coming and going.** A road user is brought in when the recording first has
   it, as `replay<N>` (recorded in the run's log as a spawn by the action), and
   taken out of the world after its last sample. When the recording ends, or
