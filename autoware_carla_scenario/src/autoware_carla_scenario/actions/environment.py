@@ -816,6 +816,7 @@ class EnvironmentAction(BaseAction):
     _fog_visibility_range_m: Optional[float]
     _wind_speed_kmh: Optional[float]
     _cloud_cover: Optional[str]
+    _time_of_day: Optional[str]
     _tire_friction: Optional[float]
     _tire_friction_quantile: Optional[float]
     _visibility_m: Optional[float]
@@ -887,6 +888,7 @@ class EnvironmentAction(BaseAction):
             )
         self._wind_speed_kmh = wind_speed_kmh
         self._cloud_cover = cloud_cover
+        self._time_of_day = time_of_day
         self._tire_friction = tire_friction
         self._tire_friction_quantile = tire_friction_quantile
         self._visibility_m = visibility_m
@@ -996,8 +998,10 @@ class EnvironmentAction(BaseAction):
         this action's, and the ones the run recorded and it does not restate
         -- the rainfall rate, the visibility through the fog, the wind speed,
         the cloud cover -- and the time of day the sun renders, as
-        :meth:`_applied` merges them for the road's water (#2458)."""
-        if not self.sets_conditions:
+        :meth:`_applied` merges them for the road's water (#2458).  An
+        action that names only the time of day (nightfall) merges too: the
+        run's fog and rain still limit the sight (#3195)."""
+        if not self.sets_conditions and self._time_of_day is None:
             return visibility_m
         if (
             world_id not in _RAINFALL
@@ -1022,6 +1026,8 @@ class EnvironmentAction(BaseAction):
         sky = self._cloud_cover
         if sky is not None:
             labels["cloud_cover"] = sky
+        if self._time_of_day is not None:
+            labels["time_of_day"] = str(self._time_of_day)
         run_labels: dict[str, str] = {
             "time_of_day": time_of_day_level(
                 float(weather.sun_altitude_angle), float(weather.sun_azimuth_angle)

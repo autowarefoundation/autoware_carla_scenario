@@ -1319,7 +1319,11 @@ with the run's where they meet (#2458):
   `resolve_environment({"rainfall_rate_mm_h": 5.0})` keeps the drivers'
   50 m, as CARLA keeps drawing the fog, rather than the rain's 206 m. A
   `visibility_m` outside what the action's own causes leave is one given
-  outright, and is kept; so is one an action gives with no cause.
+  outright, and is kept; so is one an action gives with no cause. An
+  action that names only the time of day merges the same way: a mid-run
+  `resolve_environment({"time_of_day": "night"})` in the config's 15 m fog
+  leaves the drivers what the fog leaves at night, not the clear night's
+  sight (#3195).
 - **The road's water** an action that sets the rain and not the water
   leaves follows the merged conditions too ([below](#tire-friction-follows-the-weather)).
 - **Every other CARLA field** is the action's own, as `resolve_environment`
