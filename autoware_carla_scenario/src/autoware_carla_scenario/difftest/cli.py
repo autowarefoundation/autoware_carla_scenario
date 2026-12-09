@@ -1,0 +1,290 @@
+"""``scenario-difftest BASE CANDIDATE [OVERRIDE ...]``.
+
+Runs the cases the overrides select (a ``scenario=`` and whatever sweeps or
+fixes the cases: ``map=...``, ``'seed=range(0,8)'``, ``++sweep....``) with
+both sides on mini-carla, compares their runs case by case
+(:mod:`.compare`), prints the cases that differ and how, and writes the
+report as JSON (``--json``) and Markdown (``--markdown``) when asked.
+
+Exit codes: 0 when the sides ran every case alike, 1 when a case differs
+(with ``--fail-on outcome``, only when a verdict differs or a case ran on one
+side only), 2 when a side cannot be prepared or run, holds no runs, or an
+output cannot be written.  Ctrl-C prints one line and exits 130.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TextIO
+
+from .compare import OUTCOME_KINDS, DiffReport, Tolerances, compare_runs
+from .runs import RunsError, load_runs
+from .sides import Side, SideError, parse_side, run_side
+
+__all__ = ["main", "markdown_report", "text_report"]
+
+PROG = "scenario-difftest"
+
+
+def _parser(prog: str) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description=(
+            "Run the same cases with two versions of a scenario package on "
+            "mini-carla and compare them case by case: verdicts, conditions, "
+            "trajectories, collisions and metrics."
+        ),
+        epilog=(
+            "BASE and CANDIDATE: a package directory (its working tree), "
+            "DIR@REV (the package in DIR at git revision REV), or a directory "
+            "of runs already made. Example: "
+            f"{prog} .@origin/main . 'scenario=[n]cap_ccrs' map=euro_ncap_track"
+        ),
+    )
+    parser.add_argument("base", help="the side compared against")
+    parser.add_argument("candidate", help="the side under test")
+    parser.add_argument(
+        "overrides",
+        nargs="*",
+        help="the scenario command's overrides, the same for both sides "
+        "(scenario=..., sweeps; server.backend=mini_carla is added)",
+    )
+    parser.add_argument(
+        "--workdir",
+        type=Path,
+        default=None,
+        help="where the sides are installed and run, kept for a look at the "
+        "runs (default: a new temporary directory)",
+    )
+    parser.add_argument(
+        "--cwd",
+        type=Path,
+        default=Path.cwd(),
+        help="the directory the runs start in, where relative paths in the "
+        "configs resolve (default: the current directory)",
+    )
+    parser.add_argument(
+        "--fail-on",
+        choices=("any", "outcome"),
+        default="any",
+        help="what fails the exit code: any difference (default), or only "
+        "a verdict's (the case's, a condition's) and a case run by one side",
+    )
+    parser.add_argument("--position-tolerance-m", type=float, default=1e-3)
+    parser.add_argument("--speed-tolerance-mps", type=float, default=1e-3)
+    parser.add_argument("--time-tolerance-s", type=float, default=0.025)
+    parser.add_argument("--metric-tolerance", type=float, default=1e-6)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="seconds a side's run may take (default: no limit)",
+    )
+    parser.add_argument(
+        "--json", type=Path, default=None, help="write the report as JSON"
+    )
+    parser.add_argument(
+        "--markdown", type=Path, default=None, help="write the report as Markdown"
+    )
+    parser.add_argument(
+        "--show-same",
+        action="store_true",
+        help="list the cases that ran alike too",
+    )
+    return parser
+
+
+def _outcomes(report: DiffReport) -> str:
+    base = sum(1 for c in report.cases if c.base and c.base.outcome == "pass")
+    candidate = sum(
+        1 for c in report.cases if c.candidate and c.candidate.outcome == "pass"
+    )
+    ran_base = sum(1 for c in report.cases if c.base)
+    ran_candidate = sum(1 for c in report.cases if c.candidate)
+    return f"passed: base {base}/{ran_base}, candidate {candidate}/{ran_candidate}"
+
+
+def text_report(report: DiffReport, show_same: bool = False) -> str:
+    """The report as plain text."""
+    counts = report.counts()
+    lines = [
+        f"{counts['cases']} case(s): {counts['same']} alike, "
+        f"{counts['changed']} differ "
+        f"({counts['only_base']} only in base, "
+        f"{counts['only_candidate']} only in candidate); {_outcomes(report)}",
+    ]
+    for case in report.cases:
+        if case.same and not show_same:
+            continue
+        before = case.base.outcome if case.base else "-"
+        after = case.candidate.outcome if case.candidate else "-"
+        mark = "=" if case.same else "!"
+        lines.append(f"{mark} {case.label} [{before} -> {after}]  ({case.key})")
+        lines.extend(f"    {d.kind}: {d.detail}" for d in case.differences)
+    return "\n".join(lines) + "\n"
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def markdown_report(report: DiffReport, base: str, candidate: str) -> str:
+    """The report as Markdown."""
+    counts = report.counts()
+    lines = [
+        "# Scenario difftest",
+        "",
+        f"Base `{base}`, candidate `{candidate}`, on mini-carla.",
+        "",
+        f"- cases: {counts['cases']}",
+        f"- alike: {counts['same']}",
+        f"- differ: {counts['changed']} "
+        f"({counts['only_base']} only in base, "
+        f"{counts['only_candidate']} only in candidate)",
+        f"- {_outcomes(report)}",
+        "",
+    ]
+    if report.changed:
+        lines += ["| Case | Base | Candidate | Differences |", "|---|---|---|---|"]
+        for case in report.changed:
+            details = "<br>".join(
+                _cell(f"{d.kind}: {d.detail}") for d in case.differences
+            )
+            lines.append(
+                f"| {_cell(case.key)} | "
+                f"{case.base.outcome if case.base else '-'} | "
+                f"{case.candidate.outcome if case.candidate else '-'} | {details} |"
+            )
+    else:
+        lines.append("Every case ran alike.")
+    return "\n".join(lines) + "\n"
+
+
+def _json_report(
+    report: DiffReport, base: Side, candidate: Side, code: int, workdir: Path | None
+) -> str:
+    tol = report.tolerances
+    return json.dumps(
+        {
+            "base": base.spec,
+            "candidate": candidate.spec,
+            "exit_code": code,
+            "workdir": str(workdir) if workdir else None,
+            "tolerances": {
+                "position_m": tol.position_m,
+                "speed_mps": tol.speed_mps,
+                "time_s": tol.time_s,
+                "metric": tol.metric,
+            },
+            "counts": report.counts(),
+            "cases": [case.to_dict() for case in report.cases],
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
+
+
+def _write(path: Path, text: str, err: TextIO) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        print(f"{PROG}: cannot write {path}: {exc}", file=err)  # noqa: T201
+        return False
+    return True
+
+
+def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
+    args = _parser(PROG).parse_args(argv)
+    try:
+        base = parse_side("base", args.base)
+        candidate = parse_side("candidate", args.candidate)
+    except SideError as exc:
+        print(f"{PROG}: {exc}", file=err)  # noqa: T201
+        return 2
+    packages = base.is_package or candidate.is_package
+    if packages and not any(
+        o.lstrip("+").startswith("scenario=") for o in args.overrides
+    ):
+        print(  # noqa: T201
+            f"{PROG}: name the cases to run: a scenario=... override",
+            file=err,
+        )
+        return 2
+    workdir: Path | None = None
+    if packages:
+        workdir = (
+            args.workdir.resolve()
+            if args.workdir is not None
+            else Path(tempfile.mkdtemp(prefix="scenario-difftest-"))
+        )
+        workdir.mkdir(parents=True, exist_ok=True)
+    tolerances = Tolerances(
+        position_m=args.position_tolerance_m,
+        speed_mps=args.speed_tolerance_mps,
+        time_s=args.time_tolerance_s,
+        metric=args.metric_tolerance,
+    )
+    try:
+        sets = []
+        for side in (base, candidate):
+            if side.is_package:
+                assert workdir is not None
+                print(f"{PROG}: running {side.name} ({side.spec})", file=err)  # noqa: T201
+            runs = run_side(
+                side, list(args.overrides), workdir or Path("."), args.cwd, args.timeout
+            )
+            sets.append(load_runs(runs))
+    except (SideError, RunsError) as exc:
+        print(f"{PROG}: {exc}", file=err)  # noqa: T201
+        return 2
+    for side, cases in zip((base, candidate), sets):
+        if not any(case.outcome in ("pass", "fail") for case in cases):
+            # Alike, perhaps, but nothing ran: a side whose package does not
+            # import errs on every case, and two such sides compare alike.
+            print(  # noqa: T201
+                f"{PROG}: warning: no case of {side.name} reached a verdict "
+                f"(each raised, or left no result)"
+                + (
+                    f": see {workdir / (side.name + '.log')}"
+                    if side.is_package and workdir
+                    else ""
+                ),
+                file=err,
+            )
+    report = compare_runs(sets[0], sets[1], tolerances)
+    kinds = None if args.fail_on == "any" else OUTCOME_KINDS
+    code = 1 if report.failing(kinds) else 0
+    out.write(text_report(report, show_same=args.show_same))
+    if workdir is not None:
+        print(f"{PROG}: runs and logs in {workdir}", file=err)  # noqa: T201
+    written = True
+    if args.markdown is not None:
+        written &= _write(
+            args.markdown, markdown_report(report, base.spec, candidate.spec), err
+        )
+    if args.json is not None:
+        written &= _write(
+            args.json,
+            _json_report(report, base, candidate, code if written else 2, workdir),
+            err,
+        )
+    return code if written else 2
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """The ``scenario-difftest`` command."""
+    try:
+        return _main(argv, sys.stdout, sys.stderr)
+    except KeyboardInterrupt:
+        print(f"{PROG}: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -16,6 +16,7 @@ The package provides these CLI commands:
 | [`scenario-slurm`](slurm.md#following-collecting-resubmitting) | argparse | Follow, collect, resubmit or cancel a batch run as SLURM array jobs (`launcher=slurm`) |
 | [`scenario-flyte`](flyte.md#scenario-flyte) | argparse | List, run, collect or resubmit the tasks of a batch prepared for a Flyte workflow (`launcher=flyte`) |
 | [`scenario-gate`](gate.md#judging-scenario-gate) | argparse | Judge logical scenarios' gates (runs, success rate, coverage, trajectory consistency) from their runs' gate records, or compare a baseline's runs with a candidate's for regressions |
+| [`scenario-difftest`](difftest.md) | argparse | Run the same cases with two versions of a scenario package on mini-carla and compare their runs case by case (verdicts, trajectories, timing, collisions, metrics) |
 | [`scenario-odd`](odd.md#checking-an-odd) | argparse | Check an ODD and show its buckets; `scenario-odd route` checks scenarios' planned routes against it on the Lanelet2 map |
 | [`scenario-coverage`](coverage.md) | argparse | Merge the coverage files of scenario runs into an ODD/scenario coverage report |
 | [`detect-no-3d-model`](#detect-no-3d-model-3d-model-detection) | argparse | Detect lanelets without a matching 3D ground model in CARLA |
