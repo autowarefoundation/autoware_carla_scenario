@@ -802,7 +802,10 @@ log says why, once each time the entity becomes mesoscopic. The parts that are t
   through. Nobody overtakes within a road: a vehicle is held a jam spacing
   behind the one `lanes` places ahead of it in the queue, so a faster one
   catches a slower one up and follows it at its speed, and drives on from
-  there once that one leaves the model (#2928). A vehicle moved in stays at
+  there once that one leaves the model or its road (#2928, #3188) -- so on a
+  road slower than a jam spacing per headway (5 m/s by default) a queue clears
+  at the pace its vehicles drive up, slower than one per headway per lane,
+  which is only the most. A vehicle moved in stays at
   its own offset, and one moved in or taken out moves none of the others
   back: one now held behind a vehicle that is behind it waits where it is
   until there is room, and one released where it was held goes no faster
