@@ -1360,7 +1360,10 @@ road. Its `crosses: yes` (`no`) needs that same path's centreline -- the
 lanelet before the junction, its junction lanelets, the one after, each the
 straightest, as a crossing pose walks it -- to cross (not to cross) the
 ego's way: the centrelines of the ego's junction lanelets and of the lanelets
-it enters from and leaves onto. "From the opposite, straight" is not always
+it enters from and leaves onto. A path from the ego's own entry lanelet
+(`same`, another turn) forks off the ego's way: the lane they share and the
+stretch they run on together from there are no crossing, so such a path
+crosses only where it later meets the ego's way again (#3179). "From the opposite, straight" is not always
 a path that crosses a left turn: on a junction whose oncoming lanes split,
 the conflicting oncoming path may be another one, and the straight one stays
 clear of the ego's turn. `origin=cross` and a `cross:K:...` anchor on a path

@@ -23,7 +23,12 @@ from ..trajectory.relative_lane import (
     _point_at,
     advance_along_lane,
 )
-from .geometry import MapFeatures, _project_on_segment, _segment_intersection
+from .geometry import (
+    MapFeatures,
+    _project_on_segment,
+    _segment_intersection,
+    shared_lead,
+)
 from .model import RouteMatch
 
 if TYPE_CHECKING:
@@ -234,6 +239,7 @@ class RouteFrame:
         self,
         points: list[tuple[float, float]],
         within: Optional[tuple[float, float]] = None,
+        fork: bool = False,
     ) -> Optional[tuple[float, float]]:
         """``(route s, distance along points)`` where the reference line first
         crosses the polyline *points* (map frame) going along the route, or
@@ -242,6 +248,11 @@ class RouteFrame:
         *within* (route s from, to) holds the search to that stretch of the
         route -- a junction's own (:meth:`junction_stretch`) where the route
         passes it twice; ``None``, the whole line.
+
+        *fork*: *points* forks off the reference line (a path from the
+        ego's own lane, which is left out of it): the stretch they share
+        from its start (:func:`~.geometry.shared_lead`), where they touch
+        without crossing, is no crossing (#3179).
         """
         best: Optional[tuple[float, float]] = None
         lo = -math.inf
@@ -257,6 +268,11 @@ class RouteFrame:
                 )
             )
         first, stop = self._segments(within)
+        lead = (
+            shared_lead(points, self._xs[first : stop + 1], self._ys[first : stop + 1])
+            if fork
+            else -1
+        )
         for i in range(first, stop):
             p0 = (self._xs[i], self._ys[i])
             p1 = (self._xs[i + 1], self._ys[i + 1])
@@ -266,6 +282,8 @@ class RouteFrame:
                     continue
                 fractions: tuple[float, float] = found
                 a, b = fractions
+                if j < lead or (j == lead and b <= 1e-9):
+                    continue  # on the stretch the path shares with the line
                 s = self._arc[i] + a * (self._arc[i + 1] - self._arc[i])
                 if s < lo or s > hi:
                     continue
