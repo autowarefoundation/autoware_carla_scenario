@@ -96,6 +96,14 @@ def recording_of_scene(scene: Any, source: str) -> Recording:
         sequence = scene.annotations
         available = _numeric(sequence.available, source, "annotations.available")
         batch_ns = _numeric(sequence.timestamps_ns, source, "annotations.timestamps_ns")
+        # One per row, as the box offsets are checked: numpy's IndexError
+        # otherwise (#3191).
+        for name, column in (("available", available), ("timestamps_ns", batch_ns)):
+            if column is not None and column.shape != (rows,):
+                raise ValueError(
+                    f"{source}: annotations.{name} must have {rows} entries, "
+                    f"not shape {column.shape}"
+                )
         values = sequence.values
         for group, offsets_field in (
             ("boxes", "box_offsets"),

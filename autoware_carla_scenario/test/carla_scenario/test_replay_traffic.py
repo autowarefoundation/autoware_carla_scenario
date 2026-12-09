@@ -202,6 +202,38 @@ def test_a_t4_scene_is_its_annotated_road_users(tmp_path: Path) -> None:
     np.testing.assert_allclose(speed, 20.0)  # a metre a tick of 50 ms
 
 
+@pytest.mark.parametrize("column", ["available", "timestamps_ns"])
+def test_a_t4_scene_with_a_short_annotation_column_is_refused(
+    tmp_path: Path, column: str
+) -> None:
+    """A ValueError, as for a bad recording, not numpy's IndexError (#3191)."""
+    from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
+    from autoware_carla_scenario.t4_scene.convert import _array
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        CAR,
+        *[
+            _tick(100 + i, _state(1, 0.5 * i, 0.0), _state(2, 5.0 + i, 1.0))
+            for i in range(4)
+        ],
+    )
+    path, _ = write_t4_scene(log, tmp_path / "out", with_map=False)
+    scene = t4_scene_pb2.T4Scene.FromString(path.read_bytes())
+    if column == "available":
+        scene.annotations.available.CopyFrom(_array(np.ones(1, bool), "?"))
+    else:
+        scene.annotations.timestamps_ns.CopyFrom(_array(np.zeros(1, np.int64), "i8"))
+    bad = tmp_path / "bad.t4scene.pb"
+    bad.write_bytes(scene.SerializeToString())
+    with pytest.raises(
+        ValueError,
+        match=f"annotations.{column} must have [0-9]+ entries, not shape \\(1,\\)",
+    ):
+        load_recording(bad)
+
+
 # -- where a track is ------------------------------------------------------------
 
 
@@ -242,6 +274,23 @@ def test_a_track_is_not_shown_across_a_gap_or_past_its_ends() -> None:
     last = track.pose_at(2.14, max_gap_s=1.0, hold_s=0.05)
     assert last is not None and last.x == 3.0 and last.vx == 0.0
     assert track.pose_at(-0.06, max_gap_s=1.0, hold_s=0.05) is None
+
+
+def test_a_sample_between_two_gaps_is_shown_for_about_its_frame() -> None:
+    """Held on either side of a gap as at a track's ends, so a road user seen
+    once between two gaps shows on the ticks around it, which never land on
+    its sample's time exactly (#3190)."""
+    track = _track([0.0, 2.0, 4.0], [0.0, 2.0, 4.0])
+    for t in (1.76, 1.95, 2.0, 2.05, 2.24):
+        pose = track.pose_at(t, max_gap_s=1.0, hold_s=0.25)
+        assert pose is not None and pose.x == 2.0
+        assert (pose.vx, pose.yaw_rate) == (0.0, 0.0)
+    for t in (1.7, 2.3, 1.0, 3.0):
+        assert track.pose_at(t, max_gap_s=1.0, hold_s=0.25) is None
+    # After a gap, it moves on towards the next sample, as at its first.
+    moving = _track([0.0, 2.0, 2.5], [0.0, 2.0, 7.0])
+    pose = moving.pose_at(1.9, max_gap_s=1.0, hold_s=0.25)
+    assert pose is not None and pose.x == 2.0 and pose.vx == pytest.approx(10.0)
 
 
 def test_a_track_moves_on_from_its_first_sample() -> None:

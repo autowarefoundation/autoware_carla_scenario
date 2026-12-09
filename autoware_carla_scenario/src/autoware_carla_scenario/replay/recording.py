@@ -10,9 +10,10 @@ this module knows no format, and no CARLA: it is numpy alone.
 Between two samples a track is interpolated -- its centre linearly, its
 heading the short way round -- unless they are farther apart than the gap
 the replay allows (``max_gap_s``): the road user was not seen in between,
-so it is not shown.  Before its first sample and after its last a track is
-held for half the recording's sample interval (:attr:`Recording.step_s`), so
-a road user seen on one frame alone is shown for about that frame.
+so it is not shown.  Before its first sample and after its last -- and on
+either side of such a gap -- a track is held for half the recording's sample
+interval (:attr:`Recording.step_s`), so a road user seen on one frame alone
+is shown for about that frame.
 """
 
 from __future__ import annotations
@@ -115,7 +116,8 @@ class RecordedTrack:
     ) -> Optional[RecordedPose]:
         """Where the track is at recording time *t*, or ``None`` where it is
         not: before its first sample or after its last by more than *hold_s*,
-        or between two samples more than *max_gap_s* apart."""
+        or between two samples more than *max_gap_s* apart by more than
+        *hold_s* from both."""
         times = self.times_s
         if t < times[0] - hold_s or t > times[-1] + hold_s:
             return None
@@ -129,6 +131,12 @@ class RecordedTrack:
         t0, t1 = float(times[i]), float(times[i + 1])
         dt = t1 - t0
         if dt > max_gap_s:
+            # Not seen in between: held at either side of the gap as at the
+            # track's ends, so a sample between two gaps shows too (#3190).
+            if t - t0 <= hold_s:
+                return self._sample(i)
+            if t1 - t <= hold_s:
+                return self._sample(i + 1, self._rates(i + 1, max_gap_s))
             return None
         a = (t - t0) / dt
         c0, c1 = self.centres[i], self.centres[i + 1]
