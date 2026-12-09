@@ -237,9 +237,28 @@ def test_a_track_is_not_shown_across_a_gap_or_past_its_ends() -> None:
     assert track.pose_at(2.05, max_gap_s=1.0, hold_s=0.05) is not None
     # Held for hold_s at either end, at the end sample.
     held = track.pose_at(-0.04, max_gap_s=1.0, hold_s=0.05)
-    assert held is not None and held.x == 0.0 and held.vx == 0.0
-    assert track.pose_at(-0.06, max_gap_s=1.0, hold_s=0.05) is None
+    assert held is not None and held.x == 0.0
     assert track.pose_at(2.16, max_gap_s=1.0, hold_s=0.05) is None
+    last = track.pose_at(2.14, max_gap_s=1.0, hold_s=0.05)
+    assert last is not None and last.x == 3.0 and last.vx == 0.0
+    assert track.pose_at(-0.06, max_gap_s=1.0, hold_s=0.05) is None
+
+
+def test_a_track_moves_on_from_its_first_sample() -> None:
+    """At and before its first sample a track already has the velocity
+    towards its second, so the tick it is placed on does not hold it still."""
+    track = _track([1.0, 1.1, 1.2], [0.0, 1.0, 2.5], [0.0, 0.1, 0.1])
+    for t in (0.96, 1.0):
+        pose = track.pose_at(t, max_gap_s=1.0, hold_s=0.05)
+        assert pose is not None and pose.x == 0.0
+        assert (pose.vx, pose.yaw_rate) == pytest.approx((10.0, 1.0))
+
+
+def test_a_first_sample_alone_or_before_a_gap_is_still() -> None:
+    gap = _track([0.0, 2.0], [0.0, 2.0]).pose_at(0.0, max_gap_s=1.0, hold_s=0.05)
+    assert gap is not None and (gap.vx, gap.yaw_rate) == (0.0, 0.0)
+    alone = _track([0.0], [5.0]).pose_at(0.0, max_gap_s=1.0, hold_s=0.05)
+    assert alone is not None and (alone.x, alone.vx) == (5.0, 0.0)
 
 
 # -- the action, against a fake world ----------------------------------------------
@@ -386,6 +405,19 @@ def test_the_vehicles_are_placed_where_the_recording_has_them(
     assert car.velocity.x == pytest.approx(10.0)
     spawns = action.take_spawns()
     assert spawns == [(car.role, car.id)] and action.take_spawns() == []
+
+
+def test_a_road_user_moves_from_the_first_tick(
+    dataset: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    """Placed at the recording's first sample, a moving car is already given
+    its speed: held still, it would fall a tick behind the recording."""
+    world = _World()
+    action = ReplayTrafficAction(dataset)
+    _run(action, world, 1)
+    (car,) = world.alive.values()
+    assert car.transform.location.x == pytest.approx(10.0 - 1000.0 - 0.1)
+    assert car.velocity.x == pytest.approx(10.0)
 
 
 def test_the_replay_ends_with_the_recording(
