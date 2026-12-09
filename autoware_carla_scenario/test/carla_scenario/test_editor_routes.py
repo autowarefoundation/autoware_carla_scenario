@@ -4805,6 +4805,92 @@ class TestTheJunctionEditor:
         assert "There is already a signal group called &#39;ew&#39;" in response.text
         assert self._map(store, draft_id).model_dump() == before
 
+    def test_renaming_onto_a_name_a_phase_already_sets_is_refused(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """The carry would leave the phase setting one group twice (#3160).
+
+        ``south`` is not declared, so the taken-name check let it through, and
+        the next edit of the phase kept only one of the two colours.
+        """
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(store, draft_id, ns="green", south="yellow")
+        before = self._map(store, draft_id).model_dump()
+
+        response = client.post(
+            f"/draft/{draft_id}/signal-group/0",
+            data={"name": "south", "lanelet2_regulatory_element_ids": "1330"},
+        )
+
+        assert (
+            "Phase &#39;phase_1&#39; of &#39;junction_1&#39; already sets signal "
+            "group &#39;south&#39;; renaming &#39;ns&#39; to it would set it twice."
+        ) in response.text
+        assert self._map(store, draft_id).model_dump() == before
+
+    def test_renaming_onto_a_name_only_phases_use_declares_it(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A phase that does not set the old name has nothing to double.
+
+        Renaming a fresh group onto a name the phases already use is how that
+        group gets declared, so it must stay allowed, and its colour with it.
+        """
+        self._groups(client, draft_id, "ns", "ew")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        self._phase_states_spelled(store, draft_id, ns="green", south="yellow")
+
+        client.post(
+            f"/draft/{draft_id}/signal-group/1",
+            data={"name": "south", "lanelet2_regulatory_element_ids": "1331"},
+        )
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "9"},
+        )
+
+        signal_map = self._map(store, draft_id)
+        assert [g.name for g in signal_map.signal_groups] == ["ns", "south"]
+        phase = signal_map.traffic_signal_controllers[0].phases[0]
+        assert [(s.group, s.state) for s in phase.states] == [
+            ("ns", "green"),
+            ("south", "yellow"),
+        ]
+
+    def test_a_hand_written_doubled_state_survives_the_phase_form(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """A declared group set twice is the validator's to report (#3160).
+
+        The form shows the last of the two, so that is the one it sets; the
+        other is kept ahead of it rather than merged away unseen.
+        """
+        from autoware_carla_scenario.authoring.models import SignalStateRef
+
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        draft = _draft(store, draft_id)
+        phase = draft.document.map.traffic_signal_controllers[0].phases[0]
+        phase.states = [
+            SignalStateRef(group="ns", state="green"),
+            SignalStateRef(group="ns", state="yellow"),
+        ]
+        store.save(draft)
+
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0",
+            data={"name": "phase_1", "duration_seconds": "9", "state_ns": "red"},
+        )
+
+        phase = self._map(store, draft_id).traffic_signal_controllers[0].phases[0]
+        assert [(s.group, s.state) for s in phase.states] == [
+            ("ns", "green"),
+            ("ns", "red"),
+        ]
+        ns = self._colour_select(client, draft_id, "ns")
+        assert re.search(r'<option value="red"\s+selected>', ns)
+
     def test_renaming_a_group_to_its_own_name_is_no_rename(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:

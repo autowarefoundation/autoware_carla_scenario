@@ -974,6 +974,7 @@ class EditorService:
                     other is not group and other.name == old_name
                     for other in document.map.signal_groups
                 ):
+                    _refuse_doubled_phase_state(document, old_name, new_name)
                     self._rename_signal_group(document, old_name, new_name)
                 group.name = new_name
         if "lanelet2_regulatory_element_ids" in form:
@@ -1223,6 +1224,16 @@ class EditorService:
             if not state.group or state.group not in declared
         ]
         by_group = {state.group: state for state in phase.states if state.group}
+        # A declared group set twice (written by hand: the editor refuses the
+        # rename that would do it, #3160) is shown by its last state, as
+        # ``by_group`` reads it.  The earlier ones are kept, ahead of the
+        # rebuilt states so the shown one stays last, for the validator to
+        # report rather than merged away unseen.
+        doubled = [
+            state
+            for state in phase.states
+            if state.group in declared and by_group[state.group] is not state
+        ]
         rebuilt: list[Any] = []
         for group in document.map.signal_groups:
             key = f"state_{group.name}"
@@ -1232,7 +1243,7 @@ class EditorService:
                 existing = by_group.get(group.name)
                 colour = existing.state if existing is not None else "red"
             rebuilt.append(SignalStateRef(group=group.name, state=colour))
-        phase.states = rebuilt + kept
+        phase.states = doubled + rebuilt + kept
 
     def delete_signal_phase(
         self, document: ScenarioDocument, index: int, phase_index: int
@@ -2168,6 +2179,29 @@ def _refuse_taken_name(what: str, name: str, rows: "Sequence[Any]", row: Any) ->
     """
     if any(other is not row and (other.name or "").strip() == name for other in rows):
         raise EditorError(f"There is already a {what} called {name!r}.")
+
+
+def _refuse_doubled_phase_state(document: ScenarioDocument, old: str, new: str) -> None:
+    """Raise when renaming group *old* to *new* would set a group twice in a phase.
+
+    A rename carries into every phase state naming *old*, so a phase that
+    already sets *new* -- a group the map does not declare (yet) -- would end
+    up with two states for it, and the next edit of that phase could keep
+    only one (#3160).  A phase that sets only *new* is fine: renaming onto it
+    is how a group the phases already use gets declared.
+
+    Raises:
+        EditorError: If some phase holds a state for both names.
+    """
+    for controller in document.map.traffic_signal_controllers:
+        for phase in controller.phases:
+            groups = {state.group for state in phase.states}
+            if old in groups and new in groups:
+                raise EditorError(
+                    f"Phase {phase.name!r} of {controller.name!r} already sets "
+                    f"signal group {new!r}; renaming {old!r} to it would set it "
+                    "twice."
+                )
 
 
 def _fill_phase_states(document: ScenarioDocument, phase: Any) -> None:
