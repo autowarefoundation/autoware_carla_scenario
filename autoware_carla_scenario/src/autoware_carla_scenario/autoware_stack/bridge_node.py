@@ -379,14 +379,18 @@ def _seconds_parameter(
 ) -> float:
     """*parameters*' *name* as seconds; *default* when it is not set.
 
-    A value that is not a finite number (a boolean, a string, a NaN), which
+    A value that is not a finite number (a boolean, a string, a NaN, an int
+    past the largest float), which
     :func:`bridge_ros_args` refuses, reads as the default: its error says what
     is wrong with it.
     """
     value = parameters.get(name)
     if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
-    seconds = float(value)
+    try:
+        seconds = float(value)
+    except OverflowError:  # An int no float can hold (#3256).
+        return default
     return seconds if math.isfinite(seconds) else default
 
 

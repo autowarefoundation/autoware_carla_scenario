@@ -3898,7 +3898,7 @@ def test_a_double_parameter_past_the_largest_float_is_refused_naming_it(
         bridge_ros_args("h:1", {name: 10**400})
 
 
-@pytest.mark.parametrize("value", ["60", True, float("nan")])
+@pytest.mark.parametrize("value", ["60", True, float("nan"), 10**400])
 def test_a_seconds_parameter_bridge_ros_args_refuses_reads_as_the_default(
     value: object,
 ) -> None:

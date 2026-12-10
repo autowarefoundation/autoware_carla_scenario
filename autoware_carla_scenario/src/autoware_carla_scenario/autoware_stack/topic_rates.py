@@ -219,8 +219,12 @@ def _hz(entry: Any, *keys: str) -> Optional[float]:
         value = entry.get(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
-        if math.isfinite(value):
-            total += float(value)
+        try:
+            rate = float(value)
+        except OverflowError:  # An int no float can hold (#3256).
+            continue
+        if math.isfinite(rate):
+            total += rate
             seen = True
     return total if seen else None
 
