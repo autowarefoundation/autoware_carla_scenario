@@ -1535,6 +1535,11 @@ def test_the_command_names_the_tolerance_flag_it_refuses(
         ("export", "--current-index", "-1"),
         ("pack", "--rollouts", "0"),
         ("pack", "--shards", "0"),
+        # Past an int32, refused up front too, not once per log (#3279).
+        ("export", "--steps", "2147483648"),
+        ("export", "--current-index", str(10**400)),
+        ("pack", "--rollouts", "2147483648"),
+        ("pack", "--shards", "2147483648"),
     ],
 )
 def test_the_command_names_the_count_flag_it_refuses(
@@ -1557,7 +1562,7 @@ def test_the_command_names_the_count_flag_it_refuses(
         main(argv)
     assert exited.value.code == 2
     err = capsys.readouterr().err
-    assert err.count(f"{flag} must be a whole number >= ") == 1
+    assert err.count(f"{flag} must be a whole number from ") == 1
     assert f"not {int(value)}" in err
     assert not (tmp_path / "s").exists()
 

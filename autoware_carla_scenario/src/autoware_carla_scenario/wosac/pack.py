@@ -287,7 +287,7 @@ def _tolerance(name: str, value: float) -> float:
     try:
         return float(value)
     except OverflowError:
-        check_tolerance(name, value)
+        check_tolerance(name, value)  # raises, naming *name*
         raise
 
 
