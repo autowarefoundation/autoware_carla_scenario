@@ -316,6 +316,16 @@ def test_load_config_refuses_an_exponent_yaml_11_reads_as_text(
     path.write_text(path.read_text().replace("1e-3", "1.0e-3"), encoding="utf-8")
     [device] = load_config(path).devices
     assert device.inputs[0].command["brake"].constant == 0.001
+    # Tagged text stays text, as quoted text does; an anchor alone does not
+    # make it text.
+    template = path.read_text().replace("1.0e-3", "BRAKE")
+    for written in ("!!str 1e-3", "&b !!str 1e-3", '"1e-3"', "!!str &b 1e-3"):
+        path.write_text(template.replace("BRAKE", written), encoding="utf-8")
+        [device] = load_config(path).devices
+        assert device.inputs[0].command["brake"].field == "1e-3", written
+    path.write_text(template.replace("BRAKE", "&b 1e-3"), encoding="utf-8")
+    with pytest.raises(HilsConfigError, match="text, not a number"):
+        load_config(path)
 
 
 def test_load_config_refuses_a_yaml11_key(tmp_path: Path) -> None:

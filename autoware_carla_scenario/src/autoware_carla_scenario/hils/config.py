@@ -90,6 +90,7 @@ from .yaml11 import YAML_BOOL as _YAML_BOOL  # noqa: F401 - re-exported
 from .yaml11 import YAML_FLOAT as _YAML_FLOAT  # noqa: F401 - re-exported
 from .yaml11 import YAML_INT as _YAML_INT  # noqa: F401 - re-exported
 from .yaml11 import yaml11_reading as _yaml11_reading
+from .yaml11 import YAML_STR as _YAML_STR
 
 logger = logging.getLogger(__name__)
 
@@ -1141,6 +1142,8 @@ def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
     def check(scalar: Any, where: str) -> None:
         if scalar.style is not None:  # quoted, a block scalar, or flow text
             return
+        if scalar.tag == _YAML_STR and _tagged(scalar):
+            return  # `!!str 1e-3`: text, as written (#3263)
         reading = _yaml11_reading(scalar.tag, scalar.value)
         if reading is not None:
             mark = scalar.start_mark
@@ -1169,3 +1172,15 @@ def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
                     walk(child, where)
 
     walk(node, "")
+
+
+def _tagged(scalar: Any) -> bool:
+    """Whether the plain *scalar* was given its tag in the file (``!!str``)
+    rather than resolved from its text: what it was written as, from its
+    start (a tag or an anchor) to its value, holds a ``!``."""
+    mark = scalar.start_mark
+    buffer = getattr(mark, "buffer", None)
+    if not isinstance(buffer, str):
+        return False
+    written = buffer[mark.index : scalar.end_mark.index]
+    return "!" in written[: max(len(written) - len(scalar.value), 0)]
