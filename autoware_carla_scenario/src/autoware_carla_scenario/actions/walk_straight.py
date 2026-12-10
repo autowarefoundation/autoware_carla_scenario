@@ -12,7 +12,7 @@ from ..action_state import ActionState
 from ..constants import tick_seconds_or_fixed
 from ..conditions.base import BaseCondition, ScenarioResult
 from ..coordinate.map_manager import run_carla_map
-from ..entity._walker_ai import BACK_STALL_S, back_progress
+from ..entity._walker_ai import BACK_STALL_S, back_progress, time_reached
 from ..entity.pedestrian_entity import (
     DEFAULT_WALKING_SPEED_MPS,
     PedestrianEntity,
@@ -470,7 +470,8 @@ class WalkStraightAction(BaseAction):
             )
             self._back_nearest_m = nearest
             self._back_stalled_s = stalled_s
-            if stalled_s < BACK_STALL_S:
+            # As the walker AI's turn-back does, within 1e-9 s (#3231).
+            if not time_reached(stalled_s, BACK_STALL_S):
                 return
             walker.walk_straight(0.0)
             logger.info(
