@@ -234,6 +234,25 @@ def _check_numbers(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error(f"--timeout must be a number > 0, not {args.timeout:g}")
 
 
+def _replaced_side(workdir: Path, sides: tuple[Side, ...]) -> str | None:
+    """Why a side cannot be run with *workdir*, if it cannot: a package side
+    replaces ``{workdir}/{side}`` before it runs, so a side whose directory
+    is in there (an earlier difftest's runs, its exported source) would be
+    deleted before it is read (#3272)."""
+    for package in sides:
+        if not package.is_package:
+            continue
+        root = (workdir / package.name).resolve()
+        for side in sides:
+            path = side.path.resolve()
+            if path == root or root in path.parents:
+                return (
+                    f"{side.name}: {side.spec} is under {root}, which running "
+                    f"{package.name} replaces: choose another --workdir"
+                )
+    return None
+
+
 def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
     parser = _parser(PROG)
     args = parser.parse_args(argv)
@@ -264,6 +283,10 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
             workdir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             print(f"{PROG}: --workdir {workdir}: {exc}", file=err)  # noqa: T201
+            return 2
+        replaced = _replaced_side(workdir, (base, candidate))
+        if replaced is not None:
+            print(f"{PROG}: {replaced}", file=err)  # noqa: T201
             return 2
         if not args.cwd.is_dir():
             # Checked before a side is installed, not when the run starts.

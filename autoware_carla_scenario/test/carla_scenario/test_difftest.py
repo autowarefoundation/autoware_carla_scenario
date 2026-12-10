@@ -480,6 +480,27 @@ def test_a_workdir_or_cwd_that_cannot_be_used_is_an_exit_2(
     assert not (workdir / "base").exists()  # refused before the install
 
 
+@pytest.mark.parametrize("inside", ["candidate/runs", "candidate"])
+def test_a_side_the_workdir_would_replace_is_refused_not_deleted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], inside: str
+) -> None:
+    """#3272: a package side replaces ``{workdir}/{side}`` before it runs, so
+    an earlier difftest's runs kept there were deleted before they were
+    read."""
+    workdir = tmp_path / "wd"
+    runs = _multirun(workdir / inside, {1: _XS})
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    code = cli.main([str(runs), str(package), "scenario=x", "--workdir", str(workdir)])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert f"base: {runs} is under {(workdir / 'candidate').resolve()}" in err
+    assert "choose another --workdir" in err
+    assert any(runs.iterdir())  # the runs kept
+    assert not (workdir / "candidate" / "site").exists()  # nothing installed
+
+
 # --- sides --------------------------------------------------------------------
 
 
