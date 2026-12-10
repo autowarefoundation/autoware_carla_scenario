@@ -2616,6 +2616,52 @@ def test_waiting_for_another_request_spends_none_of_the_timeout(
         worker.close()
 
 
+#: A worker that answers each ``evaluate`` with the ego's x, so that an answer
+#: read for the wrong request shows.
+_ANSWERS_ITS_EGO = textwrap.dedent(
+    """
+    import json, sys
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        if request["op"] == "close":
+            break
+        if request["op"] == "init":
+            answer = {"ok": True, "measures": ["crime_ttc_s"]}
+        else:
+            x = float(request["ego"]["x"])
+            answer = {"ok": True, "values": {"crime_ttc_s": x}, "errors": {}}
+        sys.stdout.write(json.dumps(answer) + "\\n")
+        sys.stdout.flush()
+    """
+)
+
+
+def test_a_timeout_that_is_not_a_number_sends_nothing(tmp_path: Path) -> None:
+    """An infinite timeout waits as None does; a NaN or a boolean is refused
+    before the request is sent, so no answer is left for the next request to
+    read (#3205)."""
+    script = tmp_path / "worker.py"
+    script.write_text(_ANSWERS_ITS_EGO)
+    worker = cr_worker.CommonRoadWorker(
+        [sys.executable, str(script)], tmp_path / "map.xml", timeout=30
+    )
+    try:
+        assert worker.evaluate([CRIME_TTC_S], {"x": 1.0}, [], timeout=math.inf) == (
+            {CRIME_TTC_S: 1.0},
+            {},
+        )
+        for bad in (math.nan, True):
+            with pytest.raises(cr_worker.CommonRoadWorkerError, match="timeout"):
+                worker.evaluate([CRIME_TTC_S], {"x": 2.0}, [], timeout=bad)
+        assert worker.evaluate([CRIME_TTC_S], {"x": 3.0}, [], timeout=10.0) == (
+            {CRIME_TTC_S: 3.0},
+            {},
+        )
+    finally:
+        worker.close()
+
+
 def test_a_timeout_longer_than_poll_waits_at_once_is_fine(
     opendrive: str, tmp_path: Path
 ) -> None:

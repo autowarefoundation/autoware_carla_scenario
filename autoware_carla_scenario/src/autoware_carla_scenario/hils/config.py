@@ -804,6 +804,12 @@ def _step(
             isinstance(frame_id, bool) or not isinstance(frame_id, int)
         ):
             raise HilsConfigError(f"{where}.id: expected an integer")
+        # What hilspy.Message takes (a u32): another fails at run time (#3206).
+        if frame_id is not None and not 0 <= frame_id <= 0xFFFFFFFF:
+            raise HilsConfigError(
+                f"{where}.id: expected a frame id from 0 to 0xFFFFFFFF, "
+                f"got {_shown(frame_id)}"
+            )
         return StepSpec(kind="send", device=device, data=data, frame_id=frame_id)
     name = _text(name, f"{where}.name", number=True)
     fields = {

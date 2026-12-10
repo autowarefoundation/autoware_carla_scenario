@@ -2400,6 +2400,32 @@ def test_raw_data_with_fields_is_refused(dbc: Path, fields: Any) -> None:
     )
 
 
+@pytest.mark.parametrize("frame_id", [-1, 0x100000000, 2**70])
+def test_a_raw_send_s_id_must_be_a_frame_id(dbc: Path, frame_id: int) -> None:
+    """hilspy.Message takes a u32: another id failed every scenario at run
+    time instead of at load (#3206)."""
+    document = _hils_config("mem://x", dbc)
+    document["lifecycle"]["scenario_start"] = [
+        {"send": "can", "id": frame_id, "data": "DE AD"}
+    ]
+    with pytest.raises(
+        HilsConfigError,
+        match=r"lifecycle\.scenario_start\[0\]\.id: expected a frame id from 0",
+    ):
+        parse_config(document)
+
+
+def test_a_raw_send_takes_the_whole_u32_range(dbc: Path) -> None:
+    document = _hils_config("mem://x", dbc)
+    document["lifecycle"]["shutdown"] = [
+        {"send": "can", "id": frame_id, "data": "DE AD"} for frame_id in (0, 0xFFFFFFFF)
+    ]
+    assert [s.frame_id for s in parse_config(document).steps("shutdown")] == [
+        0,
+        0xFFFFFFFF,
+    ]
+
+
 @pytest.mark.parametrize("extra", [{}, {"fields": None}])
 def test_a_raw_send_and_a_named_send_still_parse(
     dbc: Path, extra: dict[str, Any]

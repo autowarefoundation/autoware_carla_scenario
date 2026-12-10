@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import select
 import signal
@@ -189,11 +190,26 @@ class CommonRoadWorker:
                 its output and not exited in time (#2774).
 
         Raises:
-            CommonRoadWorkerError: *request* is not JSON-serializable
-                (nothing is sent), the worker is gone, answered out of
-                protocol (a line that is not a JSON object), answered not
-                ok, or did not answer within *timeout*.
+            CommonRoadWorkerError: *request* is not JSON-serializable, or
+                *timeout* is not a number (nothing is sent), the worker is
+                gone, answered out of protocol (a line that is not a JSON
+                object), answered not ok, or did not answer within
+                *timeout*.
         """
+        # Checked before anything is sent: a request whose answer is never
+        # read would answer the next one (#3205).  An infinite timeout waits
+        # as long as it takes, as None does.
+        if timeout is not None:
+            if (
+                isinstance(timeout, bool)
+                or not isinstance(timeout, (int, float))
+                or math.isnan(timeout)
+            ):
+                raise CommonRoadWorkerError(
+                    f"timeout must be a number of seconds or None, got {timeout!r}"
+                )
+            if math.isinf(timeout) and timeout > 0:
+                timeout = None
         try:
             encoded = json.dumps(request) + "\n"
         except (TypeError, ValueError) as exc:
