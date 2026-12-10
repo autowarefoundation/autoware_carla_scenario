@@ -931,12 +931,27 @@ class RelationSolver:
                 bounds.append(env[key] >= z3.RealVal(_exact(distribution.low)))
             if math.isfinite(distribution.high):
                 bounds.append(env[key] <= z3.RealVal(_exact(distribution.high)))
+        # A relation of the case's values alone is decided as Python decides
+        # it (Relation.holds, as the tags and the editor do): in Z3's exact
+        # arithmetic on the floats' binary values, `36 / 3.6 >= 10` failed
+        # and the case was dropped (#3243).
+        decided = {
+            i: z3.BoolVal(r.holds(constants))
+            for i, r in enumerate(self.relations)
+            if r.keys <= constants.keys()
+        }
         case = _Case(
             constants=constants,
             env=env,
-            formulas=[_z3_formula(z3, r.formula, env) for r in self.relations],
+            formulas=[
+                decided[i] if i in decided else _z3_formula(z3, r.formula, env)
+                for i, r in enumerate(self.relations)
+            ],
             relaxed=[
-                _z3_formula(z3, r.formula, env, relax=True) for r in self.relations
+                decided[i]
+                if i in decided
+                else _z3_formula(z3, r.formula, env, relax=True)
+                for i, r in enumerate(self.relations)
             ],
             bounds=bounds,
         )

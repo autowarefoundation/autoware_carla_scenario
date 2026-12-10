@@ -538,3 +538,27 @@ def nishishinjuku() -> Any:
 
 def _values_typed(case: list[str]) -> dict[str, str]:
     return {o.split("=", 1)[0]: o.split("=", 1)[1] for o in case}
+
+
+@pytest.mark.parametrize(
+    ("relation", "kept"),
+    [
+        ("scenario.params.v / 3.6 >= 10", ["36", "50"]),
+        ("scenario.params.v * 0.1 <= 2", ["20"]),
+        ("scenario.params.v / 3.6 == 10", ["36"]),
+    ],
+)
+def test_a_relation_of_case_values_is_decided_as_python_decides_it(
+    relation: str, kept: list[str]
+) -> None:
+    # Z3's exact arithmetic on the floats' binary values made 36 / 3.6 a
+    # hair under 10: the case was dropped while its tag held (#3243).
+    key = "scenario.params.v"
+    sweep = {
+        "constraints": {key: [{"type": "values", "values": [20, 36, 50]}]},
+        "relations": [relation],
+        "tags": {"kept": relation},
+    }
+    cases = expand_sweep(sweep, None, scenario="s")
+    assert [_values_typed(c)[key] for c in cases] == kept
+    assert all(_values_typed(c)["scenario.case_tags"] == "[kept]" for c in cases)
