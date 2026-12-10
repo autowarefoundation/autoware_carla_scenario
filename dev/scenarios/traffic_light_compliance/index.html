@@ -2526,7 +2526,7 @@
 <h1 id="traffic-light-compliance">Traffic Light Compliance<a class="headerlink" href="#traffic-light-compliance" title="Permanent link">&para;</a></h1>
 <p>The ego starts at a standstill 10 m short of a signalised stop line with every
 light red. It has to drive up to the line and stop with its front bumper in the
-stop zone, 0-3 m before it, without crossing it while the light is red; then
+stop zone, 0-5 m before it, without crossing it while the light is red; then
 pull away once it turns green 5 s in -- on every lane that leads into a
 signalised junction.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Every case on the map, one run each</span>
@@ -2558,7 +2558,7 @@ signalised junction.</p>
 </tr>
 <tr>
 <td><strong>Pass</strong></td>
-<td>Both have happened: before the green the ego stood still (0.1 m/s or slower) for 0.5 s with its front bumper 0-3 m before the stop line (the stop zone), <em>and</em> after 5.5 s it was moving at 10 km/h or more.</td>
+<td>Both have happened: before the green the ego stood still (0.1 m/s or slower) for 0.5 s with its front bumper 0-5 m before the stop line (the stop zone), <em>and</em> after 5.5 s it was moving at 10 km/h or more.</td>
 </tr>
 <tr>
 <td><strong>Fail</strong></td>
@@ -2608,7 +2608,7 @@ with a 3 s red the step that begins there already runs under green.</p>
 </tr>
 <tr>
 <td>Stop zone</td>
-<td>0-3 m before the stop line (<code>stop_zone_min_m</code>, <code>stop_zone_max_m</code>)</td>
+<td>0-5 m before the stop line (<code>stop_zone_min_m</code>, <code>stop_zone_max_m</code>)</td>
 </tr>
 <tr>
 <td>May pass the stop line on red by</td>
@@ -2671,7 +2671,7 @@ TrafficManager moves the ego onto another lane in the junction.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 11, 2026 16:17:46 UTC"><span class="timeago" datetime="2026-11-11T16:17:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 11, 2026 16:17:46 UTC">2026-11-11</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 06:08:12 UTC"><span class="timeago" datetime="2026-12-10T06:08:12+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 06:08:12 UTC">2026-12-10</span>
   </span>
 
     
