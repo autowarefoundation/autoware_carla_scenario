@@ -5847,7 +5847,8 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
         if no_wait:
             extra["wait"] = False
         if resume_into is not None:
-            extra["resume_into"] = Path(resume_into)
+            # ~ too: bash leaves --resume-into=~/x as it is (#3300).
+            extra["resume_into"] = Path(resume_into).expanduser()
         if batch_dir is not None:
             extra["output_dir"] = batch_dir
         if _is_glob_pattern(scenario_value):
