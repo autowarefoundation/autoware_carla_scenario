@@ -28,9 +28,9 @@ YAML_FLOAT = "tag:yaml.org,2002:float"
 YAML_BOOL = "tag:yaml.org,2002:bool"
 YAML_STR = "tag:yaml.org,2002:str"
 
-#: A YAML 1.2 float with an exponent.  YAML 1.1 reads one as a number only
-#: with a dot and a signed exponent (``1.0e-3``), so ``1e-3``, ``2e1`` and
-#: ``1.0e3`` resolve to text there.
+#: A YAML 1.2 float with an exponent.  YAML 1.1 reads many of them as text
+#: (``1e-3``, ``2e1``, ``1.0e3``, ``-.5e3``) and only some as a number
+#: (``1.0e-3``).
 _EXPONENT = re.compile(r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+")
 
 
