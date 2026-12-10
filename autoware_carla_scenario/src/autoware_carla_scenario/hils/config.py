@@ -89,6 +89,7 @@ from .signals import SIGNALS as SIGNALS  # noqa: F401 - re-exported
 from .yaml11 import YAML_BOOL as _YAML_BOOL  # noqa: F401 - re-exported
 from .yaml11 import YAML_FLOAT as _YAML_FLOAT  # noqa: F401 - re-exported
 from .yaml11 import YAML_INT as _YAML_INT  # noqa: F401 - re-exported
+from .yaml11 import YAML_STR as _YAML_STR
 from .yaml11 import yaml11_reading as _yaml11_reading
 
 logger = logging.getLogger(__name__)
@@ -525,6 +526,23 @@ def _seconds(value: Any, where: str, *, zero: bool = False) -> float:
     if seconds < 0.0 or (seconds == 0.0 and not zero):
         raise HilsConfigError(
             f"{where}: must {'not be negative' if zero else 'be positive'}, "
+            f"got {_shown(value)}"
+        )
+    return seconds
+
+
+#: The longest timeout a CARLA client takes (typesafe_carla's
+#: ``Client.set_timeout`` raises a RuntimeError past it, which the bridge
+#: read as "no CARLA yet" and retried forever, #3264).
+_CLIENT_TIMEOUT_MAX_S = 1e9
+
+
+def _client_timeout(value: Any, where: str) -> float:
+    """``carla.timeout``: a duration of at most :data:`_CLIENT_TIMEOUT_MAX_S`."""
+    seconds = _seconds(value, where)
+    if seconds > _CLIENT_TIMEOUT_MAX_S:
+        raise HilsConfigError(
+            f"{where}: must be at most 1e9 seconds (the CARLA client's limit), "
             f"got {_shown(value)}"
         )
     return seconds
@@ -1075,12 +1093,27 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
         lifecycle=_lifecycle(root.get("lifecycle"), devices),
         host=host,
         port=_port(_get(carla, "port", 2000), "carla.port"),
-        timeout=_seconds(_get(carla, "timeout", 10.0), "carla.timeout"),
+        timeout=_client_timeout(_get(carla, "timeout", 10.0), "carla.timeout"),
         role_name=role_name,
         ego_wait=_seconds(_get(ego, "wait", 120.0), "ego.wait", zero=True),
         canvas=canvas,
         clock=clock,
     )
+
+
+def _loader() -> Any:
+    """PyYAML's safe loader, marking each scalar node with whether the file
+    gave it a tag (``tagged``): the node alone does not say (#3263)."""
+    import yaml  # noqa: PLC0415
+
+    class _Loader(yaml.SafeLoader):  # type: ignore[misc]
+        def compose_scalar_node(self, anchor: Any) -> Any:
+            tag = self.peek_event().tag
+            node = super().compose_scalar_node(anchor)
+            setattr(node, "tagged", tag is not None)  # noqa: B010 - not a declared field
+            return node
+
+    return _Loader
 
 
 def load_config(path: Union[str, Path]) -> HilsConfig:
@@ -1102,7 +1135,7 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
         raise HilsConfigError(f"{path}: not UTF-8 text ({exc})") from exc
     except OSError as exc:
         raise HilsConfigError(f"{path}: cannot be read ({exc})") from exc
-    loader = yaml.SafeLoader(text)
+    loader = _loader()(text)
     try:
         node = loader.get_single_node()
         if node is not None:
@@ -1141,6 +1174,8 @@ def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
     def check(scalar: Any, where: str) -> None:
         if scalar.style is not None:  # quoted, a block scalar, or flow text
             return
+        if scalar.tag == _YAML_STR and _tagged(scalar):
+            return  # `!!str 1e-3`: text, as written (#3263)
         reading = _yaml11_reading(scalar.tag, scalar.value)
         if reading is not None:
             mark = scalar.start_mark
@@ -1169,3 +1204,10 @@ def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
                     walk(child, where)
 
     walk(node, "")
+
+
+def _tagged(scalar: Any) -> bool:
+    """Whether the plain *scalar* was given its tag in the file (``!!str``,
+    ``!``), rather than resolved from its text: what :func:`_loader`'s
+    loader saw."""
+    return bool(getattr(scalar, "tagged", False))
