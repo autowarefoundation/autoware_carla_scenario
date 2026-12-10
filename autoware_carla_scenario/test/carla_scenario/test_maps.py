@@ -2081,6 +2081,84 @@ class TestResolveDirectory:
         assert resolved.xodr_path is None
         assert resolved.commit == "" and not resolved.provisioned
 
+    @pytest.mark.parametrize("spelling", ["..", "../", "../../TownL", "../sub/.."])
+    def test_a_directory_named_through_dot_dot_is_named_as_itself(
+        self,
+        local_map: Path,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        spelling: str,
+    ) -> None:
+        """#3273: ``map.directory=..`` named the map ``..``, its derived
+        OpenDRIVE ``...xodr``."""
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        resolved = resolve_directory(spelling, cache=cache)
+        assert resolved.name == "TownL"
+        assert resolved.lanelet2_path == local_map.resolve() / "lanelet2_map.osm"
+        assert resolved.derived.name.startswith("townl-")
+        assert resolved.derived == resolve_directory(local_map, cache=cache).derived
+
+    def test_a_named_osm_through_dot_dot_keeps_its_own_link(
+        self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only what ``..`` climbs to is resolved: the named map's link to a
+        version beside it does not move the map to that version's directory
+        (#3273)."""
+        versions = local_map / "versions"
+        versions.mkdir()
+        (local_map / "lanelet2_map.osm").rename(versions / "v3.osm")
+        (local_map / "lanelet2_map.osm").symlink_to(Path("versions") / "v3.osm")
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        resolved = resolve_directory("../lanelet2_map.osm", cache=cache)
+        assert resolved.name == "TownL"
+        assert resolved.projector_info_path == (
+            local_map.resolve() / "map_projector_info.yaml"
+        )
+
+    def test_a_named_osm_linked_out_through_dot_dot_is_still_refused(
+        self,
+        local_map: Path,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """Guards the whole-path resolve() first tried for #3273, which
+        followed the link out and took its directory."""
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        (outside / "outside.osm").write_text("<osm/>")
+        (local_map / "linked.osm").symlink_to(outside / "outside.osm")
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        with pytest.raises(MapResolutionError, match="is a link out of"):
+            resolve_directory("../linked.osm", cache=cache)
+
+    @pytest.mark.parametrize("spelling", ["loop/x/..", "loop/x/../a.osm"])
+    def test_a_symlink_loop_through_dot_dot_is_a_map_error(
+        self,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        spelling: str,
+    ) -> None:
+        """resolve() raises RuntimeError on a loop before Python 3.13."""
+        (tmp_path / "loop").symlink_to("loop")
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(MapResolutionError, match="does not exist"):
+            resolve_directory(spelling, cache=cache)
+
+    def test_a_typo_before_dot_dot_is_not_climbed_past(
+        self, local_map: Path, cache: GitMapCache
+    ) -> None:
+        """``TownL/nonexist/..`` is what the kernel refuses, not ``TownL``."""
+        with pytest.raises(MapResolutionError, match="does not exist"):
+            resolve_directory(local_map / "nonexist" / "..", cache=cache)
+
     def test_runs_no_git_command(
         self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
     ) -> None:

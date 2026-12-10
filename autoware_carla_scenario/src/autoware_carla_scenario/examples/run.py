@@ -139,6 +139,7 @@ from autoware_carla_scenario.run_dirs import (
     _batch_output_dir_refusal as _batch_output_dir_refusal,
     _remove_if_empty as _remove_if_empty,
     asks_for_no_job,
+    hydra_flags as _hydra_flags,
     is_multirun_mode_override as _is_multirun_mode_override,
     lanelet_sweeper_requested_in_argv as _lanelet_sweeper_requested_in_argv,
     multirun_requested_in_argv as _multirun_requested_in_argv,
@@ -5822,7 +5823,7 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
         remaining = [
             arg
             for arg in remaining
-            if arg not in ("--multirun", "-m")
+            if "--multirun" not in _hydra_flags(arg)
             and not _is_multirun_mode_override(arg)
             and not arg.startswith("hydra/sweeper=")
         ]
