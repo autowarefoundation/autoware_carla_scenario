@@ -3519,3 +3519,14 @@ def test_the_weights_keys_are_their_text() -> None:
     raw: dict[Any, Any] = {datetime.date(2024, 1, 1): 1, 5: 0.5}
     weights = weights_from_config(raw, None)
     assert weights == {"2024-01-01": 1.0, "5": 0.5}
+
+
+def test_a_backend_without_rules_draws_no_weather_effect() -> None:
+    """Its None fell back to the built-in backend's rules, whose effects it
+    then refused: the sampler raised (#3249)."""
+    from autoware_carla_scenario.odd.backend import CarlaBackend, weather_effects
+
+    backend = CarlaBackend(rules=None)
+    assert backend.active_rules is None
+    assert weather_effects(default_odd(), backend.active_rules, backend=backend) == []
+    assert len(OddSampler(default_odd(), backend=backend, seed=1).sample(2)) == 2
