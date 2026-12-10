@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import FrameType
+from typing import Any, Optional, Union
 
 from ..dotenv_file import run_dotenv_path
 from ..serve_cli import add_bind_arguments, warn_if_exposed
@@ -115,6 +119,32 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: A signal's handler, as ``signal.getsignal()`` gives it (``None``: one not
+#: set from Python) and ``signal.signal()`` takes it (but ``None``).
+_Handler = Union[Callable[[int, Optional[FrameType]], Any], int, None]
+
+
+def _hang_up_as_terminate() -> _Handler:
+    """Take a hang-up (the terminal closed, an ssh session dropped) as a
+    SIGTERM, which uvicorn shuts the app down on, and the app's shutdown
+    stops the run (#3227); returns the handler it replaces.
+
+    uvicorn handles SIGINT and SIGTERM only: a SIGHUP killed the viewer at
+    once, its shutdown and its ``finally`` skipped, and the run's job --
+    in a session of its own, which the hang-up does not reach -- ran on,
+    holding CARLA and its port, out of reach of a viewer started again.
+    A hang-up already ignored (``nohup``) stays ignored.
+    """
+    hangup = getattr(signal, "SIGHUP", None)
+    if hangup is None:  # not on Windows
+        return None
+    previous = signal.getsignal(hangup)
+    if previous is signal.SIG_IGN:
+        return previous
+    signal.signal(hangup, lambda _sig, _frame: signal.raise_signal(signal.SIGTERM))
+    return previous
+
+
 def main(argv: list[str] | None = None) -> None:
     """Entry point for ``uv run viewer`` (``viewer --help`` for its options)."""
     # Before the parser, whose defaults read VIEWER_HOST, VIEWER_PORT and
@@ -154,6 +184,7 @@ def main(argv: list[str] | None = None) -> None:
         "browse the results and start scenario runs and SLURM submissions",
         rebinding=is_wildcard(args.host),
     )
+    hangup_handler = _hang_up_as_terminate()
     try:
         uvicorn.run(
             app,
@@ -167,5 +198,13 @@ def main(argv: list[str] | None = None) -> None:
         )
     finally:
         # A second Ctrl-C skips the app's shutdown: the run is stopped here
-        # instead, its job not left running on its own.
-        runner.stop_run()
+        # instead, its job not left running on its own -- and a hang-up
+        # meanwhile, whose SIGTERM nothing handles any more, does not cut
+        # that short.
+        if hangup_handler is not None:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        try:
+            runner.stop_run()
+        finally:
+            if hangup_handler is not None:
+                signal.signal(signal.SIGHUP, hangup_handler)
