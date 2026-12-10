@@ -122,7 +122,7 @@ def read_run(path: Path | str) -> Optional[dict[str, Any]]:
     if not sidecar.is_file():
         return None
     try:
-        run = json.loads(sidecar.read_text())
+        run = json.loads(sidecar.read_text(encoding="utf-8"))
     # RecursionError: nested too deep for json.loads() (#2965).
     except (ValueError, RecursionError) as error:
         raise ValueError(f"{sidecar}: not JSON ({error})") from None

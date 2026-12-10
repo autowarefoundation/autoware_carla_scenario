@@ -439,7 +439,7 @@ def _read_keyframes(path: Union[str, Path]) -> tuple[_Keyframe, ...]:
     if not file.is_file():
         raise FileNotFoundError(f"no keyframes file at {file}")
     try:
-        document = json.loads(file.read_text())
+        document = json.loads(file.read_text(encoding="utf-8"))
         poses = []
         for entry in document["keyframes"]:
             time_s = _finite(entry["time_s"], "time_s")
