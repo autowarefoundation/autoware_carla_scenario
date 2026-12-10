@@ -19,7 +19,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import IO, Any, ClassVar, Mapping, Optional, Sequence
+from typing import IO, Any, ClassVar, Mapping, Optional
 
 from ..seed import check_whole_number
 
@@ -183,11 +183,8 @@ def string_list(key: str, value: Any) -> tuple[str, ...]:
     except TypeError:
         raise ValueError(f"{key} must be a list, got {value!r}")
     for item in items:
-        if (
-            item is None
-            or isinstance(item, (bool, bytes, Mapping))
-            or (isinstance(item, Sequence) and not isinstance(item, str))
-        ):
+        # Text or a number, as the launcher's docker_args (#1484).
+        if isinstance(item, bool) or not isinstance(item, (str, int, float)):
             raise ValueError(f"{key} must be a list of strings, got {value!r}")
     return tuple(str(item) for item in items)
 

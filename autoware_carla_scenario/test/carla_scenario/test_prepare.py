@@ -989,7 +989,9 @@ class TestDockerSettingsAreChecked:
     def test_a_nested_list_from_the_config_is_refused(self) -> None:
         # Hydra hands lists over as ListConfig, not list (#3261).
         settings = OmegaConf.create({"docker_args": [["--shm-size", "8g"]]})
-        with pytest.raises(ValueError, match="must be a list of strings"):
+        with pytest.raises(
+            ValueError, match=r"^backends\.ardy\.docker_args must be a list of strings"
+        ):
             docker_module.string_list("backends.ardy.docker_args", settings.docker_args)
 
     def test_the_shipped_and_documented_settings_are_taken(self) -> None:
