@@ -1537,7 +1537,12 @@ def test_the_command_names_the_tolerance_flag_it_refuses(
         ("pack", "--shards", "0"),
         # Past an int32, refused up front too, not once per log (#3279).
         ("export", "--steps", "2147483648"),
-        ("export", "--current-index", str(10**400)),
+        pytest.param(
+            "export",
+            "--current-index",
+            str(10**400),
+            id="export---current-index-10**400",
+        ),
         ("pack", "--rollouts", "2147483648"),
         ("pack", "--shards", "2147483648"),
     ],
