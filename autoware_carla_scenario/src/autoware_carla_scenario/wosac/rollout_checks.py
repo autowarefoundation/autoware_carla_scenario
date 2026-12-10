@@ -19,6 +19,8 @@ from __future__ import annotations
 import math
 from typing import Dict, List, Optional, Set, Tuple
 
+from ..value_text import shown
+
 __all__ = [
     "HEADING_TOLERANCE_RAD",
     "POSITION_TOLERANCE_M",
@@ -66,10 +68,15 @@ def check_tolerance(name: str, value: float) -> float:
     """*value*, the tolerance *name*, checked: a finite number >= 0.
 
     Raises:
-        ValueError: naming *name*, for an infinity, a NaN or a negative value.
+        ValueError: naming *name*, for an infinity, a NaN, a negative value
+            or an int too large for a float.
     """
-    if not math.isfinite(value) or value < 0:
-        raise ValueError(f"{name} must be a finite number >= 0, not {value!r}")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:  # an int too large for a float (#3279)
+        finite = False
+    if not finite or value < 0:
+        raise ValueError(f"{name} must be a finite number >= 0, not {shown(value)}")
     return value
 
 

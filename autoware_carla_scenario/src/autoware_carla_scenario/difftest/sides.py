@@ -17,8 +17,9 @@ every other module -- the framework above all -- is the one of the
 environment the command runs in.  So the two sides differ only by the
 package.  A dependency a side has that the environment lacks fails its run.
 
-The run is the ``scenario`` command (``python -m
-autoware_carla_scenario.examples.run``) with ``--multirun``, the overrides
+The run is the ``scenario`` command (``autoware_carla_scenario.examples.run``
+run as ``__main__`` by ``module_command``, which keeps ``--cwd`` off
+``sys.path``) with ``--multirun``, the overrides
 given and ``server.backend=mini_carla``, writing its sweep (or batch) into the
 side's directory.  ``scenario`` starts itself again with the client
 mini-carla needs.  The sides run one after the other: each starts its own
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import io
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -166,7 +168,7 @@ def install_package(package: Path, target: Path, log: Path) -> None:
             str(package),
         ]
     with log.open("a", encoding="utf-8") as out:
-        out.write(f"$ {' '.join(command)}\n")
+        out.write(f"$ {shlex.join(command)}\n")
         out.flush()
         done = subprocess.run(  # noqa: S603 -- the installer, on a path given
             command, stdout=out, stderr=subprocess.STDOUT, check=False
@@ -175,20 +177,40 @@ def install_package(package: Path, target: Path, log: Path) -> None:
         raise SideError(f"installing {package} failed: see {log}")
 
 
+def module_command(module: str, args: list[str]) -> list[str]:
+    """``python -m module args``, but with the working directory off
+    ``sys.path``.
+
+    ``-m`` puts the working directory (``--cwd``) first on ``sys.path``,
+    ahead of the side's install on ``PYTHONPATH``, so a package run from its
+    own root imported its working tree on both sides, which then compared
+    alike (#3271).  This command drops it before running the module as
+    ``-m`` does, on every Python (``-P`` is 3.11's); a run that starts
+    itself again (``sys.orig_argv``) starts the same way.
+    """
+    code = (
+        "import runpy, sys\n"
+        "if sys.path[:1] == ['']:\n"
+        "    del sys.path[0]\n"
+        f"runpy.run_module({module!r}, run_name='__main__', alter_sys=True)\n"
+    )
+    return [sys.executable, "-c", code, *args]
+
+
 def run_command(overrides: list[str], runs: Path) -> list[str]:
     """The ``scenario`` command line of a side writing its runs to *runs*."""
-    return [
-        sys.executable,
-        "-m",
+    return module_command(
         RUN_MODULE,
-        "--multirun",
-        *overrides,
-        MINI_CARLA_OVERRIDE,
-        # Quoted when it is not a plain path: a `--workdir` holding
-        # `(`, `,`, `'` or `=` would otherwise be misread by Hydra (#3237).
-        f"hydra.sweep.dir={_quote(str(runs))}",
-        f"hydra.run.dir={_quote(str(runs))}",
-    ]
+        [
+            "--multirun",
+            *overrides,
+            MINI_CARLA_OVERRIDE,
+            # Quoted when it is not a plain path: a `--workdir` holding
+            # `(`, `,`, `'` or `=` would otherwise be misread by Hydra (#3237).
+            f"hydra.sweep.dir={_quote(str(runs))}",
+            f"hydra.run.dir={_quote(str(runs))}",
+        ],
+    )
 
 
 def run_side(
@@ -224,7 +246,7 @@ def run_side(
     )
     command = run_command(overrides, runs.resolve())
     with log.open("a", encoding="utf-8") as out:
-        out.write(f"$ {' '.join(command)}\n")
+        out.write(f"$ {shlex.join(command)}\n")
         out.flush()
         try:
             subprocess.run(  # noqa: S603 -- this interpreter, the scenario CLI
