@@ -140,6 +140,26 @@ def _hydra_reads(arg: str) -> set[str] | None:
     }
 
 
+def test_the_hydra_flags_are_hydras_own() -> None:
+    # The flags hydra_flags knows are those of the Hydra installed: a flag a
+    # Hydra release adds fails here, not silently.
+    import autoware_carla_scenario.hydra_compat  # noqa: F401 -- Python 3.14
+    from hydra._internal.utils import get_args_parser
+
+    actions = [a for a in get_args_parser()._actions if a.option_strings]
+    longs = {
+        s: a.nargs != 0 for a in actions for s in a.option_strings if s[:2] == "--"
+    }
+    shorts = {
+        s: next(o for o in a.option_strings if o[:2] == "--")
+        for a in actions
+        for s in a.option_strings
+        if s[:2] != "--"
+    }
+    assert longs == run_dirs._HYDRA_LONG_FLAGS
+    assert shorts == run_dirs._HYDRA_SHORT_FLAGS
+
+
 def test_hydra_flags_reads_what_hydras_parser_reads() -> None:
     # Every prefix of every flag, alone, with a value attached or after `=`,
     # and one-letter flags run together: wherever Hydra takes the argument,
