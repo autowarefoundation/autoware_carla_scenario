@@ -986,7 +986,9 @@ For each case:
    says how many were, and for the first which relations conflict (Z3's
    unsat core). A sweep with no case left is an error. Relations over the
    case's values alone are therefore a filter of cases
-   (`scenario.npc_lanelet_id not in [19, 27]`). Relations naming only drawn
+   (`scenario.npc_lanelet_id not in [19, 27]`), each decided as Python
+   evaluates it, as `sweep.tags` are (`v / 3.6 >= 10` holds at
+   `v = 36`). Relations naming only drawn
    parameters are checked before the map loads, so `scenario-expand` refuses
    them at once.
 2. Each related parameter's range is narrowed to the values the relations
