@@ -465,6 +465,8 @@ def test_the_probe_environment() -> None:
         ({"library": 3}, "library must be text"),
         ({"period_s": 0}, "period_s must be positive and finite"),
         ({"period_s": float("nan")}, "period_s must be positive and finite"),
+        # An int no float can hold raised a bare OverflowError (#3256).
+        ({"period_s": 10**400}, "period_s must be positive and finite"),
         ({"period_s": True}, "period_s must be a number"),
         ({"period_s": "5"}, "period_s must be a number"),
         ({"expected": " "}, "expected must be a path"),

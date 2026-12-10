@@ -268,7 +268,10 @@ def bridge_ros_args(bridge_address: str, parameters: Mapping[str, Any]) -> list[
         if isinstance(value, bool):
             value = str(value).lower()
         elif name in DOUBLE_PARAMETERS:
-            seconds = float(value)
+            try:
+                seconds = float(value)
+            except OverflowError:
+                seconds = math.inf  # An int no float can hold (#3256).
             if not math.isfinite(seconds):
                 raise ValueError(f"{name} must be finite, got {value!r}")
             if name in POSITIVE_PARAMETERS and seconds <= 0.0:

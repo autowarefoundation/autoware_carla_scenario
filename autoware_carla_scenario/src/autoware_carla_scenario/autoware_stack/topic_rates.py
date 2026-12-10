@@ -110,7 +110,11 @@ class TopicRates:
         period = self.period_s
         if isinstance(period, bool) or not isinstance(period, (int, float)):
             raise ValueError(f"period_s must be a number, got {period!r}")
-        if not math.isfinite(period) or period <= 0.0:
+        try:
+            finite = math.isfinite(period)
+        except OverflowError:
+            finite = False  # An int no float can hold (#3256).
+        if not finite or period <= 0.0:
             raise ValueError(f"period_s must be positive and finite, got {period!r}")
         if self.expected is not None and (
             not self.expected.strip() or "\0" in self.expected
