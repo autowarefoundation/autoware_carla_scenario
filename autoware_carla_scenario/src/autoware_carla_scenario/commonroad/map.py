@@ -14,6 +14,7 @@ change to the sanitizer converts the map again) and roadgen's version.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
@@ -108,7 +109,22 @@ def commonroad_map(opendrive: str, cache_dir: Optional[Path] = None) -> Path:
             os.rename(tmp, target)  # atomic; another process may have won
         except OSError:
             if not path.is_file():
-                raise
+                if not target.is_dir():
+                    raise
+                # An entry without its scenario (removed from the cache, a
+                # partial cleanup) failed every conversion after it with
+                # ENOTEMPTY (#3252): move it aside and put this one there.
+                stale = Path(tempfile.mkdtemp(prefix=f".{key}.stale.", dir=root))
+                try:
+                    with contextlib.suppress(OSError):  # gone already
+                        os.rename(target, stale / key)
+                    try:
+                        os.rename(tmp, target)
+                    except OSError:
+                        if not path.is_file():
+                            raise
+                finally:
+                    shutil.rmtree(stale, ignore_errors=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     logger.info("converted the map to CommonRoad: %s", path)

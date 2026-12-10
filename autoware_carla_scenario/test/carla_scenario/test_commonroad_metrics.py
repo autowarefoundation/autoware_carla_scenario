@@ -299,6 +299,34 @@ def test_the_map_cache_is_keyed_on_the_sanitized_map(
     assert read == [opendrive, opendrive + "<!-- fixed -->"]
 
 
+def test_a_cache_entry_without_its_scenario_is_converted_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3252: an entry that lost map.commonroad.xml but kept map.xodr made
+    every later conversion fail with ENOTEMPTY; it is replaced instead."""
+
+    class _Map:
+        def read_warnings(self) -> list[str]:
+            return []
+
+        def export_commonroad(self, path: str, **_: Any) -> None:
+            Path(path).write_text("<commonRoad/>", encoding="utf-8")
+
+        def commonroad_warnings(self) -> list[str]:
+            return []
+
+    roadgen = SimpleNamespace(
+        __version__="0.42.0", Map=_Map, read_opendrive=lambda path: _Map()
+    )
+    monkeypatch.setitem(sys.modules, "roadgen", roadgen)
+    path = cr_map.commonroad_map("<OpenDRIVE/>", tmp_path)
+    path.unlink()
+    assert cr_map.commonroad_map("<OpenDRIVE/>", tmp_path) == path
+    assert path.read_text(encoding="utf-8") == "<commonRoad/>"
+    # Nothing but the entry is left behind: no scratch or stale directory.
+    assert [p.name for p in tmp_path.iterdir()] == [path.parent.name]
+
+
 def test_the_fixture_map_is_converted(tmp_path: Path) -> None:
     """roadgen validates the nishishinjuku fixture map and converts it (#2065).
 
