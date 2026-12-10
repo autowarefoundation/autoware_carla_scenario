@@ -412,6 +412,36 @@ def test_a_recording_the_run_writes_during_the_conversion_is_kept(
     ]
 
 
+def test_a_log_appended_to_during_the_conversion_is_converted_again(
+    tmp_path: Path, converter: _FakeConverter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #3224: the run appends its last ticks and its result while the viewer
+    # converts; the recording, written after, looked newer than the finished
+    # log and was served without them for good.
+    _write_case(tmp_path, "Case", None)
+    log = tmp_path / "Case.trajectory.jsonl"
+    os.utime(log, (1, 1))
+    convert = converter.convert
+
+    def run_appends_meanwhile(jsonl: str, out_rrd: str, **kwargs: Any) -> Any:
+        stats = convert(jsonl, out_rrd, **kwargs)  # read the log as it was
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write('{"type": "result", "outcome": "pass"}\n')
+        return stats
+
+    monkeypatch.setattr(converter, "convert", run_appends_meanwhile)
+    made = recordings.ensure_recording(log)
+    assert made == tmp_path / "Case.rrd"
+    assert recordings.existing_recording(log) is None
+    monkeypatch.setattr(converter, "convert", convert)
+    assert recordings.ensure_recording(log).exists()
+    assert len(converter.calls) == 2
+    # The log as it is now was read: no third conversion.
+    assert recordings.existing_recording(log) is not None
+    recordings.ensure_recording(log)
+    assert len(converter.calls) == 2
+
+
 def test_a_fresh_recording_beside_the_log_wins_over_the_cache(
     tmp_path: Path, converter: _FakeConverter
 ) -> None:

@@ -177,8 +177,16 @@ def _convert(trajectory: Path, out: Path, replace: bool = True) -> None:
     if map_dir:
         kwargs["map_dir"] = map_dir
     try:
+        # The log as it was before the converter read it: the recording is
+        # given its time, so it is fresh only while the log has not changed
+        # since.  Its own time is when the conversion ended, which a run
+        # still appending to the log -- its last ticks, its result -- may
+        # beat, and the recording without them then looked newer than the
+        # finished log, and was served for good (#3224).
+        source = trajectory.stat()
         stats = module.convert(str(trajectory), str(tmp), **kwargs)
         _publish(tmp, out, replace)
+        os.utime(out, ns=(source.st_atime_ns, source.st_mtime_ns))
     except FileExistsError:
         raise
     except Exception as exc:  # ConversionError and its kinds, or an OSError
