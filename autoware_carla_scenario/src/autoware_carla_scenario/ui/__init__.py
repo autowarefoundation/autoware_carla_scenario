@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -115,6 +116,22 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _hang_up_as_terminate() -> None:
+    """Take a hang-up (the terminal closed, an ssh session dropped) as a
+    SIGTERM, which uvicorn shuts the app down on, and the app's shutdown
+    stops the run (#3227).
+
+    uvicorn handles SIGINT and SIGTERM only: a SIGHUP killed the viewer at
+    once, its shutdown and its ``finally`` skipped, and the run's job --
+    in a session of its own, which the hang-up does not reach -- ran on,
+    holding CARLA and its port, out of reach of a viewer started again.
+    """
+    hangup = getattr(signal, "SIGHUP", None)
+    if hangup is None:  # not on Windows
+        return
+    signal.signal(hangup, lambda _sig, _frame: signal.raise_signal(signal.SIGTERM))
+
+
 def main(argv: list[str] | None = None) -> None:
     """Entry point for ``uv run viewer`` (``viewer --help`` for its options)."""
     # Before the parser, whose defaults read VIEWER_HOST, VIEWER_PORT and
@@ -154,6 +171,7 @@ def main(argv: list[str] | None = None) -> None:
         "browse the results and start scenario runs and SLURM submissions",
         rebinding=is_wildcard(args.host),
     )
+    _hang_up_as_terminate()
     try:
         uvicorn.run(
             app,
