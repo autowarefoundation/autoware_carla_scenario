@@ -929,3 +929,134 @@ def test_a_later_case_s_writer_is_warned_of_not_checked(
     assert run.warn_if_later_writers([later, first]) == []
     with pytest.raises(run.RunConfigError, match=r"t4scene\.step_s|t4\.enabled"):
         run.check_batch_configs([later, first])
+
+
+# ---------------------------------------------------------------------------
+# #3233: map files, traffic files, the Autoware command and packs_dir
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        # Autoware's capitalisation, which make_projector does not read.
+        (
+            ["map.projector_type=UTM"],
+            r"^map\.projector_type must be null or one of \['local_cartesian', "
+            r"'local_xy', 'mgrs', 'transverse_mercator', 'utm'\], got 'UTM'$",
+        ),
+        (
+            ["map.lanelet2_path=/no/such/map.osm"],
+            r"^map\.lanelet2_path: Lanelet2 file not found: /no/such/map\.osm$",
+        ),
+        (
+            ["map.xodr_path=/no/such/map.xodr"],
+            r"^map\.xodr_path: OpenDRIVE file not found: /no/such/map\.xodr$",
+        ),
+        (
+            ["map.lanelet2_path=no/such/map.osm"],
+            r"^map\.lanelet2_path: Lanelet2 file not found: no/such/map\.osm "
+            r"\(a relative path, resolved against the current directory ",
+        ),
+    ],
+)
+def test_a_map_file_or_projector_the_world_would_refuse_is_refused_up_front(
+    overrides: list[str], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each was refused only by MapManager.initialize, once CARLA was up and
+    the world loaded, as a traceback (#3233)."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    with pytest.raises(run.RunConfigError, match=message):
+        run.check_run_config(_shipped(overrides))
+
+
+def test_map_files_named_otherwise_are_left_to_the_resolution(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An existing file, a known projector and a map the run has yet to fetch
+    (map.source, map.pack: no file named) pass.  So does a missing file in a
+    batch, whose cases may run where the paths are another machine's
+    (launcher.remote_cwd), and in a sweep's base, whose map the sweeper reads
+    and refuses itself; but not an unknown projector."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    osm = tmp_path / "map.osm"
+    osm.write_text("<osm/>", encoding="utf-8")
+    for overrides in (
+        [f"map.lanelet2_path={osm}", "map.projector_type=utm"],
+        ["map.projector_type=null"],
+        [
+            "map.lanelet2_path=null",
+            "map.xodr_path=null",
+            "map.source=https://example.com/no/such/map.git",
+        ],
+        ["map.lanelet2_path=null", "map.xodr_path=null", "map.pack=owner/repo"],
+    ):
+        run.check_run_config(_shipped(overrides))
+    missing = _shipped(["map.lanelet2_path=/no/such/map.osm"])
+    run.check_batch_configs([missing])
+    run.check_run_config(missing, sweeping=True)
+    with pytest.raises(run.RunConfigError, match=r"^map\.projector_type must be"):
+        run.check_batch_configs([_shipped(["map.projector_type=MGRS"])])
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        (
+            ["traffic=sumo", "traffic.options.net_path=/no/such/map.net.xml"],
+            r"traffic\.options\.net_path must be an existing file "
+            r"\(got '/no/such/map\.net\.xml'\)",
+        ),
+        (
+            ["traffic=sumo", "traffic.options.route_path=/no/such/demand.rou.xml"],
+            r"traffic\.options\.route_path must be an existing file",
+        ),
+        (
+            ["traffic=hybrid", "traffic.options.net_path=/no/such/map.net.xml"],
+            r"traffic\.options\.net_path must be an existing file",
+        ),
+        # The shipped default is command: [], refused only by the queue's
+        # prepare(), once the scenarios were built and the map resolved.
+        (
+            [
+                "ego.entity=autoware",
+                "ego.goal_lanelet_id=242",
+                "autoware.launcher.type=command",
+            ],
+            r"^autoware\.launcher\.command is required with "
+            r"autoware\.launcher\.type=command",
+        ),
+        # Refused only by build_map_pack, once the pack was fetched.
+        (["server.packs_dir=''"], r"^server\.packs_dir must be a path, got ''$"),
+        (["server.packs_dir=5"], r"^server\.packs_dir must be a path, got 5$"),
+        (
+            ["map.pack=owner/repo/pack@1.0", "server.packs_dir=' '"],
+            r"^server\.packs_dir must be a path, got ' '$",
+        ),
+    ],
+)
+def test_a_queue_setting_a_case_would_refuse_is_refused_up_front(
+    overrides: list[str], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each passed the check and was refused once the run was under way: once
+    per case, after the world was loaded, or after the pack was fetched
+    (#3233)."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    with pytest.raises(run.RunConfigError, match=message):
+        run.check_run_config(_shipped(overrides))
+
+
+def test_an_unused_command_launcher_is_not_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only an ego.entity=autoware case has a launcher to start."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    run.check_run_config(_shipped(["autoware.launcher.type=command"]))

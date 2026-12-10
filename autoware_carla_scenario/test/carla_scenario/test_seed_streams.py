@@ -275,9 +275,11 @@ def test_the_sumo_backend_draws_routes_and_parameters_from_streams_of_their_own(
     from autoware_carla_scenario.traffic.sumo.config import SumoBackendConfig
 
     monkeypatch.setattr(backend_module, "_load_traci", lambda use_libsumo: object())
-    backend = SumoTrafficBackend(
-        SumoBackendConfig(net_path=str(tmp_path / "missing.net.xml"))
-    )
+    net = tmp_path / "missing.net.xml"
+    net.touch()
+    backend = SumoTrafficBackend(SumoBackendConfig(net_path=str(net)))
+    # Gone since the config was checked (#3233).
+    net.unlink()
     # It seeds its streams, then refuses the missing network.
     with pytest.raises(TrafficBackendUnavailable, match="does not exist"):
         backend.prepare(TrafficContext(fixed_delta_seconds=0.05, random_seed=7))
