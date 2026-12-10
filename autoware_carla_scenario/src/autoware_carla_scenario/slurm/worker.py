@@ -148,7 +148,8 @@ def _process_tree_rss_kb(root: int) -> tuple[int, int]:
         if not (entry.name.isascii() and entry.name.isdigit()):
             continue
         try:
-            status = (entry / "status").read_text()
+            # A command name cut to 15 bytes can split a UTF-8 character.
+            status = (entry / "status").read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         pid = int(entry.name)
