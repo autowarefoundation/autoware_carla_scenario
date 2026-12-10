@@ -965,3 +965,12 @@ def test_a_zone_refuses_a_boolean_for_a_number(arguments: dict[str, Any]) -> Non
     }
     with pytest.raises(ValueError, match=r"must be (an integer|a number)"):
         ConstructionZoneAction(**given)
+
+
+@pytest.mark.parametrize("blueprint", ["static.prop.*", "vehicle.tesla.model3"])
+def test_a_zone_refuses_a_blueprint_that_is_no_prop_when_built(blueprint: str) -> None:
+    # It raised only once the props were placed, mid-run (#3298).
+    with pytest.raises(ValueError, match="blueprints"):
+        ConstructionZoneAction(
+            rm.W_IN1, 20.0, 70.0, SHORT, blueprints={"cone": blueprint}
+        )

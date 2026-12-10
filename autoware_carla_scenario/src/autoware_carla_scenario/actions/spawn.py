@@ -285,7 +285,7 @@ class SpawnAction(BaseAction):
         speed: The speed (m/s) an entity enters at, along its heading.
         name: A prop's name; a :class:`~.despawn.DespawnAction` removes it by
             this name.  One standing already of that name is replaced.
-        blueprint: The CARLA prop it is.
+        blueprint: The CARLA prop it is: one ``static.prop.*`` id.
         on_ground: Stand a prop on the road surface under it, rather than at
             the position's own height.
 
@@ -294,7 +294,10 @@ class SpawnAction(BaseAction):
             case), which is in the scene from the start; for neither or both
             of *entity_name* and *name* (a blank *name* is none); a prop with
             no *position*, or one on lanelet 0 or less; a negative,
-            non-finite or boolean *shift_max*, *speed*, *length* or *width*.
+            non-finite or boolean *shift_max*, *speed*, *length* or *width*;
+            a prop *blueprint* that is not one ``static.prop.*`` id (a glob,
+            a vehicle, a walker); *lanes* that are not lanelet ids above 0
+            (a string, a boolean, a fraction) (#3298).
     """
 
     # Declared for the static check (docs/typecheck.md).
