@@ -1662,7 +1662,10 @@ def _hold_lock(path: Path, hold_s: float = 1.0) -> subprocess.Popen[str]:
         text=True,
     )
     assert holder.stdout is not None
-    assert holder.stdout.readline().strip() == "locked"
+    if holder.stdout.readline().strip() != "locked":
+        holder.kill()
+        holder.wait()
+        pytest.fail("the lock holder did not take the lock")
     return holder
 
 
