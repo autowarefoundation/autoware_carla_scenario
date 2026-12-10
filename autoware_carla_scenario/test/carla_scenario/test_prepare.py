@@ -850,6 +850,38 @@ class TestDockerBackend:
         (run,) = [c for c in recorded.calls if c[1] == "run"]
         mount = run[run.index("--volume") + 1]
         assert mount == f"{os.path.realpath(tmp_path / 'hf_cache')}:/hf"
+        # --volume makes a missing directory itself (on the daemon's host).
+        assert not (tmp_path / "hf_cache").exists()
+
+    def test_a_mount_whose_path_holds_a_colon_is_a_bind_mount(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """#3260: ``hf_home: /data/run:2024/hf`` was cut at its first colon,
+        ``--volume /data/run:2024/hf:/hf``, which docker refuses."""
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        hf_home = tmp_path / "run:2024" / "hf"
+        _Answering.from_settings({"hf_home": str(hf_home), "gpus": "none"}).start()
+        (run,) = [c for c in recorded.calls if c[1] == "run"]
+        assert "--volume" not in run
+        mount = run[run.index("--mount") + 1]
+        assert mount == f"type=bind,source={os.path.realpath(hf_home)},target=/hf"
+        # --mount, unlike --volume, does not make a missing host directory.
+        assert hf_home.is_dir()
+
+    def test_a_colon_mount_that_cannot_be_made_names_the_backend(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        (tmp_path / "run:2024").write_text("")  # A file where a directory goes.
+        hf_home = tmp_path / "run:2024" / "hf"
+        backend = _Answering.from_settings({"hf_home": str(hf_home), "gpus": "none"})
+        with pytest.raises(
+            docker_module.BackendError, match=r"cannot make .* to mount in the"
+        ):
+            backend.start()
+        assert not [c for c in recorded.calls if c[1] == "run"]
 
     def test_a_missing_image_is_pulled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         recorded = _Docker(image_present=False)

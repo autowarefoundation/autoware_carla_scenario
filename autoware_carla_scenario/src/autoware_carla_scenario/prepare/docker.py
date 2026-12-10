@@ -26,6 +26,7 @@ from ..seed import check_whole_number
 # The ``<host>:<pid>`` owner label, and whether the process it names runs,
 # are utils.owner_label's, which the Autoware stack's containers
 # carry too (#2182).
+from ..utils.docker_mount import split_volume, volume_args
 from ..utils.owner_label import owner_alive
 from ..utils.owner_label import owner_value as _owner
 from ..value_text import shown
@@ -89,7 +90,9 @@ class DockerSettings:
             (a token, a proxy).
         mounts: ``host:container[:ro]`` volumes; ``~`` in the host path is
             expanded, and a relative one is taken from the working directory
-            (docker would read ``name:/dir`` as a named volume).
+            (docker would read ``name:/dir`` as a named volume).  The host
+            path may hold a colon: the container path is read from the right
+            (#3260).
         docker_args: More ``docker run`` arguments, before the image.
         pull: ``missing`` (pull when the host lacks the image), ``always``
             or ``never``.
@@ -429,12 +432,24 @@ class DockerBackend:
             if key in os.environ:
                 argv += ["--env", key]
         for mount in settings.mounts:
-            host, _, rest = mount.partition(":")
+            # Read from the right: a colon in the host path is the path's,
+            # and bound with --mount, which --volume would split on (#3260).
+            host, target = split_volume(mount)
             # Absolute: docker reads a host part that is not a path (``hf_cache``)
             # as a named volume, and refuses a relative one (``./hf_cache``),
             # #2669.  Resolved as the Autoware stack's mounts are.
             path = os.path.realpath(os.path.expanduser(host))
-            argv += ["--volume", f"{path}:{rest}"]
+            if ":" in path:
+                # Bound with --mount, which, unlike --volume, does not make
+                # a missing host directory (a first run's model cache).
+                try:
+                    os.makedirs(path, exist_ok=True)
+                except OSError as exc:
+                    raise BackendError(
+                        f"cannot make {path} to mount in the '{self.name}' "
+                        f"backend: {exc}"
+                    ) from exc
+            argv += volume_args(path, target)
         argv += [*settings.docker_args, settings.image]
         logger.info("Starting backend '%s': %s", self.name, " ".join(argv))
         # docker run often creates the container and then fails to start it
