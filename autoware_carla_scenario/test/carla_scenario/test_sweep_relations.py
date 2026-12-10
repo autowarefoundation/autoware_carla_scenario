@@ -562,3 +562,29 @@ def test_a_relation_of_case_values_is_decided_as_python_decides_it(
     cases = expand_sweep(sweep, None, scenario="s")
     assert [_values_typed(c)[key] for c in cases] == kept
     assert all(_values_typed(c)["scenario.case_tags"] == "[kept]" for c in cases)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_drawn_value_is_not_rounded_out_of_a_narrow_relation(seed: int) -> None:
+    # Rounded to 1e-9 after the relations were checked, the override broke
+    # them: a=0.5 for `a > 0.5` (#3245).
+    sweep = {
+        "constraints": {"a": [{"type": "uniform", "low": 0.5, "high": 1}]},
+        "relations": ["a > 0.5", "a < 0.5000000004"],
+        "samples": 4,
+        "seed": seed,
+    }
+    for case in expand_sweep(sweep, None, scenario="s"):
+        a = float(_values_typed(case)["a"])
+        assert 0.5 < a < 0.5000000004
+
+
+def test_a_drawn_value_meeting_its_relations_rounded_is_written_rounded() -> None:
+    sweep = {
+        "constraints": {"a": [{"type": "uniform", "low": 0, "high": 1}]},
+        "relations": ["a > 0.25"],
+        "samples": 5,
+    }
+    for case in expand_sweep(sweep, None, scenario="s"):
+        text = _values_typed(case)["a"]
+        assert len(text.split(".")[1]) <= 9

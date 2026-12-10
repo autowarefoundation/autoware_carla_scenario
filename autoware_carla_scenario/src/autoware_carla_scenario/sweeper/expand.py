@@ -102,6 +102,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _relations_hold(solver: RelationSolver, values: Mapping[str, Any]) -> bool:
+    """Whether every relation of *solver* holds for *values*."""
+    return all(r.holds(values) for r in solver.relations)
+
+
 def _override_value(value: Any) -> str:
     """Render a binding's value the way a Hydra override reads it back.
 
@@ -871,15 +876,24 @@ def _with_distribution_draws(
                     fnv1a("\x1frelations", h_sample) & 0x7FFFFFFFFFFFFFFF
                 )
                 values.update(joint.draw(held, rng))
+            # Rounded to 1e-9, which no scenario parameter resolves finer, so
+            # the override reads back as the value drawn -- unless the
+            # rounded values break a relation the drawn ones meet (a bound
+            # closer than 1e-9): those are written as drawn, which reads
+            # back exactly too (#3245).  An equality between drawn keys
+            # holds in Z3's exact arithmetic, not always in floats either
+            # way; it keeps the rounded values.
+            written = {k: round(v, 9) for k, v in values.items()}
+            if (
+                joint is not None
+                and not _relations_hold(joint, {**held, **written})
+                and _relations_hold(joint, {**held, **values})
+            ):
+                written = dict(values)
             cases.append(
                 [
                     *case,
-                    # Rounded to 1e-9, which no scenario parameter resolves
-                    # finer, so the override reads back as the value drawn.
-                    *(
-                        f"{k}={_override_value(round(v, 9))}"
-                        for k, v in sorted(values.items())
-                    ),
+                    *(f"{k}={_override_value(v)}" for k, v in sorted(written.items())),
                 ]
             )
     return cases
