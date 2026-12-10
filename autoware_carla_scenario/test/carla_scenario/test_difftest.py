@@ -495,7 +495,7 @@ def test_a_side_the_workdir_would_replace_is_refused_not_deleted(
     code = cli.main([str(runs), str(package), "scenario=x", "--workdir", str(workdir)])
     assert code == 2
     err = capsys.readouterr().err
-    assert f"base: {runs} is under {(workdir / 'candidate').resolve()}" in err
+    assert f"base: {runs} is in {(workdir / 'candidate').resolve()}" in err
     assert "choose another --workdir" in err
     assert any(runs.iterdir())  # the runs kept
     assert not (workdir / "candidate" / "site").exists()  # nothing installed

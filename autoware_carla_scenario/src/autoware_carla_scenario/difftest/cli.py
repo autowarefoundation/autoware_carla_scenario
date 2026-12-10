@@ -237,7 +237,7 @@ def _check_numbers(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
 def _replaced_side(workdir: Path, sides: tuple[Side, ...]) -> str | None:
     """Why a side cannot be run with *workdir*, if it cannot: a package side
     replaces ``{workdir}/{side}`` before it runs, so a side whose directory
-    is in there (an earlier difftest's runs, its exported source) would be
+    is in there (an earlier difftest's runs, a package's own directory) would be
     deleted before it is read (#3272)."""
     for package in sides:
         if not package.is_package:
@@ -247,7 +247,7 @@ def _replaced_side(workdir: Path, sides: tuple[Side, ...]) -> str | None:
             path = side.path.resolve()
             if path == root or root in path.parents:
                 return (
-                    f"{side.name}: {side.spec} is under {root}, which running "
+                    f"{side.name}: {side.spec} is in {root}, which running "
                     f"{package.name} replaces: choose another --workdir"
                 )
     return None
