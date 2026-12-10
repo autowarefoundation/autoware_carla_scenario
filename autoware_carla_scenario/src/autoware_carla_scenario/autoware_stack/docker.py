@@ -537,6 +537,41 @@ def _declares_scenario_mode(text: str, file_name: str) -> bool:
     )
 
 
+#: The options of a ``--volume`` target a bind ``--mount`` can say.
+_MOUNT_OPTIONS = {"ro": "readonly", "readonly": "readonly", "rw": None}
+
+
+def _mount_field(text: str) -> str:
+    """*text* as one field of ``--mount``'s comma-separated value, quoted as
+    CSV (which Docker reads it as) when it holds a comma or a quote."""
+    if any(c in text for c in ',"\n\r'):
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
+def _volume_args(host: str, target: str) -> list[str]:
+    """``docker run`` options binding *host* at *target* (``container[:options]``).
+
+    ``--volume host:container``, unless *host* holds a colon: ``--volume``
+    splits on each one, so Docker took ``/run 12:30/ws:/ws`` for an invalid
+    mode and refused the container (#3255).  That one is ``--mount``, which
+    names its fields, so a colon in a path is the path's.
+    """
+    if ":" not in host:
+        return ["--volume", f"{host}:{target}"]
+    container, sep, options = target.partition(":")
+    fields = ["type=bind", f"source={host}", f"target={container}"]
+    for option in options.split(",") if sep else []:
+        if option not in _MOUNT_OPTIONS:
+            raise AutowareStackError(
+                f"cannot mount {host}: its path holds a ':', which --volume "
+                f"splits on, and --mount has no {option!r} option"
+            )
+        if _MOUNT_OPTIONS[option] is not None and "readonly" not in fields:
+            fields.append("readonly")
+    return ["--mount", ",".join(_mount_field(f) for f in fields)]
+
+
 @dataclass(frozen=True)
 class DockerAutowareConfig:
     """How to build and start an Autoware workspace in its dev container.
@@ -1418,8 +1453,7 @@ class DockerAutowareLauncher:
             "host",
             "--workdir",
             mount,
-            "--volume",
-            f"{self._workspace}:{mount}",
+            *_volume_args(str(self._workspace), mount),
             image,
         ]
 
@@ -1572,18 +1606,17 @@ class DockerAutowareLauncher:
             "host",
             "--workdir",
             self._container.workspace_mount,
-            "--volume",
-            f"{self._workspace}:{self._container.workspace_mount}",
+            *_volume_args(str(self._workspace), self._container.workspace_mount),
         ]
         for host, target in config.mounts.items():
             host_path = Path(host).expanduser()
             if not host_path.exists():
                 logger.warning("Not mounting %s: it does not exist", host_path)
                 continue
-            argv += ["--volume", f"{host_path.resolve()}:{target}"]
+            argv += _volume_args(str(host_path.resolve()), target)
         if volumes:
             for host, target in volumes.items():
-                argv += ["--volume", f"{host}:{target}"]
+                argv += _volume_args(host, target)
         if config.gpus is not None:
             argv += ["--gpus", config.gpus]
         if config.user is not None:

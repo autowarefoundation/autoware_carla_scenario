@@ -110,7 +110,11 @@ class TopicRates:
         period = self.period_s
         if isinstance(period, bool) or not isinstance(period, (int, float)):
             raise ValueError(f"period_s must be a number, got {period!r}")
-        if not math.isfinite(period) or period <= 0.0:
+        try:
+            finite = math.isfinite(period)
+        except OverflowError:
+            finite = False  # An int no float can hold (#3256).
+        if not finite or period <= 0.0:
             raise ValueError(f"period_s must be positive and finite, got {period!r}")
         if self.expected is not None and (
             not self.expected.strip() or "\0" in self.expected
@@ -215,8 +219,12 @@ def _hz(entry: Any, *keys: str) -> Optional[float]:
         value = entry.get(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
-        if math.isfinite(value):
-            total += float(value)
+        try:
+            rate = float(value)
+        except OverflowError:  # An int no float can hold (#3256).
+            continue
+        if math.isfinite(rate):
+            total += rate
             seen = True
     return total if seen else None
 
@@ -298,7 +306,7 @@ def _window_end_s(window: dict[str, Any]) -> Optional[float]:
     stamp = window.get("ts_ns")
     try:
         return int(str(stamp)) / 1e9
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: past any float (#3256)
         return None
 
 

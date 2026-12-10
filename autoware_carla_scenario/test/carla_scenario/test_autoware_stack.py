@@ -2774,6 +2774,54 @@ def test_a_failed_rosdep_install_is_refused(
     assert any(c[0] == "rm" and c[-1].endswith("-deps") for c in calls())
 
 
+def test_a_workspace_path_with_a_colon_is_mounted_by_name(
+    tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3255: ``--volume`` splits on each colon, so Docker refused a
+    workspace under ``run 12:30`` as an invalid mode."""
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path / "run 12:30", built=True, scenario=True)
+    extra = tmp_path / "data:v2"
+    extra.mkdir()
+    _docker_launcher(ws, docker, rosdep=True, mounts={str(extra): "/extra:ro"}).prepare(
+        log_dir=tmp_path / "out"
+    )
+
+    deps = next(c for c in calls() if c[0] == "run" and "apt-get install" in c[-1])
+    assert "--volume" not in deps
+    assert deps[deps.index("--mount") + 1] == (
+        f"type=bind,source={ws},target=/home/aw/autoware"
+    )
+
+
+@pytest.mark.parametrize(
+    ("host", "target", "options"),
+    [
+        ("/ws", "/c", ["--volume", "/ws:/c"]),
+        ("/ws", "/c:ro", ["--volume", "/ws:/c:ro"]),
+        ("/a:b", "/c", ["--mount", "type=bind,source=/a:b,target=/c"]),
+        ("/a:b", "/c:ro", ["--mount", "type=bind,source=/a:b,target=/c,readonly"]),
+        ("/a:b", "/c:rw", ["--mount", "type=bind,source=/a:b,target=/c"]),
+        (
+            '/a:b,"c"',
+            "/c",
+            ["--mount", 'type=bind,"source=/a:b,""c""",target=/c'],
+        ),
+    ],
+)
+def test_a_host_path_with_a_colon_is_a_bind_mount(
+    host: str, target: str, options: list[str]
+) -> None:
+    """#3255: ``--mount`` names its fields, as CSV, so a colon (or a comma)
+    in a path is the path's."""
+    assert docker_module._volume_args(host, target) == options
+
+
+def test_a_volume_option_mount_cannot_say_is_refused_naming_the_path() -> None:
+    with pytest.raises(AutowareStackError, match=r"cannot mount /a:b: .* 'z'"):
+        docker_module._volume_args("/a:b", "/c:z")
+
+
 def test_the_dependency_image_keeps_nothing_of_the_run_that_made_it(
     tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3916,7 +3964,16 @@ def test_a_boolean_for_a_number_parameter_is_refused_naming_it(
         bridge_ros_args("h:1", {name: value})
 
 
-@pytest.mark.parametrize("value", ["60", True, float("nan")])
+@pytest.mark.parametrize("name", DOUBLE_PARAMETERS)
+def test_a_double_parameter_past_the_largest_float_is_refused_naming_it(
+    name: str,
+) -> None:
+    """#3256: ``float(10**400)`` raised a bare ``OverflowError``."""
+    with pytest.raises(ValueError, match=rf"^{name} must be finite, got 1000"):
+        bridge_ros_args("h:1", {name: 10**400})
+
+
+@pytest.mark.parametrize("value", ["60", True, float("nan"), 10**400])
 def test_a_seconds_parameter_bridge_ros_args_refuses_reads_as_the_default(
     value: object,
 ) -> None:
