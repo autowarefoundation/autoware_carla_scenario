@@ -2,8 +2,8 @@
 
 The name a recording is kept under in the viewer's cache directory when the
 log's own directory cannot be written (:func:`cached_recording_name`, a hash
-of the log's path), whether a recording is as new as its log and not a
-symbolic link (:func:`_fresh`), how a recording just made is put in place, without
+of the log's path), whether a recording is as new as its log (and the
+run's result JSON) and not a symbolic link (:func:`_fresh`), how a recording just made is put in place, without
 replacing one written there meanwhile unless asked (:func:`_publish`), and
 how an unpacked copy of the web viewer replaces the one already in the cache
 (:func:`_swap_into_place`).

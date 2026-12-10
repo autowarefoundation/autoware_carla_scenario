@@ -462,6 +462,26 @@ def test_a_recording_made_before_the_result_json_is_made_again(
     assert len(converter.calls) == 2
 
 
+def test_the_run_s_recording_made_after_its_result_json_stays_fresh(
+    tmp_path: Path, converter: _FakeConverter
+) -> None:
+    # The run converts its log once X_result.json is written (#3226): its
+    # recording, with the sensors it merged, is served, not made again.
+    _write_case(tmp_path, "Case", {"outcome": "pass"})
+    result = tmp_path / "Case_result.json"
+    os.utime(tmp_path / "Case.trajectory.jsonl", (1, 1))
+    os.utime(result, (2, 2))
+    rrd = tmp_path / "Case.rrd"
+    rrd.write_bytes(b"trajectory + LiDAR")
+    os.utime(rrd, (3, 3))
+    assert recordings.ensure_recording(tmp_path / "Case.trajectory.jsonl") == rrd
+    assert converter.calls == []
+    os.utime(rrd, (1, 1))  # older than the result: made again, in the cache
+    made = recordings.ensure_recording(tmp_path / "Case.trajectory.jsonl")
+    assert made != rrd
+    assert rrd.read_bytes() == b"trajectory + LiDAR"
+
+
 def test_a_fresh_recording_beside_the_log_wins_over_the_cache(
     tmp_path: Path, converter: _FakeConverter
 ) -> None:

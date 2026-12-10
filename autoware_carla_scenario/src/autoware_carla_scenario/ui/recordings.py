@@ -43,8 +43,8 @@ from typing import Any
 # The viewer's file helpers (ui.recording_files, #2124); the names they had
 # here stay importable from here.
 from .recording_files import _fresh as _fresh
+from .recording_files import _newest_source as _newest_source
 from .recording_files import _publish as _publish
-from .recording_files import _newest_source
 from .recording_files import _swap_into_place as _swap_into_place
 from .recording_files import cached_recording_name
 
@@ -204,7 +204,7 @@ def _convert(trajectory: Path, out: Path, replace: bool = True) -> None:
 def existing_recording(trajectory: Path) -> Path | None:
     """The recording of *trajectory* :func:`ensure_recording` would return
     without making one: beside the log, else in the cache, and no older than
-    the log; ``None`` when one would have to be made."""
+    the log and its result JSON; ``None`` when one would have to be made."""
     for made in (recording_path(trajectory), _cached_recording(trajectory)):
         if _fresh(made, trajectory):
             return made
