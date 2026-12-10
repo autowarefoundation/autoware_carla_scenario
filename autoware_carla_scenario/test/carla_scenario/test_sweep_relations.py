@@ -587,4 +587,4 @@ def test_a_drawn_value_meeting_its_relations_rounded_is_written_rounded() -> Non
     }
     for case in expand_sweep(sweep, None, scenario="s"):
         text = _values_typed(case)["a"]
-        assert len(text.split(".")[1]) <= 9
+        assert text == str(round(float(text), 9))

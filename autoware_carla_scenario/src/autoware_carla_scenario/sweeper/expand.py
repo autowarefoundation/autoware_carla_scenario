@@ -889,7 +889,7 @@ def _with_distribution_draws(
                 and not _relations_hold(joint, {**held, **written})
                 and _relations_hold(joint, {**held, **values})
             ):
-                written = dict(values)
+                written.update({k: values[k] for k in joint.related})
             cases.append(
                 [
                     *case,
