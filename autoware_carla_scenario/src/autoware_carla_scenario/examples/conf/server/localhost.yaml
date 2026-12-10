@@ -18,6 +18,16 @@ server:
   # carla.Weather.FogDensityScale for the server and the LiDARs' fog (0.01:
   # fog a camera sees); null keeps the server's own 0.001.
   fog_density_scale: null
+  # Whether a CARLA the run starts renders with ray tracing: false writes
+  # r.RayTracing=0 into CARLA's user Engine.ini
+  # (~/.config/Epic/CarlaUnreal/Saved/Config/Linux/Engine.ini) before the
+  # launch, true writes 1; either stays for later launches. null leaves the
+  # file alone (CARLA 1.0: on). false saves ~1.8 GB of GPU memory, which an
+  # 8 GB GPU needs to reload a map.
+  ray_tracing: null
+  # CARLA's rendering quality for a server the run starts: Low or Epic
+  # (-quality-level=); null keeps CARLA's own, Epic. Low keeps ray tracing on.
+  quality_level: null
   # How the world is reset between the cases of a batch: reload (load the
   # map again) or soft (destroy what the case spawned and restore the world as
   # it was loaded, without a load; docs/usage.md). reload_every: with soft,

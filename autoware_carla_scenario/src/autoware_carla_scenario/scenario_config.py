@@ -120,6 +120,18 @@ class ServerConfig:
     #: the LiDARs' fog; *None* keeps the server's own (docs/driver_interface.md).
     fog_density_scale: float | None = None
 
+    #: Whether a CARLA the run starts renders with ray tracing: ``false``
+    #: writes ``r.RayTracing=0`` into CARLA's user ``Engine.ini`` before the
+    #: launch (``true``: ``1``), where it stays for later launches; *None*
+    #: leaves the file alone (CARLA 1.0's own: on).  Off saves about 1.8 GB of
+    #: GPU memory, which an 8 GB GPU needs to reload a map (docs/usage.md).
+    ray_tracing: bool | None = None
+
+    #: CARLA's rendering quality for a server the run starts
+    #: (``-quality-level=``): ``Low`` or ``Epic``; *None* keeps CARLA's own
+    #: (``Epic``).  ``Low`` leaves ray tracing on: see ``ray_tracing``.
+    quality_level: str | None = None
+
     #: How the world is reset between the cases of a batch (``--multirun``,
     #: a SLURM task's cases): ``reload`` loads the map again (~5 s a case on
     #: CARLA UE5); ``soft`` destroys what the case spawned and puts the
