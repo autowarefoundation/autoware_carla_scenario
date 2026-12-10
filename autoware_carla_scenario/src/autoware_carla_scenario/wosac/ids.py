@@ -19,6 +19,7 @@ from typing import Optional
 
 from ..entity_role import canonical_role_name
 from ..seed import check_whole_number
+from ..value_text import shown
 
 __all__ = [
     "checked_count",
@@ -29,7 +30,9 @@ __all__ = [
 #: The run counter ``scenario_runner`` appends to a stem taken in the
 #: directory already (``CutInScenario-1``).
 _RUN_COUNTER = re.compile(r"-\d+$")
-#: The largest WOSAC ``object_id`` (an int32).
+#: The largest WOSAC ``object_id`` (an int32), and the largest row, step
+#: and rollout count taken: a log or a submission never has more, and a
+#: count past it would only fail later in an error naming no key (#3279).
 _INT32_MAX = 2**31 - 1
 
 
@@ -65,7 +68,8 @@ def checked_count(
     number = check_whole_number(key, value)
     if number < minimum or (maximum is not None and number > maximum):
         bound = f">= {minimum}" if maximum is None else f"from {minimum} to {maximum}"
-        raise ValueError(f"{key} must be a whole number {bound}, not {value!r}")
+        # shown(): repr() refuses an int of more than 4300 digits (#3279).
+        raise ValueError(f"{key} must be a whole number {bound}, not {shown(value)}")
     return number
 
 
