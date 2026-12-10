@@ -3185,3 +3185,52 @@ def test_a_signed_secret_name_in_a_log_line_is_filtered(line: str) -> None:
 )
 def test_a_secret_name_after_a_dash_or_dot_is_filtered(text: str, want: str) -> None:
     assert crash_report._scrub_log_text(text) == want
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["api-key", "X-Api-Key", "x_api_key", "private-key", "access-key",
+     "proxy_authorization", "Proxy-Authorization", "xsrf_token", "set-cookie"],
+)  # fmt: skip
+def test_a_denylisted_name_is_a_secret_with_either_separator(name: str) -> None:
+    """``-`` and ``_`` count alike in the exact names (#3214)."""
+    assert crash_report._named_like_a_secret(name)
+
+
+def test_hyphenated_secret_names_are_filtered_in_arguments_logs_and_config() -> None:
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    assert scrub._scrub_argument("--api-key=abc") == "--api-key=[Filtered]"
+    assert scrub._scrub_argument("+server.api-key=abc") == (
+        "+server.api-key=[Filtered]"
+    )
+    assert "abc123" not in scrub._scrub_log_text("X-Api-Key: abc123")
+    assert "abc" not in scrub._scrub_text(repr({"x-api-key": "abc"}))
+    scrubbed = yaml.safe_load(
+        crash_report._scrubbed_config_yaml("server:\n  api-key: abc\n  lane: 3\n")
+    )
+    assert scrubbed == {"server": {"api-key": "[Filtered]", "lane": 3}}
+
+
+@pytest.mark.parametrize("depth", [1, 10, 11, 50, 150])
+def test_config_yaml_is_filtered_however_deep_the_secret_is(depth: int) -> None:
+    """Not only the 10 levels an event's locals are walked (#3214)."""
+    config: dict[str, Any] = {"password": "hunter2", "speed": 5}
+    for level in range(depth - 1):
+        config = {f"k{level}": [config]}
+    text = crash_report._scrubbed_config_yaml(yaml.safe_dump(config))
+    assert "hunter2" not in text
+    assert "speed: 5" in text
+
+
+def test_a_recursive_config_yaml_is_filtered_and_ends() -> None:
+    text = "a: &loop\n  password: hunter2\n  again: [*loop]\n"
+    assert "hunter2" not in crash_report._scrubbed_config_yaml(text)
+
+
+def test_event_locals_are_still_walked_only_ten_levels_deep() -> None:
+    nested: dict[str, Any] = {"password": "hunter2"}
+    for level in range(crash_report._SCRUB_DEPTH):
+        nested = {f"k{level}": nested}
+    crash_report._scrub_dict(nested)
+    assert "hunter2" in repr(nested)
