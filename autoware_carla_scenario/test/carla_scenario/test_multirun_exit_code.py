@@ -1126,6 +1126,13 @@ def test_a_sweep_set_by_hydra_mode_runs_every_case(
     [
         (["--multirun"], True),
         (["-m"], True),
+        # Hydra's argparse takes a unique prefix of a long flag, and one-letter
+        # flags run together (#3278).
+        (["--multi"], True),
+        (["--m"], True),
+        (["-rm"], True),
+        (["-mh"], True),
+        (["--run"], False),
         (["hydra.mode=MULTIRUN"], True),
         (["++hydra.mode=MULTIRUN"], True),
         (["hydra.mode=RUN"], False),
