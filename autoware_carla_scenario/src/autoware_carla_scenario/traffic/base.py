@@ -50,6 +50,8 @@ from typing import (
 )
 
 from ..constants import MIN_BACKGROUND_SPEED_KMH
+from ..number_settings import finite_number_setting
+from ..value_text import shown
 from .context import TrafficContext
 from .parameters import (
     BICYCLE_PARAMETER_BACKENDS,
@@ -131,14 +133,18 @@ def check_background_speed(speed_kmh: float) -> float:
     """*speed_kmh* as a background vehicle's speed cap, in km/h.
 
     Raises:
-        ValueError: If it is not finite or below
+        ValueError: If it is not a finite number (a bool or a string is
+            none, #3290) or is below
             :data:`~autoware_carla_scenario.constants.MIN_BACKGROUND_SPEED_KMH`.
     """
-    speed = float(speed_kmh)
+    try:
+        speed = finite_number_setting("speed_kmh", speed_kmh)
+    except ValueError:
+        speed = math.nan
     if not math.isfinite(speed) or speed < MIN_BACKGROUND_SPEED_KMH:
         raise ValueError(
             f"speed_kmh must be a finite speed of at least "
-            f"{MIN_BACKGROUND_SPEED_KMH:g} km/h, not {speed_kmh!r}: it is the "
+            f"{MIN_BACKGROUND_SPEED_KMH:g} km/h, not {shown(speed_kmh)}: it is the "
             "most a background vehicle drives at"
         )
     return speed

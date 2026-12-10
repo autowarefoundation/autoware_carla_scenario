@@ -46,7 +46,12 @@ def test_two_single_runs_in_one_second_get_their_own_directories(
     assert run._make_batch_output_dir() == frozen / "outputs/2026-03-13/12-00-00-2"
 
 
-@pytest.mark.parametrize("flag", ["--multirun", "-m", "hydra.mode=MULTIRUN"])
+@pytest.mark.parametrize(
+    # Hydra also takes --multirun as a unique prefix, and -m among other
+    # one-letter flags (#3278).
+    "flag",
+    ["--multirun", "-m", "hydra.mode=MULTIRUN", "--multi", "--m", "-rm"],
+)
 def test_two_sweeps_in_one_second_get_their_own_directories(
     frozen: Path, flag: str
 ) -> None:
