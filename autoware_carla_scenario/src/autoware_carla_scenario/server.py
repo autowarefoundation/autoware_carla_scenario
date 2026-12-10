@@ -20,10 +20,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import ClassVar, Dict, List, Optional
+from typing import ClassVar, Dict, List, Mapping, Optional
 
 import typesafe_carla.carla as carla
 
+from .atomic_file import write_text_atomically
 from .carla_install_paths import installed_executable
 from .carla_release import backend_client_problem, client_server_mismatch
 from .dotenv_file import load_run_dotenv
@@ -112,6 +113,108 @@ def fog_density_scale_args(scale: float) -> List[str]:
     How thick a ``fog_density`` is drawn; pass them as *extra_args*.
     """
     return [f"-ExecCmds=carla.Weather.FogDensityScale {scale}"]
+
+
+#: ``server.quality_level``: CARLA's rendering quality levels
+#: (``-quality-level=``; CARLA's "Rendering options").
+QUALITY_LEVELS = ("Low", "Epic")
+
+
+def quality_level_args(level: str) -> List[str]:
+    """``CarlaUnreal.sh`` arguments setting the rendering quality *level*
+    (one of :data:`QUALITY_LEVELS`); pass them as *extra_args*.
+
+    ``Low`` alone leaves ray tracing on: CARLA's ``DefaultEngine.ini`` turns
+    it on and the Low profile does not turn it off (:data:`RAY_TRACING_CVAR`
+    in *engine_settings* of :class:`CarlaServerManager` does).
+
+    Raises:
+        ValueError: If *level* is none of :data:`QUALITY_LEVELS`.
+    """
+    if level not in QUALITY_LEVELS:
+        raise ValueError(
+            f"quality_level must be one of {', '.join(QUALITY_LEVELS)} or null "
+            f"(got {level!r})"
+        )
+    return [f"-quality-level={level}"]
+
+
+#: The console variable turning CARLA's ray tracing on (``1``) or off (``0``);
+#: read only at startup, so set through :func:`write_engine_settings`.
+RAY_TRACING_CVAR = "r.RayTracing"
+_SYSTEM_SETTINGS = "[SystemSettings]"
+
+
+def carla_user_engine_ini() -> Path:
+    """The user ``Engine.ini`` a packaged CARLA (``CarlaUnreal.sh``) reads
+    over its ``DefaultEngine.ini``.
+
+    A Shipping build ignores ``-ini:Engine:`` on its command line, so a
+    setting it has to start with, as ``r.RayTracing``, is written here.
+    """
+    return Path.home() / ".config/Epic/CarlaUnreal/Saved/Config/Linux/Engine.ini"
+
+
+def _ini_key(line: str) -> str:
+    """The key of an ini *line* (``key=value``), lower-cased; ``""`` for
+    none."""
+    stripped = line.strip()
+    if not stripped or stripped.startswith((";", "#")) or "=" not in stripped:
+        return ""
+    return stripped.split("=", 1)[0].strip().lower()
+
+
+def set_system_setting(text: str, key: str, value: str) -> str:
+    """*text*, an ini file, with ``key=value`` in its first
+    ``[SystemSettings]`` section.
+
+    The section's own ``key`` lines (case ignored) are replaced by one, put
+    after its last line that is not blank; the section is appended when
+    there is none.  Every other line is kept.
+    """
+    lines = text.splitlines()
+    headers = [i for i, line in enumerate(lines) if line.strip().startswith("[")]
+    section = next(
+        (i for i in headers if lines[i].strip().lower() == _SYSTEM_SETTINGS.lower()),
+        None,
+    )
+    if section is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.append(_SYSTEM_SETTINGS)
+        section = len(lines) - 1
+    end = next((i for i in headers if i > section), len(lines))
+    body = [line for line in lines[section + 1 : end] if _ini_key(line) != key.lower()]
+    filled = len(body)
+    while filled and not body[filled - 1].strip():
+        filled -= 1
+    body.insert(filled, f"{key}={value}")
+    return "\n".join([*lines[: section + 1], *body, *lines[end:]]) + "\n"
+
+
+def write_engine_settings(
+    settings: Mapping[str, str], path: Optional[Path] = None
+) -> Path:
+    """Write *settings* into the ``[SystemSettings]`` of CARLA's user
+    ``Engine.ini`` (*path*, else :func:`carla_user_engine_ini`), keeping the
+    rest of the file, for the CARLA launched next to read.
+
+    The file is CARLA's own user settings: what is written stays for every
+    later launch of a CARLA that reads it, until it is written again.  It is
+    replaced in one rename, and only when it changes.
+
+    Returns:
+        The file.
+    """
+    target = carla_user_engine_ini() if path is None else path
+    current = target.read_text(encoding="utf-8") if target.is_file() else ""
+    updated = current
+    for key, value in settings.items():
+        updated = set_system_setting(updated, key, value)
+    if updated != current:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomically(target, updated)
+    return target
 
 
 #: Runs CARLA's launcher as its child and stops it when the process that
@@ -364,6 +467,7 @@ class CarlaServerManager:
     reuse_if_running: bool
     backend: str
     mini_carla_maps_dir: Optional[str]
+    engine_settings: Dict[str, str]
     _process: Optional[subprocess.Popen[bytes]]
     _reused: bool
     _launcher: Optional[Path]
@@ -379,6 +483,7 @@ class CarlaServerManager:
         reuse_if_running: bool = True,
         backend: str = BACKEND_CARLA,
         mini_carla_maps_dir: Optional[str] = None,
+        engine_settings: Optional[Mapping[str, str]] = None,
     ) -> None:
         """Initialize the server manager.
 
@@ -406,6 +511,14 @@ class CarlaServerManager:
                 *mini_carla_maps_dir*).
             mini_carla_maps_dir: With ``backend="mini_carla"``, a directory
                 of ``<Name>.xodr`` maps the simulator offers too.
+            engine_settings: ``[SystemSettings]`` console variables a CARLA
+                this manager launches starts with, as ``{RAY_TRACING_CVAR:
+                "0"}`` turning ray tracing off (about 1.8 GB less GPU memory
+                on CARLA 1.0, which an 8 GB GPU needs to reload a map).
+                Written into CARLA's user ``Engine.ini`` before the launch
+                (:func:`write_engine_settings`), where they stay for later
+                launches.  Not used for mini-carla, nor for a server that is
+                reused.
 
         Raises:
             ValueError: If *backend* is none of :data:`BACKENDS`.
@@ -413,6 +526,10 @@ class CarlaServerManager:
         check_backend(backend)
         self.backend = backend
         self.mini_carla_maps_dir = mini_carla_maps_dir
+        # mini-carla renders nothing and reads no Engine.ini.
+        self.engine_settings = (
+            dict(engine_settings or {}) if backend == BACKEND_CARLA else {}
+        )
         self._maps = {}
         self._work_dir = None
         self.host = _unbracketed_host(host)
@@ -539,6 +656,7 @@ class CarlaServerManager:
             finally:
                 os.close(output)
         else:
+            self._write_engine_settings()
             self._process = subprocess.Popen(  # noqa: S603 - the user's own launcher
                 _dying_with_this_process(cmd),
                 stdout=subprocess.DEVNULL,
@@ -600,6 +718,18 @@ class CarlaServerManager:
         for name, target in offered.items():
             (maps / f"{name}.xodr").symlink_to(target)
         return str(maps)
+
+    def _write_engine_settings(self) -> None:
+        """Write :attr:`engine_settings` into CARLA's user ``Engine.ini`` for
+        the CARLA about to be launched."""
+        if not self.engine_settings:
+            return
+        written = write_engine_settings(self.engine_settings)
+        logger.info(
+            "CARLA starts with %s (%s)",
+            " ".join(f"{k}={v}" for k, v in self.engine_settings.items()),
+            written,
+        )
 
     def _mini_carla_log(self) -> Optional[Path]:
         """Where a mini-carla this manager launched writes its output."""
@@ -810,6 +940,13 @@ class CarlaServerManager:
                 "start it with them for them to apply",
                 _host_port(self.host, self.port),
                 " ".join(self.extra_args),
+            )
+        if self.engine_settings:
+            logger.warning(
+                "Reusing the CARLA server at %s: it started with its own %s; "
+                "they apply to a server the run starts",
+                _host_port(self.host, self.port),
+                ", ".join(self.engine_settings),
             )
 
     def _check_client_matches(self) -> None:

@@ -1399,6 +1399,8 @@ Defines the default config group composition:
 | `server.cooldown_max_retries` | int | `0` | Maximum retries of a run that raised (not of one that ran and failed); a whole number, `0` or more (`2.0` is 2; `1.9` or `true` is refused) |
 | `server.max_tick_rate_hz` | float | `null` | Upper bound (Hz) on how fast the run ticks the world, or `null` for as fast as the server allows; a finite number of at least `1e-9`, one tick every 1e9 s, as a slower rate's interval overflows `time.sleep()` (`20` is real time at the 0.05 s step, which `ego.entity=ros2` wants: [ROS 2](ros2.md#timing)) |
 | `server.fog_density_scale` | float | `null` | `carla.Weather.FogDensityScale` for a server the run starts and for the LiDARs' fog, or `null` to keep the server's own `0.001`; a finite number above `0` ([Driver Interface](driver_interface.md)) |
+| `server.ray_tracing` | bool | `null` | Whether a CARLA the run starts renders with ray tracing: `false` writes `r.RayTracing=0` (`true`: `1`) into CARLA's user `Engine.ini` before the launch, where it stays for later launches; `null` leaves the file alone (CARLA 1.0: on). Not applied to a server that is already running ([Use Case 4](#use-case-4-run-carla-on-a-gpu-with-8-gb-of-memory)) |
+| `server.quality_level` | str | `null` | CARLA's rendering quality for a server the run starts, `-quality-level=`: `Low` or `Epic`; `null` keeps CARLA's own, `Epic`. `Low` leaves ray tracing on (`server.ray_tracing`) |
 | `server.world_reset` | str | `reload` | How the world is reset between a batch's cases: `reload` or `soft` (see [Resetting the world between cases](#resetting-the-world-between-cases)) |
 | `server.reload_every` | int | `0` | With `world_reset: soft`, load the map on every N-th reset anyway; `0` (or `null`): only when a soft reset cannot be done; a whole number, `0` or more |
 | `server.packs_dir` | str | `null` | Where a map's content pack (`map.pack`) is installed for the server to mount; `null`: `$AUTOWARE_CARLA_SCENARIO_PACKS_DIR`, else `~/.autoware_carla_scenario/packs`; a relative path is made absolute from the run's working directory, and a blank one is refused. A server on another machine must read it at the same path ([content_packs.md](content_packs.md)) |
@@ -2994,7 +2996,49 @@ local host`, without launching CARLA here. A remote server is never
 restarted: if it goes away mid-batch, the runs it drops fail (or are retried,
 `server.cooldown_max_retries`) against the same address.
 
-### Use Case 4: Detect Missing 3D Models Before Running Scenarios
+### Use Case 4: Run CARLA on a GPU with 8 GB of Memory
+
+CARLA 1.0 renders with ray tracing (`r.RayTracing=True` in its
+`DefaultEngine.ini`), and takes about 4.3 GB of GPU memory idle. A scenario
+loads its map again when it starts (`server.world_reset: reload`), which takes
+about 3.5 GB more for a few seconds: on an 8 GB GPU CARLA dies there with
+`VulkanMemory.cpp ... Out Of Memory`, and the run times out waiting for it.
+`-quality-level=Low` alone does not help, as it leaves ray tracing on, and a
+packaged CARLA ignores `-ini:Engine:` on its command line. Turn ray tracing off
+in the run's config:
+
+```bash
+uv run scenario scenario=intersection_passing/left_turn \
+  server.ray_tracing=false server.quality_level=Low
+```
+
+or in your own `server` config:
+
+```yaml
+server:
+  ray_tracing: false
+  quality_level: Low
+```
+
+Before it launches CARLA the run writes
+
+```ini
+[SystemSettings]
+r.RayTracing=0
+```
+
+into CARLA's user `Engine.ini`,
+`~/.config/Epic/CarlaUnreal/Saved/Config/Linux/Engine.ini`, keeping the rest of
+the file. CARLA then takes about 2.5 GB idle and about 6.6 GB at most with an
+Autoware stack running. The file is CARLA's own user settings, so the setting
+stays for every later launch of CARLA, by a run or by hand, until
+`server.ray_tracing` writes it again (`true` turns ray tracing back on).
+A CARLA that is already running when the run starts is reused as it was
+launched (a warning says so): stop it, or write the file and restart it
+yourself. Sensors and looks that depend on ray tracing have not been checked
+with it off.
+
+### Use Case 5: Detect Missing 3D Models Before Running Scenarios
 
 ```bash
 # 1. Detect lanelets without ground geometry (from the repository root)
@@ -3005,7 +3049,7 @@ uv run detect-no-3d-model autoware_carla_scenario/src/autoware_carla_scenario/ex
 uv run scenario scenario='intersection_passing/*' map=nishishinjuku
 ```
 
-### Use Case 5: Browse Results in the Web UI
+### Use Case 6: Browse Results in the Web UI
 
 ```bash
 # 1. Run scenarios
@@ -3018,7 +3062,7 @@ uv run viewer
 # 3. Open http://localhost:9000 in a browser
 ```
 
-### Use Case 6: Resume a Failed Batch
+### Use Case 7: Resume a Failed Batch
 
 ```bash
 # Original batch run (5 scenarios, stopped at the 4th, e.g. by Ctrl+C), in
