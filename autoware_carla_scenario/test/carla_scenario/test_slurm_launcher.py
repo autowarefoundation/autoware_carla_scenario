@@ -1307,12 +1307,15 @@ def test_settings_chunk_the_cases() -> None:
 
 
 @pytest.mark.parametrize("key", ["start_stagger_seconds", "poll_seconds"])
-@pytest.mark.parametrize("value", ["inf", "-inf", "nan", "1e400", -1, "-0.5"])
+@pytest.mark.parametrize(
+    "value", ["inf", "-inf", "nan", "1e400", -1, "-0.5", 10**400, -(10**400)]
+)
 def test_settings_refuse_seconds_that_are_not_finite_or_negative(
     key: str, value: Any
 ) -> None:
     # inf made a task's start wait overflow (and the manifest's JSON hold
-    # Infinity), nan read as 0, a negative stagger as 0 (#784).
+    # Infinity), nan read as 0, a negative stagger as 0 (#784); a whole number
+    # past the float range raised OverflowError (#3203).
     with pytest.raises(ValueError, match=rf"launcher\.{key} must be a finite"):
         SlurmSettings.from_mapping({key: value})
 

@@ -209,7 +209,12 @@ _REQUESTS: dict[str, Any] = {
     "time-hours": {"time": "168:00:00"},
     "time-unlimited": {"time": "unlimited"},
     "gres-unicode": {"gres": "ä"},
-    "env-mapping": {"env": {"A": "1", " B ": "x y", "C": 5, "D": None}},
+    "env-mapping": {"env": {"A": "1", " B ": "x y", "C": 5}},
+    # As launcher.env: null is not "None", a boolean is no text (#3203).
+    "env-null": {"env": {"D": None}},
+    "env-bool": {"env": {"E": True}},
+    "env-not-mapping": {"env": 5},
+    "env-not-pairs": {"env": [1]},
     "env-text": {"env": "A=1\n  B = 2 \n\nC==3"},
     "env-text-no-value": {"env": "A=1\nNOVALUE"},
     "env-bad-name": {"env": "1BAD=x"},

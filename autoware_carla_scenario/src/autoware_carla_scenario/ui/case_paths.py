@@ -505,8 +505,9 @@ def batch_session_url(batch_dir: str, base: Path) -> Optional[str]:
     """``/session/batch/<date>/<time>`` of a batch directory under *base*'s
     ``outputs/``; None for one anywhere else (``ui.app._session_of``)."""
     try:
-        rel = Path(batch_dir).resolve().relative_to(base.resolve() / "outputs")
-    except ValueError:
+        # Both resolved: outputs/ may be a link (#3203).
+        rel = Path(batch_dir).resolve().relative_to((base / "outputs").resolve())
+    except (OSError, RuntimeError, ValueError):
         return None
     parts = rel.parts
     if len(parts) == 2:
