@@ -2638,24 +2638,25 @@ _ANSWERS_ITS_EGO = textwrap.dedent(
 
 
 def test_a_timeout_that_is_not_a_number_sends_nothing(tmp_path: Path) -> None:
-    """An infinite timeout waits as None does; a NaN or a boolean is refused
-    before the request is sent, so no answer is left for the next request to
-    read (#3205)."""
+    """An infinite timeout, or one too long for an int of milliseconds, waits
+    as None does; a NaN or a boolean is refused before the request is sent, so
+    no answer is left for the next request to read (#3205)."""
     script = tmp_path / "worker.py"
     script.write_text(_ANSWERS_ITS_EGO)
     worker = cr_worker.CommonRoadWorker(
         [sys.executable, str(script)], tmp_path / "map.xml", timeout=30
     )
     try:
-        assert worker.evaluate([CRIME_TTC_S], {"x": 1.0}, [], timeout=math.inf) == (
-            {CRIME_TTC_S: 1.0},
-            {},
-        )
+        for x, timeout in enumerate((math.inf, 1e306, 10**400), start=1):
+            # Too far for an int of milliseconds: waited for, in pieces.
+            assert worker.evaluate(
+                [CRIME_TTC_S], {"x": float(x)}, [], timeout=timeout
+            ) == ({CRIME_TTC_S: float(x)}, {})
         for bad in (math.nan, True):
             with pytest.raises(cr_worker.CommonRoadWorkerError, match="timeout"):
                 worker.evaluate([CRIME_TTC_S], {"x": 2.0}, [], timeout=bad)
-        assert worker.evaluate([CRIME_TTC_S], {"x": 3.0}, [], timeout=10.0) == (
-            {CRIME_TTC_S: 3.0},
+        assert worker.evaluate([CRIME_TTC_S], {"x": 9.0}, [], timeout=10.0) == (
+            {CRIME_TTC_S: 9.0},
             {},
         )
     finally:
