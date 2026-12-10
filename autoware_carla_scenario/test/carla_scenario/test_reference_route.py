@@ -468,13 +468,17 @@ def test_a_map_route_that_is_no_route_is_refused(kwargs: dict[str, Any]) -> None
 
 def test_a_lanelet_id_string_is_read_as_the_whole_number_it_spells() -> None:
     # "242.0" as the docstring says, not int()'s own error (#3285).
-    assert MapRoute(lanelet_ids=("242.0", " 7 ", "+3")).lanelet_ids == (242, 7, 3)
+    spelled = ("242.0", " 7 ", "+3")
+    assert MapRoute(lanelet_ids=spelled).lanelet_ids == (242, 7, 3)  # type: ignore[arg-type]
 
 
 def test_a_cards_numbers_are_read_as_a_field_spells_them() -> None:
-    route = authored_reference_route(
-        "lanelets", lanelet_ids=[1], speed_kmh="30", start_s="", lateral_offset_m=None
-    )
+    fields: dict[str, Any] = {
+        "speed_kmh": "30",
+        "start_s": "",
+        "lateral_offset_m": None,
+    }
+    route = authored_reference_route("lanelets", lanelet_ids=[1], **fields)
     assert route is not None
     assert (route.speed_kmh, route.start_s, route.lateral_offset_m) == (30.0, 0.0, 0.0)
     # float(True) was 1 (#3285).
