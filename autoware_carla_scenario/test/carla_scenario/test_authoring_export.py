@@ -1394,13 +1394,18 @@ class TestRunOnTheDocumentsMap:
         document = _document_on_own_map("source")
         package = export_package(document, tmp_path, **OFFLINE).root
         scenario_registry.register_scenario_document("my_cut_in", lambda: document)
+        # A run checks that the files it names are there (#3233).
+        copy = tmp_path / "copy"
+        copy.mkdir()
+        (copy / "lanelet2_map.osm").touch()
+        (copy / "Town10HD_Opt.xodr").touch()
 
         self._check(
             _compose_exported(
                 package,
                 "map=my_cut_in_map",
-                "map.lanelet2_path=/copy/lanelet2_map.osm",
-                "map.xodr_path=/copy/Town10HD_Opt.xodr",
+                f"map.lanelet2_path={copy / 'lanelet2_map.osm'}",
+                f"map.xodr_path={copy / 'Town10HD_Opt.xodr'}",
             )
         )
         self._check(
