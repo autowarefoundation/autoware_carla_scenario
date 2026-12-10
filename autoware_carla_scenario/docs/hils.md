@@ -582,6 +582,8 @@ is octal 66, `0x10` is 16), so the bridge refuses it rather than send other
 bytes.
 A `send` has either a `name` (and `fields`) or raw `data` (and `id`), never
 keys of both: only a missing or null key counts as absent.
+A raw frame's `id` is a whole number from 0 to 0xFFFFFFFF, what hilspy's
+`Message` takes; another is refused at load.
 
 A `wait` is satisfied by a matching message received since its phase began, so
 an ECU that answers a `send` at once is not missed, nor is a matching message

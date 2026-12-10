@@ -26,6 +26,8 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
+import numbers
 import os
 import select
 import signal
@@ -85,6 +87,17 @@ def _out_of_protocol(
         f"the CommonRoad worker answered {op!r} out of protocol: {field} must "
         f"be {expected}, got {_excerpt(shown)}"
     )
+
+
+def _poll_ms(left: float) -> int:
+    """How long one poll() waits, in milliseconds, with *left* seconds (more
+    than 0) to the deadline: at most :data:`_MAX_POLL_MS`, so that a deadline
+    too far for an int of milliseconds (infinite, or past 1e305 s, where
+    ``left * 1000`` is infinite) is polled in pieces rather than raising
+    with a request in flight (#3205)."""
+    if left * 1000 >= _MAX_POLL_MS:
+        return _MAX_POLL_MS
+    return max(1, int(left * 1000) + 1)
 
 
 class CommonRoadWorker:
@@ -189,11 +202,29 @@ class CommonRoadWorker:
                 its output and not exited in time (#2774).
 
         Raises:
-            CommonRoadWorkerError: *request* is not JSON-serializable
-                (nothing is sent), the worker is gone, answered out of
-                protocol (a line that is not a JSON object), answered not
-                ok, or did not answer within *timeout*.
+            CommonRoadWorkerError: *request* is not JSON-serializable, or
+                *timeout* is not a number (nothing is sent), the worker is
+                gone, answered out of protocol (a line that is not a JSON
+                object), answered not ok, or did not answer within
+                *timeout*.
         """
+        # Checked before anything is sent: a request whose answer is never
+        # read would answer the next one (#3205).  A timeout too long for a
+        # float, or infinite, waits as long as it takes (_poll_ms).
+        if timeout is not None:
+            # numbers.Real: a NumPy number too (np.float32 is no float).
+            if isinstance(timeout, bool) or not isinstance(timeout, numbers.Real):
+                raise CommonRoadWorkerError(
+                    f"timeout must be a number of seconds or None, got {timeout!r}"
+                )
+            try:
+                timeout = float(timeout)
+            except OverflowError:
+                timeout = math.inf if timeout > 0 else -math.inf
+            if math.isnan(timeout):
+                raise CommonRoadWorkerError(
+                    f"timeout must be a number of seconds or None, got {timeout!r}"
+                )
         try:
             encoded = json.dumps(request) + "\n"
         except (TypeError, ValueError) as exc:
@@ -331,7 +362,7 @@ class CommonRoadWorker:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return False
-                wait_ms = min(max(1, int(left * 1000) + 1), _MAX_POLL_MS)
+                wait_ms = _poll_ms(left)
             # Ready: room in the pipe, or an error (the worker gone), which
             # the write above then raises (BrokenPipeError).
             poller.poll(wait_ms)
@@ -384,7 +415,7 @@ class CommonRoadWorker:
                 # Ready: data, the end of the output, or an error, which the
                 # read below then reads or raises.  poll() takes a C int of
                 # milliseconds: a longer wait is polled in pieces.
-                wait_ms = min(max(1, int(left * 1000) + 1), _MAX_POLL_MS)
+                wait_ms = _poll_ms(left)
                 if not poller.poll(wait_ms):
                     continue
             chunk = os.read(fd, _READ_CHUNK)
