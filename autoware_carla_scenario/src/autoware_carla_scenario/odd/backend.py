@@ -396,7 +396,7 @@ def weather_effects(
     backend = backend if backend is not None else CARLA_BACKEND
     chosen = _attribute_knobs(odd, knobs, controls, backend)
     _refuse_unreadable(odd, chosen)
-    rules = rules if rules is not None else CARLA_BACKEND.active_rules
+    rules = rules if rules is not None else backend.active_rules
     if rules is None:
         return []
     taken = {knob.key for _attribute, knob in chosen}
