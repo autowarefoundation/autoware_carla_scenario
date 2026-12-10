@@ -505,42 +505,51 @@ def _written(value: str | bytes | bytearray, text: str) -> str:
     return repr(text.encode("ascii", "surrogateescape"))
 
 
-def _scrub_dict(d: object, depth: int = _SCRUB_DEPTH) -> None:
+def _scrub_dict(d: object, depth: int | None = _SCRUB_DEPTH) -> None:
     """Filter, in place, *d*'s values whose key is named like a secret
     (:func:`_named_like_a_secret`), and those of the dicts nested in it -- as
-    values, or in lists and tuples -- down to *depth* levels; and the pairs
-    named like a secret in its string values (:func:`_scrub_string`).  On an
-    event already serialized, so a filtered value is the text
-    ``[Filtered]``, as the SDK's own scrubber writes it (#2725)."""
-    if depth <= 0:
-        return
-    if isinstance(d, list):
-        for i, v in enumerate(d):
-            if isinstance(v, str):
-                d[i] = _scrub_string(v)
-            else:
-                _scrub_dict(v, depth - 1)
-        return
-    if isinstance(d, tuple):
-        for v in d:
-            _scrub_dict(v, depth - 1)
-        return
-    if not isinstance(d, dict):
-        return
-    for k in list(d):
-        v = d[k]
-        if _named_like_a_secret(k):
-            d[k] = _FILTERED
-        elif isinstance(v, str):
-            d[k] = _scrub_string(v)
+    values, or in lists and tuples -- down to *depth* levels (``None``: at
+    any depth, each container once); and the pairs named like a secret in
+    its string values (:func:`_scrub_string`).  On an event already
+    serialized, so a filtered value is the text ``[Filtered]``, as the SDK's
+    own scrubber writes it (#2725).  Walked without recursion, so a config
+    nested however deep is filtered throughout (#3214)."""
+    seen: set[int] = set()
+    stack: list[tuple[object, int | None]] = [(d, depth)]
+    while stack:
+        node, left = stack.pop()
+        if left is not None and left <= 0:
+            continue
+        if not isinstance(node, (list, tuple, dict)):
+            continue
+        if left is None:
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+        below = None if left is None else left - 1
+        if isinstance(node, list):
+            for i, v in enumerate(node):
+                if isinstance(v, str):
+                    node[i] = _scrub_string(v)
+                else:
+                    stack.append((v, below))
+        elif isinstance(node, tuple):
+            stack.extend((v, below) for v in node)
         else:
-            _scrub_dict(v, depth - 1)
+            for k in list(node):
+                v = node[k]
+                if _named_like_a_secret(k):
+                    node[k] = _FILTERED
+                elif isinstance(v, str):
+                    node[k] = _scrub_string(v)
+                else:
+                    stack.append((v, below))
 
 
 def _scrubbed_config_yaml(text: str) -> str:
     """The composed config *text* (YAML) with every value whose key is named
-    like a secret ``[Filtered]`` (:func:`_scrub_dict`), at any depth the
-    bound reaches; *text* itself when it holds none.  A config that is no
+    like a secret ``[Filtered]`` (:func:`_scrub_dict`), at any depth
+    (#3214); *text* itself when it holds none.  A config that is no
     YAML mapping has its ``name: value`` lines filtered instead (#2725)."""
     try:
         data = yaml.safe_load(text)
@@ -554,7 +563,7 @@ def _scrubbed_config_yaml(text: str) -> str:
             text,
         )
     scrubbed = copy.deepcopy(data)
-    _scrub_dict(scrubbed)
+    _scrub_dict(scrubbed, depth=None)
     if scrubbed == data:
         return text
     return yaml.safe_dump(scrubbed, sort_keys=False, allow_unicode=True)

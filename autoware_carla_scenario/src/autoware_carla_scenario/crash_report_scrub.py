@@ -20,9 +20,12 @@ import string
 # here because 3.x has no ``sentry_sdk.scrubber`` at all (#2616).  A key is
 # filtered when its lowercased name is one of these exactly (#2725 adds
 # ``access_key``; ``secret_key`` and the like hold ``secret`` already), or
-# holds one of :data:`_DENYLIST_PARTS` anywhere.
+# holds one of :data:`_DENYLIST_PARTS` anywhere.  Each name is listed with
+# ``-`` and ``_`` alike (#3214): ``X-Api-Key`` and ``--api-key`` name the
+# secret ``api_key`` does, and ``proxy_authorization`` the one
+# ``proxy-authorization`` does.
 _DENYLIST = frozenset(
-    name.lower()
+    spelling
     for name in (
         "password", "passwd", "secret", "api_key", "apikey", "auth",
         "credentials", "mysql_pwd", "privatekey", "private_key", "token",
@@ -33,6 +36,11 @@ _DENYLIST = frozenset(
         "user_session", "_xsrf", "XSRF-TOKEN",
         "x_real_ip", "ip_address", "remote_addr",
         "access_key",
+    )
+    for spelling in (
+        name.lower(),
+        name.lower().replace("_", "-"),
+        name.lower().replace("-", "_"),
     )
 )  # fmt: skip
 

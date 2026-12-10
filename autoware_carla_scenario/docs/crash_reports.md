@@ -217,7 +217,9 @@ includes `api_key`, `apikey`, `access_key`, `private_key`, `auth`,
 `authorization`, `session`, `sessionid`, `cookie` and `csrf`. Containing is
 the safe choice: `tokens`, `token_count`, `max_tokens`, `secretary` and
 `password_file` are filtered too. `key`, `sid` and `auth` count only as the
-whole name, so `lane_key`, `inside` and `author` are kept.
+whole name, so `lane_key`, `inside` and `author` are kept. Each name of the
+fixed list counts written with `-` as with `_`: `api-key`, `X-Api-Key` and
+`--api-key` are filtered as `api_key` is.
 
 The rule applies to:
 
@@ -290,7 +292,8 @@ The rule applies to:
   traceback frame, with words or other punctuation in it, never goes with
   it (#3105);
 - `config.yaml`, whose values under a key named like a secret become
-  `[Filtered]` (a config that holds none is written as composed).
+  `[Filtered]` however deep the key is nested (a config that holds none is
+  written as composed).
 
 It filters the event once, before it is written, so `event.json` and the
 sent event are filtered alike, and `config.yaml` is the same file written
