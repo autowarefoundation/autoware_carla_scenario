@@ -35,8 +35,8 @@ from autoware_carla_scenario.difftest.sides import (
     MINI_CARLA_OVERRIDE,
     SideError,
     export_revision,
-    parse_side,
     module_command,
+    parse_side,
     run_command,
 )
 from autoware_carla_scenario.difftest.trajectory import read_trajectory

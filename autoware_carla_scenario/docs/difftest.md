@@ -43,11 +43,11 @@ scenario-difftest ../pkg@v1.4 ../pkg@v1.5 scenario=reach_goal/default \
 A package side is installed **without its dependencies** into a directory of
 its own (`uv pip install --no-deps --target`, else pip) that its run puts
 first on `PYTHONPATH`. It shadows any other copy of the package (one installed
-editable in the environment too, or the working tree of a package run from its
-own root: the run keeps `--cwd` off `sys.path`), and everything else -- the framework above
-all -- is what the environment `scenario-difftest` runs in has. So the two
-sides differ only by the package. A dependency a side has that the environment
-lacks fails its run: install it in the environment.
+editable in the environment too, or the working tree of a package run from
+its own root: the run keeps `--cwd` off `sys.path`), and everything else --
+the framework above all -- is what the environment `scenario-difftest` runs in
+has. So the two sides differ only by the package. A dependency a side has that
+the environment lacks fails its run: install it in the environment.
 
 ## The run
 

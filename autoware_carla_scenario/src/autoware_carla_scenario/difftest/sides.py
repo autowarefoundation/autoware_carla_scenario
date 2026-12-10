@@ -17,8 +17,9 @@ every other module -- the framework above all -- is the one of the
 environment the command runs in.  So the two sides differ only by the
 package.  A dependency a side has that the environment lacks fails its run.
 
-The run is the ``scenario`` command (``python -m
-autoware_carla_scenario.examples.run``) with ``--multirun``, the overrides
+The run is the ``scenario`` command (``autoware_carla_scenario.examples.run``
+run as ``__main__`` by ``module_command``, which keeps ``--cwd`` off
+``sys.path``) with ``--multirun``, the overrides
 given and ``server.backend=mini_carla``, writing its sweep (or batch) into the
 side's directory.  ``scenario`` starts itself again with the client
 mini-carla needs.  The sides run one after the other: each starts its own
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import io
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -166,7 +168,7 @@ def install_package(package: Path, target: Path, log: Path) -> None:
             str(package),
         ]
     with log.open("a", encoding="utf-8") as out:
-        out.write(f"$ {' '.join(command)}\n")
+        out.write(f"$ {shlex.join(command)}\n")
         out.flush()
         done = subprocess.run(  # noqa: S603 -- the installer, on a path given
             command, stdout=out, stderr=subprocess.STDOUT, check=False
@@ -244,7 +246,7 @@ def run_side(
     )
     command = run_command(overrides, runs.resolve())
     with log.open("a", encoding="utf-8") as out:
-        out.write(f"$ {' '.join(command)}\n")
+        out.write(f"$ {shlex.join(command)}\n")
         out.flush()
         try:
             subprocess.run(  # noqa: S603 -- this interpreter, the scenario CLI
