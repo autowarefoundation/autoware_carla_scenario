@@ -3313,18 +3313,21 @@ still loaded -- a route that cannot be placed (a lanelet the map does not
 have) fails the run with <code>MetricEvaluationError</code>:</p>
 <ul>
 <li><code>MapRoute(points=...)</code>: <code>map</code>-frame <code>(x, y)</code> points (the frame <code>MapPose</code> is
-  in), at least two. Not timed.</li>
+  in), at least two and not all one point. Not timed.</li>
 <li><code>MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)</code>:
   along the centrelines of a route of lanelets, in the order they are driven,
   <code>lateral_offset_m</code> to their left; timed when <code>speed_kmh</code> is above <code>0</code>, the
   ego expected at the first lanelet's start <code>start_s</code> seconds into the run and
   driving on at that speed.</li>
 </ul>
+<p>A <code>MapRoute</code> that is no route -- one point, points all at one place, a speed,
+start or offset that is not a number (<code>True</code> is not 1) -- is refused when it
+is built, at setup, not once the run is over.</p>
 <p>The scenario editor's Metric card takes its route in the same two ways
 (<code>Route</code>: None, Vertices or Lanelets, then <code>Route vertices</code>, or <code>Route
 lanelets</code> with <code>Route speed</code>, <code>Route start</code> and <code>Route lateral offset</code>), and
 its validator refuses what the runtime would: a route metric without a route,
-a route on another metric, <code>progress_rel</code> or <code>dist_to_gt_location</code> without a
+route vertices that are all one point, a route on another metric, <code>progress_rel</code> or <code>dist_to_gt_location</code> without a
 timed route (lanelets with a speed), and route metrics on two cards whose
 routes differ.</p>
 <p>The ego is measured at the centre of its box on the ground -- AlpaSim's
@@ -3983,7 +3986,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 08:57:46 UTC"><span class="timeago" datetime="2026-12-09T08:57:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 08:57:46 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 21:26:09 UTC"><span class="timeago" datetime="2026-12-10T21:26:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 21:26:09 UTC">2026-12-10</span>
   </span>
 
     
