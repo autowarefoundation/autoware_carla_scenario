@@ -338,13 +338,17 @@ class TestSource:
         source.tick(world, 0.0)
         assert len(backend.vehicles) == 4
 
-    @pytest.mark.parametrize("rate", [math.nan, math.inf, -math.inf])
+    @pytest.mark.parametrize(
+        "rate", [math.nan, math.inf, -math.inf, True, "6", None, 10**400]
+    )
     def test_a_rate_must_be_finite(self, rate: float) -> None:
         # #1321: NaN or infinity failed int() on the second tick, mid-run.
         with pytest.raises(ValueError, match="vehicles_per_minute"):
             TrafficSourceAction(_NOT_JUNCTION, vehicles_per_minute=rate)
 
-    @pytest.mark.parametrize("gap", [math.nan, math.inf, -1.0])
+    @pytest.mark.parametrize(
+        "gap", [math.nan, math.inf, -1.0, True, False, "15", 10**400]
+    )
     def test_a_gap_must_be_finite_and_not_negative(self, gap: float) -> None:
         # A NaN gap let every spot through: no distance is below it.
         with pytest.raises(ValueError, match="min_gap_m"):

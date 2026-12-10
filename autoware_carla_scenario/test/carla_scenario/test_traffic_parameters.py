@@ -9,6 +9,7 @@ pinned in ``test_traffic_sumo``.
 from __future__ import annotations
 
 import math
+import random
 import re
 from typing import Any, List, Optional, Tuple
 
@@ -1580,3 +1581,12 @@ def test_where_a_vehicle_spawns_says_nothing_of_how_it_drives() -> None:
             first_quarter.append(_first_speed_factor(seed) > 1.0)
     assert len(first_quarter) > 120
     assert abs(sum(first_quarter) / len(first_quarter) - 0.5) < 0.15
+
+
+def test_a_huge_finite_std_never_draws_an_infinity() -> None:
+    # #3289: a std near the float maximum overflowed gauss() to inf, which
+    # an unbounded parameter's bounds let through.
+    spread = Spread(mean=2.0, std=1e308)
+    rng = random.Random(0)
+    draws = [spread.draw(rng, (0.0, math.inf)) for _ in range(200)]
+    assert all(math.isfinite(value) for value in draws)

@@ -224,7 +224,18 @@ def test_check_background_speed() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("speed_kmh", _REFUSED)
+#: What is no number (#3290): True read as 1 km/h, text as the speed it
+#: spells, and an int past a float raised a bare OverflowError.
+_NOT_NUMBERS: tuple[Any, ...] = (True, False, "40", None, [30.0], 10**400)
+
+
+@pytest.mark.parametrize("speed_kmh", _NOT_NUMBERS)
+def test_check_background_speed_refuses_what_is_no_number(speed_kmh: Any) -> None:
+    with pytest.raises(ValueError, match="speed_kmh"):
+        check_background_speed(speed_kmh)
+
+
+@pytest.mark.parametrize("speed_kmh", _REFUSED + _NOT_NUMBERS)
 def test_traffic_source_action_refuses_it(speed_kmh: float) -> None:
     with pytest.raises(ValueError, match="speed_kmh"):
         TrafficSourceAction(_NOT_JUNCTION, speed_kmh=speed_kmh)

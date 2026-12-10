@@ -39,6 +39,7 @@ from ..action_state import ActionState
 from ..conditions import BaseCondition
 from ..conditions.always_true import NeverCondition
 from ..kinematics.walker_motion import simulated_seconds
+from ..number_settings import finite_number_setting
 from ..seed import (
     TRAFFIC_SOURCE_STREAM,
     check_seed,
@@ -342,9 +343,9 @@ class TrafficSourceAction(_BackendAction):
         ValueError: If *initial_vehicles*, *max_vehicles* (when given) or
             *seed* (when given) is not a whole number (``2`` or ``2.0``, read
             as 2; not ``2.5``, NaN, infinity or a boolean) or is negative,
-            *vehicles_per_minute* or *min_gap_m* is negative or not finite,
-            or *speed_kmh* is below 1 km/h or not finite.  The error names
-            the parameter.
+            *vehicles_per_minute* or *min_gap_m* is negative, not finite or
+            not a number (a bool, a string), or *speed_kmh* is below 1 km/h,
+            not finite or not a number.  The error names the parameter.
     """
 
     _region: LaneletRegion
@@ -387,7 +388,11 @@ class TrafficSourceAction(_BackendAction):
         initial_vehicles = _vehicle_count("initial_vehicles", initial_vehicles)
         # NaN passes `< 0`, and NaN or infinity would fail int() on a later
         # tick, mid-run (#1321).
-        if not math.isfinite(vehicles_per_minute) or vehicles_per_minute < 0:
+        # A bool or a string is no rate (#3290): True would read as 1.
+        vehicles_per_minute = finite_number_setting(
+            "vehicles_per_minute", vehicles_per_minute
+        )
+        if vehicles_per_minute < 0:
             raise ValueError(
                 f"vehicles_per_minute must be finite and not negative, "
                 f"not {vehicles_per_minute!r}"
@@ -400,7 +405,8 @@ class TrafficSourceAction(_BackendAction):
             seed = check_seed("seed", seed)
         speed_kmh = check_background_speed(speed_kmh)
         # A NaN gap would let every spot through: no distance is below it.
-        if not math.isfinite(min_gap_m) or min_gap_m < 0:
+        min_gap_m = finite_number_setting("min_gap_m", min_gap_m)
+        if min_gap_m < 0:
             raise ValueError(
                 f"min_gap_m must be finite and not negative, not {min_gap_m!r}"
             )
