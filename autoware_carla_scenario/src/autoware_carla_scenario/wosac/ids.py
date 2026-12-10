@@ -30,7 +30,9 @@ __all__ = [
 #: The run counter ``scenario_runner`` appends to a stem taken in the
 #: directory already (``CutInScenario-1``).
 _RUN_COUNTER = re.compile(r"-\d+$")
-#: The largest WOSAC ``object_id`` (an int32).
+#: The largest WOSAC ``object_id`` (an int32), and the largest row, step
+#: and rollout count taken: a log or a submission never has more, and a
+#: count past it would only fail later in an error naming no key (#3279).
 _INT32_MAX = 2**31 - 1
 
 

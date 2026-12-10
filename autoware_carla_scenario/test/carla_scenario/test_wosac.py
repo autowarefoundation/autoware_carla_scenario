@@ -702,8 +702,8 @@ def test_two_actors_of_one_role_are_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        ({"current_index": -1}, "current_index must be a whole number >= 0"),
-        ({"steps": 0}, "steps must be a whole number >= 1"),
+        ({"current_index": -1}, "current_index must be a whole number from 0 to"),
+        ({"steps": 0}, "steps must be a whole number from 1 to"),
         ({"steps": True}, "steps must be a whole number, got True"),
         ({"current_index": 200}, "no tick at row 200"),
     ],
@@ -1650,3 +1650,33 @@ def test_a_count_too_long_to_show_is_refused_naming_its_key() -> None:
         r"integer of about 10\*\*5000",
     ):
         check_tolerance("position_tolerance_m", 10**5000)
+
+
+# ids: pytest cannot name an int of 5001 digits itself.
+@pytest.mark.parametrize("huge", [10**400, 10**5000], ids=["10**400", "10**5000"])
+def test_the_public_api_names_the_key_of_a_count_too_large(
+    tmp_path: Path, huge: int
+) -> None:
+    # Past an int32 a count is refused up front, naming it, not later by an
+    # error message that cannot show it or a float() it overflows (#3279).
+    log = _write_log(tmp_path / "Run.jsonl")
+    with pytest.raises(
+        ValueError, match=r"^current_index must be a whole number from 0 to 2147483647"
+    ):
+        trajectory_log_to_rollout(log, current_index=huge)
+    with pytest.raises(
+        ValueError, match=r"^steps must be a whole number from 1 to 2147483647"
+    ):
+        trajectory_log_to_rollout(log, steps=huge)
+    with pytest.raises(
+        ValueError, match=r"^num_rollouts must be a whole number from 1 to 2147483647"
+    ):
+        merge_rollouts([], num_rollouts=huge)
+    with pytest.raises(
+        ValueError, match=r"^position_tolerance_m must be a finite number >= 0"
+    ):
+        check_runs([], position_tolerance_m=huge)
+    with pytest.raises(
+        ValueError, match=r"^heading_tolerance_rad must be a finite number >= 0"
+    ):
+        check_runs([], heading_tolerance_rad=huge)

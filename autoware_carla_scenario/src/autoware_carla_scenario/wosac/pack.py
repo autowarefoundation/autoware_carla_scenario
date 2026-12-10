@@ -42,7 +42,7 @@ from ..run_outputs import WOSAC_SUFFIX, wosac_agents_path
 from ..seed import check_whole_number
 from ..t4_scene.grid import files_under
 from ._proto import sim_agents_submission_pb2 as pb
-from .ids import checked_count
+from .ids import _INT32_MAX, checked_count
 
 # What is decided of plain values -- the tolerances and the initial state,
 # the hashes and seeds, the rollouts' count, agents and rows, the shards --
@@ -281,6 +281,16 @@ def _current_poses(run: Mapping[str, Any]) -> dict[int, list[float]]:
     return poses
 
 
+def _tolerance(name: str, value: float) -> float:
+    """``float(value)``; an int too large for a float is refused naming
+    *name* (:func:`check_tolerance`), not with float()'s OverflowError (#3279)."""
+    try:
+        return float(value)
+    except OverflowError:
+        check_tolerance(name, value)
+        raise
+
+
 def check_runs(
     runs: Iterable[tuple[Optional[Mapping[str, Any]], str]],
     *,
@@ -321,8 +331,8 @@ def check_runs(
     """
     # Both converted before either is checked, as a bad heading tolerance is
     # refused by float() first.
-    position_tolerance_m = float(position_tolerance_m)
-    heading_tolerance_rad = float(heading_tolerance_rad)
+    position_tolerance_m = _tolerance("position_tolerance_m", position_tolerance_m)
+    heading_tolerance_rad = _tolerance("heading_tolerance_rad", heading_tolerance_rad)
     check_tolerance("position_tolerance_m", position_tolerance_m)
     check_tolerance("heading_tolerance_rad", heading_tolerance_rad)
     scenarios: dict[str, list[tuple[Mapping[str, Any], str]]] = {}
@@ -447,7 +457,7 @@ def merge_rollouts(
             trajectories differ in length.
     """
     if num_rollouts is not None:
-        num_rollouts = checked_count(num_rollouts, "num_rollouts", 1)
+        num_rollouts = checked_count(num_rollouts, "num_rollouts", 1, _INT32_MAX)
     scenarios: dict[str, list[tuple[pb.JointScene, str]]] = {}
     for message, source in rollouts:
         if not message.scenario_id:
