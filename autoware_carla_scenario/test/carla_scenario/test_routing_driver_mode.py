@@ -1651,6 +1651,23 @@ def test_a_target_on_the_road_is_moved_to_the_nearest_walkway(
     _walker_ai.release(63)
 
 
+@pytest.mark.parametrize("limit_s", [1.5, 2.0, 4.0, 60.0])
+def test_a_walker_timer_reaches_a_whole_number_of_ticks_on_time(
+    limit_s: float,
+) -> None:
+    """Added up tick by tick, a limit of whole ticks is reached on its tick,
+    not one later (#3231): 80 ticks of 0.05 s sum to a little under 4.0."""
+    from autoware_carla_scenario.entity import _walker_ai
+
+    ticks = round(limit_s / 0.05)
+    waited = 0.0
+    for _ in range(ticks - 1):
+        waited += 0.05
+    assert not _walker_ai.time_reached(waited, limit_s)
+    waited += 0.05
+    assert _walker_ai.time_reached(waited, limit_s)
+
+
 def test_a_stepped_walker_gives_way_to_a_walker_in_its_way() -> None:
     """Off its controller no crowd steers it round others: it stands for a
     walker just ahead on its walk, for at most GIVE_WAY_MAX_S at a time."""
@@ -1670,7 +1687,8 @@ def test_a_stepped_walker_gives_way_to_a_walker_in_its_way() -> None:
     ticks = 1
     while _walker_ai.give_way(walker, path, 0.0, here):
         ticks += 1
-    assert abs(ticks - _walker_ai.GIVE_WAY_MAX_S / 0.05) <= 1.0
+    # 80 ticks of 0.05 s, not 81: the sum is a little under 4.0 (#3231).
+    assert ticks == round(_walker_ai.GIVE_WAY_MAX_S / 0.05)
     # The way clear, and then a walker beside the walk: walks on.
     world.actors[71] = ("walker.pedestrian.0001", 1.2, 1.5, 0.0)
     world2 = _SnapshotWorld(dict(world.actors))
