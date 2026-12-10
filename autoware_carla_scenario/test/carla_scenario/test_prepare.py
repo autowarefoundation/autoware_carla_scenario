@@ -606,6 +606,44 @@ class TestDockerBackend:
         with pytest.raises(ValueError, match=r"backends\.ardy\.gpus must be a count"):
             ArdyBackend.from_settings({"gpus": gpus, "gpu_memory_mb": 0})
 
+    @pytest.mark.parametrize(
+        "gpus",
+        [
+            1025,
+            "1025",
+            "count=10000000000",
+            '"0010000000000"',
+            pytest.param(10**5000, id="huge-int"),
+            pytest.param("9" * 5000, id="huge-text"),
+        ],
+    )
+    def test_a_gpu_count_past_any_host_is_refused_at_once(self, gpus: object) -> None:
+        """A count is listed GPU by GPU: 10**10 of them ran out of memory, and
+        one of thousands of digits failed str() and int() (#3262)."""
+        with pytest.raises(
+            ValueError, match=r"^backends\.ardy\.gpus must be a count of at most 1024"
+        ):
+            ArdyBackend.from_settings({"gpus": gpus})
+
+    def test_a_gpu_count_up_to_the_most_is_taken(self) -> None:
+        resources = ArdyBackend.from_settings({"gpus": 1024}).resources()
+        assert resources.gpus == tuple(range(1024))
+        assert ArdyBackend.from_settings({"gpus": "0002"}).resources().gpus == (0, 1)
+
+    @pytest.mark.parametrize(
+        "gpus",
+        [
+            pytest.param(-(10**5000), id="huge-int"),
+            pytest.param("-" + "9" * 5000, id="huge-text"),
+            "000",
+        ],
+    )
+    def test_a_long_count_below_one_is_refused(self, gpus: object) -> None:
+        with pytest.raises(
+            ValueError, match=r"^backends\.ardy\.gpus must be a count of 1 or more"
+        ):
+            ArdyBackend.from_settings({"gpus": gpus})
+
     @pytest.mark.parametrize("gpus", ["device=0,1", " device=1,2,1 ", "device=0,"])
     def test_a_device_list_outside_quotes_is_refused(self, gpus: str) -> None:
         """Docker reads ``device=0,1`` as ``device=0`` and a count ``1``, and
