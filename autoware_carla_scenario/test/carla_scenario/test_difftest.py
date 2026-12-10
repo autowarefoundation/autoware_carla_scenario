@@ -452,7 +452,12 @@ def test_an_infinite_tolerance_ignores_that_kind_of_change(tmp_path: Path) -> No
     moved = _multirun(tmp_path / "b", {1: [x * 2 for x in _XS]})
     assert cli.main([str(base), str(moved)]) == 1
     args = ["--position-tolerance-m", "inf", "--speed-tolerance-mps", "inf"]
-    assert cli.main([str(base), str(moved), *args]) == 0
+    report = tmp_path / "report.json"
+    assert cli.main([str(base), str(moved), *args, "--json", str(report)]) == 0
+    # Valid JSON: json.dumps would write the bare word Infinity.
+    text = report.read_text()
+    assert "Infinity" not in text
+    assert json.loads(text)["tolerances"]["position_m"] is None
 
 
 def test_a_workdir_or_cwd_that_cannot_be_used_is_an_exit_2(

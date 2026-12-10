@@ -8,7 +8,9 @@ report as JSON (``--json``) and Markdown (``--markdown``) when asked.
 
 Exit codes: 0 when the sides ran every case alike, 1 when a case differs
 (with ``--fail-on outcome``, only when a verdict differs or a case ran on one
-side only), 2 when a side cannot be prepared or run, holds no runs, or an
+side only), 2 when an option is invalid (a tolerance that is NaN or negative, a
+``--timeout`` not > 0, a ``--workdir`` that cannot be made, a ``--cwd`` that
+is not a directory), a side cannot be prepared or run, holds no runs, or an
 output cannot be written.  Ctrl-C prints one line and exits 130.
 """
 
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -165,6 +168,14 @@ def markdown_report(report: DiffReport, base: str, candidate: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _finite(value: float) -> float | None:
+    """A tolerance for JSON: ``inf`` (ignore that change) is ``null``.
+
+    ``json.dumps`` writes ``Infinity``, which is not JSON (#3222).
+    """
+    return value if math.isfinite(value) else None
+
+
 def _json_report(
     report: DiffReport, base: Side, candidate: Side, code: int, workdir: Path | None
 ) -> str:
@@ -176,10 +187,10 @@ def _json_report(
             "exit_code": code,
             "workdir": str(workdir) if workdir else None,
             "tolerances": {
-                "position_m": tol.position_m,
-                "speed_mps": tol.speed_mps,
-                "time_s": tol.time_s,
-                "metric": tol.metric,
+                "position_m": _finite(tol.position_m),
+                "speed_mps": _finite(tol.speed_mps),
+                "time_s": _finite(tol.time_s),
+                "metric": _finite(tol.metric),
             },
             "counts": report.counts(),
             "cases": [case.to_dict() for case in report.cases],
