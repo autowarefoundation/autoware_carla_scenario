@@ -510,6 +510,8 @@ def parameter_values(
             raise ValueError(f"{key} must be a number, not a boolean ({raw!r})")
         try:
             number = float(str(raw).strip()) if isinstance(raw, str) else float(raw)
+        except OverflowError:
+            raise ValueError(f"{key} must be a finite number, got {raw!r}") from None
         except (TypeError, ValueError):
             raise ValueError(f"{key} must be a number, got {raw!r}") from None
         if not math.isfinite(number):

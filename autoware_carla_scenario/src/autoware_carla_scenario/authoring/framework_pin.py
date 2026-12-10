@@ -238,7 +238,7 @@ def normalize_repository_url(url: str) -> str:
         return f"https://{host}/{path}"
     if scheme in ("http", "https"):
         netloc = host if port in ("", _DEFAULT_PORTS[scheme]) else f"{host}:{port}"
-        return f"{scheme}://{netloc}{raw_path.removesuffix('.git')}"
+        return f"{scheme}://{netloc}{_strip_repo_path(raw_path)}"
     if host_port == raw_netloc:
         return stripped
     return stripped.replace(raw_netloc, host_port, 1)
