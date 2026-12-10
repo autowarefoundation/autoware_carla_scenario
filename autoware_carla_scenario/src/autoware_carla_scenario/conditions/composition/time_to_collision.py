@@ -8,6 +8,7 @@ from ...coordinate.lane_distance import lane_closing_speed, lane_separation
 from ...coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ...coordinate.transform import to_carla_location
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ...kinematics import Vector3
 from ...kinematics.walker_motion import WalkerVelocities
 from ..base import ScenarioResult, find_actor_by_role_name
@@ -90,8 +91,8 @@ class TimeToCollisionCondition(CompositionCondition):
 
     Raises:
         ValueError: If *tolerance* is negative, if the target is given neither
-            way or both ways, or if *edge_to_edge* is combined with the lane
-            frame.  Both target spellings would be two answers to one question,
+            way or both ways, if *coordinate_system* names no member, or if
+            *edge_to_edge* is combined with the lane frame.  Both target spellings would be two answers to one question,
             and neither leaves the condition with nothing to measure to; the
             last asks for a bumper-to-bumper range along a curve, which needs
             the bounding boxes projected onto the road and is not what
@@ -122,6 +123,11 @@ class TimeToCollisionCondition(CompositionCondition):
         *,
         label: str,
     ) -> None:
+        # A name as text ("LANE") matched no member and measured the entity
+        # frame (#3296).
+        coordinate_system = enum_setting(
+            "coordinate_system", DistanceCoordinateSystem, coordinate_system
+        )
         if (target is None) == (position is None):
             raise ValueError(
                 "a time-to-collision condition measures to an entity or to a "

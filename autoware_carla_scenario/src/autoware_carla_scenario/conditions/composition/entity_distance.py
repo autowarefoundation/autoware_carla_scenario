@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 from ...coordinate.lane_distance import lane_offset, lane_separation
 from ...coordinate.poses import CarlaWorldPose
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
@@ -87,6 +88,8 @@ class EntityDistanceCondition(CompositionCondition):
 
             Each is refused rather than resolved, because resolving it silently
             would leave the document saying something the run does not do.
+
+            Also if *distance_type* or *coordinate_system* names no member.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -113,6 +116,14 @@ class EntityDistanceCondition(CompositionCondition):
         label: str,
         signed: bool = False,
     ) -> None:
+        # A name as text ("LANE") matched no member and measured the entity
+        # frame (#3296).
+        distance_type = enum_setting(
+            "distance_type", RelativeDistanceType, distance_type
+        )
+        coordinate_system = enum_setting(
+            "coordinate_system", DistanceCoordinateSystem, coordinate_system
+        )
         in_lane = coordinate_system is DistanceCoordinateSystem.LANE
         if signed and not in_lane:
             raise ValueError(

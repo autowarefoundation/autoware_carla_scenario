@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...coordinate.map_manager import run_carla_map
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ..base import ScenarioResult, find_actor_by_role_name
 from .base import CompositionCondition
 
@@ -53,6 +54,8 @@ class WaypointCondition(CompositionCondition):
         *,
         label: str,
     ) -> None:
+        # A name as text ("IS_EMPTY") matched no check (#3296).
+        check_type = enum_setting("check_type", WaypointCheckType, check_type)
         if isinstance(distance, bool) or not math.isfinite(distance) or distance <= 0:
             raise ValueError("distance must be positive and finite")
         super().__init__(entity_name=entity_name, label=label)

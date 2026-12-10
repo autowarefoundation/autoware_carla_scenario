@@ -11,6 +11,7 @@ import typesafe_carla.carla as carla
 
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole, _role_name, canonical_role_name
+from ..enum_settings import enum_setting
 from .base import BaseCondition, ScenarioResult
 from ..failure import FailureCategory
 from ..impact import (
@@ -295,6 +296,7 @@ class CollisionCondition(BaseCondition):
     Raises:
         ValueError: If *min_impulse* is negative or not finite.
         ValueError: If *min_relative_speed_kmh* is negative or not finite.
+        ValueError: If *target_type* names no :class:`CollisionTargetType`.
         ValueError: If both *target* and a *target_type* other than
             :attr:`~CollisionTargetType.ANY` are given.  OpenSCENARIO's
             ``CollisionCondition`` takes an ``EntityRef`` *or* a ``ByType``,
@@ -345,6 +347,8 @@ class CollisionCondition(BaseCondition):
         label: str,
         min_relative_speed_kmh: float = 0.0,
     ) -> None:
+        # A name as text ("PEDESTRIAN") matched no type (#3296).
+        target_type = enum_setting("target_type", CollisionTargetType, target_type)
         if target is not None and target_type is not CollisionTargetType.ANY:
             raise ValueError(
                 "give a collision condition a target entity or a target type, "

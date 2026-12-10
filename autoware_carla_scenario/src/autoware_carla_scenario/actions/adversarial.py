@@ -54,6 +54,7 @@ from ..conditions.adversity_feasible import AdversityFeasibleCondition
 from ..conditions.base import BaseCondition, ScenarioResult
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole, canonical_role_name
+from ..enum_settings import enum_setting
 from ..trajectory.model import TrajectoryFollowingMode
 from ._adversarial_execution import AdversarialExecution, start_execution
 from ..control_domain import ControlDomain, movement_of
@@ -107,6 +108,7 @@ class AdversarialAction(BaseAction):
         ValueError: *entity_name* is the ego (``ego``, or an alias of it, in
             any case): an adversity is carried out by another road user,
             and an ego its own driver drives would never hand it its path.
+            Or *kind*, *location* or *following_mode* names no member.
     """
 
     REISSUES_BY_DEFAULT = True
@@ -134,6 +136,12 @@ class AdversarialAction(BaseAction):
         thresholds: TriggerThresholds = DEFAULT_THRESHOLDS,
         following_mode: TrajectoryFollowingMode = TrajectoryFollowingMode.FOLLOW,
     ) -> None:
+        # A name as text ("CUT_IN") matched no member (#3296).
+        kind = enum_setting("kind", AdversityKind, kind)
+        location = enum_setting("location", AdversityLocation, location)
+        following_mode = enum_setting(
+            "following_mode", TrajectoryFollowingMode, following_mode
+        )
         # By the canonical name, as the actor lookup reads it: ``ego`` and
         # ``hero``, in any case, are the ego too (EGO_ROLE_ALIASES), as
         # PerceptionFaultInjectionAction refuses it (#2465).
