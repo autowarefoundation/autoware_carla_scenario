@@ -3213,7 +3213,12 @@ It may name the <code>.osm</code> itself to pick one out of several;
 that file is used whatever the case of its suffix (<code>Edited.OSM</code>), and is never
 swapped for another <code>.osm</code> beside it. A directory itself is searched for
 <code>*.osm</code> and <code>*.xodr</code> with the case matched exactly, as a repository is.
-Nothing is cloned and no revision is recorded, so such a map cannot be pinned.</p>
+Nothing is cloned and no revision is recorded, so such a map cannot be pinned.
+A relative directory is read from the working directory, and one spelled
+through <code>..</code> (<code>map.directory=..</code>) is named after the directory it climbs to,
+not <code>..</code>: what <code>..</code> climbs to is resolved, and a link after it is kept as
+written. A <code>..</code> after a directory that does not exist is reported, not
+climbed past.</p>
 <p><code>map.directory</code> wins over <code>map.source</code>, which is what lets a run be pointed at a
 local copy without first clearing the source its map group selects.
 <code>map.xodr_path</code> and <code>map.lanelet2_path</code> still win over both.</p>
@@ -3347,7 +3352,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 18:36:55 UTC"><span class="timeago" datetime="2026-12-04T18:36:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 18:36:55 UTC">2026-12-04</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 19:21:30 UTC"><span class="timeago" datetime="2026-12-10T19:21:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 19:21:30 UTC">2026-12-10</span>
   </span>
 
     
