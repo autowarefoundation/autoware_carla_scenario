@@ -4387,7 +4387,7 @@ otherwise -- and <code>background_actors()</code> only those in CARLA;
 <tr>
 <td><code>net_path</code></td>
 <td><code>null</code></td>
-<td>A SUMO network of the map to use as it is, instead of converting the world's OpenDRIVE. Non-empty text or null: <code>''</code> is refused.</td>
+<td>A SUMO network of the map to use as it is, instead of converting the world's OpenDRIVE. An existing file or null: <code>''</code> or a path that is not a file is refused.</td>
 </tr>
 <tr>
 <td><code>cache_dir</code></td>
@@ -4452,7 +4452,10 @@ default; <code>false</code>, <code>0</code>, <code>""</code> or a list is refuse
 failing once the backend reads it. <strong>Its text options</strong> -- <code>net_path</code>,
 <code>route_path</code>, <code>cache_dir</code>, <code>blueprint</code>, <code>binary</code> and
 <code>pedestrians.blueprint</code> -- are non-empty strings: <code>''</code>, <code>false</code> or <code>0</code> is
-refused, naming the option, rather than read as the default. <strong>A null
+refused, naming the option, rather than read as the default. <code>net_path</code> and
+<code>route_path</code> must name existing files (<code>~</code> expanded, a relative path taken
+from the working directory), or the run is refused before CARLA starts rather
+than once each case's backend reads them. <strong>A null
 option is its default</strong>, as an absent one is -- <code>blueprint: null</code> is
 <code>vehicle.lincoln.mkz</code>, <code>tm_port: null</code> the TrafficManager's port -- under
 <code>traffic.options</code> and in each of its sections, for the <code>hybrid</code> backend's
@@ -5198,7 +5201,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 22:56:15 UTC"><span class="timeago" datetime="2026-12-09T22:56:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 22:56:15 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 09:41:46 UTC"><span class="timeago" datetime="2026-12-10T09:41:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 09:41:46 UTC">2026-12-10</span>
   </span>
 
     
