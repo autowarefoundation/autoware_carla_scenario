@@ -900,6 +900,10 @@ async def recording_file(
         # one that is not UTF-8 with U+FFFD, which a header can encode (#2767).
         filename=display_text(recordings.recording_path(trajectory).name),
         content_disposition_type="inline",
+        # Asked again each time (the ETag keeps that cheap): a recording
+        # carries its log's time (#3224), which can be long ago, and a
+        # browser would otherwise reuse it on a guess of how fresh it is.
+        headers={"Cache-Control": "no-cache"},
     )
 
 

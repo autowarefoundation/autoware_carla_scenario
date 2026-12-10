@@ -185,8 +185,10 @@ def _convert(trajectory: Path, out: Path, replace: bool = True) -> None:
         # finished log, and was served for good (#3224).
         source = trajectory.stat()
         stats = module.convert(str(trajectory), str(tmp), **kwargs)
+        # Stamped before it is put in place (a rename or a link keeps the
+        # times): a file the run puts there afterwards keeps its own.
+        os.utime(tmp, ns=(source.st_atime_ns, source.st_mtime_ns))
         _publish(tmp, out, replace)
-        os.utime(out, ns=(source.st_atime_ns, source.st_mtime_ns))
     except FileExistsError:
         raise
     except Exception as exc:  # ConversionError and its kinds, or an OSError

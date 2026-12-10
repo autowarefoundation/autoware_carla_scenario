@@ -748,7 +748,10 @@ def test_the_download_link_is_offered_when_it_can_answer(
     page = client.get(f"/session/{SESSION}/4")
     assert f'href="/recording/{SESSION}/4.rrd"' in page.text
     assert "Download .rrd" in page.text
-    assert client.get(f"/recording/{SESSION}/4.rrd").content == b"made by the run"
+    served = client.get(f"/recording/{SESSION}/4.rrd")
+    assert served.content == b"made by the run"
+    # Revalidated each time: it carries its log's time, maybe long ago (#3224).
+    assert served.headers["cache-control"] == "no-cache"
 
 
 def test_a_recording_older_than_the_log_offers_no_viewer_without_the_converter(
