@@ -763,8 +763,8 @@ def _gpu_request(gpus: str) -> tuple[str, list[int]]:
     '"device=0,1"'`` takes it) are those indices; a count *N* (``N`` or
     ``count=N``) the first *N*, as docker hands ``--gpus N`` the GPUs ``0``
     to ``N-1``, and ``count=all`` every one.  A count below 1 is
-    :data:`_BAD_COUNT`, one above :data:`_MAX_GPU_COUNT` :data:`_TOO_MANY`; a list of devices not in quotes (``device=0,1``) is
-    :data:`_UNQUOTED_LIST`: docker reads its comma as the end of an option,
+    :data:`_BAD_COUNT`, one above :data:`_MAX_GPU_COUNT` :data:`_TOO_MANY`;
+    a list of devices not in quotes (``device=0,1``) is :data:`_UNQUOTED_LIST`: docker reads its comma as the end of an option,
     takes ``device=0`` and a count ``1``, and refuses the two together
     (#2539).  Anything else (a UUID, other ``--gpus`` options) is
     :data:`_UNCHECKED`: the GPUs it gives cannot be told here.  An index
