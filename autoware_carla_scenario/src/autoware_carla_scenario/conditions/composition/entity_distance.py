@@ -72,7 +72,8 @@ class EntityDistanceCondition(CompositionCondition):
         label: Human-readable identifier for this condition.
 
     Raises:
-        ValueError: If *tolerance* is negative, or if a combination asks for
+        ValueError: If *tolerance* is negative, if *distance_type* or
+            *coordinate_system* names no member, or if a combination asks for
             two incompatible measurements at once:
 
             * *vertical* with a directional *distance_type*, or in the lane
@@ -88,8 +89,6 @@ class EntityDistanceCondition(CompositionCondition):
 
             Each is refused rather than resolved, because resolving it silently
             would leave the document saying something the run does not do.
-
-            Also if *distance_type* or *coordinate_system* names no member.
     """
 
     # Declared for the static check (docs/typecheck.md).

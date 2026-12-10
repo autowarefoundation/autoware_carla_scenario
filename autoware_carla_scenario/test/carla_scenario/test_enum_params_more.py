@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from autoware_carla_scenario import (
+    AdversityActiveCondition,
     AdversarialTrafficAction,
     AdversityFeasibleCondition,
     AdversityKind,
@@ -148,6 +149,13 @@ CASES: list[tuple[str, Callable[[Any], Any], Callable[[Any], Any], Enum, str]] =
         "roundabout",
     ),
     (
+        "kinds",
+        lambda v: AdversityActiveCondition(kinds=[v], label="k"),
+        lambda c: AdversityKind(c._kinds[0]),
+        AdversityKind.CUT_IN,
+        "CUT_IN",
+    ),
+    (
         "target_type",
         lambda v: CollisionCondition(target_type=v, label="c"),
         lambda c: c._target_type,
@@ -235,6 +243,24 @@ def test_what_names_no_member_is_refused_naming_the_parameter(
 
 def test_a_text_routing_mode_places_the_entity() -> None:
     # "position" was not DRIVER, nor POSITION: the run followed the path.
-    action = RoutingAction("npc1", trajectory=_line(), mode="position")  # type: ignore[arg-type]
+    action = RoutingAction(
+        "npc1",
+        trajectory=_line(),
+        mode="position",  # type: ignore[arg-type]
+    )
     assert action.mode is RoutingMode.POSITION
     assert action._following_mode is TrajectoryFollowingMode.POSITION
+
+
+def test_adversity_active_kinds_are_read_by_name() -> None:
+    # A name as text had no .value: AttributeError when built.
+    condition = AdversityActiveCondition(
+        kinds=["cut_in", AdversityKind.MERGE],  # type: ignore[list-item]
+        label="k",
+    )
+    assert condition._kinds == [AdversityKind.CUT_IN.value, AdversityKind.MERGE.value]
+    with pytest.raises(ValueError, match="^kinds must be one of"):
+        AdversityActiveCondition(
+            kinds=["SIDEWAYS"],  # type: ignore[list-item]
+            label="k",
+        )

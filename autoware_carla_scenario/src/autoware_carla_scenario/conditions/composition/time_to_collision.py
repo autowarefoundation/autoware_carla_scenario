@@ -92,8 +92,9 @@ class TimeToCollisionCondition(CompositionCondition):
     Raises:
         ValueError: If *tolerance* is negative, if the target is given neither
             way or both ways, if *coordinate_system* names no member, or if
-            *edge_to_edge* is combined with the lane frame.  Both target spellings would be two answers to one question,
-            and neither leaves the condition with nothing to measure to; the
+            *edge_to_edge* is combined with the lane frame.  Both target
+            spellings would be two answers to one question, and neither
+            leaves the condition with nothing to measure to; the
             last asks for a bumper-to-bumper range along a curve, which needs
             the bounding boxes projected onto the road and is not what
             measuring centre to centre would give.  All are mistakes worth

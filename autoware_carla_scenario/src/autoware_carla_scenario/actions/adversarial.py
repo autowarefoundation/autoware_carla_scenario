@@ -108,7 +108,7 @@ class AdversarialAction(BaseAction):
         ValueError: *entity_name* is the ego (``ego``, or an alias of it, in
             any case): an adversity is carried out by another road user,
             and an ego its own driver drives would never hand it its path.
-            Or *kind*, *location* or *following_mode* names no member.
+            Also if *kind*, *location* or *following_mode* names no member.
     """
 
     REISSUES_BY_DEFAULT = True
