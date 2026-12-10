@@ -224,7 +224,7 @@ class CaseResult:
 # ── Metrics off the trajectory log ──────────────────────────────────────────
 
 
-_metrics_cache: dict[str, tuple[float, dict[str, float]]] = {}
+_metrics_cache: dict[str, tuple[tuple[int, int], dict[str, float]]] = {}
 
 
 def case_metrics(trajectory: Path) -> dict[str, float]:
@@ -245,9 +245,12 @@ def case_metrics(trajectory: Path) -> dict[str, float]:
     metrics of every good tick are kept. Kept until the log changes.
     """
     try:
-        stamp = trajectory.stat().st_mtime
+        st = trajectory.stat()
     except OSError:
         return {}
+    # Its size too: a log still written grows, and on a file system whose
+    # times are coarse an append can leave the time as it was (#3224).
+    stamp = (st.st_mtime_ns, st.st_size)
     cached = _metrics_cache.get(str(trajectory))
     if cached is not None and cached[0] == stamp:
         return cached[1]

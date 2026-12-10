@@ -6,6 +6,7 @@ import copy
 import gzip
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -107,6 +108,23 @@ def test_a_truncated_last_line_keeps_the_metrics_of_every_good_tick(
     assert metrics
     assert metrics == results.case_metrics(plain)
     assert str(cut) in results._metrics_cache
+
+
+def test_metrics_follow_a_log_that_grows_within_one_time_stamp(
+    tmp_path: Path,
+) -> None:
+    """On a file system whose times are coarse, an append can leave the
+    log's time as it was: its size tells the cache it changed (#3224)."""
+    full = tmp_path / "Full.trajectory.jsonl"
+    _trajectory(full, stop_short_of=3.0)
+    lines = full.read_text(encoding="utf-8").splitlines(keepends=True)
+    log = tmp_path / "Growing.trajectory.jsonl"
+    log.write_text("".join(lines[: len(lines) // 2]), encoding="utf-8")
+    before = log.stat()
+    early = results.case_metrics(log)
+    log.write_text("".join(lines), encoding="utf-8")
+    os.utime(log, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert early != results.case_metrics(log) == results.case_metrics(full)
 
 
 def test_a_bad_line_in_the_middle_is_skipped(tmp_path: Path) -> None:
