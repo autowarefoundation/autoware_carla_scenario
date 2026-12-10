@@ -189,7 +189,8 @@ The settings every container backend shares:
 - `startup_timeout_s` (and ARDY's `timeout_s`) is a finite number of seconds
   above 0;
 - `gpu_memory_mb` and `memory_mb` are whole numbers, not negative;
-- `docker_args` is a list (`[--shm-size=8g]`), never a string.
+- `docker_args` is a list (`[--shm-size=8g]`), never a string; its items are
+  text or numbers, not null (a bare `-`), a boolean, a list or a mapping.
 
 A mount's host path (ARDY's `hf_home`) has `~` expanded and a relative one
 taken from the working directory, so `hf_home: hf_cache` mounts

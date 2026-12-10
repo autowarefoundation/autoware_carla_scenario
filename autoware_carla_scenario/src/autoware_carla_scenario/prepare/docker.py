@@ -167,7 +167,9 @@ def string_list(key: str, value: Any) -> tuple[str, ...]:
 
     ``None`` is an empty list.  A string is refused rather than split into
     its characters (``'--shm-size=8g'``), and so is a mapping, or an item
-    that is itself a list or a mapping.
+    that is itself a list or a mapping, or a null or boolean item, which
+    would reach docker as the word ``None`` or ``True`` (#3261).  A number
+    is its text (``--cpus``, ``4``).
 
     Raises:
         ValueError: naming *key*.
@@ -181,7 +183,8 @@ def string_list(key: str, value: Any) -> tuple[str, ...]:
     except TypeError:
         raise ValueError(f"{key} must be a list, got {value!r}")
     for item in items:
-        if isinstance(item, Mapping) or isinstance(item, (list, tuple)):
+        # Text or a number, as the launcher's docker_args (#1484).
+        if isinstance(item, bool) or not isinstance(item, (str, int, float)):
             raise ValueError(f"{key} must be a list of strings, got {value!r}")
     return tuple(str(item) for item in items)
 

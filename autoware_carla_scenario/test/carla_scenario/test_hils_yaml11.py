@@ -14,6 +14,7 @@ from autoware_carla_scenario.hils.yaml11 import (
     YAML_BOOL,
     YAML_FLOAT,
     YAML_INT,
+    YAML_STR,
     yaml11_reading,
 )
 
@@ -134,7 +135,7 @@ def test_an_invalid_octal_raises_as_master_did(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", [t for t in _TEXTS if t not in ("", "-")] + ["0o7", "1e3", "~"]
+    "text", [t for t in _TEXTS if t not in ("", "-")] + ["0o7", "1.0e+3", "~"]
 )
 def test_reading_matches_master_for_what_yaml_resolves(text: str) -> None:
     # The tag PyYAML's resolver gives the plain scalar, as load_config sees it.
@@ -146,3 +147,34 @@ def test_reading_matches_master_for_what_yaml_resolves(text: str) -> None:
     assert yaml11_reading(scalar.tag, scalar.value) == _master_reading(
         scalar.tag, scalar.value
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "spelling"),
+    [
+        ("1e-3", "1.0e-3"),
+        ("2e1", "2.0e+1"),
+        ("1.0e3", "1.0e+3"),
+        ("1E3", "1.0e+3"),
+        ("-2e-1", "-2.0e-1"),
+        (".5e3", ".5e+3"),
+        ("-.5e3", "-0.5e+3"),
+        ("+.5e-3", "+0.5e-3"),
+        ("1.e3", "1.e+3"),
+    ],
+)
+def test_an_exponent_yaml_11_reads_as_text_is_named(text: str, spelling: str) -> None:
+    """#3263: YAML 1.1 reads an exponent without a dot or a sign as text."""
+    node = yaml.compose(f"key: {text}")
+    assert node is not None
+    scalar = node.value[0][1]
+    assert scalar.tag == YAML_STR
+    reading = yaml11_reading(scalar.tag, scalar.value)
+    assert reading == f"text, not a number; write {spelling}"
+    # The spelling suggested is a number to YAML 1.1.
+    assert isinstance(yaml.safe_load(f"key: {spelling}")["key"], float)
+
+
+@pytest.mark.parametrize("text", ["1e", "e3", "abc", "1.5", "1e3x", "0x1e3"])
+def test_text_that_is_no_exponent_is_not_named(text: str) -> None:
+    assert yaml11_reading(YAML_STR, text) is None
