@@ -2126,6 +2126,8 @@ class TestResolveDirectory:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ) -> None:
+        """Guards the whole-path resolve() first tried for #3273, which
+        followed the link out and took its directory."""
         outside = tmp_path / "elsewhere"
         outside.mkdir()
         (outside / "outside.osm").write_text("<osm/>")
@@ -2135,6 +2137,20 @@ class TestResolveDirectory:
         monkeypatch.chdir(inside)
         with pytest.raises(MapResolutionError, match="is a link out of"):
             resolve_directory("../linked.osm", cache=cache)
+
+    @pytest.mark.parametrize("spelling", ["loop/x/..", "loop/x/../a.osm"])
+    def test_a_symlink_loop_through_dot_dot_is_a_map_error(
+        self,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        spelling: str,
+    ) -> None:
+        """resolve() raises RuntimeError on a loop before Python 3.13."""
+        (tmp_path / "loop").symlink_to("loop")
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(MapResolutionError):
+            resolve_directory(spelling, cache=cache)
 
     def test_runs_no_git_command(
         self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch

@@ -522,7 +522,8 @@ swapped for another `.osm` beside it. A directory itself is searched for
 Nothing is cloned and no revision is recorded, so such a map cannot be pinned.
 A relative directory is read from the working directory, and one spelled
 through `..` (`map.directory=..`) is named after the directory it climbs to,
-not `..`.
+not `..`: what `..` climbs to is resolved, and a link after it is kept as
+written.
 
 `map.directory` wins over `map.source`, which is what lets a run be pointed at a
 local copy without first clearing the source its map group selects.

@@ -609,9 +609,18 @@ def _resolve_directory(
         # What ``..`` climbs to is resolved, as the kernel reads it (the
         # parent of a link's target); what follows it is kept as written, so
         # a named .osm's own link is still told from its directory.
+        # The prefix ends in ``..``, so resolve() never follows the named
+        # file itself.
         parts = path.parts
         last = len(parts) - 1 - parts[::-1].index("..")
-        path = Path(*parts[: last + 1]).resolve().joinpath(*parts[last + 1 :])
+        try:
+            climbed = Path(*parts[: last + 1]).resolve()
+        except RuntimeError:
+            # A symlink loop (Python < 3.13): left as written, so it is
+            # reported as a directory that does not exist, as before.
+            pass
+        else:
+            path = climbed.joinpath(*parts[last + 1 :])
     named = ""
     if path.suffix.lower() == ".osm":
         # A file named outright is the one meant; falling back to another
