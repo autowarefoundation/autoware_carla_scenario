@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 from datetime import datetime
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -51,6 +52,16 @@ def test_the_multirun_mode_override(arg: str, expected: bool) -> None:
         (["scenario", "--cfg", "job"], True),
         (["scenario", "--cfg=job"], True),
         (["scenario", "-sc", "install=bash"], True),
+        # As Hydra's argparse also takes them (#3278).
+        (["scenario", "--hel"], True),
+        (["scenario", "--cf", "job"], True),
+        (["scenario", "--cfg", "job"], True),
+        (["scenario", "-cjob"], True),
+        (["scenario", "-rh"], True),
+        (["scenario", "-s", "install=bash"], True),
+        (["scenario", "--inf"], True),
+        (["scenario", "--multi"], False),
+        (["scenario", "--run"], False),
         (["scenario", "scenario=cut_in/left"], False),
         # The program name is not an argument.
         (["--help"], False),
@@ -59,6 +70,98 @@ def test_the_multirun_mode_override(arg: str, expected: bool) -> None:
 )
 def test_asks_for_no_job(argv: list[str], expected: bool) -> None:
     assert run_dirs.asks_for_no_job(argv) is expected
+
+
+@pytest.mark.parametrize(
+    ("arg", "flags"),
+    [
+        ("--multirun", ("--multirun",)),
+        ("--multi", ("--multirun",)),
+        ("--m", ("--multirun",)),
+        ("-m", ("--multirun",)),
+        ("--cf", ("--cfg",)),
+        ("--cfg=job", ("--cfg",)),
+        ("-cjob", ("--cfg",)),
+        ("-c=job", ("--cfg",)),
+        ("-cn", ("--config-name",)),
+        ("--config-n", ("--config-name",)),
+        ("-s", ("--shell-completion",)),
+        ("-rm", ("--run", "--multirun")),
+        ("-rmh", ("--run", "--multirun", "--help")),
+        ("-rcjob", ("--run", "--cfg")),
+        # Prefixes of more than one flag, and what Hydra refuses: none.
+        ("--c", ()),
+        ("--h", ()),
+        ("-mz", ()),
+        ("--", ()),
+        ("-", ()),
+        ("multirun=1", ()),
+        ("hydra.mode=MULTIRUN", ()),
+    ],
+)
+def test_hydra_flags(arg: str, flags: tuple[str, ...]) -> None:
+    assert run_dirs.hydra_flags(arg) == flags
+
+
+def _hydra_reads(arg: str) -> set[str] | None:
+    """The flags Hydra's own parser reads off ``[arg, "all"]`` by their long
+    names, or ``None`` where it refuses them."""
+    import contextlib
+    import io
+
+    import autoware_carla_scenario.hydra_compat  # noqa: F401 -- Python 3.14
+    from hydra._internal.utils import get_args_parser
+
+    class _Refused(Exception):
+        pass
+
+    def refuse(message: str) -> NoReturn:
+        raise _Refused(message)
+
+    parser = get_args_parser()
+    defaults = vars(parser.parse_args([]))
+    parser.error = refuse  # type: ignore[method-assign]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            read = parser.parse_args([arg, "all"])
+    except _Refused:
+        return None
+    except SystemExit:  # --version prints and exits
+        return {"--version"}
+    long_name = {
+        action.dest: next(s for s in action.option_strings if s.startswith("--"))
+        for action in parser._actions
+        if action.option_strings
+    }
+    return {
+        long_name[dest]
+        for dest, value in vars(read).items()
+        if dest != "overrides" and value != defaults[dest]
+    }
+
+
+def test_hydra_flags_reads_what_hydras_parser_reads() -> None:
+    # Every prefix of every flag, alone, with a value attached or after `=`,
+    # and one-letter flags run together: wherever Hydra takes the argument,
+    # hydra_flags names the flags it sets (#3278).
+    flags = [*run_dirs._HYDRA_LONG_FLAGS, *run_dirs._HYDRA_SHORT_FLAGS]
+    args = {
+        flag[:end] + suffix
+        for flag in flags
+        for end in range(2, len(flag) + 1)
+        for suffix in ("", "=all", "all", "x", "=x")
+    }
+    letters = "hcprmixsd"
+    args |= {f"-{a}{b}{c}" for a in letters for b in letters for c in ("", "all")}
+    args |= {f"-{a}{b}{c}" for a in "hrmc" for b in "hrmc" for c in "hrmc"}
+    checked = 0
+    for arg in sorted(args):
+        read = _hydra_reads(arg)
+        if read is None:
+            continue
+        checked += 1
+        assert set(run_dirs.hydra_flags(arg)) == read, arg
+    assert checked > 200
 
 
 @pytest.mark.parametrize(
