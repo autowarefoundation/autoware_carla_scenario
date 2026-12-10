@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole
+from ..enum_settings import enum_setting
 from .base import BaseCondition, ScenarioResult, find_actor_by_role_name
 from .comparison import ComparisonRule, ScalarComparisonRule
 
@@ -141,7 +142,7 @@ class RouteProgressCondition(BaseCondition):
         # Kept as its string, the one thing every use of it reads.
         self._entity_name = str(EGO_ROLE_NAME if entity_name is None else entity_name)
         self._value = float(value)
-        self._rule = rule
+        self._rule = enum_setting("rule", ComparisonRule, rule)  # #3292
         self._anchor = anchor
         self._tolerance = float(tolerance)
         self._last: Optional[float] = None

@@ -543,3 +543,12 @@ class TestTheEmergencyAction:
 
     def test_the_package_exports_it(self) -> None:
         assert acs.EmergencyAction is EmergencyAction
+
+
+@pytest.mark.parametrize("active", ["false", "true", 0, 1, None])
+def test_set_emergency_takes_only_a_bool(active: Any) -> None:
+    # "false" was stored as is and read as on a call (#3292).
+    ambulance = EmergencyVehicleEntity(_config())
+    with pytest.raises(ValueError, match="active must be True or False"):
+        ambulance.set_emergency(active)
+    assert ambulance.in_emergency is False

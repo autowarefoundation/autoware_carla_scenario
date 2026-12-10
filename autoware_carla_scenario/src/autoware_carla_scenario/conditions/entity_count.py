@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any, Optional
 
+from ..enum_settings import enum_setting
 from .base import BaseCondition, ScenarioResult
 from .comparison import ComparisonRule, compare
 from .entity_filter import EntityFilter, SelectedEntity
@@ -70,7 +71,7 @@ class EntityCountCondition(BaseCondition):
             raise ValueError(f"count must not be negative, got {count!r}")
         entities.validate()
         self._entities = entities
-        self._rule = rule
+        self._rule = enum_setting("rule", ComparisonRule, rule)  # #3292
         self._count = int(count)
         self._matched = []
 
