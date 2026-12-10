@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any, ClassVar, Mapping, Optional
 
 import pytest
+from omegaconf import OmegaConf
 
 from autoware_carla_scenario import SmartPedestrianControllerAction
 from autoware_carla_scenario.pedestrian.ardy import DEFAULT_IMAGE, ArdyBackend
@@ -974,6 +975,10 @@ class TestDockerSettingsAreChecked:
             ("docker_args", "--shm-size=8g", "must be a list"),
             ("docker_args", {"a": 1}, "must be a list"),
             ("docker_args", [["--shm-size", "8g"]], "must be a list of strings"),
+            # Each reached docker as the word None or True before #3261.
+            ("docker_args", ["--shm-size=8g", None], "must be a list of strings"),
+            ("docker_args", [True], "must be a list of strings"),
+            ("docker_args", [b"--shm-size=8g"], "must be a list of strings"),
             ("startup_timeout_s", -1, "must be finite and above 0"),
             ("startup_timeout_s", 0, "must be finite and above 0"),
             ("startup_timeout_s", float("nan"), "must be finite and above 0"),
@@ -1012,6 +1017,14 @@ class TestDockerSettingsAreChecked:
     ) -> None:
         with pytest.raises(ValueError, match=rf"^backends\.ardy\.{key} {message}"):
             ArdyBackend.from_settings({key: value})
+
+    def test_a_nested_list_from_the_config_is_refused(self) -> None:
+        # Hydra hands lists over as ListConfig, not list (#3261).
+        settings = OmegaConf.create({"docker_args": [["--shm-size", "8g"]]})
+        with pytest.raises(
+            ValueError, match=r"^backends\.ardy\.docker_args must be a list of strings"
+        ):
+            docker_module.string_list("backends.ardy.docker_args", settings.docker_args)
 
     def test_the_shipped_and_documented_settings_are_taken(self) -> None:
         backend = ArdyBackend.from_settings(
