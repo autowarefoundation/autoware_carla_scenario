@@ -77,7 +77,8 @@ from the rig's axes into the scene's by the row's yaw alone, into
 observations' rig sits level on the ground, its yaw the ego's and no pitch or
 roll, so on a grade or a banked road the `poses_3d` rotation would turn in a
 tilt the vectors never had (#2864); the acceleration is planar, its vertical 0
--- front tyres' angle and odometry times; the first LiDAR's
+-- front tyres' angle and the odometry, acceleration and steering observation
+times (each masked where its measurement is unavailable); the first LiDAR's
 current sweep on the current row (`[N, 5]` in the ego's `base_link` frame --
 the LiDAR is fixed to the vehicle, so the frame pitches and rolls with it, the
 row's `poses_3d` -- intensity on the 0-255 scale, the fifth column zero); the route on every row -- the road ahead

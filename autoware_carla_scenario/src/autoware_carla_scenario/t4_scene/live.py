@@ -429,10 +429,10 @@ class LiveT4Scene:
         (``driver.observation``'s ``to_local_pose`` keeps only the yaw), so
         the row's ``poses_3d`` rotation would turn in a pitch and a roll they
         never had (#2864).  The rig's acceleration is planar: its vertical
-        stays 0.  The odometry
-        times are the rows' ticks, masked where the ego is unavailable: the
-        contract's masks mark unknown values, and a row without the ego has
-        no odometry (#2352)."""
+        stays 0. The odometry, acceleration and tyre-angle timestamps are the
+        rows' ticks, masked wherever their observation is absent. The SDK can
+        then project acceleration against poses measured on the same clock.
+        """
         ego = scene.ego
         rows = len(frames)
         rotations = _yaw_rotations(
@@ -494,12 +494,13 @@ class LiveT4Scene:
             if ego.HasField("available")
             else np.ones(rows, dtype=bool)
         )
-        ego.odometry_timestamps_ns.CopyFrom(
-            _array(
-                [(f - self._log.first_frame) * _TICK_NS for f in frames],
-                "i8",
-                ~available,
-            )
+        timestamps_ns = [(f - self._log.first_frame) * _TICK_NS for f in frames]
+        ego.odometry_timestamps_ns.CopyFrom(_array(timestamps_ns, "i8", ~available))
+        ego.acceleration_timestamps_ns.CopyFrom(
+            _array(timestamps_ns, "i8", ~(told & available))
+        )
+        ego.tire_steering_timestamps_ns.CopyFrom(
+            _array(timestamps_ns, "i8", ~(steered & available))
         )
         if self.wheel_base_m is not None:
             ego.shape.wheel_base = float(self.wheel_base_m)

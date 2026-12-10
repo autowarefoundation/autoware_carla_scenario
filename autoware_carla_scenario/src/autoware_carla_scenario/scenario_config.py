@@ -626,6 +626,10 @@ class DriverConfig:
     #: :attr:`DriverClientConfig.transport`.
     transport: str = "tcp"
 
+    #: Follow a trajectory, or apply the policy's T4Scene control to CARLA's
+    #: Ackermann controller. The default keeps the existing trajectory follower.
+    output_mode: str = "trajectory"
+
     #: Per-RPC deadline in seconds.
     timeout_s: float = 60.0
 

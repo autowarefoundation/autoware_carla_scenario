@@ -251,6 +251,13 @@ class EgoVehicle(BackendDriven):
             world: The CARLA world instance.
         """
 
+    def on_brake_release_tick(self, world: "carla.World") -> None:
+        """Observe a transition tick after readiness, before the run begins.
+
+        An ego may keep its observation history or policy clock current here,
+        but must not drive the actor while the runner is releasing its brakes.
+        """
+
     def on_tick(self, world: "carla.World", elapsed: float) -> None:
         """Called on every simulation tick, right after ``world.tick()``.
 

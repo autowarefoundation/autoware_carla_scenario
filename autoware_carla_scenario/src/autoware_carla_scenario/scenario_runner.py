@@ -2277,6 +2277,8 @@ class ScenarioRunner:
                 for _ in range(_brake_release_ticks(world)):
                     self._pace_tick()
                     world.tick()
+                    if isinstance(ego, EgoVehicle):
+                        ego.on_brake_release_tick(world)
 
                 # Traffic last, and only now: the world has been ticking through
                 # the wait above, and a car the backend was already driving would

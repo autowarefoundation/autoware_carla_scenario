@@ -61,6 +61,7 @@ from .base import (
     EgoObservation,
 )
 from ..seed import resolve_seed
+from .control_output import ControlOutput
 from .geometry import Pose, Trajectory, waypoints_to_proto
 from .observation import sensor_pose_in_rig
 
@@ -96,6 +97,15 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         channel: Optional[grpc.Channel] = None,
     ) -> None:
         super().__init__(config)
+        if (
+            config.output_mode == "control"
+            and "control_output"
+            not in carla_driver_pb2.VehicleCommand.DESCRIPTOR.fields_by_name
+        ):
+            raise ValueError(
+                "driver.output_mode=control needs a carla-driver-interface version "
+                "whose VehicleCommand carries control_output"
+            )
         self._owns_channel = channel is None
         self._channel: Optional[grpc.Channel] = channel
         self._stub: Optional[egodriver_pb2_grpc.EgodriverServiceStub] = None
@@ -385,7 +395,20 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             debug_info=raw_debug,
         )
         _decode_debug_info(raw_debug, outcome)
-        outcome.turn_indicator = self._turn_indicator()
+        command = self._vehicle_command()
+        if command is not None:
+            outcome.turn_indicator = int(command.turn_indicator)
+            if self._config.output_mode == "control":
+                # Trajectory-only installations may still use schemas that predate
+                # control_output. The descriptor is checked before starting a control run.
+                payload = bytes(getattr(command, "control_output", b""))
+                if payload:
+                    if command.time_now_us != time_now_us:
+                        raise RuntimeError(
+                            f"stale VehicleCommand at {command.time_now_us} us; "
+                            f"expected {time_now_us} us for this drive"
+                        )
+                    outcome.control_output = ControlOutput.from_bytes(payload)
         return outcome
 
     def _plan_from_proto(self, message: common_pb2.Trajectory) -> Trajectory:
@@ -430,33 +453,34 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         ]
         return Trajectory(timestamps, poses)
 
-    def _turn_indicator(self) -> int:
-        """The turn indicator the policy decided with its latest drive.
-
-        0 (no command) from a policy that does not serve ``CarlaVehicleService``.
-        """
+    def _vehicle_command(self) -> Optional[carla_driver_pb2.VehicleCommand]:
+        """Read the vehicle command from the drive that just completed."""
         if not self._serves_vehicle_commands or self._vehicle is None:
-            return 0
+            return None
         try:
-            command = self._vehicle.get_vehicle_command(
+            return self._vehicle.get_vehicle_command(
                 carla_driver_pb2.VehicleCommandRequest(session_uuid=self._session_uuid),
                 timeout=self._config.timeout_s,
             )
         except grpc.RpcError as error:
+            if self._config.output_mode == "control":
+                raise RuntimeError(
+                    f"get_vehicle_command failed ({cast(grpc.Call, error).code()}); "
+                    "driver.output_mode=control requires CarlaVehicleService"
+                ) from error
             if cast(grpc.Call, error).code() != grpc.StatusCode.UNIMPLEMENTED:
                 # The plan already arrived: an indicator is not worth losing it.
                 logger.warning(
                     "get_vehicle_command failed (%s); no turn indicator this step",
                     cast(grpc.Call, error).code(),
                 )
-                return 0
+                return None
             logger.info(
                 "The driver policy serves no CarlaVehicleService "
                 "(carla-driver-interface < 2.1); it commands no turn indicators"
             )
             self._serves_vehicle_commands = False
-            return 0
-        return int(command.turn_indicator)
+            return None
 
     def close_session(self) -> None:
         """Close the session, and the channel if this client opened it.

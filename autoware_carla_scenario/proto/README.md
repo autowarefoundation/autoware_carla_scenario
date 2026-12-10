@@ -15,6 +15,13 @@ descriptors keep T4Scene's names (`t4_scene.proto`, ...) and package, `t4scene.p
 and the `t4scene` package's bindings and these load into one process. Update them by
 copying the files of a newer T4Scene revision; do not edit them here.
 
+`t4scene/t4_scene/protobuf/control_output.proto` is the independent, official
+T4Scene `ControlOutput` contract, vendored byte for byte from T4Scene commit
+`c0ff2ad7432d7bd8409be59c1872ca3231895886`. It keeps
+its qualified descriptor name and is generated into
+`src/autoware_carla_scenario/driver/_proto/`. The serialized message rides in
+`CarlaVehicleService` without changing the vendored Scene descriptors above.
+
 `pedestrian_motion/v0/pedestrian_motion.proto` is the `PedestrianMotion` contract
 between `SmartPedestrianControllerAction` (the client) and a pedestrian motion
 generator (the server, e.g. [carla_ardy_backend](https://github.com/hakuturu583/carla_ardy_backend)),

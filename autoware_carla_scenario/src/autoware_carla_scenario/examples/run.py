@@ -4124,8 +4124,12 @@ def _check_driver_settings(cfg: DictConfig) -> None:
 
     driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
     _control_config(driver_dict, "driver")
-    _lateral_config(driver_dict)
+    lateral = _lateral_config(driver_dict)
     driver = DriverClientConfig.from_mapping(driver_dict)
+    if driver.output_mode == "control" and lateral.enabled:
+        raise ValueError(
+            "driver.output_mode=control cannot use driver.lateral.controller=mpc"
+        )
     # Built to be checked, and dropped: no bridge server is started (#2791).
     _driver_bridge_config(driver_dict)
     if (

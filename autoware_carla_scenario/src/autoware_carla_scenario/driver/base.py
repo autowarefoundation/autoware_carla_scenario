@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -30,6 +30,9 @@ from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 from ..sensor.carla_lidar import CarlaLidarSensorConfig
 from .geometry import Pose, Trajectory
 from .hdmap_files import MAP_FORMATS
+
+if TYPE_CHECKING:
+    from .control_output import ControlOutput
 
 
 __all__ = [
@@ -595,9 +598,20 @@ class DriverClientConfig:
     or ``lanelet2_path``), so a scene policy reads the same map as one of
     those."""
 
+    output_mode: str = "trajectory"
+    """Track the policy's trajectory, or apply its T4Scene control output directly."""
+
     def __post_init__(self) -> None:
         # First: the checks below compare the numbers.
         self._check_types()
+        if not isinstance(self.output_mode, str) or self.output_mode not in (
+            "trajectory",
+            "control",
+        ):
+            raise ValueError(
+                "driver.output_mode must be 'trajectory' or 'control', "
+                f"got {self.output_mode!r}"
+            )
         if self.transport not in DRIVER_TRANSPORTS:
             raise ValueError(
                 "driver.transport must be one of tcp, unix, direct, "
@@ -920,6 +934,8 @@ class DriveOutcome:
             (``VehicleCommand.turn_indicator``, numbered as Autoware's
             ``TurnIndicatorsCommand``: 0 no command, 1 off, 2 left, 3 right).
             0 leaves the indicators as they are.
+        control_output: The synchronous T4Scene command in control mode, or
+            ``None`` if the policy did not give one.
     """
 
     trajectory: Trajectory
@@ -929,6 +945,7 @@ class DriveOutcome:
     inference_seconds: float = 0.0
     debug_scalars: Dict[str, float] = field(default_factory=dict)
     turn_indicator: int = 0
+    control_output: Optional[ControlOutput] = None
 
 
 class BaseEgoDriverClient(ABC):
