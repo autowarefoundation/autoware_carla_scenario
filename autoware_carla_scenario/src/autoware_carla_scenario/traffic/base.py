@@ -51,6 +51,7 @@ from typing import (
 
 from ..constants import MIN_BACKGROUND_SPEED_KMH
 from ..number_settings import finite_number_setting
+from ..value_text import shown
 from .context import TrafficContext
 from .parameters import (
     BICYCLE_PARAMETER_BACKENDS,
@@ -143,7 +144,7 @@ def check_background_speed(speed_kmh: float) -> float:
     if not math.isfinite(speed) or speed < MIN_BACKGROUND_SPEED_KMH:
         raise ValueError(
             f"speed_kmh must be a finite speed of at least "
-            f"{MIN_BACKGROUND_SPEED_KMH:g} km/h, not {speed_kmh!r}: it is the "
+            f"{MIN_BACKGROUND_SPEED_KMH:g} km/h, not {shown(speed_kmh)}: it is the "
             "most a background vehicle drives at"
         )
     return speed
