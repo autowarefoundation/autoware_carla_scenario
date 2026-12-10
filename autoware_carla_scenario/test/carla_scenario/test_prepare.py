@@ -812,6 +812,20 @@ class TestDockerBackend:
         mount = run[run.index("--volume") + 1]
         assert mount == f"{os.path.realpath(tmp_path / 'hf_cache')}:/hf"
 
+    def test_a_mount_whose_path_holds_a_colon_is_a_bind_mount(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """#3260: ``hf_home: /data/run:2024/hf`` was cut at its first colon,
+        ``--volume /data/run:2024/hf:/hf``, which docker refuses."""
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        hf_home = tmp_path / "run:2024" / "hf"
+        _Answering.from_settings({"hf_home": str(hf_home), "gpus": "none"}).start()
+        (run,) = [c for c in recorded.calls if c[1] == "run"]
+        assert "--volume" not in run
+        mount = run[run.index("--mount") + 1]
+        assert mount == f"type=bind,source={os.path.realpath(hf_home)},target=/hf"
+
     def test_a_missing_image_is_pulled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         recorded = _Docker(image_present=False)
         monkeypatch.setattr(docker_module.subprocess, "run", recorded)
