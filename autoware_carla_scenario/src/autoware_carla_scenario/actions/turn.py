@@ -10,6 +10,7 @@ from ..conditions.base import BaseCondition
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..traffic import TurnDirection
 from ..entity_role import EntityRole
+from ..enum_settings import enum_setting
 from ..control_domain import ControlDomain
 from .base import BaseAction, TickTiming
 
@@ -112,7 +113,7 @@ class TurnAction(BaseAction):
             overrides=overrides,
         )
         self._entity_name = str(entity_name)
-        self._direction = direction
+        self._direction = enum_setting("direction", TurnDirection, direction)
         self._search_distance = search_distance
         self._waypoint_step = waypoint_step
         self._post_junction_distance = post_junction_distance
