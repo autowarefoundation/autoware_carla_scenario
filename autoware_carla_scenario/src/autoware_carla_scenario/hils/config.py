@@ -89,6 +89,7 @@ from .signals import SIGNALS as SIGNALS  # noqa: F401 - re-exported
 from .yaml11 import YAML_BOOL as _YAML_BOOL  # noqa: F401 - re-exported
 from .yaml11 import YAML_FLOAT as _YAML_FLOAT  # noqa: F401 - re-exported
 from .yaml11 import YAML_INT as _YAML_INT  # noqa: F401 - re-exported
+from .yaml11 import YAML_STR as _YAML_STR
 from .yaml11 import yaml11_reading as _yaml11_reading
 
 logger = logging.getLogger(__name__)
@@ -1100,6 +1101,21 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
     )
 
 
+def _loader() -> Any:
+    """PyYAML's safe loader, marking each scalar node with whether the file
+    gave it a tag (``tagged``): the node alone does not say (#3263)."""
+    import yaml  # noqa: PLC0415
+
+    class _Loader(yaml.SafeLoader):  # type: ignore[misc]
+        def compose_scalar_node(self, anchor: Any) -> Any:
+            tag = self.peek_event().tag
+            node = super().compose_scalar_node(anchor)
+            setattr(node, "tagged", tag is not None)  # noqa: B010 - not a declared field
+            return node
+
+    return _Loader
+
+
 def load_config(path: Union[str, Path]) -> HilsConfig:
     """The configuration in the YAML file *path*.
 
@@ -1119,7 +1135,7 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
         raise HilsConfigError(f"{path}: not UTF-8 text ({exc})") from exc
     except OSError as exc:
         raise HilsConfigError(f"{path}: cannot be read ({exc})") from exc
-    loader = yaml.SafeLoader(text)
+    loader = _loader()(text)
     try:
         node = loader.get_single_node()
         if node is not None:
@@ -1158,6 +1174,8 @@ def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
     def check(scalar: Any, where: str) -> None:
         if scalar.style is not None:  # quoted, a block scalar, or flow text
             return
+        if scalar.tag == _YAML_STR and _tagged(scalar):
+            return  # `!!str 1e-3`: text, as written (#3263)
         reading = _yaml11_reading(scalar.tag, scalar.value)
         if reading is not None:
             mark = scalar.start_mark
@@ -1186,3 +1204,10 @@ def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
                     walk(child, where)
 
     walk(node, "")
+
+
+def _tagged(scalar: Any) -> bool:
+    """Whether the plain *scalar* was given its tag in the file (``!!str``,
+    ``!``), rather than resolved from its text: what :func:`_loader`'s
+    loader saw."""
+    return bool(getattr(scalar, "tagged", False))

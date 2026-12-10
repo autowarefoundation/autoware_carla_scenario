@@ -269,11 +269,13 @@ port 2000), but for `runner.listen`, whose null turns the run link off.
 
 Names, addresses and raw bytes are text. YAML 1.1, which the bridge reads,
 turns some unquoted values into something else: `0102` is the octal number 66,
-`1:30` is 90, and `on`, `off`, `yes` and `no` are booleans. What was written
-is then lost, so the bridge refuses these forms anywhere in the file, field
-values and codec options included, naming the line and the key (write
-`true`/`false`, a decimal or `0x` number, or quote the text). `0x7DF`, `1.5`
-and `true` mean what they say and are taken.
+`1:30` is 90, `on`, `off`, `yes` and `no` are booleans, and many numbers
+with an exponent are text (`1e-3`, `2e1`, `1.0e3` and `-.5e3` are text,
+`1.0e-3` is a number), so a constant `brake: 1e-3` would name a field
+instead. What was written is then lost, so the bridge refuses these forms anywhere in the file, field values and codec
+options included, naming the line and the key (write `true`/`false`, a
+decimal or `0x` number, `1.0e-3`, or quote the text). `0x7DF`, `1.5`,
+`1.0e-3` and `true` mean what they say and are taken.
 
 Where text is expected, a value YAML reads as a number or a boolean is also
 refused (`carla.host: 10.0` is the number 10.0) and must be quoted. This
