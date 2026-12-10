@@ -604,6 +604,10 @@ def _resolve_directory(
 ) -> ResolvedMap:
     """:func:`resolve_directory`, letting an ``OSError`` escape."""
     path = Path(directory).expanduser().absolute()
+    if ".." in path.parts:
+        # absolute() keeps ``..``, which then named the map ``..`` (#3273);
+        # resolved, as the file system reads it, for a name of its own.
+        path = path.resolve()
     named = ""
     if path.suffix.lower() == ".osm":
         # A file named outright is the one meant; falling back to another

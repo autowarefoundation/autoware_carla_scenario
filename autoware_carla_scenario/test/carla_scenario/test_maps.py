@@ -2081,6 +2081,25 @@ class TestResolveDirectory:
         assert resolved.xodr_path is None
         assert resolved.commit == "" and not resolved.provisioned
 
+    @pytest.mark.parametrize("spelling", ["..", "../", "../../TownL", "./../."])
+    def test_a_directory_named_through_dot_dot_is_named_as_itself(
+        self,
+        local_map: Path,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        spelling: str,
+    ) -> None:
+        """#3273: ``map.directory=..`` named the map ``..``, its derived
+        OpenDRIVE ``...xodr``."""
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        resolved = resolve_directory(spelling, cache=cache)
+        assert resolved.name == "TownL"
+        assert resolved.lanelet2_path == local_map.resolve() / "lanelet2_map.osm"
+        assert resolved.derived.name.startswith("townl-")
+        assert resolved.derived == resolve_directory(local_map, cache=cache).derived
+
     def test_runs_no_git_command(
         self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
     ) -> None:
