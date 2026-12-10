@@ -450,6 +450,7 @@ def test_parameter_values_take_overrides_and_refuse_bad_ones() -> None:
         ({"vut_speed_kmh": True}, "not a boolean"),
         ({"vut_speed_kmh": "x"}, "must be a number"),
         ({"vut_speed_kmh": float("inf")}, "finite"),
+        ({"vut_speed_kmh": 10**400}, "vut_speed_kmh must be a finite number"),
     ]
     for bad, message in cases:
         with pytest.raises(ValueError, match=message):

@@ -195,12 +195,19 @@ def supported_pythons(package_root: Path) -> list[str]:
     return pythons_admitted_by(declared)
 
 
+_PATCH_RELEASES = 100
+"""How many patch releases of a minor :func:`pythons_admitted_by` tries."""
+
+
 def pythons_admitted_by(requires_python: str) -> list[str]:
     """Return the interpreters of :data:`TESTED_PYTHONS` *requires_python* admits.
 
     What :func:`supported_pythons` answers for a package on disk, for a
     ``requires-python`` that is not written yet: the export reads it to say
     which interpreters ``uv.lock`` must install on.
+
+    A minor is admitted when one of its releases is: ``>=3.10.4`` admits
+    3.10, as 3.10.12 meets it, though ``3.10`` alone reads as ``3.10.0``.
 
     Returns:
         The versions in ascending order, or an empty list for a specifier that
@@ -210,7 +217,13 @@ def pythons_admitted_by(requires_python: str) -> list[str]:
         specifier = SpecifierSet(requires_python)
     except InvalidSpecifier:
         return []
-    return [version for version in TESTED_PYTHONS if specifier.contains(version)]
+    return [
+        version
+        for version in TESTED_PYTHONS
+        if any(
+            specifier.contains(f"{version}.{patch}") for patch in range(_PATCH_RELEASES)
+        )
+    ]
 
 
 # ---------------------------------------------------------------------------
