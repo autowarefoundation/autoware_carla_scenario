@@ -333,7 +333,16 @@ class TestFrameworkPin:
         assert normalize_repository_url(url) == expected
 
     @pytest.mark.parametrize(
-        "path", ["/srv/git/repo", "./repo", "../a:b/repo", "C:/repo", "repo"]
+        "path",
+        [
+            "/srv/git/repo",
+            "./repo",
+            "../a:b/repo",
+            "C:/repo",
+            "repo",
+            "[host]:o/r",
+            "[git@host:2222]:o/r",
+        ],
     )
     def test_a_local_path_is_no_scp_remote(self, path: str) -> None:
         assert normalize_repository_url(path) == path

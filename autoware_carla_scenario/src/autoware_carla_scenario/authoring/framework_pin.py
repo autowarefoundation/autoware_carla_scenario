@@ -59,8 +59,11 @@ _SCP_URL_PATTERN = re.compile(r"git@([^:/]+)[:/](.+?)(?:\.git)?/?")
 #: Git's scp-like form with any user, or none: ``[user@]host:owner/repo.git``
 #: (a ``:`` before any ``/``), as an SSH config alias or a gitolite remote
 #: spells it.  Left as it was, uv refused it as a relative URL (#3241).  A
-#: one-letter host is a drive letter, not a host.
-_SCP_ANY_USER_PATTERN = re.compile(r"(?:[^@:/]+@)?([^@:/]{2,}):(?!//)(.+?)(?:\.git)?/?")
+#: one-letter host is a drive letter, not a host; a bracketed one is left as
+#: it is rather than half-read.
+_SCP_ANY_USER_PATTERN = re.compile(
+    r"(?:[^@:/\[\]]+@)?([^@:/\[\]]{2,}):(?!//)(.+?)(?:\.git)?/?"
+)
 
 #: Ports implied by an http(s) scheme, dropped when a URL spells them out.
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
