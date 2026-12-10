@@ -56,13 +56,14 @@ def _newest_source(trajectory: Path) -> os.stat_result:
 
 
 def _fresh(recording: Path, trajectory: Path) -> bool:
-    """Whether *recording* is there to serve: a file no older than
+    """Whether *recording* is there to serve: a regular file no older than
     *trajectory* and its result (:func:`_newest_source`), and not a
     symbolic link, which may name a file outside the viewer's base (a link
     ``X.rrd`` in an unpacked results archive); one is made again in the
-    cache instead."""
+    cache instead.  A directory or FIFO named ``X.rrd`` is no recording
+    either: served, it failed the request with a 500 (#3239)."""
     try:
-        if recording.is_symlink():
+        if recording.is_symlink() or not recording.is_file():
             return False
         return recording.stat().st_mtime >= _newest_source(trajectory).st_mtime
     except OSError:

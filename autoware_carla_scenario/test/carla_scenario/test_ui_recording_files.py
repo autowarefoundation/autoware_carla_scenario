@@ -255,7 +255,9 @@ _TIMES = [
 
 
 @pytest.mark.parametrize(("recording_ns", "trajectory_ns"), _TIMES)
-@pytest.mark.parametrize("kind", ["file", "dir", "dangling"])
+# A directory `x.rrd` is no recording any more (#3239):
+# test_a_directory_named_like_the_recording_is_never_fresh.
+@pytest.mark.parametrize("kind", ["file", "dangling"])
 def test_freshness_is_judged_as_it_was(
     tmp_path: Path,
     calls: _Calls,
@@ -286,6 +288,22 @@ def test_freshness_is_judged_as_it_was(
         lambda base: _old_fresh(base / "x.rrd", base / "x.jsonl"),
         lambda base: recordings._fresh(base / "x.rrd", base / "x.jsonl"),
     )
+
+
+@pytest.mark.parametrize(("recording_ns", "trajectory_ns"), _TIMES)
+def test_a_directory_named_like_the_recording_is_never_fresh(
+    tmp_path: Path, recording_ns: int | None, trajectory_ns: int | None
+) -> None:
+    # Served, it failed the request with a 500 (#3239).
+    recording = tmp_path / "x.rrd"
+    recording.mkdir()
+    if recording_ns is not None:
+        os.utime(recording, ns=(recording_ns, recording_ns))
+    trajectory = tmp_path / "x.jsonl"
+    if trajectory_ns is not None:
+        trajectory.write_bytes(b"x")
+        os.utime(trajectory, ns=(trajectory_ns, trajectory_ns))
+    assert not recordings._fresh(recording, trajectory)
 
 
 @pytest.mark.parametrize(("recording_ns", "trajectory_ns"), _TIMES)
