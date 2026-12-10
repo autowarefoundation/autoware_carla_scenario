@@ -2637,7 +2637,9 @@ _ANSWERS_ITS_EGO = textwrap.dedent(
 )
 
 
-def test_a_timeout_that_is_not_a_number_sends_nothing(tmp_path: Path) -> None:
+def test_a_huge_timeout_is_waited_for_and_a_nan_refused_unsent(
+    tmp_path: Path,
+) -> None:
     """An infinite timeout, or one too long for an int of milliseconds, waits
     as None does; a NaN or a boolean is refused before the request is sent, so
     no answer is left for the next request to read (#3205)."""
@@ -2655,6 +2657,14 @@ def test_a_timeout_that_is_not_a_number_sends_nothing(tmp_path: Path) -> None:
         for bad in (math.nan, True):
             with pytest.raises(cr_worker.CommonRoadWorkerError, match="timeout"):
                 worker.evaluate([CRIME_TTC_S], {"x": 2.0}, [], timeout=bad)
+        import numpy as np
+
+        assert worker.evaluate(
+            [CRIME_TTC_S],
+            {"x": 8.0},
+            [],
+            timeout=np.float32(10.0),  # type: ignore[arg-type]
+        ) == ({CRIME_TTC_S: 8.0}, {})
         assert worker.evaluate([CRIME_TTC_S], {"x": 9.0}, [], timeout=10.0) == (
             {CRIME_TTC_S: 9.0},
             {},

@@ -27,6 +27,7 @@ import contextlib
 import json
 import logging
 import math
+import numbers
 import os
 import select
 import signal
@@ -91,8 +92,8 @@ def _out_of_protocol(
 def _poll_ms(left: float) -> int:
     """How long one poll() waits, in milliseconds, with *left* seconds (more
     than 0) to the deadline: at most :data:`_MAX_POLL_MS`, so that a deadline
-    too far for an int of milliseconds (infinite, or past 1e305 s, whose
-    milliseconds overflow a float) is polled in pieces rather than raising
+    too far for an int of milliseconds (infinite, or past 1e305 s, where
+    ``left * 1000`` is infinite) is polled in pieces rather than raising
     with a request in flight (#3205)."""
     if left * 1000 >= _MAX_POLL_MS:
         return _MAX_POLL_MS
@@ -211,7 +212,8 @@ class CommonRoadWorker:
         # read would answer the next one (#3205).  A timeout too long for a
         # float, or infinite, waits as long as it takes (_poll_ms).
         if timeout is not None:
-            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+            # numbers.Real: a NumPy number too (np.float32 is no float).
+            if isinstance(timeout, bool) or not isinstance(timeout, numbers.Real):
                 raise CommonRoadWorkerError(
                     f"timeout must be a number of seconds or None, got {timeout!r}"
                 )
