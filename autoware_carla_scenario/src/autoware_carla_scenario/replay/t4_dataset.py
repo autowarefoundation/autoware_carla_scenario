@@ -32,11 +32,11 @@ import numpy as np
 
 from .recording import Recording, TrackSamples, frame_step, log_skipped, tracks_of
 
-_V = TypeVar("_V")
-
 __all__ = ["annotation_dir", "kind_of_category", "load_t4_dataset"]
 
 logger = logging.getLogger(__name__)
+
+_V = TypeVar("_V")
 
 #: The words of a category's name, in the order they are looked for, and the
 #: kind each makes it: ``vehicle.bicycle`` is a bicycle, not a car.
@@ -114,10 +114,11 @@ def _rows_by_token(
     for row in _table(tables, name) if rows is None else rows:
         try:
             by_token[row["token"]] = value(row)
-        except (KeyError, TypeError, ValueError) as error:
+        except (KeyError, OverflowError, TypeError, ValueError) as error:
+            # OverflowError: int() of a timestamp json reads as Infinity.
             raise ValueError(
                 f"{tables / name}.json: row {row.get('token')!r}: "
-                f"{type(error).__name__} {error}"
+                f"{type(error).__name__}: {error}"
             ) from error
     return by_token
 
@@ -149,12 +150,21 @@ def load_t4_dataset(path: Path) -> Recording:
     gathered: dict[str, TrackSamples] = {}
     skipped: Counter[str] = Counter()
     for row in annotations:
-        stamp = stamps.get(row.get("sample_token", ""))
-        instance = instances.get(row.get("instance_token", ""))
+        try:
+            stamp = stamps.get(row.get("sample_token", ""))
+            instance = instances.get(row.get("instance_token", ""))
+            kind = (
+                None
+                if instance is None
+                else kinds.get(instance.get("category_token", ""))
+            )
+        except TypeError as error:  # a token that is a list or a mapping
+            raise ValueError(
+                f"{tables}: sample_annotation {row.get('token')!r}: {error}"
+            ) from error
         if stamp is None or instance is None:
             skipped["boxes of no sample or instance"] += 1
             continue
-        kind = kinds.get(instance.get("category_token", ""))
         if kind is None:
             skipped["boxes that are no road user"] += 1
             continue
