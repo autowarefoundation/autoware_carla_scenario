@@ -14,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -24,18 +25,28 @@ pytestmark = pytest.mark.skipif(
 
 _VIEWER = textwrap.dedent(
     """
+    import socket
     import sys
     import threading
+    import time
 
     from autoware_carla_scenario import ui
     from autoware_carla_scenario.ui import runner
 
-    def start() -> None:
-        runner.start_run([["scenario=x"]])
-        print("started", flush=True)
+    port = int(sys.argv[1])
 
-    threading.Timer(1.0, start).start()
-    ui.main(["--host", "127.0.0.1", "--port", sys.argv[1],
+    def start() -> None:
+        # Once uvicorn serves, its signal handlers are in place.
+        while True:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        runner.start_run([["scenario=x"]])
+
+    threading.Thread(target=start, daemon=True).start()
+    ui.main(["--host", "127.0.0.1", "--port", str(port),
              "--base-path", sys.argv[2]])
     """
 )
@@ -48,11 +59,12 @@ def _free_port() -> int:
 
 
 def _alive(pid: int) -> bool:
+    """Whether *pid* runs: a zombie counts as gone, as the job's parent is
+    the viewer, not this test, and nothing here reaps it."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    # A zombie is gone too: the job's parent (the viewer) is not this test.
     try:
         state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
     except (OSError, IndexError):
@@ -60,7 +72,7 @@ def _alive(pid: int) -> bool:
     return state != "Z"
 
 
-def _wait(predicate, timeout: float) -> bool:  # type: ignore[no-untyped-def]
+def _wait(predicate: Callable[[], object], timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -69,12 +81,22 @@ def _wait(predicate, timeout: float) -> bool:  # type: ignore[no-untyped-def]
     return bool(predicate())
 
 
-def test_a_hang_up_stops_the_run(tmp_path: Path) -> None:
+def _ignore_hangup() -> None:
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+
+def _viewer_with_a_job(
+    tmp_path: Path, preexec_fn: Callable[[], None] | None = None
+) -> tuple[subprocess.Popen[bytes], int]:
+    """A viewer running a job (a stub ``uv`` that sleeps), and the job's pid."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     pid_file = tmp_path / "job.pid"
     uv = bin_dir / "uv"
-    uv.write_text(f'#!/bin/sh\necho $$ > "{pid_file}"\nexec sleep 300\n')
+    uv.write_text(
+        f'#!/bin/sh\necho $$ > "{pid_file}.tmp"\n'
+        f'mv "{pid_file}.tmp" "{pid_file}"\nexec sleep 300\n'
+    )
     uv.chmod(0o755)
     script = tmp_path / "viewer.py"
     script.write_text(_VIEWER)
@@ -86,23 +108,45 @@ def test_a_hang_up_stops_the_run(tmp_path: Path) -> None:
         [sys.executable, str(script), str(_free_port()), str(base)],
         env=env,
         cwd=tmp_path,
-        stdout=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        text=True,
+        preexec_fn=preexec_fn,  # noqa: PLW1509
     )
-    job = 0
+    started = _wait(lambda: pid_file.is_file() or viewer.poll() is not None, 60)
+    if not started or not pid_file.is_file():
+        _stop(viewer, 0)
+        pytest.fail(f"the viewer started no job (exit {viewer.poll()})")
+    return viewer, int(pid_file.read_text())
+
+
+def _stop(viewer: subprocess.Popen[bytes], job: int) -> None:
+    if viewer.poll() is None:
+        viewer.kill()
+        viewer.wait()
+    if job and _alive(job):
+        os.kill(job, signal.SIGKILL)
+
+
+def test_a_hang_up_stops_the_run(tmp_path: Path) -> None:
+    viewer, job = _viewer_with_a_job(tmp_path)
     try:
-        assert viewer.stdout is not None
-        assert viewer.stdout.readline().strip() == "started"
-        assert _wait(lambda: pid_file.is_file() and pid_file.read_text().strip(), 20)
-        job = int(pid_file.read_text())
         assert _alive(job)
         viewer.send_signal(signal.SIGHUP)
         viewer.wait(timeout=60)
         assert _wait(lambda: not _alive(job), 20), "the job outlived the viewer"
     finally:
-        if viewer.poll() is None:
-            viewer.kill()
-            viewer.wait()
-        if job and _alive(job):
-            os.kill(job, signal.SIGKILL)
+        _stop(viewer, job)
+
+
+def test_a_hang_up_ignored_by_nohup_stays_ignored(tmp_path: Path) -> None:
+    viewer, job = _viewer_with_a_job(tmp_path, preexec_fn=_ignore_hangup)
+    try:
+        viewer.send_signal(signal.SIGHUP)
+        time.sleep(1.0)
+        assert viewer.poll() is None, "nohup's viewer went down on a hang-up"
+        assert _alive(job)
+        viewer.send_signal(signal.SIGTERM)
+        viewer.wait(timeout=60)
+        assert _wait(lambda: not _alive(job), 20)
+    finally:
+        _stop(viewer, job)
