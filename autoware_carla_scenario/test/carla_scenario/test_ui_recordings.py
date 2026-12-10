@@ -442,6 +442,26 @@ def test_a_log_appended_to_during_the_conversion_is_converted_again(
     assert len(converter.calls) == 2
 
 
+def test_a_recording_made_before_the_result_json_is_made_again(
+    tmp_path: Path, converter: _FakeConverter
+) -> None:
+    # #3226: the run writes X_result.json, which the converter reads too,
+    # after closing its log; a recording made in between lacked it for good.
+    _write_case(tmp_path, "Case", None)
+    log = tmp_path / "Case.trajectory.jsonl"
+    os.utime(log, (1, 1))
+    assert recordings.ensure_recording(log) == tmp_path / "Case.rrd"
+    assert recordings.existing_recording(log) is not None
+    (tmp_path / "Case_result.json").write_text('{"outcome": "pass"}')
+    assert recordings.existing_recording(log) is None
+    recordings.ensure_recording(log)
+    assert len(converter.calls) == 2
+    # Made with the result: no third conversion.
+    assert recordings.existing_recording(log) is not None
+    recordings.ensure_recording(log)
+    assert len(converter.calls) == 2
+
+
 def test_a_fresh_recording_beside_the_log_wins_over_the_cache(
     tmp_path: Path, converter: _FakeConverter
 ) -> None:
