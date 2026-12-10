@@ -235,6 +235,8 @@ def run_side(
             raise SideError(
                 f"{side.name}: the run took more than {timeout_s:g}s: see {log}"
             ) from exc
+        except OSError as exc:
+            raise SideError(f"{side.name}: the run did not start: {exc}") from exc
     # A case that failed or raised exits non-zero too: the runs decide.
     if not runs.is_dir():
         raise SideError(f"{side.name}: the run wrote nothing: see {log}")

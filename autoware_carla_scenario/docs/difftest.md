@@ -59,7 +59,8 @@ given after the sides -- the same for both -- and `server.backend=mini_carla`
 `--workdir` defaults to a new temporary directory, kept for a look at the runs
 ([the viewer](usage.md#viewer-scenario-result-viewer) reads them). The runs
 start in `--cwd` (the current directory by default), where relative paths in
-the configs resolve.
+the configs resolve; a `--cwd` that is not a directory is refused before
+anything is installed.
 
 The sides run one after the other, each on its own mini-carla. What mini-carla
 does not do ([What it does not do](mini_carla.md#what-it-does-not-do)) a
@@ -95,7 +96,9 @@ paired in order (`#1`, `#2`, ...).
 Actors are named by their role (`ego`, `npc1`), else their blueprint; ticks
 pair by their step on the 20 Hz clock. The log rounds to 3 decimals, so the
 default tolerances -- 1 mm, 1 mm/s, half a tick, 1e-6 -- report every change
-mini-carla makes. Loosen them to see only the larger ones.
+mini-carla makes. Loosen them to see only the larger ones; `inf` ignores
+that kind of change. A tolerance must be a number >= 0 and `--timeout` one
+> 0: anything else (NaN, a negative number) is refused with exit 2 (#3222).
 
 ## Exit codes and reports
 

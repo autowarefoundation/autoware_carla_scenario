@@ -199,8 +199,34 @@ def _write(path: Path, text: str, err: TextIO) -> bool:
     return True
 
 
+_TOLERANCES = (
+    "position_tolerance_m",
+    "speed_tolerance_mps",
+    "time_tolerance_s",
+    "metric_tolerance",
+)
+
+
+def _check_numbers(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Refuse a tolerance or a timeout no run can be judged by (#3222).
+
+    Every comparison with NaN is false, so a NaN tolerance passed a real
+    regression; a negative one failed identical runs. ``inf`` is kept: a
+    tolerance that ignores that kind of change, a timeout that is no limit.
+    """
+    for name in _TOLERANCES:
+        value = getattr(args, name)
+        if not value >= 0:
+            flag = "--" + name.replace("_", "-")
+            parser.error(f"{flag} must be a number >= 0, not {value:g}")
+    if args.timeout is not None and not args.timeout > 0:
+        parser.error(f"--timeout must be a number > 0, not {args.timeout:g}")
+
+
 def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
-    args = _parser(PROG).parse_args(argv)
+    parser = _parser(PROG)
+    args = parser.parse_args(argv)
+    _check_numbers(parser, args)
     try:
         base = parse_side("base", args.base)
         candidate = parse_side("candidate", args.candidate)
@@ -223,7 +249,15 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
             if args.workdir is not None
             else Path(tempfile.mkdtemp(prefix="scenario-difftest-"))
         )
-        workdir.mkdir(parents=True, exist_ok=True)
+        try:
+            workdir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"{PROG}: --workdir {workdir}: {exc}", file=err)  # noqa: T201
+            return 2
+        if not args.cwd.is_dir():
+            # Checked before a side is installed, not when the run starts.
+            print(f"{PROG}: --cwd {args.cwd}: not a directory", file=err)  # noqa: T201
+            return 2
     tolerances = Tolerances(
         position_m=args.position_tolerance_m,
         speed_mps=args.speed_tolerance_mps,

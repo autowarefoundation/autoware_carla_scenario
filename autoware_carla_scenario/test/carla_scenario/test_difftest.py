@@ -422,6 +422,59 @@ def test_the_cli_refuses_what_it_cannot_compare(
     assert "scenario=" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [
+        ("--position-tolerance-m", "nan"),
+        ("--position-tolerance-m", "-1"),
+        ("--speed-tolerance-mps", "-0.5"),
+        ("--time-tolerance-s", "nan"),
+        ("--metric-tolerance", "nan"),
+        ("--timeout", "0"),
+        ("--timeout", "-1"),
+        ("--timeout", "nan"),
+    ],
+)
+def test_a_tolerance_or_timeout_no_run_can_be_judged_by_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str, value: str
+) -> None:
+    # #3222: a NaN position tolerance passed a trajectory 2x off with exit 0.
+    base = _multirun(tmp_path / "a", {1: _XS})
+    moved = _multirun(tmp_path / "b", {1: [x * 2 for x in _XS]})
+    with pytest.raises(SystemExit) as exit_:
+        cli.main([str(base), str(moved), flag, value])
+    assert exit_.value.code == 2
+    assert flag in capsys.readouterr().err
+
+
+def test_an_infinite_tolerance_ignores_that_kind_of_change(tmp_path: Path) -> None:
+    base = _multirun(tmp_path / "a", {1: _XS})
+    moved = _multirun(tmp_path / "b", {1: [x * 2 for x in _XS]})
+    assert cli.main([str(base), str(moved)]) == 1
+    args = ["--position-tolerance-m", "inf", "--speed-tolerance-mps", "inf"]
+    assert cli.main([str(base), str(moved), *args]) == 0
+
+
+def test_a_workdir_or_cwd_that_cannot_be_used_is_an_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # #3222: both ended in a traceback, exit 1 ("a case differs").
+    runs = _multirun(tmp_path / "a", {1: _XS})
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    a_file = tmp_path / "a_file"
+    a_file.write_text("x")
+    command = [str(package), str(runs), "scenario=x"]
+    assert cli.main([*command, "--workdir", str(a_file)]) == 2
+    assert "--workdir" in capsys.readouterr().err
+    workdir = tmp_path / "wd"
+    missing = tmp_path / "missing"
+    assert cli.main([*command, "--workdir", str(workdir), "--cwd", str(missing)]) == 2
+    assert f"--cwd {missing}: not a directory" in capsys.readouterr().err
+    assert not (workdir / "base").exists()  # refused before the install
+
+
 # --- sides --------------------------------------------------------------------
 
 
