@@ -296,6 +296,28 @@ def test_load_config_refuses_yaml11_scalars_anywhere(
     load_config(path)
 
 
+def test_load_config_refuses_an_exponent_yaml_11_reads_as_text(
+    tmp_path: Path,
+) -> None:
+    """#3263: ``brake: 1e-3`` named a field ``1e-3`` that never arrives, and
+    the brake constant was dropped without a word."""
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "commands: {mode: control}\n"
+        "devices:\n  can:\n    url: mem://x\n"
+        "    inputs: [{name: Cmd, command: {throttle: Throttle, brake: 1e-3}}]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(HilsConfigError) as info:
+        load_config(path)
+    message = str(info.value)
+    assert re.search(r":5:\d+: devices\.can\.inputs\[0\]\.command\.brake", message)
+    assert "text, not a number; write 1.0e-3" in message
+    path.write_text(path.read_text().replace("1e-3", "1.0e-3"), encoding="utf-8")
+    [device] = load_config(path).devices
+    assert device.inputs[0].command["brake"].constant == 0.001
+
+
 def test_load_config_refuses_a_yaml11_key(tmp_path: Path) -> None:
     path = tmp_path / "hils.yaml"
     path.write_text(
