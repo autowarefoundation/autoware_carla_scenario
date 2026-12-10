@@ -1077,11 +1077,17 @@ The gap is bumper to bumper, so the placement needs both vehicles' sizes
 before either is spawned. CARLA gives a blueprint no size: `vehicle_bumpers`
 reads the bounding box of a vehicle of the blueprint already in the world
 when there is one, and otherwise spawns one high above the map (higher again
-if that spawn is refused), reads its bounding box and destroys it before the
-world ticks again -- once per blueprint per process. The vehicle-ahead
-measures do not count a vehicle that far above the ego. The NPC is then spawned once, where the gap reads right, rather
-than spawned, measured and moved -- a move that would race its initial
-speed and the first tick.
+if that spawn is refused), reads its bounding box and destroys it straight
+away. CARLA's client cannot destroy a vehicle the world has not ticked since
+it was spawned, so when the first `destroy()` does nothing, `vehicle_bumpers`
+ticks the world once -- its own `world.tick()` in synchronous mode, a wait
+for the server's tick otherwise -- and destroys the probe then: a caller that
+does not own the ticking must allow for that one tick. The size is measured
+once per world and blueprint (`world.id`, the blueprint id), not once per
+process: another server or map is measured afresh. The vehicle-ahead
+measures do not count a vehicle that far above the ego. The NPC is then
+spawned once, where the gap reads right, rather than spawned, measured and
+moved -- a move that would race its initial speed and the first tick.
 
 Which to use:
 
