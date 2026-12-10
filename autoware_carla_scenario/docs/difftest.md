@@ -82,7 +82,7 @@ paired in order (`#1`, `#2`, ...).
 | Kind | Difference |
 |---|---|
 | `missing` | the case ran on one side only |
-| `outcome` | its verdict: `pass`, `fail`, `error` (raised) or `none` (no result) |
+| `outcome` | its verdict: `pass`, `fail`, `error` (raised; in a multirun, a job given up, its `case_errored.json` newer than any result) or `none` (no result) |
 | `condition` | a condition's verdict (`_result.json`'s `condition_statuses`) |
 | `timing` | when a condition first held (the [trajectory log](trajectory_log.md)'s `condition` lines), by more than `--time-tolerance-s`, or on one side only |
 | `elapsed` | the scenario time the run took, by more than `--time-tolerance-s` |

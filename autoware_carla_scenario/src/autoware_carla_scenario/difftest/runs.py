@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..gate.errored import CASE_ERRORED, read_case_errored
 from ..ui.case_paths import _only_case, job_index, own_file
 from ..ui.cases import (
     CaseFiles,
@@ -171,9 +172,47 @@ def _scenario_override(overrides: list[str]) -> str | None:
     return None
 
 
+def _given_up(job: Path, files: CaseFiles | None) -> tuple[bool, str]:
+    """Whether the job directory *job* was given up -- it holds the marker
+    :mod:`~autoware_carla_scenario.gate.errored` writes, and no result
+    written since it -- and the marker's reason (#3200)."""
+    marker = job / CASE_ERRORED
+    try:
+        since = marker.stat().st_mtime
+    except OSError:
+        return False, ""
+    # A result read as this case's: its own file, not one through a link
+    # (_read_json), and written no earlier than the marker.
+    if files is not None and own_file(files.result):
+        try:
+            if files.result.stat().st_mtime >= since:
+                return False, ""
+        except OSError:
+            pass
+    data = read_case_errored(marker)
+    reason = data.get("reason") if data is not None else None
+    return True, str(reason) if isinstance(reason, str) else ""
+
+
 def _result_case(
-    files: CaseFiles | None, label: str, overrides: list[str], key: str
+    files: CaseFiles | None,
+    label: str,
+    overrides: list[str],
+    key: str,
+    job: Path | None = None,
 ) -> RunCase:
+    errored, reason = _given_up(job, files) if job is not None else (False, "")
+    if errored:
+        # What the job directory holds besides the marker is an earlier
+        # run's: none of it is this case's.
+        return RunCase(
+            key=key,
+            label=label,
+            outcome=outcome_of(True, None),
+            message=reason,
+            elapsed_seconds=None,
+            overrides=overrides,
+        )
     result = _read_json(files.result) if files is not None else None
     if not isinstance(result, dict):
         result = {}
@@ -203,7 +242,7 @@ def _multirun_cases(directory: Path) -> list[RunCase]:
             o for o in overrides if o not in shared and _scenario_override([o]) is None
         ]
         key = override_key(scenario, own) or scenario
-        cases.append(_result_case(files, scenario, own, key))
+        cases.append(_result_case(files, scenario, own, key, path))
     return cases
 
 
