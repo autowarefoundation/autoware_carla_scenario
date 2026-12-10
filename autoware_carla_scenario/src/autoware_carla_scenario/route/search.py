@@ -42,7 +42,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
 from ..kinematics.angle import normalize_angle_rad
-from ..trajectory.relative_lane import _centreline, _heading_at
+from ..trajectory.relative_lane import (
+    _VERTEX_TOLERANCE_M,
+    _centreline,
+    _heading_at,
+)
 from .geometry import (
     MapFeatures,
     _joined_centreline,
@@ -86,6 +90,35 @@ def lane_shape(heading_change_rad: float) -> str:
     if abs(degrees) <= STRAIGHT_MAX_TURN_DEG:
         return "straight"
     return "curved_left" if degrees > 0.0 else "curved_right"
+
+
+def _net_heading_change(
+    lanelets: list[ConstLanelet], start_s: float, stop_s: float
+) -> float:
+    """The heading change (rad, anticlockwise positive) along *lanelets*'
+    centrelines, from *start_s* on the first to *stop_s* on the last: the
+    turns from each centreline segment to the next added up, not wrapped,
+    so a loop ramp turning 270 deg left reads +270 deg -- not the -90 deg
+    its two end headings differ by (#3216).  Zero-length segments have no
+    direction and are skipped, as :func:`_heading_at` skips them."""
+    headings = [_heading_at(_centreline(lanelets[0]), start_s)]
+    for i, lanelet in enumerate(lanelets):
+        low = start_s if i == 0 else -math.inf
+        high = stop_s - 1e-6 if i == len(lanelets) - 1 else math.inf
+        travelled = 0.0
+        points = _centreline(lanelet)
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            span = math.hypot(x1 - x0, y1 - y0)
+            if span > 0.0 and travelled + span > low + _VERTEX_TOLERANCE_M:
+                if travelled > high:
+                    break
+                headings.append(math.atan2(y1 - y0, x1 - x0))
+            travelled += span
+    headings.append(_heading_at(_centreline(lanelets[-1]), max(0.0, stop_s - 1e-6)))
+    return sum(
+        normalize_angle_rad(after - before)
+        for before, after in zip(headings, headings[1:])
+    )
 
 
 @dataclass
@@ -308,9 +341,8 @@ class _Search:
             return False
         if seg.shape != "any":
             start_s = self._start_trim(path, starts) if k == 0 else 0.0
-            before = _heading_at(_centreline(lanelets[0]), start_s)
-            after = _heading_at(_centreline(last), max(0.0, stop_s - 1e-6))
-            if lane_shape(normalize_angle_rad(after - before)) != seg.shape:
+            turned = _net_heading_change(lanelets, start_s, stop_s)
+            if lane_shape(turned) != seg.shape:
                 return False
         return True
 
