@@ -216,7 +216,8 @@ def normalize_repository_url(url: str) -> str:
     * ``ssh://user@host:2222/owner/repo.git`` becomes ``https://host/owner/repo``
       -- the user and the SSH port mean nothing over HTTPS;
     * ``http(s)://`` URLs lose their userinfo (a token or ``user:password``),
-      query and fragment, keep a non-default port, and lose a ``.git`` suffix;
+      query and fragment, keep a non-default port, and lose a trailing ``/``
+      and a ``.git`` suffix;
     * any other ``scheme://`` URL loses its userinfo and is otherwise kept.
 
     Anything else (a local path) is returned stripped.
