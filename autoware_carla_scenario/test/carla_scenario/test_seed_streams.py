@@ -98,6 +98,11 @@ def test_a_derived_seed_refuses_what_is_out_of_range() -> None:
         derived_seed(-1, TRAFFIC_PARAMETERS_STREAM)
     with pytest.raises(ValueError, match="stream must be 0 to 15"):
         derived_seed(0, 16)
+    # An int too long for str() is described, not str()'s own error (#3279).
+    with pytest.raises(ValueError, match=r"seed must be 0 to .* about 10\*\*5000"):
+        derived_seed(10**5000, TRAFFIC_PARAMETERS_STREAM)
+    with pytest.raises(ValueError, match=r"stream must be 0 to 15, not .* -10\*\*5000"):
+        derived_seed(0, -(10**5000))
 
 
 def test_the_label_hash_is_nades_trigger_key_hash() -> None:

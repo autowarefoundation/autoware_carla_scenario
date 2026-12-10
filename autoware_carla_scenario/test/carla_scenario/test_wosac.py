@@ -702,8 +702,8 @@ def test_two_actors_of_one_role_are_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        ({"current_index": -1}, "current_index must be a whole number >= 0"),
-        ({"steps": 0}, "steps must be a whole number >= 1"),
+        ({"current_index": -1}, "current_index must be a whole number from 0 to"),
+        ({"steps": 0}, "steps must be a whole number from 1 to"),
         ({"steps": True}, "steps must be a whole number, got True"),
         ({"current_index": 200}, "no tick at row 200"),
     ],
@@ -1535,6 +1535,16 @@ def test_the_command_names_the_tolerance_flag_it_refuses(
         ("export", "--current-index", "-1"),
         ("pack", "--rollouts", "0"),
         ("pack", "--shards", "0"),
+        # Past an int32, refused up front too, not once per log (#3279).
+        ("export", "--steps", "2147483648"),
+        pytest.param(
+            "export",
+            "--current-index",
+            str(10**400),
+            id="export---current-index-10**400",
+        ),
+        ("pack", "--rollouts", "2147483648"),
+        ("pack", "--shards", "2147483648"),
     ],
 )
 def test_the_command_names_the_count_flag_it_refuses(
@@ -1557,7 +1567,7 @@ def test_the_command_names_the_count_flag_it_refuses(
         main(argv)
     assert exited.value.code == 2
     err = capsys.readouterr().err
-    assert err.count(f"{flag} must be a whole number >= ") == 1
+    assert err.count(f"{flag} must be a whole number from ") == 1
     assert f"not {int(value)}" in err
     assert not (tmp_path / "s").exists()
 
@@ -1620,3 +1630,63 @@ def test_export_ctrl_c_prints_one_line_and_exits_130(
     log = _write_log(tmp_path / "Run.trajectory.jsonl")
     assert main(["export", str(log)]) == 130
     assert capsys.readouterr().err == "scenario-wosac: interrupted\n"
+
+
+def test_a_count_too_long_to_show_is_refused_naming_its_key() -> None:
+    # repr() refuses an int of more than 4300 digits: the error names the
+    # key and describes the value instead (#3279).
+    from autoware_carla_scenario.wosac import ids  # noqa: PLC0415
+
+    with pytest.raises(
+        ValueError,
+        match=r"the object id of 'npc1' must be a whole number from 0 to "
+        r"2147483647, not an integer of about 10\*\*5000",
+    ):
+        ids._checked_object_ids({"npc1": 10**5000})
+    with pytest.raises(
+        ValueError, match=r"steps must be a whole number >= 1, not .*-10\*\*5000"
+    ):
+        ids.checked_count(-(10**5000), "steps", 1)
+    from autoware_carla_scenario.wosac.rollout_checks import (  # noqa: PLC0415
+        check_tolerance,
+    )
+
+    # Too large for a float: math.isfinite's OverflowError was raised.
+    with pytest.raises(ValueError, match=r"position_tolerance_m must be .*, not 10+$"):
+        check_tolerance("position_tolerance_m", 10**400)
+    with pytest.raises(
+        ValueError,
+        match=r"position_tolerance_m must be a finite number >= 0, not an "
+        r"integer of about 10\*\*5000",
+    ):
+        check_tolerance("position_tolerance_m", 10**5000)
+
+
+# ids: pytest cannot name an int of 5001 digits itself.
+@pytest.mark.parametrize("huge", [10**400, 10**5000], ids=["10**400", "10**5000"])
+def test_the_public_api_names_the_key_of_a_count_too_large(
+    tmp_path: Path, huge: int
+) -> None:
+    # Past an int32 a count is refused up front, naming it, not later by an
+    # error message that cannot show it or a float() it overflows (#3279).
+    log = _write_log(tmp_path / "Run.jsonl")
+    with pytest.raises(
+        ValueError, match=r"^current_index must be a whole number from 0 to 2147483647"
+    ):
+        trajectory_log_to_rollout(log, current_index=huge)
+    with pytest.raises(
+        ValueError, match=r"^steps must be a whole number from 1 to 2147483647"
+    ):
+        trajectory_log_to_rollout(log, steps=huge)
+    with pytest.raises(
+        ValueError, match=r"^num_rollouts must be a whole number from 1 to 2147483647"
+    ):
+        merge_rollouts([], num_rollouts=huge)
+    with pytest.raises(
+        ValueError, match=r"^position_tolerance_m must be a finite number >= 0"
+    ):
+        check_runs([], position_tolerance_m=huge)
+    with pytest.raises(
+        ValueError, match=r"^heading_tolerance_rad must be a finite number >= 0"
+    ):
+        check_runs([], heading_tolerance_rad=huge)
