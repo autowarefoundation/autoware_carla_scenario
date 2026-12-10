@@ -34,7 +34,7 @@ def _mapping(path: Path, what: str) -> dict[str, Any]:
     """The mapping in the YAML or JSON file at *path*."""
     try:
         # Only true/false are booleans: a role named `on` or `yes` stays one.
-        data = load_yaml(path.read_text())
+        data = load_yaml(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise ValueError(f"{what} {path}: {error}") from error
     if not isinstance(data, dict):

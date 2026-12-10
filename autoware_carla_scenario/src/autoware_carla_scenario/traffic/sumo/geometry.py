@@ -208,7 +208,7 @@ def world_opendrive(context: TrafficContext, who: str) -> str:
         TrafficBackendUnavailable: The run has neither (*who* needs it).
     """
     if context.xodr_path is not None and Path(context.xodr_path).is_file():
-        return Path(context.xodr_path).read_text()
+        return Path(context.xodr_path).read_text(encoding="utf-8")
     if context.world is None:
         raise TrafficBackendUnavailable(
             f"{who} needs the world's OpenDRIVE, and the run has neither a world "

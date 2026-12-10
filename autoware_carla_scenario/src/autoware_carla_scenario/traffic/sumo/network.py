@@ -276,7 +276,7 @@ def build_network(
     tmp = Path(tempfile.mkdtemp(prefix=f".{key}.", dir=cache_dir))
     try:
         xodr = tmp / "map.xodr"
-        xodr.write_text(sanitized)
+        xodr.write_text(sanitized, encoding="utf-8")
         netconvert = _binary("netconvert")
         prefix = ""
         refused = ""
