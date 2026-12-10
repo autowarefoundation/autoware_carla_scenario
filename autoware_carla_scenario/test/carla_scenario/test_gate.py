@@ -369,6 +369,38 @@ class TestRecord:
         with pytest.raises(ValueError, match="not a JSON object"):
             GateRecord.from_dict(["x"])  # type: ignore[arg-type]
 
+    def test_a_record_found_twice_is_judged_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The same directory named relatively and absolutely found each
+        # record twice, so two runs met min_runs 3 (#3251).
+        out = tmp_path / "outputs"
+        out.mkdir()
+        gate = {"min_success_rate": 0.5, "min_runs": 3}
+        _write(out, "a", _record(gate=gate))
+        _write(out, "b", _record(gate=gate))
+        monkeypatch.chdir(tmp_path)
+        paths = find_gate_records(
+            [Path("outputs"), out, out / "a_gate.json", out / ".." / "outputs"]
+        )
+        assert [p.name for p in paths] == ["a_gate.json", "b_gate.json"]
+        records, errors = load_gate_records(paths)
+        assert not errors
+        (verdict,) = judge_all(records)
+        assert verdict.runs == 2
+        assert verdict.passed is False
+
+    def test_a_record_in_a_symlink_loop_is_unreadable(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # Path.resolve raised on the loop on Python 3.10-3.12 (#3251).
+        _write(tmp_path, "a", _record())
+        (tmp_path / "loop_gate.json").symlink_to("loop_gate.json")
+        paths = find_gate_records([tmp_path])
+        assert [p.name for p in paths] == ["a_gate.json", "loop_gate.json"]
+        assert main([str(tmp_path)]) == EXIT_ERROR
+        assert "loop_gate.json" in capsys.readouterr().err
+
     def test_a_malformed_record_does_not_stop_the_others(self, tmp_path: Path) -> None:
         _write(tmp_path, "a", _record())
         bad = _write(tmp_path, "b", _record())
@@ -820,6 +852,30 @@ class TestCli:
         markdown = tmp_path / "gate.md"
         assert main([str(tmp_path), "--markdown", str(markdown)]) == EXIT_FAILED
         assert "**FAIL**" in markdown.read_text()
+
+    def test_one_file_for_the_json_and_the_markdown_exits_2(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # The JSON verdict was written over the Markdown report (#3251).
+        _write(tmp_path, "a", _record())
+        out = tmp_path / "gate.out"
+        with pytest.raises(SystemExit) as exited:
+            main([str(tmp_path), "--json", str(out), "--markdown", str(out)])
+        assert exited.value.code == EXIT_ERROR
+        assert "name the same file" in capsys.readouterr().err
+        assert not out.exists()
+
+    def test_a_json_file_in_a_symlink_loop_is_not_a_traceback(
+        self, tmp_path: Path
+    ) -> None:
+        # Path.resolve raised on the loop on Python 3.10-3.12 (#3251).
+        _write(tmp_path, "a", _record())
+        loop = tmp_path / "loop.json"
+        loop.symlink_to("loop.json")
+        markdown = tmp_path / "gate.md"
+        args = [str(tmp_path), "--json", str(loop), "--markdown", str(markdown)]
+        assert main(args) == EXIT_ERROR
+        assert markdown.exists()
 
     def test_nothing_to_judge_exits_2(self, tmp_path: Path) -> None:
         assert main([str(tmp_path)]) == EXIT_ERROR
