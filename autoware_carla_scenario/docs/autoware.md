@@ -115,7 +115,8 @@ What happens:
       too, a `${VAR:?error}` or `${VAR?error}` whose variable is missing is
       an error, as `docker compose` refuses the file, and an `environment`
       value is the text Compose passes: `true`, not `True`, and `yes` or `off`
-      as written (YAML 1.2's booleans). A `devcontainer.json` that names its `image`
+      as written (YAML 1.2's booleans), and `1:30` as written, not the
+      base-60 number 90. A `devcontainer.json` that names its `image`
       and `containerEnv` itself resolves `${localEnv:VAR}` and
       `${localEnv:VAR:default}` there too, as the dev container CLI does (the
       default ends at the next `:`), and keeps `$$` as it is. A

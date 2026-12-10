@@ -286,6 +286,33 @@ def test_compose_environment_values_are_the_text_compose_passes(
     }
 
 
+def test_compose_environment_values_with_colons_are_text(tmp_path: Path) -> None:
+    """#3254: read as YAML 1.1, ``1:30`` reached the container as the base-60
+    number ``90``.  Compose (YAML 1.2) has no base 60 and passes the text."""
+    ws = _compose_workspace(
+        tmp_path,
+        """\
+        A: 1:30
+        B: 12:00:00
+        C: -1:30.5
+        D: 190:20:30
+        E: 42
+        F: -7.5
+        """,
+    )
+
+    container = read_devcontainer(ws, "custom", env={})
+
+    assert dict(container.environment) == {
+        "A": "1:30",
+        "B": "12:00:00",
+        "C": "-1:30.5",
+        "D": "190:20:30",
+        "E": "42",
+        "F": "-7.5",
+    }
+
+
 def test_a_compose_file_missing_a_required_variable_is_an_error(
     tmp_path: Path,
 ) -> None:
@@ -3937,7 +3964,16 @@ def test_a_boolean_for_a_number_parameter_is_refused_naming_it(
         bridge_ros_args("h:1", {name: value})
 
 
-@pytest.mark.parametrize("value", ["60", True, float("nan")])
+@pytest.mark.parametrize("name", DOUBLE_PARAMETERS)
+def test_a_double_parameter_past_the_largest_float_is_refused_naming_it(
+    name: str,
+) -> None:
+    """#3256: ``float(10**400)`` raised a bare ``OverflowError``."""
+    with pytest.raises(ValueError, match=rf"^{name} must be finite, got 1000"):
+        bridge_ros_args("h:1", {name: 10**400})
+
+
+@pytest.mark.parametrize("value", ["60", True, float("nan"), 10**400])
 def test_a_seconds_parameter_bridge_ros_args_refuses_reads_as_the_default(
     value: object,
 ) -> None:
