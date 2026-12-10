@@ -17,7 +17,7 @@ difference of its own.  A pair is compared on
 * ``metric`` -- a metric's value on a tick (by more than ``metric``).
 
 The log's numbers are rounded to 3 decimals, so the default tolerances
-(1 mm, 1 mm/s, one tick) report every change mini-carla makes.
+(1 mm, 1 mm/s, half a tick) report every change mini-carla makes.
 """
 
 from __future__ import annotations

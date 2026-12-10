@@ -80,9 +80,14 @@ def parse_side(name: str, spec: str) -> Side:
     """*spec* (``DIR``, ``DIR@REV``) as side *name*."""
     path = Path(spec).expanduser()
     if not path.is_dir() and "@" in spec:
-        directory, revision = spec.rsplit("@", 1)
-        if revision and Path(directory or ".").expanduser().is_dir():
-            return Side(name, spec, Path(directory or ".").expanduser(), revision)
+        # The first ``@`` that leaves a directory before it: a revision may
+        # hold one of its own (``HEAD@{1}``, ``@{upstream}``, #3200).
+        at = spec.find("@")
+        while at != -1:
+            directory, revision = spec[:at], spec[at + 1 :]
+            if revision and Path(directory or ".").expanduser().is_dir():
+                return Side(name, spec, Path(directory or ".").expanduser(), revision)
+            at = spec.find("@", at + 1)
     if not path.is_dir():
         raise SideError(f"{name}: {spec}: no such directory")
     return Side(name, spec, path)
