@@ -81,12 +81,8 @@ def _wait(predicate: Callable[[], object], timeout: float) -> bool:
     return bool(predicate())
 
 
-def _ignore_hangup() -> None:
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
-
-
 def _viewer_with_a_job(
-    tmp_path: Path, preexec_fn: Callable[[], None] | None = None
+    tmp_path: Path, ignore_hangup: bool = False
 ) -> tuple[subprocess.Popen[bytes], int]:
     """A viewer running a job (a stub ``uv`` that sleeps), and the job's pid."""
     bin_dir = tmp_path / "bin"
@@ -104,13 +100,15 @@ def _viewer_with_a_job(
     base.mkdir()
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    # As nohup does: an ignored hang-up stays ignored across exec (no
+    # preexec_fn, which may deadlock in a process with threads).
+    command = ["sh", "-c", 'trap "" HUP; exec "$0" "$@"'] if ignore_hangup else []
     viewer = subprocess.Popen(  # noqa: S603
-        [sys.executable, str(script), str(_free_port()), str(base)],
+        [*command, sys.executable, str(script), str(_free_port()), str(base)],
         env=env,
         cwd=tmp_path,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        preexec_fn=preexec_fn,  # noqa: PLW1509
     )
     started = _wait(lambda: pid_file.is_file() or viewer.poll() is not None, 60)
     if not started or not pid_file.is_file():
@@ -139,11 +137,11 @@ def test_a_hang_up_stops_the_run(tmp_path: Path) -> None:
 
 
 def test_a_hang_up_ignored_by_nohup_stays_ignored(tmp_path: Path) -> None:
-    viewer, job = _viewer_with_a_job(tmp_path, preexec_fn=_ignore_hangup)
+    viewer, job = _viewer_with_a_job(tmp_path, ignore_hangup=True)
     try:
         viewer.send_signal(signal.SIGHUP)
-        time.sleep(1.0)
-        assert viewer.poll() is None, "nohup's viewer went down on a hang-up"
+        went_down = _wait(lambda: viewer.poll() is not None, 3)
+        assert not went_down, "nohup's viewer went down on a hang-up"
         assert _alive(job)
         viewer.send_signal(signal.SIGTERM)
         viewer.wait(timeout=60)
