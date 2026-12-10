@@ -366,6 +366,25 @@ class TestReviewRegressions:
         (tmp_path / "merged_coverage.json").write_text(json.dumps({"runs": 1}))
         assert load_and_merge([tmp_path]).runs == 1
 
+    def test_a_file_found_twice_is_one_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Under a directory and named on its own, or under a directory given
+        # twice: counted twice, the run inflated the hits and the grade (#3247).
+        run = tmp_path / "outputs" / "run0"
+        run.mkdir(parents=True)
+        (run / "S_coverage.json").write_text(json.dumps(_run(1)))
+        outputs = tmp_path / "outputs"
+        assert load_and_merge([outputs, run]).runs == 1
+        assert load_and_merge([outputs, outputs]).runs == 1
+        assert load_and_merge([outputs, run / "S_coverage.json"]).runs == 1
+        (tmp_path / "link").symlink_to(outputs)
+        monkeypatch.chdir(tmp_path)
+        assert load_and_merge([Path("outputs"), outputs, Path("link")]).runs == 1
+        out_json = tmp_path / "report.json"
+        assert main([str(outputs), str(run), "--json", str(out_json)]) == 0
+        assert json.loads(out_json.read_text())["runs"] == 1
+
     def test_a_scenario_cannot_take_an_odd_name(self) -> None:
         scenario = TestScenarioRegistration()._scenario()
         with pytest.raises(ValueError, match="odd."):
