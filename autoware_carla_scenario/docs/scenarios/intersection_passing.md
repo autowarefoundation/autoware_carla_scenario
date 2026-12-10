@@ -61,7 +61,7 @@ uv run scenario --multirun hydra/sweeper=lanelet_constraint \
     ![Straight through in the Scenario Editor](media/intersection_straight.png)
 
     `scenario=intersection_passing/straight` -- `turn_direction: straight` at
-    a signalised junction only, 5 km/h, 15 s. Also fails if the ego drops below
+    a signalised junction only, 5 km/h, 25 s. Also fails if the ego drops below
     3 km/h after 0.3 s: with every light green it never has to stop.
 
     <video controls muted playsinline width="100%" src="../media/intersection_straight.mp4"></video>
@@ -78,4 +78,4 @@ uv run scenario --multirun hydra/sweeper=lanelet_constraint \
 | Spawn | 25 m before it | 25 m | 25 m | 25 m |
 | Ego initial speed | 20 km/h | 20 km/h | 0 km/h | 5 km/h |
 | Minimum speed | -- | -- | -- | 3 km/h, after 0.3 s |
-| Timeout | 20 s | 20 s | 60 s | 15 s |
+| Timeout | 20 s | 20 s | 60 s | 25 s |

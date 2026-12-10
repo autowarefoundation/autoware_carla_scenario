@@ -1805,11 +1805,11 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 
 | Config | `turn_direction` | `timeout_seconds` | `min_speed_kmh` | Description |
 |--------|------------------|-------------------|-----------------|-------------|
-| `intersection_passing/straight` | `straight` | `15.0` | `3.0` | Drive straight through intersection |
+| `intersection_passing/straight` | `straight` | `25.0` | `3.0` | Drive straight through intersection |
 | `intersection_passing/left_turn` | `left` | `20.0` | `null` | Left turn at intersection |
 | `intersection_passing/right_turn` | `right` | `20.0` | `null` | Right turn at intersection |
 | `intersection_passing/right_turn_sweep` | `right` | `60.0` | `null` | Right turn from a standstill; its sweep takes right turns behind a traffic-light stop line |
-| `intersection_passing/straight_3npc` | `null` | `10.0` | `null` | Straight with 3 NPC vehicles, no `TurnAction` |
+| `intersection_passing/straight_3npc` | `null` | `25.0` | `null` | Straight with 3 NPC vehicles, no `TurnAction` |
 
 **Scenario-specific parameters:**
 
