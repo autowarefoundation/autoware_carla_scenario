@@ -161,7 +161,9 @@ def _run_task(args: argparse.Namespace) -> int:
         "-m",
         "autoware_carla_scenario.flyte.cli",
         "run-task",
-        str(Path(args.batch_dir).resolve()),
+        # The layout's: expanded and resolved, so ``~/batch`` names the home's
+        # batch, not ``<cwd>/~/batch`` (#3274).
+        str(layout.batch_dir),
         str(args.task),
         "--submission",
         str(index),
