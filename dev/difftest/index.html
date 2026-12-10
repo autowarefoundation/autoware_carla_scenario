@@ -2628,7 +2628,8 @@ given after the sides -- the same for both -- and <code>server.backend=mini_carl
 <code>--workdir</code> defaults to a new temporary directory, kept for a look at the runs
 (<a href="../usage/#viewer-scenario-result-viewer">the viewer</a> reads them). The runs
 start in <code>--cwd</code> (the current directory by default), where relative paths in
-the configs resolve.</p>
+the configs resolve; a <code>--cwd</code> that is not a directory is refused, with exit
+2, before anything is installed.</p>
 <p>The sides run one after the other, each on its own mini-carla. What mini-carla
 does not do (<a href="../mini_carla/#what-it-does-not-do">What it does not do</a>) a
 difftest cannot either: a scenario that needs sensors runs in CARLA, and a
@@ -2696,7 +2697,12 @@ paired in order (<code>#1</code>, <code>#2</code>, ...).</p>
 <p>Actors are named by their role (<code>ego</code>, <code>npc1</code>), else their blueprint; ticks
 pair by their step on the 20 Hz clock. The log rounds to 3 decimals, so the
 default tolerances -- 1 mm, 1 mm/s, half a tick, 1e-6 -- report every change
-mini-carla makes. Loosen them to see only the larger ones.</p>
+mini-carla makes. Loosen them to see only the larger ones; <code>inf</code> ignores
+that kind of change. A tolerance must be a number &gt;= 0 and <code>--timeout</code> one</p>
+<blockquote>
+<p>0: anything else (NaN, a negative number) is refused with exit 2 (#3222).
+The JSON report writes an <code>inf</code> tolerance as <code>null</code>.</p>
+</blockquote>
 <h2 id="exit-codes-and-reports">Exit codes and reports<a class="headerlink" href="#exit-codes-and-reports" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2716,7 +2722,7 @@ mini-carla makes. Loosen them to see only the larger ones.</p>
 </tr>
 <tr>
 <td>2</td>
-<td>a side cannot be prepared or run, holds no runs, no <code>scenario=</code> was given for a package side, or a report cannot be written</td>
+<td>an option is invalid (a NaN or negative tolerance, a <code>--timeout</code> not &gt; 0, a <code>--workdir</code> that cannot be made, a <code>--cwd</code> that is not a directory), a side cannot be prepared or run, holds no runs, no <code>scenario=</code> was given for a package side, or a report cannot be written</td>
 </tr>
 <tr>
 <td>130</td>
@@ -2760,7 +2766,7 @@ tolerances and the exit code.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 01:11:05 UTC"><span class="timeago" datetime="2026-12-10T01:11:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 01:11:05 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 06:40:40 UTC"><span class="timeago" datetime="2026-12-10T06:40:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 06:40:40 UTC">2026-12-10</span>
   </span>
 
     
