@@ -172,7 +172,8 @@ def main(argv: list[str] | None = None) -> None:
     from . import app as app_module  # noqa: PLC0415
 
     if args.base_path is not None:
-        app_module.BASE_PATH = Path(args.base_path).resolve()
+        # ~ too: neither bash (--base-path=~/x) nor .env expands it (#3300).
+        app_module.BASE_PATH = Path(args.base_path).expanduser().resolve()
     # The Host names it answers to: the loopback ones and the one it is bound
     # to; any, when bound to every interface (web_guard).
     app_module.HOSTS.bind(args.host)

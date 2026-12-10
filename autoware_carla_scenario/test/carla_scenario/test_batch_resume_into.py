@@ -332,6 +332,32 @@ def test_the_resumed_batch_through_the_cli(
     }
 
 
+def test_a_tilde_resume_into_is_the_home_directory(
+    batch: _Batch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bash leaves --resume-into=~/x as it is (#3300).
+    directory = _killed_batch(batch)
+    monkeypatch.setenv("HOME", str(directory.parent))
+    seen: dict[str, Any] = {}
+    monkeypatch.setenv("SWEEP_RESUME_FROM", "0")
+    monkeypatch.setattr(
+        batch.run, "run_batch", lambda names, overrides, **kw: seen.update(kw)
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "scenario",
+            "--multirun",
+            "scenario=intersection_passing/straight_3np*",
+            *_SWEEP,
+            f"--resume-into=~/{directory.name}",
+        ],
+    )
+    batch.run.main()
+    assert seen["resume_into"] == directory
+
+
 # ---------------------------------------------------------------------------
 # Refused: nothing removed, nothing run
 # ---------------------------------------------------------------------------

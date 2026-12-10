@@ -257,6 +257,20 @@ class TestViewer:
         ui.main(["--base-path", str(tmp_path)])
         assert app_module.BASE_PATH == tmp_path.resolve()
 
+    def test_a_tilde_base_path_is_the_home_directory(
+        self,
+        served: list[dict[str, Any]],
+        base_path: None,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # Neither bash (--base-path=~/x) nor .env expands it (#3300).
+        from autoware_carla_scenario.ui import app as app_module
+
+        monkeypatch.setenv("HOME", str(tmp_path))
+        ui.main(["--base-path=~/runs"])
+        assert app_module.BASE_PATH == (tmp_path / "runs").resolve()
+
     def test_the_bound_host_reaches_the_app(
         self, served: list[dict[str, Any]], base_path: None
     ) -> None:
