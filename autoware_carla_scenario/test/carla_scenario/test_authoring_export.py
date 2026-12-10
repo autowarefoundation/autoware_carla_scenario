@@ -314,6 +314,30 @@ class TestFrameworkPin:
             == "https://gitlab.example.com/team/repo"
         )
 
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            (
+                "me@gitlab.example.com:team/repo.git",
+                "https://gitlab.example.com/team/repo",
+            ),
+            ("gitolite@host.example:o/r", "https://host.example/o/r"),
+            ("github.com:owner/repo.git", "https://github.com/owner/repo"),
+            ("github-work:owner/repo.git/", "https://github-work/owner/repo"),
+        ],
+    )
+    def test_an_scp_remote_with_any_user_is_normalised(
+        self, url: str, expected: str
+    ) -> None:
+        """uv refused it as a relative URL, failing the export (#3241)."""
+        assert normalize_repository_url(url) == expected
+
+    @pytest.mark.parametrize(
+        "path", ["/srv/git/repo", "./repo", "../a:b/repo", "C:/repo", "repo"]
+    )
+    def test_a_local_path_is_no_scp_remote(self, path: str) -> None:
+        assert normalize_repository_url(path) == path
+
     def test_a_trailing_newline_is_no_commit_and_no_scp_remote(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
