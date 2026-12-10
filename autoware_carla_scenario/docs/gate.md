@@ -526,7 +526,7 @@ Newly failing cases:
 |-----------|---------|
 | `0` | Every gate judged passed (two sets: on the candidate; with `--fail-on-regression`, and nothing regressed) |
 | `1` | A gate failed, or (two sets, `--fail-on-regression`) something regressed |
-| `2` | Nothing to judge, a batch among the runs lists cases that raised, were never finished or have no outcome, or a `--multirun` job among them was given up, did not finish or (planned) never ran, and left no record (unless `--allow-unrecorded`; above), a batch summary, SLURM manifest or sweep plan could not be read (even with `--allow-unrecorded`), a record could not be read (not JSON, or malformed), a coverage file a record names is missing or could not be read, more than two sets, `--fail-on-regression` with one set, `--document` has no gate or its gate names a cover item twice in `coverage_items`, `--scenario` is not `--document`'s id, or the `--markdown` or `--json` file could not be written (each such path is named on stderr; the verdict printed to stdout is unchanged) |
+| `2` | Nothing to judge, a batch among the runs lists cases that raised, were never finished or have no outcome, or a `--multirun` job among them was given up, did not finish or (planned) never ran, and left no record (unless `--allow-unrecorded`; above), a batch summary, SLURM manifest or sweep plan could not be read (even with `--allow-unrecorded`), a record could not be read (not JSON, or malformed), a coverage file a record names is missing or could not be read, more than two sets, `--fail-on-regression` with one set, `--json` and `--markdown` name the same file, `--document` has no gate or its gate names a cover item twice in `coverage_items`, `--scenario` is not `--document`'s id, or the `--markdown` or `--json` file could not be written (each such path is named on stderr; the verdict printed to stdout is unchanged) |
 | `130` | Stopped by Ctrl-C: `scenario-gate: interrupted` on stderr, not a traceback |
 
 The JSON (`--json`) of one set holds a verdict per scenario (`verdicts`):
@@ -543,7 +543,8 @@ record, every record unreadable, or no record of the scenario asked for with
 `--scenario`/`--document`) both outputs are still written, the `verdicts` or
 `comparisons` empty, and the run exits `2`. A run refused before judging (a
 bad `--document`, an unrecorded batch without `--allow-unrecorded`, an
-unreadable batch summary, manifest or sweep plan) writes neither.
+unreadable batch summary, manifest or sweep plan, `--json` and `--markdown`
+naming the same file) writes neither.
 
 Either way it also holds, after those:
 
