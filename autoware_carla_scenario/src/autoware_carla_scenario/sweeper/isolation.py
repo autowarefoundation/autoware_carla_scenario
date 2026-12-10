@@ -84,9 +84,14 @@ def _interrupt_signal(exc: BaseException) -> int:
 
 
 def _proc_stat(pid: str) -> list[str] | None:
-    """The fields of ``/proc/<pid>/stat`` after the command name, or *None*."""
+    """The fields of ``/proc/<pid>/stat`` after the command name, or *None*.
+
+    Read with ``errors="replace"``: the kernel cuts a command name to 15
+    bytes, which can split a UTF-8 character, and only the ASCII fields
+    after the name are used.
+    """
     try:
-        with open(f"/proc/{pid}/stat", encoding="utf-8") as stat:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as stat:
             return stat.read().rsplit(")", 1)[1].split()
     except (OSError, IndexError):
         return None
