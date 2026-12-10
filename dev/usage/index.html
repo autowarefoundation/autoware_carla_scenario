@@ -2011,10 +2011,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#use-case-4-detect-missing-3d-models-before-running-scenarios" class="md-nav__link">
+  <a href="#use-case-4-run-carla-on-a-gpu-with-8-gb-of-memory" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Use Case 4: Detect Missing 3D Models Before Running Scenarios
+        Use Case 4: Run CARLA on a GPU with 8 GB of Memory
       
     </span>
   </a>
@@ -2022,10 +2022,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#use-case-5-browse-results-in-the-web-ui" class="md-nav__link">
+  <a href="#use-case-5-detect-missing-3d-models-before-running-scenarios" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Use Case 5: Browse Results in the Web UI
+        Use Case 5: Detect Missing 3D Models Before Running Scenarios
       
     </span>
   </a>
@@ -2033,10 +2033,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#use-case-6-resume-a-failed-batch" class="md-nav__link">
+  <a href="#use-case-6-browse-results-in-the-web-ui" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Use Case 6: Resume a Failed Batch
+        Use Case 6: Browse Results in the Web UI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#use-case-7-resume-a-failed-batch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use Case 7: Resume a Failed Batch
       
     </span>
   </a>
@@ -4094,10 +4105,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#use-case-4-detect-missing-3d-models-before-running-scenarios" class="md-nav__link">
+  <a href="#use-case-4-run-carla-on-a-gpu-with-8-gb-of-memory" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Use Case 4: Detect Missing 3D Models Before Running Scenarios
+        Use Case 4: Run CARLA on a GPU with 8 GB of Memory
       
     </span>
   </a>
@@ -4105,10 +4116,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#use-case-5-browse-results-in-the-web-ui" class="md-nav__link">
+  <a href="#use-case-5-detect-missing-3d-models-before-running-scenarios" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Use Case 5: Browse Results in the Web UI
+        Use Case 5: Detect Missing 3D Models Before Running Scenarios
       
     </span>
   </a>
@@ -4116,10 +4127,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#use-case-6-resume-a-failed-batch" class="md-nav__link">
+  <a href="#use-case-6-browse-results-in-the-web-ui" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Use Case 6: Resume a Failed Batch
+        Use Case 6: Browse Results in the Web UI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#use-case-7-resume-a-failed-batch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use Case 7: Resume a Failed Batch
       
     </span>
   </a>
@@ -5749,6 +5771,18 @@ package's own <code>config.yaml</code> written before it existed) leaves the sce
 <td>float</td>
 <td><code>null</code></td>
 <td><code>carla.Weather.FogDensityScale</code> for a server the run starts and for the LiDARs' fog, or <code>null</code> to keep the server's own <code>0.001</code>; a finite number above <code>0</code> (<a href="../driver_interface/">Driver Interface</a>)</td>
+</tr>
+<tr>
+<td><code>server.ray_tracing</code></td>
+<td>bool</td>
+<td><code>null</code></td>
+<td>Whether a CARLA the run starts renders with ray tracing: <code>false</code> writes <code>r.RayTracing=0</code> (<code>true</code>: <code>1</code>) into CARLA's user <code>Engine.ini</code> before the launch, where it stays for later launches; <code>null</code> leaves the file alone (CARLA 1.0: on). Not applied to a server that is already running (<a href="#use-case-4-run-carla-on-a-gpu-with-8-gb-of-memory">Use Case 4</a>)</td>
+</tr>
+<tr>
+<td><code>server.quality_level</code></td>
+<td>str</td>
+<td><code>null</code></td>
+<td>CARLA's rendering quality for a server the run starts, <code>-quality-level=</code>: <code>Low</code> or <code>Epic</code>; <code>null</code> keeps CARLA's own, <code>Epic</code>. <code>Low</code> leaves ray tracing on (<code>server.ray_tracing</code>)</td>
 </tr>
 <tr>
 <td><code>server.world_reset</code></td>
@@ -8320,37 +8354,68 @@ server reachable at 192.168.1.100:2000; the runner only launches CARLA for a
 local host</code>, without launching CARLA here. A remote server is never
 restarted: if it goes away mid-batch, the runs it drops fail (or are retried,
 <code>server.cooldown_max_retries</code>) against the same address.</p>
-<h3 id="use-case-4-detect-missing-3d-models-before-running-scenarios">Use Case 4: Detect Missing 3D Models Before Running Scenarios<a class="headerlink" href="#use-case-4-detect-missing-3d-models-before-running-scenarios" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="c1"># 1. Detect lanelets without ground geometry (from the repository root)</span>
-<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>uv<span class="w"> </span>run<span class="w"> </span>detect-no-3d-model<span class="w"> </span>autoware_carla_scenario/src/autoware_carla_scenario/examples/conf/map/nishishinjuku.yaml
-<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a>
-<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="c1"># 2. The detected IDs are written to no_3d_model_lanelet_ids in the YAML</span>
-<a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a><span class="c1"># 3. Now run scenarios — sweep will skip these lanelets</span>
-<a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'intersection_passing/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
+<h3 id="use-case-4-run-carla-on-a-gpu-with-8-gb-of-memory">Use Case 4: Run CARLA on a GPU with 8 GB of Memory<a class="headerlink" href="#use-case-4-run-carla-on-a-gpu-with-8-gb-of-memory" title="Permanent link">&para;</a></h3>
+<p>CARLA 1.0 renders with ray tracing (<code>r.RayTracing=True</code> in its
+<code>DefaultEngine.ini</code>), and takes about 4.3 GB of GPU memory idle. A scenario
+loads its map again when it starts (<code>server.world_reset: reload</code>), which takes
+about 3.5 GB more for a few seconds: on an 8 GB GPU CARLA dies there with
+<code>VulkanMemory.cpp ... Out Of Memory</code>, and the run times out waiting for it.
+<code>-quality-level=Low</code> alone does not help, as it leaves ray tracing on, and a
+packaged CARLA ignores <code>-ini:Engine:</code> on its command line. Turn ray tracing off
+in the run's config:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/left_turn<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a><span class="w">  </span>server.ray_tracing<span class="o">=</span><span class="nb">false</span><span class="w"> </span>server.quality_level<span class="o">=</span>Low
 </code></pre></div>
-<h3 id="use-case-5-browse-results-in-the-web-ui">Use Case 5: Browse Results in the Web UI<a class="headerlink" href="#use-case-5-browse-results-in-the-web-ui" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="c1"># 1. Run scenarios</span>
-<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'*/*'</span>
-<a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a>
-<a id="__codelineno-51-4" name="__codelineno-51-4" href="#__codelineno-51-4"></a><span class="c1"># 2. Launch the viewer from the project directory: it scans outputs/ and</span>
-<a id="__codelineno-51-5" name="__codelineno-51-5" href="#__codelineno-51-5"></a><span class="c1">#    multirun/ there (from elsewhere: --base-path &lt;dir containing outputs/&gt;)</span>
-<a id="__codelineno-51-6" name="__codelineno-51-6" href="#__codelineno-51-6"></a>uv<span class="w"> </span>run<span class="w"> </span>viewer
-<a id="__codelineno-51-7" name="__codelineno-51-7" href="#__codelineno-51-7"></a>
-<a id="__codelineno-51-8" name="__codelineno-51-8" href="#__codelineno-51-8"></a><span class="c1"># 3. Open http://localhost:9000 in a browser</span>
+<p>or in your own <code>server</code> config:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="nt">server</span><span class="p">:</span>
+<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a><span class="w">  </span><span class="nt">ray_tracing</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+<a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a><span class="w">  </span><span class="nt">quality_level</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Low</span>
 </code></pre></div>
-<h3 id="use-case-6-resume-a-failed-batch">Use Case 6: Resume a Failed Batch<a class="headerlink" href="#use-case-6-resume-a-failed-batch" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a><span class="c1"># Original batch run (5 scenarios, stopped at the 4th, e.g. by Ctrl+C), in</span>
-<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a><span class="c1"># outputs/2026-11-07/12-00-00</span>
-<a id="__codelineno-52-3" name="__codelineno-52-3" href="#__codelineno-52-3"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'intersection_passing/*'</span>
-<a id="__codelineno-52-4" name="__codelineno-52-4" href="#__codelineno-52-4"></a>
-<a id="__codelineno-52-5" name="__codelineno-52-5" href="#__codelineno-52-5"></a><span class="c1"># Resume it in its own directory, at its first case without a result (the</span>
-<a id="__codelineno-52-6" name="__codelineno-52-6" href="#__codelineno-52-6"></a><span class="c1"># 4th), so that scenario-gate judges the five cases as one batch</span>
-<a id="__codelineno-52-7" name="__codelineno-52-7" href="#__codelineno-52-7"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'intersection_passing/*'</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-52-8" name="__codelineno-52-8" href="#__codelineno-52-8"></a><span class="w">  </span>--resume-into<span class="w"> </span>outputs/2026-11-07/12-00-00
-<a id="__codelineno-52-9" name="__codelineno-52-9" href="#__codelineno-52-9"></a>scenario-gate<span class="w"> </span>outputs/2026-11-07/12-00-00
-<a id="__codelineno-52-10" name="__codelineno-52-10" href="#__codelineno-52-10"></a>
-<a id="__codelineno-52-11" name="__codelineno-52-11" href="#__codelineno-52-11"></a><span class="c1"># Or resume from the 4th scenario in a new directory</span>
-<a id="__codelineno-52-12" name="__codelineno-52-12" href="#__codelineno-52-12"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'intersection_passing/*'</span><span class="w"> </span>--resume-from<span class="w"> </span><span class="m">4</span>
+<p>Before it launches CARLA the run writes</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a><span class="k">[SystemSettings]</span>
+<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a><span class="na">r.RayTracing</span><span class="o">=</span><span class="s">0</span>
+</code></pre></div>
+<p>into CARLA's user <code>Engine.ini</code>,
+<code>~/.config/Epic/CarlaUnreal/Saved/Config/Linux/Engine.ini</code>, keeping the rest of
+the file. CARLA then takes about 2.5 GB idle and about 6.6 GB at most with an
+Autoware stack running. The file is CARLA's own user settings, so the setting
+stays for every later launch of CARLA, by a run or by hand, until
+<code>server.ray_tracing</code> writes it again (<code>true</code> turns ray tracing back on).
+A CARLA that is already running when the run starts is reused as it was
+launched (a warning says so): stop it, or write the file and restart it
+yourself. Sensors and looks that depend on ray tracing have not been checked
+with it off.</p>
+<h3 id="use-case-5-detect-missing-3d-models-before-running-scenarios">Use Case 5: Detect Missing 3D Models Before Running Scenarios<a class="headerlink" href="#use-case-5-detect-missing-3d-models-before-running-scenarios" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a><span class="c1"># 1. Detect lanelets without ground geometry (from the repository root)</span>
+<a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a>uv<span class="w"> </span>run<span class="w"> </span>detect-no-3d-model<span class="w"> </span>autoware_carla_scenario/src/autoware_carla_scenario/examples/conf/map/nishishinjuku.yaml
+<a id="__codelineno-53-3" name="__codelineno-53-3" href="#__codelineno-53-3"></a>
+<a id="__codelineno-53-4" name="__codelineno-53-4" href="#__codelineno-53-4"></a><span class="c1"># 2. The detected IDs are written to no_3d_model_lanelet_ids in the YAML</span>
+<a id="__codelineno-53-5" name="__codelineno-53-5" href="#__codelineno-53-5"></a><span class="c1"># 3. Now run scenarios — sweep will skip these lanelets</span>
+<a id="__codelineno-53-6" name="__codelineno-53-6" href="#__codelineno-53-6"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'intersection_passing/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
+</code></pre></div>
+<h3 id="use-case-6-browse-results-in-the-web-ui">Use Case 6: Browse Results in the Web UI<a class="headerlink" href="#use-case-6-browse-results-in-the-web-ui" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a><span class="c1"># 1. Run scenarios</span>
+<a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'*/*'</span>
+<a id="__codelineno-54-3" name="__codelineno-54-3" href="#__codelineno-54-3"></a>
+<a id="__codelineno-54-4" name="__codelineno-54-4" href="#__codelineno-54-4"></a><span class="c1"># 2. Launch the viewer from the project directory: it scans outputs/ and</span>
+<a id="__codelineno-54-5" name="__codelineno-54-5" href="#__codelineno-54-5"></a><span class="c1">#    multirun/ there (from elsewhere: --base-path &lt;dir containing outputs/&gt;)</span>
+<a id="__codelineno-54-6" name="__codelineno-54-6" href="#__codelineno-54-6"></a>uv<span class="w"> </span>run<span class="w"> </span>viewer
+<a id="__codelineno-54-7" name="__codelineno-54-7" href="#__codelineno-54-7"></a>
+<a id="__codelineno-54-8" name="__codelineno-54-8" href="#__codelineno-54-8"></a><span class="c1"># 3. Open http://localhost:9000 in a browser</span>
+</code></pre></div>
+<h3 id="use-case-7-resume-a-failed-batch">Use Case 7: Resume a Failed Batch<a class="headerlink" href="#use-case-7-resume-a-failed-batch" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a><span class="c1"># Original batch run (5 scenarios, stopped at the 4th, e.g. by Ctrl+C), in</span>
+<a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a><span class="c1"># outputs/2026-11-07/12-00-00</span>
+<a id="__codelineno-55-3" name="__codelineno-55-3" href="#__codelineno-55-3"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'intersection_passing/*'</span>
+<a id="__codelineno-55-4" name="__codelineno-55-4" href="#__codelineno-55-4"></a>
+<a id="__codelineno-55-5" name="__codelineno-55-5" href="#__codelineno-55-5"></a><span class="c1"># Resume it in its own directory, at its first case without a result (the</span>
+<a id="__codelineno-55-6" name="__codelineno-55-6" href="#__codelineno-55-6"></a><span class="c1"># 4th), so that scenario-gate judges the five cases as one batch</span>
+<a id="__codelineno-55-7" name="__codelineno-55-7" href="#__codelineno-55-7"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'intersection_passing/*'</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-55-8" name="__codelineno-55-8" href="#__codelineno-55-8"></a><span class="w">  </span>--resume-into<span class="w"> </span>outputs/2026-11-07/12-00-00
+<a id="__codelineno-55-9" name="__codelineno-55-9" href="#__codelineno-55-9"></a>scenario-gate<span class="w"> </span>outputs/2026-11-07/12-00-00
+<a id="__codelineno-55-10" name="__codelineno-55-10" href="#__codelineno-55-10"></a>
+<a id="__codelineno-55-11" name="__codelineno-55-11" href="#__codelineno-55-11"></a><span class="c1"># Or resume from the 4th scenario in a new directory</span>
+<a id="__codelineno-55-12" name="__codelineno-55-12" href="#__codelineno-55-12"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'intersection_passing/*'</span><span class="w"> </span>--resume-from<span class="w"> </span><span class="m">4</span>
 </code></pre></div>
 <p>Resumed in a new directory, the batch cannot be gated as a whole: the
 original directory still lists the 4th and 5th cases as pending, and
@@ -8425,7 +8490,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 06:08:12 UTC"><span class="timeago" datetime="2026-12-10T06:08:12+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 06:08:12 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 08:07:27 UTC"><span class="timeago" datetime="2026-12-10T08:07:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 08:07:27 UTC">2026-12-10</span>
   </span>
 
     
