@@ -176,7 +176,8 @@ class ChaosPowertrain:
             road_friction: The friction of the road's surface material.
 
         Raises:
-            ValueError: If the physics control has no wheels, gears or torque curve.
+            ValueError: If the physics control has no wheels, gears or torque
+                curve, or its ``max_rpm`` is not finite.
         """
         wheels = list(physics.wheels)
         keys = [(float(k.x), float(k.y)) for k in physics.torque_curve]
@@ -186,16 +187,26 @@ class ChaosPowertrain:
                 "a Chaos vehicle needs wheels, forward gears and a torque curve"
             )
         max_rpm = float(physics.max_rpm)
+        # Finite as the float32 the curve is stepped in (UE's float): past it
+        # the steps reach inf and never pass it (#3208).
+        if not math.isfinite(max_rpm) or abs(max_rpm) > float(np.finfo(np.float32).max):
+            raise ValueError(f"a Chaos vehicle needs a finite max_rpm, got {max_rpm}")
         peak = max(value for _, value in keys)
         graph = []
         # UE steps a float by max_rpm / 20 up to max_rpm; mirror it, not a linspace.
         step = np.float32(max_rpm / _TORQUE_SAMPLES)
-        x = np.float32(0.0)
-        # numpy 2 compares a float32 with a Python float in float32 (NEP 50);
-        # spelled out.
-        while x <= np.float32(max_rpm):
-            graph.append(_rich_curve(keys, float(x)) / peak if peak else 0.0)
-            x = np.float32(x + step)
+        if step > 0:
+            x = np.float32(0.0)
+            # numpy 2 compares a float32 with a Python float in float32 (NEP 50);
+            # spelled out.
+            while x <= np.float32(max_rpm):
+                graph.append(_rich_curve(keys, float(x)) / peak if peak else 0.0)
+                x = np.float32(x + step)
+        else:
+            # No step to take (a max_rpm of 0 or below, or too small for a
+            # float32 step): an engine without torque, as engine_torque() reads
+            # it (#3208).
+            graph = [0.0, 0.0]
         driven = _DRIVEN_WHEELS.get(int(physics.differential_type), "all")
         half = len(wheels) // 2
         indices = {
