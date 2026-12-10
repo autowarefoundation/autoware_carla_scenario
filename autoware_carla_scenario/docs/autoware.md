@@ -107,8 +107,10 @@ What happens:
       Compose service it names -- the same image and the same path
       (`/home/aw/autoware`) VS Code uses. colcon writes absolute paths into
       `install/`, so a workspace built in VS Code runs here, and the reverse.
-      Compose's variables (`${VAR}`, `${VAR:-default}`, `${VAR-default}`)
-      resolve against the launcher's environment. In a Compose file `$$` is
+      Compose's variables (`$VAR`, `${VAR}`, `${VAR:-default}`,
+      `${VAR-default}`, with variables inside a default such as
+      `${IMAGE:-repo:${TAG:-humble}}`) resolve against the launcher's
+      environment. In a Compose file `$$` is
       a literal `$`, `${VAR:+alternative}` and `${VAR+alternative}` resolve
       too, a `${VAR:?error}` or `${VAR?error}` whose variable is missing is
       an error, as `docker compose` refuses the file, and an `environment`

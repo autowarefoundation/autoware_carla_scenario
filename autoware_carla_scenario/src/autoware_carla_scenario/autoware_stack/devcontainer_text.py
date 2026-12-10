@@ -154,27 +154,104 @@ def _compose_value(
     return env.get(name, "")
 
 
+#: A variable's name, as Compose reads it after ``$`` or ``${``.
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+#: What ``${`` and its matching ``}`` hold: a name, and an operator and the
+#: text after it.
+_BRACED = re.compile(
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?[-?+])(?P<rest>.*))?", re.S
+)
+
+
+def _uses_its_text(name: str, op: str, env: Mapping[str, str]) -> bool:
+    """Whether ``${name<op>text}`` stands for its *text* in *env*: the
+    default, the alternative, or the error it raises."""
+    if op == ":-" or op == ":?":
+        return not env.get(name)
+    if op == "-" or op == "?":
+        return name not in env
+    if op == ":+":
+        return bool(env.get(name))
+    if op == "+":
+        return name in env
+    return False
+
+
+def _closing_brace(value: str, start: int) -> int:
+    """Where the ``}`` closing the ``${`` before *start* is, or -1: a ``${``
+    inside opens another, which a ``}`` closes first."""
+    depth = 1
+    i = start
+    while i < len(value):
+        if value.startswith("$$", i):
+            i += 2
+            continue
+        if value.startswith("${", i):
+            depth += 1
+            i += 2
+            continue
+        if value[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
 def _interpolate(value: str, env: Mapping[str, str]) -> str:
-    """Resolve Compose's ``${VAR}``, ``${VAR:-default}``, ``${VAR-default}``,
-    ``${VAR:?error}``, ``${VAR?error}``, ``${VAR:+alternative}`` and
-    ``${VAR+alternative}`` (#2736), and its ``$$`` escape, which stands for
-    a literal ``$`` (#2664).
+    """Resolve Compose's ``$VAR`` and ``${VAR}``, ``${VAR:-default}``,
+    ``${VAR-default}``, ``${VAR:?error}``, ``${VAR?error}``,
+    ``${VAR:+alternative}`` and ``${VAR+alternative}`` (#2736), and its
+    ``$$`` escape, which stands for a literal ``$`` (#2664), as
+    ``docker compose`` does.  A default, alternative or error holds
+    variables of its own, resolved when it is used
+    (``${IMAGE:-repo:${TAG:-humble}}``, #3218); a value taken from *env* is
+    not resolved again.  Text that is no variable (``${1A}``, ``${A``,
+    ``${A:=d}``, a ``$`` before no name) is kept as it is.
 
     Raises:
         ValueError: For a required variable that is missing
             (:func:`_compose_value`).
     """
-
-    def _replace(match: re.Match[str]) -> str:
-        return _compose_value(
-            match.group(0) or "",
-            match.group("name") or "",
-            match.group("op") or "",
-            match.group("default") or "",
-            env,
-        )
-
-    return _VARIABLE.sub(_replace, value)
+    out: list[str] = []
+    i = 0
+    n = len(value)
+    while i < n:
+        dollar = value.find("$", i)
+        if dollar == -1:
+            out.append(value[i:])
+            break
+        out.append(value[i:dollar])
+        if value.startswith("$$", dollar):
+            out.append("$")
+            i = dollar + 2
+            continue
+        if value.startswith("${", dollar):
+            close = _closing_brace(value, dollar + 2)
+            inside = (
+                _BRACED.fullmatch(value, dollar + 2, close) if close != -1 else None
+            )
+            if inside is None:
+                out.append("${")
+                i = dollar + 2
+                continue
+            name = inside.group("name") or ""
+            op = inside.group("op") or ""
+            text = inside.group("rest") or ""
+            if _uses_its_text(name, op, env):
+                text = _interpolate(text, env)
+            out.append(_compose_value(value[dollar : close + 1], name, op, text, env))
+            i = close + 1
+            continue
+        bare = _NAME.match(value, dollar + 1)
+        if bare is None:
+            out.append("$")
+            i = dollar + 1
+            continue
+        out.append(env.get(bare.group(0), ""))
+        i = bare.end()
+    return "".join(out)
 
 
 def _interpolate_devcontainer(value: str, env: Mapping[str, str]) -> Optional[str]:
