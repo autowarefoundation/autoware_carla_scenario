@@ -1643,8 +1643,9 @@ def test_docker_launcher_waits_for_another_runs_build(
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def _hold_lock(path: Path) -> subprocess.Popen[str]:
-    """A process holding an exclusive flock on *path* (opened read-only)."""
+def _hold_lock(path: Path, hold_s: float = 1.0) -> subprocess.Popen[str]:
+    """A process holding an exclusive flock on *path* (opened read-only) for
+    *hold_s* seconds."""
     holder = subprocess.Popen(
         [
             sys.executable,
@@ -1655,13 +1656,16 @@ def _hold_lock(path: Path) -> subprocess.Popen[str]:
             "print('locked', flush=True)\n"
             "time.sleep(float(sys.argv[2]))\n",
             str(path),
-            "1.0",
+            str(hold_s),
         ],
         stdout=subprocess.PIPE,
         text=True,
     )
     assert holder.stdout is not None
-    assert holder.stdout.readline().strip() == "locked"
+    if holder.stdout.readline().strip() != "locked":
+        holder.kill()
+        holder.wait()
+        pytest.fail("the lock holder did not take the lock")
     return holder
 
 
@@ -1682,11 +1686,12 @@ def test_docker_launcher_takes_no_build_lock_with_nothing_to_make(
     monkeypatch.setenv("FAKE_DOCKER_IMAGES", tag)
     lock = ws / ".autoware_carla_scenario-build.lock"
     lock.touch()
-    holder = _hold_lock(lock)
+    # Held far longer than the call takes: that it returns while the lock is
+    # still held shows it did not wait, however loaded the host (#3267).
+    holder = _hold_lock(lock, hold_s=60.0)
     try:
-        began = time.monotonic()
         launcher.prepare()
-        assert time.monotonic() - began < 0.9
+        assert holder.poll() is None
     finally:
         holder.kill()
         holder.wait()
@@ -2989,11 +2994,12 @@ def test_the_dependency_image_is_made_under_a_host_lock_not_the_workspaces(
     ws = _workspace(tmp_path, built=True, scenario=True)
     workspace_lock = ws / ".autoware_carla_scenario-build.lock"
     workspace_lock.touch()
-    holder = _hold_lock(workspace_lock)
+    # Held far longer than the call takes: that it returns while the lock is
+    # still held shows it did not wait, however loaded the host (#3267).
+    holder = _hold_lock(workspace_lock, hold_s=60.0)
     try:
-        began = time.monotonic()
         _docker_launcher(ws, docker).prepare()
-        assert time.monotonic() - began < 0.9
+        assert holder.poll() is None
     finally:
         holder.kill()
         holder.wait()
