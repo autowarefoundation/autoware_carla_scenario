@@ -187,7 +187,9 @@ class ChaosPowertrain:
                 "a Chaos vehicle needs wheels, forward gears and a torque curve"
             )
         max_rpm = float(physics.max_rpm)
-        if not math.isfinite(max_rpm):
+        # Finite as the float32 the curve is stepped in (UE's float): past it
+        # the steps reach inf and never pass it (#3208).
+        if not math.isfinite(max_rpm) or abs(max_rpm) > float(np.finfo(np.float32).max):
             raise ValueError(f"a Chaos vehicle needs a finite max_rpm, got {max_rpm}")
         peak = max(value for _, value in keys)
         graph = []
@@ -201,8 +203,9 @@ class ChaosPowertrain:
                 graph.append(_rich_curve(keys, float(x)) / peak if peak else 0.0)
                 x = np.float32(x + step)
         else:
-            # No step to take (a max_rpm of 0, or too small for a float32 step):
-            # an engine without torque, as engine_torque() reads it (#3208).
+            # No step to take (a max_rpm of 0 or below, or too small for a
+            # float32 step): an engine without torque, as engine_torque() reads
+            # it (#3208).
             graph = [0.0, 0.0]
         driven = _DRIVEN_WHEELS.get(int(physics.differential_type), "all")
         half = len(wheels) // 2

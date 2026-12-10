@@ -50,7 +50,8 @@ def test_the_torque_curve_steps_and_compares_in_float32(max_rpm: float) -> None:
 
 @pytest.mark.parametrize("max_rpm", [0.0, 1e-45, -100.0])
 def test_an_engine_without_a_top_rpm_gives_no_torque(max_rpm: float) -> None:
-    """A step of 0 never reached max_rpm: the constructor hung (#3208)."""
+    """A step of 0 never reached max_rpm: the constructor hung (#3208).  A
+    negative max_rpm, which steps away from it, is held to the same."""
     physics = mkz_physics()
     physics.max_rpm = max_rpm
     powertrain = ChaosPowertrain.from_physics_control(physics)
@@ -58,7 +59,9 @@ def test_an_engine_without_a_top_rpm_gives_no_torque(max_rpm: float) -> None:
     assert powertrain.engine_torque(3000.0) == 0.0
 
 
-@pytest.mark.parametrize("max_rpm", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize(
+    "max_rpm", [float("nan"), float("inf"), float("-inf"), 1e39, 1e40, -1e39]
+)
 def test_a_top_rpm_that_is_not_finite_is_refused(max_rpm: float) -> None:
     physics = mkz_physics()
     physics.max_rpm = max_rpm
