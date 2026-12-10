@@ -289,7 +289,7 @@ The numbers the bridge itself uses are checked as well, naming the key:
 truncated); every duration -- `carla.timeout`, `ego.wait`, a message's
 `period`, a step's `sleep` and a wait's `timeout` -- is finite (YAML's `.inf`
 and `.nan` are refused), `ego.wait` and `sleep` are not negative and the others
-are positive; and a field's `scale` and `offset`, a sensor's `transform` and
+are positive, `carla.timeout` at most `1e9`; and a field's `scale` and `offset`, a sensor's `transform` and
 its `intensity_scale` are finite.
 
 A device is one hilspy channel: `url` (the transport), `codec` (`raw` when
