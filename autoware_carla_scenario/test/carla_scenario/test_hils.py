@@ -265,6 +265,14 @@ def test_fields_are_constants_signals_or_scaled_signals() -> None:
         ({**_messages({}), "carla": {"timeout": 0}}, "carla.timeout: must be"),
         ({**_messages({}), "carla": {"timeout": math.nan}}, "carla.timeout: .*finite"),
         ({**_messages({}), "carla": {"timeout": math.inf}}, "carla.timeout: .*finite"),
+        (
+            {**_messages({}), "carla": {"timeout": 10**10}},
+            r"carla.timeout: must be at most 1e9 seconds",
+        ),
+        (
+            {**_messages({}), "carla": {"timeout": 1e9 + 1}},
+            r"carla.timeout: must be at most 1e9 seconds",
+        ),
         ({**_messages({}), "ego": {"wait": -3.0}}, "ego.wait: must not be negative"),
         ({**_messages({}), "ego": {"wait": math.inf}}, "ego.wait: .*finite"),
         ({**_messages({}), "ego": {"wait": math.nan}}, "ego.wait: .*finite"),
@@ -414,6 +422,12 @@ def test_fields_are_constants_signals_or_scaled_signals() -> None:
 def test_a_bad_configuration_is_refused(document: Any, message: str) -> None:
     with pytest.raises(HilsConfigError, match=message):
         parse_config(document)
+
+
+def test_the_carla_timeout_takes_the_clients_longest() -> None:
+    # 1e9 s is the longest a CARLA client takes (#3264).
+    config = parse_config({**_messages({}), "carla": {"timeout": 1e9}})
+    assert config.timeout == 1e9
 
 
 @pytest.mark.parametrize(

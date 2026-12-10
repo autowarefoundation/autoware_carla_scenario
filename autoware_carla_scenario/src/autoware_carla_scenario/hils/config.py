@@ -531,6 +531,23 @@ def _seconds(value: Any, where: str, *, zero: bool = False) -> float:
     return seconds
 
 
+#: The longest timeout a CARLA client takes (typesafe_carla's
+#: ``Client.set_timeout`` raises a RuntimeError past it, which the bridge
+#: read as "no CARLA yet" and retried forever, #3264).
+_CLIENT_TIMEOUT_MAX_S = 1e9
+
+
+def _client_timeout(value: Any, where: str) -> float:
+    """``carla.timeout``: a duration of at most :data:`_CLIENT_TIMEOUT_MAX_S`."""
+    seconds = _seconds(value, where)
+    if seconds > _CLIENT_TIMEOUT_MAX_S:
+        raise HilsConfigError(
+            f"{where}: must be at most 1e9 seconds (the CARLA client's limit), "
+            f"got {_shown(value)}"
+        )
+    return seconds
+
+
 def _port(value: Any, where: str) -> int:
     """A TCP port: an integer (not a bool) in 1..65535, the rule of every
     port setting (:func:`~autoware_carla_scenario.number_settings.is_port`,
@@ -1076,7 +1093,7 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
         lifecycle=_lifecycle(root.get("lifecycle"), devices),
         host=host,
         port=_port(_get(carla, "port", 2000), "carla.port"),
-        timeout=_seconds(_get(carla, "timeout", 10.0), "carla.timeout"),
+        timeout=_client_timeout(_get(carla, "timeout", 10.0), "carla.timeout"),
         role_name=role_name,
         ego_wait=_seconds(_get(ego, "wait", 120.0), "ego.wait", zero=True),
         canvas=canvas,
