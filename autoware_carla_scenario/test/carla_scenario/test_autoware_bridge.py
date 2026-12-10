@@ -93,3 +93,31 @@ def test_turn_indicators_are_taken_once() -> None:
     bridge.report_turn_indicators(2)
     assert bridge.take_turn_indicators() == 2
     assert bridge.take_turn_indicators() is None
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("timeout_s", "timeout_s must be positive and finite"),
+        ("boot_timeout_s", "boot_timeout_s must be positive and finite"),
+        ("boot_tick_period_s", "boot_tick_period_s must be finite"),
+        ("liveness_timeout_s", "liveness_timeout_s must be finite"),
+        ("base_link_offset_m", "base_link_offset_m must be finite"),
+    ],
+)
+def test_a_bridge_setting_past_the_largest_float_is_refused_naming_it(
+    field: str, message: str
+) -> None:
+    """#3256: math.isfinite(10**400) raised a bare OverflowError."""
+    from autoware_carla_scenario.autoware_bridge.base import AutowareBridgeConfig
+
+    with pytest.raises(ValueError, match=f"^{message}"):
+        AutowareBridgeConfig(**{field: 10**400})
+
+
+def test_a_huge_whole_ready_timeout_is_ticks_not_an_overflow() -> None:
+    """#3256: an int is whole and finite however large."""
+    from autoware_carla_scenario.autoware_bridge.base import AutowareBridgeConfig
+
+    config = AutowareBridgeConfig(ready_timeout_ticks=10**400)
+    assert config.ready_timeout_ticks == 10**400

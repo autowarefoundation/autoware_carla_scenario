@@ -252,6 +252,17 @@ def test_a_rate_past_the_largest_float_is_skipped(tmp_path: Path) -> None:
     assert topics["/imu"]["recv"][0]["last_hz"] == 50.0
 
 
+def test_a_stamp_past_the_largest_float_is_no_end(tmp_path: Path) -> None:
+    """#3256: ``ts_ns`` no float can hold raised a bare OverflowError and lost
+    the whole summary; it reads as a window that does not say when."""
+    window = json.loads(_window([_rates("/imu", recv=50.0)]))
+    del window["endpoints"]
+    window["ts_ns"] = str(10**400)
+    (tmp_path / "topic_freq.1.log").write_text(json.dumps(window) + "\n")
+    topics = summarize(tmp_path)["topics"]
+    assert topics["/imu"]["recv"][0]["last_hz"] == 50.0
+
+
 def test_a_process_that_ended_early_is_exited(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

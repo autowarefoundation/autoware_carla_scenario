@@ -306,7 +306,7 @@ def _window_end_s(window: dict[str, Any]) -> Optional[float]:
     stamp = window.get("ts_ns")
     try:
         return int(str(stamp)) / 1e9
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: past any float (#3256)
         return None
 
 
