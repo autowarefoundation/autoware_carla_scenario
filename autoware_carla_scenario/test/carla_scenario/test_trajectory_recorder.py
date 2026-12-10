@@ -20,6 +20,7 @@ import typesafe_carla.carla as carla
 from autoware_carla_scenario.conditions.base import ConditionStatus, ScenarioResult
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.debug_markers import DebugMarkers, DebugPolyline
+from autoware_carla_scenario.driver.control_output import ControlOutput
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
 from autoware_carla_scenario.ego_plan import EgoPlan, PlanMarkers, ego_plan_markers
 from autoware_carla_scenario import trajectory_recorder
@@ -1265,6 +1266,30 @@ def test_a_plan_with_nothing_to_draw_is_still_written(tmp_path) -> None:
     assert records[0]["polylines"] == []
     assert records[1]["points"] == [] and records[1]["turn_indicator"] == 1
     assert records[1]["inference_seconds"] is None  # NaN: what JSON cannot hold
+
+
+def test_new_control_targets_are_recorded_without_republishing_a_plan(
+    tmp_path: Path,
+) -> None:
+    world = _World()
+    recorder = TrajectoryRecorder(tmp_path / "run.trajectory.jsonl")
+    recorder.start(world)
+    first = ControlOutput(0, 0.1, 2.0, acceleration_mps2=0.0)
+    second = ControlOutput(30_000_000, 0.2, 3.0)
+    recorder.record_control(first)
+    recorder.record_control(first)
+    recorder.record_control(second)
+    recorder.close()
+
+    records = _lines(recorder.path)
+    assert not any(record["type"] == "plan" for record in records)
+    targets = [record for record in records if record["type"] == "control"]
+    assert [target["timestamp_ns"] for target in targets] == [0, 30_000_000]
+    assert [target["velocity_mps"] for target in targets] == [2.0, 3.0]
+    assert targets[0]["acceleration_mps2"] == 0.0
+    assert "acceleration_mps2" not in targets[1]
+    for target in targets:
+        jsonschema.validate(target, json.loads(SCHEMA_PATH.read_text()))
 
 
 def test_a_plan_leaves_out_a_point_that_is_not_finite() -> None:

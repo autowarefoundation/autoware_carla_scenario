@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Callable, Generator, List, Mapping, Optional, 
 from .scenario_runner import ScenarioRunner, _run_file_stem, check_max_tick_rate
 from .conditions import ScenarioResult
 from .failure import Failure, FailureCategory
-from .constants import DEFAULT_TM_PORT
+from .constants import DEFAULT_TM_PORT, FIXED_DELTA_SECONDS
 from .coordinate.map_manager import MapManager
 from .coordinate.projection import missing_map_file
 from .maps import capture_opendrive
@@ -157,6 +157,7 @@ class ScenarioQueue:
     _cooldown_seconds: float
     _cooldown_max_retries: int
     _max_tick_rate_hz: Optional[float]
+    _fixed_delta_seconds: float
     _projector_type: Optional[str]
     _traffic_backend: Optional[TrafficBackend]
     _odd: OddDefinition
@@ -212,6 +213,7 @@ class ScenarioQueue:
         cooldown_seconds: float = 0.0,
         cooldown_max_retries: int = 0,
         max_tick_rate_hz: Optional[float] = None,
+        fixed_delta_seconds: float = FIXED_DELTA_SECONDS,
         projector_type: Optional[str] = None,
         traffic_backend: Optional[TrafficBackend] = None,
         odd: Union[str, OddDefinition, None] = None,
@@ -464,6 +466,7 @@ class ScenarioQueue:
         self._world_reset = world_reset
         self._reload_every = reload_every
         self._max_tick_rate_hz = max_tick_rate_hz
+        self._fixed_delta_seconds = fixed_delta_seconds
         self._projector_type = projector_type
         self._traffic_backend = traffic_backend
         # Resolved now, so a misspelt ODD fails before CARLA starts.
@@ -951,6 +954,7 @@ class ScenarioQueue:
             timeout_seconds=self._timeout_seconds,
             output_dir=self._output_dir,
             max_tick_rate_hz=self._max_tick_rate_hz,
+            fixed_delta_seconds=self._fixed_delta_seconds,
             traffic_backend=self._traffic_backend,
             odd=self._odd,
             world_reset=self._world_reset,

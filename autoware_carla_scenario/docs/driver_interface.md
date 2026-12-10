@@ -342,13 +342,24 @@ numerical targets are available in the trajectory log under the plan's
 `debug_scalars`, using `control.<field>` keys, and in Rerun under `plan/debug/`
 when its recording is enabled.
 
+For independent rates, set `driver.planning_timestep_s` for the plan and
+`driver.policy_timestep_s` for control. Both run from the first live observation.
+ACS calls the same RPC when either is due and accepts a plan, a control target,
+or both at their scheduled times. It holds the latest validated command and
+plan between their updates. The trajectory log writes one `control` record
+per new target and one `plan` record per published plan. For 100 ms plans
+and 30 ms controls, use `server.fixed_delta_seconds=0.01`. Both periods must
+be whole multiples of the physics tick. A custom tick is currently supported
+in control mode without cameras, LiDARs, or T4 dataset sensors.
+
 During `driver.warmup_s`, ACS carries the ego while the policy receives its
 observations. Set a warm-up long enough for the policy's required history if it
 cannot return a command from the first row. A controller receiving live T4Scenes
 continues to receive requests while ACS releases the brakes, without applying
-its commands. The first active tick asks for a fresh command. Missing, stale,
-or invalid control ends the active case instead of falling back to a
-trajectory or to the previous control.
+its commands. The single-rate loop asks for a fresh command on the first
+active tick. Independent rates keep their scheduled ticks through warm-up
+and brake release. A missing, stale, or invalid command on an active control
+decision ends the case.
 
 ### How the plan is tracked
 

@@ -444,6 +444,12 @@ class DriverClientConfig:
     steps the cached plan keeps being tracked, so control is still applied every tick.
     """
 
+    planning_timestep_s: Optional[float] = None
+    """Independent plan cadence for T4Scene control mode, in simulated seconds."""
+
+    simulation_timestep_s: float = FIXED_DELTA_SECONDS
+    """Physics tick used to schedule requests and build live T4Scene history."""
+
     cameras: Tuple[DriverCameraConfig, ...] = (DriverCameraConfig(),)
     """Cameras rendered and streamed to the policy."""
 
@@ -758,6 +764,9 @@ class DriverClientConfig:
             ("t4_scene_history_s", self.t4_scene_history_s),
         ):
             _number(f"driver.{key}", value)
+        _number("driver.simulation_timestep_s", self.simulation_timestep_s)
+        if self.planning_timestep_s is not None:
+            _number("driver.planning_timestep_s", self.planning_timestep_s)
         offset = self.rear_axle_offset_m
         if offset is not None:
             _number("driver.rear_axle_offset_m", offset)
@@ -811,7 +820,17 @@ class DriverClientConfig:
         # The policy is asked on the first tick at or after each step, so a
         # step between two ticks would run on the next one while each drive()
         # still asked for a plan that far ahead (#952).
-        tick_multiple(self.policy_timestep_s, "driver.policy_timestep_s")
+        tick = self.simulation_timestep_s
+        tick_multiple(tick, "driver.simulation_timestep_s", 1e-6)
+        tick_multiple(self.policy_timestep_s, "driver.policy_timestep_s", tick)
+        if self.planning_timestep_s is not None:
+            if self.output_mode != "control" or not self.t4_scene:
+                raise ValueError(
+                    "driver.planning_timestep_s requires T4Scene control mode"
+                )
+            tick_multiple(self.planning_timestep_s, "driver.planning_timestep_s", tick)
+        if self.t4_scene:
+            tick_multiple(0.1, "T4Scene history spacing", tick)
         for key, value in (
             ("warmup_s", self.warmup_s),
             ("route_horizon_m", self.route_horizon_m),
@@ -855,10 +874,10 @@ class DriverClientConfig:
         # The run-up is played tick by tick: a finite length whose tick count
         # overflows a float (1e308 s) would raise an OverflowError when the
         # scenario starts, not here (#3005).
-        if not math.isfinite(float(self.warmup_s) / FIXED_DELTA_SECONDS):
+        if not math.isfinite(float(self.warmup_s) / self.simulation_timestep_s):
             raise ValueError(
                 "driver.warmup_s must be a finite number of "
-                f"{FIXED_DELTA_SECONDS} s ticks, got {self.warmup_s!r}"
+                f"{self.simulation_timestep_s} s ticks, got {self.warmup_s!r}"
             )
         for key, value in (
             ("route_horizon_m", self.route_horizon_m),

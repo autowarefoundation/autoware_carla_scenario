@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, FrozenSet, List, Mapping, Optional, Sequence
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
+    from ..driver.control_output import ControlOutput
+
 from ..constants import EGO_ROLE_NAME
 from ..coordinate import Lanelet2Pose
 from ..debug_markers import DebugMarkers
@@ -286,6 +288,10 @@ class EgoVehicle(BackendDriven):
         docs/trajectory_log.md).  Nothing here; an entity that drives along a
         route of its own says which.
         """
+        return None
+
+    def debug_control_output(self) -> Optional[ControlOutput]:
+        """The last target when the driver updates controls independently of plans."""
         return None
 
     def on_scenario_end(self, world: "carla.World") -> None:

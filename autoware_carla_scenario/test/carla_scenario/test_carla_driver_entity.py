@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import math
 from concurrent import futures
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, List, Optional, Sequence, Tuple
 from unittest.mock import MagicMock
@@ -606,6 +607,83 @@ def test_control_mode_refuses_a_missing_command_instead_of_reusing_the_last() ->
         entity.on_tick(world, _TICK_S)
     actor.apply_ackermann_control.assert_called_once()
     actor.apply_control.assert_not_called()
+
+
+def test_control_and_planning_share_one_clock_at_independent_rates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from autoware_carla_scenario.t4_scene._proto import common_pb2, planning_output_pb2
+
+    entity, client = _entity(
+        output_mode="control",
+        t4_scene=True,
+        send_renderer_data=True,
+        map_dir=str(tmp_path),
+        simulation_timestep_s=0.01,
+        policy_timestep_s=0.03,
+        planning_timestep_s=0.10,
+    )
+    actor = entity.actor
+    assert isinstance(actor, MagicMock)
+    world = _world_with_route()
+    monkeypatch.setattr(entity, "_write_map", lambda: None)
+    entity.on_scenario_start(world)
+    monkeypatch.setattr(
+        entity,
+        "_renderer_data",
+        lambda observation: (b"scene", observation.timestamp_us * 1000),
+    )
+    requests = []
+
+    def decide(now_us: int, query_us: int, renderer_data: bytes) -> DriveOutcome:
+        requests.append((now_us, query_us))
+        plan = b""
+        if now_us % 100_000 == 0:
+            plan = planning_output_pb2.PlanningOutput(
+                timestamp_ns=now_us * 1000,
+                interval_ns=100_000_000,
+                poses=common_pb2.NumericArray(
+                    shape=[1, 1, 3],
+                    dtype=common_pb2.NumericArray.FLOAT64,
+                    data=np.array([1.0, 0.0, 0.0], dtype="<f8").tobytes(),
+                ),
+            ).SerializeToString()
+        control = None
+        if now_us % 30_000 == 0:
+            control = ControlOutput(now_us * 1000, 0.0, now_us / 30_000)
+        return DriveOutcome(
+            Trajectory.empty(), planning_output=plan, control_output=control
+        )
+
+    monkeypatch.setattr(client, "drive", decide)
+    last_markers = None
+    published = []
+    for tick in range(31):
+        entity.on_tick(world, tick * 0.01)
+        markers = entity.debug_markers()
+        if markers is not last_markers:
+            assert isinstance(markers, PlanMarkers)
+            published.append((markers.plan.step, markers.plan.planned_at_us))
+        last_markers = markers
+        assert entity.debug_state()["plan_length"] == 2
+        assert actor.apply_ackermann_control.call_args.args[0].speed == tick // 3
+
+    assert requests == [
+        (0, 30_000),
+        (30_000, 60_000),
+        (60_000, 90_000),
+        (90_000, 100_000),
+        (100_000, 120_000),
+        (120_000, 150_000),
+        (150_000, 180_000),
+        (180_000, 200_000),
+        (200_000, 210_000),
+        (210_000, 240_000),
+        (240_000, 270_000),
+        (270_000, 300_000),
+        (300_000, 330_000),
+    ]
+    assert published == [(1, 0), (2, 100_000), (3, 200_000), (4, 300_000)]
 
 
 def test_control_mode_allows_policy_termination_without_another_command() -> None:

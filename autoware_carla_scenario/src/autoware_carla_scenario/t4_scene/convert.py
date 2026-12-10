@@ -44,7 +44,7 @@ import numpy.typing as npt
 import orjson
 
 from ..atomic_file import write_bytes_atomically
-from ..constants import FIXED_DELTA_SECONDS
+from ..constants import FIXED_DELTA_SECONDS, tick_multiple
 from ..perception_fault import PerceivedCategory, PerceptionFault, t4_label
 from ..rerun import TRAJECTORY_SUFFIX
 from ..run_outputs import T4SCENE_MAP_SUFFIX, T4SCENE_SUFFIX
@@ -193,6 +193,7 @@ class _Log:
     routes: list[tuple[int, list[int]]] = field(default_factory=list)
     #: Ticks between the scene's rows: only the ticks on that grid are kept.
     step_frames: int = 1
+    tick_ns: int = _TICK_NS
     #: Every light's state as of the last tick fed, folded from the deltas.
     current_lights: dict[int, str] = field(default_factory=dict)
     #: How a road user was reported to the policy on a grid frame, where a
@@ -245,6 +246,15 @@ class _Log:
                 changes[1].append(str(state))
         elif kind == "world":
             self.world = dict(record)
+            if "fixed_delta_seconds" in record:
+                self.tick_ns = (
+                    tick_multiple(
+                        float(record["fixed_delta_seconds"]),
+                        "fixed_delta_seconds",
+                        1e-6,
+                    )
+                    * 1000
+                )
         elif kind == "map":
             self.map = dict(record)
         elif kind == "traffic_light":
@@ -307,7 +317,7 @@ class _Log:
         ).reshape(-1)
 
 
-def _read_log(path: Path, step_frames: int) -> _Log:
+def _read_log(path: Path, stride: int, *, step_s: Optional[float] = None) -> _Log:
     """Read the log at *path* a record at a time.
 
     The last line of the file that holds anything is a killed run's tick cut
@@ -317,7 +327,7 @@ def _read_log(path: Path, step_frames: int) -> _Log:
     line after it, and a record that cannot be used wherever it is, are
     refused with the file and line number.
     """
-    log = _Log(step_frames=step_frames)
+    log = _Log(step_frames=stride)
     # A line that is not JSON, refused only once a line follows it.
     cut: Optional[tuple[int, str]] = None
     with path.open("rb") as stream:
@@ -333,6 +343,8 @@ def _read_log(path: Path, step_frames: int) -> _Log:
                 continue
             try:
                 log.feed(record)
+                if step_s is not None and record.get("type") == "world":
+                    log.step_frames = step_frames(step_s, log.tick_ns / 1e9)
             except (
                 ValueError,
                 KeyError,
@@ -888,7 +900,8 @@ def trajectory_log_to_t4_scene(
         rear_axle_offset_m = checked_rear_axle_offset(rear_axle_offset_m)
     path = Path(log_path)
     step = step_frames(step_s)
-    log = _read_log(path, step)
+    log = _read_log(path, step, step_s=step_s)
+    step = log.step_frames
     frames = list(range(log.first_frame, log.last_frame + 1, step))
     if not -len(frames) <= current_index < len(frames):
         raise ValueError(
@@ -1023,7 +1036,7 @@ def log_to_scene(
     # Nanoseconds since the log's first tick: one clock for every scene of a
     # run, however late its rows start.
     scene.timestamps_ns.CopyFrom(
-        _array([(f - log.first_frame) * _TICK_NS for f in frames], "i8")
+        _array([(f - log.first_frame) * log.tick_ns for f in frames], "i8")
     )
     scene.frame_indices.CopyFrom(_array(frames, "i8"))
     _register_in_map_frame(scene)

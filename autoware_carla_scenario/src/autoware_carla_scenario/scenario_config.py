@@ -30,6 +30,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from .constants import FIXED_DELTA_SECONDS
 from .number_settings import number_setting
 from .seed import check_whole_number
 from .traffic.config import TrafficConfig, TrafficManagerBackendConfig
@@ -115,6 +116,9 @@ class ServerConfig:
     #: trades wall-clock time for those clients keeping up.  A positive rate
     #: is at least 1e-9 Hz: a slower one's interval overflows time.sleep().
     max_tick_rate_hz: float | None = None
+
+    #: Simulated seconds per world tick. Separate from wall-clock pacing.
+    fixed_delta_seconds: float = FIXED_DELTA_SECONDS
 
     #: ``carla.Weather.FogDensityScale`` for a server the run starts and for
     #: the LiDARs' fog; *None* keeps the server's own (docs/driver_interface.md).
@@ -636,9 +640,13 @@ class DriverConfig:
     #: Per-RPC deadline in seconds.
     timeout_s: float = 60.0
 
-    #: Interval between ``drive`` calls.  Must be a positive integer multiple of the
-    #: 0.05 s simulation step.
+    #: Interval between policy decisions, or control decisions when planning
+    #: has its own cadence. A positive multiple of the simulation tick.
     policy_timestep_s: float = 0.1
+
+    #: An independent plan cadence in T4Scene control mode. Both rates start
+    #: at the first live observation and share the same CARLA RPC.
+    planning_timestep_s: float | None = None
 
     #: JPEG quality (1-100) for streamed camera frames.
     image_quality: int = 90

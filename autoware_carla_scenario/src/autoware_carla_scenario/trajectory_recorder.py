@@ -136,11 +136,12 @@ from typing import IO, Any, Optional, Union, cast
 import orjson
 import typesafe_carla.carla as carla
 
-from .constants import EGO_ROLES
+from .constants import EGO_ROLES, FIXED_DELTA_SECONDS
 from .adversity_event import AdversityEvent
 from .canvas import CONFIG_ENV as CANVAS_CONFIG_ENV
 from .canvas import PLUGIN_ENV as CANVAS_PLUGIN_ENV
 from .coordinate.map_manager import MapManager, run_carla_map
+from .driver.control_output import ControlOutput
 from .ego_plan import PlanMarkers
 from .ego_route import EgoRoute
 from .maps.source import redacted_url
@@ -378,6 +379,8 @@ class TrajectoryRecorder:
         lanelet2_path: Optional[Path] = None,
         opendrive_path: Optional[Path] = None,
         projector_type: Optional[str] = None,
+        *,
+        fixed_delta_seconds: float = FIXED_DELTA_SECONDS,
     ) -> None:
         self.path = path
         # A log is shared and archived; a token in the source URL is not.
@@ -385,6 +388,7 @@ class TrajectoryRecorder:
         self._lanelet2_path = lanelet2_path
         self._opendrive_path = opendrive_path
         self._projector_type = projector_type
+        self._fixed_delta_seconds = fixed_delta_seconds
         self._out: IO[bytes] | None = None
         self._known: dict[int, Any] = {}  # actor id -> actor, or None if not recorded
         self._egos: dict[int, Any] = {}
@@ -399,6 +403,7 @@ class TrajectoryRecorder:
         self._frame = 0
         self._t = 0.0
         self._markers: Any = None
+        self._driver_control: Optional[ControlOutput] = None
         self._route: Optional[EgoRoute] = None
         self._conditions: dict[tuple[str, int], bool] = {}
         self._actions: dict[tuple[str, int], str] = {}
@@ -420,16 +425,17 @@ class TrajectoryRecorder:
             # The run's map, not a fresh get_map(): only its name is wanted,
             # and CARLA builds the whole road network for one.
             map_name = run_carla_map(world).name
-            self._emit(
-                {
-                    "type": "world",
-                    "schema_version": SCHEMA_VERSION,
-                    "map": map_name,
-                    # A uint64, which CARLA's Python hands over signed: one
-                    # past 2^63 would be written negative.
-                    "episode": world.id & 0xFFFF_FFFF_FFFF_FFFF,
-                }
-            )
+            record: dict[str, Any] = {
+                "type": "world",
+                "schema_version": SCHEMA_VERSION,
+                "map": map_name,
+                # A uint64, which CARLA's Python hands over signed: one
+                # past 2^63 would be written negative.
+                "episode": world.id & 0xFFFF_FFFF_FFFF_FFFF,
+            }
+            if self._fixed_delta_seconds != FIXED_DELTA_SECONDS:
+                record["fixed_delta_seconds"] = self._fixed_delta_seconds
+            self._emit(record)
             self._emit_map(map_name)
             self._emit_sensors()
             for tl in world.get_actors().filter("traffic.traffic_light"):
@@ -554,6 +560,30 @@ class TrajectoryRecorder:
                     }
                 ),
             )
+
+    def record_control(self, control: Optional[ControlOutput]) -> None:
+        """Write a new driver target once, while the world holds it between updates."""
+        if self._out is None or not isinstance(control, ControlOutput):
+            return
+        if control is self._driver_control:
+            return
+        self._driver_control = control
+        self._guarded(
+            "stopped",
+            lambda: self._emit(
+                {
+                    "type": "control",
+                    "frame": self._frame,
+                    "t": _r(self._t),
+                    "actor": next(iter(self._egos), None),
+                    **{
+                        key: value
+                        for key, value in dataclasses.asdict(control).items()
+                        if value is not None
+                    },
+                }
+            ),
+        )
 
     def record_route(self, route: Optional[EgoRoute]) -> None:
         """Write the ego's route on the tick last recorded, when it is not the
