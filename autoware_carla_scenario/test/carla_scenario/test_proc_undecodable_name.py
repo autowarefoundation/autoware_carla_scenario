@@ -34,19 +34,21 @@ _CUT_NAME = (
 )
 
 
-def _start_cut_name(**popen: object) -> subprocess.Popen[str]:
-    child = subprocess.Popen(  # type: ignore[call-overload]
-        [sys.executable, "-I", "-c", _CUT_NAME],
-        stdout=subprocess.PIPE,
-        text=True,
-        **popen,
+def _start_cut_name() -> subprocess.Popen[str]:
+    child = subprocess.Popen(
+        [sys.executable, "-I", "-c", _CUT_NAME], stdout=subprocess.PIPE, text=True
     )
-    assert child.stdout is not None
-    assert child.stdout.readline() == "ready\n"
-    with open(f"/proc/{child.pid}/stat", "rb") as stat:
-        raw = stat.read()
-    with pytest.raises(UnicodeDecodeError):
-        raw.decode("utf-8")
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline() == "ready\n"
+        with open(f"/proc/{child.pid}/stat", "rb") as stat:
+            raw = stat.read()
+        with pytest.raises(UnicodeDecodeError):
+            raw.decode("utf-8")
+    except BaseException:
+        child.kill()
+        child.wait()
+        raise
     return child
 
 
