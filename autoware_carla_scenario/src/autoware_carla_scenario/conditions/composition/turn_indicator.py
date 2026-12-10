@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ...utils.turn_indicator import TurnIndicatorState, is_vehicle, turn_indicators_of
 from ..base import ScenarioResult, find_actor_by_role_name
 from .base import CompositionCondition
@@ -40,7 +41,8 @@ class TurnIndicatorCondition(CompositionCondition):
         label: str,
     ) -> None:
         super().__init__(entity_name=entity_name, label=label)
-        self._state = state
+        # A name as text matched no state: the condition never held (#3292).
+        self._state = enum_setting("state", TurnIndicatorState, state)
 
     def get_details(self) -> dict[str, Any]:
         details = super().get_details()
