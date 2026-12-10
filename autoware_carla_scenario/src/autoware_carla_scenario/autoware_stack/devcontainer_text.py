@@ -93,7 +93,10 @@ def _drop_trailing_commas(text: str) -> str:
 
 #: A Compose variable -- ``${VAR}``, ``${VAR:-default}``, ``${VAR-default}``,
 #: ``${VAR:?error}``, ``${VAR?error}``, ``${VAR:+alternative}``,
-#: ``${VAR+alternative}`` -- or ``$$``, Compose's escape for a literal ``$``.
+#: ``${VAR+alternative}`` -- or ``$$``, Compose's escape for a literal ``$``:
+#: the braced forms alone, with no variable inside a default.  Kept for those
+#: who import it; :func:`_interpolate` reads ``$VAR`` and nested defaults
+#: too (#3218).
 _VARIABLE = re.compile(
     r"\$\$|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
     r"(?:(?P<op>:?[-?+])(?P<default>[^}]*))?\}"
@@ -123,8 +126,8 @@ _DEVCONTAINER_VARIABLE = re.compile(
 def _compose_value(
     whole: str, name: str, op: str, default: str, env: Mapping[str, str]
 ) -> str:
-    """What a :data:`_VARIABLE` match stands for in *env*: *whole* is the
-    match, the rest its groups ("" for one that did not take part).
+    """What a Compose variable stands for in *env*: *whole* is its text, the
+    rest its name, operator and the text after it ("" where it has none).
 
     *default* is the text after the operator: the default of ``-``, the
     error of ``?``, the alternative of ``+``; with ``:`` before the operator,
@@ -154,27 +157,90 @@ def _compose_value(
     return env.get(name, "")
 
 
+#: A variable's name, as Compose reads it after ``$`` or ``${``.
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+#: What ``${`` and its matching ``}`` hold: a name, and an operator and the
+#: text after it.
+_BRACED = re.compile(
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:?[-?+])(?P<rest>.*))?", re.S
+)
+
+
+def _closing_brace(value: str, start: int) -> int:
+    """Where the ``}`` closing the ``${`` before *start* is, or -1: a ``${``
+    inside opens another, which a ``}`` closes first."""
+    depth = 1
+    i = start
+    while i < len(value):
+        if value.startswith("$$", i):
+            i += 2
+            continue
+        if value.startswith("${", i):
+            depth += 1
+            i += 2
+            continue
+        if value[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
 def _interpolate(value: str, env: Mapping[str, str]) -> str:
-    """Resolve Compose's ``${VAR}``, ``${VAR:-default}``, ``${VAR-default}``,
-    ``${VAR:?error}``, ``${VAR?error}``, ``${VAR:+alternative}`` and
-    ``${VAR+alternative}`` (#2736), and its ``$$`` escape, which stands for
-    a literal ``$`` (#2664).
+    """Resolve Compose's ``$VAR`` and ``${VAR}``, ``${VAR:-default}``,
+    ``${VAR-default}``, ``${VAR:?error}``, ``${VAR?error}``,
+    ``${VAR:+alternative}`` and ``${VAR+alternative}`` (#2736), and its
+    ``$$`` escape, which stands for a literal ``$`` (#2664), as
+    ``docker compose`` does.  A default, alternative or error holds
+    variables of its own (``${IMAGE:-repo:${TAG:-humble}}``, #3218),
+    resolved first, used or not, as Compose resolves them -- so a required
+    variable missing inside an unused default is refused too; a value taken
+    from *env* is not resolved again.  Text that is no variable (``${1A}``, ``${A``,
+    ``${A:=d}``, a ``$`` before no name) is kept as it is.
 
     Raises:
         ValueError: For a required variable that is missing
             (:func:`_compose_value`).
     """
-
-    def _replace(match: re.Match[str]) -> str:
-        return _compose_value(
-            match.group(0) or "",
-            match.group("name") or "",
-            match.group("op") or "",
-            match.group("default") or "",
-            env,
-        )
-
-    return _VARIABLE.sub(_replace, value)
+    out: list[str] = []
+    i = 0
+    n = len(value)
+    while i < n:
+        dollar = value.find("$", i)
+        if dollar == -1:
+            out.append(value[i:])
+            break
+        out.append(value[i:dollar])
+        if value.startswith("$$", dollar):
+            out.append("$")
+            i = dollar + 2
+            continue
+        if value.startswith("${", dollar):
+            close = _closing_brace(value, dollar + 2)
+            inside = (
+                _BRACED.fullmatch(value, dollar + 2, close) if close != -1 else None
+            )
+            if inside is None:
+                out.append("${")
+                i = dollar + 2
+                continue
+            name = inside.group("name") or ""
+            op = inside.group("op") or ""
+            text = inside.group("rest") or ""
+            text = _interpolate(text, env)
+            out.append(_compose_value(value[dollar : close + 1], name, op, text, env))
+            i = close + 1
+            continue
+        bare = _NAME.match(value, dollar + 1)
+        if bare is None:
+            out.append("$")
+            i = dollar + 1
+            continue
+        out.append(env.get(bare.group(0), ""))
+        i = bare.end()
+    return "".join(out)
 
 
 def _interpolate_devcontainer(value: str, env: Mapping[str, str]) -> Optional[str]:
@@ -186,8 +252,10 @@ def _interpolate_devcontainer(value: str, env: Mapping[str, str]) -> Optional[st
     CLI resolves them (#2664): *VAR* and *default* each end at the next
     ``:``, so ``${localEnv:A:b:c}`` defaults to ``b``, and a name no
     variable can have (``${localEnv:}``, ``${localEnv:A-B}``) is unset.
-    Compose's variables resolve as :func:`_interpolate` resolves them, but
-    ``$$`` is kept: it is no escape in ``devcontainer.json``.
+    Compose's braced ``${VAR}``, ``${VAR:-default}`` and ``${VAR-default}``
+    resolve as :func:`_compose_value` resolves them -- not ``$VAR`` or a
+    variable inside a default, which only a Compose file has -- and ``$$``
+    is kept: it is no escape in ``devcontainer.json``.
     ``${containerEnv:VAR}``, ``${localWorkspaceFolder}`` and the like name
     what only exists once a dev container tool runs the container, and a
     ``${localEnv}`` with no name is refused by the CLI, so the value is None

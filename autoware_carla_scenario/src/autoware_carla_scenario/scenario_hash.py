@@ -264,4 +264,7 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
         ensure_ascii=False,
         default=str,
     )
-    return hashlib.sha256(text.encode()).hexdigest()
+    # surrogateescape: a file name argv held in bytes that are not UTF-8
+    # (os.fsdecode's lone surrogates) hashes as those bytes, not a crash
+    # (#3218); valid text encodes as before.
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()

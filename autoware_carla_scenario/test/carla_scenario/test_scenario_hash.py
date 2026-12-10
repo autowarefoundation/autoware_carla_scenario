@@ -341,3 +341,19 @@ def test_build_scenario_hashes_the_fog_density_scale() -> None:
     )
     assert built(None) == scenario_hash(_config(), name)
     assert built(0.01) != built(None)
+
+
+def test_a_file_name_that_is_not_utf_8_hashes_as_its_bytes() -> None:
+    """argv's non-UTF-8 bytes reach the config as lone surrogates
+    (``os.fsdecode``): hashed as those bytes, not a UnicodeEncodeError
+    (#3218), and apart from another name's."""
+    import os
+
+    def odd(name: bytes) -> str:
+        return scenario_hash(_config(odd=os.fsdecode(name)), CLASS)
+
+    assert odd(b"/data/odd_caf\xe9.yaml") == odd(b"/data/odd_caf\xe9.yaml")
+    assert odd(b"/data/odd_caf\xe9.yaml") != odd(b"/data/odd_caf\xe8.yaml")
+    assert odd("/data/odd_café.yaml".encode()) == scenario_hash(
+        _config(odd="/data/odd_café.yaml"), CLASS
+    )
