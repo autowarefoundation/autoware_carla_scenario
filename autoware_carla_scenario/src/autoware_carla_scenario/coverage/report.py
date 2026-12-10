@@ -56,10 +56,21 @@ __all__ = [
 
 def load_coverage_files(paths: Iterable[Path]) -> list[tuple[Path, dict[str, Any]]]:
     """openodd's :func:`~openodd.report.load_coverage_files`, each document
-    read with its measures' versions (:func:`~.collector.with_measure_versions`)."""
-    return [
-        (path, with_measure_versions(doc)) for path, doc in _load_coverage_files(paths)
-    ]
+    read with its measures' versions (:func:`~.collector.with_measure_versions`).
+
+    A file found twice -- under a directory and named on its own, or under
+    a directory given twice (``coverage_from: [outputs, outputs/run0]``) --
+    is read once: counted twice, its run inflated the hits and the grade
+    (#3247)."""
+    seen: set[Path] = set()
+    loaded: list[tuple[Path, dict[str, Any]]] = []
+    for path, doc in _load_coverage_files(paths):
+        key = Path(path).resolve()
+        if key in seen:
+            continue
+        seen.add(key)
+        loaded.append((path, with_measure_versions(doc)))
+    return loaded
 
 
 def load_and_merge(paths: Iterable[Path]) -> CoverageReport:
