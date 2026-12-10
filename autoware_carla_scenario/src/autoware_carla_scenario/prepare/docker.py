@@ -424,6 +424,16 @@ class DockerBackend:
             # as a named volume, and refuses a relative one (``./hf_cache``),
             # #2669.  Resolved as the Autoware stack's mounts are.
             path = os.path.realpath(os.path.expanduser(host))
+            if ":" in path:
+                # Bound with --mount, which, unlike --volume, does not make
+                # a missing host directory (a first run's model cache).
+                try:
+                    os.makedirs(path, exist_ok=True)
+                except OSError as exc:
+                    raise BackendError(
+                        f"cannot make {path} to mount in the '{self.name}' "
+                        f"backend: {exc}"
+                    ) from exc
             argv += volume_args(path, target)
         argv += [*settings.docker_args, settings.image]
         logger.info("Starting backend '%s': %s", self.name, " ".join(argv))

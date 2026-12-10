@@ -825,6 +825,22 @@ class TestDockerBackend:
         assert "--volume" not in run
         mount = run[run.index("--mount") + 1]
         assert mount == f"type=bind,source={os.path.realpath(hf_home)},target=/hf"
+        # --mount, unlike --volume, does not make a missing host directory.
+        assert hf_home.is_dir()
+
+    def test_a_colon_mount_that_cannot_be_made_names_the_backend(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        (tmp_path / "run:2024").write_text("")  # A file where a directory goes.
+        hf_home = tmp_path / "run:2024" / "hf"
+        backend = _Answering.from_settings({"hf_home": str(hf_home), "gpus": "none"})
+        with pytest.raises(
+            docker_module.BackendError, match=r"cannot make .* to mount in the"
+        ):
+            backend.start()
+        assert not [c for c in recorded.calls if c[1] == "run"]
 
     def test_a_missing_image_is_pulled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         recorded = _Docker(image_present=False)

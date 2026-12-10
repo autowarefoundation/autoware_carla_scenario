@@ -38,3 +38,16 @@ def test_a_split_volume_binds_what_it_was() -> None:
 def test_an_option_mount_cannot_say_is_a_value_error() -> None:
     with pytest.raises(ValueError, match=r"cannot mount /a:b: .* 'z'"):
         volume_args("/a:b", "/c:z")
+
+
+@pytest.mark.parametrize("volume", ["/hf", ""])
+def test_a_volume_without_a_colon_is_refused(volume: str) -> None:
+    with pytest.raises(ValueError, match="is no host:container volume"):
+        split_volume(volume)
+
+
+def test_a_mount_source_with_a_comma_is_quoted() -> None:
+    assert volume_args('/a:b,"c"', "/hf") == [
+        "--mount",
+        'type=bind,"source=/a:b,""c""",target=/hf',
+    ]

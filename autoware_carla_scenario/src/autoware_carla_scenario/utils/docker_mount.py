@@ -7,13 +7,13 @@ path may hold a colon, which ``--volume`` splits on (#3255, #3260).
 
 from __future__ import annotations
 
-__all__ = ["MOUNT_OPTIONS", "mount_field", "split_volume", "volume_args"]
+__all__ = ["split_volume", "volume_args"]
 
 #: The options of a ``--volume`` target a bind ``--mount`` can say.
-MOUNT_OPTIONS = {"ro": "readonly", "readonly": "readonly", "rw": None}
+_MOUNT_OPTIONS = {"ro": "readonly", "readonly": "readonly", "rw": None}
 
 
-def mount_field(text: str) -> str:
+def _mount_field(text: str) -> str:
     """*text* as one field of ``--mount``'s comma-separated value, quoted as
     CSV (which Docker reads it as) when it holds a comma or a quote."""
     if any(c in text for c in ',"\n\r'):
@@ -37,21 +37,29 @@ def volume_args(host: str, target: str) -> list[str]:
     container, sep, options = target.partition(":")
     fields = ["type=bind", f"source={host}", f"target={container}"]
     for option in options.split(",") if sep else []:
-        if option not in MOUNT_OPTIONS:
+        if option not in _MOUNT_OPTIONS:
             raise ValueError(
                 f"cannot mount {host}: its path holds a ':', which --volume "
                 f"splits on, and --mount has no {option!r} option"
             )
-        if MOUNT_OPTIONS[option] is not None and "readonly" not in fields:
+        if _MOUNT_OPTIONS[option] is not None and "readonly" not in fields:
             fields.append("readonly")
-    return ["--mount", ",".join(mount_field(f) for f in fields)]
+    return ["--mount", ",".join(_mount_field(f) for f in fields)]
 
 
 def split_volume(volume: str) -> tuple[str, str]:
     """A ``host:container[:options]`` volume as its host path and its target
     (``container[:options]``), read from the right: a container path is
     absolute and holds no colon, so every colon before it is the host
-    path's (#3260)."""
+    path's (#3260).  A container path that is not absolute is read as the
+    old ``partition`` read it, the host path up to the first colon.
+
+    Raises:
+        ValueError: for a volume without a colon, which names no container
+            path.
+    """
+    if ":" not in volume:
+        raise ValueError(f"{volume!r} is no host:container volume")
     head, _, last = volume.rpartition(":")
     if last.startswith("/") or ":" not in head:
         return head, last

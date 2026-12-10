@@ -195,7 +195,8 @@ A mount's host path (ARDY's `hf_home`) has `~` expanded and a relative one
 taken from the working directory, so `hf_home: hf_cache` mounts
 `$PWD/hf_cache`, not a docker named volume called `hf_cache` (#2669). A
 host path with a colon (`/data/run:2024/hf`) is bound with `--mount`, since
-`--volume` splits on colons (#3260).
+`--volume` splits on colons, and made first when missing, as `--volume` would
+(#3260).
 
 ARDY's own settings: `model` and `hf_home` are non-empty text, and
 `acceleration` is `none`, `compile` or `trt`. A `false`, a number or `''` is
