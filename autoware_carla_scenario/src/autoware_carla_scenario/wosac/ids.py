@@ -19,6 +19,7 @@ from typing import Optional
 
 from ..entity_role import canonical_role_name
 from ..seed import check_whole_number
+from ..value_text import shown
 
 __all__ = [
     "checked_count",
@@ -65,7 +66,8 @@ def checked_count(
     number = check_whole_number(key, value)
     if number < minimum or (maximum is not None and number > maximum):
         bound = f">= {minimum}" if maximum is None else f"from {minimum} to {maximum}"
-        raise ValueError(f"{key} must be a whole number {bound}, not {value!r}")
+        # shown(): repr() refuses an int of more than 4300 digits (#3279).
+        raise ValueError(f"{key} must be a whole number {bound}, not {shown(value)}")
     return number
 
 

@@ -1620,3 +1620,33 @@ def test_export_ctrl_c_prints_one_line_and_exits_130(
     log = _write_log(tmp_path / "Run.trajectory.jsonl")
     assert main(["export", str(log)]) == 130
     assert capsys.readouterr().err == "scenario-wosac: interrupted\n"
+
+
+def test_a_count_too_long_to_show_is_refused_naming_its_key() -> None:
+    # repr() refuses an int of more than 4300 digits: the error names the
+    # key and describes the value instead (#3279).
+    from autoware_carla_scenario.wosac import ids  # noqa: PLC0415
+
+    with pytest.raises(
+        ValueError,
+        match=r"the object id of 'npc1' must be a whole number from 0 to "
+        r"2147483647, not an integer of about 10\*\*5000",
+    ):
+        ids._checked_object_ids({"npc1": 10**5000})
+    with pytest.raises(
+        ValueError, match=r"steps must be a whole number >= 1, not .*-10\*\*5000"
+    ):
+        ids.checked_count(-(10**5000), "steps", 1)
+    from autoware_carla_scenario.wosac.rollout_checks import (  # noqa: PLC0415
+        check_tolerance,
+    )
+
+    # Too large for a float: math.isfinite's OverflowError was raised.
+    with pytest.raises(ValueError, match=r"position_tolerance_m must be .*, not 10+$"):
+        check_tolerance("position_tolerance_m", 10**400)
+    with pytest.raises(
+        ValueError,
+        match=r"position_tolerance_m must be a finite number >= 0, not an "
+        r"integer of about 10\*\*5000",
+    ):
+        check_tolerance("position_tolerance_m", 10**5000)
