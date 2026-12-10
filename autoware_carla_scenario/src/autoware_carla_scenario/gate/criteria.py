@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import os
 import statistics
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -128,12 +129,14 @@ def find_gate_records(paths: Iterable[Path]) -> list[Path]:
     """Every gate record *paths* name: a file as it is, a directory searched
     through (``*_gate.json``), sorted and without repeats -- a record two of
     *paths* reach under different spellings (``outputs`` and its absolute
-    path) is one run, not two (#3251)."""
-    found: dict[Path, Path] = {}
+    path) is one run, not two (#3251). ``os.path.realpath``, not
+    ``Path.resolve``: on Python 3.10-3.12 that raises on a symlink loop,
+    which must stay an unreadable record (exit 2), not a traceback."""
+    found: dict[str, Path] = {}
     for path in paths:
         records = path.rglob(f"*{GATE_RECORD_SUFFIX}") if path.is_dir() else [path]
         for record in records:
-            found.setdefault(record.resolve(), record)
+            found.setdefault(os.path.realpath(record), record)
     return sorted(found.values())
 
 

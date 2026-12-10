@@ -390,6 +390,17 @@ class TestRecord:
         assert verdict.runs == 2
         assert verdict.passed is False
 
+    def test_a_record_in_a_symlink_loop_is_unreadable(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # Path.resolve raised on the loop on Python 3.10-3.12 (#3251).
+        _write(tmp_path, "a", _record())
+        (tmp_path / "loop_gate.json").symlink_to("loop_gate.json")
+        paths = find_gate_records([tmp_path])
+        assert [p.name for p in paths] == ["a_gate.json", "loop_gate.json"]
+        assert main([str(tmp_path)]) == EXIT_ERROR
+        assert "loop_gate.json" in capsys.readouterr().err
+
     def test_a_malformed_record_does_not_stop_the_others(self, tmp_path: Path) -> None:
         _write(tmp_path, "a", _record())
         bad = _write(tmp_path, "b", _record())
@@ -853,6 +864,18 @@ class TestCli:
         assert exited.value.code == EXIT_ERROR
         assert "name the same file" in capsys.readouterr().err
         assert not out.exists()
+
+    def test_a_json_file_in_a_symlink_loop_is_not_a_traceback(
+        self, tmp_path: Path
+    ) -> None:
+        # Path.resolve raised on the loop on Python 3.10-3.12 (#3251).
+        _write(tmp_path, "a", _record())
+        loop = tmp_path / "loop.json"
+        loop.symlink_to("loop.json")
+        markdown = tmp_path / "gate.md"
+        args = [str(tmp_path), "--json", str(loop), "--markdown", str(markdown)]
+        assert main(args) == EXIT_ERROR
+        assert markdown.exists()
 
     def test_nothing_to_judge_exits_2(self, tmp_path: Path) -> None:
         assert main([str(tmp_path)]) == EXIT_ERROR

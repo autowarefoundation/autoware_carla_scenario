@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -829,9 +830,10 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
     if (
         args.json is not None
         and args.markdown is not None
-        and args.json.resolve() == args.markdown.resolve()
+        and os.path.realpath(args.json) == os.path.realpath(args.markdown)
     ):
         # The JSON was written over the Markdown report, silently (#3251).
+        # realpath, not Path.resolve: that raises on a symlink loop on 3.10-3.12.
         parser.error(f"--json and --markdown name the same file ({args.json})")
     gate: Optional[GateSpec] = None
     scenario: Optional[str] = args.scenario
