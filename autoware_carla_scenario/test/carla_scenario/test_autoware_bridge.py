@@ -7,6 +7,7 @@ CARLA- and ROS 2-free: exercises the abstract contract via
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 
@@ -111,8 +112,9 @@ def test_a_bridge_setting_past_the_largest_float_is_refused_naming_it(
     """#3256: math.isfinite(10**400) raised a bare OverflowError."""
     from autoware_carla_scenario.autoware_bridge.base import AutowareBridgeConfig
 
+    settings: dict[str, Any] = {field: 10**400}
     with pytest.raises(ValueError, match=f"^{message}"):
-        AutowareBridgeConfig(**{field: 10**400})
+        AutowareBridgeConfig(**settings)
 
 
 def test_a_huge_whole_ready_timeout_is_ticks_not_an_overflow() -> None:
