@@ -43,6 +43,7 @@ from typing import Any
 # The viewer's file helpers (ui.recording_files, #2124); the names they had
 # here stay importable from here.
 from .recording_files import _fresh as _fresh
+from .recording_files import _newest_source as _newest_source
 from .recording_files import _publish as _publish
 from .recording_files import _swap_into_place as _swap_into_place
 from .recording_files import cached_recording_name
@@ -183,7 +184,8 @@ def _convert(trajectory: Path, out: Path, replace: bool = True) -> None:
         # still appending to the log -- its last ticks, its result -- may
         # beat, and the recording without them then looked newer than the
         # finished log, and was served for good (#3224).
-        source = trajectory.stat()
+        # Its result JSON too, which the run writes after the log (#3226).
+        source = _newest_source(trajectory)
         stats = module.convert(str(trajectory), str(tmp), **kwargs)
         # Stamped before it is put in place (a rename or a link keeps the
         # times): a file the run puts there afterwards keeps its own.
@@ -202,7 +204,7 @@ def _convert(trajectory: Path, out: Path, replace: bool = True) -> None:
 def existing_recording(trajectory: Path) -> Path | None:
     """The recording of *trajectory* :func:`ensure_recording` would return
     without making one: beside the log, else in the cache, and no older than
-    the log; ``None`` when one would have to be made."""
+    the log and its result JSON; ``None`` when one would have to be made."""
     for made in (recording_path(trajectory), _cached_recording(trajectory)):
         if _fresh(made, trajectory):
             return made

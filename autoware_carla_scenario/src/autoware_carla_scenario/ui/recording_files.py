@@ -2,8 +2,8 @@
 
 The name a recording is kept under in the viewer's cache directory when the
 log's own directory cannot be written (:func:`cached_recording_name`, a hash
-of the log's path), whether a recording is as new as its log and not a
-symbolic link (:func:`_fresh`), how a recording just made is put in place, without
+of the log's path), whether a recording is as new as its log (and the
+run's result JSON) and not a symbolic link (:func:`_fresh`), how a recording just made is put in place, without
 replacing one written there meanwhile unless asked (:func:`_publish`), and
 how an unpacked copy of the web viewer replaces the one already in the cache
 (:func:`_swap_into_place`).
@@ -21,6 +21,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from ..run_outputs import RESULT_SUFFIX, trajectory_stem
+
 __all__ = ["cached_recording_name"]
 
 
@@ -35,15 +37,34 @@ def cached_recording_name(trajectory: Path) -> str:
     return f"{digest}.rrd"
 
 
+def _newest_source(trajectory: Path) -> os.stat_result:
+    """The stat of what a recording of *trajectory* is made of that changed
+    last: the log, or the run's ``X_result.json`` beside it, which the
+    converter reads too -- the run writes it after closing the log, and a
+    recording made between the two lacks it (#3226).
+
+    Raises:
+        OSError: The log cannot be read.
+    """
+    newest = trajectory.stat()
+    result = trajectory.with_name(trajectory_stem(trajectory) + RESULT_SUFFIX)
+    try:
+        written = result.stat()
+    except OSError:  # no result (yet)
+        return newest
+    return written if written.st_mtime_ns > newest.st_mtime_ns else newest
+
+
 def _fresh(recording: Path, trajectory: Path) -> bool:
     """Whether *recording* is there to serve: a file no older than
-    *trajectory*, and not a symbolic link, which may name a file outside the
-    viewer's base (a link ``X.rrd`` in an unpacked results archive); one is
-    made again in the cache instead."""
+    *trajectory* and its result (:func:`_newest_source`), and not a
+    symbolic link, which may name a file outside the viewer's base (a link
+    ``X.rrd`` in an unpacked results archive); one is made again in the
+    cache instead."""
     try:
         if recording.is_symlink():
             return False
-        return recording.stat().st_mtime >= trajectory.stat().st_mtime
+        return recording.stat().st_mtime >= _newest_source(trajectory).st_mtime
     except OSError:
         return False
 

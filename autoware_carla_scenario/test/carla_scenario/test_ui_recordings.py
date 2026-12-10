@@ -442,6 +442,46 @@ def test_a_log_appended_to_during_the_conversion_is_converted_again(
     assert len(converter.calls) == 2
 
 
+def test_a_recording_made_before_the_result_json_is_made_again(
+    tmp_path: Path, converter: _FakeConverter
+) -> None:
+    # #3226: the run writes X_result.json, which the converter reads too,
+    # after closing its log; a recording made in between lacked it for good.
+    _write_case(tmp_path, "Case", None)
+    log = tmp_path / "Case.trajectory.jsonl"
+    os.utime(log, (1, 1))
+    assert recordings.ensure_recording(log) == tmp_path / "Case.rrd"
+    assert recordings.existing_recording(log) is not None
+    (tmp_path / "Case_result.json").write_text('{"outcome": "pass"}')
+    assert recordings.existing_recording(log) is None
+    recordings.ensure_recording(log)
+    assert len(converter.calls) == 2
+    # Made with the result: no third conversion.
+    assert recordings.existing_recording(log) is not None
+    recordings.ensure_recording(log)
+    assert len(converter.calls) == 2
+
+
+def test_the_run_s_recording_made_after_its_result_json_stays_fresh(
+    tmp_path: Path, converter: _FakeConverter
+) -> None:
+    # The run converts its log once X_result.json is written (#3226): its
+    # recording, with the sensors it merged, is served, not made again.
+    _write_case(tmp_path, "Case", {"outcome": "pass"})
+    result = tmp_path / "Case_result.json"
+    os.utime(tmp_path / "Case.trajectory.jsonl", (1, 1))
+    os.utime(result, (2, 2))
+    rrd = tmp_path / "Case.rrd"
+    rrd.write_bytes(b"trajectory + LiDAR")
+    os.utime(rrd, (3, 3))
+    assert recordings.ensure_recording(tmp_path / "Case.trajectory.jsonl") == rrd
+    assert converter.calls == []
+    os.utime(rrd, (1, 1))  # older than the result: made again, in the cache
+    made = recordings.ensure_recording(tmp_path / "Case.trajectory.jsonl")
+    assert made != rrd
+    assert rrd.read_bytes() == b"trajectory + LiDAR"
+
+
 def test_a_fresh_recording_beside_the_log_wins_over_the_cache(
     tmp_path: Path, converter: _FakeConverter
 ) -> None:
