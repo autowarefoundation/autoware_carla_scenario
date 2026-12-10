@@ -57,11 +57,12 @@ and the controller needs no reference to the run's start.
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 import typesafe_carla.carla as carla
+
+from ..number_settings import finite_number_setting
 
 from ..coordinate.traffic_light import find_traffic_lights_for_lanelet2_id
 from ..kinematics.walker_motion import world_seconds
@@ -135,6 +136,12 @@ class Phase:
             allowed and means the cycle passes straight through -- useful for
             an all-red clearance a scenario wants declared but not waited on.
         states: The signals and their states.
+
+    Raises:
+        ValueError: naming ``duration_seconds``, on a duration that is not a
+            finite number (a bool, a string, a NaN, an infinity or an integer
+            too big for a float) or is negative.  A number is stored as a
+            ``float`` (#3309).
     """
 
     name: str
@@ -143,9 +150,16 @@ class Phase:
 
     def __post_init__(self) -> None:
         # NaN fails every comparison, so a NaN duration would hold the phase
-        # for ever, and an infinite one does the same.
-        if not math.isfinite(self.duration_seconds) or self.duration_seconds < 0:
+        # for ever, and an infinite one does the same.  A bool is no duration
+        # (True held the phase 1 s), and a string or an int too big for a
+        # float raised a TypeError or OverflowError naming nothing; the
+        # number is kept as a float (#3309).
+        duration = finite_number_setting(
+            "phase duration_seconds", self.duration_seconds
+        )
+        if duration < 0:
             raise ValueError("phase duration_seconds must be finite and not negative")
+        object.__setattr__(self, "duration_seconds", duration)
 
 
 def _no_indices() -> "list[int]":
@@ -165,6 +179,12 @@ class SignalController:
             starts with the run.
         reference: Another controller this one is offset from, which is how a
             progressive system -- a green wave along a corridor -- is written.
+
+    Raises:
+        ValueError: On no phases, or, naming ``delay_seconds``, on a delay
+            that is not a finite number (a bool, a string, a NaN, an infinity
+            or an integer too big for a float) or is negative.  A number is
+            stored as a ``float`` (#3309).
     """
 
     name: str
@@ -202,9 +222,14 @@ class SignalController:
         # attaches the reference after construction.
         if not self.phases:
             raise ValueError(f"SignalController '{self.name}' has no phases")
-        # A NaN delay is never over, so the controller would never start.
-        if not math.isfinite(self.delay_seconds) or self.delay_seconds < 0:
+        # A NaN delay is never over, so the controller would never start.  A
+        # bool is no delay (True offset it 1 s), and a string or an int too
+        # big for a float raised a TypeError or OverflowError naming nothing;
+        # the number is kept as a float (#3309).
+        delay = finite_number_setting("delay_seconds", self.delay_seconds)
+        if delay < 0:
             raise ValueError("delay_seconds must be finite and not negative")
+        self.delay_seconds = delay
 
     # ------------------------------------------------------------------
     # Observation

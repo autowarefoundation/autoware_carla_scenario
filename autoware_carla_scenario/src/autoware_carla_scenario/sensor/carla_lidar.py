@@ -33,6 +33,7 @@ import numpy as np
 import numpy.typing as npt
 
 from ..constants import FIXED_DELTA_SECONDS, tick_multiple
+from ..number_settings import finite_number_setting
 from ..seed import check_seed, check_whole_number, resolve_seed
 from .base import FrameSchedule, drain, put_dropping_oldest, sensor_tick_s
 from .lidar_weather import CARLA_FOG_DENSITY_SCALE, LidarWeather, apply_weather
@@ -101,7 +102,9 @@ class CarlaLidarSensorConfig:
             half a point per laser per tick (``points_per_second`` below
             :func:`min_points_per_second` of ``channels``), which CARLA casts
             as an empty sweep, and a field of view outside
-            ``-90 <= lower_fov_deg < upper_fov_deg <= 90`` (#2766).
+            ``-90 <= lower_fov_deg < upper_fov_deg <= 90`` (#2766) -- or a
+            number field is not a finite number: a bool, a string, a NaN, an
+            infinity or an integer too big for a float (``10**400``, #3307).
     """
 
     channels: int = 64
@@ -166,14 +169,10 @@ class CarlaLidarSensorConfig:
             ("pitch", self.pitch),
             ("yaw", self.yaw),
         ):
-            if isinstance(value, bool) or isinstance(value, str):
-                raise ValueError(f"LiDAR {key} must be a number, got {value!r}")
-            try:
-                number = float(value)
-            except TypeError:
-                raise ValueError(f"LiDAR {key} must be a number, got {value!r}")
-            if not math.isfinite(number):
-                raise ValueError(f"LiDAR {key} must be finite, got {value}")
+            # The shared check, which also refuses an int too big for a
+            # float (10**400) with a ValueError naming the key, not float()'s
+            # OverflowError (#3307).
+            finite_number_setting(f"LiDAR {key}", value)
         seed = self.noise_seed
         if seed is not None:
             # A whole number, not negative: not 1.9 or True, which int()
