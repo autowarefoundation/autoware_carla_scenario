@@ -24,7 +24,12 @@ from autoware_carla_scenario.difftest.compare import (
     Tolerances,
     compare_runs,
 )
-from autoware_carla_scenario.difftest.runs import RunsError, load_runs, runs_kind
+from autoware_carla_scenario.difftest.runs import (
+    RunCase,
+    RunsError,
+    load_runs,
+    runs_kind,
+)
 from autoware_carla_scenario.difftest.sides import (
     MINI_CARLA_OVERRIDE,
     SideError,
@@ -178,6 +183,47 @@ def test_a_multirun_is_read_case_by_case(tmp_path: Path) -> None:
     assert cases[0].trajectory is not None
 
 
+def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
+    """The marker gate.errored writes reads as ``error`` with its reason,
+    not as ``none`` (#3200); one older than the job's result is an earlier
+    attempt's."""
+    import os
+
+    from autoware_carla_scenario.gate.errored import CASE_ERRORED, write_case_errored
+
+    runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS, 4: _XS})
+    (runs / "1" / "Demo_result.json").unlink()
+    # An earlier run's result, older than the marker: not this case's.
+    write_case_errored(
+        runs / "3", overrides=["seed=4"], exit_code=1, attempts=1, reason="late"
+    )
+    stale = runs / "3" / "Demo_result.json"
+    os.utime(stale, ((runs / "3" / CASE_ERRORED).stat().st_mtime - 10,) * 2)
+    write_case_errored(
+        runs / "1",
+        overrides=["seed=2"],
+        exit_code=1,
+        attempts=1,
+        reason="RuntimeError: boom",
+    )
+    write_case_errored(
+        runs / "2", overrides=["seed=3"], exit_code=1, attempts=1, reason="old"
+    )
+    result = runs / "2" / "Demo_result.json"
+    marker = runs / "2" / CASE_ERRORED
+    os.utime(marker, (marker.stat().st_mtime - 10,) * 2)
+    os.utime(result, (marker.stat().st_mtime + 5,) * 2)
+    cases = load_runs(runs)
+    assert [(c.outcome, c.message) for c in cases] == [
+        ("pass", "arrived"),
+        ("error", "RuntimeError: boom"),
+        ("pass", "arrived"),
+        ("error", "late"),
+    ]
+    assert cases[3].conditions == {}
+    assert cases[3].trajectory is None
+
+
 def test_a_batch_is_read_from_its_summary(tmp_path: Path) -> None:
     batch = tmp_path / "batch"
     batch.mkdir()
@@ -296,6 +342,27 @@ def test_timing_actors_collisions_and_metrics_are_compared(tmp_path: Path) -> No
     assert report.failing() == [case]
 
 
+def test_a_yes_no_metric_is_compared(tmp_path: Path) -> None:
+    """The log writes collision_any and offroad as true/false (#3199)."""
+    sides: list[list[RunCase]] = []
+    for name, collided in (("a", False), ("b", True)):
+        runs = _multirun(tmp_path / name, {1: _XS})
+        log = runs / "0" / "Demo.trajectory.jsonl"
+        metric = {
+            "type": "metric",
+            "frame": 100,
+            "t": 0.0,
+            "values": {"collision_any": collided, "offroad": False},
+        }
+        log.write_text(log.read_text() + json.dumps(metric) + "\n")
+        sides.append(load_runs(runs))
+    (case,) = compare_runs(sides[0], sides[1]).cases
+    (metric_difference,) = case.differences
+    assert metric_difference.kind == "metric"
+    assert metric_difference.subject == "collision_any"
+    assert (metric_difference.base, metric_difference.candidate) == (0.0, 1.0)
+
+
 def test_a_case_run_by_one_side_only(tmp_path: Path) -> None:
     base = load_runs(_multirun(tmp_path / "a", {1: _XS, 2: _XS}))
     candidate = load_runs(_multirun(tmp_path / "b", {1: _XS, 3: _XS}))
@@ -408,6 +475,16 @@ def test_a_side_is_a_directory_or_a_revision(package_repo: Path) -> None:
     assert parse_side("candidate", str(package_repo)).revision is None
     with pytest.raises(SideError, match="no such directory"):
         parse_side("base", f"{package_repo}/missing@HEAD")
+    # A revision may hold an ``@`` of its own (#3200).
+    for revision in ("HEAD@{0}", "@{0}"):
+        side = parse_side("base", f"{package_repo}@{revision}")
+        assert (side.path, side.revision) == (package_repo, revision)
+    # And a directory too: the longest one wins, as before.
+    nested = package_repo / "a@b" / "pkg"
+    nested.mkdir(parents=True)
+    (package_repo / "a").mkdir()
+    side = parse_side("base", f"{package_repo}/a@b/pkg@HEAD")
+    assert (side.path, side.revision) == (nested, "HEAD")
 
 
 def test_a_revision_is_exported_without_touching_the_repository(

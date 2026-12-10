@@ -174,7 +174,9 @@ def read_trajectory(path: Path) -> Trajectory:
                 continue
             step = step_of(t)
             for name, value in values.items():
-                number = _number(value)
+                # A yes/no metric (collision_any, offroad, ...) is written
+                # true/false: it reads 1 while it holds and 0 while not (#3199).
+                number = float(value) if isinstance(value, bool) else _number(value)
                 if number is not None:
                     trajectory.metrics.setdefault(str(name), {})[step] = number
     return trajectory
