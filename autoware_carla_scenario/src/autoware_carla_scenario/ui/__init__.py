@@ -6,7 +6,10 @@ import argparse
 import os
 import signal
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import FrameType
+from typing import Any, Optional, Union
 
 from ..dotenv_file import run_dotenv_path
 from ..serve_cli import add_bind_arguments, warn_if_exposed
@@ -116,7 +119,12 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _hang_up_as_terminate() -> object:
+#: A signal's handler, as ``signal.getsignal()`` gives it (``None``: one not
+#: set from Python) and ``signal.signal()`` takes it (but ``None``).
+_Handler = Union[Callable[[int, Optional[FrameType]], Any], int, None]
+
+
+def _hang_up_as_terminate() -> _Handler:
     """Take a hang-up (the terminal closed, an ssh session dropped) as a
     SIGTERM, which uvicorn shuts the app down on, and the app's shutdown
     stops the run (#3227); returns the handler it replaces.
@@ -199,4 +207,4 @@ def main(argv: list[str] | None = None) -> None:
             runner.stop_run()
         finally:
             if hangup_handler is not None:
-                signal.signal(signal.SIGHUP, hangup_handler)  # type: ignore[arg-type]
+                signal.signal(signal.SIGHUP, hangup_handler)
