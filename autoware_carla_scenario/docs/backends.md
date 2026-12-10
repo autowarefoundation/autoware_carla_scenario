@@ -178,7 +178,7 @@ pulled or container started. A key that is absent or null takes its default.
 The settings every container backend shares:
 
 - `image` is a non-empty image name, and `gpus` `auto`, `all`, `none` or what
-  `docker run --gpus` takes (`device=N`, a count of 1 or more: `gpus: 0` is
+  `docker run --gpus` takes (`device=N`, a count of 1 to 1024: `gpus: 0` is
   refused, use `none`). `auto` is the GPU the preparer placed the backend on,
   and it places one only when it asks for GPU memory: with `gpu_memory_mb: 0`
   there is no placement, and `auto` passes `--gpus all`, every GPU, as `all`
@@ -189,11 +189,15 @@ The settings every container backend shares:
 - `startup_timeout_s` (and ARDY's `timeout_s`) is a finite number of seconds
   above 0;
 - `gpu_memory_mb` and `memory_mb` are whole numbers, not negative;
-- `docker_args` is a list (`[--shm-size=8g]`), never a string.
+- `docker_args` is a list (`[--shm-size=8g]`), never a string; its items are
+  text or numbers, not null (a bare `-`), a boolean, a list or a mapping.
 
 A mount's host path (ARDY's `hf_home`) has `~` expanded and a relative one
 taken from the working directory, so `hf_home: hf_cache` mounts
-`$PWD/hf_cache`, not a docker named volume called `hf_cache` (#2669).
+`$PWD/hf_cache`, not a docker named volume called `hf_cache` (#2669). A
+host path that holds a colon once resolved (`/data/run:2024/hf`) is bound
+with `--mount`, since `--volume` splits on colons, and made first when
+missing, as `--volume` would (#3260).
 
 ARDY's own settings: `model` and `hf_home` are non-empty text, and
 `acceleration` is `none`, `compile` or `trt`. A `false`, a number or `''` is

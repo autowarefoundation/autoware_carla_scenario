@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any, ClassVar, Mapping, Optional
 
 import pytest
+from omegaconf import OmegaConf
 
 from autoware_carla_scenario import SmartPedestrianControllerAction
 from autoware_carla_scenario.pedestrian.ardy import DEFAULT_IMAGE, ArdyBackend
@@ -605,6 +606,44 @@ class TestDockerBackend:
         with pytest.raises(ValueError, match=r"backends\.ardy\.gpus must be a count"):
             ArdyBackend.from_settings({"gpus": gpus, "gpu_memory_mb": 0})
 
+    @pytest.mark.parametrize(
+        "gpus",
+        [
+            1025,
+            "1025",
+            "count=10000000000",
+            '"0010000000000"',
+            pytest.param(10**5000, id="huge-int"),
+            pytest.param("9" * 5000, id="huge-text"),
+        ],
+    )
+    def test_a_gpu_count_past_any_host_is_refused_at_once(self, gpus: object) -> None:
+        """A count is listed GPU by GPU: 10**10 of them ran out of memory, and
+        one of thousands of digits failed str() and int() (#3262)."""
+        with pytest.raises(
+            ValueError, match=r"^backends\.ardy\.gpus must be a count of at most 1024"
+        ):
+            ArdyBackend.from_settings({"gpus": gpus})
+
+    def test_a_gpu_count_up_to_the_most_is_taken(self) -> None:
+        resources = ArdyBackend.from_settings({"gpus": 1024}).resources()
+        assert resources.gpus == tuple(range(1024))
+        assert ArdyBackend.from_settings({"gpus": "0002"}).resources().gpus == (0, 1)
+
+    @pytest.mark.parametrize(
+        "gpus",
+        [
+            pytest.param(-(10**5000), id="huge-int"),
+            pytest.param("-" + "9" * 5000, id="huge-text"),
+            "000",
+        ],
+    )
+    def test_a_long_count_below_one_is_refused(self, gpus: object) -> None:
+        with pytest.raises(
+            ValueError, match=r"^backends\.ardy\.gpus must be a count of 1 or more"
+        ):
+            ArdyBackend.from_settings({"gpus": gpus})
+
     @pytest.mark.parametrize("gpus", ["device=0,1", " device=1,2,1 ", "device=0,"])
     def test_a_device_list_outside_quotes_is_refused(self, gpus: str) -> None:
         """Docker reads ``device=0,1`` as ``device=0`` and a count ``1``, and
@@ -811,6 +850,38 @@ class TestDockerBackend:
         (run,) = [c for c in recorded.calls if c[1] == "run"]
         mount = run[run.index("--volume") + 1]
         assert mount == f"{os.path.realpath(tmp_path / 'hf_cache')}:/hf"
+        # --volume makes a missing directory itself (on the daemon's host).
+        assert not (tmp_path / "hf_cache").exists()
+
+    def test_a_mount_whose_path_holds_a_colon_is_a_bind_mount(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """#3260: ``hf_home: /data/run:2024/hf`` was cut at its first colon,
+        ``--volume /data/run:2024/hf:/hf``, which docker refuses."""
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        hf_home = tmp_path / "run:2024" / "hf"
+        _Answering.from_settings({"hf_home": str(hf_home), "gpus": "none"}).start()
+        (run,) = [c for c in recorded.calls if c[1] == "run"]
+        assert "--volume" not in run
+        mount = run[run.index("--mount") + 1]
+        assert mount == f"type=bind,source={os.path.realpath(hf_home)},target=/hf"
+        # --mount, unlike --volume, does not make a missing host directory.
+        assert hf_home.is_dir()
+
+    def test_a_colon_mount_that_cannot_be_made_names_the_backend(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        recorded = _Docker()
+        monkeypatch.setattr(docker_module.subprocess, "run", recorded)
+        (tmp_path / "run:2024").write_text("")  # A file where a directory goes.
+        hf_home = tmp_path / "run:2024" / "hf"
+        backend = _Answering.from_settings({"hf_home": str(hf_home), "gpus": "none"})
+        with pytest.raises(
+            docker_module.BackendError, match=r"cannot make .* to mount in the"
+        ):
+            backend.start()
+        assert not [c for c in recorded.calls if c[1] == "run"]
 
     def test_a_missing_image_is_pulled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         recorded = _Docker(image_present=False)
@@ -942,6 +1013,10 @@ class TestDockerSettingsAreChecked:
             ("docker_args", "--shm-size=8g", "must be a list"),
             ("docker_args", {"a": 1}, "must be a list"),
             ("docker_args", [["--shm-size", "8g"]], "must be a list of strings"),
+            # Each reached docker as the word None or True before #3261.
+            ("docker_args", ["--shm-size=8g", None], "must be a list of strings"),
+            ("docker_args", [True], "must be a list of strings"),
+            ("docker_args", [b"--shm-size=8g"], "must be a list of strings"),
             ("startup_timeout_s", -1, "must be finite and above 0"),
             ("startup_timeout_s", 0, "must be finite and above 0"),
             ("startup_timeout_s", float("nan"), "must be finite and above 0"),
@@ -980,6 +1055,14 @@ class TestDockerSettingsAreChecked:
     ) -> None:
         with pytest.raises(ValueError, match=rf"^backends\.ardy\.{key} {message}"):
             ArdyBackend.from_settings({key: value})
+
+    def test_a_nested_list_from_the_config_is_refused(self) -> None:
+        # Hydra hands lists over as ListConfig, not list (#3261).
+        settings = OmegaConf.create({"docker_args": [["--shm-size", "8g"]]})
+        with pytest.raises(
+            ValueError, match=r"^backends\.ardy\.docker_args must be a list of strings"
+        ):
+            docker_module.string_list("backends.ardy.docker_args", settings.docker_args)
 
     def test_the_shipped_and_documented_settings_are_taken(self) -> None:
         backend = ArdyBackend.from_settings(
