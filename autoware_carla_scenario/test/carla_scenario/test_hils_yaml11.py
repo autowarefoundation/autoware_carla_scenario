@@ -158,6 +158,9 @@ def test_reading_matches_master_for_what_yaml_resolves(text: str) -> None:
         ("1E3", "1.0e+3"),
         ("-2e-1", "-2.0e-1"),
         (".5e3", ".5e+3"),
+        ("-.5e3", "-0.5e+3"),
+        ("+.5e-3", "+0.5e-3"),
+        ("1.e3", "1.e+3"),
     ],
 )
 def test_an_exponent_yaml_11_reads_as_text_is_named(text: str, spelling: str) -> None:

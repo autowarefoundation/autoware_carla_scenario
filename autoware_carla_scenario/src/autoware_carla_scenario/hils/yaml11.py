@@ -47,6 +47,9 @@ def yaml11_reading(tag: str, text: str) -> Optional[str]:
         mantissa, exponent = re.split("[eE]", text)
         if "." not in mantissa:
             mantissa += ".0"
+        elif mantissa[:1] in "+-" and mantissa[1:2] == ".":
+            # YAML 1.1 takes a leading dot unsigned only: -0.5e+3.
+            mantissa = mantissa[0] + "0" + mantissa[1:]
         if exponent[0] not in "+-":
             exponent = "+" + exponent
         return f"text, not a number; write {mantissa}e{exponent}"
