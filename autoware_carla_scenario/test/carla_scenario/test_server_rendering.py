@@ -17,11 +17,14 @@ from autoware_carla_scenario import CarlaServerManager
 from autoware_carla_scenario import server as server_module
 from autoware_carla_scenario.server import (
     BACKEND_MINI_CARLA,
+    RAY_TRACING_CVAR,
     carla_user_engine_ini,
     quality_level_args,
     set_system_setting,
-    write_ray_tracing_setting,
+    write_engine_settings,
 )
+
+_OFF = {RAY_TRACING_CVAR: "0"}
 
 
 def _shipped(overrides: list[str]) -> Any:
@@ -92,10 +95,12 @@ def test_a_file_without_the_section_gets_it_appended() -> None:
 
 def test_writing_the_setting_creates_and_updates_the_file(tmp_path: Path) -> None:
     ini = tmp_path / "Saved" / "Engine.ini"
-    assert write_ray_tracing_setting(False, ini) == ini
+    assert write_engine_settings(_OFF, ini) == ini
     assert ini.read_text() == "[SystemSettings]\nr.RayTracing=0\n"
-    write_ray_tracing_setting(True, ini)
-    assert ini.read_text() == "[SystemSettings]\nr.RayTracing=1\n"
+    write_engine_settings({RAY_TRACING_CVAR: "1", "r.Streaming.PoolSize": "1000"}, ini)
+    assert ini.read_text() == (
+        "[SystemSettings]\nr.RayTracing=1\nr.Streaming.PoolSize=1000\n"
+    )
     # No temporary file is left beside it.
     assert [p.name for p in ini.parent.iterdir()] == ["Engine.ini"]
 
@@ -140,7 +145,7 @@ def _launch(
 def test_ray_tracing_off_is_written_before_carla_is_launched(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    manager = CarlaServerManager(reuse_if_running=False, ray_tracing=False)
+    manager = CarlaServerManager(reuse_if_running=False, engine_settings=_OFF)
     assert _launch(monkeypatch, tmp_path, manager) == [True]
     assert carla_user_engine_ini().read_text() == ("[SystemSettings]\nr.RayTracing=0\n")
 
@@ -156,7 +161,7 @@ def test_mini_carla_is_not_given_the_setting(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     manager = CarlaServerManager(
-        reuse_if_running=False, ray_tracing=False, backend=BACKEND_MINI_CARLA
+        reuse_if_running=False, engine_settings=_OFF, backend=BACKEND_MINI_CARLA
     )
     monkeypatch.setattr(
         CarlaServerManager, "_launch_command", lambda self, exe: [str(exe)]
@@ -171,7 +176,7 @@ def test_a_reused_server_is_not_given_the_setting(
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(CarlaServerManager, "_ping", lambda self: True)
     monkeypatch.setattr(CarlaServerManager, "_check_client_matches", lambda self: None)
-    manager = CarlaServerManager(ray_tracing=False)
+    manager = CarlaServerManager(engine_settings=_OFF)
     manager.start()
     assert manager.reused
     assert not carla_user_engine_ini().exists()
@@ -199,7 +204,7 @@ def test_the_shipped_config_leaves_both_to_carla() -> None:
 
     cfg = _shipped([])
     run.check_run_config(cfg)
-    assert run.server_ray_tracing(cfg) is None
+    assert run.server_engine_settings(cfg) == {}
     assert run.server_extra_args(cfg) == []
 
 
@@ -214,7 +219,10 @@ def test_the_settings_reach_the_server() -> None:
         ]
     )
     run.check_run_config(cfg)
-    assert run.server_ray_tracing(cfg) is False
+    assert run.server_engine_settings(cfg) == {"r.RayTracing": "0"}
+    assert run.server_engine_settings(_shipped(["server.ray_tracing=true"])) == {
+        "r.RayTracing": "1"
+    }
     assert run.server_extra_args(cfg) == [
         "-ExecCmds=carla.Weather.FogDensityScale 0.01",
         "-quality-level=Low",

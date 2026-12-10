@@ -120,11 +120,9 @@ class ServerConfig:
     #: the LiDARs' fog; *None* keeps the server's own (docs/driver_interface.md).
     fog_density_scale: float | None = None
 
-    #: Whether a CARLA the run starts renders with ray tracing: ``false``
-    #: writes ``r.RayTracing=0`` into CARLA's user ``Engine.ini`` before the
-    #: launch (``true``: ``1``), where it stays for later launches; *None*
-    #: leaves the file alone (CARLA 1.0's own: on).  Off saves about 1.8 GB of
-    #: GPU memory, which an 8 GB GPU needs to reload a map (docs/usage.md).
+    #: Whether a CARLA the run starts renders with ray tracing, written into
+    #: CARLA's user ``Engine.ini``; *None* leaves it as it is (docs/usage.md,
+    #: "Run CARLA on a GPU with 8 GB of Memory").
     ray_tracing: bool | None = None
 
     #: CARLA's rendering quality for a server the run starts

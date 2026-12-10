@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Generator, List, Optional, Union
+from typing import TYPE_CHECKING, Callable, Generator, List, Mapping, Optional, Union
 
 from .scenario_runner import ScenarioRunner, _run_file_stem, check_max_tick_rate
 from .conditions import ScenarioResult
@@ -227,7 +227,7 @@ class ScenarioQueue:
         stack_logs_by_stem: bool = False,
         server_backend: str = BACKEND_CARLA,
         mini_carla_maps_dir: Optional[str] = None,
-        server_ray_tracing: Optional[bool] = None,
+        server_engine_settings: Optional[Mapping[str, str]] = None,
     ) -> None:
         """Create a scenario queue.
 
@@ -358,11 +358,9 @@ class ScenarioQueue:
                 *overwrite_xodr* changes nothing.
             mini_carla_maps_dir: With mini-carla, a directory of more
                 ``<Name>.xodr`` maps it offers.
-            server_ray_tracing: Whether the queue's own CARLA renders with
-                ray tracing (``server.ray_tracing``): ``False`` or ``True``
-                is written into CARLA's user ``Engine.ini`` before it is
-                launched; ``None`` leaves it as it is
-                (:class:`CarlaServerManager`'s *ray_tracing*).
+            server_engine_settings: ``[SystemSettings]`` console variables
+                the queue's own CARLA starts with (:class:`CarlaServerManager`'s
+                *engine_settings*).
 
         Raises:
             ValueError: *cooldown_max_retries* or *reload_every* is negative,
@@ -439,7 +437,7 @@ class ScenarioQueue:
                 extra_args=server_extra_args,
                 backend=server_backend,
                 mini_carla_maps_dir=mini_carla_maps_dir,
-                ray_tracing=server_ray_tracing,
+                engine_settings=server_engine_settings,
             )
             self._owns_server = True
         if mini_carla_xodr is not None and map_name is not None:

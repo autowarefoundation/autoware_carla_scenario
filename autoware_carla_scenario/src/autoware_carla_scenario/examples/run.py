@@ -168,7 +168,7 @@ from autoware_carla_scenario.carla_release import (
 from autoware_carla_scenario.server import (
     BACKEND_CARLA,
     BACKENDS,
-    QUALITY_LEVELS,
+    RAY_TRACING_CVAR,
     fog_density_scale_args,
     quality_level_args,
 )
@@ -1605,7 +1605,7 @@ def run_scenario_with_queue(
     map_pack: MapPack | None = None,
     server_backend: str = "carla",
     mini_carla_maps_dir: str | None = None,
-    server_ray_tracing: bool | None = None,
+    server_engine_settings: dict[str, str] | None = None,
 ) -> ScenarioResult:
     """Run a single pre-built scenario using :class:`ScenarioQueue`.
 
@@ -1628,8 +1628,8 @@ def run_scenario_with_queue(
     (:func:`build_map_pack`).  *server_backend* and *mini_carla_maps_dir* are
     the simulator the queue launches (``server.backend``,
     :func:`server_backend`; docs/mini_carla.md).
-    *server_ray_tracing* is whether a CARLA the queue launches renders with
-    ray tracing (``server.ray_tracing``, :func:`server_ray_tracing`).
+    *server_engine_settings* are the console variables a CARLA the queue
+    launches starts with (:func:`server_engine_settings`).
 
     This is the extracted orchestration logic that was previously embedded
     inside :func:`run_scenario`.  Downstream projects can use this to execute
@@ -1670,7 +1670,7 @@ def run_scenario_with_queue(
         map_pack=map_pack,
         server_backend=server_backend,
         mini_carla_maps_dir=mini_carla_maps_dir,
-        server_ray_tracing=server_ray_tracing,
+        server_engine_settings=server_engine_settings,
     )
     queue.add(scenario, case=case, file_stem=file_stem)
     with queue:
@@ -1839,42 +1839,39 @@ def server_ray_tracing(cfg: DictConfig) -> bool | None:
         ValueError: naming the key, when it is not a boolean.
     """
     value = (cfg.get("server") or {}).get("ray_tracing")
-    if value is None:
-        return None
-    if not isinstance(value, bool):
-        raise ValueError(
-            f"server.ray_tracing must be true, false or null (got {shown(value)})"
-        )
-    return value
+    if value is None or isinstance(value, bool):
+        return value
+    raise ValueError(
+        f"server.ray_tracing must be true, false or null (got {shown(value)})"
+    )
 
 
-def _quality_level(cfg: DictConfig) -> str | None:
-    """``server.quality_level``, checked: one of ``QUALITY_LEVELS`` (``Low``,
-    ``Epic``), or *None* (absent or null) to keep CARLA's own (``Epic``).
-
-    Raises:
-        ValueError: naming the key, for any other value.
-    """
-    value = (cfg.get("server") or {}).get("quality_level")
-    if value is None:
-        return None
-    if not isinstance(value, str) or value not in QUALITY_LEVELS:
-        raise ValueError(
-            f"server.quality_level must be one of {', '.join(QUALITY_LEVELS)} "
-            f"or null (got {shown(value)})"
-        )
-    return value
+def server_engine_settings(cfg: DictConfig) -> dict[str, str]:
+    """The console variables a server the run starts starts with, from
+    ``server`` (``server.ray_tracing``; docs/usage.md)."""
+    ray_tracing = server_ray_tracing(cfg)
+    if ray_tracing is None:
+        return {}
+    return {RAY_TRACING_CVAR: "1" if ray_tracing else "0"}
 
 
 def server_extra_args(cfg: DictConfig) -> list[str]:
-    """The arguments a server the run starts is started with, from ``server``."""
+    """The arguments a server the run starts is started with, from ``server``.
+
+    Raises:
+        ValueError: naming the key, for a ``fog_density_scale`` or a
+            ``quality_level`` that is out of range.
+    """
     args: list[str] = []
     scale = _fog_density_scale(cfg)
     if scale is not None:
         args.extend(fog_density_scale_args(scale))
-    level = _quality_level(cfg)
+    level = (cfg.get("server") or {}).get("quality_level")
     if level is not None:
-        args.extend(quality_level_args(level))
+        try:
+            args.extend(quality_level_args(level))
+        except ValueError as exc:
+            raise ValueError(f"server.{exc}") from None
     return args
 
 
@@ -2847,7 +2844,7 @@ def _batch_queue(
         map_pack=build_map_pack(first_cfg, map_paths),
         server_backend=server_backend(first_cfg),
         mini_carla_maps_dir=_mini_carla_maps_dir(first_cfg),
-        server_ray_tracing=server_ray_tracing(first_cfg),
+        server_engine_settings=server_engine_settings(first_cfg),
         # The tasks of a SLURM batch write into one directory, each counting
         # its stacks from 0: a case's stem tells their logs apart (#2247).
         stack_logs_by_stem=True,
@@ -2948,7 +2945,7 @@ def _check_batch_queue_settings(cfg: DictConfig) -> None:
     # server.quality_level.
     server_extra_args(cfg)
     server_backend(cfg)
-    server_ray_tracing(cfg)
+    server_engine_settings(cfg)
     _mini_carla_maps_dir(cfg)
     build_traffic_backend(cfg)
     launcher = build_autoware_launcher(cfg)
@@ -4975,7 +4972,7 @@ def _run_scenario(
         map_pack=build_map_pack(cfg, map_paths),
         server_backend=server_backend(cfg),
         mini_carla_maps_dir=_mini_carla_maps_dir(cfg),
-        server_ray_tracing=server_ray_tracing(cfg),
+        server_engine_settings=server_engine_settings(cfg),
     )
 
     status = "PASSED" if result.passed else "FAILED"
