@@ -541,8 +541,7 @@ def _client_timeout(value: Any, where: str) -> float:
     seconds = _seconds(value, where)
     if seconds > _CLIENT_TIMEOUT_MAX_S:
         raise HilsConfigError(
-            f"{where}: must be at most {_CLIENT_TIMEOUT_MAX_S:g} seconds "
-            "(the CARLA client's limit), "
+            f"{where}: must be at most 1e9 seconds (the CARLA client's limit), "
             f"got {_shown(value)}"
         )
     return seconds
