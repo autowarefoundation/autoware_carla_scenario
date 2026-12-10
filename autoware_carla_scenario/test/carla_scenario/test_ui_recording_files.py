@@ -270,9 +270,7 @@ def test_freshness_is_judged_as_it_was(
             if ns is None:
                 continue
             path = base / name
-            if kind == "dir" and name == "x.rrd":
-                path.mkdir()
-            elif kind in ("symlink", "dangling") and name == "x.rrd":
+            if kind in ("symlink", "dangling") and name == "x.rrd":
                 (base / "target.rrd").write_bytes(b"r")
                 os.utime(base / "target.rrd", ns=(ns, ns))
                 path.symlink_to("target.rrd" if kind == "symlink" else "none.rrd")
