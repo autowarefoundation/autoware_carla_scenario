@@ -237,6 +237,107 @@ def test_a_t4_scene_with_a_short_annotation_column_is_refused(
         load_recording(bad)
 
 
+@pytest.mark.parametrize(
+    "offsets",
+    [
+        [0, 5, 2, 3, 4],
+        [-1, 1, 2, 3, 4],
+        [0, 2, 1, 3, 4],
+        # Each step up once subtracted, as np.diff does, wrapped past int64.
+        [0, 2**63 - 1, -(2**63), -(2**62), 4],
+    ],
+    ids=["past the count", "negative", "decreasing", "wrapping past int64"],
+)
+def test_a_t4_scene_with_bad_offsets_is_refused(
+    tmp_path: Path, offsets: list[int]
+) -> None:
+    """Not an IndexError, nor an object read on another row: a negative
+    offset indexed from the end, a decreasing pair moved objects (#3282)."""
+    from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
+    from autoware_carla_scenario.t4_scene.convert import _array
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        CAR,
+        *[
+            _tick(100 + i, _state(1, 0.5 * i, 0.0), _state(2, 5.0 + i, 1.0))
+            for i in range(8)
+        ],
+    )
+    path, _ = write_t4_scene(log, tmp_path / "out", with_map=False)
+    scene = t4_scene_pb2.T4Scene.FromString(path.read_bytes())
+    written = np.frombuffer(scene.annotations.box_offsets.data, dtype="<i8")
+    assert written.tolist() == [0, 1, 2, 3, 4]  # four rows, an object each
+    scene.annotations.box_offsets.CopyFrom(_array(np.array(offsets, np.int64), "i8"))
+    bad = tmp_path / "bad.t4scene.pb"
+    bad.write_bytes(scene.SerializeToString())
+    with pytest.raises(ValueError, match="offsets must start at 0 and not decrease"):
+        load_recording(bad)
+
+
+@pytest.mark.parametrize(
+    ("table", "rows", "message"),
+    [
+        ("category", [{"token": "c0"}], r"category\.json: row 'c0': KeyError: 'name'"),
+        (
+            "instance",
+            [{"category_token": "c0"}],
+            r"instance\.json: row None: KeyError: 'token'",
+        ),
+        (
+            "sample",
+            [{"token": "s0", "timestamp": None}],
+            r"sample\.json: row 's0': TypeError: ",
+        ),
+        ("sample", [{"timestamp": 0}], r"sample\.json: row None: KeyError: 'token'"),
+        # json reads Infinity: int() of it overflows.
+        (
+            "sample",
+            [{"token": "s0", "timestamp": math.inf}],
+            r"sample\.json: row 's0': OverflowError",
+        ),
+        (
+            "sample_annotation",
+            [{"token": "a0", "sample_token": ["s0"], "instance_token": "i0"}],
+            r"sample_annotation 'a0': .*unhashable",
+        ),
+        (
+            "instance",
+            [{"token": "i0", "category_token": ["c0"]}],
+            r"sample_annotation 'a0': .*unhashable",
+        ),
+    ],
+)
+def test_a_t4_dataset_table_missing_a_field_is_refused_naming_it(
+    tmp_path: Path, table: str, rows: list[dict[str, Any]], message: str
+) -> None:
+    """A ValueError naming the table, as for a sample_annotation, not a bare
+    KeyError or TypeError (#3283)."""
+    tables = {
+        "sample": [{"token": "s0", "timestamp": 1_000_000}],
+        "instance": [{"token": "i0", "category_token": "c0"}],
+        "category": [{"token": "c0", "name": "car"}],
+        "sample_annotation": [
+            {
+                "token": "a0",
+                "sample_token": "s0",
+                "instance_token": "i0",
+                "translation": [0.0, 0.0, 0.0],
+                "size": [1.8, 4.0, 1.5],
+                "rotation": [1.0, 0.0, 0.0, 0.0],
+            }
+        ],
+    }
+    tables[table] = rows
+    annotation = tmp_path / "Run.t4" / "annotation"
+    annotation.mkdir(parents=True)
+    for name, content in tables.items():
+        (annotation / f"{name}.json").write_text(json.dumps(content))
+    with pytest.raises(ValueError, match=message):
+        load_recording(tmp_path / "Run.t4")
+
+
 # -- where a track is ------------------------------------------------------------
 
 

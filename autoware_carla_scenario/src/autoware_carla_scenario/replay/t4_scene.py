@@ -176,6 +176,11 @@ def _read_group(
         raise ValueError(f"{source}: {name}.dimensions must be [{count}, 3]")
     if int(offsets[-1]) != count:
         raise ValueError(f"{source}: {name}'s offsets end at {int(offsets[-1])}")
+    # With the end at *count*, this bounds every index: a list takes a
+    # negative one, and a decreasing pair moves objects to another row (#3282).
+    # Compared, not subtracted: np.diff wraps around past int64.
+    if int(offsets[0]) != 0 or bool(np.any(offsets[1:] < offsets[:-1])):
+        raise ValueError(f"{source}: {name}'s offsets must start at 0 and not decrease")
     position_mask = np.ma.getmaskarray(positions).any(axis=1)
     centres = np.ma.getdata(positions).astype(np.float64) @ rotation.T + translation
     for row in range(len(grid_s)):

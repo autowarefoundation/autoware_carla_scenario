@@ -30,7 +30,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
-from .checks import check_non_negative, check_positive
+from .checks import check_non_negative, check_number, check_positive
 from .collision import trajectories_intersect
 from .command import AdversarialCommand
 from .geometry import AgentFootprint, PredictedState
@@ -55,7 +55,7 @@ ACCEPT = "accept"
 
 def _check_probability(name: str, value: float) -> None:
     """Refuse *value* for the field *name* unless it is in [0, 1]."""
-    if not (0.0 <= value <= 1.0):  # NaN fails it too
+    if not (0.0 <= check_number(name, value) <= 1.0):  # NaN fails it too
         raise ValueError(f"{name} must be in [0, 1], not {value}")
 
 

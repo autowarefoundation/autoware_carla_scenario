@@ -15,8 +15,9 @@ import yaml
 
 from ..authoring.persistence import load_yaml
 from ..t4_scene.grid import stem_collision, trajectory_logs
+from ..value_text import shown
 from .convert import CURRENT_INDEX, FUTURE_STEPS, write_rollout
-from .ids import _checked_object_ids
+from .ids import _INT32_MAX, _checked_object_ids
 from .pack import (
     HEADING_TOLERANCE_RAD,
     POSITION_TOLERANCE_M,
@@ -46,12 +47,15 @@ def _check_counts(
     parser: argparse.ArgumentParser, counts: tuple[tuple[str, Optional[int], int], ...]
 ) -> None:
     """Refuse each ``(flag, value, minimum)`` of *counts* whose value is
-    below its minimum (``None``, not given, is let through), naming the
-    flag: the functions behind them refuse it too, but naming their
-    parameters, and ``export`` once per log (#2265)."""
+    below its minimum or past an int32 (``None``, not given, is let through),
+    naming the flag: the functions behind them refuse it too, but naming
+    their parameters, and ``export`` once per log (#2265, #3279)."""
     for flag, value, minimum in counts:
-        if value is not None and value < minimum:
-            parser.error(f"{flag} must be a whole number >= {minimum}, not {value!r}")
+        if value is not None and not minimum <= value <= _INT32_MAX:
+            parser.error(
+                f"{flag} must be a whole number from {minimum} to {_INT32_MAX}, "
+                f"not {shown(value)}"
+            )
 
 
 def _export(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
