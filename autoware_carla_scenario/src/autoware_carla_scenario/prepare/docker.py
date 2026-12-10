@@ -239,6 +239,14 @@ def read_docker_settings(
     if gpus_value is None:
         gpus_value = "auto"
     if isinstance(gpus_value, int) and not isinstance(gpus_value, bool):
+        if gpus_value > _MAX_GPU_COUNT:
+            # Refused before str(), which fails on one of thousands of digits.
+            raise ValueError(_too_many_gpus(backend, gpus_value))
+        if gpus_value < 1:
+            raise ValueError(
+                f"{setting_key(backend, 'gpus')} must be a count of 1 or more, "
+                f"got {shown(gpus_value)}; none is gpus: none"
+            )
         gpus_value = str(gpus_value)  # A count, as docker run --gpus takes.
     if not isinstance(gpus_value, str) or not gpus_value.strip():
         raise ValueError(
@@ -252,6 +260,8 @@ def read_docker_settings(
             f"{setting_key(backend, 'gpus')} must be a count of 1 or more, "
             f"got {gpus_value!r}; none is gpus: none"
         )
+    if _gpu_request(gpus_value)[0] == _TOO_MANY:
+        raise ValueError(_too_many_gpus(backend, gpus_value))
     if _gpu_request(gpus_value)[0] == _UNQUOTED_LIST:
         raise ValueError(_unquoted_gpus(backend, gpus_value))
     pull = settings.get("pull")
@@ -358,6 +368,8 @@ class DockerBackend:
                 f"{setting_key(self.name, 'gpus')} must be a count of 1 or more, "
                 f"got {settings.gpus!r}; none is gpus: none"
             )
+        if kind == _TOO_MANY:
+            raise ValueError(_too_many_gpus(self.name, settings.gpus))
         if kind == _UNQUOTED_LIST:
             raise ValueError(_unquoted_gpus(self.name, settings.gpus))
         if kind == _DEVICES:
@@ -721,8 +733,23 @@ _AUTO = "auto"
 _ALL = "all"
 _DEVICES = "devices"
 _BAD_COUNT = "bad count"
+_TOO_MANY = "too many"
 _UNQUOTED_LIST = "unquoted list"
 _UNCHECKED = "unchecked"
+
+
+#: The most GPUs a ``gpus`` count may ask for: more than any host has.  A
+#: count is listed GPU by GPU, so a larger one (a typo, a device id) ran the
+#: check out of memory (#3262).
+_MAX_GPU_COUNT = 1024
+
+
+def _too_many_gpus(backend: str, gpus: Any) -> str:
+    """The error for a ``gpus`` count above :data:`_MAX_GPU_COUNT`."""
+    return (
+        f"{setting_key(backend, 'gpus')} must be a count of at most "
+        f"{_MAX_GPU_COUNT}, got {shown(gpus)}"
+    )
 
 
 def _whole(text: str) -> bool:
@@ -739,7 +766,8 @@ def _gpu_request(gpus: str) -> tuple[str, list[int]]:
     '"device=0,1"'`` takes it) are those indices; a count *N* (``N`` or
     ``count=N``) the first *N*, as docker hands ``--gpus N`` the GPUs ``0``
     to ``N-1``, and ``count=all`` every one.  A count below 1 is
-    :data:`_BAD_COUNT`; a list of devices not in quotes (``device=0,1``) is
+    :data:`_BAD_COUNT`, one above :data:`_MAX_GPU_COUNT` :data:`_TOO_MANY`;
+    a list of devices not in quotes (``device=0,1``) is
     :data:`_UNQUOTED_LIST`: docker reads its comma as the end of an option,
     takes ``device=0`` and a count ``1``, and refuses the two together
     (#2539).  Anything else (a UUID, other ``--gpus`` options) is
@@ -759,9 +787,14 @@ def _gpu_request(gpus: str) -> tuple[str, list[int]]:
         if text == _ALL:
             return _ALL, devices
     if _whole(text):
-        count = int(text)
-        if count < 1:
+        if text.startswith("-") or text.strip("0") == "":
             return _BAD_COUNT, devices
+        # Read by its length first: int() refuses a number of more digits
+        # than sys.get_int_max_str_digits().
+        digits = text.lstrip("0")
+        if len(digits) > len(str(_MAX_GPU_COUNT)) or int(digits) > _MAX_GPU_COUNT:
+            return _TOO_MANY, devices
+        count = int(digits)
         for index in range(count):
             devices.append(index)
         return _DEVICES, devices

@@ -178,7 +178,7 @@ pulled or container started. A key that is absent or null takes its default.
 The settings every container backend shares:
 
 - `image` is a non-empty image name, and `gpus` `auto`, `all`, `none` or what
-  `docker run --gpus` takes (`device=N`, a count of 1 or more: `gpus: 0` is
+  `docker run --gpus` takes (`device=N`, a count of 1 to 1024: `gpus: 0` is
   refused, use `none`). `auto` is the GPU the preparer placed the backend on,
   and it places one only when it asks for GPU memory: with `gpu_memory_mb: 0`
   there is no placement, and `auto` passes `--gpus all`, every GPU, as `all`
