@@ -1806,3 +1806,93 @@ class TestASameApproachPathForkingOffTheEgos:
         pose = RouteCrossingPose(junction=0, approach="same", turn=turn, origin="cross")
         with pytest.raises(ValueError, match="does not cross"):
             resolve_route_pose(pose, frame)
+
+
+# ---------------------------------------------------------------------------
+# A lane segment turning past half a turn (#3216)
+# ---------------------------------------------------------------------------
+
+
+def _loop_ramp(sweep_deg: float, pieces: int) -> tuple[Any, Any]:
+    """A one-way lane on a 30 m circle, *sweep_deg* round it (anticlockwise
+    for a positive sweep), cut into *pieces* lanelets one after another."""
+    from lanelet2.core import (
+        AttributeMap,
+        Lanelet,
+        LaneletMap,
+        LineString3d,
+        Point3d,
+    )
+
+    ids = iter(range(10_000, 10**6))
+    steps = 24
+    lanelet_map = LaneletMap()
+
+    def bound(radius: float, a0: float, a1: float) -> Any:
+        points = [
+            Point3d(
+                next(ids),
+                radius * math.cos(a0 + (a1 - a0) * i / steps),
+                radius * math.sin(a0 + (a1 - a0) * i / steps),
+                0.0,
+            )
+            for i in range(steps + 1)
+        ]
+        return LineString3d(next(ids), points)
+
+    inner, outer = 30.0 - 1.75, 30.0 + 1.75
+    left, right = (inner, outer) if sweep_deg > 0 else (outer, inner)
+    edges = [math.radians(-90.0 + sweep_deg * k / pieces) for k in range(pieces + 1)]
+    lefts = [bound(left, a0, a1) for a0, a1 in zip(edges, edges[1:])]
+    rights = [bound(right, a0, a1) for a0, a1 in zip(edges, edges[1:])]
+    for k in range(1, pieces):  # neighbours share their end points
+        lefts[k][0] = lefts[k - 1][-1]
+        rights[k][0] = rights[k - 1][-1]
+    for k, (lb, rb) in enumerate(zip(lefts, rights)):
+        lanelet_map.add(
+            Lanelet(
+                k + 1,
+                lb,
+                rb,
+                AttributeMap(
+                    {
+                        "type": "lanelet",
+                        "subtype": "road",
+                        "location": "urban",
+                        "one_way": "yes",
+                    }
+                ),
+            )
+        )
+    return lanelet_map, rm.routing_graph(lanelet_map)
+
+
+@pytest.mark.parametrize("pieces", [1, 3])
+@pytest.mark.parametrize(
+    ("sweep_deg", "shape"),
+    [
+        (90.0, "curved_left"),
+        (190.0, "curved_left"),
+        (270.0, "curved_left"),
+        (300.0, "curved_left"),
+        (-190.0, "curved_right"),
+        (-270.0, "curved_right"),
+    ],
+)
+def test_a_lane_turning_past_half_a_turn_keeps_its_side(
+    sweep_deg: float, shape: str, pieces: int
+) -> None:
+    """A loop ramp turning 270 deg left is curved left -- its net heading
+    change is +270 deg, not the -90 deg its end headings differ by."""
+    road = _loop_ramp(sweep_deg, pieces)
+    found = {
+        candidate: len(
+            _find(road, segments=[_lane(shape=candidate, length={"max": 1000})])
+        )
+        for candidate in ("straight", "curved_left", "curved_right")
+    }
+    assert found == {
+        "straight": 0,
+        "curved_left": int(shape == "curved_left"),
+        "curved_right": int(shape == "curved_right"),
+    }
