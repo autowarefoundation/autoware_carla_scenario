@@ -4535,11 +4535,18 @@ gap.</p>
 before either is spawned. CARLA gives a blueprint no size: <code>vehicle_bumpers</code>
 reads the bounding box of a vehicle of the blueprint already in the world
 when there is one, and otherwise spawns one high above the map (higher again
-if that spawn is refused), reads its bounding box and destroys it before the
-world ticks again -- once per blueprint per process. The vehicle-ahead
-measures do not count a vehicle that far above the ego. The NPC is then spawned once, where the gap reads right, rather
-than spawned, measured and moved -- a move that would race its initial
-speed and the first tick.</p>
+if that spawn is refused), reads its bounding box and destroys it straight
+away. The vehicle-ahead measures do not count the probe, by its role name or
+by its height. CARLA's client may not know a vehicle the world has not ticked
+since it was spawned, so when the first <code>destroy()</code> does nothing, <code>vehicle_bumpers</code>
+ticks the world once -- its own <code>world.tick()</code> in synchronous mode, a wait
+for the server's tick otherwise -- and destroys the probe then: a caller that
+does not own the ticking must allow for that one tick. The size is measured
+once per world and blueprint (<code>world.id</code>, the blueprint id), not once per
+process: another server or map is measured afresh. A probe it still cannot
+destroy is reported as a <code>RuntimeError</code> and left in the world. The NPC is then
+spawned once, where the gap reads right, rather than spawned, measured and
+moved -- a move that would race its initial speed and the first tick.</p>
 <p>Which to use:</p>
 <table>
 <thead>
@@ -5861,7 +5868,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 00:13:36 UTC"><span class="timeago" datetime="2026-12-10T00:13:36+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 00:13:36 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 22:06:36 UTC"><span class="timeago" datetime="2026-12-10T22:06:36+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 22:06:36 UTC">2026-12-10</span>
   </span>
 
     
