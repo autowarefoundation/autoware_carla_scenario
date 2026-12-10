@@ -605,9 +605,13 @@ def _resolve_directory(
     """:func:`resolve_directory`, letting an ``OSError`` escape."""
     path = Path(directory).expanduser().absolute()
     if ".." in path.parts:
-        # absolute() keeps ``..``, which then named the map ``..`` (#3273);
-        # resolved, as the file system reads it, for a name of its own.
-        path = path.resolve()
+        # absolute() keeps ``..``, which then named the map ``..`` (#3273).
+        # What ``..`` climbs to is resolved, as the kernel reads it (the
+        # parent of a link's target); what follows it is kept as written, so
+        # a named .osm's own link is still told from its directory.
+        parts = path.parts
+        last = len(parts) - 1 - parts[::-1].index("..")
+        path = Path(*parts[: last + 1]).resolve().joinpath(*parts[last + 1 :])
     named = ""
     if path.suffix.lower() == ".osm":
         # A file named outright is the one meant; falling back to another

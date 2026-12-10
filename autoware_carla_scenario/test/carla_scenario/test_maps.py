@@ -2081,7 +2081,7 @@ class TestResolveDirectory:
         assert resolved.xodr_path is None
         assert resolved.commit == "" and not resolved.provisioned
 
-    @pytest.mark.parametrize("spelling", ["..", "../", "../../TownL", "./../."])
+    @pytest.mark.parametrize("spelling", ["..", "../", "../../TownL", "../sub/.."])
     def test_a_directory_named_through_dot_dot_is_named_as_itself(
         self,
         local_map: Path,
@@ -2099,6 +2099,42 @@ class TestResolveDirectory:
         assert resolved.lanelet2_path == local_map.resolve() / "lanelet2_map.osm"
         assert resolved.derived.name.startswith("townl-")
         assert resolved.derived == resolve_directory(local_map, cache=cache).derived
+
+    def test_a_named_osm_through_dot_dot_keeps_its_own_link(
+        self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only what ``..`` climbs to is resolved: the named map's link to a
+        version beside it does not move the map to that version's directory
+        (#3273)."""
+        versions = local_map / "versions"
+        versions.mkdir()
+        (local_map / "lanelet2_map.osm").rename(versions / "v3.osm")
+        (local_map / "lanelet2_map.osm").symlink_to(Path("versions") / "v3.osm")
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        resolved = resolve_directory("../lanelet2_map.osm", cache=cache)
+        assert resolved.name == "TownL"
+        assert resolved.projector_info_path == (
+            local_map.resolve() / "map_projector_info.yaml"
+        )
+
+    def test_a_named_osm_linked_out_through_dot_dot_is_still_refused(
+        self,
+        local_map: Path,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        (outside / "outside.osm").write_text("<osm/>")
+        (local_map / "linked.osm").symlink_to(outside / "outside.osm")
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        with pytest.raises(MapResolutionError, match="is a link out of"):
+            resolve_directory("../linked.osm", cache=cache)
 
     def test_runs_no_git_command(
         self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
