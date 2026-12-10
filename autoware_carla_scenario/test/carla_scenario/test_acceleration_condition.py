@@ -45,6 +45,20 @@ def _world(*actors: MagicMock) -> MagicMock:
 
 
 class TestLongitudinalComponent:
+    def test_a_direction_given_by_name_measures_that_component(self) -> None:
+        """As text, "LONGITUDINAL" measured the lateral component (#3292)."""
+        condition = AccelerationCondition(
+            entity_name="Ego",
+            value=-3.0,
+            rule=ComparisonRule.LESS_THAN,
+            direction="LONGITUDINAL",  # type: ignore[arg-type]
+            label="harsh_braking",
+        )
+        world = _world(_actor("Ego", (-6.0, 0.0, 0.0), heading=(1.0, 0.0)))
+        result = condition.check(world, 1.0)
+        assert result is not None
+        assert result.passed
+
     def test_braking_is_negative_along_the_entity_heading(self) -> None:
         """A car facing +x and decelerating reports a negative longitudinal value."""
         condition = AccelerationCondition(

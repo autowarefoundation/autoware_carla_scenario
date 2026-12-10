@@ -6,6 +6,7 @@ from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ...kinematics import AbsoluteAcceleration, Vector3
 from ...kinematics.walker_motion import WalkerVelocities, is_walker
 from ..base import ScenarioResult, find_actor_by_role_name
@@ -93,7 +94,9 @@ class AccelerationCondition(CompositionCondition):
         self._comparison = ScalarComparisonRule(
             field="acceleration", rule=rule, value=value, tolerance=tolerance
         )
-        self._direction = direction
+        # A name as text matched no member and measured the lateral
+        # component (#3292).
+        self._direction = enum_setting("direction", AccelerationDirection, direction)
         # A walker's velocity, measured from where it stood when last checked,
         # and the acceleration differentiated from it (#2271).
         self._velocities = WalkerVelocities()

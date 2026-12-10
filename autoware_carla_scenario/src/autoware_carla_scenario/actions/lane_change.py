@@ -12,6 +12,7 @@ from ..conditions.lane_change_settled import LaneChangeSettledCondition
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..traffic import LaneChangeDirection
 from ..entity_role import EntityRole
+from ..enum_settings import enum_setting
 from ..control_domain import ControlDomain
 from .base import BaseAction, TickTiming
 
@@ -159,7 +160,7 @@ class LaneChangeAction(BaseAction):
             until=until,
         )
         self._entity_name = str(entity_name)
-        self._direction = direction
+        self._direction = enum_setting("direction", LaneChangeDirection, direction)
         self._start_after_m = start_after_m
         self._lane_change_length_m = lane_change_length_m
         # Whether the vehicle has settled, asked as a run ends: one its
