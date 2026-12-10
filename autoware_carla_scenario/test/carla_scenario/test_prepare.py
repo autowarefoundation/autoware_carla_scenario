@@ -811,6 +811,8 @@ class TestDockerBackend:
         (run,) = [c for c in recorded.calls if c[1] == "run"]
         mount = run[run.index("--volume") + 1]
         assert mount == f"{os.path.realpath(tmp_path / 'hf_cache')}:/hf"
+        # --volume makes a missing directory itself (on the daemon's host).
+        assert not (tmp_path / "hf_cache").exists()
 
     def test_a_mount_whose_path_holds_a_colon_is_a_bind_mount(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
