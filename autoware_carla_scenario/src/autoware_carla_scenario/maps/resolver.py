@@ -614,10 +614,12 @@ def _resolve_directory(
         parts = path.parts
         last = len(parts) - 1 - parts[::-1].index("..")
         try:
-            climbed = Path(*parts[: last + 1]).resolve()
-        except RuntimeError:
-            # A symlink loop (Python < 3.13): left as written, so it is
-            # reported as a directory that does not exist, as before.
+            climbed = Path(*parts[: last + 1]).resolve(strict=True)
+        except (OSError, RuntimeError):
+            # A missing directory before ``..`` (a typo), or a symlink loop
+            # (RuntimeError before Python 3.13): left as written, so it is
+            # reported as a directory that does not exist, as before, rather
+            # than climbed past.
             pass
         else:
             path = climbed.joinpath(*parts[last + 1 :])

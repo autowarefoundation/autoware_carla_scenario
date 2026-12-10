@@ -2149,8 +2149,15 @@ class TestResolveDirectory:
         """resolve() raises RuntimeError on a loop before Python 3.13."""
         (tmp_path / "loop").symlink_to("loop")
         monkeypatch.chdir(tmp_path)
-        with pytest.raises(MapResolutionError):
+        with pytest.raises(MapResolutionError, match="does not exist"):
             resolve_directory(spelling, cache=cache)
+
+    def test_a_typo_before_dot_dot_is_not_climbed_past(
+        self, local_map: Path, cache: GitMapCache
+    ) -> None:
+        """``TownL/nonexist/..`` is what the kernel refuses, not ``TownL``."""
+        with pytest.raises(MapResolutionError, match="does not exist"):
+            resolve_directory(local_map / "nonexist" / "..", cache=cache)
 
     def test_runs_no_git_command(
         self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
