@@ -76,7 +76,8 @@ def _replace_stale_entry(tmp: Path, target: Path) -> None:
     Under a lock, as several processes may find the same stale entry: one
     moves it aside and puts its conversion there; the others then find the
     scenario in place and keep it. A complete entry is never moved aside: it
-    is published only by a plain rename onto no entry, or under this lock.
+    is published only by a plain rename onto no entry (which may land while
+    the stale one is moved aside: then it is kept), or under this lock.
     """
     with open(target.parent / f".{target.name}.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file is closed
@@ -88,7 +89,13 @@ def _replace_stale_entry(tmp: Path, target: Path) -> None:
         try:
             with contextlib.suppress(FileNotFoundError):
                 os.rename(target, stale / target.name)
-            os.rename(tmp, target)
+            try:
+                os.rename(tmp, target)
+            except OSError:
+                # A conversion that never found the stale entry put its own
+                # there, by a plain rename, while it was moved aside.
+                if not (target / MAP_FILE).is_file():
+                    raise
         finally:
             shutil.rmtree(stale, ignore_errors=True)
 
