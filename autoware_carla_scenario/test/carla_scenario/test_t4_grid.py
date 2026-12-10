@@ -292,3 +292,17 @@ def test_checked_max_distance_keeps_a_positive_distance_and_none() -> None:
     assert isinstance(checked_max_distance(5), float)
     assert LiveT4Scene(1, max_distance_m=None).max_distance_m is None
     assert LiveT4Scene(1, max_distance_m=30.0).max_distance_m == 30.0
+
+
+def test_a_huge_integer_setting_is_refused_naming_it() -> None:
+    """An int too large for a float is refused as a ValueError naming the
+    setting, not a bare OverflowError (#3210)."""
+    from autoware_carla_scenario.t4_scene.frames import checked_rear_axle_offset
+
+    huge = 10**400
+    with pytest.raises(ValueError, match=r"^t4scene\.step_s must be"):
+        checked_step(huge, "t4scene.step_s")
+    with pytest.raises(ValueError, match=r"^t4scene\.max_distance_m must be"):
+        checked_max_distance(huge, "t4scene.max_distance_m")
+    with pytest.raises(ValueError, match=r"^t4scene\.rear_axle_offset_m must be"):
+        checked_rear_axle_offset(huge, "t4scene.rear_axle_offset_m")
