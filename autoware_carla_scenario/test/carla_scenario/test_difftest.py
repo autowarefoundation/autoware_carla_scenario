@@ -191,8 +191,14 @@ def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
 
     from autoware_carla_scenario.gate.errored import CASE_ERRORED, write_case_errored
 
-    runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS})
+    runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS, 4: _XS})
     (runs / "1" / "Demo_result.json").unlink()
+    # An earlier run's result, older than the marker: not this case's.
+    write_case_errored(
+        runs / "3", overrides=["seed=4"], exit_code=1, attempts=1, reason="late"
+    )
+    stale = runs / "3" / "Demo_result.json"
+    os.utime(stale, ((runs / "3" / CASE_ERRORED).stat().st_mtime - 10,) * 2)
     write_case_errored(
         runs / "1",
         overrides=["seed=2"],
@@ -212,7 +218,10 @@ def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
         ("pass", "arrived"),
         ("error", "RuntimeError: boom"),
         ("pass", "arrived"),
+        ("error", "late"),
     ]
+    assert cases[3].conditions == {}
+    assert cases[3].trajectory is None
 
 
 def test_a_batch_is_read_from_its_summary(tmp_path: Path) -> None:
@@ -470,6 +479,12 @@ def test_a_side_is_a_directory_or_a_revision(package_repo: Path) -> None:
     for revision in ("HEAD@{0}", "@{0}"):
         side = parse_side("base", f"{package_repo}@{revision}")
         assert (side.path, side.revision) == (package_repo, revision)
+    # And a directory too: the longest one wins, as before.
+    nested = package_repo / "a@b" / "pkg"
+    nested.mkdir(parents=True)
+    (package_repo / "a").mkdir()
+    side = parse_side("base", f"{package_repo}/a@b/pkg@HEAD")
+    assert (side.path, side.revision) == (nested, "HEAD")
 
 
 def test_a_revision_is_exported_without_touching_the_repository(

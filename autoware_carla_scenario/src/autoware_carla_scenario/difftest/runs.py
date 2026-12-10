@@ -199,16 +199,27 @@ def _result_case(
     key: str,
     job: Path | None = None,
 ) -> RunCase:
+    errored, reason = _given_up(job, files) if job is not None else (False, "")
+    if errored:
+        # What the job directory holds besides the marker is an earlier
+        # run's: none of it is this case's.
+        return RunCase(
+            key=key,
+            label=label,
+            outcome=outcome_of(True, None),
+            message=reason,
+            elapsed_seconds=None,
+            overrides=overrides,
+        )
     result = _read_json(files.result) if files is not None else None
     if not isinstance(result, dict):
         result = {}
     passed = _passed(result.get("passed"))
-    errored, reason = _given_up(job, files) if job is not None else (False, "")
     return RunCase(
         key=key,
         label=label,
-        outcome=outcome_of(errored, passed),
-        message=str(result.get("message") or reason),
+        outcome=outcome_of(False, passed),
+        message=str(result.get("message") or ""),
         elapsed_seconds=_seconds(result.get("elapsed_seconds")),
         overrides=overrides,
         conditions=_conditions(result.get("condition_statuses")),
