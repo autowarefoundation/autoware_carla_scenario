@@ -495,6 +495,21 @@ def test_the_run_command_selects_mini_carla(tmp_path: Path) -> None:
     assert f"hydra.sweep.dir={tmp_path}" in command
 
 
+@pytest.mark.parametrize("name", ["dt (fork)", "runs,v2", "bob's", "a=b", "x y"])
+def test_the_runs_directory_reaches_hydra_as_it_is(tmp_path: Path, name: str) -> None:
+    # A `--workdir` Hydra's override grammar would misread (#3237).
+    from hydra.core.override_parser.overrides_parser import OverridesParser
+
+    runs = tmp_path / name / "main" / "runs"
+    command = run_command([], runs)
+    dirs = [arg for arg in command if arg.startswith("hydra.")]
+    parsed = OverridesParser.create().parse_overrides(dirs)
+    assert [(o.key_or_group, o.value()) for o in parsed] == [
+        ("hydra.sweep.dir", str(runs)),
+        ("hydra.run.dir", str(runs)),
+    ]
+
+
 def _git(directory: Path, *args: str) -> None:
     subprocess.run(
         [

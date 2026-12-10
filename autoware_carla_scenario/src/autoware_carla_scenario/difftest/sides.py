@@ -36,6 +36,9 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
+# The quoting the viewer's run requests use for their overrides.
+from ..ui.slurm_options import _quote
+
 __all__ = [
     "MINI_CARLA_OVERRIDE",
     "RUN_MODULE",
@@ -181,8 +184,10 @@ def run_command(overrides: list[str], runs: Path) -> list[str]:
         "--multirun",
         *overrides,
         MINI_CARLA_OVERRIDE,
-        f"hydra.sweep.dir={runs}",
-        f"hydra.run.dir={runs}",
+        # Quoted when it is not a plain path: a `--workdir` holding
+        # `(`, `,`, `'` or `=` would otherwise be misread by Hydra (#3237).
+        f"hydra.sweep.dir={_quote(str(runs))}",
+        f"hydra.run.dir={_quote(str(runs))}",
     ]
 
 
