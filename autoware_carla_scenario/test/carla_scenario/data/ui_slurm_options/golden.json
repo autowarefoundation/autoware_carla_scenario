@@ -130,6 +130,7 @@
   },
   "env-bad-name": "ValueError: '1BAD' is not an environment variable name",
   "env-bad-name-mapping": "ValueError: 'a-b' is not an environment variable name",
+  "env-bool": "ValueError: env E must be text, got True",
   "env-dollar": {
    "fields": {
     "array_parallelism": null,
@@ -153,7 +154,7 @@
   },
   "env-empty-name": "ValueError: '' is not an environment variable name",
   "env-interpolation": "ValueError: env X='${HOME}': no ${...} -- the value is exported as written, not expanded (set it in a setup line, e.g. export NAME=$HOME/x, or set launcher.env in a config)",
-  "env-interpolation-list": "ValueError: env X=['${x}']: no ${...} -- the value is exported as written, not expanded (set it in a setup line, e.g. export NAME=$HOME/x, or set launcher.env in a config)",
+  "env-interpolation-list": "ValueError: env X must be text, got ['${x}']",
   "env-interpolation-mapping": "ValueError: env X='a${oc.env:HOME}': no ${...} -- the value is exported as written, not expanded (set it in a setup line, e.g. export NAME=$HOME/x, or set launcher.env in a config)",
   "env-mapping": {
    "fields": {
@@ -162,8 +163,7 @@
     "env": {
      "A": "1",
      "B": "x y",
-     "C": "5",
-     "D": "None"
+     "C": "5"
     },
     "gres": null,
     "mem": null,
@@ -178,10 +178,12 @@
     "launcher=slurm",
     "++launcher.env.A='1'",
     "++launcher.env.B='x y'",
-    "++launcher.env.C='5'",
-    "++launcher.env.D=None"
+    "++launcher.env.C='5'"
    ]
   },
+  "env-not-mapping": "ValueError: env must be NAME=value lines or a mapping, not 5",
+  "env-not-pairs": "ValueError: env must be NAME=value lines or a mapping, not [1]",
+  "env-null": "ValueError: env D must be text, got None",
   "env-pairs": {
    "fields": {
     "array_parallelism": null,

@@ -383,6 +383,20 @@ def test_a_batch_s_session_page_is_as_before(
     )
 
 
+def test_a_batch_under_a_linked_outputs_has_its_session_page(tmp_path: Path) -> None:
+    """outputs/ a link, as session_dir() takes it (#3203)."""
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "2026-01-01" / "10-00-00").mkdir(parents=True)
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "outputs").symlink_to(elsewhere)
+    batch_dir = str(base / "outputs" / "2026-01-01" / "10-00-00")
+    assert (
+        case_paths.batch_session_url(batch_dir, base)
+        == "/session/batch/2026-01-01/10-00-00"
+    )
+
+
 def test_a_component_with_a_trailing_newline_is_unsafe() -> None:
     """``$`` matched before a final newline (#2414)."""
     assert case_paths._safe("10-00-00")

@@ -396,7 +396,8 @@ def _seconds(value: Any, name: str) -> float:
         )
     try:
         seconds = float(value)
-    except ValueError:
+    except (OverflowError, ValueError):
+        # A whole number past the float range overflows (#3203).
         seconds = math.nan
     if not math.isfinite(seconds) or seconds < 0:
         raise ValueError(
