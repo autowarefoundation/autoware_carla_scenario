@@ -52,6 +52,7 @@ from ..driver.control import (
 )
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
+from ..driver.planning_output import planning_output_to_local
 from ..ego_plan import ego_plan_markers
 from ..ego_route import EgoRoute
 from ..utils.powertrain import ChaosPowertrain
@@ -961,7 +962,19 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             query_us,
             renderer_data,
         )
-        self._plan = outcome.trajectory
+        plan = outcome.trajectory
+        if outcome.planning_output:
+            plan = planning_output_to_local(
+                outcome.planning_output,
+                scene_anchor_ns=scene_anchor_ns,
+                time_now_us=self._sim_time_us,
+                anchor=observation.pose,
+            )
+        elif self._config.carla_protocol and self._config.output_mode == "trajectory":
+            # A policy without enough history can withhold its plan. Match the
+            # anchor-only trajectory the legacy wire returns in that case.
+            plan = Trajectory([self._sim_time_us], [observation.pose])
+        self._plan = plan
         self._control_output = None
         if self._config.output_mode == "control" and outcome.control_output is not None:
             target = outcome.control_output
@@ -980,9 +993,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     f"the current T4Scene anchor {scene_anchor_ns} ns"
                 )
             self._control_output = target
-        if self._lateral is not None and len(outcome.trajectory):
+        if self._lateral is not None and len(plan):
             self._lateral.submit(
-                outcome.trajectory,
+                plan,
                 self._sim_time_us,
                 observation.pose,
                 observation.speed_mps,
@@ -1006,7 +1019,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 if value is not None:
                     debug_scalars[f"control.{key}"] = value
         self._plan_markers = ego_plan_markers(
-            outcome.trajectory,
+            plan,
             self._sim_time_us,
             self._drive_count,
             policy_name=outcome.policy_name,
@@ -1085,7 +1098,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         sweeps = self._lidar_sweeps(observation.pose)
         scene = self._t4_scene(sweeps)
         anchor_ns = None
-        if self._config.output_mode == "control" and scene is not None:
+        if self._config.uses_carla_protocol and scene is not None:
             # ACS just built the unmasked int64 timestamp column. Use its
             # current row before serialization rather than decode the payload.
             start = 8 * scene.current_index

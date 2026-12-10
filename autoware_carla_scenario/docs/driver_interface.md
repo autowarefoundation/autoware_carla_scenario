@@ -310,27 +310,28 @@ The policy is sent the lens as alpasim's `FthetaCameraParam`, in place of the
 pinhole. The CARLA camera is still made with `image_width`, `image_height` and
 `fov`: what the renderer reads to know which of its cameras it is.
 
-### Driving with T4Scene control outputs
+### Driving with T4Scene outputs
 
-By default (`driver.output_mode=trajectory`), the policy returns a trajectory
-and the framework tracks it. With `driver.output_mode=control`, the policy
-instead supplies an official T4Scene `ControlOutput` serialized into
-`DriveResult.control_output`. Both processes need a version of
-`carla-driver-interface` that supports this field. The client gets the output
-from `CarlaVehicleService` immediately after `drive()`, requires it to belong to
-the same drive, and applies it at that simulation tick. Observations and live
-T4Scenes (`driver.t4_scene=true`) are unchanged. ROS 2 and Autoware do not run.
+`driver.carla_protocol=true` selects `CarlaVehicleService.drive_carla`, an
+RPC that returns planning and control outputs, turn indicators and the
+termination flag in one reply. Both sides need a version of
+`carla-driver-interface` with this RPC. The default trajectory mode uses
+alpasim's legacy trajectory API unless the CARLA protocol is selected.
 
-The command must contain a timestamp on the policy's Scene clock, the front
-tyre angle in radians (positive left) and signed longitudinal speed in m/s
-(positive forward). When ACS sends a live T4Scene, the timestamp must match
-that Scene's anchor. If live T4Scenes are enabled but no Scene is produced,
-an active case cannot apply the command. When the feature is disabled, ACS
-uses the RPC request time for freshness. It never compares the output's Scene
-timestamp with the egodriver clock, whose origin may differ. ACS flips the
-steering sign and holds the target between policy steps. The policy can leave
-its trajectory empty. The framework's trajectory follower and Autoware MPC
-do not run in this mode.
+With `driver.output_mode=trajectory` and the CARLA protocol selected, enable
+`driver.t4_scene=true`. The policy serializes a T4Scene `PlanningOutput` into
+`DriveResult.planning_output`. ACS takes candidate zero and places the future
+poses relative to the observed ego pose at the Scene anchor. The existing
+trajectory follower then tracks them.
+
+`driver.output_mode=control` selects the CARLA protocol automatically. The
+policy serializes its T4Scene `ControlOutput` into `DriveResult.control_output`;
+it can also include the reference plan for logging. The command contains its
+Scene timestamp, target tyre angle in radians (positive left) and signed
+longitudinal speed in m/s (positive forward). When live T4Scenes are enabled,
+the output must match the Scene anchor. ACS flips the steering sign and
+holds the target between policy steps. CARLA's Ackermann controller applies
+the targets directly.
 
 CARLA's Ackermann controller, not ACS, tracks the target speed. It uses the
 absolute value of the optional steering rate to limit rotation (otherwise the

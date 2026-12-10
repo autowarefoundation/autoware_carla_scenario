@@ -1,7 +1,7 @@
 syntax = "proto3";
 package t4scene.protobuf;
 
-import "common.proto";
+import "t4_scene/protobuf/common.proto";
 
 message BoxObjects {
   NumericArray positions = 1; // float64 [N,3], metres, Frame/Scene axes.

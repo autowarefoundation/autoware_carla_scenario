@@ -4,7 +4,7 @@ The trajectory log (``{stem}.trajectory.jsonl``, docs/trajectory_log.md) holds
 every vehicle, walker and traffic light of the run, tick by tick, in CARLA's
 world frame.  This module reads it back -- no CARLA, no run -- and writes it as
 a T4Scene, the Protobuf exchange contract of tier4/T4Scene
-(``t4_scene.proto``, commit ``217d8c6``): the ego's poses and motion, every other
+(vendored T4Scene v1.0.0): the ego's poses and motion, every other
 road user near it as a box, and the lights' states on the lanelets they
 govern, on one uniform time grid, in Autoware's ``map`` frame, with the
 Lanelet2 map the run was on as a separate ``MapResource``.  With the map, the

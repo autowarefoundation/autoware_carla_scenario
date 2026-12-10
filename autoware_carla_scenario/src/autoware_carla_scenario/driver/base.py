@@ -601,6 +601,14 @@ class DriverClientConfig:
     output_mode: str = "trajectory"
     """Track the policy's trajectory, or apply its T4Scene control output directly."""
 
+    carla_protocol: bool = False
+    """Use the single CARLA decision RPC for a T4Scene trajectory policy."""
+
+    @property
+    def uses_carla_protocol(self) -> bool:
+        """Control mode always uses the CARLA decision RPC."""
+        return self.carla_protocol or self.output_mode == "control"
+
     def __post_init__(self) -> None:
         # First: the checks below compare the numbers.
         self._check_types()
@@ -649,6 +657,14 @@ class DriverClientConfig:
             raise ValueError(
                 "driver.t4_scene rides in renderer_data and references its map in "
                 "the map set: it needs driver.send_renderer_data and driver.map_dir"
+            )
+        if (
+            self.carla_protocol
+            and self.output_mode == "trajectory"
+            and not self.t4_scene
+        ):
+            raise ValueError(
+                "driver.carla_protocol in trajectory mode requires driver.t4_scene"
             )
         if self.t4_scene_goal not in ("scenario", "road_ahead"):
             raise ValueError(
@@ -704,6 +720,11 @@ class DriverClientConfig:
         )
         object.__setattr__(
             self, "t4_scene", check_flag("driver.t4_scene", self.t4_scene)
+        )
+        object.__setattr__(
+            self,
+            "carla_protocol",
+            check_flag("driver.carla_protocol", self.carla_protocol),
         )
         # Not coerced: a null address would be dialled as "None", or fail
         # naming no key (#2228).  Left out, it is the default.
@@ -936,6 +957,8 @@ class DriveOutcome:
             0 leaves the indicators as they are.
         control_output: The synchronous T4Scene command in control mode, or
             ``None`` if the policy did not give one.
+        planning_output: The serialized T4Scene plan from the CARLA RPC, in
+            its ego frame until the runtime binds it to the observed pose.
     """
 
     trajectory: Trajectory
@@ -946,6 +969,7 @@ class DriveOutcome:
     debug_scalars: Dict[str, float] = field(default_factory=dict)
     turn_indicator: int = 0
     control_output: Optional[ControlOutput] = None
+    planning_output: bytes = b""
 
 
 class BaseEgoDriverClient(ABC):

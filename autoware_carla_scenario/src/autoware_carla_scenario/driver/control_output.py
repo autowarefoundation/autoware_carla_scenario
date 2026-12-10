@@ -46,7 +46,7 @@ class ControlOutput:
     @classmethod
     def from_bytes(cls, payload: bytes) -> ControlOutput:
         """Decode the official T4Scene wire message, checking required presence."""
-        from ._proto import control_output_pb2  # noqa: PLC0415
+        from ..t4_scene._proto import control_output_pb2  # noqa: PLC0415
 
         try:
             message = control_output_pb2.ControlOutput.FromString(payload)

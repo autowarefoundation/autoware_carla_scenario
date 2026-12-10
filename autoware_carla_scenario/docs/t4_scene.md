@@ -2,9 +2,9 @@
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
 the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
-(`t4_scene.proto`, commit
-[`217d8c6`](https://github.com/tier4/T4Scene/commit/217d8c699b3b9c40855cd3abadd4dc09c06a927f)), which its `t4scene` package decodes into
-a `T4Scene` -- the scene a planner, a training pipeline or an evaluation tool
+([`v1.0.0`](https://github.com/tier4/T4Scene/releases/tag/v1.0.0)),
+which its `t4scene` package decodes into a `T4Scene` -- the scene a planner,
+a training pipeline or an evaluation tool
 works on. It
 is not the [T4 dataset](t4_dataset.md), the nuScenes-style directory of
 sensor data `t4.enabled` writes during a run: a T4Scene is written from the
@@ -265,8 +265,8 @@ its `MapResourceStore.register` verifies it.
 ## Reading it with T4Scene
 
 The `t4scene` package (with its `maps` extra for the map) reads both files.
-It is not on PyPI; install it from the commit the contract was copied from
-(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@217d8c699b3b9c40855cd3abadd4dc09c06a927f"`):
+Install it from the corresponding release
+(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0"`):
 
 ```python
 from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2
@@ -284,12 +284,7 @@ frame = scene.current_frame  # the row at current_index
 
 ## The contract
 
-`proto/t4scene/` holds tier4/T4Scene's `t4scene/proto/t4_scene.proto` and the
-files it imports, `common.proto` and `objects.proto`, at commit `217d8c6`,
-copied byte for byte (Apache-2.0, its `LICENSE` beside them); their Python
-modules are generated into
-`t4_scene/_proto/` by `scripts/compile_protos.py` ([proto/README.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md)).
-Their descriptors keep T4Scene's names (`t4_scene.proto`, ...) and package,
-`t4scene.protobuf`, so the `t4scene` package's bindings and these load into
-one process. When T4Scene changes its contract, copy the files again from
-that revision and regenerate.
+`proto/t4scene/t4_scene/protobuf/` holds the vendored exchange schemas.
+`scripts/compile_protos.py` generates `t4_scene/_proto/` with the official
+descriptor names so the bindings can load alongside the T4Scene SDK.
+See [Protobuf definitions](../proto/README.md) for source revisions.

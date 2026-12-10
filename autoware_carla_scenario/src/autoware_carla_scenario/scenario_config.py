@@ -630,6 +630,9 @@ class DriverConfig:
     #: Ackermann controller. The default keeps the existing trajectory follower.
     output_mode: str = "trajectory"
 
+    #: Use the single CARLA decision RPC for a T4Scene trajectory policy.
+    carla_protocol: bool = False
+
     #: Per-RPC deadline in seconds.
     timeout_s: float = 60.0
 

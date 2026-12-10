@@ -1,4 +1,4 @@
-"""The T4Scene command decoder and its synchronous egodriver transport."""
+"""The T4Scene command decoder and CARLA decision transport."""
 
 from __future__ import annotations
 
@@ -7,7 +7,12 @@ from types import SimpleNamespace
 
 import grpc
 import pytest
-from carla_driver_interface.driver import BaseDriver, DriveContext, DriveResult
+from carla_driver_interface.driver import (
+    BaseDriver,
+    DriveContext,
+    DriveResult,
+    TurnIndicator,
+)
 from carla_driver_interface.protocol import (
     add_CarlaVehicleServiceServicer_to_server,
     add_EgodriverServiceServicer_to_server,
@@ -16,9 +21,9 @@ from carla_driver_interface.protocol import (
 from carla_driver_interface.service import EgodriverServicer
 
 from autoware_carla_scenario.driver import DriverClientConfig, EgoDriverGrpcClient
-from autoware_carla_scenario.driver._proto import control_output_pb2
 from autoware_carla_scenario.driver.control_output import ControlOutput
 from autoware_carla_scenario.driver.geometry import Trajectory
+from autoware_carla_scenario.t4_scene._proto import control_output_pb2
 
 _MESSAGE = control_output_pb2.ControlOutput(
     timestamp_ns=8_000_000_000, steering_tire_angle_rad=0.21, velocity_mps=-4.3
@@ -71,44 +76,53 @@ def test_an_older_cdi_can_still_connect_in_trajectory_mode(
 ) -> None:
     monkeypatch.setattr(
         carla_driver_pb2,
-        "VehicleCommand",
-        SimpleNamespace(DESCRIPTOR=SimpleNamespace(fields_by_name={})),
+        "DESCRIPTOR",
+        SimpleNamespace(
+            services_by_name={
+                "CarlaVehicleService": SimpleNamespace(methods_by_name={})
+            }
+        ),
     )
     EgoDriverGrpcClient(DriverClientConfig())
-    with pytest.raises(ValueError, match="carla-driver-interface.*VehicleCommand"):
+    with pytest.raises(ValueError, match="carla-driver-interface.*drive_carla"):
         EgoDriverGrpcClient(DriverClientConfig(output_mode="control"))
 
 
-class _EmptyPolicy(BaseDriver):
+class _DecisionPolicy(BaseDriver):
     name = "control_test"
 
     def drive(self, ctx: DriveContext) -> DriveResult:
-        return DriveResult(trajectory_in_rig=Trajectory.empty())
+        assert ctx.time_now_us == 100_000
+        result = DriveResult(
+            trajectory_in_rig=Trajectory.empty(),
+            turn_indicator=TurnIndicator.ENABLE_LEFT,
+            terminate_session=True,
+            debug_scalars={"confidence": 0.5},
+        )
+        # Only used when the installed CDI exposes the new RPC.
+        setattr(result, "planning_output", b"serialized plan")
+        setattr(result, "control_output", _MESSAGE.SerializeToString())
+        return result
 
 
-class _CommandService(EgodriverServicer):
-    def __init__(self, command_time: int) -> None:
-        super().__init__(_EmptyPolicy())
-        self.command_time = command_time
+class _NativeOnlyDecisions(EgodriverServicer):
+    def drive(self, request, context):  # type: ignore[no-untyped-def]
+        pytest.fail("a native policy step must not call the legacy Drive endpoint")
 
     def get_vehicle_command(self, request, context):  # type: ignore[no-untyped-def]
-        command = carla_driver_pb2.VehicleCommand(time_now_us=self.command_time)
-        # The trajectory mode is also supported by installed CDI releases
-        # before this field was introduced.
-        setattr(command, "control_output", _MESSAGE.SerializeToString())
-        return command
+        pytest.fail("a native policy step must not fetch a second command")
 
 
 @pytest.mark.skipif(
-    "control_output" not in carla_driver_pb2.VehicleCommand.DESCRIPTOR.fields_by_name,
-    reason="requires carla-driver-interface with control_output",
+    "drive_carla"
+    not in carla_driver_pb2.DESCRIPTOR.services_by_name[
+        "CarlaVehicleService"
+    ].methods_by_name,
+    reason="requires carla-driver-interface with drive_carla",
 )
-@pytest.mark.parametrize("command_time", [100_000, 150_000])
-def test_control_uses_the_current_rpc_clock_not_the_scene_clock(
-    command_time: int,
-) -> None:
+def test_carla_policy_step_fetches_one_reply_on_the_request_clock() -> None:
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
-    service = _CommandService(command_time)
+    service = _NativeOnlyDecisions(_DecisionPolicy())
     add_EgodriverServiceServicer_to_server(service, server)
     add_CarlaVehicleServiceServicer_to_server(service, server)
     port = server.add_insecure_port("127.0.0.1:0")
@@ -120,12 +134,13 @@ def test_control_uses_the_current_rpc_clock_not_the_scene_clock(
     )
     try:
         client.start_session("control-session", "Town10HD_Opt")
-        if command_time == 100_000:
-            outcome = client.drive(100_000, 200_000)
-            assert outcome.control_output == ControlOutput(8_000_000_000, 0.21, -4.3)
-        else:
-            with pytest.raises(RuntimeError, match="stale VehicleCommand"):
-                client.drive(100_000, 200_000)
+        outcome = client.drive(100_000, 200_000)
+        assert outcome.control_output == ControlOutput(8_000_000_000, 0.21, -4.3)
+        assert outcome.planning_output == b"serialized plan"
+        assert outcome.turn_indicator == TurnIndicator.ENABLE_LEFT
+        assert outcome.terminate_session
+        assert outcome.policy_name == "control_test"
+        assert outcome.debug_scalars == {"confidence": 0.5}
     finally:
         client.close_session()
-        server.stop(grace=None)
+        server.stop(grace=None).wait()

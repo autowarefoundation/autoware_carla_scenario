@@ -1,0 +1,37 @@
+syntax = "proto3";
+package t4scene.protobuf;
+
+import "t4_scene/protobuf/common.proto";
+
+message PlanningOutputMetadata {
+  string scene_id = 1; // Required. Matches T4Scene.scene_metadata.scene_id.
+  OutputProducer producer = 2;
+}
+
+// Planning results for one Scene. Module timestamps are unique within this batch.
+message PlanningOutputs {
+  PlanningOutputMetadata meta = 1; // Required for every batch, including an empty one.
+  repeated PlanningOutput outputs = 2;
+}
+
+// Trajectories in vehicle axes at the plan reference time.
+message PlanningOutput {
+  // Positive pose spacing in ns. Pose n is at origin + (n + 1) * interval_ns,
+  // which must fit int64. The first pose is one interval after the origin.
+  int64 interval_ns = 1;
+  // float64 [K,N,3], K >= 1 candidates of N >= 1 poses, finite, no masked elements.
+  // Each pose is x, y in metres and yaw in radians, in the vehicle axes of the
+  // ego pose at the trajectory origin (x forward, y left). Slicing the Scene
+  // or moving its axes preserves these values.
+  // Candidate 0 is the plan the planner selects.
+  NumericArray poses = 2;
+  // Optional float64 [K], finite, no masked elements. A higher score is
+  // preferred. The scale belongs to the producer.
+  NumericArray scores = 3;
+  // Optional turn-indicator decision for this plan, with the values of
+  // EgoSequence.turn_indicators: unknown=0, disabled=1, left=2, right=3, hazard=4.
+  // Absent means the planner made no decision, which differs from disabled.
+  optional int64 turn_indicator = 4;
+  // Required trajectory origin on the recording clock. Zero is valid.
+  optional int64 timestamp_ns = 5;
+}

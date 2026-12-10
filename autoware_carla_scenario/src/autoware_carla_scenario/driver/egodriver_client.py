@@ -97,14 +97,15 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         channel: Optional[grpc.Channel] = None,
     ) -> None:
         super().__init__(config)
+        vehicle_service = carla_driver_pb2.DESCRIPTOR.services_by_name[
+            "CarlaVehicleService"
+        ]
         if (
-            config.output_mode == "control"
-            and "control_output"
-            not in carla_driver_pb2.VehicleCommand.DESCRIPTOR.fields_by_name
+            config.uses_carla_protocol
+            and "drive_carla" not in vehicle_service.methods_by_name
         ):
             raise ValueError(
-                "driver.output_mode=control needs a carla-driver-interface version "
-                "whose VehicleCommand carries control_output"
+                "the CARLA protocol requires carla-driver-interface with drive_carla"
             )
         self._owns_channel = channel is None
         self._channel: Optional[grpc.Channel] = channel
@@ -379,15 +380,16 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             asked right after) and whatever diagnostics it chose to surface.
         """
         stub = self._require_session()
-        response = stub.drive(
-            egodriver_pb2.DriveRequest(
-                session_uuid=self._session_uuid,
-                time_now_us=time_now_us,
-                time_query_us=time_query_us,
-                renderer_data=renderer_data,
-            ),
-            timeout=self._config.timeout_s,
+        request = egodriver_pb2.DriveRequest(
+            session_uuid=self._session_uuid,
+            time_now_us=time_now_us,
+            time_query_us=time_query_us,
+            renderer_data=renderer_data,
         )
+        if self._config.uses_carla_protocol:
+            return self._drive_carla(request)
+
+        response = stub.drive(request, timeout=self._config.timeout_s)
         raw_debug = bytes(response.debug_info.unstructured_debug_info)
         outcome = DriveOutcome(
             trajectory=self._plan_from_proto(response.trajectory),
@@ -398,17 +400,28 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         command = self._vehicle_command()
         if command is not None:
             outcome.turn_indicator = int(command.turn_indicator)
-            if self._config.output_mode == "control":
-                # Trajectory-only installations may still use schemas that predate
-                # control_output. The descriptor is checked before starting a control run.
-                payload = bytes(getattr(command, "control_output", b""))
-                if payload:
-                    if command.time_now_us != time_now_us:
-                        raise RuntimeError(
-                            f"stale VehicleCommand at {command.time_now_us} us; "
-                            f"expected {time_now_us} us for this drive"
-                        )
-                    outcome.control_output = ControlOutput.from_bytes(payload)
+        return outcome
+
+    def _drive_carla(self, request: egodriver_pb2.DriveRequest) -> DriveOutcome:
+        vehicle = self._vehicle
+        assert vehicle is not None  # noqa: S101 - established by the open session
+        # Legacy CDI versions can still run the egodriver path. The method is
+        # known to exist on the local stub after the constructor's schema check.
+        drive_carla = getattr(vehicle, "drive_carla")
+        response = drive_carla(request, timeout=self._config.timeout_s)
+        outcome = DriveOutcome(
+            trajectory=Trajectory.empty(),
+            planning_output=response.planning_output,
+            control_output=(
+                ControlOutput.from_bytes(response.control_output)
+                if response.control_output and self._config.output_mode == "control"
+                else None
+            ),
+            terminate_session=response.terminate_session,
+            turn_indicator=int(response.turn_indicator),
+            debug_info=response.debug_info.SerializeToString(),
+        )
+        _set_debug_info(outcome, response.debug_info)
         return outcome
 
     def _plan_from_proto(self, message: common_pb2.Trajectory) -> Trajectory:
@@ -454,7 +467,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         return Trajectory(timestamps, poses)
 
     def _vehicle_command(self) -> Optional[carla_driver_pb2.VehicleCommand]:
-        """Read the vehicle command from the drive that just completed."""
+        """Read indicators from the existing side channel for legacy policies."""
         if not self._serves_vehicle_commands or self._vehicle is None:
             return None
         try:
@@ -463,11 +476,6 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
                 timeout=self._config.timeout_s,
             )
         except grpc.RpcError as error:
-            if self._config.output_mode == "control":
-                raise RuntimeError(
-                    f"get_vehicle_command failed ({cast(grpc.Call, error).code()}); "
-                    "driver.output_mode=control requires CarlaVehicleService"
-                ) from error
             if cast(grpc.Call, error).code() != grpc.StatusCode.UNIMPLEMENTED:
                 # The plan already arrived: an indicator is not worth losing it.
                 logger.warning(
@@ -529,8 +537,13 @@ def _decode_debug_info(raw: bytes, outcome: DriveOutcome) -> None:
     is free to put its own encoding there.
     """
     message = unpack_debug_info(raw)
-    if message is None:
-        return
+    if message is not None:
+        _set_debug_info(outcome, message)
+
+
+def _set_debug_info(
+    outcome: DriveOutcome, message: carla_driver_pb2.CarlaDriveDebugInfo
+) -> None:
     outcome.policy_name = str(message.policy_name)
     outcome.inference_seconds = float(message.inference_seconds)
     outcome.debug_scalars = dict(message.scalars)
