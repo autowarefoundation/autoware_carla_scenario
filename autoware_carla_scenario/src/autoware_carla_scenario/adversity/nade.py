@@ -125,7 +125,9 @@ class NadeSettings:
     """NADE's numbers; TeraSim's by default.
 
     Each is refused when built outside its bounds (#1458), as a ``q`` above
-    1 would sample the adversity every time and still weight it by ``p / q``.
+    1 would sample the adversity every time and still weight it by ``p / q``.  A
+    number that is a bool or text, and a ``challenge_npcs`` that is not
+    ``True`` or ``False`` (``"false"``), are refused too (#3286).
 
     Attributes:
         max_controlled: How many of the nearest vehicles are candidates (a

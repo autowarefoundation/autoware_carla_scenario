@@ -63,3 +63,9 @@ def test_the_checks_still_take_numbers() -> None:
     check_bool("x", False)
     assert NadeSettings(challenge_npcs=True, control_radius=10).challenge_npcs
     assert ConstructionSettings(use_dynamic_spacing=True).use_dynamic_spacing
+
+
+@pytest.mark.parametrize("mean", [True, "x", None])
+def test_a_stop_crossing_wait_mean_must_be_a_number(mean: Any) -> None:
+    with pytest.raises(ValueError, match=r"stop_crossing_wait\[0\] must be a number"):
+        TriggerThresholds(stop_crossing_wait=(mean, 0.5))

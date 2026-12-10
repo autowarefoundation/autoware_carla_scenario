@@ -7,26 +7,22 @@ and :mod:`.triggers`, which refuse a field's value with these words.
 from __future__ import annotations
 
 import math
-import numbers
 from typing import Any
 
+from ..number_settings import number_setting
 from ..value_text import shown
 
 __all__ = ["check_bool", "check_non_negative", "check_number", "check_positive"]
 
 
 def check_number(name: str, value: Any) -> float:
-    """*value* as a float, refusing a bool and what is not a number (#3286).
+    """*value* as a float, refusing a bool and what is not a number (#3286),
+    by the package's one rule (:func:`~autoware_carla_scenario.number_settings.number_setting`).
 
     ``True`` would read as 1, ``"1"`` is text, and ``None`` would raise a
     ``TypeError`` that names no field.
     """
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        raise ValueError(f"{name} must be a number, not {shown(value)}")
-    try:
-        return float(value)
-    except OverflowError:  # an int past a float's range
-        raise ValueError(f"{name} must be finite, not {shown(value)}") from None
+    return number_setting(name, value)
 
 
 def check_non_negative(name: str, value: float) -> None:

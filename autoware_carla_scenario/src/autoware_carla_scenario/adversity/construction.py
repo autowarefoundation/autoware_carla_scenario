@@ -177,7 +177,9 @@ class ConstructionSettings:
     finite, the spacings (``spacing``, ``warning_zone_spacing``) positive,
     and the lengths, ``speed_limit_mph`` and ``merge_signs`` not negative
     (0 for none); ``merge_signs`` is a whole number (``2.5`` or ``True`` is
-    refused, ``2.0`` kept as ``2``).  ``work_zone_offset`` and
+    refused, ``2.0`` kept as ``2``); a number that is a bool or text, and a
+    ``use_dynamic_spacing`` that is not ``True`` or ``False``, are refused
+    too (#3286).  ``work_zone_offset`` and
     ``warning_sign_offset`` may be of either sign.  The text fields take only the values listed below, spelled
     exactly (lower case); any other is refused (#2263).
 
