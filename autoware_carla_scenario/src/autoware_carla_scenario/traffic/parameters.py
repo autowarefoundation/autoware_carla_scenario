@@ -320,7 +320,10 @@ class Spread:
         if self.std > 0.0:
             for _ in range(_DRAW_TRIES):
                 value = rng.gauss(self.mean, self.std)
-                if low <= value <= high:
+                # A std near the float maximum draws an infinity now and
+                # then, which an unbounded parameter's bounds let through
+                # (#3289).
+                if math.isfinite(value) and low <= value <= high:
                     return value
         return min(max(self.mean, low), high)
 

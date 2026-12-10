@@ -496,18 +496,22 @@ still loaded -- a route that cannot be placed (a lanelet the map does not
 have) fails the run with `MetricEvaluationError`:
 
 - `MapRoute(points=...)`: `map`-frame `(x, y)` points (the frame `MapPose` is
-  in), at least two. Not timed.
+  in), at least two and not all one point. Not timed.
 - `MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)`:
   along the centrelines of a route of lanelets, in the order they are driven,
   `lateral_offset_m` to their left; timed when `speed_kmh` is above `0`, the
   ego expected at the first lanelet's start `start_s` seconds into the run and
   driving on at that speed.
 
+A `MapRoute` that is no route -- one point, points all at one place, a speed,
+start or offset that is not a number (`True` is not 1) -- is refused when it
+is built, at setup, not once the run is over.
+
 The scenario editor's Metric card takes its route in the same two ways
 (`Route`: None, Vertices or Lanelets, then `Route vertices`, or `Route
 lanelets` with `Route speed`, `Route start` and `Route lateral offset`), and
 its validator refuses what the runtime would: a route metric without a route,
-a route on another metric, `progress_rel` or `dist_to_gt_location` without a
+route vertices that are all one point, a route on another metric, `progress_rel` or `dist_to_gt_location` without a
 timed route (lanelets with a speed), and route metrics on two cards whose
 routes differ.
 

@@ -1757,6 +1757,13 @@ def _check_metric_route(out: _Collector, path: str, node: ConditionNode) -> None
                 "A route of vertices needs at least two points.",
                 node.id,
             )
+        elif all(a[:2] == b[:2] for a, b in zip(rows, rows[1:])):
+            # MapRoute refuses it at setup (#3285).
+            out.error(
+                f"{path}.route_vertices",
+                "A route of vertices needs two points apart: these are all one.",
+                node.id,
+            )
     if source == "lanelets" and _value(node, "route_lanelet_ids") in (None, [], ()):
         out.error(
             f"{path}.route_lanelet_ids",

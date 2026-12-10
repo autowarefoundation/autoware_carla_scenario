@@ -247,7 +247,9 @@ def test_a_concrete_scenario_resumed_past_its_end_is_refused(batch: _Batch) -> N
 
 
 @pytest.mark.parametrize(
-    "multirun", ["--multirun", "hydra.mode=MULTIRUN", "++hydra.mode=MULTIRUN"]
+    "multirun",
+    # --multi and -rm are --multirun to Hydra's argparse too (#3278).
+    ["--multirun", "hydra.mode=MULTIRUN", "++hydra.mode=MULTIRUN", "--multi", "-rm"],
 )
 def test_multirun_on_a_glob_expands_the_batch_instead_of_reaching_hydra(
     monkeypatch: pytest.MonkeyPatch, multirun: str
