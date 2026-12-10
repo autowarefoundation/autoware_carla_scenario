@@ -171,8 +171,17 @@ class SlurmOptions(_SlurmOptions):
             raw_env = dict(line.split("=", 1) for line in lines if "=" in line)
             if any("=" not in line for line in lines):
                 raise ValueError("each extra env line is NAME=value")
-        for name, value in dict(raw_env).items():
+        try:
+            pairs = dict(raw_env)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"env must be NAME=value lines or a mapping, not {raw_env!r}"
+            ) from None
+        for name, value in pairs.items():
             name = str(name).strip()
+            # As launcher.env: null is not "None", and a boolean is no text (#3203).
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                raise ValueError(f"env {name} must be text, got {value!r}")
             check_env(name, str(value), repr(value))
             env[name] = str(value)
         time = text("time")
