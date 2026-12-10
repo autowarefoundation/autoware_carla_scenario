@@ -25,6 +25,7 @@ from pathlib import Path
 __all__ = [
     "HYDRA_NO_JOB_FLAGS",
     "asks_for_no_job",
+    "hydra_flags",
     "is_multirun_mode_override",
     "lanelet_sweeper_requested_in_argv",
     "multirun_requested_in_argv",
@@ -48,6 +49,86 @@ HYDRA_NO_JOB_FLAGS = (
     "--shell-completion",
     "-sc",
 )
+
+
+#: Hydra's own flags by their long names, and whether each takes a value
+#: (``hydra._internal.utils.get_args_parser``).
+_HYDRA_LONG_FLAGS: dict[str, bool] = {
+    "--help": False,
+    "--hydra-help": False,
+    "--version": False,
+    "--cfg": True,
+    "--resolve": False,
+    "--package": True,
+    "--run": False,
+    "--multirun": False,
+    "--shell-completion": False,
+    "--config-path": True,
+    "--config-name": True,
+    "--config-dir": True,
+    "--experimental-rerun": True,
+    "--info": True,
+}
+
+#: Hydra's short flags and the long flag each is.
+_HYDRA_SHORT_FLAGS: dict[str, str] = {
+    "-h": "--help",
+    "-c": "--cfg",
+    "-p": "--package",
+    "-r": "--run",
+    "-m": "--multirun",
+    "-sc": "--shell-completion",
+    "-cp": "--config-path",
+    "-cn": "--config-name",
+    "-cd": "--config-dir",
+    "-i": "--info",
+}
+
+
+def hydra_flags(arg: str) -> tuple[str, ...]:
+    """The Hydra flags, by their long names, that the one argument *arg* gives.
+
+    Read as Hydra's argparse parser reads it (#3278).  That parser keeps
+    argparse's ``allow_abbrev``, so:
+
+    - a unique prefix of a long flag is that flag (``--multi`` is
+      ``--multirun``, ``--cf`` is ``--cfg``);
+    - a short flag may have its value attached (``-cjob`` is ``--cfg job``);
+    - a short flag that takes no value may have more short flags attached
+      (``-rm`` is ``--run --multirun``).
+
+    ``()`` for an override, a value, or an argument Hydra would refuse
+    (``--c``, which is the prefix of four flags).
+    """
+    if len(arg) < 2 or not arg.startswith("-") or arg == "--":
+        return ()
+    name = arg.split("=", 1)[0]
+    if arg.startswith("--"):
+        if name in _HYDRA_LONG_FLAGS:
+            return (name,)
+        longs = [flag for flag in _HYDRA_LONG_FLAGS if flag.startswith(name)]
+        return (longs[0],) if len(longs) == 1 else ()
+    if name in _HYDRA_SHORT_FLAGS:
+        return (_HYDRA_SHORT_FLAGS[name],)
+    # argparse takes the first two characters as a short flag with the rest
+    # attached, or *arg* as the prefix of a short flag (`-s` is `-sc`).
+    shorts = [
+        flag for flag in _HYDRA_SHORT_FLAGS if flag == arg[:2] or flag.startswith(arg)
+    ]
+    if len(shorts) != 1:
+        return ()
+    if shorts[0] != arg[:2]:
+        return (_HYDRA_SHORT_FLAGS[shorts[0]],)
+    flags = [_HYDRA_SHORT_FLAGS[shorts[0]]]
+    rest = arg[2:]
+    # What a flag that takes no value has attached are more one-letter flags.
+    while rest and not _HYDRA_LONG_FLAGS[flags[-1]]:
+        short = "-" + rest[0]
+        if short not in _HYDRA_SHORT_FLAGS:
+            return ()  # Hydra refuses it
+        flags.append(_HYDRA_SHORT_FLAGS[short])
+        rest = rest[1:]
+    return tuple(flags)
 
 
 #: ``MULTIRUN`` as Hydra's override parser reads it: bare or in one pair of
@@ -75,7 +156,8 @@ def multirun_requested_in_argv(argv: list[str]) -> bool:
     a config file is not seen here.
     """
     return any(
-        arg in ("--multirun", "-m") or is_multirun_mode_override(arg) for arg in argv
+        "--multirun" in hydra_flags(arg) or is_multirun_mode_override(arg)
+        for arg in argv
     )
 
 
@@ -94,9 +176,11 @@ def lanelet_sweeper_requested_in_argv(argv: list[str]) -> bool:
 def asks_for_no_job(argv: list[str]) -> bool:
     """Return ``True`` when *argv* (a full ``sys.argv``: its first item, the
     program, is skipped) asks Hydra for something other than a job
-    (``--help``, ``--cfg``, ... :data:`HYDRA_NO_JOB_FLAGS`, alone or as
-    ``--flag=value``)."""
-    return any(arg.split("=", 1)[0] in HYDRA_NO_JOB_FLAGS for arg in argv[1:])
+    (``--help``, ``--cfg``, ... :data:`HYDRA_NO_JOB_FLAGS`, alone, as
+    ``--flag=value`` or spelled as Hydra also takes them, :func:`hydra_flags`)."""
+    return any(
+        flag in HYDRA_NO_JOB_FLAGS for arg in argv[1:] for flag in hydra_flags(arg)
+    )
 
 
 def sets_hydra_key(argv: list[str], key: str) -> bool:

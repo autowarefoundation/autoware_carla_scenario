@@ -49,7 +49,13 @@ from ..utils.clearance import HIDDEN_BELOW_M
 from ._proto import scenario_pb2, sim_agents_submission_pb2
 
 # The ids and counts are wosac.ids', re-exported here, where they were.
-from .ids import _checked_object_ids, checked_count, object_id_of, scenario_id_of
+from .ids import (
+    _INT32_MAX,
+    _checked_object_ids,
+    checked_count,
+    object_id_of,
+    scenario_id_of,
+)
 
 __all__ = [
     "CURRENT_INDEX",
@@ -367,9 +373,9 @@ def trajectory_log_to_rollout(
         raise ValueError(
             f"scenario_id must be a non-empty string or None, not {scenario_id!r}"
         )
-    current_index = checked_count(current_index, "current_index", 0)
+    current_index = checked_count(current_index, "current_index", 0, _INT32_MAX)
     if steps is not None:
-        steps = checked_count(steps, "steps", 1)
+        steps = checked_count(steps, "steps", 1, _INT32_MAX)
     given_ids = _checked_object_ids(object_ids or {})
     stride = step_frames(STEP_S)
     log = _read_log(path, stride)
