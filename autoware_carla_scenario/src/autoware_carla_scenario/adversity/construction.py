@@ -69,7 +69,12 @@ import math
 from dataclasses import dataclass
 
 from ..seed import check_whole_number
-from .checks import check_non_negative, check_positive
+from .checks import (
+    check_bool,
+    check_non_negative,
+    check_number,
+    check_positive,
+)
 
 __all__ = [
     "DEFAULT_CONSTRUCTION",
@@ -129,7 +134,7 @@ MAX_ZONE_OBJECTS = 100_000
 
 def _check_finite(name: str, value: float) -> None:
     """Refuse *value* for the field *name* unless it is finite."""
-    if not math.isfinite(value):
+    if not math.isfinite(check_number(name, value)):
         raise ValueError(f"{name} must be finite, not {value}")
 
 
@@ -232,6 +237,7 @@ class ConstructionSettings:
         check_positive("spacing", self.spacing)
         _check_finite("work_zone_offset", self.work_zone_offset)
         check_non_negative("speed_limit_mph", self.speed_limit_mph)
+        check_bool("use_dynamic_spacing", self.use_dynamic_spacing)
         check_non_negative("taper_length_in", self.taper_length_in)
         check_non_negative("taper_length_out", self.taper_length_out)
         check_non_negative("warning_zone_length", self.warning_zone_length)

@@ -67,7 +67,7 @@ from .avoidance import (
     respond,
     victims,
 )
-from .checks import check_non_negative, check_positive
+from .checks import check_bool, check_non_negative, check_positive
 from .collision import DEFAULT_DISTANCE_THRESHOLD
 from .command import AdversarialCommand, predict_command
 from .geometry import AgentFootprint, PredictedState
@@ -176,6 +176,7 @@ class NadeSettings:
         _check_probability("max_is_probability", self.max_is_probability)
         _check_probability("fixed_is_probability", self.fixed_is_probability)
         check_non_negative("cooldown", self.cooldown)
+        check_bool("challenge_npcs", self.challenge_npcs)
 
 
 DEFAULT_NADE = NadeSettings()
