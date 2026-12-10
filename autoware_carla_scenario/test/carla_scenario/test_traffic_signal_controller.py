@@ -1879,9 +1879,9 @@ class TestRefusedNumbers:
             )
 
     def test_negative_numbers_are_still_refused(self) -> None:
-        with pytest.raises(ValueError, match="finite and not negative"):
+        with pytest.raises(ValueError, match=r"finite and not negative \(got -1\)"):
             Phase("p", -1, ())
-        with pytest.raises(ValueError, match="finite and not negative"):
+        with pytest.raises(ValueError, match=r"finite and not negative \(got -1\)"):
             SignalController(
                 name="c",
                 phases=(Phase("go", 5.0, (PhaseState(_EAST, "green"),)),),

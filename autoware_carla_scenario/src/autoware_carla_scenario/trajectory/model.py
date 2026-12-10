@@ -831,7 +831,8 @@ class Trajectory:
         closed: Whether the last vertex joins back to the first.  Only
             meaningful without timing -- a timed trajectory ends at its last
             vertex's time -- and refused with it, as OpenSCENARIO does.  Its
-            other conditions apply on every lap.
+            other conditions apply on every lap.  ``True`` or ``False``: not
+            a numpy bool, nor 0 or 1 (#3308).
 
     Raises:
         ValueError: On fewer than two vertices, on times given to some
@@ -852,7 +853,7 @@ class Trajectory:
     ) -> None:
         # A bool, not anything truthy: closed="no" was taken as closed all
         # the way into the resolved trajectory (#3308).
-        closed = bool_setting("closed", closed)
+        closed = bool_setting(f"trajectory {name!r}: closed", closed)
         vertices = tuple(vertices)
         if len(vertices) < 2:
             raise ValueError(
@@ -931,7 +932,8 @@ class Trajectory:
 
         Args:
             advance: Vertex index (0-based, negative counting from the end as
-                for a list) to its new departure condition.
+                for a list) to its new departure condition.  An index is an
+                integer (an int or numpy integer; not a bool or float).
 
         Raises:
             IndexError: On an index the trajectory has no vertex for.

@@ -62,10 +62,10 @@ from typing import Any, Optional
 
 import typesafe_carla.carla as carla
 
-from ..number_settings import finite_number_setting
-
 from ..coordinate.traffic_light import find_traffic_lights_for_lanelet2_id
 from ..kinematics.walker_motion import world_seconds
+from ..number_settings import finite_number_setting
+from ..value_text import shown
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,10 @@ class Phase:
             "phase duration_seconds", self.duration_seconds
         )
         if duration < 0:
-            raise ValueError("phase duration_seconds must be finite and not negative")
+            raise ValueError(
+                "phase duration_seconds must be finite and not negative "
+                f"(got {shown(self.duration_seconds)})"
+            )
         object.__setattr__(self, "duration_seconds", duration)
 
 
@@ -228,7 +231,10 @@ class SignalController:
         # the number is kept as a float (#3309).
         delay = finite_number_setting("delay_seconds", self.delay_seconds)
         if delay < 0:
-            raise ValueError("delay_seconds must be finite and not negative")
+            raise ValueError(
+                "delay_seconds must be finite and not negative "
+                f"(got {shown(self.delay_seconds)})"
+            )
         self.delay_seconds = delay
 
     # ------------------------------------------------------------------

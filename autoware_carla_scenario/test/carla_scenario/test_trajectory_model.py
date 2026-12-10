@@ -1369,7 +1369,7 @@ class TestRefusedSettings:
     @pytest.mark.parametrize("closed", ["no", 1, 0, None])
     def test_closed_must_be_a_bool(self, closed: object) -> None:
         """``closed="no"`` is truthy, and was taken as a closed trajectory."""
-        with pytest.raises(ValueError, match="^closed must be True or False"):
+        with pytest.raises(ValueError, match="closed must be True or False"):
             Trajectory(
                 "t",
                 [

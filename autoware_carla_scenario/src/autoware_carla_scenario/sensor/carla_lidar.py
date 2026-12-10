@@ -150,11 +150,11 @@ class CarlaLidarSensorConfig:
             "points_per_second",
             check_whole_number("LiDAR points_per_second", self.points_per_second),
         )
-        # Hydra reads ``=nan`` as a float, and a NaN fails every comparison
-        # below, so the numbers are refused unless finite first (#1391); a
-        # bool would be taken as 1.0 (range_m=true as 1 m) and a string
-        # would fail with a TypeError naming no key, so neither is a number
-        # (#1506).
+        # Each number is refused unless finite first, by the shared check:
+        # a bool (range_m=true would be 1 m, #1506), a string (#1506), a NaN
+        # or an infinity, which fail every comparison below (#1391), and an
+        # int too big for a float (10**400, #3307), each a ValueError naming
+        # the key.
         for key, value in (
             ("range_m", self.range_m),
             ("upper_fov_deg", self.upper_fov_deg),
@@ -169,9 +169,6 @@ class CarlaLidarSensorConfig:
             ("pitch", self.pitch),
             ("yaw", self.yaw),
         ):
-            # The shared check, which also refuses an int too big for a
-            # float (10**400) with a ValueError naming the key, not float()'s
-            # OverflowError (#3307).
             finite_number_setting(f"LiDAR {key}", value)
         seed = self.noise_seed
         if seed is not None:
