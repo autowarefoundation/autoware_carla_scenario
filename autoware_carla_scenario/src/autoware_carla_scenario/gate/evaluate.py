@@ -826,6 +826,13 @@ def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
             "takes one set of runs, or two to compare (BASELINE CANDIDATE); "
             f"got {len(args.runs)}"
         )
+    if (
+        args.json is not None
+        and args.markdown is not None
+        and args.json.resolve() == args.markdown.resolve()
+    ):
+        # The JSON was written over the Markdown report, silently (#3251).
+        parser.error(f"--json and --markdown name the same file ({args.json})")
     gate: Optional[GateSpec] = None
     scenario: Optional[str] = args.scenario
     if args.document is not None:

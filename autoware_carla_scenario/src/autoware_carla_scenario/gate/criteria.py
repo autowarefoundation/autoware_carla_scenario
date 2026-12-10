@@ -126,14 +126,15 @@ def _warning_lines(warnings: Sequence[str]) -> list[str]:
 
 def find_gate_records(paths: Iterable[Path]) -> list[Path]:
     """Every gate record *paths* name: a file as it is, a directory searched
-    through (``*_gate.json``), sorted and without repeats."""
-    found: set[Path] = set()
+    through (``*_gate.json``), sorted and without repeats -- a record two of
+    *paths* reach under different spellings (``outputs`` and its absolute
+    path) is one run, not two (#3251)."""
+    found: dict[Path, Path] = {}
     for path in paths:
-        if path.is_dir():
-            found.update(path.rglob(f"*{GATE_RECORD_SUFFIX}"))
-        else:
-            found.add(path)
-    return sorted(found)
+        records = path.rglob(f"*{GATE_RECORD_SUFFIX}") if path.is_dir() else [path]
+        for record in records:
+            found.setdefault(record.resolve(), record)
+    return sorted(found.values())
 
 
 # ---------------------------------------------------------------------------
