@@ -107,7 +107,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any, Optional
+from typing import IO, Any
 
 import sentry_sdk
 import yaml
@@ -505,7 +505,7 @@ def _written(value: str | bytes | bytearray, text: str) -> str:
     return repr(text.encode("ascii", "surrogateescape"))
 
 
-def _scrub_dict(d: object, depth: Optional[int] = _SCRUB_DEPTH) -> None:
+def _scrub_dict(d: object, depth: int | None = _SCRUB_DEPTH) -> None:
     """Filter, in place, *d*'s values whose key is named like a secret
     (:func:`_named_like_a_secret`), and those of the dicts nested in it -- as
     values, or in lists and tuples -- down to *depth* levels (``None``: at
@@ -515,7 +515,7 @@ def _scrub_dict(d: object, depth: Optional[int] = _SCRUB_DEPTH) -> None:
     own scrubber writes it (#2725).  Walked without recursion, so a config
     nested however deep is filtered throughout (#3214)."""
     seen: set[int] = set()
-    stack: list[tuple[object, Optional[int]]] = [(d, depth)]
+    stack: list[tuple[object, int | None]] = [(d, depth)]
     while stack:
         node, left = stack.pop()
         if left is not None and left <= 0:

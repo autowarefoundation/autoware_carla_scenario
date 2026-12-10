@@ -217,9 +217,9 @@ includes `api_key`, `apikey`, `access_key`, `private_key`, `auth`,
 `authorization`, `session`, `sessionid`, `cookie` and `csrf`. Containing is
 the safe choice: `tokens`, `token_count`, `max_tokens`, `secretary` and
 `password_file` are filtered too. `key`, `sid` and `auth` count only as the
-whole name, so `lane_key`, `inside` and `author` are kept. In the fixed
-list `-` and `_` count alike: `api-key`, `X-Api-Key` and `--api-key` are
-filtered as `api_key` is.
+whole name, so `lane_key`, `inside` and `author` are kept. Each name of the
+fixed list counts written with `-` as with `_`: `api-key`, `X-Api-Key` and
+`--api-key` are filtered as `api_key` is.
 
 The rule applies to:
 
