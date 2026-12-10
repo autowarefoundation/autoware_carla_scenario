@@ -300,6 +300,14 @@ class TestFrameworkPin:
             == "https://gitlab.example.com/team/repo"
         )
 
+    def test_an_https_remote_drops_a_trailing_slash_after_dot_git(self) -> None:
+        """As the ssh form of the same remote does (#3198)."""
+        assert (
+            normalize_repository_url("https://github.com/owner/repo.git/")
+            == normalize_repository_url("ssh://git@github.com/owner/repo.git/")
+            == "https://github.com/owner/repo"
+        )
+
     def test_an_scp_remote_is_normalised_as_before(self) -> None:
         assert (
             normalize_repository_url("git@gitlab.example.com:team/repo.git")
@@ -2468,6 +2476,19 @@ class TestWheelhouseInterpreters:
         assert supported_pythons(tmp_path) == [
             version for version in TESTED_PYTHONS if version != "3.10"
         ]
+
+    @pytest.mark.parametrize(
+        ("requires", "first"),
+        [(">=3.10.4,<3.15", "3.10"), (">=3.11.2", "3.11"), (">3.12", "3.12")],
+    )
+    def test_a_patch_level_bound_keeps_its_minor(
+        self, tmp_path: Path, requires: str, first: str
+    ) -> None:
+        """`>=3.10.4` admits 3.10.12, so 3.10 is built for (#3197)."""
+        _write_pyproject(tmp_path, requires)
+        assert supported_pythons(tmp_path) == list(
+            TESTED_PYTHONS[TESTED_PYTHONS.index(first) :]
+        )
 
     @pytest.mark.parametrize(
         "pyproject",
