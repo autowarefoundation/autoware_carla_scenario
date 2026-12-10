@@ -1487,6 +1487,21 @@ def _check_spawn_target(out: _Collector, path: str, node: ActionNode) -> None:
             "not have.",
             node.id,
         )
+    # The prop it names, as SpawnAction asks: one static.prop.* id, not a
+    # glob or a vehicle (#3298).  A ``${...}`` reference is Hydra's to resolve.
+    from ..actions.spawn import check_prop_blueprint  # noqa: PLC0415
+
+    blueprint = _value(node, "blueprint")
+    if isinstance(blueprint, str) and "${" not in blueprint:
+        try:
+            check_prop_blueprint("prop", blueprint)
+        except ValueError:
+            out.error(
+                f"{path}.blueprint",
+                "A prop is one CARLA prop blueprint (static.prop.*, no "
+                f"wildcards), not {blueprint!r}.",
+                node.id,
+            )
 
 
 def _has_place(node: ActionNode | ConditionNode) -> bool:

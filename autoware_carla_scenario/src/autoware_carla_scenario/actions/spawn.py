@@ -46,6 +46,8 @@ from ..constants import EGO_ROLE_NAME
 from ..coordinate.map_manager import run_carla_map
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..entity_role import EntityRole, canonical_role_name
+from ..seed import check_whole_number
+from ..value_text import shown
 from ..trajectory.model import (
     MapPose,
     RelativeLanePose,
@@ -73,6 +75,7 @@ __all__ = [
     "DEFAULT_PROP_BLUEPRINT",
     "SHIFT_STEP_M",
     "SpawnAction",
+    "check_prop_blueprint",
     "clear_props",
     "remove_prop",
     "standing_props",
@@ -80,6 +83,26 @@ __all__ = [
 
 #: The prop a :class:`SpawnAction` adds when no blueprint is given.
 DEFAULT_PROP_BLUEPRINT = "static.prop.constructioncone"
+
+
+def check_prop_blueprint(label: str, blueprint: object) -> None:
+    """Refuse a prop *blueprint* that is not one ``static.prop.*`` id.
+
+    Raises:
+        ValueError: A blueprint of another family (a vehicle, a walker), or a
+            glob (``*``, ``?``, ``[``), naming *label* (#3298).
+    """
+    if (
+        not isinstance(blueprint, str)
+        or not blueprint.startswith("static.prop.")
+        or any(char in blueprint for char in "*?[")
+    ):
+        raise ValueError(
+            f"{label}: a prop's blueprint must be one CARLA prop id "
+            f"(static.prop.*, no wildcards), not {shown(blueprint)}"
+        )
+
+
 #: Metres apart the places on along its lane a spawn whose place is taken
 #: tries.
 SHIFT_STEP_M: float = 2.0
@@ -365,6 +388,27 @@ class SpawnAction(BaseAction):
             raise ValueError(
                 f"{label}: width must be finite and not negative, not {width!r}"
             )
+        # A prop's blueprint is the one prop it names: as a glob, "*" took
+        # whichever blueprint the library listed first, and a vehicle or a
+        # walker stood as a prop no condition could name (#3298).
+        if entity_name is None:
+            check_prop_blueprint(label, blueprint)
+        # A string was iterated one character a lanelet, True read as lanelet
+        # 1 and 2.7 as 2 (#3298).
+        given_lanes: list[int] = []
+        if lanes is not None:
+            if isinstance(lanes, (str, bytes)) or not hasattr(lanes, "__iter__"):
+                raise ValueError(
+                    f"{label}: lanes must be a list of lanelet ids, not {shown(lanes)}"
+                )
+            for index, lanelet in enumerate(lanes):
+                lane_id = check_whole_number(f"{label}: lanes[{index}]", lanelet)
+                if lane_id <= 0:
+                    raise ValueError(
+                        f"{label}: lanes[{index}] must be a lanelet id above 0, "
+                        f"not {lane_id}"
+                    )
+                given_lanes.append(lane_id)
         super().__init__(label=label, condition=condition, timing=timing, once=once)
         self._entity_name = "" if entity_name is None else str(entity_name)
         self._name = prop_name
@@ -395,10 +439,6 @@ class SpawnAction(BaseAction):
         self._length = float(length)
         self._width = float(width)
         # A card leaves the list empty (None): no lanes.
-        given_lanes: list[int] = []
-        if lanes is not None:
-            for lanelet in lanes:
-                given_lanes.append(int(lanelet))
         self._lanes = given_lanes
         self._spawned = []
         self._declared_given = False
