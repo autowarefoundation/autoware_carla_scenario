@@ -2,7 +2,7 @@
 
 The ego starts at a standstill 10 m short of a signalised stop line with every
 light red. It has to drive up to the line and stop with its front bumper in the
-stop zone, 0-3 m before it, without crossing it while the light is red; then
+stop zone, 0-5 m before it, without crossing it while the light is red; then
 pull away once it turns green 5 s in -- on every lane that leads into a
 signalised junction.
 
@@ -23,7 +23,7 @@ uv run scenario --multirun hydra/sweeper=lanelet_constraint \
 | **Ego** | Constraint search: a lanelet *before* a junction lanelet that has a traffic-light stop line, excluding the map's lanelets with no 3D model. Position *before stop line*: 10 m short of it. Goal *from the search*: past the junction -- the first lanelet out of it, along the junction lanelet with the lowest ID where the way forks; a match whose way out of the junction leads nowhere is skipped. |
 | **Initialization** | Every traffic light red. |
 | **After 5 s** | Every traffic light green. |
-| **Pass** | Both have happened: before the green the ego stood still (0.1 m/s or slower) for 0.5 s with its front bumper 0-3 m before the stop line (the stop zone), *and* after 5.5 s it was moving at 10 km/h or more. |
+| **Pass** | Both have happened: before the green the ego stood still (0.1 m/s or slower) for 0.5 s with its front bumper 0-5 m before the stop line (the stop zone), *and* after 5.5 s it was moving at 10 km/h or more. |
 | **Fail** | Its front bumper crosses the stop line while the light is red ("ran the red"); or at the green it has not stood still in the stop zone -- standing farther back ("stopped N m before the stop line, outside the stop zone"), stopped in the zone too late ("stopped in the stop zone … only X s before the green: less than standstill_seconds") or still rolling towards the line ("had not stopped by the green: still moving"); or 8 s pass. |
 
 Distances are the `stop_line_distance_m` measure's: along the ego's lane, from
@@ -62,7 +62,7 @@ with a 3 s red the step that begins there already runs under green.
 | Parameter | Value |
 |---|---|
 | Light turns green after | 5.0 s |
-| Stop zone | 0-3 m before the stop line (`stop_zone_min_m`, `stop_zone_max_m`) |
+| Stop zone | 0-5 m before the stop line (`stop_zone_min_m`, `stop_zone_max_m`) |
 | May pass the stop line on red by | 0 m (`stop_line_tolerance_m`) |
 | Must have stood still in the stop zone for | 0.5 s (`standstill_seconds`) |
 | Counts as standing still at | 0.1 m/s or less (`standstill_speed_mps`) |
