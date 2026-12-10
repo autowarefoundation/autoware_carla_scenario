@@ -286,6 +286,33 @@ def test_compose_environment_values_are_the_text_compose_passes(
     }
 
 
+def test_compose_environment_values_with_colons_are_text(tmp_path: Path) -> None:
+    """#3254: read as YAML 1.1, ``1:30`` reached the container as the base-60
+    number ``90``.  Compose (YAML 1.2) has no base 60 and passes the text."""
+    ws = _compose_workspace(
+        tmp_path,
+        """\
+        A: 1:30
+        B: 12:00:00
+        C: -1:30.5
+        D: 190:20:30
+        E: 42
+        F: -7.5
+        """,
+    )
+
+    container = read_devcontainer(ws, "custom", env={})
+
+    assert dict(container.environment) == {
+        "A": "1:30",
+        "B": "12:00:00",
+        "C": "-1:30.5",
+        "D": "190:20:30",
+        "E": "42",
+        "F": "-7.5",
+    }
+
+
 def test_a_compose_file_missing_a_required_variable_is_an_error(
     tmp_path: Path,
 ) -> None:

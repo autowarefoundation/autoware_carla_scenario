@@ -17,6 +17,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
+import re
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -69,6 +70,24 @@ class _ResolvedEnvironment(dict):  # type: ignore[type-arg]
     resolved again: Compose interpolates a value once, so a ``${X}`` in a
     host value passed through (``- KEY``) stays (#2187).
     """
+
+
+class _ComposeLoader(Yaml12Loader):  # type: ignore[misc]
+    """:class:`Yaml12Loader` without YAML 1.1's base-60 numbers, as Compose
+    (go-yaml v3) has none: ``1:30`` is the text ``1:30``, not 90 (#3254)."""
+
+
+#: PyYAML's int and float resolvers, kept for everything but a scalar with a
+#: colon, which is only ever a number in base 60.
+_ComposeLoader.yaml_implicit_resolvers = {
+    first: [
+        (tag, re.compile(r"(?!.*:)" + regexp.pattern, regexp.flags))
+        if tag in ("tag:yaml.org,2002:int", "tag:yaml.org,2002:float")
+        else (tag, regexp)
+        for tag, regexp in resolvers
+    ]
+    for first, resolvers in Yaml12Loader.yaml_implicit_resolvers.items()
+}
 
 
 def _value_text(value: Any) -> str:
@@ -298,9 +317,10 @@ def read_devcontainer(
         compose_path = (config_dir / name).resolve()
         try:
             # YAML 1.2's booleans, as Compose reads the file: `A: yes` is the
-            # text "yes", not True (#2736).
+            # text "yes", not True (#2736); and no base 60: `A: 1:30` is the
+            # text "1:30", not 90 (#3254).
             document = (
-                yaml.load(compose_path.read_text(), Loader=Yaml12Loader)  # noqa: S506 - a SafeLoader
+                yaml.load(compose_path.read_text(), Loader=_ComposeLoader)  # noqa: S506 - a SafeLoader
                 or {}
             )
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
