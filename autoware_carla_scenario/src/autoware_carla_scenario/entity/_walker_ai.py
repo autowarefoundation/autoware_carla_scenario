@@ -122,6 +122,7 @@ __all__ = [
     "release",
     "road_stretches",
     "seed_navigation",
+    "time_reached",
 ]
 
 #: CARLA's own pedestrian cross factor (``Navigation::_probability_crossing``).
@@ -191,6 +192,7 @@ _GIVING_WAY: dict[int, float] = {}
 #: How many ticks each walker not yet on its controller has waited to stand
 #: on its walk, by actor id.
 _START_WAITED: dict[int, int] = {}
+
 #: Whether each episode's map has a navigation mesh, by world id.
 _NAVMESH: dict[int, bool] = {}
 #: The worlds whose missing navigation mesh has been said, by world id.
@@ -279,9 +281,9 @@ class _Driven:
 _DRIVEN: dict[int, _Driven] = {}
 
 
-def _reached(waited_s: float, limit_s: float) -> bool:
+def time_reached(waited_s: float, limit_s: float) -> bool:
     """Whether a time added up tick by tick has reached *limit_s*: within
-    1e-9 s, as every timer of the framework is (#836), so that a limit of a
+    1e-9 s, as the framework's timers are (#836), so that a limit of a
     whole number of ticks is not a tick late -- 80 ticks of 0.05 s add up to
     a little under 4.0 (#3231)."""
     return waited_s >= limit_s - 1e-9
@@ -531,7 +533,7 @@ def drive(
         driven.started_at = (location.x, location.y)
         _start(world, driven)
     driven.since_sent += tick_seconds_or_fixed(world)
-    if _reached(driven.since_sent, RETARGET_S):
+    if time_reached(driven.since_sent, RETARGET_S):
         driven.controller.go_to_location(driven.targets[driven.index][1])
         driven.since_sent = 0.0
     if abs(wanted - driven.speed) > 0.05:
@@ -622,7 +624,7 @@ def _turns_back(
     _walking(walker, location)
     if driven.back_to is not None:
         driven.back_s += tick_seconds_or_fixed(walker.get_world())
-        if _reached(driven.back_s, KERB_WAIT_MAX_S) and (
+        if time_reached(driven.back_s, KERB_WAIT_MAX_S) and (
             driven.turning_back or driven.waiting_back or driven.kerb_here >= 0.0
         ):
             # Turned back, waiting and stepping off again for as long as it
@@ -769,7 +771,7 @@ def _walk_back(
     )
     driven.back_gap = nearest
     driven.back_stalled = stalled_s
-    if gap <= _BACK_REACHED_M or _reached(driven.back_stalled, BACK_STALL_S):
+    if gap <= _BACK_REACHED_M or time_reached(driven.back_stalled, BACK_STALL_S):
         walker.apply_control(carla.WalkerControl(speed=0.0))
         driven.turning_back = False
         driven.waiting_back = True
@@ -807,7 +809,7 @@ def _kerb_wait(
     light nearest it green or yellow for the vehicles, or a vehicle a threat
     by its turn-back thresholds -- for at most :data:`KERB_WAIT_MAX_S`."""
     world = walker.get_world()
-    if _reached(driven.kerb_waited, KERB_WAIT_MAX_S):
+    if time_reached(driven.kerb_waited, KERB_WAIT_MAX_S):
         if driven.kerb_said != "timeout":
             driven.kerb_said = "timeout"
             logger.info(
@@ -937,7 +939,7 @@ def give_way(
         _GIVING_WAY.pop(key, None)
         return False
     waited = _GIVING_WAY.get(key, 0.0)
-    if _reached(waited, GIVE_WAY_MAX_S):
+    if time_reached(waited, GIVE_WAY_MAX_S):
         return False  # walks on; waits again once the way has been clear
     if waited == 0.0:
         logger.info(

@@ -1663,9 +1663,9 @@ def test_a_walker_timer_reaches_a_whole_number_of_ticks_on_time(
     waited = 0.0
     for _ in range(ticks - 1):
         waited += 0.05
-    assert not _walker_ai._reached(waited, limit_s)
+    assert not _walker_ai.time_reached(waited, limit_s)
     waited += 0.05
-    assert _walker_ai._reached(waited, limit_s)
+    assert _walker_ai.time_reached(waited, limit_s)
 
 
 def test_a_stepped_walker_gives_way_to_a_walker_in_its_way() -> None:
