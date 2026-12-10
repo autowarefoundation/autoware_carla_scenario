@@ -181,7 +181,9 @@ def _given_up(job: Path, files: CaseFiles | None) -> tuple[bool, str]:
         since = marker.stat().st_mtime
     except OSError:
         return False, ""
-    if files is not None:
+    # A result read as this case's: its own file, not one through a link
+    # (_read_json), and written no earlier than the marker.
+    if files is not None and own_file(files.result):
         try:
             if files.result.stat().st_mtime >= since:
                 return False, ""
