@@ -359,6 +359,22 @@ def test_its_text_options_are_checked(key: str, tmp_path: Path) -> None:
     assert config.resolved_cache_dir() == tmp_path
 
 
+def test_a_net_path_that_is_no_file_is_refused_by_the_config(tmp_path: Path) -> None:
+    """Refused only by prepare(), once per case, after the world was loaded,
+    before #3233."""
+    from autoware_carla_scenario.traffic.sumo.hybrid import HybridBackendConfig
+
+    for missing in (tmp_path / "none.net.xml", tmp_path):
+        with pytest.raises(ValueError) as refused:
+            HybridBackendConfig.from_mapping({"net_path": str(missing)})
+        assert str(refused.value) == (
+            f"traffic.options.net_path must be an existing file (got {str(missing)!r})"
+        )
+    net = tmp_path / "map.net.xml"
+    net.touch()
+    assert HybridBackendConfig(net_path=str(net)).net_path == str(net)
+
+
 def test_the_hydra_group_builds_it() -> None:
     from hydra import compose, initialize_config_dir
     from omegaconf import OmegaConf
@@ -625,7 +641,11 @@ def test_a_missing_network_is_refused(tmp_path: Path) -> None:
 
     if not _HAS_SUMO:
         pytest.skip("the `sumo` extra is not installed")
-    backend = build_backend("hybrid", {"net_path": str(tmp_path / "none.net.xml")})
+    net = tmp_path / "none.net.xml"
+    net.touch()
+    backend = build_backend("hybrid", {"net_path": str(net)})
+    # Gone since the config was checked.
+    net.unlink()
     with pytest.raises(TrafficBackendUnavailable, match="does not exist"):
         backend.prepare(TrafficContext(client=_Client(), fixed_delta_seconds=STEP))  # type: ignore[arg-type]
 

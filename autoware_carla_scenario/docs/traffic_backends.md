@@ -1268,7 +1268,7 @@ otherwise -- and `background_actors()` only those in CARLA;
 | --- | --- | --- |
 | `port` | `traffic_manager.port`, else 8100 | The TrafficManager's port, as `traffic_manager`'s. |
 | `mesoscopic` | `enabled: true` | `MesoscopicConfig`, as the `sumo` backend's ([below](#the-sumo-backend)), on by default here; `scenario_vehicles` is refused. |
-| `net_path` | `null` | A SUMO network of the map to use as it is, instead of converting the world's OpenDRIVE. Non-empty text or null: `''` is refused. |
+| `net_path` | `null` | A SUMO network of the map to use as it is, instead of converting the world's OpenDRIVE. An existing file or null: `''` or a path that is not a file is refused. |
 | `cache_dir` | `null` | Where converted networks are cached (the `sumo` backend's cache). Non-empty text or null: `''` is refused. |
 
 **The engines.** `mesoscopic.engine: sumo` (the default) is SUMO's own
@@ -1335,7 +1335,10 @@ default; `false`, `0`, `""` or a list is refused before the run, naming it
 failing once the backend reads it. **Its text options** -- `net_path`,
 `route_path`, `cache_dir`, `blueprint`, `binary` and
 `pedestrians.blueprint` -- are non-empty strings: `''`, `false` or `0` is
-refused, naming the option, rather than read as the default. **A null
+refused, naming the option, rather than read as the default. `net_path` and
+`route_path` must name existing files (`~` expanded, a relative path taken
+from the working directory), or the run is refused before CARLA starts rather
+than once each case's backend reads them. **A null
 option is its default**, as an absent one is -- `blueprint: null` is
 `vehicle.lincoln.mkz`, `tm_port: null` the TrafficManager's port -- under
 `traffic.options` and in each of its sections, for the `hybrid` backend's

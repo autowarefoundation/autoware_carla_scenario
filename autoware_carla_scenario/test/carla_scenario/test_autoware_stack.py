@@ -2409,6 +2409,14 @@ def test_command_launcher_refuses_a_string_command(argv: str | bytes) -> None:
         CommandAutowareLauncher(argv)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("argv", [[], ()])
+def test_command_launcher_refuses_an_empty_command(argv: list[str]) -> None:
+    """#3233: refused when built, as the docker launcher's empty launch is,
+    not when the queue prepares it, once the scenarios are built."""
+    with pytest.raises(ValueError, match=r"^argv is required"):
+        CommandAutowareLauncher(argv)
+
+
 #: #1450: a NaN never times out (the stack is never escalated), and 0 or less
 #: skips the grace a stack is given to stop.  #2736: an int past the largest
 #: float raised OverflowError.

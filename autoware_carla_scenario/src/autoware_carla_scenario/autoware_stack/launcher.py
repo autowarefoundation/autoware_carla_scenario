@@ -561,7 +561,7 @@ class CommandAutowareLauncher:
 
     Raises:
         ValueError: Naming the field, when ``argv`` is a ``str`` (or
-            ``bytes``) rather than a sequence of arguments, or
+            ``bytes``) rather than a sequence of arguments or is empty, or
             ``stop_timeout_s`` is not positive and finite.
     """
 
@@ -582,13 +582,17 @@ class CommandAutowareLauncher:
     def __post_init__(self) -> None:
         # Checked here, not when the first stack is stopped.
         _check_argument_list("argv", self.argv)
+        # Refused here, as the docker launcher refuses an empty launch, not
+        # once the queue prepares the launcher (#3233).
+        if not self.argv:
+            raise ValueError(
+                "argv is required: the command that starts Autoware in scenario mode"
+            )
         _check_stop_timeout_s(self.stop_timeout_s)
 
     def prepare(self, log_dir: Optional[Path] = None) -> None:
         if log_dir is not None:
             self.log_dir = log_dir
-        if not self.argv:
-            raise AutowareStackError("CommandAutowareLauncher needs a command to run")
 
     def use_log_stem(self, stem: Optional[str]) -> None:
         """Name the next stacks' log after *stem*; ``None`` goes back to the

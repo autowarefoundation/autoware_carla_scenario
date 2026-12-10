@@ -57,7 +57,7 @@ from ..mesoscopic_engines import (
 from ..parameters import VEHICLE_PARAMETER_BACKENDS, VehicleParameters
 from ..traffic_manager import TrafficManagerBackend, _Draws, _frame_of
 from .backend import world_opendrive
-from .config import check_text, resolve_cache_dir
+from .config import check_file, check_text, resolve_cache_dir
 from .geometry import Pose2D, box_centre_to_origin, carla_to_sumo, sumo_to_carla
 from .mesosim import (
     MesoRoads,
@@ -86,7 +86,7 @@ class HybridBackendConfig:
             ``scenario_vehicles`` is refused: only background traffic changes
             level.
         net_path: A SUMO network (``.net.xml``) of the map to use as it is,
-            instead of converting the world's OpenDRIVE.
+            instead of converting the world's OpenDRIVE: an existing file.
         cache_dir: Where converted networks are cached; ``None``: the
             ``sumo`` backend's cache.
     """
@@ -112,6 +112,7 @@ class HybridBackendConfig:
         self.port = self.traffic_manager.port
         self.mesoscopic = _mesoscopic(self.mesoscopic)
         check_text("traffic.options.net_path", self.net_path, optional=True)
+        check_file("traffic.options.net_path", self.net_path)
         check_text("traffic.options.cache_dir", self.cache_dir, optional=True)
         if self.mesoscopic.scenario_vehicles:
             raise ValueError(

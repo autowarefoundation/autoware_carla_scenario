@@ -31,6 +31,7 @@ __all__ = [
     "DEFAULT_BICYCLE_BLUEPRINTS",
     "PedestrianConfig",
     "SumoBackendConfig",
+    "check_file",
     "check_text",
     "resolve_cache_dir",
 ]
@@ -128,6 +129,24 @@ def check_text(key: str, value: Optional[str], optional: bool = False) -> None:
     if not isinstance(value, str) or not value:
         requirement = "non-empty text or null" if optional else "non-empty text"
         raise ValueError(f"{key} must be {requirement} (got {value!r})")
+
+
+def check_file(key: str, value: Optional[str]) -> None:
+    """Refuse a path option that is set but names no existing file, as the
+    backend reads it (``Path(value).expanduser()``, a relative one from the
+    working directory), after :func:`check_text`; null passes.  Without this
+    a missing network or demand was refused only by ``prepare()``, once per
+    case, after CARLA was up and the world loaded (#3233).
+
+    Raises:
+        ValueError: naming *key* and the path.
+    """
+    if value is None:
+        return
+    path = Path(value).expanduser()
+    if not path.is_file():
+        where = "" if path.is_absolute() else f", resolved to {path.absolute()}"
+        raise ValueError(f"{key} must be an existing file (got {value!r}{where})")
 
 
 def resolve_cache_dir(cache_dir: Optional[str]) -> Path:
@@ -511,9 +530,10 @@ class SumoBackendConfig:
             movement within a tick, a lane change above all, is smoother.
         net_path: An existing ``.net.xml`` to run on, instead of converting the
             world's OpenDRIVE.  Its x/y must be OpenDRIVE's plus its
-            ``netOffset``, as netconvert writes a network built from it.
+            ``netOffset``, as netconvert writes a network built from it.  One
+            that is not an existing file is refused (:func:`check_file`).
         route_path: Explicit SUMO demand (``.rou.xml``), added to the ambient
-            traffic.
+            traffic; an existing file, as ``net_path``.
         ambient: SUMO's own generated traffic.  Off by default.
         pedestrians: SUMO's own generated pedestrians, mirrored into CARLA
             near the ego.  Off by default.
@@ -634,6 +654,8 @@ class SumoBackendConfig:
             )
         check_text("traffic.options.net_path", self.net_path, optional=True)
         check_text("traffic.options.route_path", self.route_path, optional=True)
+        check_file("traffic.options.net_path", self.net_path)
+        check_file("traffic.options.route_path", self.route_path)
         check_text("traffic.options.blueprint", self.blueprint)
         check_text("traffic.options.binary", self.binary)
         check_text("traffic.options.cache_dir", self.cache_dir, optional=True)

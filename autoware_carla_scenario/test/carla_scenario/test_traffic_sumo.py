@@ -6929,7 +6929,7 @@ def test_an_options_section_of_the_wrong_type_is_refused_by_the_constructor(
         ("binary", False),
     ],
 )
-def test_the_text_options_are_checked(key: str, optional: bool) -> None:
+def test_the_text_options_are_checked(key: str, optional: bool, tmp_path: Path) -> None:
     requirement = "non-empty text or null" if optional else "non-empty text"
     for bad, shown in (("", "''"), (False, "False"), (0, "0"), (["a"], "['a']")):
         with pytest.raises(ValueError) as refused:
@@ -6949,7 +6949,41 @@ def test_the_text_options_are_checked(key: str, optional: bool) -> None:
         assert str(refused.value) == (
             f"traffic.options.{key} must be non-empty text (got None)"
         )
-    assert getattr(SumoBackendConfig.from_mapping({key: "x"}), key) == "x"
+    # A path option names an existing file (#3233).
+    text = str(tmp_path / "x") if key in ("net_path", "route_path") else "x"
+    (tmp_path / "x").touch()
+    assert getattr(SumoBackendConfig.from_mapping({key: text}), key) == text
+
+
+@pytest.mark.parametrize("key", ["net_path", "route_path"])
+def test_a_path_option_that_is_no_file_is_refused(
+    key: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refused only by prepare(), once per case, after the world was loaded,
+    or by SUMO, before #3233.  A relative path is read from the working
+    directory, as prepare() reads it, and ``~`` expanded."""
+    for missing in (str(tmp_path / "none.xml"), str(tmp_path)):
+        with pytest.raises(ValueError) as refused:
+            SumoBackendConfig.from_mapping({key: missing})
+        assert str(refused.value) == (
+            f"traffic.options.{key} must be an existing file (got {missing!r})"
+        )
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError) as refused:
+        SumoBackendConfig.from_mapping({key: "none.xml"})
+    assert str(refused.value) == (
+        f"traffic.options.{key} must be an existing file "
+        f"(got 'none.xml', resolved to {Path.cwd() / 'none.xml'})"
+    )
+    (tmp_path / "there.xml").touch()
+    assert (
+        getattr(SumoBackendConfig.from_mapping({key: "there.xml"}), key) == "there.xml"
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert (
+        getattr(SumoBackendConfig.from_mapping({key: "~/there.xml"}), key)
+        == "~/there.xml"
+    )
 
 
 def test_the_pedestrians_blueprint_is_checked() -> None:
