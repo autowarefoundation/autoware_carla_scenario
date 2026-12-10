@@ -2616,6 +2616,63 @@ def test_waiting_for_another_request_spends_none_of_the_timeout(
         worker.close()
 
 
+#: A worker that answers each ``evaluate`` with the ego's x, so that an answer
+#: read for the wrong request shows.
+_ANSWERS_ITS_EGO = textwrap.dedent(
+    """
+    import json, sys
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        if request["op"] == "close":
+            break
+        if request["op"] == "init":
+            answer = {"ok": True, "measures": ["crime_ttc_s"]}
+        else:
+            x = float(request["ego"]["x"])
+            answer = {"ok": True, "values": {"crime_ttc_s": x}, "errors": {}}
+        sys.stdout.write(json.dumps(answer) + "\\n")
+        sys.stdout.flush()
+    """
+)
+
+
+def test_a_huge_timeout_is_waited_for_and_a_nan_refused_unsent(
+    tmp_path: Path,
+) -> None:
+    """An infinite timeout, or one too long for an int of milliseconds, waits
+    as None does; a NaN or a boolean is refused before the request is sent, so
+    no answer is left for the next request to read (#3205)."""
+    script = tmp_path / "worker.py"
+    script.write_text(_ANSWERS_ITS_EGO)
+    worker = cr_worker.CommonRoadWorker(
+        [sys.executable, str(script)], tmp_path / "map.xml", timeout=30
+    )
+    try:
+        for x, timeout in enumerate((math.inf, 1e306, 10**400), start=1):
+            # Too far for an int of milliseconds: waited for, in pieces.
+            assert worker.evaluate(
+                [CRIME_TTC_S], {"x": float(x)}, [], timeout=timeout
+            ) == ({CRIME_TTC_S: float(x)}, {})
+        for bad in (math.nan, True):
+            with pytest.raises(cr_worker.CommonRoadWorkerError, match="timeout"):
+                worker.evaluate([CRIME_TTC_S], {"x": 2.0}, [], timeout=bad)
+        import numpy as np
+
+        assert worker.evaluate(
+            [CRIME_TTC_S],
+            {"x": 8.0},
+            [],
+            timeout=np.float32(10.0),  # type: ignore[arg-type]
+        ) == ({CRIME_TTC_S: 8.0}, {})
+        assert worker.evaluate([CRIME_TTC_S], {"x": 9.0}, [], timeout=10.0) == (
+            {CRIME_TTC_S: 9.0},
+            {},
+        )
+    finally:
+        worker.close()
+
+
 def test_a_timeout_longer_than_poll_waits_at_once_is_fine(
     opendrive: str, tmp_path: Path
 ) -> None:
