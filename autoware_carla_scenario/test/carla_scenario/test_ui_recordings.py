@@ -497,6 +497,27 @@ def test_a_fresh_recording_beside_the_log_wins_over_the_cache(
     assert len(converter.calls) == 1
 
 
+@pytest.mark.parametrize("kind", ["directory", "fifo"])
+def test_a_non_file_named_like_the_recording_is_no_recording(
+    tmp_path: Path, converter: _FakeConverter, kind: str
+) -> None:
+    # A directory or FIFO `Case.rrd` was served as the recording: the POST
+    # said it was ready, the GET failed with a 500 (#3239).
+    _write_case(tmp_path, "Case", None)
+    log = tmp_path / "Case.trajectory.jsonl"
+    rrd = tmp_path / "Case.rrd"
+    if kind == "directory":
+        rrd.mkdir()
+    else:
+        os.mkfifo(rrd)
+    assert recordings.existing_recording(log) is None
+    made = recordings.ensure_recording(log)
+    assert made != rrd
+    assert made.is_file()
+    assert len(converter.calls) == 1
+    assert recordings.existing_recording(log) == made
+
+
 def test_a_recording_already_there_needs_no_converter(
     tmp_path: Path, no_converter: None
 ) -> None:
