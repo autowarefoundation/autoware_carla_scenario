@@ -853,6 +853,25 @@ class TestVisibility:
         assert self._seen(world) == pytest.approx(50.0)
         forget_weather_conditions()
 
+    def test_a_mid_run_nightfall_keeps_the_runs_fog(self) -> None:
+        """Thick fog by day in the config, then a time-of-day-only resolve
+        mid-run: the drivers see what the fog leaves at night, not the clear
+        night's sight (#3195)."""
+        from autoware_carla_scenario.weather_rules import resolve_environment
+
+        world = self._mid_run(
+            70.0, {"fog_visibility_range_m": 15.0, "time_of_day": "day"}
+        )
+        assert self._seen(world) == pytest.approx(15.0)
+        night = resolve_environment({"time_of_day": "night"})
+        expected = resolve_environment(
+            {"fog_visibility_range_m": 15.0, "time_of_day": "night"}
+        )
+        assert night["visibility_m"] > 2 * expected["visibility_m"]
+        EnvironmentAction(**night).execute(world)
+        assert self._seen(world) == pytest.approx(expected["visibility_m"])
+        forget_weather_conditions()
+
     def test_a_mid_run_rain_at_night_is_seen_in_the_nights_light(self) -> None:
         from autoware_carla_scenario.weather_rules import resolve_environment
 
