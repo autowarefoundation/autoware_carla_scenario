@@ -80,7 +80,9 @@ def _fetch_web_viewer(argv: list[str]) -> None:
     )
     args = parser.parse_args(argv)
     try:
-        target = fetch_web_viewer(args.version, args.tarball)
+        # ~ too: bash leaves --from=~/x as it is (#3300).
+        tarball = None if args.tarball is None else args.tarball.expanduser()
+        target = fetch_web_viewer(args.version, tarball)
     except (RecordingError, OSError, ValueError, KeyError) as exc:
         raise SystemExit(f"Error: {exc}") from exc
     print(f"Rerun web viewer kept in {target}")  # noqa: T201
