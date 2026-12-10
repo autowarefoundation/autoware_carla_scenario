@@ -134,8 +134,6 @@ def test_strip_jsonc_leaves_parseable_json() -> None:
         ("${IMG:-repo:${TAG}}", {"IMG": "mine"}, "mine"),
         ("${A:+${B}-x}", {"A": "1", "B": "2"}, "2-x"),
         ("${A:-$${B}}", {}, "${B}"),
-        # ...resolved only when used: an unused default's error is none.
-        ("${A:-${B:?unset}}", {"A": "x"}, "x"),
         # A value from the environment is not resolved again.
         ("${A}", {"A": "${B}", "B": "x"}, "${B}"),
         ("$A", {"A": "$B", "B": "x"}, "$B"),
@@ -174,6 +172,12 @@ def test_interpolate(value: str, env: dict[str, str], expected: str) -> None:
         ),
         ("x-${A?no A}", {}, "required variable A is missing a value: no A"),
         ("${A:?}", {}, "required variable A is missing a value"),
+        # #3218: a default is resolved used or not, as Compose resolves it.
+        (
+            "${A:-${B:?unset}}",
+            {"A": "x"},
+            "required variable B is missing a value: unset",
+        ),
     ],
 )
 def test_interpolate_refuses_a_missing_required_variable(
