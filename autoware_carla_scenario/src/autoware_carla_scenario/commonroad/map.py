@@ -15,6 +15,7 @@ change to the sanitizer converts the map again) and roadgen's version.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import logging
 import os
@@ -67,6 +68,31 @@ def _cache_place(
     return root, key
 
 
+def _replace_stale_entry(tmp: Path, target: Path) -> None:
+    """Put the conversion in *tmp* at *target*, an entry without its scenario
+    (removed from the cache, a partial cleanup) that made the plain rename
+    fail with ENOTEMPTY on every conversion after it (#3252).
+
+    Under a lock, as several processes may find the same stale entry: one
+    moves it aside and puts its conversion there; the others then find the
+    scenario in place and keep it. A complete entry is never moved aside: it
+    is published only by a plain rename onto no entry, or under this lock.
+    """
+    with open(target.parent / f".{target.name}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file is closed
+        if (target / MAP_FILE).is_file():
+            return
+        stale = Path(
+            tempfile.mkdtemp(prefix=f".{target.name}.stale.", dir=target.parent)
+        )
+        try:
+            with contextlib.suppress(FileNotFoundError):
+                os.rename(target, stale / target.name)
+            os.rename(tmp, target)
+        finally:
+            shutil.rmtree(stale, ignore_errors=True)
+
+
 def commonroad_map(opendrive: str, cache_dir: Optional[Path] = None) -> Path:
     """The CommonRoad scenario of *opendrive* (OpenDRIVE text), converted or
     cached; its path.
@@ -109,22 +135,7 @@ def commonroad_map(opendrive: str, cache_dir: Optional[Path] = None) -> Path:
             os.rename(tmp, target)  # atomic; another process may have won
         except OSError:
             if not path.is_file():
-                if not target.is_dir():
-                    raise
-                # An entry without its scenario (removed from the cache, a
-                # partial cleanup) failed every conversion after it with
-                # ENOTEMPTY (#3252): move it aside and put this one there.
-                stale = Path(tempfile.mkdtemp(prefix=f".{key}.stale.", dir=root))
-                try:
-                    with contextlib.suppress(OSError):  # gone already
-                        os.rename(target, stale / key)
-                    try:
-                        os.rename(tmp, target)
-                    except OSError:
-                        if not path.is_file():
-                            raise
-                finally:
-                    shutil.rmtree(stale, ignore_errors=True)
+                _replace_stale_entry(tmp, target)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     logger.info("converted the map to CommonRoad: %s", path)

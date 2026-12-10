@@ -20,6 +20,7 @@ import platform
 import re
 import signal
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 from types import SimpleNamespace
@@ -323,8 +324,49 @@ def test_a_cache_entry_without_its_scenario_is_converted_again(
     path.unlink()
     assert cr_map.commonroad_map("<OpenDRIVE/>", tmp_path) == path
     assert path.read_text(encoding="utf-8") == "<commonRoad/>"
-    # Nothing but the entry is left behind: no scratch or stale directory.
-    assert [p.name for p in tmp_path.iterdir()] == [path.parent.name]
+    # No scratch or stale directory is left behind; only the entry and the
+    # lock the replacement was made under.
+    key = path.parent.name
+    assert sorted(p.name for p in tmp_path.iterdir()) == [f".{key}.lock", key]
+
+
+def test_a_stale_cache_entry_moved_aside_meanwhile_is_not_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3252: a conversion whose rename failed on the stale entry while
+    another one was replacing it (the entry moved aside, its own not yet in
+    place) puts its conversion there rather than raising ENOTEMPTY."""
+
+    class _Map:
+        def read_warnings(self) -> list[str]:
+            return []
+
+        def export_commonroad(self, path: str, **_: Any) -> None:
+            Path(path).write_text("<commonRoad/>", encoding="utf-8")
+
+        def commonroad_warnings(self) -> list[str]:
+            return []
+
+    roadgen = SimpleNamespace(
+        __version__="0.42.0", Map=_Map, read_opendrive=lambda path: _Map()
+    )
+    monkeypatch.setitem(sys.modules, "roadgen", roadgen)
+    path = cr_map.commonroad_map("<OpenDRIVE/>", tmp_path)
+    path.unlink()
+    rename = os.rename
+    aside = Path(tempfile.mkdtemp(dir=tmp_path))
+
+    def racing_rename(src: Any, dst: Any) -> None:
+        try:
+            rename(src, dst)
+        except OSError:
+            if Path(dst) == path.parent and path.parent.is_dir():
+                rename(path.parent, aside / "stale")  # the other conversion
+            raise
+
+    monkeypatch.setattr(cr_map.os, "rename", racing_rename)
+    assert cr_map.commonroad_map("<OpenDRIVE/>", tmp_path) == path
+    assert path.read_text(encoding="utf-8") == "<commonRoad/>"
 
 
 def test_the_fixture_map_is_converted(tmp_path: Path) -> None:
