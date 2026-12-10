@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
@@ -53,8 +54,11 @@ _CATEGORY_WORDS: tuple[tuple[str, str], ...] = (
 
 def kind_of_category(name: str) -> Optional[str]:
     """The kind a T4 category's *name* is replayed as, or ``None`` for one
-    that names no road user."""
-    words = name.lower().replace("-", "_").split(".")
+    that names no road user.
+
+    Its words are split on anything but letters, digits and ``_``, not only
+    on dots: T4 datasets name a bus ``vehicle.bus (bendy & rigid)``."""
+    words = re.split(r"[^a-z0-9_]+", name.lower().replace("-", "_"))
     for word, kind in _CATEGORY_WORDS:
         if word in words:
             return kind

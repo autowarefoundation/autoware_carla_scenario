@@ -67,7 +67,7 @@ def checked_step(step_s: float, key: str = "step_s") -> float:
         raise error
     try:
         value = float(step_s)
-    except TypeError:
+    except (TypeError, OverflowError):
         raise error
     tick_multiple(value, key)
     return value
@@ -107,7 +107,7 @@ def checked_max_distance(
         raise error
     try:
         value: float = float(max_distance_m)
-    except TypeError:
+    except (TypeError, OverflowError):
         raise error
     if not (math.isfinite(value) and value > 0.0):
         raise error

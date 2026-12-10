@@ -129,7 +129,7 @@ def checked_rear_axle_offset(
         raise error
     try:
         value: float = float(rear_axle_offset_m)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise error
     if not math.isfinite(value):
         raise error
