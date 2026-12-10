@@ -10,6 +10,7 @@ last test runs the package template's two versions on mini-carla.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,7 @@ from autoware_carla_scenario.difftest.sides import (
     SideError,
     export_revision,
     parse_side,
+    module_command,
     run_command,
 )
 from autoware_carla_scenario.difftest.trajectory import read_trajectory
@@ -485,14 +487,35 @@ def test_a_workdir_or_cwd_that_cannot_be_used_is_an_exit_2(
 
 def test_the_run_command_selects_mini_carla(tmp_path: Path) -> None:
     command = run_command(["scenario=demo/one", "seed=1,2"], tmp_path)
-    assert command[:4] == [
-        sys.executable,
-        "-m",
-        "autoware_carla_scenario.examples.run",
-        "--multirun",
-    ]
+    assert command[0] == sys.executable
+    assert command[1] == "-c"
+    assert "'autoware_carla_scenario.examples.run'" in command[2]
+    assert command[3] == "--multirun"
     assert MINI_CARLA_OVERRIDE in command
     assert f"hydra.sweep.dir={tmp_path}" in command
+
+
+def test_a_side_imports_its_install_not_the_working_directorys(tmp_path: Path) -> None:
+    """#3271: ``python -m`` put ``--cwd`` ahead of the side's install, so a
+    package run from its own root imported its working tree on both sides."""
+    site = tmp_path / "site"
+    (site / "probe_pkg").mkdir(parents=True)
+    (site / "probe_pkg" / "__init__.py").write_text("WHERE = 'install'\n")
+    (site / "probe_run.py").write_text(
+        "import sys\nimport probe_pkg\nprint(probe_pkg.WHERE, sys.argv[1:])\n"
+    )
+    cwd = tmp_path / "tree"
+    (cwd / "probe_pkg").mkdir(parents=True)
+    (cwd / "probe_pkg" / "__init__.py").write_text("WHERE = 'working tree'\n")
+    done = subprocess.run(
+        module_command("probe_run", ["--multirun", "a=b"]),
+        cwd=cwd,
+        env={**os.environ, "PYTHONPATH": str(site)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.strip() == "install ['--multirun', 'a=b']"
 
 
 @pytest.mark.parametrize("name", ["dt (fork)", "runs,v2", "bob's", "a=b", "x y"])
