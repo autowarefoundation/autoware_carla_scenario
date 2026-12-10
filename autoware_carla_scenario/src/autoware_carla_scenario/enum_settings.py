@@ -31,12 +31,13 @@ def enum_setting(key: str, kind: type[_E], value: Any) -> _E:
         return value
     if isinstance(value, str):
         wanted = value.strip().upper()
-        for member in kind:
-            if member.name.upper() == wanted:
+        for name, member in kind.__members__.items():
+            if name.upper() == wanted:
                 return member
     names = ", ".join(member.name for member in kind)
     raise ValueError(
-        f"{key} must be a {kind.__name__} ({names}) or its name, not {shown(value)}"
+        f"{key} must be one of {kind.__name__}'s members ({names}) or a "
+        f"member's name, not {shown(value)}"
     )
 
 

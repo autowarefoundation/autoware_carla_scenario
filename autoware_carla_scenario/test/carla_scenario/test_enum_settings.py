@@ -42,7 +42,9 @@ def test_enum_setting_reads_a_member_and_its_name() -> None:
     "value", ["SIDEWAYS", "", None, 0, 1, True, LaneChangeDirection.LEFT]
 )
 def test_enum_setting_refuses_what_names_no_member(value: Any) -> None:
-    with pytest.raises(ValueError, match=r"^d must be a TurnDirection \(LEFT"):
+    with pytest.raises(
+        ValueError, match=r"^d must be one of TurnDirection's members \(LEFT"
+    ):
         enum_setting("d", TurnDirection, value)
 
 
@@ -116,7 +118,7 @@ def test_a_name_is_read_as_its_member(
 def test_what_names_no_member_is_refused_when_built(
     build: Callable[[Any], Any], value: Any
 ) -> None:
-    with pytest.raises(ValueError, match="must be a"):
+    with pytest.raises(ValueError, match="members"):
         build(value)
 
 
@@ -145,7 +147,7 @@ def test_a_comparison_rule_is_read_by_name() -> None:
     rule = ScalarComparisonRule("s", "less_than", 1.0)  # type: ignore[arg-type]
     assert rule.rule is ComparisonRule.LESS_THAN
     assert rule.satisfied(0.5)
-    with pytest.raises(ValueError, match="s: rule must be a ComparisonRule"):
+    with pytest.raises(ValueError, match="s: rule must be one of ComparisonRule's"):
         ScalarComparisonRule("s", "BELOW", 1.0)  # type: ignore[arg-type]
     built = AccelerationCondition("npc", -3.0, rule="LESS_THAN", label="a")  # type: ignore[arg-type]
     assert built._comparison.rule is ComparisonRule.LESS_THAN
@@ -155,3 +157,23 @@ def test_a_comparison_rule_is_read_by_name() -> None:
 def test_an_emergency_flag_must_be_a_bool(active: Any) -> None:
     with pytest.raises(ValueError, match="active must be True or False"):
         EmergencyAction("npc", active, label="e")
+
+
+def test_the_sibling_conditions_read_a_name_too() -> None:
+    from autoware_carla_scenario import (
+        EntityCountCondition,
+        EntityFilter,
+        TurnIndicatorCondition,
+    )
+    from autoware_carla_scenario.conditions.route_progress import (
+        RouteProgressCondition,
+    )
+
+    indicator = TurnIndicatorCondition("npc", "left", label="i")  # type: ignore[arg-type]
+    assert indicator._state is TurnIndicatorState.LEFT
+    count = EntityCountCondition(EntityFilter(), "equal_to", 1, label="c")  # type: ignore[arg-type]
+    assert count._rule is ComparisonRule.EQUAL_TO
+    progress = RouteProgressCondition(value=0.5, rule="GREATER_THAN", label="p")  # type: ignore[arg-type]
+    assert progress._rule is ComparisonRule.GREATER_THAN
+    with pytest.raises(ValueError, match="rule must be one of"):
+        EntityCountCondition(EntityFilter(), "MORE", 1, label="c")  # type: ignore[arg-type]
