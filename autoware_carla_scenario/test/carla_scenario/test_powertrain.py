@@ -48,6 +48,24 @@ def test_the_torque_curve_steps_and_compares_in_float32(max_rpm: float) -> None:
     assert max_rpm == 6500.0 or float64_samples == 20
 
 
+@pytest.mark.parametrize("max_rpm", [0.0, 1e-45, -100.0])
+def test_an_engine_without_a_top_rpm_gives_no_torque(max_rpm: float) -> None:
+    """A step of 0 never reached max_rpm: the constructor hung (#3208)."""
+    physics = mkz_physics()
+    physics.max_rpm = max_rpm
+    powertrain = ChaosPowertrain.from_physics_control(physics)
+    assert powertrain.engine_torque(0.0) == 0.0
+    assert powertrain.engine_torque(3000.0) == 0.0
+
+
+@pytest.mark.parametrize("max_rpm", [float("nan"), float("inf"), float("-inf")])
+def test_a_top_rpm_that_is_not_finite_is_refused(max_rpm: float) -> None:
+    physics = mkz_physics()
+    physics.max_rpm = max_rpm
+    with pytest.raises(ValueError, match="finite max_rpm"):
+        ChaosPowertrain.from_physics_control(physics)
+
+
 def test_released_pedals_engine_brake_in_gear() -> None:
     """Measured: 8.33 -> 7.83 m/s over a second in first, throttle and brake at zero."""
     assert mkz_powertrain().acceleration(_KMH30, 0.0, 0.0, 1) == pytest.approx(
