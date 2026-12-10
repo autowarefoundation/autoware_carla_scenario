@@ -189,9 +189,10 @@ class MapRoute:
 
     Raises:
         ValueError: Neither or both of the points and the lanelets, fewer
-            than two points, a value that is not finite, a negative speed,
-            a lanelet id that is not a whole number, or a speed, start or
-            offset given with points.
+            than two points or points all at one place, a value that is not
+            a finite number (a bool, a string), a negative speed, a lanelet
+            id that is not a whole number, or a speed, start or offset given
+            with points.
     """
 
     points: tuple[tuple[float, float], ...] = ()
@@ -225,7 +226,7 @@ class MapRoute:
                 # As ReferenceRoute refuses it, but now: resolve() runs only
                 # once the run is over (#3285).
                 raise ValueError("MapRoute: the route has zero length")
-            if any(float(v) != 0.0 for v in numbers):
+            if any(v != 0.0 for v in numbers):
                 raise ValueError(
                     "MapRoute: a route of points takes no speed, start or "
                     "offset: those time and move a route of lanelets"
@@ -305,9 +306,9 @@ def authored_reference_route(
     route_source: str,
     vertices: Any = None,
     lanelet_ids: Optional[Sequence[int]] = None,
-    speed_kmh: Optional[float] = 0.0,
-    start_s: Optional[float] = 0.0,
-    lateral_offset_m: Optional[float] = 0.0,
+    speed_kmh: Union[float, str, None] = 0.0,
+    start_s: Union[float, str, None] = 0.0,
+    lateral_offset_m: Union[float, str, None] = 0.0,
 ) -> Optional[MapRoute]:
     """The route a scenario editor's Metric card gives: ``None`` for
     ``route_source`` ``none``, else a :class:`MapRoute` of its points

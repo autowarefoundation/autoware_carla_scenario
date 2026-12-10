@@ -602,6 +602,15 @@ def test_the_validator_accepts_a_route_metric_with_its_route() -> None:
             "at least two",
         ),
         (
+            {
+                "metric": PROGRESS,
+                "route_source": "vertices",
+                "route_vertices": "3, 4\n3, 4",
+            },
+            "route_vertices",
+            "two points apart",
+        ),
+        (
             {"metric": PROGRESS, "route_source": "lanelets"},
             "route_lanelet_ids",
             "at least one lanelet",
