@@ -3522,8 +3522,8 @@ def test_the_weights_keys_are_their_text() -> None:
 
 
 def test_a_backend_without_rules_draws_no_weather_effect() -> None:
-    # Its None fell back to the built-in backend's rules, whose effects it
-    # then refused: the sampler raised (#3249).
+    """Its None fell back to the built-in backend's rules, whose effects it
+    then refused: the sampler raised (#3249)."""
     from autoware_carla_scenario.odd.backend import CarlaBackend, weather_effects
 
     backend = CarlaBackend(rules=None)
