@@ -19,7 +19,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import IO, Any, ClassVar, Mapping, Optional
+from typing import IO, Any, ClassVar, Mapping, Optional, Sequence
 
 from ..seed import check_whole_number
 
@@ -167,7 +167,9 @@ def string_list(key: str, value: Any) -> tuple[str, ...]:
 
     ``None`` is an empty list.  A string is refused rather than split into
     its characters (``'--shm-size=8g'``), and so is a mapping, or an item
-    that is itself a list or a mapping.
+    that is itself a list or a mapping, or a null or boolean item, which
+    would reach docker as the word ``None`` or ``True`` (#3261).  A number
+    is its text (``--cpus``, ``4``).
 
     Raises:
         ValueError: naming *key*.
@@ -181,7 +183,11 @@ def string_list(key: str, value: Any) -> tuple[str, ...]:
     except TypeError:
         raise ValueError(f"{key} must be a list, got {value!r}")
     for item in items:
-        if isinstance(item, Mapping) or isinstance(item, (list, tuple)):
+        if (
+            item is None
+            or isinstance(item, (bool, bytes, Mapping))
+            or (isinstance(item, Sequence) and not isinstance(item, str))
+        ):
             raise ValueError(f"{key} must be a list of strings, got {value!r}")
     return tuple(str(item) for item in items)
 
