@@ -30,11 +30,13 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from ..coordinate.poses import CarlaWorldPose
 from ..entity_role import _raw_role_name_in, _role_name_in, canonical_role_name
+from ..seed import check_whole_number
 from ..utils.clearance import HIDDEN_BELOW_M
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -84,6 +86,7 @@ class EntityFilter:
     Attributes:
         names: Role-name patterns, any of which a name must match (``*``: any
             run of characters, ``?``: any one); empty takes every name.  A
+            plain string is one pattern (#3293).  A
             pattern matches an actor by its canonical role name or by the
             one it was spawned under: the ego by ``Ego`` and, spawned as
             ``hero``, by ``hero`` too
@@ -100,7 +103,8 @@ class EntityFilter:
             (negative: to its right).
         lanelet_ids: Lanelets one of which it must be on (Lanelet2's own
             "inside" test, so overlapping lanelets in a junction each count);
-            empty takes it anywhere.
+            empty takes it anywhere.  A bare id is the one lanelet; each is a
+            whole number.
         include_reference: Take the reference itself, when it otherwise
             matches (its distance and offsets are 0).
 
@@ -126,6 +130,33 @@ class EntityFilter:
     max_left_m: Optional[float] = None
     lanelet_ids: tuple[int, ...] = ()
     include_reference: bool = False
+
+    def __post_init__(self) -> None:
+        # A plain string is one pattern: iterated, "npc*" was the patterns
+        # n, p, c and *, and * takes every road user (#3293).
+        names = (self.names,) if isinstance(self.names, str) else self.names
+        try:
+            patterns = tuple(names)
+        except TypeError:
+            raise ValueError(
+                f"EntityFilter: names must be name patterns, not {shown(self.names)}"
+            ) from None
+        for pattern in patterns:
+            if not isinstance(pattern, str) or not pattern.strip():
+                raise ValueError(
+                    "EntityFilter: a name pattern must be a non-empty string, "
+                    f"not {shown(pattern)}"
+                )
+        object.__setattr__(self, "names", patterns)
+        # A bare id is the one lanelet; it raised only once checked.
+        ids: Any = self.lanelet_ids
+        if isinstance(ids, (str, bytes)) or not hasattr(ids, "__iter__"):
+            ids = (ids,)
+        object.__setattr__(
+            self,
+            "lanelet_ids",
+            tuple(check_whole_number("EntityFilter: lanelet_ids", i) for i in ids),
+        )
 
     def validate(self) -> None:
         """Refuse bounds that can never hold.

@@ -452,3 +452,32 @@ class TestAMisspelledReferenceIsRefused:
         out = validator._Collector()
         validator._check_field(out, "c", reference, {"reference": "ped"}, refs, None)
         assert out.issues == []
+
+
+class TestEntityFilterFields:
+    """What the fields take when the filter is built in Python (#3293)."""
+
+    def test_a_string_of_names_is_one_pattern(self) -> None:
+        # Iterated, "npc*" was n, p, c and *, which took every road user.
+        assert _names(EntityFilter(names="npc*")) == ["npc1"]  # type: ignore[arg-type]
+        assert EntityFilter(names="npc1").names == ("npc1",)  # type: ignore[arg-type]
+
+    def test_a_list_of_names_is_kept_as_a_tuple(self) -> None:
+        assert EntityFilter(names=["npc1", "pedestrian1"]).names == (  # type: ignore[arg-type]
+            "npc1",
+            "pedestrian1",
+        )
+
+    @pytest.mark.parametrize("names", [("npc1", ""), ("npc1", 3), (None,), 5])
+    def test_a_name_that_is_no_pattern_is_refused(self, names: Any) -> None:
+        with pytest.raises(ValueError, match="EntityFilter"):
+            EntityFilter(names=names)
+
+    def test_a_bare_lanelet_id_is_the_one_lanelet(self) -> None:
+        assert EntityFilter(lanelet_ids=34500).lanelet_ids == (34500,)  # type: ignore[arg-type]
+        assert EntityFilter(lanelet_ids=[1, 2.0]).lanelet_ids == (1, 2)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("ids", [(True,), (1.5,), ("12",), "12", None])
+    def test_a_lanelet_id_that_is_no_whole_number_is_refused(self, ids: Any) -> None:
+        with pytest.raises(ValueError, match="lanelet_ids"):
+            EntityFilter(lanelet_ids=ids)
