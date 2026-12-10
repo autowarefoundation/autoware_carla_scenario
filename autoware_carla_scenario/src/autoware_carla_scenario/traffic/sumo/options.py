@@ -113,7 +113,7 @@ def _net_offset(net_file: Path) -> tuple[float, float]:
     element.  The header comment netconvert writes before it (its
     configuration, ``<edge-files .../>`` among it) is not the network: read
     as its first ``<edge``, it ended the search before the offset (#2637)."""
-    with net_file.open() as f:
+    with net_file.open(encoding="utf-8") as f:
         for line in f:
             stripped = line.lstrip()
             if stripped.startswith("<location "):
@@ -131,7 +131,7 @@ def _net_lefthand(net_file: Path) -> bool:
     ``<net>`` element's ``lefthand`` (#2637).  The header comment
     netconvert writes before it (its configuration, ``<lefthand .../>`` among
     it) is not the element."""
-    with net_file.open() as f:
+    with net_file.open(encoding="utf-8") as f:
         for line in f:
             if line.lstrip().startswith("<net "):
                 return re.search(r'\slefthand="(?:true|1)"', line) is not None
