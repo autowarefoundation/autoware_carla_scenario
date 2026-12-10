@@ -252,7 +252,7 @@ devices:
 | Key | Default | |
 | --- | --- | --- |
 | `carla.host`, `carla.port` | `localhost`, `2000` | the CARLA server the scenario runs on; the port is a whole number from 1 to 65535 |
-| `carla.timeout` | `10.0` | seconds (positive), for RPCs and for each tick |
+| `carla.timeout` | `10.0` | seconds (positive, at most `1e9`, the CARLA client's limit), for RPCs and for each tick |
 | `ego.role_name` | `Ego` | the runner's ego |
 | `ego.wait` | `120.0` | seconds (not negative; wall clock) without an ego -- since the bridge reached CARLA, or since the last scenario ended -- before a warning, logged once a wait (it keeps waiting) |
 | `canvas` | none | a carla_canvas configuration: see [carla_canvas](#sensors-rendered-by-carla_canvas) |
