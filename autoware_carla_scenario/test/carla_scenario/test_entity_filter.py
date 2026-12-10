@@ -11,6 +11,7 @@ import math
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 import typesafe_carla.carla as carla
 
@@ -468,7 +469,9 @@ class TestEntityFilterFields:
             "pedestrian1",
         )
 
-    @pytest.mark.parametrize("names", [("npc1", ""), ("npc1", 3), (None,), 5])
+    @pytest.mark.parametrize(
+        "names", [("npc1", ""), ("npc1", 3), (None,), 5, b"npc", ("  ",)]
+    )
     def test_a_name_that_is_no_pattern_is_refused(self, names: Any) -> None:
         with pytest.raises(ValueError, match="EntityFilter"):
             EntityFilter(names=names)
@@ -476,6 +479,7 @@ class TestEntityFilterFields:
     def test_a_bare_lanelet_id_is_the_one_lanelet(self) -> None:
         assert EntityFilter(lanelet_ids=34500).lanelet_ids == (34500,)  # type: ignore[arg-type]
         assert EntityFilter(lanelet_ids=[1, 2.0]).lanelet_ids == (1, 2)  # type: ignore[arg-type]
+        assert EntityFilter(lanelet_ids=np.array(7)).lanelet_ids == (7,)  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("ids", [(True,), (1.5,), ("12",), "12", None])
     def test_a_lanelet_id_that_is_no_whole_number_is_refused(self, ids: Any) -> None:

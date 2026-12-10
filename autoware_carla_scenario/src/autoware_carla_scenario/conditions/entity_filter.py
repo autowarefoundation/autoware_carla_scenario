@@ -136,6 +136,8 @@ class EntityFilter:
         # n, p, c and *, and * takes every road user (#3293).
         names = (self.names,) if isinstance(self.names, str) else self.names
         try:
+            if isinstance(names, bytes):
+                raise TypeError
             patterns = tuple(names)
         except TypeError:
             raise ValueError(
@@ -148,9 +150,14 @@ class EntityFilter:
                     f"not {shown(pattern)}"
                 )
         object.__setattr__(self, "names", patterns)
-        # A bare id is the one lanelet; it raised only once checked.
+        # A bare id is the one lanelet: it used to fail only once the filter
+        # was applied.
         ids: Any = self.lanelet_ids
-        if isinstance(ids, (str, bytes)) or not hasattr(ids, "__iter__"):
+        if (
+            isinstance(ids, (str, bytes))
+            or not hasattr(ids, "__iter__")
+            or getattr(ids, "ndim", None) == 0  # a 0-d numpy array
+        ):
             ids = (ids,)
         object.__setattr__(
             self,
