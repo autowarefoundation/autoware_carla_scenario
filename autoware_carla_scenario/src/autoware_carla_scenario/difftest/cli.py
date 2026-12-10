@@ -8,7 +8,9 @@ report as JSON (``--json``) and Markdown (``--markdown``) when asked.
 
 Exit codes: 0 when the sides ran every case alike, 1 when a case differs
 (with ``--fail-on outcome``, only when a verdict differs or a case ran on one
-side only), 2 when a side cannot be prepared or run, holds no runs, or an
+side only), 2 when an option is invalid (a tolerance that is NaN or negative, a
+``--timeout`` not > 0, a ``--workdir`` that cannot be made, a ``--cwd`` that
+is not a directory), a side cannot be prepared or run, holds no runs, or an
 output cannot be written.  Ctrl-C prints one line and exits 130.
 """
 
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -165,6 +168,14 @@ def markdown_report(report: DiffReport, base: str, candidate: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _finite(value: float) -> float | None:
+    """A tolerance for JSON: ``inf`` (ignore that change) is ``null``.
+
+    ``json.dumps`` writes ``Infinity``, which is not JSON (#3222).
+    """
+    return value if math.isfinite(value) else None
+
+
 def _json_report(
     report: DiffReport, base: Side, candidate: Side, code: int, workdir: Path | None
 ) -> str:
@@ -176,10 +187,10 @@ def _json_report(
             "exit_code": code,
             "workdir": str(workdir) if workdir else None,
             "tolerances": {
-                "position_m": tol.position_m,
-                "speed_mps": tol.speed_mps,
-                "time_s": tol.time_s,
-                "metric": tol.metric,
+                "position_m": _finite(tol.position_m),
+                "speed_mps": _finite(tol.speed_mps),
+                "time_s": _finite(tol.time_s),
+                "metric": _finite(tol.metric),
             },
             "counts": report.counts(),
             "cases": [case.to_dict() for case in report.cases],
@@ -199,8 +210,34 @@ def _write(path: Path, text: str, err: TextIO) -> bool:
     return True
 
 
+_TOLERANCES = (
+    "position_tolerance_m",
+    "speed_tolerance_mps",
+    "time_tolerance_s",
+    "metric_tolerance",
+)
+
+
+def _check_numbers(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Refuse a tolerance or a timeout no run can be judged by (#3222).
+
+    Every comparison with NaN is false, so a NaN tolerance passed a real
+    regression; a negative one failed identical runs. ``inf`` is kept: a
+    tolerance that ignores that kind of change, a timeout that is no limit.
+    """
+    for name in _TOLERANCES:
+        value = getattr(args, name)
+        if not value >= 0:
+            flag = "--" + name.replace("_", "-")
+            parser.error(f"{flag} must be a number >= 0, not {value:g}")
+    if args.timeout is not None and not args.timeout > 0:
+        parser.error(f"--timeout must be a number > 0, not {args.timeout:g}")
+
+
 def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
-    args = _parser(PROG).parse_args(argv)
+    parser = _parser(PROG)
+    args = parser.parse_args(argv)
+    _check_numbers(parser, args)
     try:
         base = parse_side("base", args.base)
         candidate = parse_side("candidate", args.candidate)
@@ -223,7 +260,15 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
             if args.workdir is not None
             else Path(tempfile.mkdtemp(prefix="scenario-difftest-"))
         )
-        workdir.mkdir(parents=True, exist_ok=True)
+        try:
+            workdir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"{PROG}: --workdir {workdir}: {exc}", file=err)  # noqa: T201
+            return 2
+        if not args.cwd.is_dir():
+            # Checked before a side is installed, not when the run starts.
+            print(f"{PROG}: --cwd {args.cwd}: not a directory", file=err)  # noqa: T201
+            return 2
     tolerances = Tolerances(
         position_m=args.position_tolerance_m,
         speed_mps=args.speed_tolerance_mps,
