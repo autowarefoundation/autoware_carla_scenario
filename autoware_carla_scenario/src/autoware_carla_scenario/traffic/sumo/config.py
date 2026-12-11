@@ -31,24 +31,16 @@ __all__ = [
     "DEFAULT_BICYCLE_BLUEPRINTS",
     "PedestrianConfig",
     "SumoBackendConfig",
+    "check_existing_file",
     "check_file",
+    "check_sumo_cache_dir",
+    "check_sumo_output_dir",
     "check_sumo_path",
     "check_text",
     "resolve_cache_dir",
 ]
 
 _LIGHT_AUTHORITIES = ("carla", "sumo", "none")
-#: What a SUMO cache directory with a comma is refused as: the option, and
-#: its default when it is null.
-_CACHE_DIR_KEY = (
-    "traffic.options.cache_dir (or, when null, its default under the user's "
-    "cache directory)"
-)
-#: What a run's output directory with a comma is refused as.
-_OUTPUT_DIR_KEY = (
-    "the run's output directory (Hydra's run directory, or ScenarioQueue's "
-    "output_dir)"
-)
 _SCENARIO_VEHICLE_DRIVERS = ("traffic_manager", "sumo")
 _SCENARIO_PEDESTRIAN_DRIVERS = ("traffic_manager", "sumo")
 _VEHICLE_CONTROLS = ("physics", "teleport")
@@ -168,14 +160,45 @@ def check_sumo_path(key: str, path: Union[str, Path]) -> None:
         )
 
 
-def check_file(key: str, value: Optional[str]) -> None:
+def check_sumo_cache_dir(path: Path) -> None:
+    """Refuse a network cache directory (*path*, ``cache_dir`` resolved) with
+    a comma: the network converted into it is handed to SUMO as ``-n``
+    (:func:`check_sumo_path`, #3366).
+
+    Raises:
+        ValueError: naming ``cache_dir`` and the path.
+    """
+    check_sumo_path(
+        "traffic.options.cache_dir (or, when null, its default under the "
+        "user's cache directory)",
+        path,
+    )
+
+
+def check_sumo_output_dir(output_dir: Path, file_stem: Optional[str] = None) -> None:
+    """Refuse a run's output directory, or the run's file stem its SUMO
+    directory (``{output_dir}/{file_stem}.sumo``) is named by, with a comma:
+    SUMO writes its log and reads the demand generated for it there
+    (:func:`check_sumo_path`, #3366).
+
+    Raises:
+        ValueError: naming the output directory or the stem.
+    """
+    check_sumo_path(
+        "the run's output directory (Hydra's run directory, or "
+        "ScenarioQueue's output_dir)",
+        output_dir,
+    )
+    if file_stem is not None:
+        check_sumo_path("the run's file stem", file_stem)
+
+
+def check_existing_file(key: str, value: Optional[str]) -> None:
     """Refuse a path option that is set but names no existing file, as the
     backend reads it (``Path(value).expanduser()``, a relative one from the
     working directory), after :func:`check_text`; null passes.  Without this
     a missing network or demand was refused only by ``prepare()``, once per
-    case, after CARLA was up and the world loaded (#3233).  A path with a
-    comma, which SUMO can never open, is refused too
-    (:func:`check_sumo_path`).
+    case, after CARLA was up and the world loaded (#3233).
 
     Raises:
         ValueError: naming *key* and the path.
@@ -186,7 +209,20 @@ def check_file(key: str, value: Optional[str]) -> None:
     if not path.is_file():
         where = "" if path.is_absolute() else f", resolved to {path.absolute()}"
         raise ValueError(f"{key} must be an existing file (got {value!r}{where})")
-    check_sumo_path(key, path)
+
+
+def check_file(key: str, value: Optional[str]) -> None:
+    """Refuse a file option SUMO is handed: one with a comma, which SUMO can
+    never open (:func:`check_sumo_path`), and then one that names no existing
+    file (:func:`check_existing_file`); null passes.
+
+    Raises:
+        ValueError: naming *key* and the path.
+    """
+    if value is None:
+        return
+    check_sumo_path(key, Path(value).expanduser())
+    check_existing_file(key, value)
 
 
 def resolve_cache_dir(cache_dir: Optional[str]) -> Path:
@@ -702,7 +738,7 @@ class SumoBackendConfig:
         if self.net_path is None:
             # The network is converted into the cache, by netconvert: refused
             # now, not by SUMO's tools once CARLA is up (#3366).
-            check_sumo_path(_CACHE_DIR_KEY, self.resolved_cache_dir())
+            check_sumo_cache_dir(self.resolved_cache_dir())
         self.feedback_distance_m = _check_not_negative(
             "traffic.options.feedback_distance_m", self.feedback_distance_m
         )

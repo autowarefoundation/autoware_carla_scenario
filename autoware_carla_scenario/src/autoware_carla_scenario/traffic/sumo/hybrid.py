@@ -58,9 +58,9 @@ from ..parameters import VEHICLE_PARAMETER_BACKENDS, VehicleParameters
 from ..traffic_manager import TrafficManagerBackend, _Draws, _frame_of
 from .backend import world_opendrive
 from .config import (
-    _CACHE_DIR_KEY,
-    _OUTPUT_DIR_KEY,
-    check_file,
+    check_existing_file,
+    check_sumo_cache_dir,
+    check_sumo_output_dir,
     check_sumo_path,
     check_text,
     resolve_cache_dir,
@@ -78,6 +78,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = ["HybridBackendConfig", "HybridTrafficBackend"]
+
+
+def _runs_sumo(config: MesoscopicConfig) -> bool:
+    """Whether the mesoscopic model *config* selects is on and runs a SUMO
+    binary (SUMO's own, ``--mesosim``), which is handed the network and logs
+    in the run's directory; ``False`` for an engine that does not resolve,
+    which :meth:`HybridTrafficBackend.prepare` refuses."""
+    if not config.enabled:
+        return False
+    try:
+        engine = get_mesoscopic_engine(config.engine, f"{MESOSCOPIC_KEY}.engine")
+    except ValueError:
+        return False
+    return bool(engine.needs_sumo)
 
 
 @dataclass
@@ -119,12 +133,20 @@ class HybridBackendConfig:
         self.port = self.traffic_manager.port
         self.mesoscopic = _mesoscopic(self.mesoscopic)
         check_text("traffic.options.net_path", self.net_path, optional=True)
-        check_file("traffic.options.net_path", self.net_path)
         check_text("traffic.options.cache_dir", self.cache_dir, optional=True)
-        if self.mesoscopic.enabled and self.net_path is None:
-            # The network is converted into the cache, by netconvert: refused
-            # now, not by SUMO's tools once CARLA is up (#3366).
-            check_sumo_path(_CACHE_DIR_KEY, self.resolved_cache_dir())
+        if _runs_sumo(self.mesoscopic):
+            # SUMO's mesoscopic model is handed the network (-n), net_path's
+            # or the one converted into the cache: refused now, not by SUMO
+            # once CARLA is up (#3366).  The queue model only reads it, with
+            # sumolib, which takes a comma, and netconvert is handed only
+            # names relative to the directory it builds in.
+            if self.net_path is not None:
+                check_sumo_path(
+                    "traffic.options.net_path", Path(self.net_path).expanduser()
+                )
+            else:
+                check_sumo_cache_dir(self.resolved_cache_dir())
+        check_existing_file("traffic.options.net_path", self.net_path)
         if self.mesoscopic.scenario_vehicles:
             raise ValueError(
                 "traffic.options.mesoscopic.scenario_vehicles is not supported by "
@@ -234,17 +256,10 @@ class HybridTrafficBackend(TrafficManagerBackend):
     def check_output_dir(self, output_dir: Path) -> None:
         """Refuse *output_dir* when it holds a comma and the mesoscopic
         engine is SUMO's, which logs there and splits every file option at a
-        comma (:func:`~.config.check_sumo_path`, #3366).  An engine that does
+        comma (:func:`~.config.check_sumo_output_dir`, #3366).  An engine that does
         not resolve is left to :meth:`prepare` to refuse."""
-        config = self._hybrid.mesoscopic
-        if not config.enabled:
-            return
-        try:
-            engine = get_mesoscopic_engine(config.engine, f"{MESOSCOPIC_KEY}.engine")
-        except ValueError:
-            return
-        if engine.needs_sumo:
-            check_sumo_path(_OUTPUT_DIR_KEY, output_dir)
+        if _runs_sumo(self._hybrid.mesoscopic):
+            check_sumo_output_dir(output_dir)
 
     def prepare(self, context: TrafficContext) -> None:
         """Prepare the TrafficManager, then the mesoscopic model on SUMO's
@@ -289,7 +304,7 @@ class HybridTrafficBackend(TrafficManagerBackend):
             # Refused before SUMO is: ScenarioQueue refuses the output
             # directory before CARLA starts, but not a runner of one's own,
             # nor a file stem with a comma (#3366).
-            check_sumo_path(_OUTPUT_DIR_KEY, out)
+            check_sumo_output_dir(context.output_dir, context.file_stem)
             binary = _binary("sumo")
             out.mkdir(parents=True, exist_ok=True)
         # No signals: CARLA's lights are matched to SUMO's only by the sumo

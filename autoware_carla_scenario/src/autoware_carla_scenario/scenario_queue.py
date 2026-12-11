@@ -375,7 +375,10 @@ class ScenarioQueue:
                 *map_name*, or *server_backend* is unknown, or
                 *max_tick_rate_hz* is positive but below 1e-9 Hz,
                 or *server* is given with a *host* or *port* that is neither
-                the default nor the server's.
+                the default nor the server's, or *traffic_backend* cannot
+                write under *output_dir*
+                (:meth:`~.traffic.TrafficBackend.check_output_dir`: the
+                ``sumo`` backend refuses one with a comma).
         """
         # Refused before the server is made, not once each case has spawned
         # its ego -- and on every retry -- where it is registered (#2287).

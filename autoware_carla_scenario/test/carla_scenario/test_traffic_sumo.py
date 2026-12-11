@@ -293,6 +293,9 @@ def test_a_sumo_file_with_a_comma_is_refused_by_the_config(
         "SUMO reads its file options as comma-separated lists, so it would "
         "split the path at the comma and open neither part"
     )
+    # The comma first: a missing path with one is refused for it, too.
+    with pytest.raises(ValueError, match=_COMMA_REFUSED):
+        SumoBackendConfig.from_mapping({key: str(path.with_name("missing.xml"))})
     plain = tmp_path / "file.xml"
     plain.touch()
     assert getattr(SumoBackendConfig.from_mapping({key: str(plain)}), key) == str(plain)
@@ -330,11 +333,14 @@ def test_an_output_dir_with_a_comma_is_refused_before_sumo_starts(
     with pytest.raises(ValueError, match=r"the run's output directory.*comma"):
         backend.check_output_dir(out)
     backend.check_output_dir(tmp_path)
-    for context in (
-        TrafficContext(output_dir=out),
-        TrafficContext(output_dir=tmp_path, file_stem="Doe, Jane"),
+    for context, named in (
+        (TrafficContext(output_dir=out), "the run's output directory"),
+        (
+            TrafficContext(output_dir=tmp_path, file_stem="Doe, Jane"),
+            "the run's file stem must not contain a comma (got 'Doe, Jane')",
+        ),
     ):
-        with pytest.raises(ValueError, match=_COMMA_REFUSED):
+        with pytest.raises(ValueError, match=re.escape(named) + ".*" + _COMMA_REFUSED):
             backend.prepare(context)
         assert backend._traci is None
 
