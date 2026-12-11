@@ -254,12 +254,13 @@ class MatchedCase:
 
     def significant(self, metric: str) -> bool:
         """Whether the delta is more than noise: over 5% of the first value
-        and over 0.05."""
-        delta = self.delta(metric)
-        if delta is None:
+        and over 0.05, judged on the unrounded delta (:meth:`delta` rounds
+        it for display, which could round it onto the threshold)."""
+        means = self._means(metric)
+        if len(means) < 2:
             return False
-        base = self._means(metric)[0]
-        return abs(delta) > max(0.05, 0.05 * abs(base))
+        base = means[0]
+        return abs(means[-1] - base) > max(0.05, 0.05 * abs(base))
 
 
 @dataclass
