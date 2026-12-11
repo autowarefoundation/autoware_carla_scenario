@@ -471,6 +471,50 @@ def test_validator_refuses_what_the_action_refuses(
         _build(document)
 
 
+@pytest.mark.parametrize("type_id", ["traffic_source", "traffic_sink"])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("[{type: in_set, values: [0123, 0456]}]", (123, 456)),
+        (
+            "[{type: lanelet_length, rule: greater_than_or_equal, value: 1e1}]",
+            10.0,
+        ),
+    ],
+)
+def test_traffic_constraints_are_read_as_the_document_is(
+    type_id: str, text: str, expected: Any
+) -> None:
+    """#3344: a source's or sink's constraints text is read with YAML 1.2's
+    numbers, by the validator and by the builder alike: 0123 is lanelet 123,
+    not octal 83, and 1e1 is 10.0, not a string refused."""
+    document = _card(type_id, None, constraints=text)
+    assert not _errors(validate_document(document))
+    action: Any = _build(document)
+    (constraint,) = action._region._constraints
+    got = constraint.values if hasattr(constraint, "values") else constraint.value
+    assert got == expected
+
+
+@pytest.mark.parametrize("type_id", ["traffic_source", "traffic_sink"])
+def test_a_repeated_key_in_traffic_constraints_is_refused(
+    type_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3344: refused as the document refuses it, by the validator and by the
+    builder, rather than keeping the key's last value."""
+    import yaml  # noqa: PLC0415
+
+    document = _card(
+        type_id, None, constraints="[{type: has_adjacent, value: left, value: right}]"
+    )
+    report = validate_document(document)
+    assert [i.message for i in report.errors if i.path == "actions[0].constraints"]
+    assert "duplicate key 'value'" in _errors(report)[0]
+    monkeypatch.setattr(compiler, "validate_document", lambda _: ValidationReport())
+    with pytest.raises(yaml.YAMLError, match="duplicate key 'value'"):
+        _build(document)
+
+
 @pytest.mark.parametrize(
     ("params", "warned"),
     [

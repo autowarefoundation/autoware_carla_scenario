@@ -91,10 +91,22 @@ def constraints_from_text(text: str) -> list[dict[str, Any]]:
     text a sweep's ``constraints:`` holds.  Each is parsed once here, so a
     constraint the sweeper does not know is refused when the scenario is built
     rather than when the first vehicle is due.
-    """
-    import yaml  # noqa: PLC0415
 
-    loaded = yaml.safe_load(text) if text and text.strip() else None
+    The text is read as the rest of the document is
+    (:func:`~autoware_carla_scenario.authoring.persistence.load_yaml`): YAML
+    1.2's numbers, so ``0123`` is lanelet 123 and ``1e1`` is 10.0, and a key
+    given twice in a mapping is refused rather than keeping its last value
+    (#3344).
+
+    Raises:
+        yaml.YAMLError: If *text* is not YAML, or repeats a key.
+        ValueError: If it is blank, or holds no list of constraints.
+    """
+    # Imported when called, as yaml was: the authoring package (the editor's
+    # models, its compiler) need not load with the actions.
+    from ..authoring.persistence import load_yaml  # noqa: PLC0415
+
+    loaded = load_yaml(text) if text and text.strip() else None
     if isinstance(loaded, Mapping):
         loaded = [loaded]
     if not isinstance(loaded, list) or not loaded:

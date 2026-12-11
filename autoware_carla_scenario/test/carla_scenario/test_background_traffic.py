@@ -920,6 +920,27 @@ class TestConstraintsFromText:
         ):
             background_traffic.constraints_from_text(text)
 
+    def test_numbers_are_read_as_the_document_reads_them(self) -> None:
+        """#3344: YAML 1.2's numbers, as the rest of the document is read --
+        not YAML 1.1's, where 0123 is octal 83 and 1e1 a string."""
+        assert background_traffic.constraints_from_text(
+            "[{type: in_set, values: [0123, 0456]}]"
+        ) == [{"type": "in_set", "values": [123, 456]}]
+        assert background_traffic.constraints_from_text(
+            "[{type: lanelet_length, rule: greater_than_or_equal, value: 1e1}]"
+        ) == [
+            {"type": "lanelet_length", "rule": "greater_than_or_equal", "value": 10.0}
+        ]
+
+    def test_a_repeated_key_is_refused(self) -> None:
+        """#3344: not read as its last value, as the document refuses it."""
+        import yaml
+
+        with pytest.raises(yaml.YAMLError, match="duplicate key 'value'"):
+            background_traffic.constraints_from_text(
+                "[{type: has_adjacent, value: left, value: right}]"
+            )
+
     @pytest.mark.parametrize("type_id", ["traffic_source", "traffic_sink"])
     def test_the_editor_defaults_are_valid_constraints(self, type_id: str) -> None:
         from autoware_carla_scenario.authoring.registry import get_action_spec
