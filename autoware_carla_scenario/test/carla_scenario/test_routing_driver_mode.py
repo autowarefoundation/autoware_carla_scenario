@@ -1240,6 +1240,43 @@ def test_a_fallen_registered_walker_still_goes_through_despawn_entity(
     assert backend.removed == [] and world.destroyed == []
 
 
+def test_a_fallen_registered_walker_ends_the_run_holding_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fallen walker goes through the real despawn_entity: the run that
+    held its movement is stopped and gives it back (#3317)."""
+    import autoware_carla_scenario.actions.spawn as spawn
+    from autoware_carla_scenario.actions.base import reset_control_slots
+    from autoware_carla_scenario.control_domain import MOVEMENT
+    from autoware_carla_scenario.entity import registry
+
+    from .test_control_domain import _Command, _Switch
+
+    monkeypatch.setattr(spawn, "forget_brought_in", lambda world, name: None)
+    entity = SimpleNamespace(
+        actor=SimpleNamespace(id=5),
+        release_from_traffic=lambda world: None,
+        destroy=lambda: None,
+    )
+    monkeypatch.setitem(registry._PEDESTRIANS, "w1", entity)  # noqa: SLF001
+    reset_control_slots()
+    try:
+        walk = _Command("walk", MOVEMENT, entity="w1", until=_Switch())
+        walk.tick(None, 0.0)  # type: ignore[arg-type]
+        assert control_holder("w1", ControlDomain.LONGITUDINAL, 0.05) is not None
+        walker = _actor(5, "walker.pedestrian.0001", "w1")
+        world = _RemovableWorld([walker])
+        monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+        _, out = _fall(world, monitor, 5)
+        assert [(name, actor_id) for name, actor_id, _ in out] == [("w1", 5)]
+        assert walk.state is ActionState.COMPLETE
+        for domain in MOVEMENT:
+            assert control_holder("w1", domain, 15.0) is None
+        monitor.close()
+    finally:
+        reset_control_slots()
+
+
 def test_a_walker_under_a_registered_role_but_another_actor_is_removed_itself(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
