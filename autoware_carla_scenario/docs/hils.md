@@ -237,7 +237,11 @@ viewer and the scenario editor do.
 
 One YAML file describes everything. Relative paths in it (the `canvas` file,
 a codec's file, a `profiles` option) are relative to the file. Unknown keys
-are refused, so a typo fails at start-up instead of being ignored.
+are refused, so a typo fails at start-up instead of being ignored, and so is a
+key a mapping gives twice -- a `port` repeated under `carla`, or a device block
+copied under the same name -- which YAML would read as the last of the two,
+dropping the first without a word. A mapping's own key still overrides one a
+`<<` merge key brings in.
 
 ```yaml
 carla: {host: sim-host, port: 2000, timeout: 10.0}

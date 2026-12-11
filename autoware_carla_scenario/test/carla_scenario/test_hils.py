@@ -679,6 +679,116 @@ def test_a_failing_read_is_refused(
     assert str(path) in str(info.value)
 
 
+def _repeated(tmp_path: Path, text: str) -> str:
+    path = tmp_path / "hils.yaml"
+    path.write_text(text)
+    with pytest.raises(HilsConfigError) as info:
+        load_config(path)
+    message = str(info.value)
+    assert message.startswith(f"{path}:")
+    return message
+
+
+def test_a_repeated_top_level_key_is_refused(tmp_path: Path) -> None:
+    # PyYAML kept the second `carla:` block and dropped the first (#3343).
+    message = _repeated(
+        tmp_path,
+        "carla: {port: 2000}\n"
+        "devices: {d: {url: mem://x, codec: nmea}}\n"
+        "carla: {port: 3000}\n",
+    )
+    assert ":3:1: carla: the key 'carla' is given twice" in message
+    assert "on line 1 and on line 3" in message
+
+
+def test_a_repeated_key_in_a_nested_block_is_refused(tmp_path: Path) -> None:
+    message = _repeated(
+        tmp_path,
+        "carla:\n"
+        "  host: sim-host\n"
+        "  port: 2000\n"
+        "  port: 3000\n"
+        "devices: {d: {url: mem://x, codec: nmea}}\n",
+    )
+    assert ":4:3: carla.port: the key 'port' is given twice" in message
+    assert "on line 3 and on line 4" in message
+
+
+def test_a_repeated_device_name_is_refused(tmp_path: Path) -> None:
+    # A device block copied under the same name dropped the first device and
+    # its streams, and the bridge started without it (#3343).
+    message = _repeated(
+        tmp_path,
+        "devices:\n"
+        "  gnss:\n"
+        "    url: mem://first\n"
+        "    codec: nmea\n"
+        "  gnss:\n"
+        "    url: mem://second\n"
+        "    codec: nmea\n",
+    )
+    assert ":5:3: devices.gnss: the key 'gnss' is given twice" in message
+    assert "on line 2 and on line 5" in message
+
+
+def test_a_key_repeated_in_another_spelling_is_refused(tmp_path: Path) -> None:
+    # Keys are compared as YAML reads them: 1005 and 0x3ED are one key.
+    message = _repeated(
+        tmp_path,
+        "devices:\n"
+        "  d:\n"
+        "    url: mem://x\n"
+        "    codec: nmea\n"
+        "    messages:\n"
+        "      - {name: A, fields: {1005: 1, 0x3ED: 2}}\n",
+    )
+    assert "devices.d.messages[0].fields.0x3ED: the key '0x3ED' is given twice" in (
+        message
+    )
+
+
+def test_a_key_a_merge_brings_in_may_be_overridden(tmp_path: Path) -> None:
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "devices:\n"
+        "  base: &base {url: mem://x, codec: nmea}\n"
+        "  d:\n"
+        "    <<: *base\n"
+        "    url: mem://y\n"
+    )
+    config = load_config(path)
+    assert [d.name for d in config.devices] == ["base", "d"]
+    assert config.devices[1].url == "mem://y"
+
+
+def test_a_merge_source_with_a_repeated_key_is_refused(tmp_path: Path) -> None:
+    message = _repeated(
+        tmp_path,
+        "devices:\n"
+        "  base: &base {url: mem://x, url: mem://z, codec: nmea}\n"
+        "  d:\n"
+        "    <<: *base\n",
+    )
+    assert "devices.base.url: the key 'url' is given twice" in message
+
+
+@pytest.mark.parametrize(
+    "shipped",
+    [
+        Path(__file__).parents[2]
+        / "src"
+        / "autoware_carla_scenario"
+        / "hils"
+        / "example.yaml",
+    ],
+    ids=lambda path: path.name,
+)
+def test_the_shipped_configurations_load(shipped: Path) -> None:
+    # The repeated-key check refuses none of the configurations shipped.
+    config = load_config(shipped)
+    assert config.devices
+
+
 def test_the_command_reports_an_undecodable_file_on_one_line(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
