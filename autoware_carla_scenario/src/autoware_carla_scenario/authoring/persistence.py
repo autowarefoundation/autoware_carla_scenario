@@ -142,7 +142,7 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
                     "while constructing a mapping",
                     node.start_mark,
                     f"found duplicate key {key!r} (given again through an "
-                    f"alias of the key on line {first.start_mark.line + 1}, "
+                    f"alias of the node anchored on line {first.start_mark.line + 1}, "
                     f"column {first.start_mark.column + 1}); a key may be "
                     "given once",
                     first.start_mark,

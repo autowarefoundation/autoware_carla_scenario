@@ -99,18 +99,22 @@ class TestDuplicateKeys:
             load_yaml("a:\n  &k port: 2000\n  other: 1\n  *k : 3000\n")
         assert (
             "found duplicate key 'port' (given again through an alias of the "
-            "key on line 2, column 3); a key may be given once"
+            "node anchored on line 2, column 3); a key may be given once"
         ) in str(caught.value)
         assert _problem_place(caught.value) == (2, 3)
         with pytest.raises(DuplicateKeyError) as caught:
             load_yaml("a: {&k port: 2000, *k: 3000}\n")
-        assert "through an alias of the key on line 1, column 5" in str(caught.value)
+        assert "through an alias of the node anchored on line 1, column 5" in str(
+            caught.value
+        )
         assert _problem_place(caught.value) == (1, 5)
 
     def test_two_aliases_are_placed_at_their_anchor(self) -> None:
         with pytest.raises(DuplicateKeyError) as caught:
             load_yaml("x: &k port\ny: {*k: 1, b: [1, {c: 2}], *k: 2}\n")
-        assert "through an alias of the key on line 1, column 4" in str(caught.value)
+        assert "through an alias of the node anchored on line 1, column 4" in str(
+            caught.value
+        )
         assert _problem_place(caught.value) == (1, 4)
 
     def test_an_alias_read_from_a_file_is_refused(self, tmp_path: Path) -> None:
