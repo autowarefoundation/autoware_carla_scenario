@@ -65,7 +65,7 @@ def _stamp_ns(header: Any) -> int:
 
 def _message_stamp(message: Any) -> int:
     """A message's header stamp: a TF or marker array's first item's."""
-    for items in ("transforms", "markers"):
+    for items in ("transforms",):
         if hasattr(message, items):
             return _stamp_ns(getattr(message, items)[0].header)
     return _stamp_ns(message.header)
@@ -133,7 +133,7 @@ def test_the_bag_holds_every_key_frame_on_its_topics(
         t4_bag.LIDAR_TOPIC: 5,
         "/sensing/camera/cam_front/image_raw/compressed": 5,
         "/sensing/camera/cam_front/camera_info": 5,
-        t4_bag.MARKERS_TOPIC: 5,
+        t4_bag.OBJECTS_TOPIC: 5,
     }
     # The samples' times, in nanoseconds, on every topic.
     stamps = [1000 * s["timestamp"] for s in _table(root, "sample")]
@@ -189,39 +189,50 @@ def test_the_bags_cloud_is_the_datasets_sweep(
         cloud = message.ros_msg
         assert cloud.header.frame_id == "base_link"
         assert [f.name for f in cloud.fields] == ["x", "y", "z", "intensity"]
-        assert cloud.point_step == 16 and cloud.width == len(sweep)
-        points = np.frombuffer(bytes(cloud.data), dtype="<f4").reshape(-1, 4)
-        np.testing.assert_array_equal(points, sweep[:, :4])
+        # The sweep's file as it is: the ring after the four fields is padding.
+        assert cloud.point_step == 20 and cloud.width == len(sweep)
+        points = np.frombuffer(bytes(cloud.data), dtype="<f4").reshape(-1, 5)
+        np.testing.assert_array_equal(points, sweep)
 
 
-def test_the_bags_boxes_are_the_datasets(
+def test_the_bags_objects_are_the_datasets_annotations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, _ = _record(tmp_path, monkeypatch, section=MCAP)
     annotations = _table(root, "sample_annotation")
-    arrays = _messages(root)[t4_bag.MARKERS_TOPIC]
+    (instance,) = _table(root, "instance")
+    arrays = _messages(root)[t4_bag.OBJECTS_TOPIC]
     assert len(arrays) == len(annotations) == 5
     for array, annotation in zip(arrays, annotations):
-        clear, cube = array.ros_msg.markers  # the pedestrian 500 m away is not
-        assert clear.action == 3
-        assert (cube.ns, cube.id, cube.type, cube.header.frame_id) == (
-            "car",
-            2,
-            1,
-            "map",
-        )
-        p, q = cube.pose.position, cube.pose.orientation
+        assert array.ros_msg.header.frame_id == "map"
+        (tracked,) = array.ros_msg.objects  # the pedestrian 500 m away is not
+        # One instance, one object id: its token's bytes.
+        assert bytes(tracked.object_id.uuid) == bytes.fromhex(instance["token"])
+        (classification,) = tracked.classification
+        assert (classification.label, classification.probability) == (1, 1.0)  # CAR
+        kinematics = tracked.kinematics
+        pose = kinematics.pose_with_covariance.pose
+        p, q = pose.position, pose.orientation
         np.testing.assert_allclose(
-            [p.x, p.y, p.z], annotation["translation"], atol=1e-6
+            [p.x, p.y, p.z], annotation["translation"], atol=1e-9
         )
         np.testing.assert_allclose(
             [q.w, q.x, q.y, q.z], annotation["rotation"], atol=1e-9
         )
+        assert kinematics.orientation_availability == 2  # AVAILABLE
+        # The car drives along its own x: 10 m/s forward in its own frame.
+        twist = kinematics.twist_with_covariance.twist.linear
+        np.testing.assert_allclose([twist.x, twist.y, twist.z], [10.0, 0, 0], atol=1e-9)
         width, length, height = annotation["size"]
+        dimensions = tracked.shape.dimensions
+        assert tracked.shape.type == 0  # BOUNDING_BOX
         np.testing.assert_allclose(
-            [cube.scale.x, cube.scale.y, cube.scale.z], [length, width, height]
+            [dimensions.x, dimensions.y, dimensions.z], [length, width, height]
         )
-    assert OFFSETS[0] < arrays[0].ros_msg.markers[1].pose.position.x
+    assert (
+        OFFSETS[0]
+        < arrays[0].ros_msg.objects[0].kinematics.pose_with_covariance.pose.position.x
+    )
 
 
 def test_the_bags_cameras_are_the_datasets(
@@ -284,32 +295,38 @@ def test_a_driver_policys_frames_go_into_the_bag_as_fed(
     points = np.frombuffer(
         bytes(messages[t4_bag.LIDAR_TOPIC][0].ros_msg.data), dtype="<f4"
     )
-    # On T4's intensity scale, as the dataset's sweep.
-    np.testing.assert_allclose(points, [11.25, -3.5, 0.7, 0.9 * 255.0], rtol=1e-6)
+    # On T4's intensity scale, as the dataset's sweep, its ring -1.
+    np.testing.assert_allclose(points, [11.25, -3.5, 0.7, 0.9 * 255.0, -1.0], rtol=1e-6)
 
 
 def test_a_failing_bag_leaves_the_dataset_and_no_bag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(self: Any, frame: Any) -> None:
+    def broken(bag: Any, root: Path) -> None:
         raise RuntimeError("disk full")
 
-    monkeypatch.setattr(t4_bag.McapBagWriter, "_write_frame", broken)
+    monkeypatch.setattr(t4_bag, "_write_samples", broken)
     root, _ = _record(tmp_path, monkeypatch, section=MCAP)
     assert len(_table(root, "sample")) == 5
     assert not _bag(root).exists()
 
 
-def test_a_bag_frame_that_cannot_be_made_stops_the_bag_only(
+def test_a_bag_is_written_from_any_finished_dataset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(self: Any, *args: Any) -> None:
-        raise ValueError("no pose")
-
-    monkeypatch.setattr(t4.T4Recording, "_bag_frame", broken)
-    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
-    assert len(_table(root, "sample")) == 5
+    """write_bag reads the dataset's tables and files alone: a dataset written
+    without a bag can be given one afterwards, the same bag."""
+    root, _ = _record(tmp_path, monkeypatch)
     assert not _bag(root).exists()
+    assert t4_bag.write_bag(root / "0", "CutInScenario") == _bag(root)
+    assert len(_messages(root)[t4_bag.TF_TOPIC]) == 5
+
+
+def test_a_dataset_without_samples_gets_no_bag(tmp_path: Path) -> None:
+    (tmp_path / "annotation").mkdir()
+    (tmp_path / "annotation" / "sample.json").write_text("[]")
+    assert t4_bag.write_bag(tmp_path, "Empty") is None
+    assert not (tmp_path / t4_bag.BAG_DIRECTORY).exists()
 
 
 def test_a_dataset_with_its_bag_passes_t4_devkits_sanity_check(

@@ -1,43 +1,40 @@
-"""The T4 dataset's ROS 2 bag, in MCAP (``t4.mcap``; the ``t4`` extra).
+"""A T4 dataset as a ROS 2 bag in MCAP (``t4.mcap``; the ``t4`` extra).
 
 With ``t4.mcap=true`` a run's T4 dataset (:mod:`autoware_carla_scenario.t4`)
-also holds its key frames as a ROS 2 bag, where a T4 dataset keeps the bag
-it was made from: ``{stem}.t4/0/input_bag/``, one MCAP file
-(``{stem}_0.mcap``, the ``ros2`` profile, CDR messages) and rosbag2's
-``metadata.yaml``, so ``ros2 bag play``/``ros2 bag info`` (Humble or later,
-with ``rosbag2_storage_mcap``), Foxglove and the ``mcap`` tools all read it.
+also holds its key frames as a ROS 2 bag, where a T4 dataset keeps the bag it
+was made from: ``{stem}.t4/0/input_bag/``, one MCAP file (``{stem}_0.mcap``,
+the ``ros2`` profile, CDR messages) and rosbag2's ``metadata.yaml``, so
+``ros2 bag play``/``ros2 bag info`` (Humble or later, with
+``rosbag2_storage_mcap``), Foxglove and the ``mcap`` tools all read it.
 
-It holds what the dataset's samples do, on the same key frames and with the
-same timestamps, as the topics Autoware's own logs use (docs/t4_dataset.md,
-"MCAP"):
+The bag is written from the finished dataset -- its tables and its files --
+once the run's dataset is complete (:func:`write_bag`), so it holds exactly
+what the dataset does, on the samples' timestamps, as the topics Autoware's
+own logs use (docs/t4_dataset.md, "MCAP"):
 
 * ``/tf_static``: ``base_link`` to each camera's optical frame (latched);
-* ``/tf`` and ``/localization/kinematic_state``: the ego's ``base_link`` in
-  the ``map`` frame, and its twist in its own frame;
-* ``/sensing/lidar/concatenated/pointcloud``: the key frame's sweeps as one
-  ``PointCloud2`` in ``base_link`` (``x, y, z, intensity``, float32,
-  intensity on the 0-255 scale), ``LIDAR_CONCAT``'s points;
-* ``/sensing/camera/<logical id>/image_raw/compressed`` and ``.../camera_info``:
-  each camera's JPEG frame and its calibration (the dataset's intrinsics and
-  distortion);
-* ``/perception/object_recognition/ground_truth/markers``: the annotated
-  boxes, as ``visualization_msgs/MarkerArray`` cubes in the ``map`` frame.
+* ``/tf`` and ``/localization/kinematic_state``: ``ego_pose``, the ego's
+  ``base_link`` in the ``map`` frame, and its twist in its own frame;
+* ``/sensing/lidar/concatenated/pointcloud``: ``LIDAR_CONCAT``'s sweep, its
+  file's bytes as a ``PointCloud2`` in ``base_link``;
+* ``/sensing/camera/<channel, lower-cased>/image_raw/compressed`` and
+  ``.../camera_info``: each camera's JPEG file and its calibration;
+* ``/perception/object_recognition/ground_truth/objects``: the sample's
+  annotations as Autoware's ``autoware_perception_msgs/TrackedObjects`` in
+  ``map``.
 
-The run's thread only hands each key frame over: a thread of the bag's own
-encodes the recorder's raw camera frames, serialises the messages and writes
-them, as the dataset's writer does its files.  Like the dataset, the bag is
-best effort: a failure is logged, the bag is removed and the run goes on.
+Nothing of it runs while the scenario does.  Like the dataset, the bag is best
+effort: a failure is logged and the bag removed; the dataset stays.
 """
 
 from __future__ import annotations
 
 import importlib
+import json
 import logging
-import queue
 import shutil
-import threading
+from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Optional
@@ -47,27 +44,22 @@ import numpy.typing as npt
 import yaml
 
 from ._ros2_msgdefs import MSGDEFS
+from .atomic_file import write_text_atomically
 
 __all__ = [
     "BAG_DIRECTORY",
-    "BagBox",
-    "BagCamera",
-    "BagFrame",
     "BagUnavailableError",
     "CAMERA_INFO_TOPIC",
     "CAMERA_TOPIC",
     "INSTALL_HINT",
     "KINEMATIC_STATE_TOPIC",
     "LIDAR_TOPIC",
-    "MARKERS_TOPIC",
-    "McapBagWriter",
+    "OBJECTS_TOPIC",
     "TF_STATIC_TOPIC",
     "TF_TOPIC",
     "camera_frame_id",
-    "camera_info",
-    "markers",
-    "point_cloud",
     "require_bag_writer",
+    "write_bag",
 ]
 
 logger = logging.getLogger(__name__)
@@ -84,28 +76,36 @@ TF_TOPIC = "/tf"
 TF_STATIC_TOPIC = "/tf_static"
 KINEMATIC_STATE_TOPIC = "/localization/kinematic_state"
 LIDAR_TOPIC = "/sensing/lidar/concatenated/pointcloud"
-#: A camera's topics, by its logical id.
-CAMERA_TOPIC = "/sensing/camera/{logical_id}/image_raw/compressed"
-CAMERA_INFO_TOPIC = "/sensing/camera/{logical_id}/camera_info"
-MARKERS_TOPIC = "/perception/object_recognition/ground_truth/markers"
+#: A camera's topics, by its channel lower-cased (its driver logical id).
+CAMERA_TOPIC = "/sensing/camera/{name}/image_raw/compressed"
+CAMERA_INFO_TOPIC = "/sensing/camera/{name}/camera_info"
+OBJECTS_TOPIC = "/perception/object_recognition/ground_truth/objects"
 
 MAP_FRAME = "map"
 BASE_LINK = "base_link"
-
-#: How many key frames may wait for the bag's thread before the run's waits.
-_QUEUE = 16
+#: The channel of the dataset's concatenated sweep (``t4_settings.LIDAR_CHANNEL``).
+_LIDAR_CHANNEL = "LIDAR_CONCAT"
+#: A T4 sweep's point: ``float32`` ``(x, y, z, intensity, ring)``.
+_POINT_STEP = 20
 #: ``sensor_msgs/PointField``'s FLOAT32.
 _FLOAT32 = 7
-#: A marker's colour (RGBA) by T4 category; any other is grey.
-_COLOURS = {
-    "car": (0.2, 0.6, 1.0, 0.5),
-    "truck": (0.1, 0.3, 0.9, 0.5),
-    "bus": (0.5, 0.2, 0.9, 0.5),
-    "motorcycle": (1.0, 0.6, 0.1, 0.5),
-    "bicycle": (1.0, 0.9, 0.1, 0.5),
-    "pedestrian": (1.0, 0.2, 0.2, 0.5),
+#: ``autoware_perception_msgs/ObjectClassification``'s label of each T4
+#: category; any other is UNKNOWN (0).
+_LABELS = {
+    "car": 1,
+    "truck": 2,
+    "bus": 3,
+    "trailer": 4,
+    "motorcycle": 5,
+    "bicycle": 6,
+    "pedestrian": 7,
+    "animal": 8,
 }
-_GREY = (0.7, 0.7, 0.7, 0.5)
+#: ``TrackedObjectKinematics.AVAILABLE``: the boxes face the way they are going.
+_ORIENTATION_AVAILABLE = 2
+#: ``Shape.BOUNDING_BOX``.
+_BOUNDING_BOX = 0
+_NO_COVARIANCE = [0.0] * 36
 
 #: rosbag2's QoS profiles (its ``offered_qos_profiles``, as Humble writes it):
 #: reliable and volatile, kept-last; ``/tf_static`` transient local, so a
@@ -138,7 +138,11 @@ class BagUnavailableError(RuntimeError):
 def require_bag_writer() -> tuple[ModuleType, ModuleType]:
     """The MCAP writer and mcap-ros2-support's CDR encoders, or raise
     :class:`BagUnavailableError` saying how to install them; called before a
-    run starts, as the dataset's writer is."""
+    run starts, as the dataset's writer is.
+
+    The encoders are ``mcap_ros2._dynamic``'s: its ``Writer`` registers no
+    channel metadata, where rosbag2 keeps each topic's QoS.
+    """
     try:
         return (
             importlib.import_module("mcap.writer"),
@@ -152,61 +156,10 @@ def require_bag_writer() -> tuple[ModuleType, ModuleType]:
         ) from exc
 
 
-def camera_frame_id(logical_id: str) -> str:
-    """The TF frame of camera *logical_id*'s optical frame (x right, y down,
-    z forward), Autoware's naming."""
-    return f"{logical_id}/camera_optical_link"
-
-
-@dataclass(frozen=True)
-class BagCamera:
-    """A camera of the bag: its optical frame on ``base_link`` and its
-    calibration, as the dataset's ``calibrated_sensor`` holds them."""
-
-    logical_id: str
-    #: The optical frame's position in ``base_link``.
-    translation: tuple[float, float, float]
-    #: Its rotation in ``base_link``, ``(w, x, y, z)``.
-    rotation_wxyz: tuple[float, float, float, float]
-    width: int
-    height: int
-    #: The 3x3 camera matrix.
-    intrinsic: Sequence[Sequence[float]]
-    #: OpenCV's coefficients: 5 (``plumb_bob``) or 8 (``rational_polynomial``).
-    distortion: Sequence[float]
-
-
-@dataclass(frozen=True)
-class BagBox:
-    """An annotated road user's box, in the ``map`` frame."""
-
-    actor_id: int
-    category: str
-    center: tuple[float, float, float]
-    #: ``(x, y, z, w)``.
-    quat_xyzw: tuple[float, float, float, float]
-    #: ``(length, width, height)``.
-    size: tuple[float, float, float]
-
-
-@dataclass
-class BagFrame:
-    """One key frame, as the run's thread hands it over."""
-
-    timestamp_ns: int
-    #: ``base_link`` in the ``map`` frame.
-    position: tuple[float, float, float]
-    quat_xyzw: tuple[float, float, float, float]
-    #: The twist of ``base_link`` in its own frame.
-    linear: tuple[float, float, float]
-    angular: tuple[float, float, float]
-    #: The sweeps, ``[N, 4]`` float32 in ``base_link``, intensity 0-255.
-    clouds: list[npt.NDArray[np.float32]] = field(default_factory=list)
-    #: ``(logical id, JPEG)``.
-    jpegs: list[tuple[str, bytes]] = field(default_factory=list)
-    #: ``(logical id, BGRA pixels)``: the recorder's own cameras' frames.
-    raw_frames: list[tuple[str, npt.NDArray[np.uint8]]] = field(default_factory=list)
-    boxes: list[BagBox] = field(default_factory=list)
+def camera_frame_id(name: str) -> str:
+    """The TF frame of camera *name*'s optical frame (x right, y down, z
+    forward), Autoware's naming."""
+    return f"{name}/camera_optical_link"
 
 
 def _time(ns: int) -> dict[str, int]:
@@ -217,24 +170,265 @@ def _header(ns: int, frame_id: str) -> dict[str, Any]:
     return {"stamp": _time(ns), "frame_id": frame_id}
 
 
-def _xyz(v: Sequence[float]) -> dict[str, float]:
+def _xyz(v: Sequence[float] | npt.NDArray[np.float64]) -> dict[str, float]:
     return {"x": float(v[0]), "y": float(v[1]), "z": float(v[2])}
 
 
-def _quat(q: Sequence[float]) -> dict[str, float]:
-    return {"x": float(q[0]), "y": float(q[1]), "z": float(q[2]), "w": float(q[3])}
+def _quat(wxyz: Sequence[float]) -> dict[str, float]:
+    """A T4 rotation ``(w, x, y, z)`` as a ``geometry_msgs/Quaternion``."""
+    w, x, y, z = (float(v) for v in wxyz)
+    return {"x": x, "y": y, "z": z, "w": w}
 
 
-def point_cloud(ns: int, clouds: Sequence[npt.NDArray[np.float32]]) -> dict[str, Any]:
-    """The ``sensor_msgs/PointCloud2`` of *clouds*, concatenated, in
-    ``base_link``."""
-    points = (
-        np.concatenate([np.asarray(c, np.float32).reshape(-1, 4) for c in clouds])
-        if clouds
-        else np.zeros((0, 4), np.float32)
+def _rotation(wxyz: Sequence[float]) -> npt.NDArray[np.float64]:
+    """The 3x3 rotation of a unit quaternion ``(w, x, y, z)``."""
+    w, x, y, z = (float(v) for v in wxyz)
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
     )
-    points = np.ascontiguousarray(points, dtype="<f4")
-    count = int(points.shape[0])
+
+
+def _table(root: Path, name: str) -> list[dict[str, Any]]:
+    path = root / "annotation" / f"{name}.json"
+    rows: list[dict[str, Any]] = json.loads(path.read_text()) if path.exists() else []
+    return rows
+
+
+class _Bag:
+    """One MCAP file being written: its channels, made as their topics first
+    appear, and how many messages each has had."""
+
+    def __init__(
+        self, stream: Any, mcap_writer: ModuleType, dynamic: ModuleType
+    ) -> None:
+        self.writer = mcap_writer.Writer(
+            stream, compression=mcap_writer.CompressionType.ZSTD
+        )
+        self.writer.start(profile="ros2", library="autoware_carla_scenario")
+        self._dynamic = dynamic
+        self._schemas: dict[str, int] = {}
+        self._encoders: dict[str, Callable[[Any], bytes]] = {}
+        #: Each topic's channel id, type and QoS.
+        self.topics: dict[str, tuple[int, str, str]] = {}
+        self.counts: Counter[str] = Counter()
+        self.first_ns: Optional[int] = None
+        self.last_ns = 0
+
+    def write(self, topic: str, type_name: str, ns: int, message: Any) -> None:
+        if topic not in self.topics:
+            self._channel(topic, type_name)
+        channel_id = self.topics[topic][0]
+        self.writer.add_message(
+            channel_id=channel_id,
+            log_time=ns,
+            publish_time=ns,
+            sequence=self.counts[topic],
+            data=self._encoders[type_name](message),
+        )
+        self.counts[topic] += 1
+        if self.first_ns is None:
+            self.first_ns = ns
+        self.last_ns = ns
+
+    def _channel(self, topic: str, type_name: str) -> None:
+        if type_name not in self._schemas:
+            text = MSGDEFS[type_name]
+            self._schemas[type_name] = self.writer.register_schema(
+                name=type_name, encoding="ros2msg", data=text.encode()
+            )
+            self._encoders[type_name] = self._dynamic.serialize_dynamic(
+                type_name, text
+            )[type_name]
+        qos = _TRANSIENT_LOCAL if topic == TF_STATIC_TOPIC else _VOLATILE
+        channel_id = self.writer.register_channel(
+            topic=topic,
+            message_encoding="cdr",
+            schema_id=self._schemas[type_name],
+            metadata={"offered_qos_profiles": qos},
+        )
+        self.topics[topic] = (channel_id, type_name, qos)
+
+
+def write_bag(
+    data_root: Path,
+    stem: str,
+    modules: Optional[tuple[ModuleType, ModuleType]] = None,
+) -> Optional[Path]:
+    """Write the finished T4 dataset at *data_root* (its version directory,
+    ``{stem}.t4/0``) as the ROS 2 bag ``input_bag/{stem}_0.mcap`` beside its
+    ``metadata.yaml``; the bag's directory, or ``None`` when the dataset has
+    no sample or the bag could not be written (logged, and nothing left).
+
+    Args:
+        data_root: The finished dataset's version directory.
+        stem: The run's file stem, which names the bag's file.
+        modules: The MCAP writer and CDR encoders (:func:`require_bag_writer`),
+            imported when None.
+    """
+    directory = Path(data_root) / BAG_DIRECTORY
+    path = directory / f"{stem}_0.mcap"
+    existed = directory.exists()
+    try:
+        mcap_writer, dynamic = modules if modules is not None else require_bag_writer()
+        directory.mkdir(parents=True, exist_ok=True)
+        with path.open("wb") as stream:
+            bag = _Bag(stream, mcap_writer, dynamic)
+            _write_samples(bag, Path(data_root))
+            bag.writer.finish()
+        if bag.first_ns is not None:
+            _write_metadata(bag, directory, path.name)
+            return directory
+        logger.warning("T4 MCAP bag: the dataset has no sample; %s not written", path)
+    except Exception:  # noqa: BLE001 - best effort, like the dataset
+        logger.exception("T4 MCAP bag: could not write %s", path)
+    if existed:
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(directory, ignore_errors=True)
+    return None
+
+
+def _write_samples(bag: _Bag, root: Path) -> None:
+    """Every sample of the dataset at *root*, oldest first."""
+    channels = {s["token"]: s["channel"] for s in _table(root, "sensor")}
+    calibrations = {c["token"]: c for c in _table(root, "calibrated_sensor")}
+    poses = {p["token"]: p for p in _table(root, "ego_pose")}
+    categories = {c["token"]: c["name"] for c in _table(root, "category")}
+    labels = {
+        i["token"]: _LABELS.get(categories.get(i["category_token"], ""), 0)
+        for i in _table(root, "instance")
+    }
+    data_by_sample: dict[str, list[dict[str, Any]]] = {}
+    for item in _table(root, "sample_data"):
+        data_by_sample.setdefault(item["sample_token"], []).append(item)
+    boxes_by_sample: dict[str, list[dict[str, Any]]] = {}
+    for box in _table(root, "sample_annotation"):
+        boxes_by_sample.setdefault(box["sample_token"], []).append(box)
+    lidars = {
+        token
+        for token, c in calibrations.items()
+        if channels.get(c["sensor_token"]) == _LIDAR_CHANNEL
+    }
+    #: Each camera's name (its channel lower-cased) and ``CameraInfo`` but
+    #: its header, by calibration token.
+    cameras = {
+        token: (channels[c["sensor_token"]].lower(), _camera_info(c))
+        for token, c in calibrations.items()
+        if c.get("camera_intrinsic") and c["sensor_token"] in channels
+    }
+
+    samples = sorted(_table(root, "sample"), key=lambda s: s["timestamp"])
+    for index, sample in enumerate(samples):
+        data = data_by_sample.get(sample["token"], [])
+        if not data:
+            continue
+        ns = int(sample["timestamp"]) * 1000
+        if bag.first_ns is None:
+            bag.write(
+                TF_STATIC_TOPIC,
+                "tf2_msgs/msg/TFMessage",
+                ns,
+                {
+                    "transforms": [
+                        _transform(
+                            ns, BASE_LINK, camera_frame_id(name), calibrations[t]
+                        )
+                        for t, (name, _) in cameras.items()
+                    ]
+                },
+            )
+        _write_ego(bag, ns, poses[data[0]["ego_pose_token"]])
+        for item in data:
+            token = item["calibrated_sensor_token"]
+            if token in cameras:
+                name, info = cameras[token]
+                header = _header(ns, camera_frame_id(name))
+                jpeg = (root / item["filename"]).read_bytes()
+                bag.write(
+                    CAMERA_TOPIC.format(name=name),
+                    "sensor_msgs/msg/CompressedImage",
+                    ns,
+                    {"header": header, "format": "jpeg", "data": jpeg},
+                )
+                bag.write(
+                    CAMERA_INFO_TOPIC.format(name=name),
+                    "sensor_msgs/msg/CameraInfo",
+                    ns,
+                    {
+                        **info,
+                        "header": header,
+                        "width": int(item.get("width") or 0),
+                        "height": int(item.get("height") or 0),
+                    },
+                )
+            elif token in lidars:
+                sweep = (root / item["filename"]).read_bytes()
+                bag.write(
+                    LIDAR_TOPIC,
+                    "sensor_msgs/msg/PointCloud2",
+                    ns,
+                    _point_cloud(ns, sweep),
+                )
+        bag.write(
+            OBJECTS_TOPIC,
+            "autoware_perception_msgs/msg/TrackedObjects",
+            ns,
+            _tracked_objects(ns, boxes_by_sample.get(sample["token"], []), labels),
+        )
+        logger.debug("T4 MCAP bag: sample %d of %d written", index + 1, len(samples))
+
+
+def _transform(
+    ns: int, parent: str, child: str, pose: dict[str, Any]
+) -> dict[str, Any]:
+    """A T4 pose (``translation``, ``rotation`` ``(w, x, y, z)``) as a
+    ``geometry_msgs/TransformStamped`` from *parent* to *child*."""
+    return {
+        "header": _header(ns, parent),
+        "child_frame_id": child,
+        "transform": {
+            "translation": _xyz(pose["translation"]),
+            "rotation": _quat(pose["rotation"]),
+        },
+    }
+
+
+def _write_ego(bag: _Bag, ns: int, pose: dict[str, Any]) -> None:
+    """An ``ego_pose`` as ``/tf`` and ``/localization/kinematic_state``."""
+    transform = _transform(ns, MAP_FRAME, BASE_LINK, pose)
+    bag.write(TF_TOPIC, "tf2_msgs/msg/TFMessage", ns, {"transforms": [transform]})
+    twist = pose.get("twist") or [0.0] * 6
+    bag.write(
+        KINEMATIC_STATE_TOPIC,
+        "nav_msgs/msg/Odometry",
+        ns,
+        {
+            "header": transform["header"],
+            "child_frame_id": BASE_LINK,
+            "pose": {
+                "pose": {
+                    "position": transform["transform"]["translation"],
+                    "orientation": transform["transform"]["rotation"],
+                },
+                "covariance": _NO_COVARIANCE,
+            },
+            "twist": {
+                "twist": {"linear": _xyz(twist[:3]), "angular": _xyz(twist[3:6])},
+                "covariance": _NO_COVARIANCE,
+            },
+        },
+    )
+
+
+def _point_cloud(ns: int, sweep: bytes) -> dict[str, Any]:
+    """A T4 sweep's file as a ``sensor_msgs/PointCloud2`` in ``base_link``:
+    its bytes as they are, ``x, y, z, intensity`` named and the ring after
+    them left as padding."""
+    count = len(sweep) // _POINT_STEP
     return {
         "header": _header(ns, BASE_LINK),
         "height": 1,
@@ -244,22 +438,19 @@ def point_cloud(ns: int, clouds: Sequence[npt.NDArray[np.float32]]) -> dict[str,
             for i, name in enumerate(("x", "y", "z", "intensity"))
         ],
         "is_bigendian": False,
-        "point_step": 16,
-        "row_step": 16 * count,
-        "data": points.tobytes(),
-        "is_dense": bool(np.isfinite(points).all()),
+        "point_step": _POINT_STEP,
+        "row_step": _POINT_STEP * count,
+        "data": sweep[: _POINT_STEP * count],
+        "is_dense": True,
     }
 
 
-def camera_info(ns: int, camera: BagCamera) -> dict[str, Any]:
-    """The ``sensor_msgs/CameraInfo`` of *camera*: its matrix, distortion and
-    the projection of an unrectified camera."""
-    k = [float(v) for row in camera.intrinsic for v in row]
-    distortion = [float(v) for v in camera.distortion]
+def _camera_info(calibration: dict[str, Any]) -> dict[str, Any]:
+    """A camera's ``sensor_msgs/CameraInfo`` but its header and size: its
+    matrix, distortion and the projection of an unrectified camera."""
+    k = [float(v) for row in calibration["camera_intrinsic"] for v in row]
+    distortion = [float(v) for v in calibration.get("camera_distortion") or []]
     return {
-        "header": _header(ns, camera_frame_id(camera.logical_id)),
-        "height": int(camera.height),
-        "width": int(camera.width),
         "distortion_model": (
             "rational_polynomial" if len(distortion) == 8 else "plumb_bob"
         ),
@@ -267,345 +458,105 @@ def camera_info(ns: int, camera: BagCamera) -> dict[str, Any]:
         "k": k,
         "r": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
         "p": [k[0], k[1], k[2], 0.0, k[3], k[4], k[5], 0.0, k[6], k[7], k[8], 0.0],
-        "binning_x": 0,
-        "binning_y": 0,
-        "roi": {},
     }
 
 
-def markers(ns: int, boxes: Sequence[BagBox]) -> dict[str, Any]:
-    """The boxes as a ``visualization_msgs/MarkerArray``: a ``DELETEALL``,
-    then one cube a box, its namespace the category and its id the actor's."""
-    items: list[dict[str, Any]] = [
-        {"header": _header(ns, MAP_FRAME), "action": 3}  # DELETEALL
-    ]
+def _object_uuid(instance_token: str) -> bytes:
+    """A T4 instance's ``unique_identifier_msgs/UUID``: the first 16 bytes of
+    its (hex) token, so one instance is one object over the whole run."""
+    try:
+        raw = bytes.fromhex(instance_token)
+    except ValueError:
+        raw = instance_token.encode()
+    return raw[:16].ljust(16, b"\0")
+
+
+def _tracked_objects(
+    ns: int, boxes: Sequence[dict[str, Any]], labels: dict[str, int]
+) -> dict[str, Any]:
+    """A sample's annotations as ``autoware_perception_msgs/TrackedObjects``
+    in ``map``: ground truth, so certain (probability 1, no covariance) and
+    facing the known way; each twist in the object's own frame, as
+    Autoware's are (T4 keeps a box's velocity in the map frame)."""
+    objects = []
     for box in boxes:
-        r, g, b, a = _COLOURS.get(box.category, _GREY)
-        items.append(
+        width, length, height = box["size"]
+        velocity = [0.0 if v is None else float(v) for v in box.get("velocity") or []]
+        local = (
+            _rotation(box["rotation"]).T @ np.asarray(velocity, dtype=np.float64)
+            if len(velocity) == 3
+            else np.zeros(3)
+        )
+        objects.append(
             {
-                "header": _header(ns, MAP_FRAME),
-                "ns": box.category,
-                # int32: CARLA's actor ids are far below 2**31.
-                "id": int(box.actor_id) & 0x7FFFFFFF,
-                "type": 1,  # CUBE
-                "action": 0,  # ADD
-                "pose": {
-                    "position": _xyz(box.center),
-                    "orientation": _quat(box.quat_xyzw),
-                },
-                "scale": _xyz(box.size),
-                "color": {"r": r, "g": g, "b": b, "a": a},
-                "text": f"{box.category}#{box.actor_id}",
-            }
-        )
-    return {"markers": items}
-
-
-class McapBagWriter:
-    """Writes one run's bag, ``<data_root>/input_bag/``, on a thread of its own.
-
-    Args:
-        data_root: The dataset's version directory (``{stem}.t4/0``).
-        stem: The run's file stem; the bag file is ``{stem}_0.mcap``.
-        cameras: The cameras, in the order the dataset declares them.
-        jpeg_quality: The quality the recorder's own frames are encoded at.
-        modules: The MCAP writer and CDR encoders
-            (:func:`require_bag_writer`), imported when None.
-    """
-
-    def __init__(
-        self,
-        data_root: Path,
-        stem: str,
-        cameras: Sequence[BagCamera],
-        *,
-        lidar: bool,
-        jpeg_quality: int = 90,
-        modules: Optional[tuple[ModuleType, ModuleType]] = None,
-    ) -> None:
-        mcap_writer, dynamic = modules if modules is not None else require_bag_writer()
-        self.directory = Path(data_root) / BAG_DIRECTORY
-        self.file_name = f"{stem}_0.mcap"
-        self._cameras = list(cameras)
-        self._jpeg_quality = int(jpeg_quality)
-        self._existed = self.directory.exists()
-        self.directory.mkdir(parents=True, exist_ok=True)
-        self._stream = open(self.directory / self.file_name, "wb")  # noqa: SIM115
-        try:
-            self._writer = mcap_writer.Writer(
-                self._stream, compression=mcap_writer.CompressionType.ZSTD
-            )
-            self._writer.start(profile="ros2", library="autoware_carla_scenario")
-            self._encoders: dict[str, Callable[[Any], bytes]] = {}
-            self._schemas: dict[str, int] = {}
-            for name, text in MSGDEFS.items():
-                self._schemas[name] = self._writer.register_schema(
-                    name=name, encoding="ros2msg", data=text.encode()
-                )
-                self._encoders[name] = dynamic.serialize_dynamic(name, text)[name]
-            #: Each topic's channel id, type and message count.
-            self._topics: dict[str, tuple[int, str, int]] = {}
-            self._channel(TF_STATIC_TOPIC, "tf2_msgs/msg/TFMessage", _TRANSIENT_LOCAL)
-            self._channel(TF_TOPIC, "tf2_msgs/msg/TFMessage")
-            self._channel(KINEMATIC_STATE_TOPIC, "nav_msgs/msg/Odometry")
-            if lidar:
-                self._channel(LIDAR_TOPIC, "sensor_msgs/msg/PointCloud2")
-            for camera in self._cameras:
-                self._channel(
-                    CAMERA_TOPIC.format(logical_id=camera.logical_id),
-                    "sensor_msgs/msg/CompressedImage",
-                )
-                self._channel(
-                    CAMERA_INFO_TOPIC.format(logical_id=camera.logical_id),
-                    "sensor_msgs/msg/CameraInfo",
-                )
-            self._channel(MARKERS_TOPIC, "visualization_msgs/msg/MarkerArray")
-        except BaseException:
-            self._stream.close()
-            self._remove()
-            raise
-        self._first_ns: Optional[int] = None
-        self._last_ns = 0
-        self._failed = False
-        self._queue: queue.Queue[Optional[BagFrame]] = queue.Queue(maxsize=_QUEUE)
-        self._thread = threading.Thread(
-            target=self._run, name="t4-mcap-bag", daemon=True
-        )
-        self._thread.start()
-
-    @property
-    def path(self) -> Path:
-        """The MCAP file."""
-        return self.directory / self.file_name
-
-    @property
-    def failed(self) -> bool:
-        """Whether writing failed: the bag is then removed as it closes."""
-        return self._failed
-
-    def fail(self) -> None:
-        """Stop the bag: nothing more is written, and it is removed as it
-        closes (a key frame the run's thread could not hand over)."""
-        self._failed = True
-
-    def _channel(self, topic: str, type_name: str, qos: str = _VOLATILE) -> None:
-        channel_id = self._writer.register_channel(
-            topic=topic,
-            message_encoding="cdr",
-            schema_id=self._schemas[type_name],
-            metadata={"offered_qos_profiles": qos},
-        )
-        self._topics[topic] = (channel_id, type_name, 0)
-
-    # -- The run's thread -------------------------------------------------
-
-    def write(self, frame: BagFrame) -> None:
-        """Hand key frame *frame* to the bag's thread; waits only when it is
-        :data:`_QUEUE` frames behind.  Nothing once writing has failed."""
-        if not self._failed:
-            self._queue.put(frame)
-
-    def close(self) -> Optional[Path]:
-        """Write what is queued, finish the file and its ``metadata.yaml``;
-        the bag's directory, or ``None`` when it failed or holds nothing
-        (logged, and removed)."""
-        self._queue.put(None)
-        self._thread.join()
-        try:
-            if not self._failed:
-                self._writer.finish()
-        except Exception:  # noqa: BLE001 - best effort, like the dataset
-            logger.exception("T4 MCAP bag: could not finish %s", self.path)
-            self._failed = True
-        finally:
-            self._stream.close()
-        if self._failed or self._first_ns is None:
-            if not self._failed:
-                logger.warning("T4 MCAP bag: no key frame; %s not written", self.path)
-            self._remove()
-            return None
-        try:
-            self._write_metadata()
-        except Exception:  # noqa: BLE001 - best effort, like the dataset
-            logger.exception("T4 MCAP bag: could not write %s's metadata", self.path)
-            self._remove()
-            return None
-        return self.directory
-
-    def _remove(self) -> None:
-        if self._existed:
-            (self.directory / self.file_name).unlink(missing_ok=True)
-        else:
-            shutil.rmtree(self.directory, ignore_errors=True)
-
-    # -- The bag's thread -------------------------------------------------
-
-    def _run(self) -> None:
-        while True:
-            frame = self._queue.get()
-            if frame is None:
-                return
-            if self._failed:
-                continue
-            try:
-                self._write_frame(frame)
-            except Exception:  # noqa: BLE001 - the bag stops, the run goes on
-                logger.exception("T4 MCAP bag: writing stopped (%s)", self.path)
-                self._failed = True
-
-    def _message(self, topic: str, ns: int, message: Any) -> None:
-        channel_id, type_name, count = self._topics[topic]
-        self._writer.add_message(
-            channel_id=channel_id,
-            log_time=ns,
-            publish_time=ns,
-            sequence=count,
-            data=self._encoders[type_name](message),
-        )
-        self._topics[topic] = (channel_id, type_name, count + 1)
-
-    def _write_frame(self, frame: BagFrame) -> None:
-        ns = int(frame.timestamp_ns)
-        if self._first_ns is None:
-            self._first_ns = ns
-            self._message(
-                TF_STATIC_TOPIC,
-                ns,
-                {
-                    "transforms": [
-                        {
-                            "header": _header(ns, BASE_LINK),
-                            "child_frame_id": camera_frame_id(c.logical_id),
-                            "transform": {
-                                "translation": _xyz(c.translation),
-                                "rotation": _quat(
-                                    (*c.rotation_wxyz[1:], c.rotation_wxyz[0])
-                                ),
-                            },
-                        }
-                        for c in self._cameras
-                    ]
-                },
-            )
-        self._last_ns = max(self._last_ns, ns)
-        pose = {"position": _xyz(frame.position), "orientation": _quat(frame.quat_xyzw)}
-        self._message(
-            TF_TOPIC,
-            ns,
-            {
-                "transforms": [
-                    {
-                        "header": _header(ns, MAP_FRAME),
-                        "child_frame_id": BASE_LINK,
-                        "transform": {
-                            "translation": _xyz(frame.position),
-                            "rotation": _quat(frame.quat_xyzw),
+                "object_id": {"uuid": _object_uuid(box["instance_token"])},
+                "existence_probability": 1.0,
+                "classification": [
+                    {"label": labels.get(box["instance_token"], 0), "probability": 1.0}
+                ],
+                "kinematics": {
+                    "pose_with_covariance": {
+                        "pose": {
+                            "position": _xyz(box["translation"]),
+                            "orientation": _quat(box["rotation"]),
                         },
-                    }
-                ]
-            },
-        )
-        self._message(
-            KINEMATIC_STATE_TOPIC,
-            ns,
-            {
-                "header": _header(ns, MAP_FRAME),
-                "child_frame_id": BASE_LINK,
-                "pose": {"pose": pose, "covariance": [0.0] * 36},
-                "twist": {
-                    "twist": {
-                        "linear": _xyz(frame.linear),
-                        "angular": _xyz(frame.angular),
+                        "covariance": _NO_COVARIANCE,
                     },
-                    "covariance": [0.0] * 36,
+                    "twist_with_covariance": {
+                        "twist": {"linear": _xyz(local), "angular": _xyz((0, 0, 0))},
+                        "covariance": _NO_COVARIANCE,
+                    },
+                    "acceleration_with_covariance": {"covariance": _NO_COVARIANCE},
+                    "orientation_availability": _ORIENTATION_AVAILABLE,
+                    "is_stationary": False,
                 },
-            },
-        )
-        if frame.clouds and LIDAR_TOPIC in self._topics:
-            self._message(LIDAR_TOPIC, ns, point_cloud(ns, frame.clouds))
-        images = list(frame.jpegs)
-        for logical_id, pixels in frame.raw_frames:
-            images.append((logical_id, self._encode(pixels)))
-        cameras = {c.logical_id: c for c in self._cameras}
-        for logical_id, jpeg in images:
-            camera = cameras.get(logical_id)
-            if camera is None:
-                continue
-            self._message(
-                CAMERA_TOPIC.format(logical_id=logical_id),
-                ns,
-                {
-                    "header": _header(ns, camera_frame_id(logical_id)),
-                    "format": "jpeg",
-                    "data": bytes(jpeg),
+                "shape": {
+                    "type": _BOUNDING_BOX,
+                    "dimensions": _xyz((length, width, height)),
                 },
-            )
-            self._message(
-                CAMERA_INFO_TOPIC.format(logical_id=logical_id),
-                ns,
-                camera_info(ns, camera),
-            )
-        self._message(MARKERS_TOPIC, ns, markers(ns, frame.boxes))
-
-    def _encode(self, pixels: npt.NDArray[np.uint8]) -> bytes:
-        """A BGRA frame as a JPEG, at the dataset's quality."""
-        import cv2  # noqa: PLC0415
-
-        ok, buffer = cv2.imencode(
-            ".jpg",
-            np.ascontiguousarray(pixels[:, :, :3]),
-            [int(cv2.IMWRITE_JPEG_QUALITY), self._jpeg_quality],
-        )
-        if not ok:
-            raise ValueError("a camera frame could not be encoded as a JPEG")
-        return bytes(buffer.tobytes())
-
-    def _write_metadata(self) -> None:
-        """rosbag2's ``metadata.yaml`` of the one file, as Humble writes it."""
-        first = int(self._first_ns or 0)
-        duration = max(0, self._last_ns - first)
-        topics = [
-            (topic, type_name, count)
-            for topic, (_, type_name, count) in self._topics.items()
-            if count > 0
-        ]
-        total = sum(count for _, _, count in topics)
-        info = {
-            "rosbag2_bagfile_information": {
-                "version": _METADATA_VERSION,
-                "storage_identifier": "mcap",
-                "duration": {"nanoseconds": duration},
-                "starting_time": {"nanoseconds_since_epoch": first},
-                "message_count": total,
-                "topics_with_message_count": [
-                    {
-                        "topic_metadata": {
-                            "name": topic,
-                            "type": type_name,
-                            "serialization_format": "cdr",
-                            "offered_qos_profiles": (
-                                _TRANSIENT_LOCAL
-                                if topic == TF_STATIC_TOPIC
-                                else _VOLATILE
-                            ),
-                        },
-                        "message_count": count,
-                    }
-                    for topic, type_name, count in topics
-                ],
-                "compression_format": "",
-                "compression_mode": "",
-                "relative_file_paths": [self.file_name],
-                "files": [
-                    {
-                        "path": self.file_name,
-                        "starting_time": {"nanoseconds_since_epoch": first},
-                        "duration": {"nanoseconds": duration},
-                        "message_count": total,
-                    }
-                ],
             }
-        }
-        (self.directory / "metadata.yaml").write_text(
-            yaml.safe_dump(info, sort_keys=False)
         )
+    return {"header": _header(ns, MAP_FRAME), "objects": objects}
+
+
+def _write_metadata(bag: _Bag, directory: Path, file_name: str) -> None:
+    """rosbag2's ``metadata.yaml`` of the one file, as Humble writes it."""
+    assert bag.first_ns is not None  # written only for a bag with a sample
+    first = bag.first_ns
+    duration = bag.last_ns - first
+    total = sum(bag.counts.values())
+    info = {
+        "rosbag2_bagfile_information": {
+            "version": _METADATA_VERSION,
+            "storage_identifier": "mcap",
+            "duration": {"nanoseconds": duration},
+            "starting_time": {"nanoseconds_since_epoch": first},
+            "message_count": total,
+            "topics_with_message_count": [
+                {
+                    "topic_metadata": {
+                        "name": topic,
+                        "type": type_name,
+                        "serialization_format": "cdr",
+                        "offered_qos_profiles": qos,
+                    },
+                    "message_count": bag.counts[topic],
+                }
+                for topic, (_, type_name, qos) in bag.topics.items()
+            ],
+            "compression_format": "",
+            "compression_mode": "",
+            "relative_file_paths": [file_name],
+            "files": [
+                {
+                    "path": file_name,
+                    "starting_time": {"nanoseconds_since_epoch": first},
+                    "duration": {"nanoseconds": duration},
+                    "message_count": total,
+                }
+            ],
+        }
+    }
+    write_text_atomically(
+        directory / "metadata.yaml", yaml.safe_dump(info, sort_keys=False)
+    )

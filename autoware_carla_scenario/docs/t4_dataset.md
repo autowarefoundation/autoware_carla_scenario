@@ -211,26 +211,31 @@ uv run scenario scenario=cut_in/left ego.entity=carla_driver t4.enabled=true t4.
 ros2 bag info outputs/.../CutInScenario.t4/0/input_bag
 ```
 
-It holds the dataset's key frames, no more: every message of a key frame is
-stamped (header and log time) with the sample's timestamp, in nanoseconds.
+It is written from the finished dataset, its tables and files, once the run
+ends: it holds the dataset's samples, no more and no differently, and nothing
+of it runs while the scenario does. Every message of a sample is stamped
+(header and log time) with the sample's timestamp, in nanoseconds.
 
 | Topic | Type | What it holds |
 |---|---|---|
-| `/tf_static` | `tf2_msgs/msg/TFMessage` | `base_link` to each camera's optical frame (`<logical_id>/camera_optical_link`), the dataset's calibration; once, on the first key frame, transient local (latched) |
+| `/tf_static` | `tf2_msgs/msg/TFMessage` | `base_link` to each camera's optical frame (`<logical_id>/camera_optical_link`, the channel lower-cased), its `calibrated_sensor`; once, on the first sample, transient local (latched) |
 | `/tf` | `tf2_msgs/msg/TFMessage` | `map` to `base_link`: the sample's `ego_pose` |
 | `/localization/kinematic_state` | `nav_msgs/msg/Odometry` | The same pose, and the twist of `base_link` in its own frame (`ego_pose`'s `twist`) |
-| `/sensing/lidar/concatenated/pointcloud` | `sensor_msgs/msg/PointCloud2` | `LIDAR_CONCAT`'s sweep in `base_link`: `x, y, z, intensity`, float32, intensity on the 0-255 scale (a run with a LiDAR) |
-| `/sensing/camera/<logical_id>/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` | The camera's JPEG frame: the one the policy was sent, or the recorder's own encoded at `driver.image_quality` |
-| `/sensing/camera/<logical_id>/camera_info` | `sensor_msgs/msg/CameraInfo` | Beside each frame: the dataset's intrinsics and distortion (`plumb_bob`, or `rational_polynomial` for a camera with a lens) |
-| `/perception/object_recognition/ground_truth/markers` | `visualization_msgs/msg/MarkerArray` | The annotated boxes in `map`: a `DELETEALL`, then a cube a road user (`ns` its category, `id` its CARLA actor id), sized `(length, width, height)` |
+| `/sensing/lidar/concatenated/pointcloud` | `sensor_msgs/msg/PointCloud2` | `LIDAR_CONCAT`'s sweep in `base_link`, its `.pcd.bin` as it is: `x, y, z, intensity` float32 fields (intensity on the 0-255 scale), the ring after them padding (a run with a LiDAR) |
+| `/sensing/camera/<logical_id>/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` | The camera's `.jpg`, byte for byte |
+| `/sensing/camera/<logical_id>/camera_info` | `sensor_msgs/msg/CameraInfo` | Beside each frame: its size, and the dataset's intrinsics and distortion (`plumb_bob`, or `rational_polynomial` for a camera with a lens) |
+| `/perception/object_recognition/ground_truth/objects` | `autoware_perception_msgs/msg/TrackedObjects` | The sample's annotations in `map`, as Autoware's tracker reports objects: `object_id` the instance token's 16 bytes, the class from the category (probability 1), the box's pose (`orientation_availability` AVAILABLE) and its velocity turned into its own frame, a `BOUNDING_BOX` of `(length, width, height)`; no covariance, acceleration or angular velocity |
 
-The message definitions are ROS 2 Humble's, embedded in the package
-(`_ros2_msgdefs.py`), each type's schema in the file. The bag is written on a
-thread of its own (the run's thread only hands each key frame over, as it does
-to the dataset's writer), and is best effort as the dataset is: a failure is
-logged and the bag removed, the dataset and the run go on. It uses the `t4`
-extra's `mcap` and `mcap-ros2-support`; a run asking for a bag without them is
-refused before anything starts.
+The message definitions are ROS 2 Humble's and `autoware_perception_msgs`'
+(autowarefoundation/autoware_msgs 1.13.0, whose `TrackedObjects` is unchanged
+on the wire since its 2024 releases), embedded in the package
+(`_ros2_msgdefs.py`), and each type's definition is in the file as its schema,
+so a reader decodes it without either installed. The bag is best effort as the
+dataset is: a failure is logged and the bag removed, the dataset stays. It
+uses the `t4` extra's `mcap` and `mcap-ros2-support`; a run asking for a bag
+without them is refused before anything starts. Any finished T4 dataset can be
+given its bag the same way: `autoware_carla_scenario.t4_bag.write_bag(
+"Run.t4/0", "Run")`.
 
 ```python
 from mcap.reader import make_reader

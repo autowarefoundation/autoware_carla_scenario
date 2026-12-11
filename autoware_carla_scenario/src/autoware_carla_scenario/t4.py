@@ -34,7 +34,7 @@ Frames (docs/t4_dataset.md): the map frame is Autoware's (the Lanelet2 map's:
 CARLA's with ``y`` flipped, plus the map's MGRS and elevation offsets); the
 ego's frame (``base_link``) is at its rear axle, as the driver policy's rig.
 
-With ``t4.mcap=true`` the dataset also holds its key frames as a ROS 2 bag in
+With ``t4.mcap=true`` the finished dataset is also written as a ROS 2 bag in
 MCAP, in its ``input_bag/`` (:mod:`autoware_carla_scenario.t4_bag`).
 
 Recording is best effort, like the trajectory log: an error is logged and the
@@ -68,14 +68,7 @@ from .kinematics.walker_motion import WalkerVelocities, is_walker
 from .sensor.base import sensor_tick_s
 from .sensor.carla_camera import CarlaCameraSensorConfig, configure_camera_blueprint
 from .sensor.carla_lidar import CarlaLidarSensor
-from .t4_bag import (
-    BagBox,
-    BagCamera,
-    BagFrame,
-    BagUnavailableError,
-    McapBagWriter,
-    require_bag_writer,
-)
+from .t4_bag import INSTALL_HINT, BagUnavailableError, require_bag_writer, write_bag
 from .t4_settings import (
     DATASET_SUFFIX,
     FED_KEPT,
@@ -127,8 +120,6 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: How to install what this module needs.
-INSTALL_HINT = "pip install 'autoware-carla-scenario[t4]'"
 #: The package that writes the datasets.
 _WRITER_MODULE = "autoware_carla_scenario_t4"
 #: The dataset version a run writes (T4's ``<dataset id>/<version>/``).
@@ -231,15 +222,6 @@ def _attribute(actor: Any, name: str) -> str:
 def _wxyz(quat_xyzw: Any) -> tuple[float, float, float, float]:
     x, y, z, w = (float(v) for v in quat_xyzw)
     return (w, x, y, z)
-
-
-def _xyzw(quat_xyzw: Any) -> tuple[float, float, float, float]:
-    x, y, z, w = (float(v) for v in quat_xyzw)
-    return (x, y, z, w)
-
-
-def _vec3(values: Any) -> tuple[float, float, float]:
-    return (float(values[0]), float(values[1]), float(values[2]))
 
 
 def _map_offset() -> tuple[float, float, float]:
@@ -350,6 +332,10 @@ class T4Recording:
         bag_modules: Optional[tuple[ModuleType, ModuleType]] = None,
     ) -> None:
         self.path = Path(path)
+        self._scene_name = scene_name
+        #: The MCAP writer and its CDR encoders, when ``t4.mcap`` asks for the
+        #: dataset's bag, written as it closes.
+        self._bag_modules = bag_modules
         self.start_frame = int(start_frame)
         self._settings = settings
         self._ego = ego
@@ -383,19 +369,6 @@ class T4Recording:
             logical_id: (cam.image_width, cam.image_height)
             for logical_id, cam in settings.cameras
         }
-        #: Each camera's logical id, by its channel.
-        self._logical_ids = {
-            camera_channel(logical_id): logical_id for logical_id, _ in settings.cameras
-        }
-        #: The MCAP bag (``t4.mcap``), made with the writer; None without one.
-        self._bag: Optional[McapBagWriter] = None
-        self._bag_modules = bag_modules
-        #: Each annotated actor's category, its box's centre in its own
-        #: (right-handed) frame and its ``(length, width, height)``, for the
-        #: bag's boxes.
-        self._shapes: dict[
-            int, tuple[str, tuple[float, float, float], tuple[float, float, float]]
-        ] = {}
         #: What a driver entity fed on a frame: ``(frame, sweeps, frames)``, a
         #: sweep as ``(the frame it was taken on, points in the rig frame)``,
         #: a camera frame as ``(the frame it was rendered on, logical id, JPEG)``.
@@ -439,9 +412,6 @@ class T4Recording:
                 date_captured=captured.strftime("%Y-%m-%d-%H-%M-%S"),
             )
         except BaseException:
-            if self._bag is not None:
-                self._bag.close()
-                self._bag = None
             if not existed:
                 shutil.rmtree(self.path, ignore_errors=True)
             raise
@@ -469,7 +439,6 @@ class T4Recording:
     ) -> None:
         """Make the writer, give it the map and the channels, and put the
         sensors on an ego that has none of its own."""
-        self._map_offset = _map_offset()
         self._writer: Any = writer_module.T4Writer(
             self.path / _VERSION,
             scene_name=scene_name,
@@ -479,7 +448,7 @@ class T4Recording:
             date_captured=date_captured,
             location=location,
             token_seed=f"{scene_name}@{self._epoch_us}",
-            map_offset=self._map_offset,
+            map_offset=_map_offset(),
             rear_axle_offset_m=self._rear_axle,
             max_distance_m=self._settings.max_distance_m,
             jpeg_quality=self._settings.jpeg_quality,
@@ -498,16 +467,7 @@ class T4Recording:
                     info, self.path / _VERSION / "map" / PROJECTOR_INFO_FILENAME
                 )
 
-        bag_cameras = self._declare_sensors(camera_models)
-        if self._settings.mcap:
-            self._bag = McapBagWriter(
-                self.path / _VERSION,
-                scene_name,
-                bag_cameras,
-                lidar=bool(self._settings.lidars),
-                jpeg_quality=self._settings.jpeg_quality,
-                modules=self._bag_modules,
-            )
+        self._declare_sensors(camera_models)
         if not self.fed_by_driver:
             self._attach_sensors(world, ego)
 
@@ -537,10 +497,10 @@ class T4Recording:
 
     def _declare_sensors(
         self, camera_models: list[tuple[list[list[float]], list[float]]]
-    ) -> list[BagCamera]:
+    ) -> None:
         """Declare the channels: the LiDARs' cloud in the ego's frame, and each
         camera's optical frame on the ego with its model (*camera_models*, of
-        :meth:`_camera_models`); the cameras as the MCAP bag holds them."""
+        :meth:`_camera_models`)."""
         # Inside: the t4_scene package loads its converter (protobuf,
         # Lanelet2), which an entity importing t4 for the driver offer does
         # not need; a recording that starts does not mind.
@@ -550,7 +510,6 @@ class T4Recording:
             self._writer.add_sensor(
                 LIDAR_CHANNEL, "lidar", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)
             )
-        cameras: list[BagCamera] = []
         for (logical_id, cam), (intrinsic, distortion) in zip(
             self._settings.cameras, camera_models
         ):
@@ -564,28 +523,14 @@ class T4Recording:
                 self._rear_axle,
             )
             optical = body_to_optical(body)
-            translation = _xyz(optical.position.tolist())
-            rotation = _wxyz(optical.quat_xyzw)
             self._writer.add_sensor(
                 camera_channel(logical_id),
                 "camera",
-                translation,
-                rotation,
+                _xyz(optical.position.tolist()),
+                _wxyz(optical.quat_xyzw),
                 camera_intrinsic=intrinsic,
                 camera_distortion=distortion,
             )
-            cameras.append(
-                BagCamera(
-                    logical_id,
-                    translation,
-                    rotation,
-                    cam.image_width,
-                    cam.image_height,
-                    intrinsic,
-                    distortion,
-                )
-            )
-        return cameras
 
     def _attach_sensors(self, world: "carla.World", ego: "carla.Actor") -> None:
         """Put the driver policy's sensors on an ego that has none of its own."""
@@ -936,134 +881,6 @@ class T4Recording:
                 writer.add_vehicle_state(**state)
         finally:
             writer.end_frame()
-        if self._bag is not None:
-            self._write_bag_frame(
-                timestamp_us,
-                ego,
-                clouds,
-                [(c[0], c[1]) for c in camera_jpegs],
-                raw_frames,
-                boxes,
-            )
-
-    def _write_bag_frame(
-        self,
-        timestamp_us: int,
-        ego: Any,
-        clouds: list[Any],
-        jpegs: list[tuple[str, bytes]],
-        raw_frames: list[tuple[str, Any]],
-        boxes: Optional[tuple[Any, Any]],
-    ) -> None:
-        """Hand the key frame just written to the MCAP bag: the ego's
-        ``base_link`` and the boxes in the map frame, as the dataset's writer
-        puts them.  A failure stops the bag (logged, and it is removed as the
-        dataset closes), never the dataset."""
-        bag = self._bag
-        if bag is None:
-            return
-        try:
-            bag.write(
-                self._bag_frame(timestamp_us, ego, clouds, jpegs, raw_frames, boxes)
-            )
-        except Exception:
-            logger.exception("T4 MCAP bag: recording stopped (%s)", bag.path)
-            bag.fail()
-
-    def _bag_frame(
-        self,
-        timestamp_us: int,
-        ego: Any,
-        clouds: list[Any],
-        jpegs: list[tuple[str, bytes]],
-        raw_frames: list[tuple[str, Any]],
-        boxes: Optional[tuple[Any, Any]],
-    ) -> BagFrame:
-        """Key frame *timestamp_us* as the bag takes it: the ego's
-        ``base_link`` in the map frame, its twist in its own (the lever arm of
-        its angular velocity added, as the T4Scenes do), and *jpegs* and
-        *raw_frames* by the cameras' channels."""
-        # Inside, as in _declare_sensors: the t4_scene package's converter.
-        from .t4_scene.frames import (  # noqa: PLC0415
-            FLIP_Y,
-            map_angles,
-            map_positions,
-            quaternions,
-            rotations,
-        )
-
-        offset = np.asarray(self._map_offset, dtype=np.float64)
-        tf = ego.get_transform()
-        v, w = ego.get_velocity(), ego.get_angular_velocity()
-        loc, rot = tf.location, tf.rotation
-        angles = map_angles(np.array([[rot.roll, rot.pitch, rot.yaw]], np.float64))
-        rotation = rotations(angles)[0]
-        lever = rotation @ np.array([self._rear_axle, 0.0, 0.0])
-        position = map_positions(np.array([loc.x, loc.y, loc.z]), offset) + lever
-        # CARLA's angular velocity is in deg/s, in its left-handed axes: an
-        # axial vector, so y's flip turns x and z over.
-        omega = np.radians(np.array([w.x, w.y, w.z])) * np.array([-1.0, 1.0, -1.0])
-        velocity = np.array([v.x, v.y, v.z]) * FLIP_Y + np.cross(omega, lever)
-        logical_ids = self._logical_ids
-        frame = BagFrame(
-            timestamp_ns=int(timestamp_us) * 1000,
-            position=_vec3(position),
-            quat_xyzw=_xyzw(quaternions(angles)[0]),
-            linear=_vec3(rotation.T @ velocity),
-            angular=_vec3(rotation.T @ omega),
-            clouds=list(clouds),
-            jpegs=[(logical_ids.get(c, c.lower()), jpeg) for c, jpeg in jpegs],
-            raw_frames=[(logical_ids.get(c, c.lower()), px) for c, px in raw_frames],
-        )
-        if boxes is not None:
-            frame.boxes = self._bag_boxes(boxes[0], boxes[1], position, offset)
-        return frame
-
-    def _bag_boxes(
-        self,
-        ids: Any,
-        states: Any,
-        ego_position: Any,
-        offset: Any,
-    ) -> list[BagBox]:
-        """The boxes of *states* (:meth:`_boxes`'s rows) in the map frame:
-        those finite and within ``t4.max_distance_m`` of the ego's
-        ``base_link``."""
-        from .t4_scene.frames import (  # noqa: PLC0415
-            map_angles,
-            map_positions,
-            quaternions,
-            rotations,
-        )
-
-        shapes = [self._shapes.get(int(i)) for i in ids]
-        known = np.array([shape is not None for shape in shapes], dtype=bool)
-        if not known.any():
-            return []
-        kept_ids = np.asarray(ids)[known]
-        rows = np.asarray(states, dtype=np.float64)[known]
-        kept = [shape for shape in shapes if shape is not None]
-        angles = map_angles(rows[:, 3:6])
-        local = np.array([shape[1] for shape in kept], dtype=np.float64)
-        centers = map_positions(rows[:, 0:3], offset) + np.einsum(
-            "nij,nj->ni", rotations(angles), local
-        )
-        quats = quaternions(angles)
-        keep = np.isfinite(centers).all(axis=1) & np.isfinite(quats).all(axis=1)
-        limit = self._settings.max_distance_m
-        if limit is not None:
-            with np.errstate(invalid="ignore"):
-                keep &= np.linalg.norm(centers - ego_position, axis=1) <= limit
-        return [
-            BagBox(
-                int(kept_ids[n]),
-                kept[n][0],
-                _vec3(centers[n]),
-                _xyzw(quats[n]),
-                kept[n][2],
-            )
-            for n in np.flatnonzero(keep)
-        ]
 
     def _boxes(self, world: "carla.World", snapshot: Any) -> Optional[tuple[Any, Any]]:
         """The vehicles' and pedestrians' states on *snapshot*, as the
@@ -1150,25 +967,13 @@ class T4Recording:
             self._walker_ids.add(int(actor.id))
         box = actor.bounding_box
         role = _attribute(actor, "role_name")
-        category = category_of(type_id, _attribute(actor, "base_type"), wheels)
-        center = (
-            float(box.location.x),
-            -float(box.location.y),
-            float(box.location.z),
-        )
-        length, width, height = (
-            2.0 * float(box.extent.x),
-            2.0 * float(box.extent.y),
-            2.0 * float(box.extent.z),
-        )
         self._writer.register_actor(
             int(actor.id),
-            category,
-            center,
-            (width, length, height),
+            category_of(type_id, _attribute(actor, "base_type"), wheels),
+            (box.location.x, -box.location.y, box.location.z),
+            (2.0 * box.extent.y, 2.0 * box.extent.x, 2.0 * box.extent.z),
             f"{role or type_id}#{actor.id}",
         )
-        self._shapes[int(actor.id)] = (category, center, (length, width, height))
         return True
 
     def _vehicle_state(self, frame: int, speed: float) -> Optional[dict[str, Any]]:
@@ -1223,13 +1028,6 @@ class T4Recording:
         self._controls = {}
         self._fed = None
         self._walkers.clear()
-        if self._bag is not None:
-            # Before the dataset: one that cannot be finished is removed, the
-            # bag in it too.
-            bag, self._bag = self._bag, None
-            written = bag.close()
-            if written is not None:
-                logger.info("T4 MCAP bag written to %s", written)
         try:
             summary = self._writer.finish()
         except Exception as error:  # noqa: BLE001 - best effort, like the log
@@ -1246,6 +1044,11 @@ class T4Recording:
             summary["instances"],
             self.path,
         )
+        if self._bag_modules is not None:
+            # From the finished dataset, so the bag holds what it does.
+            bag = write_bag(self.path / _VERSION, self._scene_name, self._bag_modules)
+            if bag is not None:
+                logger.info("T4 MCAP bag written to %s", bag)
         return self.path
 
 
