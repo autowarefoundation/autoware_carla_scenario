@@ -1167,10 +1167,10 @@ self.register_pre_tick(
   it, as `replay<N>` (recorded in the run's log as a spawn by the action), and
   taken out of the world after its last sample. *N* counts from 1 in every run,
   across all the replays of the run, so a case names its road users (and their
-  WOSAC object ids) the same whatever ran before it in a batch. When the recording ends, or
-  `until` fires, every one left is taken out, and the action completes: an
-  *Action state* condition on it reaching *Complete* waits for the end of the
-  recording.
+  WOSAC object ids) the same whatever ran before it in a batch. When the
+  recording ends, or `until` fires, every one left is taken out, and the
+  action completes: an *Action state* condition on it reaching *Complete*
+  waits for the end of the recording.
 - **Place.** Positions are Autoware's `map` frame, so the run has to be on
   **the map the scene was recorded on**, loaded with the same projector: a
   box's centre is put in CARLA's frame with the map's offsets, and the actor's
