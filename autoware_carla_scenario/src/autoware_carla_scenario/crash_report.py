@@ -622,10 +622,7 @@ def _sent_config_yaml(text: str, limit: int | None) -> bytes:
     make it longer.  So it is what was sent before #3088 with spans of it
     replaced, however the YAML is written: never read or written anew
     (#3088)."""
-    before = _truncate(
-        redacted_url(_scrubbed_config_yaml(text)).encode("utf-8", "surrogateescape"),
-        limit,
-    )
+    before = _truncate(redacted_url(_scrubbed_config_yaml(text)).encode(), limit)
     after = _glued_filtered(before.decode("utf-8", "surrogateescape"))
     return _truncate(after.encode("utf-8", "surrogateescape"), limit)
 

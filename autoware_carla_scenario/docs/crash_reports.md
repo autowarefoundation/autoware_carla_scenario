@@ -33,7 +33,8 @@ outputs/2026-11-22/10-15-00/crash_reports/20261122T011500Z-RuntimeError-1a2b3c4d
 | A Flyte task (`launcher=flyte`, `scenario-flyte run-task`) | `crash_reports/` in the batch's directory, from every task, as a SLURM task |
 | Anything before that (composing the config, ...) | `$SCENARIO_CRASH_REPORT_DIR`, else `outputs/crash_reports/` |
 
-`repro.sh` changes to the directory the run started in, exports the
+`repro.sh` changes to the directory the run started in (the script is
+UTF-8, and a path the locale could not decode keeps its original bytes), exports the
 environment variables that affect a run (`CARLA*`, `SCENARIO*`, `ROS_*`, ...;
 anything whose name looks like a secret is left out), and runs `scenario` with
 the case's own overrides. Run again, the case writes to an output directory of
