@@ -459,6 +459,32 @@ def test_the_cli_compares_runs_and_writes_its_reports(
     assert cli.main([str(base), str(moved), "--fail-on", "outcome"]) == 0
 
 
+def test_one_file_for_the_json_and_the_markdown_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The JSON was written over the Markdown report, silently (#3340).
+    base = _multirun(tmp_path / "a", {1: _XS})
+    candidate = _multirun(tmp_path / "b", {1: [x + 5 for x in _XS]})
+    out = tmp_path / "report.out"
+    alias = tmp_path / "alias.out"
+    alias.symlink_to(out)
+    for other in (out, alias):
+        with pytest.raises(SystemExit) as exited:
+            cli.main(
+                [
+                    str(base),
+                    str(candidate),
+                    "--json",
+                    str(out),
+                    "--markdown",
+                    str(other),
+                ]
+            )
+        assert exited.value.code == 2
+        assert "name the same file" in capsys.readouterr().err
+        assert not out.exists()
+
+
 def test_the_cli_refuses_what_it_cannot_compare(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
