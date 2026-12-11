@@ -290,10 +290,12 @@ The rule applies to:
   argument's `'"'"'` counts as one `'`. Otherwise the value ends
   with its line, as before, and no line is left out: a log line or a
   traceback frame, with words or other punctuation in it, never goes with
-  it (#3105);
+  it (#3105). Each line then takes a second pass too (#3088), described
+  under [Two line passes](#two-line-passes) below;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
-  written as composed).
+  written as composed), then filtered as text by the second line pass
+  (#3088, [Two line passes](#two-line-passes)).
 
 It filters the event once, before it is written, so `event.json` and the
 sent event are filtered alike, and `config.yaml` is the same file written
@@ -307,6 +309,53 @@ whole either way, so you can keep everything locally and send a narrower
 report. For example, leaving out `environment` from the sent items drops it
 from the sent `context.json` and sends a `repro.sh` written without the
 `export` lines.
+
+### Two line passes
+
+Each line of a text is filtered by two passes (#3088). A report sends no
+more of any text than with the first pass alone -- after the URL redaction
+and size limit that follow too:
+
+| Pass | Filters | Decides |
+| --- | --- | --- |
+| First | what the line scrub above filters, unchanged | which lines a value goes on over, and where its closing line is read from |
+| Second | a secret `name=` glued to what the first starts none after (below); the first secret `name: ` of a line, even inside a value | nothing: a value only it leaves open filters more lines |
+
+- The second pass starts a `name=` after a quote, `...`, an escaped `\n`, a
+  non-ASCII letter or an escaped byte (`x'auth=`, `'x'...password=`,
+  `a=1\napi_key=`, `épassword=`, `b'\xe9auth=`); its value runs to the next
+  ` name=` or the line's end. An ASCII letter still starts none: `xauth=`
+  and `élane_key=` are kept.
+- What either pass filters on a line is filtered.
+- The second pass filters nothing of a URL, from its scheme through the
+  end of its authority (`https://user:password@host/`), as the first pass
+  leaves the text: a value that would reach one ends before it, and one
+  that would start inside one is kept. The credentials of a URL are
+  redacted after the scrub, and would be sent, the URL cut. A line break
+  or tab does not end the authority there, as a `repr()` written after
+  makes it `\n` or `\t`; and every `://` starts a URL, one inside another's
+  authority too.
+- `config.yaml` takes the first pass on its values, as before: it is
+  written anew only when that pass changed one, and sent as written
+  otherwise; its URLs' credentials are then redacted and it is cut to its
+  size limit. The second pass then filters that text, line by line,
+  without reading or writing it anew (written anew, YAML may escape a
+  string or break its lines elsewhere, which moves where a URL's authority
+  ends), and leaves a value that is `[Filtered]` already as it is. So it
+  sends what it sent before #3088, with spans of it `[Filtered]`, cut
+  again should that make it longer than its limit.
+
+A text scrubbed more than once takes the second pass only on its last
+scrub, so that the last scrub reads what it read before:
+
+| Text | Scrubbed |
+| --- | --- |
+| a `repr()` left unclosed, as an argument's filter cuts one | read back as if closed, then as one that cannot be read back: as it is, then with its escapes read |
+| a `repr()` that cannot be read back | as it is, then with its escapes read |
+| an event's `sys.argv` | as extra data, then as an argument, then as the log |
+| an event's log record message | as extra data, then as the log |
+| the request's headers, cookies and data | as the request, then as each part |
+| the run's overrides and `repro.sh` command in the contexts | as arguments (unchanged since before #3088), then once with both passes |
 
 ## Size limits
 
