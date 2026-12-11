@@ -397,8 +397,8 @@ class NpcCollisionMonitor:
 
         out: list[tuple[str, int]] = []
         for walker_id, since in list(self._down.items()):
-            # Within a tolerance: the scenario clock is a running sum of the
-            # tick, so a whole number of ticks comes out a hair short.
+            # Within a tolerance: the scenario clock is the server's less the
+            # run's start, so a whole number of ticks comes out a hair short.
             if elapsed - since < after - 1e-9:
                 continue
             del self._down[walker_id]
@@ -547,8 +547,9 @@ class NpcCollisionMonitor:
             )
         for pair, contact in list(self._contacts.items()):
             # A gap of exactly REPEAT_S reads 0.9999999999999998 or
-            # 1.0000000000000002 on the run's clock, as the server's clock
-            # started: the 1e-9 s the run's clocks allow (#3327).
+            # 1.0000000000000002 on the run's clock, depending on where the
+            # server's clock started: the 1e-9 s the run's clocks allow
+            # (#3327).
             if elapsed - contact.last <= REPEAT_S + 1e-9:
                 continue
             del self._contacts[pair]
