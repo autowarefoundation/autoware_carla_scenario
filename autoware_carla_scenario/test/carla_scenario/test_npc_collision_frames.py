@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace as NS
 
+import pytest
+
 from autoware_carla_scenario.npc_collisions import REPEAT_S, NpcCollisionMonitor
 
 
@@ -39,3 +41,22 @@ def test_an_earlier_frame_heard_a_tick_late_moves_the_contact_back() -> None:
     (end,) = monitor._collisions(0.65 + REPEAT_S + 0.1)
     assert end.phase == "end"
     assert end.start_frame == 11
+
+
+@pytest.mark.parametrize("server_start", [0.0, 3.7, 12.35, 101.15])
+@pytest.mark.parametrize("last_tick", [10, 11])
+def test_a_pair_quiet_for_exactly_repeat_s_is_still_one_contact(
+    server_start: float, last_tick: int
+) -> None:
+    """A pair that touches again 21 ticks of 0.05 s after its last event was
+    quiet for REPEAT_S on the 20th, which keeps it one contact, wherever the
+    server's clock started (#3327)."""
+    monitor = _monitor()
+    server = server_start
+    phases: list[str] = []
+    for tick in range(last_tick + 21 + 40):
+        server += 0.05  # CARLA's elapsed_seconds
+        if tick <= last_tick or tick == last_tick + 21:
+            monitor._on_event(1, _event(tick, 2, "b"))
+        phases += [r.phase for r in monitor._collisions(server - server_start)]
+    assert phases == ["start", "end"]
