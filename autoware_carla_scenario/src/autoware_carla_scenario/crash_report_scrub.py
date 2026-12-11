@@ -723,8 +723,10 @@ def _find_quote(line: str, quote: str, start: int) -> int:
 
 
 def _log_assignment_spans(line: str) -> tuple[list[tuple[int, int]], str]:
-    """The values :func:`_scrub_log_assignments` filters in *line*, as
-    ``(start, end)`` spans, and the quote it leaves open at the end."""
+    """The value of every secret-named ``name=`` in *line*, as ``(start,
+    end)`` spans: up to the next `` name=`` or the line's end; or, quoted,
+    up to the closing quote -- and that quote, when the line has none
+    (``""`` otherwise): the value goes on to the next line (#3105)."""
     spans: list[tuple[int, int]] = []
     pos = 0
     open_quote = ""
@@ -781,15 +783,6 @@ def _render(line: str, spans: list[tuple[int, int]]) -> str:
         pos = last
     out.append(line[pos:])
     return "".join(out)
-
-
-def _scrub_log_assignments(line: str) -> tuple[str, str]:
-    """*line* with the value of every secret-named ``name=`` in it
-    ``[Filtered]`` up to the next `` name=`` or the line's end; or, quoted,
-    up to the closing quote -- and that quote, when the line has none
-    (``""`` otherwise): the value goes on to the next line (#3105)."""
-    spans, open_quote = _log_assignment_spans(line)
-    return (_render(line, spans) if spans else line), open_quote
 
 
 def _log_name_span(line: str) -> tuple[int, str] | None:
@@ -1153,21 +1146,13 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     sent: list[str | None] = list(kept)
     for row, (index, cut, line, spans) in enumerate(read):
         end = start + len(kept[row])
-        while at < len(urls) and urls[at][1] <= start:
-            at += 1
-        # The URLs of the line, in it; from its line break before.
-        reach = at
-        while reach < len(urls) and urls[reach][0] <= end:
-            reach += 1
-        inline = _in_line(
-            [
-                (max(first - start, 0), min(last - start, end - start))
-                for first, last in urls[at:reach]
-            ],
-            spans,
-        )
-        # Whether the line, or a line break by it, holds anything of one.
-        touches = reach > at or (at > 0 and urls[at - 1][1] >= start)
+        # The URLs of the line, in it as `kept[row]`, then as `line`.
+        found, at = _line_urls(urls, at, start, end)
+        inline = _in_line(found, spans)
+        # Whether the line, or a line break by it, holds anything of one: a
+        # URL ends with the character that ends its authority, or the text,
+        # never with a line break, so none that ends before the line does.
+        touches = bool(found)
         more, more_quotes = _glued_spans(line, inline)
         inside = index < glued_to[0]
         if index == glued_to[0] and glued_to[1] > cut:

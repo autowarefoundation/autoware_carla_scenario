@@ -167,7 +167,6 @@ from .crash_report_scrub import _NEXT_ASSIGN as _NEXT_ASSIGN
 from .crash_report_scrub import _OPENING as _OPENING
 from .crash_report_scrub import _REPR_NAME as _REPR_NAME
 from .crash_report_scrub import _scrub_argument as _scrub_argument
-from .crash_report_scrub import _scrub_log_assignments as _scrub_log_assignments
 from .crash_report_scrub import _scrub_log_text as _scrub_log_text
 from .crash_report_scrub import _scrub_text as _scrub_text
 from .crash_report_scrub import _STRING_PREFIXES as _STRING_PREFIXES

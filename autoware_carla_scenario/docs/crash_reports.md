@@ -350,6 +350,7 @@ scrub, so that the last scrub reads what it read before:
 
 | Text | Scrubbed |
 | --- | --- |
+| a `repr()` left unclosed, as an argument's filter cuts one | read back as if closed, then as one that cannot be read back: as it is, then with its escapes read |
 | a `repr()` that cannot be read back | as it is, then with its escapes read |
 | an event's `sys.argv` | as extra data, then as an argument, then as the log |
 | an event's log record message | as extra data, then as the log |
