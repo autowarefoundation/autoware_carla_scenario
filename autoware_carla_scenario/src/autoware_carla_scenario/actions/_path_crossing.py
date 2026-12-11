@@ -351,7 +351,8 @@ class _SmoothPath:
     round (its last point its first one again): its axle then starts where
     it is at the end of a lap, worked out by running one lap first, so that
     its track carries on across the seam into the next lap rather than
-    stepping back to the first tangent every lap (#3323).
+    stepping back to the first tangent every lap (#3323).  One lap settles
+    any axle shorter than the loop's tightest radius by far, as a car's is.
     """
 
     points: list[tuple[float, float]]
@@ -388,7 +389,13 @@ class _SmoothPath:
                 self._start_hx = math.cos(heading)
                 self._start_hy = math.sin(heading)
                 self.has_start_heading = True
-        self.lap = bool(lap)
+        # Only a path whose last point is its first one runs on into
+        # its next lap; any other one is posed as an open path.
+        self.lap = bool(lap) and (
+            len(points) > 1
+            and math.hypot(points[-1][0] - points[0][0], points[-1][1] - points[0][1])
+            <= 1e-9
+        )
         self._axle_headings = []
 
     @property
@@ -456,10 +463,11 @@ class _SmoothPath:
     def _axle_heading_table(self) -> list[tuple[float, float]]:
         """The body's heading every :data:`_TRACTRIX_STEP_M` of the origin's
         distance: the rear axle, from :attr:`rear_axle_m` behind the start
-        on its tangent (or its given start heading), moved each step to the point :attr:`rear_axle_m`
-        from the origin's new place along the line to it.  On a :attr:`lap`,
-        the second lap's: the first one settles the axle, which then starts
-        the second where the first left it."""
+        on its tangent (or its given start heading), moved each step to the
+        point :attr:`rear_axle_m` from the origin's new place along the line
+        to it.  On a :attr:`lap`, the table is the second lap's: the first
+        one settles the axle, which then starts the second where the first
+        left it."""
         if self._axle_headings:
             return self._axle_headings
         rear = self.rear_axle_m
