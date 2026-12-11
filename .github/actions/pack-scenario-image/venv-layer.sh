@@ -29,6 +29,8 @@
 # State lives in <export-root>/.state, which the runtime stage never copies.
 
 set -eu
+# cd searches an exported CDPATH before the current directory (#3352).
+unset CDPATH
 
 #: Stamped on every exported file. 2020-01-01T00:00:00Z; any fixed point does.
 #: Overridden by the Dockerfile ARG of the same name, which reaches this script
