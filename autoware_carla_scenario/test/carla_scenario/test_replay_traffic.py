@@ -8,11 +8,15 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-from autoware_carla_scenario.actions.replay_traffic import ReplayTrafficAction
+from autoware_carla_scenario.actions.replay_traffic import (
+    ReplayTrafficAction,
+    forget_replay_roles,
+)
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.conditions.elapsed_time import ElapsedTimeCondition
 from autoware_carla_scenario.replay import (
@@ -710,3 +714,98 @@ def test_a_reset_replays_from_the_start(
 def test_bad_times_are_refused(dataset: Path, kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="must be finite and not negative"):
         ReplayTrafficAction(dataset, **kwargs)
+
+
+# -- role names across runs (#3331) ------------------------------------------
+
+
+def _two_cars(root: Path) -> Path:
+    return write_t4_dataset(
+        root,
+        {
+            "car": ("vehicle.car", _straight(range(5), 10.0, 10.0)),
+            "car2": ("vehicle.car", _straight(range(5), 30.0, 10.0)),
+        },
+    )
+
+
+def _roles(action: ReplayTrafficAction, world: _World, ticks: int = 3) -> list[str]:
+    _run(action, world, ticks)
+    return [role for role, _ in action.take_spawns()]
+
+
+def test_two_replays_of_one_run_never_share_a_name(
+    tmp_path: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    forget_replay_roles()
+    world = _World()
+    first = ReplayTrafficAction(_two_cars(tmp_path / "A.t4"))
+    second = ReplayTrafficAction(_two_cars(tmp_path / "B.t4"))
+    assert _roles(first, world) == ["replay1", "replay2"]
+    assert _roles(second, world) == ["replay3", "replay4"]
+
+
+def test_each_run_names_its_road_users_from_replay1(
+    tmp_path: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    """A case of a batch (or of an in-process multirun) names the road users
+    it replays as it would alone, whatever ran before it in the process: the
+    names are its WOSAC object ids, which a scenario's rollouts must share
+    (#3331).  Through run_scenario, so the runner has to start the count
+    again, not only a test."""
+    from .test_scenario_runner import _make_runner, _mock_scenario
+
+    class _Stop(Exception):
+        pass
+
+    dataset = _two_cars(tmp_path / "Run.t4")
+    # An earlier run in the process replayed the same recording.
+    _roles(ReplayTrafficAction(dataset), _World())
+
+    runner = _make_runner(None)
+    runner.output_dir = tmp_path
+    runner._world = MagicMock()
+    roles: list[str] = []
+
+    def setup() -> None:
+        roles.extend(_roles(ReplayTrafficAction(dataset), _World()))
+        raise _Stop  # enough: the names are all this run is asked for
+
+    scenario = _mock_scenario()
+    scenario.setup.side_effect = setup
+    with pytest.raises(_Stop):
+        runner.run_scenario(scenario, reset_world=False)
+
+    assert roles == ["replay1", "replay2"]
+
+
+def test_a_refused_spawn_uses_up_no_name(
+    tmp_path: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    """A spawn the server refuses, tried again on a later tick, brings its
+    road user in under the next name still free: a rollout in which one
+    spawn failed names its road users as one in which none did (#3331)."""
+
+    class _RefusesOnce(_World):
+        def __init__(self) -> None:
+            super().__init__()
+            self.refused = False
+
+        def try_spawn_actor(self, blueprint: _Blueprint, transform: Any) -> Any:
+            if not self.refused:
+                self.refused = True
+                return None
+            return super().try_spawn_actor(blueprint, transform)
+
+    forget_replay_roles()
+    world = _RefusesOnce()
+    action = ReplayTrafficAction(_two_cars(tmp_path / "Run.t4"))
+    _run(action, world, 3)
+    spawns = action.take_spawns()
+    assert world.refused
+    assert sorted(role for role, _ in spawns) == ["replay1", "replay2"]
+    # Each actor answers to the name it was recorded under.
+    assert {role: world.alive[actor_id].role for role, actor_id in spawns} == {
+        "replay1": "replay1",
+        "replay2": "replay2",
+    }

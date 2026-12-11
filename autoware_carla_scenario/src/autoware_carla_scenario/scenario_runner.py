@@ -12,6 +12,7 @@ import typesafe_carla.carla as carla
 
 from .actions._trajectory_run import forget_walkers
 from .actions.environment import forget_tire_friction, forget_weather_conditions
+from .actions.replay_traffic import forget_replay_roles
 from .actions.spawn import clear_props
 from .entity.ego import EgoVehicle
 from .entity._walker_ai import forget_all, seed_navigation
@@ -1978,6 +1979,11 @@ class ScenarioRunner:
         # What a scenario before carried out is not under way in this one.
         clear_adversities()
         clear_props()
+        # The road users a ReplayTrafficAction brings in are numbered from
+        # ``replay1`` in every run, as if it were the process's first: their
+        # role names are their WOSAC object ids, which a scenario's rollouts
+        # (its seeds, run in one batch) must share (#3331).
+        forget_replay_roles()
         # And the signal controllers a DeclarativeScenario registered: a
         # Python scenario next would still find them by name (#1599), their
         # tick callbacks gone with the run.

@@ -26,14 +26,15 @@ loaded the ``map`` frame is taken to be CARLA's with ``y`` flipped.
 with *include_pedestrians*): *blueprints* names one per kind, else the
 server's own of that kind is taken.  Each is spawned as
 ``replay<N>`` (its role name), which the run's log records with its
-recorded track id.  Vehicles keep their physics, and are given the velocity
-between the samples they are placed between, so what reads their speed sees
-the recording's; a pedestrian is walked at it.
+recorded track id; *N* counts from 1 in each run, across every replay of it
+(:func:`forget_replay_roles`), so a run names its road users the same
+whatever ran before it in the process.  Vehicles keep their physics, and are
+given the velocity between the samples they are placed between, so what reads
+their speed sees the recording's; a pedestrian is walked at it.
 """
 
 from __future__ import annotations
 
-import itertools
 import logging
 import math
 from collections.abc import Mapping
@@ -57,11 +58,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ReplayTrafficAction"]
+__all__ = ["ReplayTrafficAction", "forget_replay_roles"]
 
-#: The role names of replayed road users: ``replay1``, ``replay2``...
+#: The role names of replayed road users: ``replay1``, ``replay2``...  One
+#: count for every replay of a run, so two in a scenario never share a name;
+#: started again when a run starts (:func:`forget_replay_roles`), so a run's
+#: names -- and the WOSAC object ids taken from them -- do not depend on the
+#: runs before it in the process (#3331).  A number is used up only by a
+#: road user brought in: a spawn refused and retried on a later tick tries it
+#: again, so a refusal in one rollout and not another numbers them alike.
 _ROLE_PREFIX = "replay"
-_ROLE_NUMBERS = itertools.count(1)
+_next_role_number = 1
+
+
+def forget_replay_roles() -> None:
+    """Number the next road user replayed ``replay1`` again (a run starts)."""
+    global _next_role_number
+    _next_role_number = 1
 
 
 class _ReplayOver(BaseCondition):
@@ -349,10 +362,12 @@ class ReplayTrafficAction(BaseAction):
     ) -> Optional[_Replayed]:
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
+        global _next_role_number
         blueprint = self._blueprint(world, track.kind)
         if blueprint is None:
             return None
-        role = f"{_ROLE_PREFIX}{next(_ROLE_NUMBERS)}"
+        # The next number, taken only once the road user is in (#3331).
+        role = f"{_ROLE_PREFIX}{_next_role_number}"
         if blueprint.has_attribute("role_name"):
             blueprint.set_attribute("role_name", role)
         x, y, z, _yaw = self._carla_pose(pose)
@@ -366,6 +381,7 @@ class ReplayTrafficAction(BaseAction):
                 "%s: could not bring track %r in yet", self.label, track.track_id
             )
             return None
+        _next_role_number += 1
         replayed = _Replayed(role, actor)
         self._replayed[track.track_id] = replayed
         self._spawns.append((role, int(actor.id)))
