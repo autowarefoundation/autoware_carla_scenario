@@ -1,4 +1,4 @@
-"""Tests for ``traffic.backend=hybrid``: the TrafficManager near the ego, a
+"""Tests for ``traffic=hybrid``: the TrafficManager near the ego, a
 mesoscopic model -- SUMO's own, or the queue model -- far from it.
 
 CARLA and its TrafficManager are faked; the roads are a real SUMO network (a

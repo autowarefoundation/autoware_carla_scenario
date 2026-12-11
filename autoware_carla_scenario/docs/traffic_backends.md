@@ -87,6 +87,22 @@ uv run scenario scenario=intersection_passing/left_turn traffic=none
     steers its vehicles itself. The backend logs how many vehicles it is leaving
     standing, so the log says why nothing moved.
 
+Select a backend with the group, `traffic=<name>`, not with
+`traffic.backend=<name>` alone. The group sets the backend's name and its
+own options together; `traffic.backend=<name>` changes only the name, and
+the default group's `traffic.options.port` stays, which a backend that takes
+no `port` refuses before anything starts (`The 'none' traffic backend takes
+no options; got ['port']`, `Unknown SumoBackendConfig key(s): ['port']`). A
+raw `traffic.backend=<name>` -- a backend from another package that ships no
+group -- needs the `traffic.options` that backend takes: drop the
+TrafficManager's and add its own.
+
+```bash
+uv run scenario traffic.backend=none '~traffic.options.port'
+uv run scenario traffic.backend=my_simulator '~traffic.options.port' \
+    +traffic.options.step_length_s=0.05
+```
+
 A backend's own settings live under `traffic.options` and are passed to it
 verbatim, so a backend from another package needs no change to this package's
 config:
@@ -138,9 +154,12 @@ same seed, the same drivers. A value out of
 its bounds, or a negative `std`, is refused by its full key and shown as
 written: `traffic.bicycles.min_gap_m.mean must be within [0, inf] (got '-1')`.
 
+With the backend selected by its group, `traffic=sumo`, a scenario's YAML
+sets them as (not the main config, which lists `_self_` first, so the
+traffic group would override them there):
+
 ```yaml
 traffic:
-  backend: sumo
   vehicles:
     speed_factor: {mean: 0.9, std: 0.1}   # around 10 % under the limit
     min_gap_m: 3.0                        # every vehicle 3 m
@@ -608,7 +627,8 @@ def register() -> None:
 ```
 
 From your own package, advertise it so `traffic.backend=my_simulator` resolves
-without an import anywhere in this repository:
+without an import anywhere in this repository (with its own `traffic.options`:
+see [Selecting a backend](#selecting-a-backend)):
 
 ```toml
 [project.entry-points."autoware_carla_scenario.traffic_backends"]

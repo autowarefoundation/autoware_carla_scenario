@@ -187,7 +187,7 @@ def test_the_autoware_bridge_config_keeps_ints_as_ints() -> None:
         ("autoware.ready_timeout_ticks='1200'", "ready_timeout_ticks must be"),
         ("autoware.ready_timeout_ticks=true", "ready_timeout_ticks must be"),
         ("autoware.liveness_timeout_s=false", "liveness_timeout_s must be"),
-        ("+autoware.base_link_offset_m=true", "base_link_offset_m must be"),
+        ("autoware.base_link_offset_m=true", "base_link_offset_m must be"),
         ("autoware.address=''", "address must be"),
     ],
 )
@@ -212,9 +212,9 @@ def test_a_null_autoware_setting_is_its_default() -> None:
                 "autoware.ready_timeout_ticks=null",
                 "autoware.boot_timeout_s=null",
                 "autoware.liveness_timeout_s=null",
-                "+autoware.boot_tick_period_s=null",
+                "autoware.boot_tick_period_s=null",
                 "+autoware.timeout_s=null",
-                "+autoware.base_link_offset_m=null",
+                "autoware.base_link_offset_m=null",
             ]
         )
     )
@@ -234,10 +234,10 @@ def test_a_null_autoware_setting_is_its_default() -> None:
         "autoware.ready_timeout_ticks=nan",
         "autoware.boot_timeout_s=nan",
         "autoware.boot_timeout_s=inf",
-        "+autoware.boot_tick_period_s=nan",
+        "autoware.boot_tick_period_s=nan",
         "+autoware.timeout_s=nan",
         "autoware.liveness_timeout_s=nan",
-        "+autoware.base_link_offset_m=nan",
+        "autoware.base_link_offset_m=nan",
     ],
 )
 def test_an_autoware_ego_with_a_nan_setting_is_refused(override: str) -> None:

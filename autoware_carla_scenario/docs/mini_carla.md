@@ -112,8 +112,8 @@ for the details.
   scenario's logic and sweeps, and CARLA for the verdicts that depend on
   vehicle dynamics or perception.
 
-The Traffic Manager runs in the client, so `traffic.backend=traffic_manager`
-works as on CARLA.
+The Traffic Manager runs in the client, so `traffic=traffic_manager` (the
+default) works as on CARLA.
 
 ## Difftests
 

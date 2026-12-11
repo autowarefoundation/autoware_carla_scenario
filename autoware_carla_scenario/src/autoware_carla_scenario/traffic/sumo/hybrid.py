@@ -1,5 +1,5 @@
 """CARLA's TrafficManager near the ego, a mesoscopic model far from it
-(``traffic.backend=hybrid``).
+(``traffic=hybrid``).
 
 The TrafficManager drives every vehicle that is in CARLA, as under
 ``traffic_manager``.  A background vehicle (:meth:`spawn_background`) far from

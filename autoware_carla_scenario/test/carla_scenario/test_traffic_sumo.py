@@ -1,4 +1,4 @@
-"""Tests for the SUMO traffic backend (``traffic.backend=sumo``).
+"""Tests for the SUMO traffic backend (``traffic=sumo``).
 
 The first half needs neither SUMO nor CARLA.  The second runs the backend on a
 real SUMO (libsumo, in-process) over a crossroads roadgen generates, with the

@@ -13,10 +13,9 @@ has three parameter spaces of its own:
 * :class:`BicycleParameters`, ``traffic.bicycles``: how fast riders ride, how
   hard they brake, whether they ride through a red light.
 
-::
+Under ``traffic=sumo``::
 
     traffic:
-      backend: sumo
       vehicles:
         speed_factor: {mean: 0.9, std: 0.1}
         reaction_time_s: {mean: 1.5, std: 0.3}
