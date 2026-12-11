@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import orjson
 import pytest
 
 from autoware_carla_scenario.difftest import cli
@@ -39,7 +40,10 @@ from autoware_carla_scenario.difftest.sides import (
     parse_side,
     run_command,
 )
-from autoware_carla_scenario.difftest.trajectory import read_trajectory
+from autoware_carla_scenario.difftest.trajectory import (
+    TrajectoryError,
+    read_trajectory,
+)
 
 _REPO = Path(__file__).resolve().parents[3]
 _TEMPLATE = _REPO / "examples" / "scenario_package_template"
@@ -272,6 +276,52 @@ def test_a_cut_off_last_line_is_left_out(tmp_path: Path) -> None:
     trajectory = read_trajectory(log)
     assert sorted(trajectory.actors["ego"]) == [0, 1, 2, 3, 4, 5]
     assert trajectory.first_satisfied("pass[0](arrived)") == 0.1
+
+
+def _pedestrian(role: str) -> bytes:
+    """An actor record as the recorder writes it: non-ASCII text raw."""
+    record = {"type": "actor", "id": 2, "role": role, "type_id": "walker.x"}
+    return orjson.dumps(record, option=orjson.OPT_APPEND_NEWLINE)
+
+
+def test_a_last_line_cut_inside_a_character_is_left_out(tmp_path: Path) -> None:
+    log = tmp_path / "x.trajectory.jsonl"
+    _trajectory(log, _XS)
+    record = _pedestrian("\u6b69\u884c\u8005")
+    cut = record.index("\u6b69".encode()) + 1
+    log.write_bytes(log.read_bytes() + record[:cut])
+    trajectory = read_trajectory(log)
+    assert list(trajectory.actors) == ["ego"]
+    assert sorted(trajectory.actors["ego"]) == [0, 1, 2, 3, 4, 5]
+    assert trajectory.first_satisfied("pass[0](arrived)") == 0.1
+
+
+def test_a_line_that_is_not_utf8_with_a_line_after_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "x.trajectory.jsonl"
+    _trajectory(log, _XS)
+    lines = log.read_bytes().split(b"\n")
+    lines[1] = lines[1].replace(b'"ego"', b'"\xffego"')
+    log.write_bytes(b"\n".join(lines))
+    with pytest.raises(TrajectoryError, match=r"x\.trajectory\.jsonl:2: not JSON"):
+        read_trajectory(log)
+
+
+def test_line_separators_inside_a_string_do_not_split_a_line(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "x.trajectory.jsonl"
+    _trajectory(log, _XS)
+    lines = log.read_bytes().split(b"\n")
+    # Not the last record: a split there would be dropped as a cut line.
+    role = "ped\u2028\u2029\x85estrian"
+    lines.insert(2, _pedestrian(role).rstrip(b"\n"))
+    log.write_bytes(b"\n".join(lines))
+    trajectory = read_trajectory(log)
+    assert list(trajectory.actors) == ["ego", role]
+    assert trajectory.types[role] == "walker.x"
+    assert sorted(trajectory.actors["ego"]) == [0, 1, 2, 3, 4, 5]
 
 
 # --- comparing ----------------------------------------------------------------
