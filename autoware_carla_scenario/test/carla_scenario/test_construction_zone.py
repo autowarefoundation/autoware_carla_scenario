@@ -297,6 +297,39 @@ def test_mixed_work_zones_and_dynamic_spacing() -> None:
     assert taper[1] - taper[0] == pytest.approx(40 * 0.3048)
 
 
+def _stacked(objects: list[Any]) -> list[tuple[Any, Any]]:
+    """Pairs of in-lane objects of adjacent zones within 1e-6 m of each other."""
+    placed = [o for o in objects if o.kind != SIGN]
+    return [
+        (a, b)
+        for a, b in zip(placed, placed[1:])
+        if a.zone != b.zone and abs(a.s - b.s) <= 1e-6
+    ]
+
+
+def test_a_work_zone_a_whole_number_of_steps_long_stops_short_of_its_end() -> None:
+    """An 80 m work zone 20 m apart has 4 objects; the running sum of the
+    steps stopped a few ulps short of its end and placed a fifth there, on
+    the exit taper's first cone (#3314)."""
+    objects = construction_layout(343.2, 523.2, 3.5)
+    work = [o.s for o in objects if o.zone == "work"]
+    assert len(work) == 4
+    assert work == pytest.approx([413.2, 433.2, 453.2, 473.2])
+    assert _stacked(objects) == []
+
+
+@pytest.mark.parametrize("work", [20.0, 40.0, 60.0, 80.0, 100.0])
+def test_no_highway_layout_stacks_objects_at_a_zone_boundary(work: float) -> None:
+    """A sweep of decimal starts, with a work zone a whole number of steps
+    long after the default 100 m of tapers and buffer (#3314)."""
+    stacked = [
+        (start, pair)
+        for start in (round(i * 0.1, 1) for i in range(1001))
+        for pair in _stacked(construction_layout(start, start + 100.0 + work, 3.5))
+    ]
+    assert stacked == []
+
+
 def test_what_the_layout_refuses() -> None:
     with pytest.raises(ValueError):
         construction_layout(50.0, 50.0, 3.5)
