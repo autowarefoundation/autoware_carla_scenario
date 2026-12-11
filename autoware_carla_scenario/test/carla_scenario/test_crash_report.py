@@ -245,6 +245,79 @@ def test_a_native_crash_leaves_the_stack_and_the_command(tmp_path: Path) -> None
     )
 
 
+#: A run in the working directory, in the C locale: the context of its
+#: report holds the directory as surrogate escapes (#3364).  ASCII, as the
+#: command line is decoded with the locale too.  ``composed``: the config as
+#: a run composes it (``OmegaConf.to_yaml()``, which escapes surrogates);
+#: ``raw``: the directory in it as it is, under a secret of several lines.
+_C_LOCALE_RUN = r"""
+import os, sys
+from pathlib import Path
+
+from omegaconf import OmegaConf
+
+from autoware_carla_scenario import crash_report
+
+assert sys.flags.utf8_mode == 0, "UTF-8 mode is on"
+assert crash_report.install(["scenario", "scenario=demo"])
+if sys.argv[1] == "composed":
+    config = OmegaConf.to_yaml({"cwd": os.getcwd(), "name": "caf\u00e9"})
+else:
+    config = "cwd: " + os.getcwd() + "\nserver:\n  token: |\n    multi-line-secret\n"
+with crash_report.run_context(Path("run"), overrides=["scenario=demo"], config_yaml=config):
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError as exc:
+        report = crash_report.capture(exc)
+assert (report is not None) == (sys.argv[1] == "composed"), report
+"""
+
+
+def _run_in_the_c_locale(cwd: Path, config: str) -> None:
+    proc = subprocess.run(
+        [sys.executable, "-c", _C_LOCALE_RUN, config],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        cwd=cwd,
+        env=_child_env(LC_ALL="C", LANG="C", PYTHONUTF8="0"),
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the C locale is a POSIX one")
+def test_a_run_in_a_non_ascii_directory_is_reported_in_the_c_locale(
+    tmp_path: Path,
+) -> None:
+    """``os.getcwd()`` of a non-ASCII directory, with ``LC_ALL=C`` and UTF-8
+    mode off, holds surrogate escapes: the report is written all the same,
+    its ``repro.sh`` ``cd``-ing to the directory's own bytes, and the run
+    goes on (#3364)."""
+    cwd = tmp_path / "\u30b7\u30ca\u30ea\u30aa"
+    cwd.mkdir()
+    _run_in_the_c_locale(cwd, "composed")
+    (report,) = (cwd / "run" / "crash_reports").iterdir()
+    repro = (report / "repro.sh").read_bytes()
+    assert b"cd " + shlex.quote(str(cwd)).encode() + b" || exit 1\n" in repro
+    assert "caf\u00e9".encode() in (report / "config.yaml").read_bytes()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the C locale is a POSIX one")
+def test_a_config_that_cannot_be_scrubbed_is_not_written(tmp_path: Path) -> None:
+    """A config of the directory's surrogate escapes as they are is not YAML
+    that can be read, so its secrets could not be filtered: no report of it
+    is written, and the run goes on (#3364)."""
+    cwd = tmp_path / "\u30b7\u30ca\u30ea\u30aa"
+    cwd.mkdir()
+    _run_in_the_c_locale(cwd, "raw")
+    written = [p for p in (cwd / "run").rglob("*") if p.is_file()]
+    assert not [p for p in written if b"multi-line-secret" in p.read_bytes()]
+    assert not [p for p in written if p.name == "config.yaml"]
+
+
 #: ``scenario`` through Hydra, with the run of a scenario faked to raise.
 _APP = """
 import sys
