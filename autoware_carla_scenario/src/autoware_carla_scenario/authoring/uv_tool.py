@@ -6,18 +6,22 @@ about *how* uv is invoked live here rather than in either half.  There are only
 two, but both are easy to get wrong and silent when they are:
 
 * uv has to actually be installed.  Nothing downstream can invent a resolution.
-* the editor's own ``VIRTUAL_ENV`` has to be dropped, or uv operates on the
-  environment the editor is running in instead of the package's.
+* the editor's own ``VIRTUAL_ENV`` and ``UV_PROJECT_ENVIRONMENT`` (and the
+  other variables :data:`~autoware_carla_scenario.uv_env.UV_PROJECT_ENV_VARS`
+  lists) have to be dropped, or uv operates on the environment the editor is
+  running in instead of the package's: ``uv sync --locked`` would strip it
+  down to the package's lock (#3351).
 """
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Mapping, Optional
+
+from ..uv_env import uv_child_environment
 
 __all__ = ["UvUnavailable", "run_uv", "uv_executable", "uv_version"]
 
@@ -73,7 +77,8 @@ def run_uv(
         cwd: Working directory for the command.
         *args: Arguments after ``uv``.
         timeout: Seconds before the command is killed.
-        env: Extra environment variables, layered over the inherited ones.
+        env: Extra environment variables, layered over the inherited ones
+            (which leave out :data:`~autoware_carla_scenario.uv_env.UV_PROJECT_ENV_VARS`).
 
     Raises:
         UvUnavailable: If uv is not installed.
@@ -85,11 +90,9 @@ def run_uv(
             "resolved nor built. An export needs both."
         )
     executable: str = uv
-    environment = os.environ.copy()
-    # A parent VIRTUAL_ENV would make uv operate on the editor's environment
-    # instead of the package's own.
-    if "VIRTUAL_ENV" in environment:
-        del environment["VIRTUAL_ENV"]
+    # The editor's VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT, ... would make uv
+    # operate on the editor's environment instead of the package's own.
+    environment = uv_child_environment()
     if env is not None:
         environment.update(env)
     return subprocess.run(  # noqa: S603
