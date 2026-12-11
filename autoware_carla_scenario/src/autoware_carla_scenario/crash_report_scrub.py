@@ -824,11 +824,12 @@ def _may_start_a_name(line: str, i: int) -> bool:
 
 
 #: Where a ``name=`` may start that the scrub before #3088 starts none at
-#: (:func:`_glued_spans`): after a quote, an ``...``, an escaped ``\n`` or
-#: a non-ASCII letter (a word character), and the ``+``, ``~`` and ``-``
-#: after it.
+#: (:func:`_glued_spans`): after a quote, an ``...``, an escaped ``\n``, a
+#: non-ASCII letter (a word character) or a byte escaped as a ``bytes``'
+#: ``repr()`` writes it (``\xe9``), and the ``+``, ``~`` and ``-`` after it.
 _GLUED_NAME = re.compile(
-    r"""(?:(?<=['"])|(?<=\.\.\.)|(?<=\\n)|(?<=[^\W\x00-\x7f]))[+~-]*[A-Za-z_]"""
+    r"""(?:(?<=['"])|(?<=\.\.\.)|(?<=\\n)|(?<=[^\W\x00-\x7f])|(?<=\\x[0-9a-fA-F]{2}))"""
+    r"""[+~-]*[A-Za-z_]"""
 )
 
 #: The rest of a ``name=``'s name (:data:`_NEXT_ASSIGN`).
@@ -909,8 +910,13 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     whose scrub is then the same as before #3105 (:func:`~autoware_carla_scenario.crash_report._scrub_string`).
 
     Each line filters what the scrub before #3088 does (:func:`_line_spans`)
-    and what :func:`_glued_spans` does, together, and goes on to the furthest
-    line any quote either leaves open does: never less than before #3088.
+    and what :func:`_glued_spans` does, together: never less than before
+    #3088.  Which lines are left out, and where the line a value closes on
+    is read from, the scrub before #3088 decides alone, from its own open
+    quotes; a value only the new pass leaves open filters more, never
+    moves those: the lines it goes on over are left out too, and its
+    closing line is filtered up to its quote, the whole line read as
+    before.
     Unless *last* is false, for a text another scrub reads after: then it
     filters what it did before #3088 alone, so that the later scrub, which
     does both, reads what it read before and filters no less.  Each chain
@@ -944,32 +950,51 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     followed: dict[int, tuple[int, int]] = {}
     for after, through, cut in left_out:
         followed[after] = max((through, cut), followed.get(after, (after, 0)))
-    kept: list[str] = []
-    skip = (-1, 0)
-    for index, line in enumerate(lines):
-        if index < skip[0]:
-            continue  # inside a value that goes on
-        if index == skip[0]:
-            line = line[skip[1] :]  # the rest of the line a value closes on
-            if _CLOSERS.fullmatch(line):
-                skip = followed.get(index, skip)
-                continue
-        # Never less than before #3088: what it filters and the quotes it
-        # leaves open, and what the new pass does, together.
-        spans, quotes = _line_spans(line)
-        more, more_quotes = _glued_spans(line) if last else ([], [])
-        if spans or more:
-            line = _render(line, spans + more)
-        kept.append(line)
-        quotes += more_quotes
-        goes_to = followed.get(index, (index, 0))
+
+    def continued_to(
+        quotes: list[str], index: int, to: tuple[int, int]
+    ) -> tuple[int, int]:
+        """The furthest of *to* and the lines a value left open by one of
+        *quotes* at the end of line *index* goes on to, as ``(line, offset
+        after its quote)``."""
         if continued and index + 1 < len(lines):
             for quote in quotes:
                 closing = _continued_to(scrubbed, quote, starts[index + 1])
                 if closing >= 0:
                     line_at = bisect.bisect_right(starts, closing) - 1
-                    goes_to = max(goes_to, (line_at, closing + 1 - starts[line_at]))
-        skip = goes_to
+                    to = max(to, (line_at, closing + 1 - starts[line_at]))
+        return to
+
+    kept: list[str] = []
+    skip = (-1, 0)
+    # Where a value the new pass alone leaves open goes on to (#3088).
+    glued_to = (-1, 0)
+    for index, line in enumerate(lines):
+        if index < skip[0]:
+            continue  # inside a value that goes on
+        cut = 0
+        if index == skip[0]:
+            cut = skip[1]
+            line = line[cut:]  # the rest of the line a value closes on
+            if _CLOSERS.fullmatch(line):
+                skip = followed.get(index, skip)
+                continue
+        # The scrub before #3088 decides alone which lines are left out and
+        # where each line is read from; the new pass only filters more: of
+        # the lines it reads, and the lines a value it alone leaves open
+        # goes on over, whole, up to that value's closing quote (#3088).
+        spans, quotes = _line_spans(line)
+        more, more_quotes = _glued_spans(line) if last else ([], [])
+        inside = index < glued_to[0]
+        if index == glued_to[0] and glued_to[1] > cut:
+            more.append((0, glued_to[1] - cut))
+        skip = continued_to(quotes, index, followed.get(index, (index, 0)))
+        glued_to = continued_to(more_quotes, index, glued_to)
+        if inside:
+            continue
+        if spans or more:
+            line = _render(line, spans + more)
+        kept.append(line)
     return "\n".join(kept)
 
 

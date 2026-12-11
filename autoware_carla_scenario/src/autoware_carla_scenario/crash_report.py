@@ -601,6 +601,13 @@ def _scrub_frames(stacktrace: object) -> None:
                 _scrub_dict(frame.get("vars"))
 
 
+def _keys_of(d: object, kinds: dict[str, type | tuple[type, ...]]) -> tuple[str, ...]:
+    """The keys of *kinds* whose value in *d*, a dict, is of their kind."""
+    if not isinstance(d, dict):
+        return ()
+    return tuple(key for key, kind in kinds.items() if isinstance(d.get(key), kind))
+
+
 def _scrub_event(event: Any) -> None:
     """What sentry-sdk's default ``EventScrubber.scrub_event`` filters: the
     request (and its headers, cookies, data), the extra data, the user, the
@@ -608,33 +615,17 @@ def _scrub_event(event: Any) -> None:
     and the contexts (the run's), which it does not (#2725)."""
     if not isinstance(event, dict):
         return
+    # The values scrubbed again below are scrubbed first as before #3088
+    # only, so that the last scrub reads what it read before (_scrub_dict).
     request = event.get("request")
     parts = ("headers", "cookies", "data")
-    # Each part walked again below, whole: first as before #3088 only.
-    _scrub_dict(
-        request,
-        again=tuple(
-            part for part in parts if isinstance(request.get(part), (dict, list, tuple))
-        )
-        if isinstance(request, dict)
-        else (),
-    )
+    container = (dict, list, tuple)
+    _scrub_dict(request, again=_keys_of(request, {part: container for part in parts}))
     if isinstance(request, dict):
         for part in parts:
             _scrub_dict(request.get(part))
     extra = event.get("extra")
-    # The two scrubbed again below: first as before #3088 only, so that the
-    # last scrub reads what it read before and filters no less.
-    again = (
-        tuple(
-            key
-            for key, kind in (("sys.argv", list), ("message", str))
-            if isinstance(extra.get(key), kind)
-        )
-        if isinstance(extra, dict)
-        else ()
-    )
-    _scrub_dict(extra, again=again)
+    _scrub_dict(extra, again=_keys_of(extra, {"sys.argv": list, "message": str}))
     if isinstance(extra, dict) and isinstance(extra.get("sys.argv"), list):
         # Each argument whole, as context.json sends it: the dict scrub
         # filtered only the first word of `db.password=correct horse` (#2937),

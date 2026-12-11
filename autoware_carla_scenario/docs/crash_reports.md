@@ -294,21 +294,25 @@ The rule applies to:
   first alone (#3088):
   - the first is the line scrub described above, unchanged;
   - the second filters, to the next ` name=` or the line's end, a
-    secret-named `name=` glued to a quote, an `...`, an escaped `\n` or a
-    non-ASCII letter (`x'auth=`, `'x'...password=`, `a=1\napi_key=`,
-    `épassword=`), and, to the line's end, the first secret-named
-    `name: ` of the line, even one inside a value the first filters only
-    up to a ` name=` (`password=x secret: key=...`). An ASCII letter still
+    secret-named `name=` glued to a quote, an `...`, an escaped `\n`, a
+    non-ASCII letter or an escaped byte (`x'auth=`, `'x'...password=`,
+    `a=1\napi_key=`, `épassword=`, `b'\xe9auth=`). An ASCII letter still
     starts no name: `xauth=` and `élane_key=` are kept;
-  - what the two filter is filtered, and a value goes on to the furthest
-    line a quote either leaves open does. A text scrubbed again after (a
-    `repr()` read back, then its escapes; an event's `sys.argv` and log
-    record message, scrubbed as extra data, then as an argument or as the
-    log; the request's headers, cookies and data, scrubbed as the request,
-    then each part) takes the second pass only on the last scrub, so that
-    scrub reads what it read before. The run's overrides and `repro.sh`
-    command in the contexts are first filtered as arguments, as before,
-    then scrubbed once with both passes;
+  - the second also filters, to the line's end, the first secret-named
+    `name: ` of the line, even one inside a value the first filters only
+    up to a ` name=` (`password=x secret: key=...`);
+  - what either filters on a line is filtered;
+  - the first alone decides which lines a value goes on over and where
+    the line it closes on is read from. A value the second alone leaves
+    open only filters more: the lines it goes on over, and its closing
+    line up to its quote;
+  - a text scrubbed again after takes the second pass only on its last
+    scrub, so that scrub reads what it read before: a `repr()` read back,
+    then its escapes; an event's `sys.argv` and log record message (as
+    extra data, then as an argument or as the log); the request's
+    headers, cookies and data (as the request, then each part);
+  - the run's overrides and `repro.sh` command in the contexts are first
+    filtered as arguments, as before, then scrubbed once with both passes;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
   written as composed).

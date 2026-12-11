@@ -3172,10 +3172,49 @@ def test_only_the_last_scrub_of_a_text_runs_the_glued_pass(
         assert taken.count("last") <= 1 and "last" not in taken[:-1], (found, taken)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "épassword=\"\nabc\"'~token=\\'SEK rest",
+        'x\'private_key= "a\n""~cookie=\\\'"SEK rest',
+        "...password= \"a\nabc\"'+private_key=\\'a SEK rest",
+        # Sent before #3088 too (QZ2, QZ3): no less is filtered.
+        "  \napi_key= 'QZ1\n'\"~private_key=\\'\"QZ2\nQZ3",
+    ],
+)
+def test_a_value_the_new_pass_leaves_open_moves_no_line_cut(text: str) -> None:
+    """A value only the new pass leaves open goes on to the line its quote
+    closes on, which is still read whole as before: cut there, the rest of
+    it read a quoted ``'~token=`` that the whole line reads as none, and
+    sent its value (#3088)."""
+    import re
+
+    before = crash_report._scrub_log_text(text, last=False)
+    after = crash_report._scrub_log_text(text)
+    for marker in re.findall(r"SEK|QZ\d", text):
+        assert marker in before or marker not in after
+    assert "SEK" not in after
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("b'\\xe9auth=a SEK'", "b'\\xe9auth=[Filtered]"),
+        ("b'\\xc3\\xa9auth=a SEK'", "b'\\xc3\\xa9auth=[Filtered]"),
+    ],
+)
+def test_a_name_glued_to_an_escaped_byte_is_filtered(text: str, want: str) -> None:
+    """A ``bytes``' ``repr()`` in a log line writes a non-ASCII letter as
+    escaped bytes, which glue to a name as the letter does (#3088)."""
+    assert crash_report._scrub_log_text(text) == want
+
+
 def test_a_log_line_is_filtered_no_less_than_before_3088() -> None:
-    """Whatever the line, it sends no marker the line scrub before #3088
-    (``last=False``) filters: that scrub's spans and open quotes are taken
-    with the new pass's, never instead of them (#3088)."""
+    """Whatever the lines, they send no marker the line scrub before #3088
+    (``last=False``) filters: that scrub's spans are taken with the new
+    pass's, and it alone decides which lines a value goes on over and where
+    the line it closes on is read from (#3088).  Values quoted over several
+    lines too: key lines, then a line the quote closes on."""
     import random
     import re
 
@@ -3183,9 +3222,34 @@ def test_a_log_line_is_filtered_no_less_than_before_3088() -> None:
         "password=", "auth=", "token: ", "'", '"', "...", "\\n", "é", " ",
         "x", "=", "+", "-", ":", ",", "[", "{", "(", "\n", "SEK", "n", "\\t",
     ]  # fmt: skip
+    bodies = ["abc", "QUJD==", "-----BEGIN KEY-----", ""]
+
+    def piece_line() -> str:
+        return "".join(rng.choice(pieces) for _ in range(rng.randint(1, 10)))
+
+    def value_over_lines() -> str:
+        """A glued name= whose value opens a quote, key lines, then the
+        line the quote closes on, with more after it."""
+        quote = rng.choice("'\"")
+        first = rng.choice(["", "INFO x: ", piece_line()])
+        first += rng.choice(["é", "x'", "...", "\\n", "'q'", " "])
+        first += rng.choice(["password", "private_key", "auth", "lane"])
+        first += rng.choice(["=", "= "]) + quote + rng.choice(["", "a"])
+        lines = [first] + [rng.choice(bodies) for _ in range(rng.randint(0, 2))]
+        closing = rng.choice(bodies) + quote + rng.choice(["'", '"', "", " ", ","])
+        closing += rng.choice(["", "~", "+", "--"]) + rng.choice(
+            ["token", "cookie", "x"]
+        )
+        closing += rng.choice(["=", ": "]) + rng.choice(["\\'", "'", '"', ""])
+        closing += "SEK" + rng.choice(["", " rest", "\nSEK"])
+        return "\n".join([*lines, closing])
+
     rng = random.Random(3088)
-    for _ in range(3000):
-        line = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 14)))
+    for _ in range(4000):
+        if rng.random() < 0.5:
+            line = value_over_lines()
+        else:
+            line = "\n".join(piece_line() for _ in range(rng.randint(1, 3)))
         line = re.sub("SEK", lambda _: f"SEK{rng.randrange(10**6)}Z", line)
         before = crash_report._scrub_log_text(line, last=False)
         after = crash_report._scrub_log_text(line)
