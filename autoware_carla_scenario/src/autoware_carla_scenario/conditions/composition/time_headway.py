@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ...kinematics import Vector3
 from ...kinematics.walker_motion import WalkerVelocities
 from ...coordinate.lane_distance import _along_s, lane_gap
@@ -108,7 +109,8 @@ class TimeHeadwayCondition(CompositionCondition):
         label: Human-readable identifier for this condition.
 
     Raises:
-        ValueError: If *tolerance* is negative.
+        ValueError: If *tolerance* is negative, or *coordinate_system*
+            names no member.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -128,6 +130,11 @@ class TimeHeadwayCondition(CompositionCondition):
         *,
         label: str,
     ) -> None:
+        # A name as text ("LANE") matched no member and measured the entity
+        # frame (#3296).
+        coordinate_system = enum_setting(
+            "coordinate_system", DistanceCoordinateSystem, coordinate_system
+        )
         super().__init__(entity_name=source, label=label)
         # Kept as its string, the one thing every use of it reads.
         self._target = str(target)

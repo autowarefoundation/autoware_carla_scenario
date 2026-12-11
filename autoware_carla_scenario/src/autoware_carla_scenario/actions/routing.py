@@ -46,6 +46,7 @@ from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
 from ..entity.pedestrian_entity import DEFAULT_WALKING_SPEED_MPS, PedestrianEntity
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
+from ..enum_settings import enum_setting
 from ..traffic.driven import BackendDriven
 from ..traffic.final_approach import lane_changes
 from ..trajectory.model import (
@@ -394,11 +395,12 @@ class RoutingAction(TrajectoryRun):
         ValueError: Without a goal or a trajectory, with both, with
             waypoints beside a trajectory, a goal with a mode other than
             ``driver`` or a positive *initial_distance_offset*, a walking
-            speed that is a boolean or not finite and positive, a *speed* or turn-back
-            threshold that is negative or not finite (or, a turn-back one, a
-            boolean), an *acceleration* or *initial_speed* in ``driver``
-            mode, a *cross_factor* that is a boolean or outside 0..1, or
-            what :class:`~._trajectory_run.TrajectoryRun` refuses.
+            speed that is a boolean or not finite and positive, a *speed* or
+            turn-back threshold that is negative or not finite (or, a
+            turn-back one, a boolean), an *acceleration* or *initial_speed*
+            in ``driver`` mode, a *cross_factor* that is a boolean or outside
+            0..1, a *mode* that names no :class:`RoutingMode`, or what
+            :class:`~._trajectory_run.TrajectoryRun` refuses.
     """
 
     _stop_at_goal: bool
@@ -462,6 +464,8 @@ class RoutingAction(TrajectoryRun):
         acceleration: Optional[float] = None,
         stop_for_walkers: bool = True,
     ) -> None:
+        # A name as text ("POSITION") is not DRIVER and matched no mode (#3296).
+        mode = enum_setting("mode", RoutingMode, mode)
         # NaN passes `< 0.0` and would never trigger a turn back; ``None`` is
         # how a threshold is off.  A boolean speed is refused too: True would
         # be read as 1 m/s (#2532).
