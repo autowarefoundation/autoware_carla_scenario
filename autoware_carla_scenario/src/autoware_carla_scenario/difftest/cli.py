@@ -79,10 +79,34 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         help="what fails the exit code: any difference (default), or only "
         "a verdict's (the case's, a condition's) and a case run by one side",
     )
-    parser.add_argument("--position-tolerance-m", type=float, default=1e-3)
-    parser.add_argument("--speed-tolerance-mps", type=float, default=1e-3)
-    parser.add_argument("--time-tolerance-s", type=float, default=0.025)
-    parser.add_argument("--metric-tolerance", type=float, default=1e-6)
+    defaults = Tolerances()
+    parser.add_argument(
+        "--position-tolerance-m",
+        type=float,
+        default=defaults.position_m,
+        help="metres an actor may move and be the same "
+        "(default: %(default)s, half the log's 1 mm resolution)",
+    )
+    parser.add_argument(
+        "--speed-tolerance-mps",
+        type=float,
+        default=defaults.speed_mps,
+        help="m/s an actor's speed may change and be the same "
+        "(default: %(default)s, half the log's 1 mm/s resolution)",
+    )
+    parser.add_argument(
+        "--time-tolerance-s",
+        type=float,
+        default=defaults.time_s,
+        help="seconds a time may move and be the same "
+        "(default: %(default)s, half a tick)",
+    )
+    parser.add_argument(
+        "--metric-tolerance",
+        type=float,
+        default=defaults.metric,
+        help="how far a metric may change and be the same (default: %(default)s)",
+    )
     parser.add_argument(
         "--timeout",
         type=float,

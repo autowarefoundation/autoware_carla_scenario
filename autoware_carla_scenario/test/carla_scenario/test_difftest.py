@@ -60,6 +60,7 @@ def _trajectory(
     extra_actor: bool = False,
     collision_at: float | None = None,
     metric: float | None = None,
+    speed: float = 1.0,
 ) -> None:
     """A trajectory log of an ego driving along x (one tick per position)."""
     lines: list[dict[str, Any]] = [
@@ -86,7 +87,7 @@ def _trajectory(
         )
     for step, x in enumerate(xs):
         t = round(step * 0.05, 3)
-        actors = [[1, x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]]
+        actors = [[1, x, 0.0, 0.0, 0.0, 0.0, 0.0, speed, 0.0, 0.0]]
         if extra_actor:
             actors.append([2, x + 10, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
         lines.append({"type": "tick", "frame": 100 + step, "t": t, "actors": actors})
@@ -354,6 +355,30 @@ def test_a_moved_actor_is_reported_from_where_it_parts(tmp_path: Path) -> None:
     # Within the tolerance it is the same run.
     loose = compare_runs(base, candidate, Tolerances(position_m=0.5))
     assert loose.cases[0].same
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        # #3357: 100.124 - 100.123 is 0.000999999999990564, which a 1 mm
+        # tolerance let through, as about a third of 1 mm steps.
+        ({"xs": [100.123]}, {"xs": [100.124]}),
+        ({"xs": [0.0], "speed": 100.123}, {"xs": [0.0], "speed": 100.124}),
+        ({"xs": [1.234]}, {"xs": [1.235]}),
+    ],
+)
+def test_the_default_tolerances_report_a_one_unit_change(
+    tmp_path: Path, before: dict[str, Any], after: dict[str, Any]
+) -> None:
+    """The log rounds to 3 decimals: the defaults report its smallest change."""
+    xs_before, xs_after = before.pop("xs"), after.pop("xs")
+    base = load_runs(_multirun(tmp_path / "a", {1: xs_before}, **before))
+    candidate = load_runs(_multirun(tmp_path / "b", {1: xs_after}, **after))
+    (case,) = compare_runs(base, candidate).cases
+    assert [d.kind for d in case.differences] == ["trajectory"]
+    # An explicit tolerance keeps its meaning: a change of it is not reported.
+    loose = Tolerances(position_m=1.001e-3, speed_mps=1.001e-3)
+    assert compare_runs(base, candidate, loose).cases[0].same
 
 
 def test_a_changed_verdict_is_an_outcome_difference(tmp_path: Path) -> None:

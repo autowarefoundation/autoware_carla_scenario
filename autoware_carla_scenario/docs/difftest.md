@@ -98,8 +98,10 @@ paired in order (`#1`, `#2`, ...).
 
 Actors are named by their role (`ego`, `npc1`), else their blueprint; ticks
 pair by their step on the 20 Hz clock. The log rounds to 3 decimals, so the
-default tolerances -- 1 mm, 1 mm/s, half a tick, 1e-6 -- report every change
-mini-carla makes. Loosen them to see only the larger ones; `inf` ignores
+default tolerances -- 0.5 mm, 0.5 mm/s, half a tick, 1e-6 -- report every
+change mini-carla makes: half the log's resolution, not the resolution itself,
+as a 1 mm step can come out a hair under 1 mm in floating point
+(100.124 - 100.123 is 0.000999999999990564, #3357). Loosen them to see only the larger ones; `inf` ignores
 that kind of change. A tolerance must be a number >= 0 and `--timeout` one
 > 0: anything else (NaN, a negative number) is refused with exit 2 (#3222).
 The JSON report writes an `inf` tolerance as `null`.
