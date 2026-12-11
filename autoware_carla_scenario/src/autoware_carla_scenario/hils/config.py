@@ -1104,10 +1104,26 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
 
 def _loader() -> Any:
     """PyYAML's safe loader, marking each scalar node with whether the file
-    gave it a tag (``tagged``): the node alone does not say (#3263)."""
+    gave it a tag (``tagged``): the node alone does not say (#3263).
+
+    It also records where each mapping key was written (``key_marks``, by the
+    mapping node's id, in the order of its pairs): a key given as an alias
+    (``*k``) is its anchor's node, whose mark is the anchor's (#3343).
+    """
     import yaml  # noqa: PLC0415
 
     class _Loader(yaml.SafeLoader):  # type: ignore[misc]
+        key_marks: Dict[int, List[Any]]
+
+        def compose_node(self, parent: Any, index: Any) -> Any:
+            mark = self.peek_event().start_mark
+            node = super().compose_node(parent, index)
+            if index is None and isinstance(parent, yaml.MappingNode):
+                self.__dict__.setdefault("key_marks", {}).setdefault(
+                    id(parent), []
+                ).append(mark)
+            return node
+
         def compose_scalar_node(self, anchor: Any) -> Any:
             tag = self.peek_event().tag
             node = super().compose_scalar_node(anchor)
@@ -1152,8 +1168,8 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
         # turns from text (sys.get_int_max_str_digits()).
         raise HilsConfigError(f"{path}: {exc}") from exc
     except RecursionError as exc:
-        # PyYAML's composer and _refuse_yaml11_scalars() recurse once a
-        # level (#2970).
+        # PyYAML's composer, _refuse_repeated_keys() and
+        # _refuse_yaml11_scalars() recurse once a level (#2970).
         raise HilsConfigError(f"{path}: nested too deep to read") from exc
     finally:
         loader.dispose()
@@ -1176,31 +1192,41 @@ def _refuse_repeated_keys(node: Any, file: Path, loader: Any) -> None:
     key and the one overriding it legitimately sit side by side -- as
     :class:`~..authoring.persistence.DocumentLoader` does (#2771).  Keys are
     compared as YAML reads them (*loader* constructs them), so ``1`` and
-    ``0x1`` are one key.
+    ``0x1`` are one key, and so are an anchored key and its alias (``*k``),
+    which is the very same node: where each was written is *loader*'s
+    ``key_marks``.
     """
     import yaml  # noqa: PLC0415
 
     seen: set[int] = set()
+    key_marks: Dict[int, List[Any]] = getattr(loader, "key_marks", {})
+
+    def at(mark: Any) -> str:
+        return f"{mark.line + 1}:{mark.column + 1}"
 
     def check(mapping: Any, where: str) -> None:
-        keys: Dict[Any, Any] = {}
-        for key_node, _ in mapping.value:
+        marks = key_marks.get(id(mapping), [])
+        keys: Dict[Any, Tuple[Any, Any]] = {}
+        for index, (key_node, _) in enumerate(mapping.value):
             if not isinstance(key_node, yaml.ScalarNode) or key_node.tag == _YAML_MERGE:
                 continue
+            mark = marks[index] if index < len(marks) else key_node.start_mark
             key = loader.construct_object(key_node)
             try:
-                first = keys.setdefault(key, key_node)
+                repeated = key in keys
             except TypeError:  # unhashable; the constructor says so
                 continue
-            if first is not key_node:
-                mark = key_node.start_mark
-                place = f"{where}.{key_node.value}" if where else key_node.value
-                raise HilsConfigError(
-                    f"{file}:{mark.line + 1}:{mark.column + 1}: {place}: the key "
-                    f"{key_node.value!r} is given twice, on line "
-                    f"{first.start_mark.line + 1} and on line {mark.line + 1}; "
-                    "give it once"
-                )
+            if not repeated:
+                keys[key] = (key_node, mark)
+                continue
+            first, first_mark = keys[key]
+            text = key_node.value
+            place = f"{where}.{text}" if where else text
+            same = "" if first.value == text else f" (the same as {first.value!r})"
+            raise HilsConfigError(
+                f"{file}:{at(mark)}: {place}: the key {text!r}{same} is given "
+                f"twice, at {at(first_mark)} and at {at(mark)}; give it once"
+            )
 
     def walk(item: Any, where: str) -> None:
         if id(item) in seen:  # an alias
