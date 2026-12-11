@@ -1157,7 +1157,13 @@ class _Reporter:
             and native.pid == os.getpid()
             and native.directory.parent == self.context.report_dir
         ):
-            self._write_native_files(native.directory)
+            # Like refresh_native: a write error here (a full disk, the
+            # report directory removed during the run) must not replace the
+            # case's own exception nor stop a batch (#3361).
+            try:
+                self._write_native_files(native.directory)
+            except OSError:
+                logger.warning("Cannot update the native crash report", exc_info=True)
             return
         self.disarm_native()
         # The host too: the tasks of a SLURM batch on several nodes share the
@@ -1167,6 +1173,7 @@ class _Reporter:
             self.context.report_dir / f"native-{_timestamp()}-{host}-{os.getpid()}"
         )
         made_parent = not directory.parent.exists()
+        log: IO[str] | None = None
         try:
             directory.mkdir(parents=True, exist_ok=True)
             self._write_native_files(directory)
@@ -1174,6 +1181,14 @@ class _Reporter:
         except OSError:
             logger.warning("Cannot prepare the native crash report", exc_info=True)
             faulthandler.enable(all_threads=True)
+            # Nothing will disarm it: remove what was made of it, as a
+            # normal end would (#3361).
+            if log is not None:
+                try:
+                    log.close()
+                except OSError:
+                    pass
+            _remove_native_directory(directory, made_parent)
             return
         faulthandler.enable(file=log, all_threads=True)
         self.native = _NativeReport(directory, log, made_parent)
@@ -1220,9 +1235,18 @@ class _Reporter:
         try:
             if log_path.exists() and log_path.stat().st_size > 0:
                 return
-            shutil.rmtree(native.directory, ignore_errors=True)
-            if native.made_parent:
-                native.directory.parent.rmdir()  # crash_reports/, when empty
+        except OSError:
+            return
+        _remove_native_directory(native.directory, native.made_parent)
+
+
+def _remove_native_directory(directory: Path, made_parent: bool) -> None:
+    """Remove a native-crash report's *directory*, and the directory that
+    holds it (``crash_reports/``) when arming made it and it is empty."""
+    shutil.rmtree(directory, ignore_errors=True)
+    if made_parent:
+        try:
+            directory.parent.rmdir()  # crash_reports/, when empty
         except OSError:
             pass
 

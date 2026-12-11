@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
 import subprocess
 import shlex
+import shutil
 import sys
 import textwrap
 import warnings
@@ -3742,6 +3744,51 @@ def test_the_native_report_s_files_are_written_in_one_rename(
         assert sorted(written) == ["config.yaml", "context.json", "repro.sh"]
         (native,) = (run_dir / "crash_reports").iterdir()
         assert os.access(native / "repro.sh", os.X_OK)
+
+
+def test_a_case_s_own_error_is_raised_when_its_native_report_cannot_be_rewritten(
+    reporter: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A batch's cases rewrite the native report it prepared; a write error
+    there is logged, not raised over the case's own exception (#3361)."""
+    batch = reporter / "batch"
+    crash_report.set_output_dir(batch)
+    with (
+        pytest.raises(RuntimeError, match="the case's own error"),
+        crash_report.run_context(batch, overrides=["scenario=demo"]),
+    ):
+        shutil.rmtree(batch / crash_report.CRASH_REPORTS_DIRNAME)
+        raise RuntimeError("the case's own error")
+    assert "Cannot update the native crash report" in caplog.text
+
+
+@pytest.mark.parametrize("failing", ["open", "write"])
+def test_a_native_report_that_cannot_be_prepared_leaves_nothing(
+    reporter: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing: str,
+) -> None:
+    """Nothing disarms a native report that failed part way: preparing it
+    removes what it made, ``crash_reports/`` included (#3361)."""
+
+    def no_room(*args: object, **kwargs: object) -> Any:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    if failing == "open":
+        # Shadows the builtin inside crash_report only.
+        monkeypatch.setattr(crash_report, "open", no_room, raising=False)
+    else:
+        monkeypatch.setattr(crash_report, "write_bytes_atomically", no_room)
+    out = reporter / "out"
+    out.mkdir()
+    crash_report.set_output_dir(out)
+    assert "Cannot prepare the native crash report" in caplog.text
+    assert list(out.iterdir()) == []
+    # A crash_reports/ that was there already is kept.
+    (out / crash_report.CRASH_REPORTS_DIRNAME).mkdir()
+    crash_report.set_output_dir(out)
+    assert list((out / crash_report.CRASH_REPORTS_DIRNAME).iterdir()) == []
 
 
 def test_a_case_whose_config_selects_slurm_is_run_again_here() -> None:

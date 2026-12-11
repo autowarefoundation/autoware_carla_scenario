@@ -141,6 +141,11 @@ empty `faulthandler.log`, the process was killed without a chance to write
 anything (`SIGKILL`, the OOM killer). Hydra's own log of the run, in the run's
 output directory, has the log records that came before.
 
+If the report cannot be prepared (a full disk, too many open files), a warning
+is logged, what was made of it is removed the same way, and the run goes on
+without one; if it cannot be updated for the next case of a batch, a warning is
+logged and the case goes on.
+
 ## Sending reports
 
 Reports are sent only when `SCENARIO_CRASH_REPORT_DSN` is set to a project's
