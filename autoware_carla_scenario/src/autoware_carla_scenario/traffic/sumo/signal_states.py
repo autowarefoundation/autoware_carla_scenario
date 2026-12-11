@@ -192,6 +192,13 @@ def ride_state(follows: str, states: list[str]) -> str:
     return "r"
 
 
+#: How near a phase boundary of SUMO's own program a time counts as on it,
+#: seconds (:func:`program_state`): SUMO's clock counts milliseconds, so this
+#: only absorbs the floats' rounding (enough up to about 1e7 s of simulated
+#: time, where their spacing grows past it).
+_BOUNDARY_S = 1e-9
+
+
 def program_state(
     phases: list[tuple[str, float]], phase: int, ends_at: float, now: float
 ) -> str:
@@ -205,24 +212,30 @@ def program_state(
     after another and round again, at each phase's duration (an actuated
     program's phases at their default ones).  The phase it was read in when
     the durations add up to nothing.
+
+    A phase boundary is taken within :data:`_BOUNDARY_S` of where the floats
+    put it: ``32.8 - 2.8`` is a hair short of 30 s, and a whole cycle on must
+    show the next phase again, not hold the last one a step longer (#3333).
     """
     state = phases[phase][0]
-    if now < ends_at:
+    if now < ends_at - _BOUNDARY_S:
         return state
     cycle = 0.0
     for _state, duration in phases:
         cycle += max(duration, 0.0)
-    if cycle <= 0.0:
+    if cycle <= _BOUNDARY_S:
         return state
-    over = math.fmod(now - ends_at, cycle)
+    over = max(math.fmod(now - ends_at, cycle), 0.0)
+    if over > cycle - _BOUNDARY_S:
+        over = 0.0  # a whole number of cycles, a hair short
     index = phase
     for _ in range(len(phases)):
         index = (index + 1) % len(phases)
         state, duration = phases[index]
-        if over < duration:
+        if over < duration - _BOUNDARY_S:
             return state
         over -= max(duration, 0.0)
-    return state  # rounding at the cycle's end: its last phase
+    return state  # a safety net against rounding: the walk finds one
 
 
 def link_states(
