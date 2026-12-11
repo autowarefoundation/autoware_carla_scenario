@@ -4303,6 +4303,15 @@ action holds. A <code>follow</code> or <code>position</code> run that its <code>
 before the end of its trajectory gives its entity back the same way. The
 default is <code>False</code>: actions fighting over an entity say two things at once, and
 which one CARLA would end up doing is an accident of the tick order.</p>
+<p>An entity taken out of the world (a <code>DespawnAction</code>, a fallen walker removed)
+ends the runs holding its domains the same way an override does (#3317): each
+is stopped, to <code>completeState</code>, and gives back every domain it held, of other
+entities too. There is nothing to hand back to a driver: the stop hooks find
+the entity gone. A repeating action stopped this way stays complete, and does
+not fire again for an entity spawned again under the same name. Otherwise a run waiting on the entity (a lane change settling, a
+speed reached) would never end, and would keep its domains from an entity
+spawned again under the same name. A run that held a domain for its trigger's
+tick alone has nothing to stop and is left as it is.</p>
 <p>A post-tick action and the pre-tick action of the next loop are handed the same
 time and act on the same simulation step, so they share a tick. The holds are
 process-wide, like the entity registry, and the runner forgets them as each
@@ -5203,7 +5212,7 @@ CARLA map name using <code>map_asset_env_var()</code> (<code>maps/opendrive.py</
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 20:35:00 UTC"><span class="timeago" datetime="2026-12-09T20:35:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 20:35:00 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 03:14:44 UTC"><span class="timeago" datetime="2026-12-11T03:14:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 03:14:44 UTC">2026-12-11</span>
   </span>
 
     
