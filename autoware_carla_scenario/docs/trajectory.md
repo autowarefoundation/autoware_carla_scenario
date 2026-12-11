@@ -722,8 +722,11 @@ takes it. `DespawnAction(entity_name, condition)` (card **Despawn**, `despawn`)
 takes a vehicle or a pedestrian -- never the ego -- out of the world when its
 condition holds: the traffic backend lets go of it (and stops protecting it),
 the collision log stops listening to it, its actor is destroyed and the entity
-is unregistered. An action still naming it afterwards logs that once and does
-nothing (a routing run on it ends); a condition reads it as absent. The run
+is unregistered. A run holding a [control domain](architecture.md) of it -- a
+lane change under way, a speed ramp -- is stopped, as an override stops it, and
+gives its domains back (#3317). An action still naming it afterwards logs that
+once and does nothing (a routing run on it ends); a condition reads it as
+absent. The run
 writes a `despawn` record to the [trajectory log](trajectory_log.md).
 
 ```yaml

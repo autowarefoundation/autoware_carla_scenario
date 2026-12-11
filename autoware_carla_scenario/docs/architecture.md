@@ -874,6 +874,14 @@ before the end of its trajectory gives its entity back the same way. The
 default is `False`: actions fighting over an entity say two things at once, and
 which one CARLA would end up doing is an accident of the tick order.
 
+An entity taken out of the world (a `DespawnAction`, a fallen walker removed)
+ends the runs holding its domains the same way an override does (#3317): each
+is stopped, to `completeState`, and gives back every domain it held, of other
+entities too. Otherwise a run waiting on the entity (a lane change settling, a
+speed reached) would never end, and would keep its domains from an entity
+spawned again under the same name. A run that held a domain for its trigger's
+tick alone has nothing to stop and is left as it is.
+
 A post-tick action and the pre-tick action of the next loop are handed the same
 time and act on the same simulation step, so they share a tick. The holds are
 process-wide, like the entity registry, and the runner forgets them as each

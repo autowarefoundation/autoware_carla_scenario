@@ -658,6 +658,24 @@ class _ControlSlots:
         for key in [k for k, hold in self._holds.items() if hold.owner is owner]:
             del self._holds[key]
 
+    def release_entity(self, entity: str) -> list[BaseAction]:
+        """Drop every hold on any domain of *entity* (under any of its names),
+        now that it has left the scenario (#3317).
+
+        Returns:
+            The distinct actions among them that held a domain for their
+            run, to be stopped: one that held it for the tick it fired on
+            alone has nothing left to stop.  What else they hold is kept
+            here; the caller releases it as it stops them.
+        """
+        key_entity = canonical_role_name(entity)
+        owners: list[BaseAction] = []
+        for key in [k for k in self._holds if k[0] == key_entity]:
+            hold = self._holds.pop(key)
+            if hold.runs and not any(o is hold.owner for o in owners):
+                owners.append(hold.owner)
+        return owners
+
     def hold_for_the_tick(self, owner: BaseAction) -> None:
         """Hold what *owner* took for the tick it took it at alone, rather
         than until it is released.  For an action that commands nothing
@@ -704,6 +722,38 @@ def control_holding(
     """The action holding *domain* of *entity* at scenario time *at*, or
     ``None`` (:func:`control_holder` names it)."""
     return _SLOTS.holder(entity, domain, at)
+
+
+def stop_control_of(world: "carla.World", entity: str, by: str) -> list[BaseAction]:
+    """End the runs holding a control domain of *entity*, which has left the
+    scenario (despawned), as an override ends them: each is released of
+    every domain it holds -- of other entities too -- and stopped, to
+    ``completeState``, its :meth:`~BaseAction._stopped` hook run with the
+    entity gone (#3317).  Otherwise their *until* (a lane change settling, a
+    speed reached) never holds for an entity no longer there: they would run
+    for ever, keep its domains from an entity spawned again under its name,
+    and a reissuing one would drive that entity.
+
+    Nothing when no run holds it (a despawn after the run has ended).
+
+    Args:
+        world: The CARLA world, for the stopped runs' hooks.
+        entity: The ``role_name`` of the entity gone.
+        by: What took it out, for the log.
+
+    Returns:
+        The runs stopped.
+    """
+    stopped = _SLOTS.release_entity(entity)
+    for run in stopped:
+        _SLOTS.release(run)
+    for run in stopped:
+        try:
+            run._stop_overridden(world, by)
+        except RuntimeError:
+            # A hook commanding the destroyed actor: it is gone all the same.
+            logger.debug("%s: stopped with its entity gone", run._control_name)
+    return stopped
 
 
 def reset_control_slots() -> None:
