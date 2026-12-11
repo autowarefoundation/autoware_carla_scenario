@@ -18,6 +18,7 @@ import yaml
 from autoware_carla_scenario.authoring import persistence
 from autoware_carla_scenario.authoring.models import ScenarioDocument
 from autoware_carla_scenario.authoring.persistence import (
+    DocumentLoader,
     DraftStore,
     DuplicateKeyError,
     dump_document_yaml,
@@ -78,6 +79,71 @@ class TestDuplicateKeys:
         with pytest.raises(DuplicateKeyError):
             load_yaml("base: &b {k: 1, k: 2}\nm:\n  <<: *b\n")
 
+    def test_a_key_repeated_through_an_alias_is_refused(self) -> None:
+        # The alias is its anchor's very node (#3346).
+        text = "a:\n  &k port: 2000\n  other: 1\n  *k : 3000\n"
+        with pytest.raises(DuplicateKeyError, match="duplicate key 'port'"):
+            load_yaml(text)
+
+    def test_a_key_repeated_through_an_alias_in_a_flow_mapping_is_refused(
+        self,
+    ) -> None:
+        with pytest.raises(DuplicateKeyError, match="duplicate key 'port'"):
+            load_yaml("a: {&k port: 2000, *k: 3000}\n")
+        with pytest.raises(DuplicateKeyError, match="duplicate key 'port'"):
+            yaml.load("a: {&k port: 2000, *k: 3000}\n", Loader=DocumentLoader)
+
+    def test_the_alias_is_placed_where_it_was_written(self) -> None:
+        with pytest.raises(DuplicateKeyError) as caught:
+            load_yaml("a:\n  &k port: 2000\n  other: 1\n  *k : 3000\n")
+        assert "first given on line 2, column 3" in str(caught.value)
+        assert _problem_place(caught.value) == (4, 3)
+        with pytest.raises(DuplicateKeyError) as caught:
+            load_yaml("a: {&k port: 2000, *k: 3000}\n")
+        assert "first given on line 1, column 5" in str(caught.value)
+        assert _problem_place(caught.value) == (1, 20)
+
+    def test_two_aliases_are_placed_where_they_were_written(self) -> None:
+        with pytest.raises(DuplicateKeyError) as caught:
+            load_yaml("x: &k port\ny: {*k: 1, b: [1, {c: 2}], *k: 2}\n")
+        assert "first given on line 2, column 5" in str(caught.value)
+        assert _problem_place(caught.value) == (2, 28)
+
+    def test_an_alias_read_from_a_file_is_placed_in_it(self, tmp_path: Path) -> None:
+        path = tmp_path / "aliased.yaml"
+        path.write_text("a:\n  &k port: 2000\n  *k : 3000\n", encoding="utf-8")
+        with path.open(encoding="utf-8") as stream:
+            with pytest.raises(DuplicateKeyError) as caught:
+                yaml.load(stream, Loader=DocumentLoader)
+        mark = caught.value.problem_mark
+        assert mark is not None
+        assert mark.name == str(path)
+        assert _problem_place(caught.value) == (3, 3)
+
+    def test_an_alias_key_of_another_mapping_is_still_read(self) -> None:
+        text = "x: &k port\ny: {*k: 1, other: 2}\nz: {*k: 3}\n"
+        assert load_yaml(text) == {
+            "x": "port",
+            "y": {"port": 1, "other": 2},
+            "z": {"port": 3},
+        }
+
+    def test_an_alias_key_may_override_a_merged_one(self) -> None:
+        text = (
+            "base: &b {port: 1, j: 2}\nm:\n  <<: *b\n  &k port: 3\nn: {<<: *b, *k: 4}\n"
+        )
+        assert load_yaml(text) == {
+            "base": {"port": 1, "j": 2},
+            "m": {"port": 3, "j": 2},
+            "n": {"port": 4, "j": 2},
+        }
+
+    def test_a_repeated_key_through_an_alias_in_a_merge_source_is_refused(
+        self,
+    ) -> None:
+        with pytest.raises(DuplicateKeyError):
+            load_yaml("base: &b {&k k: 1, *k: 2}\nm:\n  <<: *b\n")
+
     def test_load_document_refuses_it(self, tmp_path: Path) -> None:
         path = tmp_path / "document.yaml"
         path.write_text(_DUPLICATED, encoding="utf-8")
@@ -97,6 +163,13 @@ class TestDuplicateKeys:
         with caplog.at_level(logging.WARNING):
             assert [d.id for d in store.list()] == [good.id]
         assert "duplicate key 'trigger'" in caplog.text
+
+
+def _problem_place(error: DuplicateKeyError) -> tuple[int, int]:
+    """The line and column, from 1, *error* places the repeated key at."""
+    mark = error.problem_mark
+    assert mark is not None
+    return mark.line + 1, mark.column + 1
 
 
 def _indent(text: str) -> str:

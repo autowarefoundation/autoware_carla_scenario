@@ -90,7 +90,10 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     :class:`DuplicateKeyError` that gives both places' lines and columns: PyYAML
     would keep the last value and drop the first without a word -- a second
     ``trigger:``, or a second ``fail:`` list taking the first's conditions
-    with it.
+    with it.  Keys are compared as values, so a key repeated through an alias
+    (``{&k port: 2000, *k: 3000}``) is refused too (#3346), although the alias
+    is its anchor's very node; the error gives the alias's place, not the
+    anchor's.
 
     Writing needs no counterpart: :func:`dump_yaml` quotes a string either
     YAML 1.1 or this loader would read as something else, so what this
@@ -99,6 +102,19 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     which a Compose file is read with too; the integers, floats and the
     refusal of a repeated key are this loader's own.
     """
+
+    def __init__(self, stream: Any) -> None:
+        super().__init__(stream)
+        # What to read again for where an alias key was written (#3346):
+        # the text itself, or a file stream and the offset it started at.
+        self._source: Any = stream
+        self._source_offset: Optional[int] = None
+        if hasattr(stream, "read"):
+            try:
+                self._source_offset = stream.tell()
+            except (AttributeError, OSError, ValueError):
+                self._source = None
+        self._unique_key_nodes: set[int] = set()
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
         """Refuse a repeated key in *node*, then merge ``<<`` keys as PyYAML does.
@@ -110,32 +126,92 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
         legitimately sit side by side.  A node is checked once: a source
         merged into two mappings is flattened twice.
         """
-        checked: set[int] = self.__dict__.setdefault("_unique_key_nodes", set())
-        if id(node) not in checked:
-            checked.add(id(node))
+        if id(node) not in self._unique_key_nodes:
+            self._unique_key_nodes.add(id(node))
             self._refuse_duplicate_keys(node)
         super().flatten_mapping(node)
 
     def _refuse_duplicate_keys(self, node: yaml.MappingNode) -> None:
-        """Raise a :class:`DuplicateKeyError` naming a key *node* gives twice."""
-        seen: dict[Any, yaml.Node] = {}
-        for key_node, _ in node.value:
+        """Raise a :class:`DuplicateKeyError` naming a key *node* gives twice.
+
+        Keys are compared by value, not by node: a key given as an alias
+        (``*k``) is the very node of its anchor (#3346), and so is a second
+        one.  The places given are where the two keys were written
+        (:meth:`_written_key_marks`), not where their nodes were.
+        """
+        seen: dict[Any, int] = {}
+        for index, (key_node, _) in enumerate(node.value):
             if not isinstance(key_node, yaml.ScalarNode) or key_node.tag == _MERGE_TAG:
                 continue
             key = self.construct_object(key_node)
             try:
-                first = seen.setdefault(key, key_node)
+                first = seen.get(key)
             except TypeError:  # unhashable; construct_mapping says so
                 continue
-            if first is not key_node:
-                raise DuplicateKeyError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    f"found duplicate key {key!r} (first given on line "
-                    f"{first.start_mark.line + 1}, column "
-                    f"{first.start_mark.column + 1}); a key may be given once",
-                    key_node.start_mark,
-                )
+            if first is None:
+                seen[key] = index
+                continue
+            marks = self._written_key_marks(node)
+            if marks is None:
+                marks = [given.start_mark for given, _ in node.value]
+            raise DuplicateKeyError(
+                "while constructing a mapping",
+                node.start_mark,
+                f"found duplicate key {key!r} (first given on line "
+                f"{marks[first].line + 1}, column "
+                f"{marks[first].column + 1}); a key may be given once",
+                marks[index],
+            )
+
+    def _written_key_marks(self, node: yaml.MappingNode) -> Optional[list[Any]]:
+        """Where each key of *node* was written, in the order of its pairs,
+        or ``None`` when the text cannot be read again.
+
+        A node's own mark will not do for a key given as an alias: the alias
+        is its anchor's node, and its mark is the anchor's (#3346).  The C
+        composer, which builds the nodes, records no more than that, so the
+        text's events are read again -- only to report a repeated key, and
+        without recursing, however deep the document nests.
+        """
+        source = self._source
+        if source is None:
+            return None
+        if self._source_offset is not None:
+            try:
+                source.seek(self._source_offset)
+                source = source.read()
+            except (AttributeError, OSError, ValueError):
+                return None
+        start: Any = node.start_mark
+        marks: list[Any] = []
+        depth = -1
+        try:
+            for event in yaml.parse(source, Loader=Yaml12Loader):
+                if depth < 0:
+                    if (
+                        isinstance(event, yaml.MappingStartEvent)
+                        and getattr(event.start_mark, "index", None) == start.index
+                    ):
+                        depth = 0
+                    continue
+                if depth == 0:
+                    if isinstance(event, yaml.MappingEndEvent):
+                        break
+                    marks.append(event.start_mark)  # a key or a value
+                if isinstance(event, (yaml.SequenceStartEvent, yaml.MappingStartEvent)):
+                    depth += 1
+                elif isinstance(event, (yaml.SequenceEndEvent, yaml.MappingEndEvent)):
+                    depth -= 1
+        except yaml.YAMLError:
+            return None
+        # A pair is two items, the key first; the marks name the stream as
+        # the loader's own do.
+        name = start.name
+        keys = [
+            yaml.Mark(name, mark.index, mark.line, mark.column, None, 0)
+            for mark in marks[::2]
+        ]
+        return keys if len(keys) == len(node.value) else None
 
     def construct_yaml_int(self, node: yaml.ScalarNode) -> int:
         """Read a YAML 1.2 integer; another ``!!int`` spelling as PyYAML does."""
