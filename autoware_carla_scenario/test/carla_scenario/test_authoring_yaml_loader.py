@@ -93,32 +93,57 @@ class TestDuplicateKeys:
         with pytest.raises(DuplicateKeyError, match="duplicate key 'port'"):
             yaml.load("a: {&k port: 2000, *k: 3000}\n", Loader=DocumentLoader)
 
-    def test_the_alias_is_placed_where_it_was_written(self) -> None:
+    def test_the_alias_is_named_and_placed_at_its_anchor(self) -> None:
+        # The composer keeps no mark of the alias itself, only its anchor's.
         with pytest.raises(DuplicateKeyError) as caught:
             load_yaml("a:\n  &k port: 2000\n  other: 1\n  *k : 3000\n")
-        assert "first given on line 2, column 3" in str(caught.value)
-        assert _problem_place(caught.value) == (4, 3)
+        assert (
+            "found duplicate key 'port' (given again through an alias of the "
+            "key on line 2, column 3); a key may be given once"
+        ) in str(caught.value)
+        assert _problem_place(caught.value) == (2, 3)
         with pytest.raises(DuplicateKeyError) as caught:
             load_yaml("a: {&k port: 2000, *k: 3000}\n")
-        assert "first given on line 1, column 5" in str(caught.value)
-        assert _problem_place(caught.value) == (1, 20)
+        assert "through an alias of the key on line 1, column 5" in str(caught.value)
+        assert _problem_place(caught.value) == (1, 5)
 
-    def test_two_aliases_are_placed_where_they_were_written(self) -> None:
+    def test_two_aliases_are_placed_at_their_anchor(self) -> None:
         with pytest.raises(DuplicateKeyError) as caught:
             load_yaml("x: &k port\ny: {*k: 1, b: [1, {c: 2}], *k: 2}\n")
-        assert "first given on line 2, column 5" in str(caught.value)
-        assert _problem_place(caught.value) == (2, 28)
+        assert "through an alias of the key on line 1, column 4" in str(caught.value)
+        assert _problem_place(caught.value) == (1, 4)
 
-    def test_an_alias_read_from_a_file_is_placed_in_it(self, tmp_path: Path) -> None:
+    def test_an_alias_read_from_a_file_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "aliased.yaml"
         path.write_text("a:\n  &k port: 2000\n  *k : 3000\n", encoding="utf-8")
         with path.open(encoding="utf-8") as stream:
-            with pytest.raises(DuplicateKeyError) as caught:
+            with pytest.raises(DuplicateKeyError, match="through an alias") as caught:
                 yaml.load(stream, Loader=DocumentLoader)
         mark = caught.value.problem_mark
         assert mark is not None
         assert mark.name == str(path)
-        assert _problem_place(caught.value) == (3, 3)
+        assert _problem_place(caught.value) == (2, 3)
+
+    def test_a_plain_repeat_from_a_stream_of_sized_reads_is_refused(self) -> None:
+        class _SizedReads:
+            """A stream with only ``read(size)``, all PyYAML calls."""
+
+            def __init__(self, text: str) -> None:
+                self._text = text
+
+            def read(self, size: int) -> str:
+                chunk, self._text = self._text[:size], self._text[size:]
+                return chunk
+
+        with pytest.raises(DuplicateKeyError) as caught:
+            # Not typeshed's SupportsRead, whose read() may omit the size.
+            stream: Any = _SizedReads("p: 1\np: 2\n")
+            yaml.load(stream, Loader=DocumentLoader)
+        assert (
+            "found duplicate key 'p' (first given on line 1, column 1); "
+            "a key may be given once"
+        ) in str(caught.value)
+        assert _problem_place(caught.value) == (2, 1)
 
     def test_an_alias_key_of_another_mapping_is_still_read(self) -> None:
         text = "x: &k port\ny: {*k: 1, other: 2}\nz: {*k: 3}\n"
