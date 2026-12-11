@@ -522,14 +522,19 @@ def _scrub_dict(
     own scrubber writes it (#2725).  Walked without recursion, so a config
     nested however deep is filtered throughout (#3214).
 
-    The strings of *again*, keys of *d* whose value (a string, or a list of
-    them) the caller scrubs again after, are scrubbed with ``last=False``
-    (:func:`_scrub_string`, #3088)."""
+    *again* names keys of *d* whose value the caller scrubs again after: a
+    string, or every string nested in it however deep (lists, tuples and
+    dicts alike), is scrubbed with ``last=False`` (:func:`_scrub_string`),
+    so that the caller's last scrub reads what it read before #3088.
+
+    A container reached twice is scrubbed twice (once per key with *depth*,
+    once with ``None``): a serialized event shares none, so the strings
+    under a key of *again* are never also reached from another key."""
     seen: set[int] = set()
     # (node, levels left, whether its strings are scrubbed again after)
     stack: list[tuple[object, int | None, bool]] = [(d, depth, False)]
     while stack:
-        node, left, later = stack.pop()
+        node, left, read_again = stack.pop()
         if left is not None and left <= 0:
             continue
         if not isinstance(node, (list, tuple, dict)):
@@ -542,21 +547,21 @@ def _scrub_dict(
         if isinstance(node, list):
             for i, v in enumerate(node):
                 if isinstance(v, str):
-                    node[i] = _scrub_string(v, last=not later)
+                    node[i] = _scrub_string(v, last=not read_again)
                 else:
-                    stack.append((v, below, False))
+                    stack.append((v, below, read_again))
         elif isinstance(node, tuple):
-            stack.extend((v, below, False) for v in node)
+            stack.extend((v, below, read_again) for v in node)
         else:
             for k in list(node):
                 v = node[k]
-                twice = node is d and k in again
+                value_read_again = read_again or (node is d and k in again)
                 if _named_like_a_secret(k):
                     node[k] = _FILTERED
                 elif isinstance(v, str):
-                    node[k] = _scrub_string(v, last=not twice)
+                    node[k] = _scrub_string(v, last=not value_read_again)
                 else:
-                    stack.append((v, below, twice))
+                    stack.append((v, below, value_read_again))
 
 
 def _scrubbed_config_yaml(text: str) -> str:
@@ -604,9 +609,18 @@ def _scrub_event(event: Any) -> None:
     if not isinstance(event, dict):
         return
     request = event.get("request")
-    _scrub_dict(request)
+    parts = ("headers", "cookies", "data")
+    # Each part walked again below, whole: first as before #3088 only.
+    _scrub_dict(
+        request,
+        again=tuple(
+            part for part in parts if isinstance(request.get(part), (dict, list, tuple))
+        )
+        if isinstance(request, dict)
+        else (),
+    )
     if isinstance(request, dict):
-        for part in ("headers", "cookies", "data"):
+        for part in parts:
             _scrub_dict(request.get(part))
     extra = event.get("extra")
     # The two scrubbed again below: first as before #3088 only, so that the

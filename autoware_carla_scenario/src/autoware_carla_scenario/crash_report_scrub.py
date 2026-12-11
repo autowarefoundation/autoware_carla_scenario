@@ -924,9 +924,14 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     - an event's ``extra["sys.argv"]`` strings
       (:func:`~autoware_carla_scenario.crash_report._scrub_event`): as the
       extra data, then each as an argument, then as the log again;
-    - an event's ``extra["message"]``: as the extra data, then as the log.
+    - an event's ``extra["message"]``: as the extra data, then as the log;
+    - an event's ``request`` headers, cookies and data, every string nested
+      in them: as the request, then as each part.
 
-    Every other text is scrubbed once, with *last* true."""
+    Every other text is scrubbed once, with *last* true.  The run's
+    overrides, command line and ``repro.sh`` command in the contexts went
+    through :func:`_scrub_argument` before, which is as before #3088: the
+    one scrub after it reads what it read before."""
     scrubbed, left_out = _scrub_text_lines(text)
     if not continued:
         left_out = []

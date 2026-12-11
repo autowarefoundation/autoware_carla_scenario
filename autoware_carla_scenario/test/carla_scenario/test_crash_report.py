@@ -9,7 +9,7 @@ import subprocess
 import shlex
 import sys
 import textwrap
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -3012,7 +3012,11 @@ def _event_with(text: str) -> dict[str, Any]:
             "values": [{"type": "E", "value": text, "stacktrace": {"frames": [frame]}}]
         },
         "user": {"u": text},
-        "request": {"data": {"d": text}},
+        "request": {
+            "headers": {"X-Note": text},
+            "cookies": {"c": text},
+            "data": {"d": [text]},
+        },
         "spans": [{"data": {"d": text}}],
     }
 
@@ -3050,7 +3054,8 @@ def test_an_event_is_filtered_no_less_than_before_3088(
     for _ in range(600):
         # Random pieces, then a glued name= with a secret key or name: in
         # its value, whose value goes on.
-        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 4)))
+        text = rng.choice(["", "", "b'", "bytearray(b'"])  # unclosed literals
+        text += "".join(rng.choice(pieces) for _ in range(rng.randint(0, 4)))
         text += rng.choice(["x'", "é", "...", "a=1\\n", "", "'"])
         text += rng.choice(["token", "auth", "password", "lane"]) + "="
         text += rng.choice(["a", "a b", "'a", "a,"])
@@ -3076,6 +3081,95 @@ def test_an_event_is_filtered_no_less_than_before_3088(
         for path, before in _leaves(event):
             for marker in re.findall(r"SEK\d+Z", text):
                 assert marker in before or marker not in scrubbed[path], (text, path)
+
+
+def test_a_request_part_scrubbed_twice_is_filtered_no_less_than_before_3088() -> None:
+    """A request's headers, cookies and data are scrubbed as the request,
+    then each as a part: the glued pass only on the second (#3088)."""
+    text = "bytearray(b'Api-Key=\\\\nSEKpasswd: '"
+    event: dict[str, Any] = {"request": {"headers": {"X-Note": text}}}
+    crash_report._scrub_event(event)
+    assert event["request"]["headers"]["X-Note"] == "bytearray(b'Api-Key=[Filtered]"
+
+
+def test_only_the_last_scrub_of_a_text_runs_the_glued_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Of the scrubs each string of an event goes through, only the last
+    runs the glued pass (``last=True``), whatever the field and however the
+    text is written: else a later scrub may read less than before #3088
+    (#3088).  Each string holds an id; every scrub step records the ids in
+    what it reads."""
+    import re
+
+    steps: dict[str, list[str]] = {}
+
+    def record(text: str, step: str) -> None:
+        for found in set(re.findall(r"ID\d+Z", text)):
+            steps.setdefault(found, []).append(step)
+
+    log = crash_report._scrub_log_text
+    argument = crash_report._scrub_argument
+
+    def scrub_log(text: str, continued: bool = True, last: bool = True) -> str:
+        record(text, "last" if last else "log")
+        return log(text, continued, last)
+
+    def scrub_argument(text: str) -> str:
+        record(text, "argument")
+        return argument(text)
+
+    monkeypatch.setattr(crash_report, "_scrub_log_text", scrub_log)
+    monkeypatch.setattr(crash_report, "_scrub_argument", scrub_argument)
+    count = iter(range(10**6))
+
+    def texts() -> list[str]:
+        """A text in every shape a string value comes in, each its own id."""
+        shapes: list[Callable[[str], str]] = [
+            str,
+            repr,
+            lambda text: repr(text.encode()),
+            lambda text: repr(bytearray(text.encode())),
+            lambda text: repr(text.encode())[:-1],  # unclosed
+            lambda text: repr(bytearray(text.encode()))[:-2],
+            lambda text: repr(text * 9)[:40] + "...",  # cut short
+        ]
+        return [
+            shape(f"a ID{next(count)}Z{end}")
+            for shape in shapes
+            for end in (" b", "\nb")
+        ]
+
+    def nested() -> dict[str, Any]:
+        return {"s": texts(), "d": {"t": texts(), "l": [{"u": texts()}]}}
+
+    frame = {"function": "f", "vars": nested()}
+    event: dict[str, Any] = {
+        "request": {
+            "url": texts(),
+            "headers": nested(),
+            "cookies": nested(),
+            "data": nested(),
+        },
+        "extra": {"sys.argv": texts(), "message": texts()[1], "x": nested()},
+        "user": nested(),
+        "contexts": {"run": {"overrides": texts(), "note": nested()}},
+        "breadcrumbs": {"values": [{"message": texts()[2], "data": nested()}]},
+        "exception": {
+            "values": [
+                {"type": "E", "value": texts()[3], "stacktrace": {"frames": [frame]}}
+            ]
+        },
+        "threads": {
+            "values": [{"stacktrace": {"frames": [dict(frame, vars=nested())]}}]
+        },
+        "stacktrace": {"frames": [dict(frame, vars=nested())]},
+        "spans": [{"data": nested()}],
+    }
+    crash_report._scrub_event(event)
+    assert len(steps) > 200
+    for found, taken in steps.items():
+        assert taken.count("last") <= 1 and "last" not in taken[:-1], (found, taken)
 
 
 def test_a_log_line_is_filtered_no_less_than_before_3088() -> None:

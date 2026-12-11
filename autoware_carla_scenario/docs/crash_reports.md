@@ -304,8 +304,11 @@ The rule applies to:
     line a quote either leaves open does. A text scrubbed again after (a
     `repr()` read back, then its escapes; an event's `sys.argv` and log
     record message, scrubbed as extra data, then as an argument or as the
-    log) takes the second pass only on the last scrub, so that scrub reads
-    what it read before;
+    log; the request's headers, cookies and data, scrubbed as the request,
+    then each part) takes the second pass only on the last scrub, so that
+    scrub reads what it read before. The run's overrides and `repro.sh`
+    command in the contexts are first filtered as arguments, as before,
+    then scrubbed once with both passes;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
   written as composed).
