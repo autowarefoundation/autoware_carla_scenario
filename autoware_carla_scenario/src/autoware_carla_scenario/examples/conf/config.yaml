@@ -84,6 +84,9 @@ t4:
   # Threads writing the files (and encoding the frames of the recorder's own
   # cameras) while the run goes on.
   workers: 4
+  # Also write the key frames as a ROS 2 bag in MCAP, in the dataset's
+  # input_bag/ (docs/t4_dataset.md, "MCAP").
+  mcap: false
 
 # The heavy CommonRoad metrics (CriMe's TTR, seconds a frame): off, a metric
 # condition on one is not judged (docs/metrics.md, "CommonRoad metrics").

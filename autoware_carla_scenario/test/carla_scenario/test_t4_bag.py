@@ -1,0 +1,326 @@
+"""The T4 dataset's ROS 2 bag in MCAP (``t4.mcap``): written beside the
+dataset's samples, on the fake world of test_t4_dataset.py, and read back with
+mcap-ros2-support's reader -- the key frames, the ego, the sweeps, the camera
+frames and the boxes the dataset holds -- and with t4-devkit's sanity checker,
+which then finds the dataset's bag (no STR005)."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+import yaml
+from omegaconf import OmegaConf
+
+from autoware_carla_scenario import t4, t4_bag
+from autoware_carla_scenario.t4 import T4Settings, T4UnavailableError
+
+from .test_t4_dataset import (
+    OFFSETS,
+    _driver,
+    _jpeg,
+    _no_driver_sensors_offered,  # noqa: F401 - an autouse fixture
+    _record,
+    _start,
+    _sweeps,
+    _table,
+    _World,
+)
+
+pytest.importorskip("autoware_carla_scenario_t4")
+pytest.importorskip("mcap_ros2")
+
+MCAP = {"mcap": True}
+
+
+def _bag(root: Path) -> Path:
+    return root / "0" / t4_bag.BAG_DIRECTORY
+
+
+def _messages(root: Path) -> dict[str, list[Any]]:
+    """Every message of the dataset's bag, decoded, by topic, oldest first."""
+    from mcap.reader import make_reader  # noqa: PLC0415
+    from mcap_ros2.decoder import DecoderFactory  # noqa: PLC0415
+
+    (path,) = _bag(root).glob("*.mcap")
+    by_topic: dict[str, list[Any]] = defaultdict(list)
+    with path.open("rb") as stream:
+        reader = make_reader(stream, decoder_factories=[DecoderFactory()])
+        for _, channel, message, ros_msg in reader.iter_decoded_messages(
+            log_time_order=True
+        ):
+            by_topic[channel.topic].append(
+                SimpleNamespace(log_time_ns=message.log_time, ros_msg=ros_msg)
+            )
+    return dict(by_topic)
+
+
+def _stamp_ns(header: Any) -> int:
+    return int(header.stamp.sec) * 1_000_000_000 + int(header.stamp.nanosec)
+
+
+def _message_stamp(message: Any) -> int:
+    """A message's header stamp: a TF or marker array's first item's."""
+    for items in ("transforms", "markers"):
+        if hasattr(message, items):
+            return _stamp_ns(getattr(message, items)[0].header)
+    return _stamp_ns(message.header)
+
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+
+
+def test_the_bag_is_off_by_default_and_asked_for_with_t4_mcap() -> None:
+    assert T4Settings.from_driver(_driver(), {}).mcap is False
+    assert T4Settings.from_driver(_driver(), {"mcap": None}).mcap is False
+    assert T4Settings.from_driver(_driver(), MCAP).mcap is True
+
+
+@pytest.mark.parametrize("value", ["false", 1, 0.0])
+def test_t4_mcap_must_be_a_bool(value: Any) -> None:
+    """``"false"`` would be truthy: only true or false says it."""
+    with pytest.raises(ValueError, match="t4.mcap must be true or false"):
+        T4Settings.from_driver(_driver(), {"mcap": value})
+
+
+def test_a_run_refuses_a_bag_without_mcap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    real = t4_bag.importlib.import_module
+
+    def missing(name: str) -> Any:
+        if name.startswith("mcap"):
+            raise ImportError(name)
+        return real(name)
+
+    monkeypatch.setattr(t4_bag.importlib, "import_module", missing)
+    without = OmegaConf.create({"t4": {"enabled": True}, "driver": {}})
+    assert run.build_t4_recorder(without) is not None
+    with_bag = OmegaConf.create({"t4": {"enabled": True, "mcap": True}, "driver": {}})
+    with pytest.raises(
+        T4UnavailableError, match=r"t4\.mcap.*autoware-carla-scenario\[t4\]"
+    ):
+        run.build_t4_recorder(with_bag)
+
+
+# ---------------------------------------------------------------------------
+# The bag
+# ---------------------------------------------------------------------------
+
+
+def test_no_bag_unless_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _record(tmp_path, monkeypatch)
+    assert not _bag(root).exists()
+
+
+def test_the_bag_holds_every_key_frame_on_its_topics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    messages = _messages(root)
+    assert {topic: len(m) for topic, m in messages.items()} == {
+        t4_bag.TF_STATIC_TOPIC: 1,
+        t4_bag.TF_TOPIC: 5,
+        t4_bag.KINEMATIC_STATE_TOPIC: 5,
+        t4_bag.LIDAR_TOPIC: 5,
+        "/sensing/camera/cam_front/image_raw/compressed": 5,
+        "/sensing/camera/cam_front/camera_info": 5,
+        t4_bag.MARKERS_TOPIC: 5,
+    }
+    # The samples' times, in nanoseconds, on every topic.
+    stamps = [1000 * s["timestamp"] for s in _table(root, "sample")]
+    for topic, items in messages.items():
+        if topic != t4_bag.TF_STATIC_TOPIC:
+            assert [m.log_time_ns for m in items] == stamps, topic
+            assert [_message_stamp(m.ros_msg) for m in items] == stamps, topic
+
+    metadata = yaml.safe_load((_bag(root) / "metadata.yaml").read_text())
+    info = metadata["rosbag2_bagfile_information"]
+    assert info["storage_identifier"] == "mcap"
+    assert info["relative_file_paths"] == ["CutInScenario_0.mcap"]
+    assert info["message_count"] == 31
+    assert info["starting_time"]["nanoseconds_since_epoch"] == stamps[0]
+    assert info["duration"]["nanoseconds"] == stamps[-1] - stamps[0]
+    counts = {
+        t["topic_metadata"]["name"]: t["message_count"]
+        for t in info["topics_with_message_count"]
+    }
+    assert counts == {topic: len(m) for topic, m in messages.items()}
+
+
+def test_the_bags_ego_is_the_datasets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    messages = _messages(root)
+    for pose, odometry, tf in zip(
+        _table(root, "ego_pose"),
+        messages[t4_bag.KINEMATIC_STATE_TOPIC],
+        messages[t4_bag.TF_TOPIC],
+    ):
+        odom = odometry.ros_msg
+        assert (odom.header.frame_id, odom.child_frame_id) == ("map", "base_link")
+        p, q = odom.pose.pose.position, odom.pose.pose.orientation
+        np.testing.assert_allclose([p.x, p.y, p.z], pose["translation"], atol=1e-6)
+        np.testing.assert_allclose([q.w, q.x, q.y, q.z], pose["rotation"], atol=1e-9)
+        linear = odom.twist.twist.linear
+        np.testing.assert_allclose(
+            [linear.x, linear.y, linear.z], pose["twist"][:3], atol=1e-9
+        )
+        (transform,) = tf.ros_msg.transforms
+        t = transform.transform.translation
+        np.testing.assert_allclose([t.x, t.y, t.z], pose["translation"], atol=1e-6)
+
+
+def test_the_bags_cloud_is_the_datasets_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    clouds = _messages(root)[t4_bag.LIDAR_TOPIC]
+    for message, sweep in zip(clouds, _sweeps(root)):
+        cloud = message.ros_msg
+        assert cloud.header.frame_id == "base_link"
+        assert [f.name for f in cloud.fields] == ["x", "y", "z", "intensity"]
+        assert cloud.point_step == 16 and cloud.width == len(sweep)
+        points = np.frombuffer(bytes(cloud.data), dtype="<f4").reshape(-1, 4)
+        np.testing.assert_array_equal(points, sweep[:, :4])
+
+
+def test_the_bags_boxes_are_the_datasets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    annotations = _table(root, "sample_annotation")
+    arrays = _messages(root)[t4_bag.MARKERS_TOPIC]
+    assert len(arrays) == len(annotations) == 5
+    for array, annotation in zip(arrays, annotations):
+        clear, cube = array.ros_msg.markers  # the pedestrian 500 m away is not
+        assert clear.action == 3
+        assert (cube.ns, cube.id, cube.type, cube.header.frame_id) == (
+            "car",
+            2,
+            1,
+            "map",
+        )
+        p, q = cube.pose.position, cube.pose.orientation
+        np.testing.assert_allclose(
+            [p.x, p.y, p.z], annotation["translation"], atol=1e-6
+        )
+        np.testing.assert_allclose(
+            [q.w, q.x, q.y, q.z], annotation["rotation"], atol=1e-9
+        )
+        width, length, height = annotation["size"]
+        np.testing.assert_allclose(
+            [cube.scale.x, cube.scale.y, cube.scale.z], [length, width, height]
+        )
+    assert OFFSETS[0] < arrays[0].ros_msg.markers[1].pose.position.x
+
+
+def test_the_bags_cameras_are_the_datasets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    messages = _messages(root)
+    (static,) = messages[t4_bag.TF_STATIC_TOPIC]
+    (mount,) = static.ros_msg.transforms
+    assert (mount.header.frame_id, mount.child_frame_id) == (
+        "base_link",
+        "cam_front/camera_optical_link",
+    )
+    sensors = {s["token"]: s["channel"] for s in _table(root, "sensor")}
+    (calibrated,) = [
+        c
+        for c in _table(root, "calibrated_sensor")
+        if sensors[c["sensor_token"]] == "CAM_FRONT"
+    ]
+    t, r = mount.transform.translation, mount.transform.rotation
+    np.testing.assert_allclose([t.x, t.y, t.z], calibrated["translation"], atol=1e-9)
+    np.testing.assert_allclose([r.w, r.x, r.y, r.z], calibrated["rotation"], atol=1e-9)
+
+    info = messages["/sensing/camera/cam_front/camera_info"][0].ros_msg
+    assert (info.width, info.height, info.distortion_model) == (64, 48, "plumb_bob")
+    np.testing.assert_allclose(
+        np.reshape(info.k, (3, 3)), calibrated["camera_intrinsic"]
+    )
+    np.testing.assert_allclose(info.d, calibrated["camera_distortion"])
+    for message in messages["/sensing/camera/cam_front/image_raw/compressed"]:
+        image = message.ros_msg
+        assert image.format == "jpeg"
+        assert image.header.frame_id == "cam_front/camera_optical_link"
+        assert bytes(image.data)[:2] == b"\xff\xd8"
+
+
+def test_a_driver_policys_frames_go_into_the_bag_as_fed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _World()
+    t4.offer_driver_sensors(-1.25)
+    try:
+        recording = _start(tmp_path, monkeypatch, world, section=MCAP)
+    finally:
+        t4.withdraw_driver_sensors()
+    jpeg = _jpeg()
+    for frame in range(101, 111):
+        world.frame = frame
+        if frame % 2 == 1:
+            recording.feed_lidar(
+                frame, np.array([[11.25, -3.5, 0.7, 0.9]], dtype=np.float32)
+            )
+            recording.feed_camera_jpeg(frame, "cam_front", jpeg)
+        recording.record(world)  # type: ignore[arg-type]
+    root = recording.close()
+    assert root is not None
+    messages = _messages(root)
+    images = messages["/sensing/camera/cam_front/image_raw/compressed"]
+    assert [bytes(m.ros_msg.data) for m in images] == [jpeg] * 5
+    points = np.frombuffer(
+        bytes(messages[t4_bag.LIDAR_TOPIC][0].ros_msg.data), dtype="<f4"
+    )
+    # On T4's intensity scale, as the dataset's sweep.
+    np.testing.assert_allclose(points, [11.25, -3.5, 0.7, 0.9 * 255.0], rtol=1e-6)
+
+
+def test_a_failing_bag_leaves_the_dataset_and_no_bag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(self: Any, frame: Any) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(t4_bag.McapBagWriter, "_write_frame", broken)
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    assert len(_table(root, "sample")) == 5
+    assert not _bag(root).exists()
+
+
+def test_a_bag_frame_that_cannot_be_made_stops_the_bag_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(self: Any, *args: Any) -> None:
+        raise ValueError("no pose")
+
+    monkeypatch.setattr(t4.T4Recording, "_bag_frame", broken)
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    assert len(_table(root, "sample")) == 5
+    assert not _bag(root).exists()
+
+
+def test_a_dataset_with_its_bag_passes_t4_devkits_sanity_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("t4_devkit")
+    from t4_devkit.sanity import sanity_check  # noqa: PLC0415
+
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    result = sanity_check(str(root))
+    assert result.is_passed()
+    warnings = {r.id for r in result.reports if r.status.name == "FAILED"}
+    # The bag is found; only the point cloud map is still missing.
+    assert warnings <= {"STR009"}

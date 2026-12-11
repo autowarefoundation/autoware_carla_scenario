@@ -68,6 +68,9 @@ dev = [
     # supports Python 3.10-3.12, and its sanity checker imports colorama
     # without declaring it.
     "autoware-carla-scenario-t4>=0.1,<0.2",
+    # The dataset's MCAP bag (`t4.mcap`), which its tests read back with them.
+    "mcap>=1.2,<2",
+    "mcap-ros2-support>=0.5,<0.8",
     "t4-devkit>=0.8.0,<0.9; python_version < '3.13'",
     "colorama>=0.4.6; python_version < '3.13'",
     # `uv run ruff` must be the ruff CI runs, the pre-commit hook's: pinned to
