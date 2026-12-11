@@ -17,7 +17,11 @@ difference of its own.  A pair is compared on
 * ``metric`` -- a metric's value on a tick (by more than ``metric``).
 
 The log's numbers are rounded to 3 decimals, so the default tolerances
-(1 mm, 1 mm/s, half a tick) report every change mini-carla makes.
+(0.5 mm, 0.5 mm/s, half a tick: half the log's resolution, as a 1 mm step can
+come out a hair under 1e-3 in floating point, #3357) report every change of a
+position, or of a speed, in the log.  Speed is compared as a magnitude, so a
+change in one velocity component moves it by less (or not at all); yaw is not
+compared.
 """
 
 from __future__ import annotations
@@ -68,8 +72,10 @@ OUTCOME_KINDS = frozenset({"missing", "outcome", "condition"})
 class Tolerances:
     """How far apart two values may be and still be the same."""
 
-    position_m: float = 1e-3
-    speed_mps: float = 1e-3
+    # Half the log's resolution (3 decimals), not the resolution itself:
+    # 100.124 - 100.123 is 0.000999999999990564, not > 1e-3 (#3357).
+    position_m: float = 5e-4
+    speed_mps: float = 5e-4
     time_s: float = 0.5 / TICK_HZ
     metric: float = 1e-6
 
