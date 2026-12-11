@@ -25,11 +25,13 @@ from autoware_carla_scenario import (
     ReferenceContext,
     Trajectory,
     TrajectoryTimeCondition,
+    TrajectoryFollowingMode,
     TrajectoryTiming,
     TrajectoryVertex,
 )
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions import _trajectory_run
+from autoware_carla_scenario.actions._speed_profile import SpeedRamp
 from autoware_carla_scenario.actions._trajectory_run import (
     TrajectoryRun,
     _entity_actor,
@@ -38,6 +40,7 @@ from autoware_carla_scenario.actions._trajectory_run import (
 )
 from autoware_carla_scenario.conditions import AlwaysTrueCondition
 from autoware_carla_scenario.driver.control import ControlConfig, steer_angle
+from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
 from autoware_carla_scenario.entity.registry import (
     register_entity,
     register_pedestrian_entity,
@@ -839,6 +842,78 @@ class TestFollow:
         x, y = float(pose.position[0]), -float(pose.position[1])
         assert math.hypot(x - 20.0, y - 20.0) == pytest.approx(
             math.sqrt(20.0**2 - 1.2**2), abs=0.03
+        )
+
+    @staticmethod
+    def _loop_run() -> tuple[TrajectoryRun, ResolvedTrajectory]:
+        """A FOLLOW run on a closed circle of 20 m radius, its rear axle
+        1.5 m behind its origin, 30 s into an 8 m/s cruise."""
+        radius, count = 20.0, 72
+        xs = [radius * math.cos(2 * math.pi * k / count) for k in range(count)]
+        ys = [radius * math.sin(2 * math.pi * k / count) for k in range(count)]
+        trajectory = Trajectory(
+            "loop",
+            [TrajectoryVertex(CarlaWorldPose(x, y, 0.0)) for x, y in zip(xs, ys)],
+            closed=True,
+        )
+        run = TrajectoryRun(
+            "npc1",
+            trajectory,
+            following_mode=TrajectoryFollowingMode.FOLLOW,
+            speed=8.0,
+            acceleration=2.0,
+            label="loop",
+        )
+        resolved = ResolvedTrajectory(
+            xs, ys, [0.0] * count, [None] * count, closed=True
+        )
+        run._resolved = resolved
+        run._rig_offset = -1.5
+        run._elapsed = 30.0
+        run._speed = 8.0
+        return run, resolved
+
+    @staticmethod
+    def _points(plan: Any) -> list[tuple[float, float]]:
+        return [(float(p[0]), float(p[1])) for p in plan.positions]
+
+    def test_a_closed_loop_s_profile_plan_is_the_same_every_lap(self) -> None:
+        # A speed profile's plan takes the distance driven across laps: the
+        # rear axle's points on lap 2 are those of lap 1, not posed on the
+        # heading the lap ended on (#3321).
+        run, resolved = self._loop_run()
+        run._ramp = SpeedRamp(0.0, 0.0, 8.0, 2.0)
+
+        def plan_at(here: float) -> list[tuple[float, float]]:
+            ramp = run._ramp
+            assert ramp is not None
+            run._ramp_origin = here - ramp.distance_at(run._elapsed)
+            return self._points(run._plan(here))
+
+        lap1 = plan_at(40.0)
+        lap2 = plan_at(40.0 + resolved.length)
+        assert len(lap1) == len(lap2) > 0
+        for (x1, y1), (x2, y2) in zip(lap1, lap2):
+            assert math.hypot(x1 - x2, y1 - y2) < 1e-6
+
+    def test_a_closed_loop_s_plan_past_the_seam_is_posed_as_on_the_lap(
+        self,
+    ) -> None:
+        # No speed profile: the horizon runs past the end of the lap, and a
+        # plan point there is posed as the same point asked within the lap.
+        run, resolved = self._loop_run()
+        run._ramp = None
+        length = resolved.length
+        here = length - 5.0
+        points = self._points(run._plan(here))
+        start = max(0.0, here - _trajectory_run._PLAN_BEHIND_M)
+        k = 25
+        distance = start + k
+        assert distance > length
+        want = run._rig_pose(distance - length, resolved.at_distance(distance))
+        x, y = points[k]
+        assert math.hypot(x - float(want.position[0]), y - float(want.position[1])) < (
+            1e-6
         )
 
     def test_told_not_to_it_drives_on_through_a_walker(
