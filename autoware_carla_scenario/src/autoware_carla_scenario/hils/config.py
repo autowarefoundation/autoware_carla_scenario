@@ -42,7 +42,8 @@ input and step names also take a whole number (RTCM's ``1005``).
 :func:`load_config` further refuses, anywhere in the file, the unquoted YAML
 1.1 forms that do not mean what they look like (octal ``0102``, sexagesimal
 ``1:30``, ``yes``/``no``/``on``/``off``), so ``Gear: Off`` in a field value is
-refused too instead of becoming ``False``.
+refused too instead of becoming ``False``, and a key a mapping gives twice,
+which YAML would read as the last of the two (#3343).
 
 What needs no YAML and no value of any shape -- :class:`SensorSpec`, the
 checks of a LiDAR's attributes and of a field's signal name, :data:`CLOCKS`,
@@ -1103,10 +1104,26 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
 
 def _loader() -> Any:
     """PyYAML's safe loader, marking each scalar node with whether the file
-    gave it a tag (``tagged``): the node alone does not say (#3263)."""
+    gave it a tag (``tagged``): the node alone does not say (#3263).
+
+    It also records where each mapping key was written (``key_marks``, by the
+    mapping node's id, in the order of its pairs): a key given as an alias
+    (``*k``) is its anchor's node, whose mark is the anchor's (#3343).
+    """
     import yaml  # noqa: PLC0415
 
     class _Loader(yaml.SafeLoader):  # type: ignore[misc]
+        key_marks: Dict[int, List[Any]]
+
+        def compose_node(self, parent: Any, index: Any) -> Any:
+            mark = self.peek_event().start_mark
+            node = super().compose_node(parent, index)
+            if index is None and isinstance(parent, yaml.MappingNode):
+                self.__dict__.setdefault("key_marks", {}).setdefault(
+                    id(parent), []
+                ).append(mark)
+            return node
+
         def compose_scalar_node(self, anchor: Any) -> Any:
             tag = self.peek_event().tag
             node = super().compose_scalar_node(anchor)
@@ -1139,6 +1156,7 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
     try:
         node = loader.get_single_node()
         if node is not None:
+            _refuse_repeated_keys(node, path, loader)
             _refuse_yaml11_scalars(node, path)
         document = None if node is None else loader.construct_document(node)
     except HilsConfigError:
@@ -1150,12 +1168,83 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
         # turns from text (sys.get_int_max_str_digits()).
         raise HilsConfigError(f"{path}: {exc}") from exc
     except RecursionError as exc:
-        # PyYAML's composer and _refuse_yaml11_scalars() recurse once a
-        # level (#2970).
+        # PyYAML's composer, _refuse_repeated_keys() and
+        # _refuse_yaml11_scalars() recurse once a level (#2970).
         raise HilsConfigError(f"{path}: nested too deep to read") from exc
     finally:
         loader.dispose()
     return parse_config(document, path.resolve().parent)
+
+
+#: The tag of a ``<<`` merge key: no key of the mapping it sits in, so not one
+#: a repeat is looked for among (as in :mod:`..authoring.persistence`).
+_YAML_MERGE = "tag:yaml.org,2002:merge"
+
+
+def _refuse_repeated_keys(node: Any, file: Path, loader: Any) -> None:
+    """Refuse a mapping under *node* that gives a key twice, naming the key,
+    its place in the configuration, the file and both lines (#3343).
+
+    PyYAML keeps the last of two repeated keys without a word: a second
+    ``port:`` replaced the first, and a device block copied under the same
+    name dropped the first device and its streams.  Each mapping's own keys
+    are compared before its ``<<`` merges are applied, after which a merged
+    key and the one overriding it legitimately sit side by side -- as
+    :class:`~..authoring.persistence.DocumentLoader` does (#2771).  Keys are
+    compared as YAML reads them (*loader* constructs them), so ``1`` and
+    ``0x1`` are one key, and so are an anchored key and its alias (``*k``),
+    which is the very same node: where each was written is *loader*'s
+    ``key_marks``.
+    """
+    import yaml  # noqa: PLC0415
+
+    seen: set[int] = set()
+    key_marks: Dict[int, List[Any]] = getattr(loader, "key_marks", {})
+
+    def at(mark: Any) -> str:
+        return f"{mark.line + 1}:{mark.column + 1}"
+
+    def check(mapping: Any, where: str) -> None:
+        marks = key_marks.get(id(mapping), [])
+        keys: Dict[Any, Tuple[Any, Any]] = {}
+        for index, (key_node, _) in enumerate(mapping.value):
+            if not isinstance(key_node, yaml.ScalarNode) or key_node.tag == _YAML_MERGE:
+                continue
+            mark = marks[index] if index < len(marks) else key_node.start_mark
+            key = loader.construct_object(key_node)
+            try:
+                repeated = key in keys
+            except TypeError:  # unhashable; the constructor says so
+                continue
+            if not repeated:
+                keys[key] = (key_node, mark)
+                continue
+            first, first_mark = keys[key]
+            text = key_node.value
+            place = f"{where}.{text}" if where else text
+            same = "" if first.value == text else f" (the same as {first.value!r})"
+            raise HilsConfigError(
+                f"{file}:{at(mark)}: {place}: the key {text!r}{same} is given "
+                f"twice, at {at(first_mark)} and at {at(mark)}; give it once"
+            )
+
+    def walk(item: Any, where: str) -> None:
+        if id(item) in seen:  # an alias
+            return
+        seen.add(id(item))
+        if isinstance(item, yaml.SequenceNode):
+            for index, child in enumerate(item.value):
+                walk(child, f"{where}[{index}]")
+        elif isinstance(item, yaml.MappingNode):
+            check(item, where)
+            for key, child in item.value:
+                if isinstance(key, yaml.ScalarNode):
+                    walk(child, f"{where}.{key.value}" if where else key.value)
+                else:
+                    walk(key, where)
+                    walk(child, where)
+
+    walk(node, "")
 
 
 def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
