@@ -322,13 +322,24 @@ class _MovementHold(BaseAction):
         """Nothing: the execution drives the road user."""
         return
 
-    def _stop_overridden(self, world: "carla.World", by: str) -> None:
+    def _stop_overridden(
+        self, world: "carla.World", by: str, *, despawned: str = ""
+    ) -> None:
         """Taken over by the action *by*: as :meth:`BaseAction._stop_overridden`
         does, but logged as the road user taken from the action it is held for,
-        which runs on (#1298)."""
-        logger.info(
-            "'%s' taken from %s by %s", self._execution.entity_name, self._holder, by
-        )
+        which runs on (#1298); or, with *despawned*, the road user gone from
+        the scenario (#3317)."""
+        if despawned:
+            logger.info(
+                "'%s' despawned while %s drove it (%s)", despawned, self._holder, by
+            )
+        else:
+            logger.info(
+                "'%s' taken from %s by %s",
+                self._execution.entity_name,
+                self._holder,
+                by,
+            )
         self._lifecycle = ActionState.COMPLETE
         self._stopped(world)
 

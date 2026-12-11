@@ -21,7 +21,7 @@ from ..entity.registry import (
     unregister_entity,
 )
 from ..entity_role import EntityRole, canonical_role_name
-from .base import BaseAction, TickTiming
+from .base import BaseAction, TickTiming, stop_control_of
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -39,7 +39,12 @@ class DespawnAction(BaseAction):
     log stops listening to it, its actor is destroyed and the entity is
     unregistered, so every later lookup of its role finds nothing: an action
     still naming it logs that once and does nothing, a condition on it reads
-    it as absent.  Instantaneous.
+    it as absent.  The runs holding a control domain of it (a lane change, a
+    speed ramp under way) are stopped, as an override stops them, and give
+    back everything they hold, so an entity spawned again under its name is
+    free to command (#3317).  A run must not despawn the entity it holds
+    from its own ``execute``: it would be stopped under itself.
+    Instantaneous.
 
     With *name* instead of *entity_name* it takes away the prop a
     :class:`~.spawn.SpawnAction` added by that name.
@@ -142,9 +147,15 @@ def despawn_entity(
 ) -> Optional[int]:
     """Take the vehicle or pedestrian *name* out of the world: its traffic
     backend lets go of it, the collision log stops hearing it, its actor is
-    destroyed and the entity unregistered.  Its actor's id (``-1`` if it had
+    destroyed and the entity unregistered, and the runs holding its control
+    are stopped, as an override stops them (:func:`~.base.stop_control_of`,
+    #3317).  Its actor's id (``-1`` if it had
     none), or ``None`` when no such entity is in the world (logged, unless
-    *warn* is false: the caller says so itself)."""
+    *warn* is false: the caller says so itself).
+
+    A run must not call it from its own ``execute`` on an entity it holds a
+    control domain of: it would be stopped, to ``completeState``, in the
+    middle of its own tick (#3317)."""
     actor: Optional["carla.Actor"] = None
     vehicle = find_vehicle_entity(name)
     if vehicle is not None:
@@ -172,6 +183,10 @@ def despawn_entity(
         except RuntimeError:
             _already_gone(label, name)
     unregister_entity(name)
+    # The runs holding its control end, as an override ends them: else they
+    # wait for ever on an entity gone, and keep its domains from one spawned
+    # again under its name (#3317).
+    stop_control_of(world, name, label)
     # Brought in on this frame, it is not where a SpawnAction put it any more.
     from .spawn import forget_brought_in  # noqa: PLC0415
 

@@ -429,3 +429,40 @@ class TestControlDomains:
         action.close()
         for domain in MOVEMENT:
             assert control_holder("npc1", domain, 5.0) is None
+
+    @pytest.mark.usefixtures("real_executions")
+    def test_a_despawn_of_the_road_user_it_drives_frees_it_and_nade_runs_on(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The road user leaves while NADE drives it: its execution is done,
+        its movement given back, and NADE runs on, as for an override
+        (#3317)."""
+        from autoware_carla_scenario.actions import spawn
+        from autoware_carla_scenario.actions.despawn import despawn_entity
+        from autoware_carla_scenario.traffic.driven import BackendDriven
+
+        class _Leaving(BackendDriven):
+            actor = None
+
+            def release_from_traffic(self, world: Any) -> None:
+                pass
+
+            def destroy(self) -> None:
+                pass
+
+        monkeypatch.setattr(spawn, "forget_brought_in", lambda world, name: None)
+        action = AdversarialTrafficAction([BRAKE], settings=ALWAYS)
+        _run(action, 1)
+        (run,) = action._executions
+        registry.register_entity("npc1", _Leaving())
+        with caplog.at_level(logging.INFO):
+            assert despawn_entity(None, "npc1", "despawn") == -1  # type: ignore[arg-type]
+        assert run.done
+        for domain in MOVEMENT:
+            assert control_holder("npc1", domain, 0.15) is None
+        messages = [record.getMessage() for record in caplog.records]
+        assert not any("overridden by" in message for message in messages)
+        assert any("'npc1' despawned while" in message for message in messages)
+        _run(action, 3, start=2)
+        assert action.state is ActionState.RUNNING
+        assert action._executions == []
