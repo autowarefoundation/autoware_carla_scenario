@@ -965,11 +965,12 @@ class DockerAutowareLauncher:
                 candidates += found
         for launch in candidates:
             try:
-                text = self._on_host(launch).read_text()
+                text = self._on_host(launch).read_text(encoding="utf-8")
             except (OSError, ValueError):
                 # ValueError: UnicodeDecodeError, a launch file that is not
-                # text in the locale's encoding -- unreadable, so it declares
-                # nothing, rather than crash prepare() (#2736).
+                # UTF-8 text (XML's default, read so whatever the locale:
+                # #3365) -- unreadable, so it declares nothing, rather than
+                # crash prepare() (#2736).
                 continue
             if _declares_scenario_mode(text, launch.name):
                 return True
