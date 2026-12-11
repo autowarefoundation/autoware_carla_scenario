@@ -194,7 +194,8 @@ def ride_state(follows: str, states: list[str]) -> str:
 
 #: How near a phase boundary of SUMO's own program a time counts as on it,
 #: seconds (:func:`program_state`): SUMO's clock counts milliseconds, so this
-#: only absorbs the floats' rounding.
+#: only absorbs the floats' rounding (enough up to about 1e7 s of simulated
+#: time, where their spacing grows past it).
 _BOUNDARY_S = 1e-9
 
 
