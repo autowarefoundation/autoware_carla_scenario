@@ -492,8 +492,11 @@ class TrafficSourceAction(_BackendAction):
             if self._last_time is not None and now is not None:
                 self._owed += self._rate * max(now - self._last_time, 0.0)
             self._last_time = now
-            due = int(self._owed)
-            self._owed -= due
+            # A running sum of rate * dt reads 0.9999999999999998 on the tick
+            # a vehicle falls due, which int() took for 0: the vehicle came a
+            # tick late.  The same 1e-9 as the run's other clocks (#3319).
+            due = int(self._owed + 1e-9)
+            self._owed = max(self._owed - due, 0.0)
         if due <= 0:
             return
         live = backend.background_vehicles(world)

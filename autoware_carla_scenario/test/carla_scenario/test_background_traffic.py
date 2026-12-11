@@ -202,6 +202,26 @@ class TestSource:
         # One a second for ten seconds, give or take the first tick.
         assert 9 <= len(backend.vehicles) <= 10
 
+    @pytest.mark.parametrize(
+        ("per_minute", "dt"),
+        [(20.0, 0.05), (90.0, 0.1), (180.0, 0.05), (300.0, 0.02), (60.0, 0.05)],
+    )
+    def test_a_vehicle_due_on_a_tick_comes_on_that_tick(
+        self, per_minute: float, dt: float
+    ) -> None:
+        """The clock is exact (t = k * dt); the sum of rate * dt is not, and a
+        vehicle due on a tick came a tick late (#3319)."""
+        backend, world = _Backend(), _World()
+        source = TrafficSourceAction(
+            _NOT_JUNCTION, vehicles_per_minute=per_minute, min_gap_m=0.0
+        )
+        source.set_traffic_backend(backend)
+        for k in range(round(6.0 / dt) + 1):
+            world.time = k * dt
+            source.tick(world, world.time)
+            expected = math.floor(per_minute / 60.0 * world.time + 1e-9)
+            assert len(backend.vehicles) == expected, f"t = {world.time:.2f} s"
+
     def test_until_ends_the_source(self) -> None:
         """Only during the first 3 s: nothing is added once until fires."""
         backend, world = _Backend(), _World()
