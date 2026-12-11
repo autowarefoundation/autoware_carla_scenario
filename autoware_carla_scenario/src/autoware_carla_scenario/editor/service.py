@@ -1294,11 +1294,16 @@ class EditorService:
         Order is semantics here, unlike the canvas's own move: a cycle is
         walked in the order it is written, so this is what puts the amber
         between the two greens.
+
+        Only the sign of *delta* counts: a move is one step, as the canvas's
+        buttons send and as :meth:`move_action` reads it.  A larger one would
+        swap two phases that are not adjacent and reorder the cycle (#3312).
         """
         controller = self._signal_controller(document, index)
         self._signal_phase(document, index, phase_index)
-        target = phase_index + delta
-        if not 0 <= target < len(controller.phases):
+        step = (delta > 0) - (delta < 0)  # one step whatever its size (#3312)
+        target = phase_index + step
+        if target == phase_index or not 0 <= target < len(controller.phases):
             return
         phases = controller.phases
         phases[phase_index], phases[target] = phases[target], phases[phase_index]

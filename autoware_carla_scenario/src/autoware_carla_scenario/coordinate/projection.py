@@ -42,6 +42,8 @@ import lanelet2.core
 import lanelet2.io
 import lanelet2.projection
 
+from ..number_settings import finite_number_setting
+
 logger = logging.getLogger(__name__)
 
 #: Autoware's projection descriptor, written next to the Lanelet2 map.
@@ -200,26 +202,50 @@ def read_map_origin(lanelet2_path: Path) -> Optional[tuple[float, float, float]]
     ``Local`` or ``MGRS`` map carries none, because neither projection is
     anchored by one.
 
+    Each coordinate has to be a finite number, the latitude within [-90, 90]
+    and the longitude within [-180, 180]; a missing or null ``altitude`` is 0.
+
     Returns:
         ``(latitude, longitude, altitude)``, or ``None`` when the descriptor is
         missing, unreadable, or names no origin.
+
+    Raises:
+        ValueError: naming the descriptor and the field, when it names an
+            origin that is not one -- a ``map_origin`` that is not a mapping, a
+            missing latitude or longitude, a coordinate that is no finite
+            number (``true``, ``.nan``, text) or out of its range.  Every point
+            on the map moves with the origin, so it is refused rather than
+            replaced by the OpenDRIVE ``geoReference`` (#3311).
     """
     origin = _projector_info(Path(lanelet2_path)).get("map_origin")
+    if origin is None:
+        return None
+    info_path = Path(lanelet2_path).parent / PROJECTOR_INFO_FILENAME
     if not isinstance(origin, dict):
-        return None
-    try:
-        return (
-            float(origin["latitude"]),
-            float(origin["longitude"]),
-            float(origin.get("altitude", 0.0)),
+        raise ValueError(
+            f"{info_path}: map_origin must be a mapping of latitude, longitude "
+            f"and altitude, got {type(origin).__name__}"
         )
-    except (KeyError, TypeError, ValueError):
-        logger.warning(
-            "%s beside %s has a map_origin this module cannot read",
-            PROJECTOR_INFO_FILENAME,
-            lanelet2_path,
-        )
-        return None
+    # A bool, a NaN, an infinity or text used to be read by float(): true as
+    # latitude 1, a NaN as a map that projects to NaN everywhere (#3311).
+    values = {**origin}
+    if values.get("altitude") is None:
+        values["altitude"] = 0.0
+    coordinates: list[float] = []
+    for name, bound in (("latitude", 90.0), ("longitude", 180.0), ("altitude", None)):
+        if name not in values:
+            raise ValueError(f"{info_path}: map_origin.{name} is missing")
+        try:
+            value = finite_number_setting(f"map_origin.{name}", values[name])
+        except ValueError as exc:
+            raise ValueError(f"{info_path}: {exc}") from None
+        if bound is not None and not -bound <= value <= bound:
+            raise ValueError(
+                f"{info_path}: map_origin.{name} must be within "
+                f"[{-bound:g}, {bound:g}], got {value!r}"
+            )
+        coordinates.append(value)
+    return coordinates[0], coordinates[1], coordinates[2]
 
 
 #: A number in a PROJ string, as one regex group: an optional sign, digits
@@ -425,7 +451,9 @@ def map_origin(
     them differently puts the vehicle somewhere the sweep never looked.
 
     Raises:
-        ValueError: If a given OpenDRIVE file lacks a valid ``geoReference``.
+        ValueError: If a given OpenDRIVE file lacks a valid ``geoReference``,
+            or the descriptor names an origin that is not one
+            (:func:`read_map_origin`, #3311).
     """
     stated = read_map_origin(lanelet2_path)
     if stated is not None:
