@@ -2755,6 +2755,24 @@ def test_a_vehicle_stopping_at_its_goal_is_driven_on_from_where_it_is() -> None:
     assert [(x, y) for x, y, _z in points] == pytest.approx(expected)
 
 
+def test_a_long_route_s_last_long_spans_are_driven_on_from_where_it_is() -> None:
+    """Waypoints every 2 m for 260 m, then 10 m apart to the goal at 300 m:
+    the spans near the goal, long past 30 m along, are projected where they
+    lie, not near the route's start, so a vehicle 285 m along is driven on
+    ahead of it (#3325)."""
+    from autoware_carla_scenario.actions import routing as routing_module
+    from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
+
+    xs = [float(x) for x in range(0, 301, 2)]
+    lanes = ResolvedTrajectory(xs, [0.0] * len(xs), [0.0] * len(xs), [None] * len(xs))
+    marks = [float(x) for x in range(0, 261, 2)] + [270.0, 280.0, 290.0, 300.0]
+    n = len(marks)
+    written = ResolvedTrajectory(marks, [0.0] * n, [0.0] * n, [None] * n)
+    points = routing_module._finish_points(written, lanes, 285.0, 0.0)
+    expected = [(float(x), 0.0) for x in range(287, 300, 2)]
+    assert [(x, y) for x, y, _z in points] == pytest.approx(expected)
+
+
 def test_a_spawn_at_speed_keeps_its_place_behind_one_driving_away(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

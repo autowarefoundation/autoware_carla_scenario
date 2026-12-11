@@ -130,7 +130,8 @@ def _finish_points(
     # Every point it resolved to, the ones following its lanes included.
     marks = [written.point_distance(i) for i in range(len(written.xs))]
     along = here + _FINISH_STEP_M
-    # Where along its lanes each waypoint lies, found once from their start.
+    # Where along its lanes each waypoint lies, walked once from the lanes'
+    # start.
     on_lanes: list[float] = []
     if planned is not None:
         on_lanes = _along_path(planned, written)
