@@ -14,13 +14,6 @@ from stl_driver.perception import lateral_offset_m, velocity_limit_mps
 from tests.fake_world import FakeWorld
 from tests.test_closed_loop import shared_policy
 
-#: The two request fields arrived in carla_driver_interface 2.7; an older one
-#: has nowhere to carry them (and the policy reads neither).
-needs_request_fields = pytest.mark.skipif(
-    "velocity_limit_mps" not in CarlaRendererData.DESCRIPTOR.fields_by_name,
-    reason="carla_driver_interface < 2.7: no velocity_limit_mps / lateral_offset_m",
-)
-
 
 def test_a_velocity_limit_replaces_the_cruise_speed_and_the_posted_limit():
     config = STLDriverConfig()
@@ -54,7 +47,6 @@ def test_the_paced_progress_target_holds_the_speed_and_ramps_from_rest():
     assert slowing < limits.pace_fraction * 10.0 * duration
 
 
-@needs_request_fields
 def test_the_requests_are_read_by_presence():
     data = CarlaRendererData()
     assert velocity_limit_mps(None) is None
@@ -94,7 +86,6 @@ def _straight(length_m: float = 1500.0) -> np.ndarray:
 
 
 @pytest.mark.slow
-@needs_request_fields
 def test_it_drives_to_a_velocity_limit_above_its_cruise_and_holds_it():
     world = _Requesting(_straight(), speed_limit_mps=8.33, horizon_m=200.0, velocity_limit=19.44)
     rollout = world.run(shared_policy(), 150)
@@ -104,7 +95,6 @@ def test_it_drives_to_a_velocity_limit_above_its_cruise_and_holds_it():
 
 
 @pytest.mark.slow
-@needs_request_fields
 def test_it_drives_the_lateral_offset_asked_for():
     world = _Requesting(
         _straight(), speed_limit_mps=8.33, horizon_m=200.0, velocity_limit=10.0, offset=1.5

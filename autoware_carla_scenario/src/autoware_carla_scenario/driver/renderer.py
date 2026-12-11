@@ -192,17 +192,10 @@ class RendererDataBuilder:
         if t4_scene:
             data.t4_scene = t4_scene
         # The scenario's requests, which are not ground truth: sent even when
-        # collecting that failed -- by a carla_driver_interface that has the
-        # fields (2.7 on); an older one has nowhere to put them.
-        descriptor = data.DESCRIPTOR
-        fields = descriptor.fields_by_name if descriptor is not None else {}
-        requests = {
-            "velocity_limit_mps": velocity_limit_mps,
-            "lateral_offset_m": lateral_offset_m or None,
-        }
-        for name, value in requests.items():
-            if value is not None and name in fields:
-                setattr(data, name, float(value))
+        # collecting that failed.
+        if velocity_limit_mps is not None:
+            data.velocity_limit_mps = float(velocity_limit_mps)
+        data.lateral_offset_m = float(lateral_offset_m)
         return data.SerializeToString()
 
     def _build(

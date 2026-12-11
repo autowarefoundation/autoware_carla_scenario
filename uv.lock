@@ -398,7 +398,7 @@ requires-dist = [
     { name = "autoware-carla-scenario-rerun", marker = "extra == 'rerun-lidar'", specifier = ">=0.3,<0.4" },
     { name = "autoware-carla-scenario-rerun", extras = ["viewer"], marker = "extra == 'viewer'", specifier = ">=0.3,<0.4" },
     { name = "autoware-carla-scenario-t4", marker = "extra == 't4'", specifier = ">=0.1,<0.2" },
-    { name = "carla-driver-interface", specifier = ">=2.6.0,<3" },
+    { name = "carla-driver-interface", specifier = ">=2.7.0,<3" },
     { name = "carla-pack-registry", marker = "extra == 'pack'", specifier = ">=0.5,<0.6" },
     { name = "cyclonedds", marker = "python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ros2'", specifier = ">=11.0.1" },
     { name = "eclipse-sumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
@@ -640,7 +640,7 @@ wheels = [
 
 [[package]]
 name = "carla-driver-interface"
-version = "2.6.0"
+version = "2.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio" },
@@ -653,9 +653,9 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/55/48/9697f32c5e779ea0a78174d2fc88be0b8aec8f1420041b49e07ce2e95284/carla_driver_interface-2.6.0.tar.gz", hash = "sha256:426164e58bf98b70483a8016abec98dd81759ad6f277f63166e0689d45fe6bf9", size = 88169, upload-time = "2026-11-30T10:08:28.559Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e5/4f/7bdb1de07460109511c3507571bac41559eeb81adbdc5e81473eaea2ed24/carla_driver_interface-2.7.0.tar.gz", hash = "sha256:5ede91fc5416d32f1b230105e76ac3c792dd9aeb395b7ca64b553b509c7af1fb", size = 88323, upload-time = "2026-12-11T23:49:58.577Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/bd/1985e4b90c4deae48290d7b8be28aa027b8112d92c98f7f95ed4f7a963d6/carla_driver_interface-2.6.0-py3-none-any.whl", hash = "sha256:0b75f448a38d38d5f764290f28201e33b5b43040f2bf03e35338bc27894f0811", size = 96613, upload-time = "2026-11-30T10:08:27.315Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/4e/796c4df4354437dc82284f34fc7c2824f9541b643263f4356c278b71975f/carla_driver_interface-2.7.0-py3-none-any.whl", hash = "sha256:20cb4d68a43fdf088f6cd9799a982fa3c0ba8e8c09b237c2e0654e45d288fda8", size = 96775, upload-time = "2026-12-11T23:49:57.455Z" },
 ]
 
 [[package]]

@@ -578,7 +578,7 @@ CarlaDriverEntity(config, client=MyFakeDriverClient(config))
 ## CARLA ground truth
 
 A driver ego is not steered by the scenario's cards, but two of them reach its
-policy as requests in the payload below (carla_driver_interface 2.7 on): a
+policy as requests in the payload below: a
 `set_speed` card on the ego sets `velocity_limit_mps`, and a `lane_change` card
 moves `lateral_offset_m`. The policy decides what to make of them -- stl_driver
 drives to the limit and follows the route shifted by the offset, still keeping
