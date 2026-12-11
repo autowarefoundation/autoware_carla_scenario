@@ -103,7 +103,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -593,27 +593,40 @@ def _scrubbed_config_yaml(text: str) -> str:
 
 def _redact_urls_in(node: object) -> None:
     """Redact, in place, the credentials of every URL in the strings of
-    *node*, a YAML document, however they are written
-    (:func:`~.maps.source.redacted_url_in_any_form`); each container once,
-    for a document whose aliases make it hold itself."""
+    *node*, a YAML document as :func:`yaml.safe_load` builds it, however
+    they are written (:func:`~.maps.source.redacted_url_in_any_form`):
+    every string the dump writes, a key, a ``!!set`` member and an
+    ``!!omap`` or ``!!pairs`` entry too.  Its other scalars write no text
+    of their own (numbers, dates, ``!!binary`` in base64).  Each container
+    once, as an alias reaches it, so that one that holds itself ends."""
     seen: set[int] = set()
     todo = [node]
+
+    def redacted(value: object) -> object:
+        if isinstance(value, str):
+            return redacted_url_in_any_form(value)
+        if isinstance(value, tuple):  # an !!omap or !!pairs entry
+            return tuple(redacted(item) for item in value)
+        todo.append(value)
+        return value
+
     while todo:
         current = todo.pop()
         if id(current) in seen:
             continue
         seen.add(id(current))
         if isinstance(current, dict):
-            items: Iterable[tuple[Any, Any]] = list(current.items())
+            items = list(current.items())
+            current.clear()  # each key anew, in order; one that redacts as
+            for key, value in items:  # another's takes its place
+                current[redacted(key)] = redacted(value)
         elif isinstance(current, list):
-            items = list(enumerate(current))
-        else:
-            continue
-        for key, value in items:
-            if isinstance(value, str):
-                current[key] = redacted_url_in_any_form(value)
-            else:
-                todo.append(value)
+            for index, value in enumerate(current):
+                current[index] = redacted(value)
+        elif isinstance(current, set):
+            members = list(current)
+            current.clear()
+            current.update(redacted(member) for member in members)
 
 
 #: A ``name: value`` line of YAML, the value on the line.

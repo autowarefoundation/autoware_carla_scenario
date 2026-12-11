@@ -336,8 +336,9 @@ first alone (#3088):
 - Only when the scrub changes `config.yaml` is it written anew, and YAML
   may then escape a line break or break a line somewhere else than the
   config did, so that an authority ends elsewhere. Before it is written,
-  the credentials of the URLs in its strings are redacted as any such
-  form reads them: every `://` starts an authority, which no line break
+  the credentials of the URLs in every string it writes -- a value, a key,
+  a `!!set` member, an `!!omap` entry -- are redacted as any such form
+  reads them: every `://` starts an authority, which no line break
   or tab ends, and all of its userinfo goes but a user name a shorter
   authority keeps too. A config the scrub leaves alone is sent as it is.
 

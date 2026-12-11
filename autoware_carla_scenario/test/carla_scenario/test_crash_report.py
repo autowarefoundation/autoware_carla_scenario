@@ -3182,6 +3182,39 @@ def test_a_url_inside_another_s_authority_is_redacted_wherever_yaml_folds(
     assert "GLUEDVALUE" not in sent and "SEKRET99" not in sent, sent
 
 
+_LONG_KEY = "m" * 60 + " https://u:SEKRET99\tSEKRET98@host/" + "p" * 80
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        # A key with a line break: written anew as `? '...'`, the break real.
+        '  "https://u:\\nSEKRET99@host/": 1',
+        # A key with U+2028, which YAML escapes as `\L`.
+        '  "https://u:\\LSEKRET99@host/": 1',
+        # A key longer than 128 characters, broken after its `\t`.
+        f"  {json.dumps(_LONG_KEY)}: 1",
+        # A key of a nested mapping.
+        '  inner:\n    "https://u:\\nSEKRET99@host/": {a: 1}',
+        # A member of a set.
+        '  !!set {"https://u:\\nSEKRET99@host/": null}',
+        # An entry of an ordered mapping.
+        '  !!omap [{"https://u:\\nSEKRET99@host/": 1}]',
+    ],
+)
+def test_a_config_written_anew_has_the_urls_of_its_keys_redacted(mapping: str) -> None:
+    """Every string the dump writes has its URLs' credentials redacted as
+    any form reads them: a key, a set member and an ordered entry too
+    (#3088)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    # The glued pass alone changes the config: it is written anew.
+    config = f'note: "\\xe9auth=x"\nmirrors:\n{mapping}\n'
+    assert "SEKRET99" not in redacted_url(config)
+    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
+    assert "auth=[Filtered]" in sent and "SEKRET9" not in sent, sent
+
+
 @pytest.mark.parametrize(
     ("text", "sent"),
     [
