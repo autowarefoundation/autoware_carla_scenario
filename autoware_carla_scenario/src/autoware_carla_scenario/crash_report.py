@@ -362,7 +362,8 @@ def _literal_value(text: str) -> str | bytes | bytearray | None:
 
     Quietly: the parser's warning for an invalid escape (``'C:\\data'``, a
     ``SyntaxWarning``, a ``DeprecationWarning`` before Python 3.12) is not
-    shown, nor turned into an error where warnings are (#3105)."""
+    shown (#3105).  Such a text is never a ``repr()``, so the result is the
+    same either way."""
     if len(text) > _LITERAL_LIMIT or not text.endswith(("'", '"', ")")):
         return None
     try:
@@ -459,7 +460,7 @@ def _scrub_decoded_literal(
     closer: str,
     value: str | bytes | bytearray | None,
     cut: bool,
-    last: bool = True,
+    last: bool,
 ) -> str:
     """:func:`_scrub_literal` of *text* read back already
     (:func:`_decoded_literal`) to *value*, cut short if *cut*: so that it is
