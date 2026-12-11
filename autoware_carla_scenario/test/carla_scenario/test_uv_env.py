@@ -11,9 +11,11 @@ uninstalled everything else in it.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,7 @@ _KEPT = {
     "UV_OFFLINE": "1",
     "UV_PYTHON": "3.10",
     "UV_PYTHON_DOWNLOADS": "never",
+    "UV_SYSTEM_CERTS": "1",
     "UV_NATIVE_TLS": "1",
     "HTTPS_PROXY": "http://proxy.invalid:3128",
     "PATH": "/usr/bin",
@@ -56,13 +59,18 @@ def test_the_dropped_variables_are_the_ones_that_redirect_uv() -> None:
         "VIRTUAL_ENV",
         "UV_PROJECT_ENVIRONMENT",
         "UV_PROJECT",
-        "UV_ACTIVE",
         "UV_NO_PROJECT",
         "UV_FROZEN",
         "UV_LOCKED",
         "UV_NO_SYNC",
+        "UV_NO_DEV",
+        "UV_NO_DEFAULT_GROUPS",
+        "UV_NO_GROUP",
+        "UV_ENV_FILE",
     ):
         assert name in UV_PROJECT_ENV_VARS
+    # Not a uv variable (uv 0.11 has no environment variable for --active).
+    assert "UV_ACTIVE" not in UV_PROJECT_ENV_VARS
     assert not UV_PROJECT_ENV_VARS & _KEPT.keys()
 
 
@@ -114,6 +122,26 @@ def test_the_commonroad_worker_starts_without_them(
     _assert_scrubbed(call["env"])
 
 
+#: A wheel uv installs offline: the exported package's dev group's stand-in
+#: for pytest.
+_DEV_WHEEL = "devmark-1.0-py3-none-any.whl"
+
+
+def _write_dev_wheel(path: Path) -> None:
+    with zipfile.ZipFile(path, "w") as wheel:
+        wheel.writestr("devmark/__init__.py", "")
+        wheel.writestr(
+            "devmark-1.0.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: devmark\nVersion: 1.0\n",
+        )
+        wheel.writestr(
+            "devmark-1.0.dist-info/WHEEL",
+            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\n"
+            "Tag: py3-none-any\n",
+        )
+        wheel.writestr("devmark-1.0.dist-info/RECORD", "")
+
+
 def _site_packages(venv: Path) -> Path:
     (found,) = venv.glob("lib/python3*/site-packages")
     return found
@@ -126,11 +154,17 @@ def test_an_export_sync_leaves_the_callers_environment_alone(
     """The issue's reproduction, with real uv and offline: a caller's
     environment holding a marker distribution, named by
     ``UV_PROJECT_ENVIRONMENT``, keeps it through ``uv lock`` and
-    ``uv sync --locked`` on a package, which syncs its own ``.venv``."""
+    ``uv sync --locked`` on a package, which syncs its own ``.venv``; and
+    the package's ``uv run --locked`` gets its dev group, and none of the
+    caller's ``.env``, whatever groups the caller left out."""
+    # Hermetic: no uv setting of the machine's (UV_PYTHON, a config file,
+    # an index, ...) reaches uv, only these.
+    for name in [n for n in os.environ if n.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
     monkeypatch.setenv("UV_OFFLINE", "1")
     monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.delenv("UV_NO_CACHE", raising=False)
     editor = tmp_path / "editor"
     created = uv_tool.run_uv(
         tmp_path, "venv", str(editor), "--python", sys.executable, timeout=120
@@ -151,12 +185,21 @@ def test_an_export_sync_leaves_the_callers_environment_alone(
     )
     package = tmp_path / "pkg"
     package.mkdir()
+    _write_dev_wheel(tmp_path / _DEV_WHEEL)
     (package / "pyproject.toml").write_text(
         '[project]\nname = "pkg"\nversion = "0.1"\nrequires-python = ">=3.10"\n'
-        "dependencies = []\n\n[tool.uv]\npackage = false\n"
+        'dependencies = []\n\n[dependency-groups]\ndev = ["devmark"]\n\n'
+        "[tool.uv]\npackage = false\n\n[tool.uv.sources]\n"
+        f'devmark = {{ path = "{(tmp_path / _DEV_WHEEL).as_posix()}" }}\n'
     )
+    caller_dotenv = tmp_path / "caller.env"
+    caller_dotenv.write_text("CALLER_DOTENV=leaked\n")
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(editor))
     monkeypatch.setenv("VIRTUAL_ENV", str(editor))
+    monkeypatch.setenv("UV_NO_DEV", "1")
+    monkeypatch.setenv("UV_NO_DEFAULT_GROUPS", "1")
+    monkeypatch.setenv("UV_NO_GROUP", "dev")
+    monkeypatch.setenv("UV_ENV_FILE", str(caller_dotenv))
 
     locked = uv_tool.run_uv(package, "lock", timeout=120)
     assert locked.returncode == 0, locked.stderr
@@ -165,3 +208,16 @@ def test_an_export_sync_leaves_the_callers_environment_alone(
 
     assert marker.is_dir(), synced.stderr
     assert (package / ".venv").is_dir(), synced.stderr
+
+    ran = uv_tool.run_uv(
+        package,
+        "run",
+        "--locked",
+        "python",
+        "-c",
+        "import os, devmark; print(os.environ.get('CALLER_DOTENV'))",
+        timeout=120,
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.strip() == "None", ran.stdout
+    assert marker.is_dir(), ran.stderr

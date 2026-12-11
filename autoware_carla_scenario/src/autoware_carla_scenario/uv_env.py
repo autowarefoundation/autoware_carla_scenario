@@ -24,23 +24,23 @@ from typing import Mapping, Optional
 
 __all__ = ["UV_PROJECT_ENV_VARS", "uv_child_environment"]
 
-#: Variables that redirect uv to another project or environment, or change
-#: what it does with the lock, and so must not reach a ``uv`` started on a
-#: different project.  Everything else -- the index URLs and credentials, the
+#: Variables that redirect uv to another project or environment, change what
+#: it does with the lock, strip groups from the project's sync, or load the
+#: caller's ``.env``, and so must not reach a ``uv`` started on a different
+#: project.  (Names checked against uv 0.11's ``uv sync --help`` and
+#: ``uv run --help``.)  Everything else -- the index URLs and credentials, the
 #: cache, offline mode, the Python uv may use or download, TLS, proxies, the
 #: user's uv config file -- is the user's choice for every project and is kept.
 UV_PROJECT_ENV_VARS = frozenset(
     {
         # The active virtual environment: `uv pip` installs into it, and
         # `uv run`/`uv sync` warn about it or, with `--active`, use it instead
-        # of the project's own `.venv`.
+        # of the project's own `.venv` (`--active` has no variable).
         "VIRTUAL_ENV",
         # Where the project's environment lives: uv syncs *that* directory
         # (here, the caller's environment) to the child project's lock and
         # uninstalls everything the lock does not name (#3351).
         "UV_PROJECT_ENVIRONMENT",
-        # `--active`: prefer the active environment over the project's own.
-        "UV_ACTIVE",
         # `--project`: the caller's project, not the one the child is run in.
         "UV_PROJECT",
         # `--directory`: uv changes into the caller's directory before it
@@ -49,7 +49,8 @@ UV_PROJECT_ENV_VARS = frozenset(
         # `--no-project`: `uv run` ignores the child's project and runs in
         # whatever environment it finds.
         "UV_NO_PROJECT",
-        # `--isolated`: likewise ignores the project (or the environment).
+        # `--isolated`: `uv run` runs in a throwaway environment instead of
+        # the child project's synced one.
         "UV_ISOLATED",
         # `--no-sync`: `uv run` skips the sync, so it runs against an
         # environment the lock was never applied to (an export's tests).
@@ -65,6 +66,15 @@ UV_PROJECT_ENV_VARS = frozenset(
         # export writes resolves differently from the package it ships with.
         "UV_NO_SOURCES",
         "UV_NO_SOURCES_PACKAGE",
+        # `--no-dev`: the sync leaves out the `dev` group, where an exported
+        # package keeps pytest, so its `uv run --locked pytest` fails.
+        "UV_NO_DEV",
+        # `--no-default-groups`: likewise leaves out the default groups (`dev`).
+        "UV_NO_DEFAULT_GROUPS",
+        # `--no-group`: likewise leaves out the groups the caller named.
+        "UV_NO_GROUP",
+        # `--env-file`: `uv run` loads the caller's `.env` into the child.
+        "UV_ENV_FILE",
     }
 )
 
