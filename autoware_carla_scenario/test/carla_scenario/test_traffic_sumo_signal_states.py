@@ -351,6 +351,75 @@ def test_a_program_of_no_duration_stays_in_its_phase() -> None:
     assert program_state([("Gr", 0.0), ("rG", 5.0)], 0, 0.0, 2.0) == "rG"
 
 
+def test_a_whole_cycle_on_shows_the_next_phase_again() -> None:
+    """``32.8 - 2.8`` is a hair short of 30 s: the boundary is still one, and
+    the program shows the phase after the one it was read in, not the last
+    phase a step longer (#3333)."""
+    program = [("GG", 30.0), ("rr", 30.0)]
+    assert program_state(program, 0, 3.0, 33.0) == "GG"
+    assert program_state(program, 0, 2.8, 32.8) == "GG"
+    assert program_state(program, 0, 2.8, 62.8) == "rr"
+    assert program_state(program, 0, 2.8, 2.8) == "rr"
+
+
+def _program_state_millis(
+    phases: list[tuple[str, float]], phase: int, ends_at: float, now: float
+) -> str:
+    """What :func:`program_state` must show, on SUMO's clock: whole
+    milliseconds, so no boundary is a float's rounding off."""
+    millis = [round(duration * 1000) for _state, duration in phases]
+    end, at = round(ends_at * 1000), round(now * 1000)
+    if at < end or sum(millis) <= 0:
+        return phases[phase][0]
+    over = (at - end) % sum(millis)
+    index = phase
+    while True:
+        index = (index + 1) % len(phases)
+        if over < millis[index]:
+            return phases[index][0]
+        over -= millis[index]
+
+
+@pytest.mark.parametrize(
+    "phases",
+    [
+        [("GGrr", 12.0), ("yyrr", 3.0), ("rrGG", 12.0), ("rryy", 3.0)],
+        [("GGrr", 20.5), ("yyrr", 3.5), ("rrrr", 0.0), ("rrGG", 20.0), ("rryy", 3.5)],
+        [("Gr", 30.0), ("rG", 30.0)],
+        [("Grr", 40.25), ("rGr", 27.0), ("rrG", 32.75)],
+    ],
+)
+def test_the_program_steps_on_sumos_millisecond_clock(
+    phases: list[tuple[str, float]],
+) -> None:
+    """On a 0.05 s grid of the times a program was read at and is shown at
+    -- every phase boundary over a few cycles, and a step either side of it
+    -- the program shows what whole milliseconds say (#3333)."""
+    cycle_ms = sum(round(duration * 1000) for _state, duration in phases)
+    starts_ms = [0]
+    for _state, duration in phases:
+        starts_ms.append(starts_ms[-1] + round(duration * 1000))
+    wrong = []
+    for phase in range(len(phases)):
+        for end_step in range(0, 200):
+            ends_at = round(end_step * 0.05, 2)
+            end_ms = end_step * 50
+            # The boundaries after the phase read in, relative to its end.
+            offsets = sorted(
+                {(start - starts_ms[phase + 1]) % cycle_ms for start in starts_ms[:-1]}
+            )
+            for cycles in range(4):
+                for offset in offsets:
+                    for delta in (-50, 0, 50):
+                        at_ms = end_ms + cycles * cycle_ms + offset + delta
+                        now = round(at_ms / 1000, 2)
+                        expected = _program_state_millis(phases, phase, ends_at, now)
+                        shown = program_state(phases, phase, ends_at, now)
+                        if shown != expected:
+                            wrong.append((phase, ends_at, now, shown, expected))
+    assert not wrong, f"{len(wrong)} wrong, e.g. {wrong[:5]}"
+
+
 def test_own_states_reach_only_the_links_carla_leaves() -> None:
     """A CARLA light's link takes its state (``Unknown`` keeps the current
     one); a ride and a crossing are set from the vehicle links as before;
