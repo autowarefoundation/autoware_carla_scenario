@@ -18,8 +18,10 @@ difference of its own.  A pair is compared on
 
 The log's numbers are rounded to 3 decimals, so the default tolerances
 (0.5 mm, 0.5 mm/s, half a tick: half the log's resolution, as a 1 mm step can
-come out a hair under 1e-3 in floating point, #3357) report every change
-mini-carla makes.
+come out a hair under 1e-3 in floating point, #3357) report every change of a
+position, or of a speed, in the log.  Speed is compared as a magnitude, so a
+change in one velocity component moves it by less (or not at all); yaw is not
+compared.
 """
 
 from __future__ import annotations

@@ -371,9 +371,10 @@ def test_the_default_tolerances_report_a_one_unit_change(
     tmp_path: Path, before: dict[str, Any], after: dict[str, Any]
 ) -> None:
     """The log rounds to 3 decimals: the defaults report its smallest change."""
-    xs_before, xs_after = before.pop("xs"), after.pop("xs")
-    base = load_runs(_multirun(tmp_path / "a", {1: xs_before}, **before))
-    candidate = load_runs(_multirun(tmp_path / "b", {1: xs_after}, **after))
+    rest_before = {k: v for k, v in before.items() if k != "xs"}
+    rest_after = {k: v for k, v in after.items() if k != "xs"}
+    base = load_runs(_multirun(tmp_path / "a", {1: before["xs"]}, **rest_before))
+    candidate = load_runs(_multirun(tmp_path / "b", {1: after["xs"]}, **rest_after))
     (case,) = compare_runs(base, candidate).cases
     assert [d.kind for d in case.differences] == ["trajectory"]
     # An explicit tolerance keeps its meaning: a change of it is not reported.
