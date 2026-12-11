@@ -154,8 +154,9 @@ same seed, the same drivers. A value out of
 its bounds, or a negative `std`, is refused by its full key and shown as
 written: `traffic.bicycles.min_gap_m.mean must be within [0, inf] (got '-1')`.
 
-With the backend selected by its group, `traffic=sumo`, a scenario's YAML sets them as (the main config lists `_self_` first, so
-the traffic group would override them there):
+With the backend selected by its group, `traffic=sumo`, a scenario's YAML
+sets them as (not the main config, which lists `_self_` first, so the
+traffic group would override them there):
 
 ```yaml
 traffic:

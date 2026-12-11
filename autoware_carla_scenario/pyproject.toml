@@ -147,7 +147,7 @@ Issues = "https://github.com/autowarefoundation/autoware_carla_scenario/issues"
 Changelog = "https://github.com/autowarefoundation/autoware_carla_scenario/releases"
 
 [project.optional-dependencies]
-# The SUMO traffic backend (`traffic.backend=sumo`): SUMO itself (the
+# The SUMO traffic backend (`traffic=sumo`): SUMO itself (the
 # simulator, netconvert and randomTrips), driven in-process through libsumo,
 # and roadgen (hakuturu583/hdmap_generator), which converts the OpenDRIVE the
 # CARLA world runs into the network netconvert builds -- with bicycles on the
