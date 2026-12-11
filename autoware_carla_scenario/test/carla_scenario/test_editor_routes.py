@@ -4716,6 +4716,36 @@ class TestTheJunctionEditor:
         phases = self._map(store, draft_id).traffic_signal_controllers[0].phases
         assert [p.name for p in phases] == ["phase_1", "third", "second"]
 
+    def test_a_larger_delta_moves_a_phase_one_step(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """Only the sign of delta counts, as for a card: a delta of 2 used to
+        swap phases 0 and 2, which are not adjacent (#3312)."""
+        self._groups(client, draft_id, "ns")
+        client.post(f"/draft/{draft_id}/signal-controller")
+        for name in ("second", "third"):
+            client.post(f"/draft/{draft_id}/signal-controller/0/phase")
+            phases = self._map(store, draft_id).traffic_signal_controllers[0].phases
+            client.post(
+                f"/draft/{draft_id}/signal-controller/0/phase/{len(phases) - 1}",
+                data={"name": name, "duration_seconds": "5", "state_ns": "red"},
+            )
+
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/0/move", data={"delta": "2"}
+        )
+
+        phases = self._map(store, draft_id).traffic_signal_controllers[0].phases
+        assert [p.name for p in phases] == ["second", "phase_1", "third"]
+
+        # And a larger negative one, one step back (#3312).
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/2/move", data={"delta": "-5"}
+        )
+
+        phases = self._map(store, draft_id).traffic_signal_controllers[0].phases
+        assert [p.name for p in phases] == ["second", "third", "phase_1"]
+
     def test_moving_past_the_end_is_a_no_op(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:

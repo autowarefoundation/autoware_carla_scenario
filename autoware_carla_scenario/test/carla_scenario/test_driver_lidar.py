@@ -1142,3 +1142,19 @@ def test_a_sweep_from_before_the_session_is_not_sent(
     monkeypatch.setattr(cde, "active_recording", lambda: None)
     (sweep,) = entity._lidar_sweeps(_pose_at(100))
     assert sweep.timestamp_us == 0
+
+
+@pytest.mark.parametrize("field", ["range_m", "weather_noise", "position_x", "yaw"])
+def test_an_integer_too_big_for_a_float_is_refused_naming_the_field(
+    field: str,
+) -> None:
+    """``float(10**400)`` raised a bare ``OverflowError``, which the driver
+    did not prefix with the entry's location either (#3307)."""
+    changes: dict[str, Any] = {field: 10**400}
+    with pytest.raises(ValueError, match=f"^LiDAR {field} must be finite"):
+        DriverLidarConfig(**changes)
+    with pytest.raises(
+        ValueError,
+        match=rf"^driver\.lidars\[0\] \('lidar_top'\): LiDAR {field} must be finite",
+    ):
+        DriverClientConfig.from_mapping({"lidars": [{field: 10**400}]})

@@ -207,7 +207,13 @@ The projector is anchored at the whole `map_origin` -- latitude, longitude
 and `altitude` -- as Autoware's `get_lanelet2_projector()` anchors it. Only
 `LocalCartesian` uses the altitude: it measures every z from it, so near an
 origin at 40 m a node's z, and the map-frame poses sent to Autoware, are its
-`ele` less 40 m. The other projections ignore it.
+`ele` less 40 m. The other projections ignore it. Each coordinate has to be
+a finite number, the latitude within [-90, 90] and the longitude within
+[-180, 180]; a quoted number (`latitude: "35.6"`) is read as that number,
+and a missing or null `altitude` is 0. A `map_origin` that breaks
+this -- `latitude: true`, `.nan`, a longitude of 200, a missing latitude --
+is refused with an error naming the file and the field, rather than replaced
+by the OpenDRIVE `geoReference`: every point on the map moves with it.
 
 The projector's origin is not what places the Lanelet2 map against CARLA,
 though: the OpenDRIVE frame starts at the `.xodr`'s `geoReference`, so that

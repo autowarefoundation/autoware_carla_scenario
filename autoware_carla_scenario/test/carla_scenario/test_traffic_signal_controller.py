@@ -1833,3 +1833,65 @@ class TestCardsOnControlledLights:
 
     def test_a_card_on_a_light_no_controller_drives_is_not(self) -> None:
         assert self._hits(self._card([4242], phase="init")) == []
+
+
+class TestRefusedNumbers:
+    """A bool, a string and an int too big for a float are no duration or
+    delay: True was taken as 1 s, the others raised a TypeError or an
+    OverflowError naming nothing (#3309)."""
+
+    @pytest.mark.parametrize(
+        ("value", "problem"),
+        [
+            (True, "a number"),
+            (False, "a number"),
+            ("5", "a number"),
+            pytest.param(10**400, "finite", id="10**400"),
+            (float("nan"), "finite"),
+            (float("inf"), "finite"),
+        ],
+    )
+    def test_a_phase_duration_that_is_no_finite_number_is_refused(
+        self, value: object, problem: str
+    ) -> None:
+        with pytest.raises(
+            ValueError, match=f"^phase duration_seconds must be {problem}"
+        ):
+            Phase("p", value, ())  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("value", "problem"),
+        [
+            (True, "a number"),
+            ("5", "a number"),
+            pytest.param(10**400, "finite", id="10**400"),
+            (float("nan"), "finite"),
+        ],
+    )
+    def test_a_delay_that_is_no_finite_number_is_refused(
+        self, value: object, problem: str
+    ) -> None:
+        with pytest.raises(ValueError, match=f"^delay_seconds must be {problem}"):
+            SignalController(
+                name="c",
+                phases=(Phase("go", 5.0, (PhaseState(_EAST, "green"),)),),
+                delay_seconds=value,  # type: ignore[arg-type]
+            )
+
+    def test_negative_numbers_are_still_refused(self) -> None:
+        with pytest.raises(ValueError, match=r"finite and not negative \(got -1\)"):
+            Phase("p", -1, ())
+        with pytest.raises(ValueError, match=r"finite and not negative \(got -1\)"):
+            SignalController(
+                name="c",
+                phases=(Phase("go", 5.0, (PhaseState(_EAST, "green"),)),),
+                delay_seconds=-1,
+            )
+
+    def test_numbers_are_stored_as_floats(self) -> None:
+        phase = Phase("p", 5, ())
+        assert phase.duration_seconds == 5.0
+        assert type(phase.duration_seconds) is float
+        controller = SignalController(name="c", phases=(phase,), delay_seconds=3)
+        assert type(controller.delay_seconds) is float
+        assert controller.delay_seconds == 3.0
