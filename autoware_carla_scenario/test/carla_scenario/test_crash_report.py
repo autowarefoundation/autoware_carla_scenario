@@ -9,6 +9,7 @@ import subprocess
 import shlex
 import sys
 import textwrap
+import warnings
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -3513,6 +3514,31 @@ def test_a_long_text_is_not_parsed_as_a_repr() -> None:
     assert crash_report._literal_value(text) is None
     long_repr = repr("x" * crash_report._LITERAL_LIMIT + " token=SEKRET y")
     assert "SEKRET" not in _scrubbed_frame_vars({"v": long_repr})["v"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "'C:\\data token=SEKRET'",
+        "b'\\d password=SEKRET'",
+        "bytearray(b'\\d token=SEKRET')",
+        "'\\d token=SEKRET",
+        "'x \\q token=SEKRET y...",
+    ],
+)
+def test_a_literal_with_an_invalid_escape_is_read_quietly(text: str) -> None:
+    """The parser warns of an invalid escape (`'C:\\data'`): a SyntaxWarning,
+    a DeprecationWarning before Python 3.12.  Reading a crash report's
+    strings back shows none, and scrubs them the same where warnings are
+    errors (#3105)."""
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        got = crash_report._scrub_string(text)
+    assert [str(w.message) for w in shown] == []
+    assert "SEKRET" not in got
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert crash_report._scrub_string(text) == got
 
 
 _SECRET_TOKEN = "Zq7SEKRET9x"
