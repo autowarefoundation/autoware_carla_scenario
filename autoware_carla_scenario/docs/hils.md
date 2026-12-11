@@ -242,7 +242,8 @@ key a mapping gives twice -- a `port` repeated under `carla`, or a device block
 copied under the same name -- which YAML would read as the last of the two,
 dropping the first without a word. Keys are compared as YAML reads them, so
 `1005` and `0x3ED` are one key. A mapping's own key still overrides one a `<<`
-merge key brings in.
+merge key brings in. Keys that a device's `options` or a sensor's `attributes`
+would read as the same text, such as `1` and `'1'`, are refused too.
 
 ```yaml
 carla: {host: sim-host, port: 2000, timeout: 10.0}

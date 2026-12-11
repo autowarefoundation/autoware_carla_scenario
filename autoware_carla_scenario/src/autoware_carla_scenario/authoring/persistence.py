@@ -90,7 +90,10 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     :class:`DuplicateKeyError` that gives both places' lines and columns: PyYAML
     would keep the last value and drop the first without a word -- a second
     ``trigger:``, or a second ``fail:`` list taking the first's conditions
-    with it.
+    with it.  Keys are compared as values, so a key repeated through an alias
+    (``{&k port: 2000, *k: 3000}``) is refused too (#3346): the alias is its
+    anchor's very node, so the error says the key was given again through an
+    alias and places it at the anchor.
 
     Writing needs no counterpart: :func:`dump_yaml` quotes a string either
     YAML 1.1 or this loader would read as something else, so what this
@@ -117,17 +120,34 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
         super().flatten_mapping(node)
 
     def _refuse_duplicate_keys(self, node: yaml.MappingNode) -> None:
-        """Raise a :class:`DuplicateKeyError` naming a key *node* gives twice."""
+        """Raise a :class:`DuplicateKeyError` naming a key *node* gives twice.
+
+        Keys are compared by value, not by node: a key given again as an
+        alias (``*k``) is the very node of its anchor (#3346), whose mark --
+        the only one the composer keeps -- is the anchor's.
+        """
         seen: dict[Any, yaml.Node] = {}
         for key_node, _ in node.value:
             if not isinstance(key_node, yaml.ScalarNode) or key_node.tag == _MERGE_TAG:
                 continue
             key = self.construct_object(key_node)
             try:
-                first = seen.setdefault(key, key_node)
+                first = seen.get(key)
             except TypeError:  # unhashable; construct_mapping says so
                 continue
-            if first is not key_node:
+            if first is None:
+                seen[key] = key_node
+            elif first is key_node:
+                raise DuplicateKeyError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r} (given again through an "
+                    f"alias of the node anchored on line {first.start_mark.line + 1}, "
+                    f"column {first.start_mark.column + 1}); a key may be "
+                    "given once",
+                    first.start_mark,
+                )
+            else:
                 raise DuplicateKeyError(
                     "while constructing a mapping",
                     node.start_mark,
