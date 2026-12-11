@@ -222,7 +222,7 @@ def program_state(
     cycle = 0.0
     for _state, duration in phases:
         cycle += max(duration, 0.0)
-    if cycle <= 0.0:
+    if cycle <= _BOUNDARY_S:
         return state
     over = max(math.fmod(now - ends_at, cycle), 0.0)
     if over > cycle - _BOUNDARY_S:
@@ -234,7 +234,7 @@ def program_state(
         if over < duration - _BOUNDARY_S:
             return state
         over -= max(duration, 0.0)
-    return state  # rounding at the cycle's end: its last phase
+    return state  # a safety net against rounding: the walk finds one
 
 
 def link_states(
