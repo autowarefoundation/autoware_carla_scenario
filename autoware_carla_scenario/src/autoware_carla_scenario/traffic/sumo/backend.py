@@ -162,7 +162,7 @@ from .mesosim import (
     stop_sumo,
 )
 from ..traffic_manager import TrafficManagerBackend
-from .config import SumoBackendConfig
+from .config import SumoBackendConfig, check_sumo_output_dir
 from .geometry import (
     Pose2D,
     box_centre_to_origin,
@@ -1045,6 +1045,12 @@ class SumoTrafficBackend(TrafficBackend):
     # Lifecycle
     # ------------------------------------------------------------------
 
+    def check_output_dir(self, output_dir: Path) -> None:
+        """Refuse *output_dir* when it holds a comma: SUMO writes its log
+        there and reads the demand generated there, and splits every file
+        option at a comma (:func:`~.config.check_sumo_output_dir`, #3366)."""
+        check_sumo_output_dir(output_dir)
+
     def prepare(self, context: TrafficContext) -> None:
         """Build the network of the world, generate demand and start SUMO."""
         self.close()
@@ -1052,6 +1058,10 @@ class SumoTrafficBackend(TrafficBackend):
         step_length, self._substeps = sumo_step(
             context.fixed_delta_seconds, self._config.step_length_s
         )
+        # And a run directory SUMO cannot use, before SUMO's tools fail on it:
+        # ScenarioQueue refuses the output directory before CARLA starts, but
+        # not a runner of one's own, nor a file stem with a comma (#3366).
+        check_sumo_output_dir(context.output_dir, context.file_stem)
         self._context = context
         self._traci = _load_traci(self._config.use_libsumo)
         # Streams of the run's seed of their own (derived_seed), not the

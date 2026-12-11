@@ -666,6 +666,11 @@ flag is for the run, which composes them from the config. A package that
 overrides a built-in name without the flag is handed no nulls, as any other
 backend registered without it.
 
+A backend that cannot write under some output directories overrides
+`check_output_dir(output_dir)` to raise a `ValueError` naming it: `ScenarioQueue`
+calls it before it starts CARLA (the built-in `sumo` backend refuses one with a
+comma); the default accepts any.
+
 Registering a name that is already taken replaces it, which is how a package
 overrides a built-in backend (`traffic_manager`, `sumo`, ...). It is still
 reported: `load_traffic_backend_plugins()` logs a warning naming the entry point
@@ -1288,8 +1293,8 @@ otherwise -- and `background_actors()` only those in CARLA;
 | --- | --- | --- |
 | `port` | `traffic_manager.port`, else 8100 | The TrafficManager's port, as `traffic_manager`'s. |
 | `mesoscopic` | `enabled: true` | `MesoscopicConfig`, as the `sumo` backend's ([below](#the-sumo-backend)), on by default here; `scenario_vehicles` is refused. |
-| `net_path` | `null` | A SUMO network of the map to use as it is, instead of converting the world's OpenDRIVE. An existing file or null: `''` or a path that is not a file is refused. |
-| `cache_dir` | `null` | Where converted networks are cached (the `sumo` backend's cache). Non-empty text or null: `''` is refused. |
+| `net_path` | `null` | A SUMO network of the map to use as it is, instead of converting the world's OpenDRIVE. An existing file or null: `''` or a path that is not a file is refused, and so is one with a comma with SUMO's mesoscopic engine (`engine: sumo`, [below](#the-sumo-backend)). |
+| `cache_dir` | `null` | Where converted networks are cached (the `sumo` backend's cache). Non-empty text or null: `''` is refused, and so is a cache directory with a comma with SUMO's mesoscopic engine (`engine: sumo`) and a null `net_path`. |
 
 **The engines.** `mesoscopic.engine: sumo` (the default) is SUMO's own
 mesoscopic simulation, a second SUMO (`--mesosim`, `segment_length_m`),
@@ -1358,7 +1363,25 @@ failing once the backend reads it. **Its text options** -- `net_path`,
 refused, naming the option, rather than read as the default. `net_path` and
 `route_path` must name existing files (`~` expanded, a relative path taken
 from the working directory), or the run is refused before CARLA starts rather
-than once each case's backend reads them. **A null
+than once each case's backend reads them. **No path SUMO is handed may hold a
+comma**: SUMO reads every file option as a comma-separated list -- even one
+naming a single file, such as `--log` or `--fcd-output`, and even quoted -- so
+it would split `.../Doe, Jane/demand.rou.xml` at the comma and open neither
+part. A `net_path` or `route_path` with a comma is refused with the other
+checks above, as is the network cache (`cache_dir`, or its default under the
+user's cache directory) when a network is to be converted into it
+(`net_path` null), all naming the option; and the run's output directory, in
+which SUMO writes its log and reads the demand generated for it, is refused by
+`ScenarioQueue` before it starts CARLA (`TrafficBackend.check_output_dir`;
+under `uv run scenario`, the Hydra run directory). A runner driven directly,
+without a queue, or a file stem with a comma, is refused when the backend
+prepares the run, before SUMO starts, naming the directory or the stem. The
+`hybrid` backend refuses its `net_path`, cache and output directory only with
+SUMO's mesoscopic engine (`mesoscopic.engine: sumo`), the one that hands them
+to a SUMO; the queue model reads the network with sumolib, which takes a
+comma. Move the file or directory, or point the
+option or `hydra.run.dir` elsewhere. `sumo_args` are handed to SUMO as they
+are written: a comma there is SUMO's own list separator. **A null
 option is its default**, as an absent one is -- `blueprint: null` is
 `vehicle.lincoln.mkz`, `tm_port: null` the TrafficManager's port -- under
 `traffic.options` and in each of its sections, for the `hybrid` backend's

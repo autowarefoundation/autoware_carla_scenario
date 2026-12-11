@@ -1052,6 +1052,42 @@ def test_a_queue_setting_a_case_would_refuse_is_refused_up_front(
         run.check_run_config(_shipped(overrides))
 
 
+@pytest.mark.parametrize(
+    ("traffic", "key"),
+    [
+        ("sumo", "net_path"),
+        ("sumo", "route_path"),
+        ("sumo", "cache_dir"),
+        ("hybrid", "net_path"),  # with mesoscopic.engine=sumo
+        ("hybrid", "cache_dir"),
+    ],
+)
+def test_a_sumo_path_with_a_comma_is_refused_up_front(
+    traffic: str, key: str, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SUMO reads every file option as a comma-separated list, so it splits
+    such a path and fails to start once CARLA is up (#3366)."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    comma = tmp_path / "Doe, Jane"
+    comma.mkdir()
+    path = comma
+    if key != "cache_dir":
+        path = comma / "file.xml"
+        path.touch()
+    overrides = [f"traffic={traffic}", f"++traffic.options.{key}='{path}'"]
+    if traffic == "hybrid":
+        # Only SUMO's mesoscopic engine hands the network to a SUMO.
+        overrides.append("++traffic.options.mesoscopic.engine=sumo")
+    with pytest.raises(
+        run.RunConfigError,
+        match=rf"traffic\.options\.{key} .*must not contain a comma .*SUMO "
+        r"reads its file options as comma-separated lists",
+    ):
+        run.check_run_config(_shipped(overrides))
+
+
 def test_an_unused_command_launcher_is_not_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
