@@ -307,6 +307,10 @@ class TestReadProjectorType:
             ("{latitude: 35.6, longitude: -180.5}", "map_origin.longitude"),
             ("{longitude: 139.7}", "map_origin.latitude"),
             ("[35.6, 139.7]", "map_origin"),
+            # Quoted text is read as a number, but a NaN is no finite one.
+            ('{latitude: "nan", longitude: 139.7}', "map_origin.latitude"),
+            # An empty mapping names an origin without its coordinates.
+            ("{}", "map_origin.latitude"),
         ],
     )
     def test_a_bad_map_origin_is_refused_naming_the_file_and_field(
@@ -323,6 +327,16 @@ class TestReadProjectorType:
         assert field in str(raised.value)
         with pytest.raises(ValueError):
             map_origin(map_path, XODR_PATH)
+
+    def test_a_quoted_map_origin_number_is_read_as_that_number(self, tmp_path):
+        # yaml-cpp, which Autoware reads the descriptor with, reads "35.6" as
+        # 35.6 too.
+        map_path = self._map_with_info(
+            tmp_path,
+            "projector_type: LocalCartesianUTM\n"
+            'map_origin: {latitude: "35.6", longitude: "139.7", altitude: "4"}\n',
+        )
+        assert _read_map_origin(map_path) == (35.6, 139.7, 4.0)
 
     @pytest.mark.parametrize("altitude", ["", "  altitude: null\n", "  altitude: ~\n"])
     def test_a_missing_or_null_altitude_is_zero(self, tmp_path, altitude):

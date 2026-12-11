@@ -203,7 +203,8 @@ def read_map_origin(lanelet2_path: Path) -> Optional[tuple[float, float, float]]
     anchored by one.
 
     Each coordinate has to be a finite number, the latitude within [-90, 90]
-    and the longitude within [-180, 180]; a missing or null ``altitude`` is 0.
+    and the longitude within [-180, 180]; a quoted number (``"35.6"``) is read
+    as that number, and a missing or null ``altitude`` is 0.
 
     Returns:
         ``(latitude, longitude, altitude)``, or ``None`` when the descriptor is
@@ -236,7 +237,9 @@ def read_map_origin(lanelet2_path: Path) -> Optional[tuple[float, float, float]]
         if name not in values:
             raise ValueError(f"{info_path}: map_origin.{name} is missing")
         try:
-            value = finite_number_setting(f"map_origin.{name}", values[name])
+            # text=True: a quoted number ("35.6") reads as that number, as
+            # yaml-cpp reads it too; "nan", "inf" and true stay refused.
+            value = finite_number_setting(f"map_origin.{name}", values[name], text=True)
         except ValueError as exc:
             raise ValueError(f"{info_path}: {exc}") from None
         if bound is not None and not -bound <= value <= bound:

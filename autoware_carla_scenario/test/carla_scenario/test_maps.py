@@ -1999,6 +1999,26 @@ class TestResolveMapPaths:
             load_sweep_map({"name": "A", "xodr_path": False}, prefix="sweep: ")
         assert str(refused.value) == "sweep: map.xodr_path must be text, got False"
 
+    def test_a_sweep_says_who_refuses_a_bad_map_origin(self, tmp_path: Path) -> None:
+        """A map_origin that is no coordinate is refused with the prefix and
+        the descriptor's name, as a map that cannot be read is (#3311)."""
+        from autoware_carla_scenario.sweeper.expand import load_sweep_map
+
+        (tmp_path / "lanelet2_map.osm").write_text(_OSM)
+        (tmp_path / "map_projector_info.yaml").write_text(
+            "projector_type: LocalCartesianUTM\n"
+            "map_origin: {latitude: .nan, longitude: 139.7}\n"
+        )
+        with pytest.raises(ValueError) as refused:
+            load_sweep_map(
+                {"lanelet2_path": str(tmp_path / "lanelet2_map.osm")},
+                prefix="sweep: ",
+            )
+        message = str(refused.value)
+        assert message.startswith("sweep: ")
+        assert "map_projector_info.yaml" in message
+        assert "map_origin.latitude" in message
+
 
 def _map_repo(path: Path) -> Path:
     """A repository holding one map at ``map/``, as many single-map repos do."""

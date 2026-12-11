@@ -4738,6 +4738,14 @@ class TestTheJunctionEditor:
         phases = self._map(store, draft_id).traffic_signal_controllers[0].phases
         assert [p.name for p in phases] == ["second", "phase_1", "third"]
 
+        # And a larger negative one, one step back (#3312).
+        client.post(
+            f"/draft/{draft_id}/signal-controller/0/phase/2/move", data={"delta": "-5"}
+        )
+
+        phases = self._map(store, draft_id).traffic_signal_controllers[0].phases
+        assert [p.name for p in phases] == ["second", "third", "phase_1"]
+
     def test_moving_past_the_end_is_a_no_op(
         self, client: TestClient, store: DraftStore, draft_id: str
     ) -> None:
