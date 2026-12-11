@@ -222,6 +222,22 @@ class TestSource:
             expected = math.floor(per_minute / 60.0 * world.time + 1e-9)
             assert len(backend.vehicles) == expected, f"t = {world.time:.2f} s"
 
+    @pytest.mark.parametrize(("per_minute", "dt"), [(90.0, 0.1), (300.0, 0.02)])
+    def test_a_summed_clock_brings_them_on_their_ticks_too(
+        self, per_minute: float, dt: float
+    ) -> None:
+        """A simulator whose clock is a running sum of its steps (#3319)."""
+        backend, world = _Backend(), _World()
+        source = TrafficSourceAction(
+            _NOT_JUNCTION, vehicles_per_minute=per_minute, min_gap_m=0.0
+        )
+        source.set_traffic_backend(backend)
+        for k in range(round(6.0 / dt) + 1):
+            source.tick(world, world.time)
+            expected = math.floor(per_minute / 60.0 * k * dt + 1e-9)
+            assert len(backend.vehicles) == expected, f"tick {k}"
+            world.time += dt
+
     def test_until_ends_the_source(self) -> None:
         """Only during the first 3 s: nothing is added once until fires."""
         backend, world = _Backend(), _World()
