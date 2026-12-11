@@ -7,6 +7,11 @@ The command is, in order:
 3. in a checkout of the repository, ``uv run --project <checkout>/commonroad_metrics
    commonroad-metrics-worker``, which builds the environment the first time.
 
+Whichever it is, it starts in :func:`worker_environment`: without the
+variables that would point a ``uv`` at the framework's own environment, which
+``uv run --project`` would otherwise sync to the worker's lock (protobuf 3,
+#3351).
+
 It needs neither ``select`` nor the worker's JSON: :mod:`.worker`, which
 starts the worker and speaks to it, re-exports it.  So are the checks of what
 a started worker answers (:func:`unknown_measures_problem`,
@@ -21,6 +26,8 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
+from ..uv_env import uv_child_environment
+
 __all__ = [
     "WORKER_ENV",
     "WORKER_SCRIPT",
@@ -28,6 +35,7 @@ __all__ = [
     "answer_problem",
     "unknown_measures_problem",
     "worker_command",
+    "worker_environment",
 ]
 
 #: The environment variable that names the command starting the worker.
@@ -92,6 +100,17 @@ def worker_command() -> list[str]:
         f"commonroad_metrics project (Python 3.10 or 3.11) and put it on the PATH, "
         f"or name the command in ${WORKER_ENV}"
     )
+
+
+def worker_environment() -> dict[str, str]:
+    """The environment the worker starts in: this process's, without the
+    variables (:data:`~autoware_carla_scenario.uv_env.UV_PROJECT_ENV_VARS`)
+    that would have a ``uv`` in its command -- the checkout's ``uv run
+    --project``, or one a configured command runs -- act on the framework's
+    environment instead of ``commonroad_metrics``'s own.  The worker never
+    runs in the framework's environment, so they are dropped whatever the
+    command."""
+    return uv_child_environment()
 
 
 #: The error the worker gives a measure it does not know.
