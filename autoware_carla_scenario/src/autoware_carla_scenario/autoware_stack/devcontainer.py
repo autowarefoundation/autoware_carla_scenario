@@ -261,7 +261,7 @@ def read_devcontainer(
             f"autowarefoundation/autoware; dev containers it has: {available or 'none'}."
         )
     try:
-        text = config_path.read_text()
+        text = config_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise DevContainerError(f"Could not read {config_path}: {exc}") from exc
     try:
@@ -320,7 +320,9 @@ def read_devcontainer(
             # text "yes", not True (#2736); and no base 60: `A: 1:30` is the
             # text "1:30", not 90 (#3254).
             document = (
-                yaml.load(compose_path.read_text(), Loader=_ComposeLoader)  # noqa: S506 - a SafeLoader
+                yaml.load(
+                    compose_path.read_text(encoding="utf-8"), Loader=_ComposeLoader
+                )  # noqa: S506 - a SafeLoader
                 or {}
             )
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:

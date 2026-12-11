@@ -983,7 +983,7 @@ class CarlaServerManager:
             # Quoted, not pointed to: stop() removes the file with the maps.
             mini_log_path: Path = mini_log
             try:
-                text = mini_log_path.read_text(errors="replace")
+                text = mini_log_path.read_text(encoding="utf-8", errors="replace")
                 tail = text.strip().splitlines()[-20:]
             except OSError:
                 return ""
