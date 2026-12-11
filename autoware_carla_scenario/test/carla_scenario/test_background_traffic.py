@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 import typesafe_carla.carla as carla
 import pytest
+import yaml
 
 from autoware_carla_scenario import (
     BaseCondition,
@@ -919,6 +920,87 @@ class TestConstraintsFromText:
             match=rf"^constraints\[0\]: A constraint must be a mapping .*got {shown}$",
         ):
             background_traffic.constraints_from_text(text)
+
+    def test_numbers_are_read_as_the_document_reads_them(self) -> None:
+        """#3344: YAML 1.2's numbers, as the rest of the document is read --
+        not YAML 1.1's, where 0123 is octal 83 and 1e1 a string."""
+        assert background_traffic.constraints_from_text(
+            "[{type: in_set, values: [0123, 0456]}]"
+        ) == [{"type": "in_set", "values": [123, 456]}]
+        assert background_traffic.constraints_from_text(
+            "[{type: lanelet_length, rule: greater_than_or_equal, value: 1e1}]"
+        ) == [
+            {"type": "lanelet_length", "rule": "greater_than_or_equal", "value": 10.0}
+        ]
+
+    def test_a_repeated_key_is_refused(self) -> None:
+        """#3344: not read as its last value, as the document refuses it."""
+        with pytest.raises(yaml.YAMLError, match="duplicate key 'value'"):
+            background_traffic.constraints_from_text(
+                "[{type: has_adjacent, value: left, value: right}]"
+            )
+
+    @pytest.mark.parametrize(
+        ("word", "flag"), [("yes", True), ("on", True), ("no", False), ("off", False)]
+    )
+    def test_a_bool_field_takes_yes_no_on_off(self, word: str, flag: bool) -> None:
+        """#3344: as a document's bool field does, at any depth -- the text's
+        YAML 1.2 booleans keep the word as text."""
+        leaf = {"type": "has_adjacent", "value": "left", "include_forks": flag}
+        text = f"[{{type: has_adjacent, value: left, include_forks: {word}}}]"
+        assert background_traffic.constraints_from_text(text) == [leaf]
+        text = (
+            "- type: not\n  constraint:\n    type: has_adjacent\n"
+            f"    value: left\n    include_forks: {word}\n"
+        )
+        assert background_traffic.constraints_from_text(text) == [
+            {"type": "not", "constraint": leaf}
+        ]
+
+    @pytest.mark.parametrize("type_id", ["and", "or", "previous_of", "following_of"])
+    def test_a_bool_field_is_read_inside_a_composite(self, type_id: str) -> None:
+        """#3344: the walk goes into a ``constraints`` list as into a
+        ``not``'s ``constraint``."""
+        text = (
+            f"- type: {type_id}\n  constraints:\n    - type: has_adjacent\n"
+            "      value: left\n      include_forks: yes\n"
+        )
+        assert background_traffic.constraints_from_text(text) == [
+            {
+                "type": type_id,
+                "constraints": [
+                    {"type": "has_adjacent", "value": "left", "include_forks": True}
+                ],
+            }
+        ]
+
+    @pytest.mark.parametrize(("word", "flag"), [("Yes", True), ("OFF", False)])
+    def test_a_bool_field_takes_a_capitalised_word(self, word: str, flag: bool) -> None:
+        text = f"[{{type: has_adjacent, value: left, include_forks: {word}}}]"
+        (constraint,) = background_traffic.constraints_from_text(text)
+        assert constraint["include_forks"] is flag
+
+    def test_a_self_referencing_alias_is_refused_as_no_constraint(self) -> None:
+        """A list holding itself is refused as an item that is no mapping, as
+        it was before #3344 -- the bool walk does not recurse into it."""
+        with pytest.raises(
+            ValueError, match=r"^constraints\[0\]: A constraint must be a mapping"
+        ):
+            background_traffic.constraints_from_text("- &a [*a]\n")
+
+    def test_a_word_in_a_bool_field_that_spells_neither_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="include_forks must be true or false"):
+            background_traffic.constraints_from_text(
+                "[{type: has_adjacent, value: left, include_forks: maybe}]"
+            )
+
+    def test_a_word_in_a_text_field_stays_text(self) -> None:
+        """Only the spec's bool fields are read as bools: has_adjacent's side
+        is no flag, so its ``on`` is refused as a side, not read as True."""
+        with pytest.raises(ValueError, match="'on'"):
+            background_traffic.constraints_from_text(
+                "[{type: has_adjacent, value: on}]"
+            )
 
     @pytest.mark.parametrize("type_id", ["traffic_source", "traffic_sink"])
     def test_the_editor_defaults_are_valid_constraints(self, type_id: str) -> None:
