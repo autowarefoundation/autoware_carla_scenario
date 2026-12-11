@@ -224,3 +224,27 @@ def test_the_epoch_comes_from_the_environment(venv: Path, tmp_path: Path) -> Non
 
     site = export / "carla" / "lib" / "python3.10" / "site-packages"
     assert (site / "carla" / "__init__.py").lstat().st_mtime == 1_000_000_000
+
+
+def test_relative_paths_ignore_an_exported_cdpath(tmp_path: Path) -> None:
+    """cd searched CDPATH first, so `exp` named another `exp` (#3352)."""
+    work = tmp_path / "work"
+    (work / "venv" / "bin").mkdir(parents=True)
+    _install(work / "venv", "mine.py")
+    other = tmp_path / "other"
+    (other / "venv" / "bin").mkdir(parents=True)
+    _install(other / "venv", "theirs.py")
+    (other / "exp").mkdir()
+
+    subprocess.run(
+        ["sh", str(_SCRIPT), "capture", "venv", "exp", "carla"],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=work,
+        env={**os.environ, "CDPATH": str(other)},
+    )
+    assert list((other / "exp").iterdir()) == []
+    assert _layer_files(work / "exp" / "carla") == {
+        "lib/python3.10/site-packages/mine.py"
+    }
