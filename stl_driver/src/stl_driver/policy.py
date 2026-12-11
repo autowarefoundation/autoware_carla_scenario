@@ -33,13 +33,16 @@ from stl_driver.frenet import (
     build_route_table,
     distance_behind_start,
     project_to_frenet,
+    shift_route,
 )
 from stl_driver.optimizer import PlanSolution, RobustnessOptimizer
 from stl_driver.perception import (
     TrafficLight,
     forecast_actors,
+    lateral_offset_m,
     pad_actor_discs,
     read_traffic_light,
+    velocity_limit_mps,
 )
 from stl_driver.rollout import RolloutInputs, plan_xy
 from stl_driver.rules import build_rules
@@ -251,8 +254,15 @@ class EgoPolicy(BaseDriver):
                 },
             )
 
+        # What the runtime asks of the ego besides its route: a speed to keep
+        # under, and a distance off the route to drive (the route shifted).
+        velocity_limit = velocity_limit_mps(ctx.renderer_data)
+        offset = lateral_offset_m(ctx.renderer_data)
+        if offset != 0.0:
+            route = shift_route(route, offset)
+
         try:
-            frame = self._locate_ego(route)
+            frame = self._locate_ego(route, velocity_limit)
             inputs = self._build_inputs(
                 route_in_rig=route,
                 anchor=anchor,
@@ -398,8 +408,11 @@ class EgoPolicy(BaseDriver):
             return nominal
         return min(elapsed_s, _MAX_ANCHOR_INTERVAL_S)
 
-    def _locate_ego(self, route_in_rig: np.ndarray) -> tuple[RouteTable, float, float]:
-        """The route table and the ego's ``(station, offset)`` on it.
+    def _locate_ego(
+        self, route_in_rig: np.ndarray, velocity_limit: float | None = None
+    ) -> tuple[RouteTable, float, float]:
+        """The route table and the ego's ``(station, offset)`` on it, long
+        enough for the fastest plan under ``velocity_limit`` too.
 
         Raises:
             ValueError: for a degenerate route (`build_route_table`).
@@ -413,7 +426,7 @@ class EgoPolicy(BaseDriver):
         table = build_route_table(
             route_in_rig,
             ds=config.route_table_ds_m,
-            length_m=config.route_table_length_m(),
+            length_m=config.route_table_length_m(velocity_limit),
             behind_m=distance_behind_start(route_in_rig, np.zeros(2)),
         )
         station, offset = project_to_frenet(table, np.zeros((1, 2)))
@@ -436,7 +449,10 @@ class EgoPolicy(BaseDriver):
         caller already has it.
         """
         config = self.config
-        table, station0, offset0 = frame if frame is not None else self._locate_ego(route_in_rig)
+        velocity_limit = velocity_limit_mps(renderer_data)
+        table, station0, offset0 = (
+            frame if frame is not None else self._locate_ego(route_in_rig, velocity_limit)
+        )
 
         with self._rollouts_lock:
             previous = memory.light
@@ -451,12 +467,12 @@ class EgoPolicy(BaseDriver):
         )
         with self._rollouts_lock:
             memory.light = light
-        forecast = forecast_actors(renderer_data, anchor, table, station0, config)
+        forecast = forecast_actors(renderer_data, anchor, table, station0, config, velocity_limit)
 
         speed_limit = 0.0
         if renderer_data is not None:
             speed_limit = float(renderer_data.speed_limit_mps)
-        target_speed = config.target_speed_mps(speed_limit)
+        target_speed = config.target_speed_mps(speed_limit, velocity_limit)
 
         ego_offsets, ego_radius = config.ego_footprint()
         device = self.device
@@ -495,7 +511,11 @@ class EgoPolicy(BaseDriver):
                 config.limits.gate_magnitude_m if light.active else -config.limits.gate_magnitude_m
             ),
             speed_limit_mps=scalar(target_speed),
-            progress_target_m=scalar(config.progress_target_m(target_speed, speed_mps)),
+            progress_target_m=scalar(
+                config.progress_target_m(target_speed, speed_mps)
+                if velocity_limit is None
+                else config.paced_progress_target_m(target_speed, speed_mps)
+            ),
         )
 
     def _to_trajectory(

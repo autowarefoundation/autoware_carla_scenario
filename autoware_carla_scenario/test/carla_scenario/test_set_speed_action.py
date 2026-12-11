@@ -365,13 +365,19 @@ class TestSelfDrivenEgos:
             f"BackendDriven, so a speed command would go to the TrafficManager"
         )
 
-    def test_a_refusal_is_logged_rather_than_silent(
+    def test_a_driver_ego_is_told_the_speed_as_its_velocity_limit(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
+        """A policy is not steered to a speed; it is told the limit to drive
+        to (``CarlaRendererData.velocity_limit_mps``), which 0 makes a stop."""
         entity = CarlaDriverEntity(client=MagicMock())
+        assert entity._velocity_limit_mps is None
         with caplog.at_level("WARNING"):
-            entity.set_desired_speed(MagicMock(), 30.0)
-        assert "not driven by the TrafficManager" in caplog.text
+            entity.set_desired_speed(MagicMock(), 36.0)
+        assert entity._velocity_limit_mps == pytest.approx(10.0)
+        assert "not driven by the TrafficManager" not in caplog.text
+        entity.set_desired_speed(MagicMock(), 0.0)
+        assert entity._velocity_limit_mps == 0.0
 
 
 class TestInitPhase:

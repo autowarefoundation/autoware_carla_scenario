@@ -143,6 +143,33 @@ def _start_heading(route: np.ndarray) -> np.ndarray | None:
     return segment[moving[0]] / lengths[moving[0]]
 
 
+def shift_route(route_in_rig: np.ndarray, offset_m: float) -> np.ndarray:
+    """The route moved ``offset_m`` sideways, positive to the **left**.
+
+    Each waypoint moves along the polyline's left normal there (the tangent
+    from its neighbours, central where it has two), so the shifted line keeps
+    the route's shape: the route a runtime asks the ego to drive off by a
+    lateral offset (``CarlaRendererData.lateral_offset_m``). ``z`` is kept.
+    A route of fewer than two distinct points is returned as it is.
+    """
+    route = np.asarray(route_in_rig, dtype=np.float64)
+    if offset_m == 0.0 or len(route) < 2:
+        return route
+    xy = route[:, :2]
+    tangent = np.empty_like(xy)
+    tangent[1:-1] = xy[2:] - xy[:-2]
+    tangent[0] = xy[1] - xy[0]
+    tangent[-1] = xy[-1] - xy[-2]
+    norm = np.linalg.norm(tangent, axis=1)
+    if not np.all(norm > 0.0):
+        return route
+    tangent /= norm[:, None]
+    left = np.stack([-tangent[:, 1], tangent[:, 0]], axis=1)
+    shifted = route.copy()
+    shifted[:, :2] = xy + float(offset_m) * left
+    return shifted
+
+
 def build_route_table(
     route_in_rig: np.ndarray,
     *,

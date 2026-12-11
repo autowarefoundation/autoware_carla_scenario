@@ -577,6 +577,15 @@ CarlaDriverEntity(config, client=MyFakeDriverClient(config))
 
 ## CARLA ground truth
 
+A driver ego is not steered by the scenario's cards, but two of them reach its
+policy as requests in the payload below (carla_driver_interface 2.7 on): a
+`set_speed` card on the ego sets `velocity_limit_mps`, and a `lane_change` card
+moves `lateral_offset_m`. The policy decides what to make of them -- stl_driver
+drives to the limit and follows the route shifted by the offset, still keeping
+clear of other road users -- and a policy that reads neither drives as before.
+`lane_change_finished` is the offset ramped all the way in, not the ego
+following it.
+
 The alpasim contract has no field for a traffic light and none for other road users.
 Both ride inside `DriveRequest.renderer_data`, an upstream-sanctioned `bytes` extension
 point, as a serialized `carla_driver.v0.CarlaRendererData`:
@@ -586,6 +595,8 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | `ego_traffic_light` | State of the light governing the ego lane |
 | `ego_traffic_light_distance_m` | Distance to its stop line on the ego's own lane, **along the ego's heading**; negative once crossed or when no line applies |
 | `speed_limit_mps` | Posted limit for the ego lane, 0 when unknown |
+| `velocity_limit_mps` | The speed the scenario sets the ego (a `set_speed` card on it), as Autoware is given a velocity limit; unset until one does, 0 asks it to stand still. A policy keeps under it, in place of `speed_limit_mps` |
+| `lateral_offset_m` | How far off the published route the scenario asks the ego to drive, positive left (a `lane_change` card on it: one lane width, ramped over `lane_change_length_m` of driving, as Autoware takes a side shift); 0 for none |
 | `actors[]` | Other vehicles, pedestrians and props (`vehicle.*`, `walker.*`, `static.prop.*`, told apart by `type_id`): pose, bounding box, and velocity, all in the local frame |
 | `weather`, `map_name`, `frame_id` | Scene context |
 | `lidar[]` | One sweep per `driver.lidars` entry, packed `[N, 4]` float32 (x, y, z, intensity) in the rig frame |

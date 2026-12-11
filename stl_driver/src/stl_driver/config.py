@@ -191,6 +191,18 @@ class Limits:
     #: for a curve, following a slightly slower vehicle -- does not read as a
     #: violation; it is a floor on effort, not a demand to speed.
     progress_fraction: float = 0.5
+    #: Where the runtime sets the ego a velocity limit (a scenario running a
+    #: test at a speed), `makes_progress` asks instead for this fraction of
+    #: what holding that speed covers -- reached from the current speed at
+    #: `pace_accel_mps2` -- so that the vehicle keeps to the speed it was set
+    #: rather than to half of it. With `speed_limit` above, it drives between
+    #: this fraction of the limit and the limit's tolerance over it, where
+    #: nothing else binds; when something does, `makes_progress` gives way as
+    #: it always does.
+    pace_fraction: float = 0.98
+    #: The acceleration that pace is reached at: inside `max_accel_mps2`, so
+    #: that a pull-away to the speed set can keep `comfort`.
+    pace_accel_mps2: float = 1.5
     #: Surplus distance beyond the progress target that stops earning reward.
     #: Finite on purpose -- an unbounded liveness reward would eventually
     #: outbid a hard safety rule, which is exactly the trade no specification
@@ -648,18 +660,32 @@ class STLDriverConfig:
             )
         return requested
 
-    def target_speed_mps(self, speed_limit_mps: float) -> float:
-        """The speed to aim for, given what the runtime reports as the limit."""
+    def target_speed_mps(
+        self, speed_limit_mps: float, velocity_limit_mps: float | None = None
+    ) -> float:
+        """The speed to aim for, given what the runtime reports as the limits.
+
+        ``velocity_limit_mps`` is the one the runtime sets for the ego (a
+        scenario's, as Autoware is given one), ``None`` when it sets none. Set,
+        it is the speed to aim for, in place of both the cruise speed and the
+        posted limit: the run chose it, and on a test track what is "posted"
+        is the simulator's default.
+        """
+        if velocity_limit_mps is not None:
+            return max(0.0, float(velocity_limit_mps))
         limit = (
             float(speed_limit_mps) if speed_limit_mps > 0.0 else self.limits.default_speed_limit_mps
         )
         return min(self.cruise_speed_mps, limit)
 
-    def route_table_length_m(self) -> float:
+    def route_table_length_m(self, velocity_limit_mps: float | None = None) -> float:
         """How far the resampled route must reach to cover any plan."""
-        return self._top_speed_mps() * self.horizon.duration_s + self.route_table_margin_m
+        return (
+            self._top_speed_mps(velocity_limit_mps) * self.horizon.duration_s
+            + self.route_table_margin_m
+        )
 
-    def actor_reach_m(self) -> float:
+    def actor_reach_m(self, velocity_limit_mps: float | None = None) -> float:
         """How near a predicted disc must come to be kept for `collision_free`.
 
         The ego's own reach -- the top speed over the horizon, plus the front
@@ -670,16 +696,39 @@ class STLDriverConfig:
         """
         limits = self.limits
         reach = (
-            self._top_speed_mps() * self.horizon.duration_s
+            self._top_speed_mps(velocity_limit_mps) * self.horizon.duration_s
             + limits.ego_front_m()
             + limits.collision_margin_m
         )
         return max(limits.actor_reach_m, reach)
 
-    def _top_speed_mps(self) -> float:
+    def _top_speed_mps(self, velocity_limit_mps: float | None = None) -> float:
         """The fastest a plan is expected to go: the cruise speed, or the
-        fallback speed limit if that is higher."""
-        return max(self.cruise_speed_mps, self.limits.default_speed_limit_mps)
+        fallback speed limit if that is higher, or the velocity limit the
+        runtime set if that is higher still."""
+        top = max(self.cruise_speed_mps, self.limits.default_speed_limit_mps)
+        if velocity_limit_mps is not None:
+            top = max(top, float(velocity_limit_mps))
+        return top
+
+    def paced_progress_target_m(self, target_speed_mps: float, current_speed_mps: float) -> float:
+        """Distance `makes_progress` asks for under a velocity limit the runtime set.
+
+        `Limits.pace_fraction` of the distance covered by speeding up (or
+        down) from the current speed to the target at `Limits.pace_accel_mps2`
+        and holding it to the horizon's end -- so that at the target it is
+        that fraction of the target's own distance, and from rest a pull-away
+        `comfort` allows.
+        """
+        limits = self.limits
+        v0 = max(0.0, float(current_speed_mps))
+        target = max(0.0, float(target_speed_mps))
+        duration = self.horizon.duration_s
+        ramp_s = min(duration, abs(target - v0) / limits.pace_accel_mps2)
+        sign = 1.0 if target >= v0 else -1.0
+        ramp_m = v0 * ramp_s + 0.5 * sign * limits.pace_accel_mps2 * ramp_s**2
+        end_speed = v0 + sign * limits.pace_accel_mps2 * ramp_s
+        return limits.pace_fraction * (ramp_m + end_speed * (duration - ramp_s))
 
     def progress_target_m(self, target_speed_mps: float, current_speed_mps: float) -> float:
         """Distance `makes_progress` asks the plan to cover.

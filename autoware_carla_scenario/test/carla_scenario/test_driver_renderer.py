@@ -172,6 +172,29 @@ def test_speed_limit_is_converted_to_mps() -> None:
     assert message.speed_limit_mps == pytest.approx(30.0 / 3.6, rel=1e-5)
 
 
+def test_the_scenario_requests_ride_along_where_the_contract_has_them() -> None:
+    """A velocity limit and a lateral offset (a driver ego's set_speed and
+    lane_change) are sent in the fields carla_driver_interface 2.7 added; an
+    older one has no such fields, and the payload is built without them."""
+    builder = RendererDataBuilder(_world(), _ego(), DriverClientConfig())
+    blob = builder.build(
+        1_000, Pose.identity(), velocity_limit_mps=0.0, lateral_offset_m=-1.5
+    )
+    message = carla_driver_pb2.CarlaRendererData()
+    message.ParseFromString(blob)
+    assert message.snapshot_timestamp_us == 1_000
+    fields = carla_driver_pb2.CarlaRendererData.DESCRIPTOR.fields_by_name
+    if "velocity_limit_mps" not in fields:
+        return
+    # Read by presence: 0 is a limit (stand still), not "none".
+    assert message.HasField("velocity_limit_mps")
+    assert getattr(message, "velocity_limit_mps") == 0.0
+    assert getattr(message, "lateral_offset_m") == pytest.approx(-1.5)
+    unset = carla_driver_pb2.CarlaRendererData()
+    unset.ParseFromString(builder.build(1_000, Pose.identity()))
+    assert not unset.HasField("velocity_limit_mps")
+
+
 def test_missing_speed_limit_reports_zero() -> None:
     ego = _ego()
     ego.get_speed_limit.return_value = None

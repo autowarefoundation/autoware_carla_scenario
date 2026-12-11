@@ -97,9 +97,36 @@ if TYPE_CHECKING:
     from ..rerun_lidar import SensorRecorder
     from ..sensor.carla_lidar import CarlaLidarSensor
     from ..t4_scene.live import LiveT4Scene
+    from ..traffic.base import LaneChangeDirection
 
 
 logger = logging.getLogger(__name__)
+
+#: The lane width a lateral shift moves by where the map gives none, m.
+_LANE_WIDTH_M: float = 3.5
+
+
+@dataclasses.dataclass(frozen=True)
+class _LateralShift:
+    """A move of the policy's lateral offset, ramped over distance driven."""
+
+    start_m: float
+    length_m: float
+    from_m: float
+    to_m: float
+
+    def offset_at(self, odometer_m: float) -> float:
+        """The offset once the ego has driven *odometer_m* this run."""
+        if odometer_m < self.start_m:
+            return self.from_m
+        if self.length_m <= 0.0:
+            return self.to_m
+        fraction = min(1.0, (odometer_m - self.start_m) / self.length_m)
+        return self.from_m + fraction * (self.to_m - self.from_m)
+
+    def done(self, odometer_m: float) -> bool:
+        return odometer_m >= self.start_m + self.length_m
+
 
 #: Simulation step used to convert ticks to simulation time -- the same one
 #: :class:`ScenarioRunner` applies to the world, read from where it is named.
@@ -265,6 +292,15 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: The run so far as T4Scenes (``driver.t4_scene``), while one runs.
         self._t4: Optional["LiveT4Scene"] = None
         self._scene_id: str = ""
+        #: The highest speed the scenario lets the policy drive, m/s
+        #: (:meth:`set_desired_speed`); ``None`` until it sets one.
+        self._velocity_limit_mps: Optional[float] = None
+        #: How far off its route the policy is asked to drive, m, positive to
+        #: the left (:meth:`change_lane`), and the shift still being ramped in.
+        self._lateral_offset_m: float = 0.0
+        self._shift: Optional[_LateralShift] = None
+        #: How far the ego has driven this run, m: what a shift is ramped over.
+        self._odometer_m: float = 0.0
 
     # ------------------------------------------------------------------
     # Properties
@@ -377,6 +413,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._session_start_frame = None
         self._last_policy_time_us = None
         self._drive_count = 0
+        # Nor do the scenario's requests to the last attempt's policy.
+        self._velocity_limit_mps = None
+        self._lateral_offset_m = 0.0
+        self._shift = None
+        self._odometer_m = 0.0
         self._pending_egomotion = []
         self._recorded_lidar = {}
         self._pose_history = {}
@@ -496,6 +537,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             return
 
         self._sim_time_us += int(round(_FIXED_DELTA_S * _US_PER_S))
+        self._advance_shift(actor)
 
         # The actor does not move within a tick, so one observation serves both the
         # policy step and the controller.
@@ -522,6 +564,88 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 )
             return
         self._apply_control(actor, observation, steer)
+
+    # ------------------------------------------------------------------
+    # The scenario's requests, passed to the policy
+    # ------------------------------------------------------------------
+
+    def set_desired_speed(self, world: "carla.World", speed_kmh: float) -> None:
+        """Hold the policy under *speed_kmh* from now on.
+
+        Not a speed the ego is put at: the policy is told it as its velocity
+        limit (``CarlaRendererData.velocity_limit_mps``), the way a scenario
+        sets Autoware's, and drives to it by its own rules -- so a set_speed
+        action's rate is a limit that rises at that rate, and 0 asks the policy
+        to stop.  What it does with the limit is its own business: a policy
+        that reads no such field drives as before.
+        """
+        del world
+        self._velocity_limit_mps = max(0.0, float(speed_kmh)) / 3.6
+
+    def change_lane(
+        self,
+        world: "carla.World",
+        direction: "LaneChangeDirection",
+        start_after_m: float = 0.0,
+        lane_change_length_m: float = 0.0,
+    ) -> None:
+        """Ask the policy to drive one lane width off its route in *direction*.
+
+        The policy is not steered: it is told how far off its route to drive
+        (``CarlaRendererData.lateral_offset_m``), the way Autoware takes a
+        lateral offset, and follows the route shifted by that as it follows
+        the route -- keeping to its other rules, clear of other road users
+        above all.  The offset moves one lane width (the ego's lane's, where it
+        is now) after *start_after_m* of driving, in proportion to the distance
+        driven over *lane_change_length_m*: at a steady speed, a steady
+        lateral speed, ``speed * lane width / lane_change_length_m``.  ``0``
+        moves it at once, and leaves the pace to the policy.  The route itself
+        is not changed: a second change moves the offset on from where the
+        first left it, and the offset stays until another moves it.
+        """
+        actor = self.actor
+        width = _LANE_WIDTH_M
+        carla_map = self._map
+        if actor is not None and carla_map is not None:
+            waypoint = carla_map.get_waypoint(actor.get_location())
+            if waypoint is not None and float(waypoint.lane_width) > 0.0:
+                width = float(waypoint.lane_width)
+        del world
+        sign = 1.0 if direction.value == "left" else -1.0
+        start = self._odometer_m + max(0.0, float(start_after_m))
+        self._shift = _LateralShift(
+            start_m=start,
+            length_m=max(0.0, float(lane_change_length_m)),
+            from_m=self._lateral_offset_m,
+            to_m=self._lateral_offset_m + sign * width,
+        )
+
+    def lane_change_finished(self, world: "carla.World") -> bool:
+        """Whether the offset asked for has been ramped all the way in.
+
+        The request, not the ego: where the policy puts the ego is its own
+        answer to it.
+        """
+        del world
+        return self._shift is None
+
+    def cancel_lane_change(self, world: "carla.World") -> None:
+        """Stop moving the offset, and hold it where it has got to."""
+        del world
+        self._shift = None
+
+    def _advance_shift(self, actor: "carla.Actor") -> None:
+        """Count the distance driven this tick and move the offset with it."""
+        velocity = actor.get_velocity()
+        speed = math.hypot(float(velocity.x), float(velocity.y))
+        self._odometer_m += speed * _FIXED_DELTA_S
+        shift = self._shift
+        if shift is None:
+            return
+        self._lateral_offset_m = shift.offset_at(self._odometer_m)
+        if shift.done(self._odometer_m):
+            self._lateral_offset_m = shift.to_m
+            self._shift = None
 
     def _await_stack(self, world: "carla.World", actor: "carla.Actor") -> bool:
         """Poll the bridged stack; whether the policy may drive on this tick.
@@ -996,6 +1120,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             observation.pose,
             lidar=sweeps,
             t4_scene=self._t4_scene(sweeps),
+            velocity_limit_mps=self._velocity_limit_mps,
+            lateral_offset_m=self._lateral_offset_m,
         )
 
     def _record_t4(

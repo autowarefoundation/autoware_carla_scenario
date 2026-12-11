@@ -1794,7 +1794,15 @@ class _FakeRenderer:
     def __init__(self, *args, **kwargs) -> None:
         pass
 
-    def build(self, timestamp_us, pose, lidar=(), t4_scene=b"") -> bytes:
+    def build(
+        self,
+        timestamp_us,
+        pose,
+        lidar=(),
+        t4_scene=b"",
+        velocity_limit_mps=None,
+        lateral_offset_m=0.0,
+    ) -> bytes:
         data = carla_driver_pb2.CarlaRendererData(snapshot_timestamp_us=timestamp_us)
         data.t4_scene = t4_scene
         return data.SerializeToString()
