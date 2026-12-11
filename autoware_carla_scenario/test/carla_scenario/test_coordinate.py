@@ -291,6 +291,65 @@ class TestReadProjectorType:
         assert _read_projector_type(map_path) == "utm"
         assert _read_map_origin(map_path) == (10.0, 20.0, 0.0)
 
+    @pytest.mark.parametrize(
+        "origin, field",
+        [
+            # true used to be read as latitude 1 (#3311).
+            ("{latitude: true, longitude: 139.7}", "map_origin.latitude"),
+            ("{latitude: .nan, longitude: 139.7}", "map_origin.latitude"),
+            ("{latitude: 35.6, longitude: .inf}", "map_origin.longitude"),
+            ("{latitude: 35.6, longitude: east}", "map_origin.longitude"),
+            (
+                "{latitude: 35.6, longitude: 139.7, altitude: .inf}",
+                "map_origin.altitude",
+            ),
+            ("{latitude: 90.5, longitude: 139.7}", "map_origin.latitude"),
+            ("{latitude: 35.6, longitude: -180.5}", "map_origin.longitude"),
+            ("{longitude: 139.7}", "map_origin.latitude"),
+            ("[35.6, 139.7]", "map_origin"),
+            # Quoted text is read as a number, but a NaN is no finite one.
+            ('{latitude: "nan", longitude: 139.7}', "map_origin.latitude"),
+            # An empty mapping names an origin without its coordinates.
+            ("{}", "map_origin.latitude"),
+        ],
+    )
+    def test_a_bad_map_origin_is_refused_naming_the_file_and_field(
+        self, tmp_path, origin, field
+    ):
+        # Every point moves with the origin, so a bad one is refused rather
+        # than read as a number or replaced by the geoReference (#3311).
+        map_path = self._map_with_info(
+            tmp_path, f"projector_type: LocalCartesianUTM\nmap_origin: {origin}\n"
+        )
+        with pytest.raises(ValueError) as raised:
+            _read_map_origin(map_path)
+        assert "map_projector_info.yaml" in str(raised.value)
+        assert field in str(raised.value)
+        with pytest.raises(ValueError):
+            map_origin(map_path, XODR_PATH)
+
+    def test_a_quoted_map_origin_number_is_read_as_that_number(self, tmp_path):
+        # yaml-cpp, which Autoware reads the descriptor with, reads "35.6" as
+        # 35.6 too.
+        map_path = self._map_with_info(
+            tmp_path,
+            "projector_type: LocalCartesianUTM\n"
+            'map_origin: {latitude: "35.6", longitude: "139.7", altitude: "4"}\n',
+        )
+        assert _read_map_origin(map_path) == (35.6, 139.7, 4.0)
+
+    @pytest.mark.parametrize("altitude", ["", "  altitude: null\n", "  altitude: ~\n"])
+    def test_a_missing_or_null_altitude_is_zero(self, tmp_path, altitude):
+        # altitude: null used to be a TypeError, which dropped the whole
+        # origin for the geoReference with only a warning (#3311).
+        map_path = self._map_with_info(
+            tmp_path,
+            "projector_type: LocalCartesianUTM\n"
+            f"map_origin:\n  latitude: -90\n  longitude: 180\n{altitude}",
+        )
+        assert _read_map_origin(map_path) == (-90.0, 180.0, 0.0)
+        assert map_origin(map_path, XODR_PATH)[1] == "map_projector_info.yaml"
+
 
 class TestLocalCartesianUtmMap:
     """A ``LocalCartesianUTM`` map lands where Autoware puts it (#859)."""

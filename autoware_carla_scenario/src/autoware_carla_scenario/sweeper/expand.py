@@ -1982,8 +1982,9 @@ def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> Any:
             (any ``OSError``, or its parser's ``RuntimeError``), or a
             content pack (``map.pack``) that cannot be fetched or does not
             carry the map (MapPackError, PackAccessError: no GitHub token,
-            say, #2198); or naming
-            ``map.<key>`` and the value, when a setting is refused
+            say, #2198); naming the map's ``map_projector_info.yaml`` and
+            the field, when it names an invalid ``map_origin`` (#3311); or
+            naming ``map.<key>`` and the value, when a setting is refused
             (:func:`~autoware_carla_scenario.maps.config.map_setting`, a
             boolean or a list for a path, #2165).
     """
@@ -2015,6 +2016,8 @@ def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> Any:
     try:
         return load_map(paths)
     except FileNotFoundError as exc:  # names the file, or says none is named
+        raise ValueError(f"{prefix}{exc}") from exc
+    except ValueError as exc:  # a bad map_origin (#3311) or geoReference
         raise ValueError(f"{prefix}{exc}") from exc
     except (OSError, RuntimeError) as exc:  # RuntimeError: Lanelet2's parser
         raise ValueError(
