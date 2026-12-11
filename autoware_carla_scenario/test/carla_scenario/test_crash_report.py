@@ -245,6 +245,56 @@ def test_a_native_crash_leaves_the_stack_and_the_command(tmp_path: Path) -> None
     )
 
 
+#: A run in the working directory, in the C locale: the context of its
+#: report holds the directory as surrogate escapes (#3364).  ASCII, as the
+#: command line is decoded with the locale too.
+_C_LOCALE_RUN = r"""
+import os, sys
+from pathlib import Path
+
+from autoware_carla_scenario import crash_report
+
+assert sys.flags.utf8_mode == 0, "UTF-8 mode is on"
+assert crash_report.install(["scenario", "scenario=demo"])
+config = "cwd: " + os.getcwd() + "\nname: caf\u00e9\n"
+with crash_report.run_context(Path("run"), overrides=["scenario=demo"], config_yaml=config):
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError as exc:
+        assert crash_report.capture(exc) is not None
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the C locale is a POSIX one")
+def test_a_run_in_a_non_ascii_directory_is_reported_in_the_c_locale(
+    tmp_path: Path,
+) -> None:
+    """``os.getcwd()`` of a non-ASCII directory, with ``LC_ALL=C`` and UTF-8
+    mode off, holds surrogate escapes: the report is written all the same,
+    its ``repro.sh`` ``cd``-ing to the directory's own bytes, and the run
+    goes on (#3364)."""
+    cwd = tmp_path / "\u30b7\u30ca\u30ea\u30aa"
+    cwd.mkdir()
+    proc = subprocess.run(
+        [sys.executable, "-c", _C_LOCALE_RUN],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        cwd=cwd,
+        env=_child_env(LC_ALL="C", LANG="C", PYTHONUTF8="0"),
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    (report,) = (cwd / "run" / "crash_reports").iterdir()
+    repro = (report / "repro.sh").read_bytes()
+    assert b"cd " + shlex.quote(str(cwd)).encode() + b" || exit 1\n" in repro
+    config = (report / "config.yaml").read_bytes()
+    assert os.fsencode(cwd) in config
+    assert "caf\u00e9".encode() in config
+
+
 #: ``scenario`` through Hydra, with the run of a scenario faked to raise.
 _APP = """
 import sys

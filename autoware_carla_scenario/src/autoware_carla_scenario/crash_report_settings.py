@@ -322,7 +322,11 @@ def repro_script(
     (:func:`repro_environment`), run *command* (:func:`repro_command`),
     naming the original command line *argv* and each of *notes* in a
     comment: each of their lines a comment line, so that an argument
-    holding a newline does not end the comment."""
+    holding a newline does not end the comment.
+
+    Encoded as UTF-8, with the original bytes of what the OS gave in bytes
+    the locale could not decode: the script ``cd``s to the very directory
+    (#3364)."""
     command_line = "\n# ".join(shlex.join(argv).split("\n"))
     lines = [
         "#!/bin/sh",
@@ -336,4 +340,8 @@ def repro_script(
     for name, value in env.items():
         lines.append(f"export {name}={shlex.quote(value)}")
     lines.append(f'exec {shlex.join(command)} "$@"')
-    return ("\n".join(lines) + "\n").encode()
+    # UTF-8, with ``surrogateescape``: a path, argument or variable the OS
+    # gave in bytes the locale cannot decode (``LC_ALL=C``, UTF-8 mode off)
+    # holds surrogate escapes, which go back as those bytes; any other
+    # character is UTF-8 whatever the locale (#3364).
+    return ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")

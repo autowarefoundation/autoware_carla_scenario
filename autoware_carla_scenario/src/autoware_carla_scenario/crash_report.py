@@ -622,7 +622,10 @@ def _sent_config_yaml(text: str, limit: int | None) -> bytes:
     make it longer.  So it is what was sent before #3088 with spans of it
     replaced, however the YAML is written: never read or written anew
     (#3088)."""
-    before = _truncate(redacted_url(_scrubbed_config_yaml(text)).encode(), limit)
+    before = _truncate(
+        redacted_url(_scrubbed_config_yaml(text)).encode("utf-8", "surrogateescape"),
+        limit,
+    )
     after = _glued_filtered(before.decode("utf-8", "surrogateescape"))
     return _truncate(after.encode("utf-8", "surrogateescape"), limit)
 
@@ -1158,11 +1161,12 @@ class _Reporter:
             and native.directory.parent == self.context.report_dir
         ):
             # Like refresh_native: a write error here (a full disk, the
-            # report directory removed during the run) must not replace the
-            # case's own exception nor stop a batch (#3361).
+            # report directory removed during the run), or a ValueError of
+            # what cannot be written (#3364), must not replace the case's own
+            # exception nor stop a batch (#3361).
             try:
                 self._write_native_files(native.directory)
-            except OSError:
+            except (OSError, ValueError):
                 logger.warning("Cannot update the native crash report", exc_info=True)
             return
         self.disarm_native()
@@ -1177,7 +1181,7 @@ class _Reporter:
             directory.mkdir(parents=True, exist_ok=True)
             self._write_native_files(directory)
             log = open(directory / "faulthandler.log", "w")  # noqa: SIM115
-        except OSError:
+        except (OSError, ValueError):
             logger.warning("Cannot prepare the native crash report", exc_info=True)
             faulthandler.enable(all_threads=True)
             # Nothing will disarm it: remove what was made of it, as a
@@ -1198,7 +1202,7 @@ class _Reporter:
         ):
             try:
                 self._write_native_files(native.directory)
-            except OSError:
+            except (OSError, ValueError):
                 logger.warning("Cannot update the native crash report", exc_info=True)
 
     def _write_native_files(self, directory: Path) -> None:
