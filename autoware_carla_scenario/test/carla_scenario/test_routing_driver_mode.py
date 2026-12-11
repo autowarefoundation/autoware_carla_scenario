@@ -2715,6 +2715,46 @@ def test_an_off_lane_waypoint_near_the_goal_is_not_masked_by_an_earlier_one() ->
     ) == pytest.approx(180.0)
 
 
+def test_an_off_lane_waypoint_far_from_the_one_before_is_found_in_its_place() -> None:
+    """Waypoints 50-70 m apart are each projected onto their own place on the
+    lanes, not within 30 m of the one before's (#3325): the one 2 m off the
+    middle 30 m before the goal is found at 170 m, and driven from 5 m
+    before it."""
+    from autoware_carla_scenario.actions import routing as routing_module
+    from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
+
+    xs = [float(x) for x in range(0, 201, 2)]
+    lanes = ResolvedTrajectory(xs, [0.0] * len(xs), [0.0] * len(xs), [None] * len(xs))
+    written = ResolvedTrajectory(
+        [0.0, 50.0, 100.0, 170.0, 200.0],
+        [0.0, 0.0, 0.0, 2.0, 0.0],
+        [0.0] * 5,
+        [None] * 5,
+    )
+    assert routing_module._leaves_lanes(
+        lanes, written, lanes.length - routing_module._OFF_LANE_WITHIN_M
+    ) == pytest.approx(170.0)
+    assert routing_module._finish_from(lanes, written) == pytest.approx(
+        200.0 - 170.0 + routing_module._BEFORE_LANE_CHANGE_M
+    )
+
+
+def test_a_vehicle_stopping_at_its_goal_is_driven_on_from_where_it_is() -> None:
+    """Waypoints 50 m apart, joined along lanes with a point every 2 m: the
+    points a vehicle 85 m along is driven the rest of the way along lie ahead
+    of it, every _FINISH_STEP_M m, not behind it near the waypoints' first
+    projections (#3325)."""
+    from autoware_carla_scenario.actions import routing as routing_module
+    from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
+
+    xs = [float(x) for x in range(0, 101, 2)]
+    lanes = ResolvedTrajectory(xs, [0.0] * len(xs), [0.0] * len(xs), [None] * len(xs))
+    written = ResolvedTrajectory([0.0, 50.0, 100.0], [0.0] * 3, [0.0] * 3, [None] * 3)
+    points = routing_module._finish_points(written, lanes, 85.0, 0.0)
+    expected = [(float(x), 0.0) for x in range(87, 100, 2)]
+    assert [(x, y) for x, y, _z in points] == pytest.approx(expected)
+
+
 def test_a_spawn_at_speed_keeps_its_place_behind_one_driving_away(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
