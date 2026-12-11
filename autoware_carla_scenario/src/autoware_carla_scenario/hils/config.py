@@ -494,6 +494,28 @@ def _key_text(key: Any, where: str) -> str:
     return str(key)
 
 
+def _named(section: Mapping[Any, Any], where: str) -> List[Tuple[Any, str, Any]]:
+    """*section*'s pairs as ``(key, name, value)``, each *name* its key's text
+    (:func:`_key_text`), refusing two keys that become one text (#3347).
+
+    YAML reads ``1`` and ``"1"`` as two keys, so the repeated-key check does
+    not see them; turned into text they are one, and the second value
+    replaced the first without a word.
+    """
+    pairs: List[Tuple[Any, str, Any]] = []
+    firsts: Dict[str, Any] = {}
+    for key, value in section.items():
+        name = _key_text(key, where)
+        if name in firsts:
+            raise HilsConfigError(
+                f"{where}.{name}: the keys {_described(firsts[name])} and "
+                f"{_described(key)} are both the text {name!r}; give it once"
+            )
+        firsts[name] = key
+        pairs.append((key, name, value))
+    return pairs
+
+
 def _keys(section: Mapping[Any, Any], where: str) -> Dict[str, Any]:
     """*section* with its keys checked to be strings (:func:`_text`)."""
     for key in section:
@@ -667,8 +689,7 @@ def _attributes(value: Any, where: str) -> Dict[str, str]:
     mapping) is refused rather than turned into its Python text (``"None"``).
     """
     attributes: Dict[str, str] = {}
-    for key, item in _mapping(value, where).items():
-        name = _key_text(key, where)
+    for _, name, item in _named(_mapping(value, where), where):
         if isinstance(item, bool):
             attributes[name] = str(item).lower()
         elif isinstance(item, int):
@@ -905,10 +926,10 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         raise HilsConfigError(f"{where}.url: a device has a url, got {_shown(url)}")
     codec = _codec(_get(section, "codec", "raw"), base, f"{where}.codec")
     options = {
-        _key_text(k, f"{where}.options"): _relative_file(v, base)
-        if k == "profiles" and isinstance(v, str)
-        else v
-        for k, v in _mapping(section.get("options"), f"{where}.options").items()
+        name: _relative_file(v, base) if k == "profiles" and isinstance(v, str) else v
+        for k, name, v in _named(
+            _mapping(section.get("options"), f"{where}.options"), f"{where}.options"
+        )
     }
     # Only a missing key or null has no messages: false, 0 or "" is not a
     # list (#2134).

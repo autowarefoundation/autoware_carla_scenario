@@ -778,6 +778,79 @@ def test_a_device_name_repeated_through_an_alias_is_refused(tmp_path: Path) -> N
     )
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "text"),
+    [
+        (1, "1", "the int 1 and the str '1' are both the text '1'"),
+        ("1", 1, "the str '1' and the int 1 are both the text '1'"),
+        (1.5, "1.5", "the float 1.5 and the str '1.5' are both the text '1.5'"),
+        (True, "True", "the bool True and the str 'True' are both the text 'True'"),
+        (None, "None", "the NoneType None and the str 'None' are both the text"),
+    ],
+)
+def test_option_keys_of_one_text_are_refused(
+    first: Any, second: Any, text: str
+) -> None:
+    # Turned into text, the two keys were one, and the second value replaced
+    # the first without a word (#3347).
+    with pytest.raises(HilsConfigError) as info:
+        parse_config(_device(options={first: "first", second: "second"}))
+    message = str(info.value)
+    assert message.startswith("devices.d.options.")
+    assert text in message
+
+
+def test_attribute_keys_of_one_text_are_refused() -> None:
+    # YAML gives a mapping keys of any type; _lidar() is typed for text keys.
+    attributes: dict[Any, Any] = {7: "a", "7": "b"}
+    with pytest.raises(HilsConfigError) as info:
+        parse_config(_lidar(attributes))
+    assert str(info.value) == (
+        "devices.d.sensor.attributes.7: the keys the int 7 and the str '7' are "
+        "both the text '7'; give it once"
+    )
+
+
+def test_keys_of_one_text_in_a_file_are_refused(tmp_path: Path) -> None:
+    # YAML reads 1 and "1" as two keys, so the repeated-key check lets them
+    # through; the configuration refuses them once they become text.
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "devices:\n"
+        "  d:\n"
+        "    url: mem://x\n"
+        "    codec: lidar:vlp16\n"
+        '    options: {1: first, "1": second}\n'
+        "    sensor:\n"
+        "      blueprint: sensor.lidar.ray_cast\n"
+        '      attributes: {7: a, "7": b}\n'
+    )
+    with pytest.raises(HilsConfigError, match=r"devices\.d\.options\.1: the keys"):
+        load_config(path)
+
+
+def test_distinct_option_and_attribute_keys_keep_their_text() -> None:
+    config = parse_config(
+        _device(
+            codec="lidar:vlp16",
+            options={1: "one", "2": "two", 3.5: "x"},
+            sensor={
+                "blueprint": "sensor.lidar.ray_cast",
+                "attributes": {7: "a", "8": "b", "channels": 16},
+            },
+        )
+    )
+    device = config.devices[0]
+    # The lidar codec adds its rpm option.
+    assert {k: v for k, v in device.options.items() if k != "rpm"} == {
+        "1": "one",
+        "2": "two",
+        "3.5": "x",
+    }
+    assert device.sensor is not None
+    assert device.sensor.attributes == {"7": "a", "8": "b", "channels": "16"}
+
+
 def test_a_repeated_null_key_is_refused(tmp_path: Path) -> None:
     message = _repeated(
         tmp_path,
