@@ -3083,14 +3083,24 @@ def test_a_url_s_credentials_with_a_glued_name_are_still_redacted(text: str) -> 
             assert "***@" in value, (path, value)
 
 
+def _sent_config(config: str) -> str:
+    """``config.yaml`` as a report sends it, uncut."""
+    return crash_report._sent_config_yaml(config, None).decode()
+
+
+def _config_sent_before_3088(config: str) -> str:
+    """``config.yaml`` as a report sent it before #3088, uncut."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    return redacted_url(crash_report._scrubbed_config_yaml(config))
+
+
 @pytest.mark.parametrize("text", _URLS_WITH_A_GLUED_NAME)
 def test_a_config_url_s_credentials_with_a_glued_name_are_still_redacted(
     text: str,
 ) -> None:
-    from autoware_carla_scenario.maps.source import redacted_url
-
     config = f"map:\n  source: {text.split()[1]}\n"
-    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
+    sent = _sent_config(config)
     assert "SEK" not in sent and "***@" in sent
 
 
@@ -3108,13 +3118,9 @@ def test_a_glued_value_by_a_url_leaves_its_credentials_redacted(text: str) -> No
     """A glued value never takes anything of a URL, from its scheme through
     the end of its authority, as the text is sent -- escaped line breaks
     and all: it ends before the URL, or is not filtered (#3088)."""
-    from autoware_carla_scenario.maps.source import redacted_url
-
     sent = crash_report._redact_event({"extra": {"x": text}}, None)["extra"]["x"]
     assert "SEK" not in sent and "***@" in sent, sent
-    config = redacted_url(
-        crash_report._scrubbed_config_yaml(f"map:\n  source: {json.dumps(text)}\n")
-    )
+    config = _sent_config(f"map:\n  source: {json.dumps(text)}\n")
     assert "SEK" not in config and "***@" in config, config
 
 
@@ -3141,45 +3147,24 @@ def test_a_url_whose_scheme_is_inside_another_s_authority_is_kept_whole() -> Non
     assert "SEK" not in sent and "s3://u:***@b/o/r.git" in sent, sent
 
 
-def test_a_config_written_anew_has_its_urls_redacted_as_before() -> None:
-    """A config the scrub changes is written anew, where a line break the
-    config escaped may no longer be: the credentials of its URLs are
-    redacted as any form reads them (#3088)."""
-    from autoware_carla_scenario.maps.source import redacted_url
-
+def test_a_config_is_sent_as_before_3088_with_spans_filtered() -> None:
+    """The new pass filters ``config.yaml`` as sent before #3088 -- scrubbed,
+    written anew only when that scrub changed it, its URLs' credentials
+    redacted -- as text, never read or written anew: it sends what it did,
+    spans of it ``[Filtered]`` (#3088)."""
     value = "\\xe9session='http://u:a@b#f'\nx=ssh://u:a@\nxécookie=SEK=@github.com/o"
     config = f"map:\n  source: {json.dumps(value)}\n"
-    assert "SEK" not in redacted_url(config)
-    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
-    assert "session=[Filtered]" in sent and "SEK" not in sent, sent
-    # A token as the user name, before a ':' of the authority read over the
-    # line breaks: redacted as a shorter authority reads it.
-    value = '"http://SEK@h:8080éx=1\ntoken= x\nxéauth:@github.com/x'
-    config = f"map:\n  source: {json.dumps(value)}\n"
-    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
-    assert sent == "map:\n  source: '\"http://***@github.com/x'\n", sent
-
-
-@pytest.mark.parametrize("n", [*range(44, 54), *range(23, 33)])
-def test_a_url_inside_another_s_authority_is_redacted_wherever_yaml_folds(
-    n: int,
-) -> None:
-    """A ``://`` inside another URL's authority is read as one of its own
-    only where YAML breaks the line inside that authority, which depends on
-    the length of what comes before: the credentials of every ``://`` are
-    redacted before a config is written anew (#3088)."""
-    from autoware_carla_scenario.maps.source import redacted_url
-
-    # The scrub filters another value, and writes the config anew.
-    value = "x" * n + " https://u:PASSWORD1@h\\://:SEKRET99@h\t"
-    config = yaml.safe_dump({"map": {"source": value}, "password": "hunter2"})
-    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
-    assert "SEKRET99" not in sent and "PASSWORD1" not in sent, sent
-    # The glued pass alone changes it.
-    value = "x" * n + " épassword=GLUEDVALUE https://u:PASSWORD1@h\t://:SEKRET99\n@h"
-    config = yaml.safe_dump({"map": {"source": value}}, allow_unicode=True)
-    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
-    assert "GLUEDVALUE" not in sent and "SEKRET99" not in sent, sent
+    assert _sent_config(config) == (
+        'map:\n  source: "\\\\xe9session=[Filtered]http://u:***@b#f\'\\nx=ssh://u:***@github.com/o"\n'
+    )
+    assert _config_sent_before_3088(config) == (
+        "map:\n  source: \"\\\\xe9session='http://u:***@b#f'\\nx=ssh://u:***@github.com/o\"\n"
+    )
+    # A value filtered already is kept as it is: the config is still YAML.
+    config = "db:\n  password: x\n  host: h\n"
+    assert yaml.safe_load(_sent_config(config)) == {
+        "db": {"password": "[Filtered]", "host": "h"}
+    }
 
 
 _LONG_KEY = "m" * 60 + " https://u:SEKRET99\tSEKRET98@host/" + "p" * 80
@@ -3188,56 +3173,72 @@ _LONG_KEY = "m" * 60 + " https://u:SEKRET99\tSEKRET98@host/" + "p" * 80
 @pytest.mark.parametrize(
     "mapping",
     [
-        # A key with a line break: written anew as `? '...'`, the break real.
-        '  "https://u:\\nSEKRET99@host/": 1',
-        # A key with U+2028, which YAML escapes as `\L`.
-        '  "https://u:\\LSEKRET99@host/": 1',
-        # A key longer than 128 characters, broken after its `\t`.
-        f"  {json.dumps(_LONG_KEY)}: 1",
-        # A key of a nested mapping.
-        '  inner:\n    "https://u:\\nSEKRET99@host/": {a: 1}',
-        # A member of a set.
-        '  !!set {"https://u:\\nSEKRET99@host/": null}',
-        # An entry of an ordered mapping.
-        '  !!omap [{"https://u:\\nSEKRET99@host/": 1}]',
+        # Round 8 (#3088): written anew, these split or join what the text
+        # reads as one authority.
+        "a: [https://u:SEKRET99,x@host]",  # a flow list
+        "a: {https://u:SEKRET99,x@host: 1}",  # a flow mapping's key
+        'a: "https://u:SEKRET99\\x2Fx@host/"',  # an escaped `/`
+        'a: "https://u:SEKRET99\\x20x@host/"',  # an escaped blank
+        "x: !!binary https://SEKRET99@host",  # base64 read leniently
+        "a: 'https://u:SEKRET99\x85x@host/'",  # NEL, folded to a blank
+        # Round 7: keys, written anew in another form.
+        'mirrors:\n  "https://u:\\nSEKRET99@host/": 1',  # a line break
+        'mirrors:\n  "https://u:\\LSEKRET99@host/": 1',  # U+2028
+        f"mirrors:\n  {json.dumps(_LONG_KEY)}: 1",  # longer than 128, a tab
+        'mirrors:\n  inner:\n    "https://u:\\nSEKRET99@host/": {a: 1}',
+        'mirrors: !!set {"https://u:\\nSEKRET99@host/": null}',
+        'mirrors: !!omap [{"https://u:\\nSEKRET99@host/": 1}]',
     ],
 )
-def test_a_config_written_anew_has_the_urls_of_its_keys_redacted(mapping: str) -> None:
-    """Every string the dump writes has its URLs' credentials redacted as
-    any form reads them: a key, a set member and an ordered entry too
-    (#3088)."""
-    from autoware_carla_scenario.maps.source import redacted_url
-
-    # The glued pass alone changes the config: it is written anew.
-    config = f'note: "\\xe9auth=x"\nmirrors:\n{mapping}\n'
-    assert "SEKRET99" not in redacted_url(config)
-    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
-    assert "auth=[Filtered]" in sent and "SEKRET9" not in sent, sent
+def test_a_config_only_the_new_pass_filters_is_not_written_anew(mapping: str) -> None:
+    """A secret glued to a non-ASCII letter, which only the new pass
+    filters, leaves the config as written: its URLs' credentials are
+    redacted as before, wherever they are and however written (#3088)."""
+    config = f"{mapping}\nz: 'épassword=GLUEDVALUE'\n"
+    before = _config_sent_before_3088(config)
+    assert "SEKRET99" not in before and "GLUEDVALUE" in before
+    sent = _sent_config(config)
+    assert sent == before.replace("GLUEDVALUE'", "[Filtered]"), sent
 
 
-@pytest.mark.parametrize(
-    ("text", "sent"),
-    [
-        ("https://u:p@h", "https://u:***@h"),
-        ("https://T@h/x", "https://***@h/x"),
-        ("ssh://git@h", "ssh://git@h"),
-        ("https://u:@h", "https://u:***@h"),
-        ("ssh://a@b:c@d", "ssh://a@b:***@d"),
-        # Every `://` starts an authority.
-        ("x https://u:P@h\\://:S@h\t", "x https://u:***@h\\://:***@h\t"),
-        # No line break or tab ends one; the last `@` ends the userinfo.
-        ("https://u:a@b\n@c", "https://u:***@c"),
-        # A token before the first `:`, an `@` before it: a shorter
-        # authority redacts it whole.
-        ("https://T@h:8080\nx:@g/x", "https://***@g/x"),
-        # Read from a line break inside it, the scheme is `https`.
-        ("x+https://T@h", "x+https://***@h"),
-    ],
-)
-def test_redacted_url_in_any_form(text: str, sent: str) -> None:
-    from autoware_carla_scenario.maps.source import redacted_url_in_any_form
+@pytest.mark.parametrize("n", [*range(44, 54), *range(23, 33)])
+def test_a_config_sends_no_url_credentials_sent_before_3088_wherever_yaml_folds(
+    n: int,
+) -> None:
+    """Where YAML breaks a long line moves where a URL's authority ends, and
+    the scrub's ``[Filtered]`` moves it: filtered as text, the config sent
+    holds no more of any credentials than before (#3088)."""
+    for config in (
+        yaml.safe_dump(
+            {
+                "map": {"source": "x" * n + " https://u:PASSWORD1@h\\://:SEKRET99@h\t"},
+                "password": "hunter2",
+            }
+        ),
+        yaml.safe_dump(
+            {
+                "map": {
+                    "source": "x" * n + " épassword=GLUEDVALUE"
+                    " https://u:PASSWORD1@h\t://:SEKRET99\n@h"
+                }
+            },
+            allow_unicode=True,
+        ),
+    ):
+        before, sent = _config_sent_before_3088(config), _sent_config(config)
+        for secret in ("PASSWORD1", "SEKRET99", "hunter2"):
+            assert sent.count(secret) <= before.count(secret), (secret, sent)
+        assert "GLUEDVALUE" not in sent
 
-    assert redacted_url_in_any_form(text) == sent
+
+def test_a_config_cut_is_filtered_after_the_cut() -> None:
+    """Cut as before, then filtered, then cut again should the filter have
+    made it longer: it sends nothing the cut left out before (#3088)."""
+    config = "a: x'auth=1\n" + "b: " + "c" * 200 + "\n" + "z: x'auth=SEKRET99" + "\n"
+    limit = 120
+    sent = crash_report._sent_config_yaml(config, limit)
+    assert len(sent) <= limit and b"SEKRET99" not in sent
+    assert b"auth=[Filtered]" in sent
 
 
 def test_a_glued_value_ends_before_a_url() -> None:

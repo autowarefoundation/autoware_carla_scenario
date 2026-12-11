@@ -152,6 +152,7 @@ from .crash_report_scrub import _ARGUMENT as _ARGUMENT
 from .crash_report_scrub import _DENYLIST as _DENYLIST
 from .crash_report_scrub import _DENYLIST_PARTS as _DENYLIST_PARTS
 from .crash_report_scrub import _FILTERED as _FILTERED
+from .crash_report_scrub import _glued_filtered as _glued_filtered
 from .crash_report_scrub import _is_word as _is_word
 from .crash_report_scrub import _key_named_like_a_secret as _key_named_like_a_secret
 from .crash_report_scrub import _log_assignments as _log_assignments
@@ -172,7 +173,7 @@ from .crash_report_scrub import _scrub_text as _scrub_text
 from .crash_report_scrub import _STRING_PREFIXES as _STRING_PREFIXES
 from .crash_report_scrub import _string_prefix_length as _string_prefix_length
 from .crash_report_scrub import _value_end as _value_end
-from .maps.source import redacted_url, redacted_url_in_any_form
+from .maps.source import redacted_url
 from .slurm.settings import snapshot_environment
 
 __all__ = [
@@ -511,7 +512,10 @@ def _written(value: str | bytes | bytearray, text: str) -> str:
 
 
 def _scrub_dict(
-    d: object, depth: int | None = _SCRUB_DEPTH, again: tuple[str, ...] = ()
+    d: object,
+    depth: int | None = _SCRUB_DEPTH,
+    again: tuple[str, ...] = (),
+    last: bool = True,
 ) -> None:
     """Filter, in place, *d*'s values whose key is named like a secret
     (:func:`_named_like_a_secret`), and those of the dicts nested in it -- as
@@ -526,13 +530,14 @@ def _scrub_dict(
     string, or every string nested in it however deep (lists, tuples and
     dicts alike), is scrubbed with ``last=False`` (:func:`_scrub_string`),
     so that the caller's last scrub reads what it read before #3088.
+    With *last* false, every string of *d* is: the scrub before #3088.
 
     A container reached twice is scrubbed twice (once per key with *depth*,
     once with ``None``): a serialized event shares none, so the strings
     under a key of *again* are never also reached from another key."""
     seen: set[int] = set()
     # (node, levels left, whether its strings are scrubbed again after)
-    stack: list[tuple[object, int | None, bool]] = [(d, depth, False)]
+    stack: list[tuple[object, int | None, bool]] = [(d, depth, not last)]
     while stack:
         node, left, read_again = stack.pop()
         if left is not None and left <= 0:
@@ -581,52 +586,24 @@ def _scrubbed_config_yaml(text: str) -> str:
             text,
         )
     scrubbed = copy.deepcopy(data)
-    _scrub_dict(scrubbed, depth=None)
+    _scrub_dict(scrubbed, depth=None, last=False)
     if scrubbed == data:
         return text
-    # Written anew, a value's line breaks may be escaped, and its lines
-    # broken, elsewhere than in *text*, which moves where a URL's authority
-    # ends: its credentials are redacted as any form reads them (#3088).
-    _redact_urls_in(scrubbed)
     return yaml.safe_dump(scrubbed, sort_keys=False, allow_unicode=True)
 
 
-def _redact_urls_in(node: object) -> None:
-    """Redact, in place, the credentials of every URL in the strings of
-    *node*, a YAML document as :func:`yaml.safe_load` builds it, however
-    they are written (:func:`~.maps.source.redacted_url_in_any_form`):
-    every string the dump writes, a key, a ``!!set`` member and an
-    ``!!omap`` or ``!!pairs`` entry too.  Its other scalars write no text
-    of their own (numbers, dates, ``!!binary`` in base64).  Each container
-    once, as an alias reaches it, so that one that holds itself ends."""
-    seen: set[int] = set()
-    todo = [node]
-
-    def redacted(value: object) -> object:
-        if isinstance(value, str):
-            return redacted_url_in_any_form(value)
-        if isinstance(value, tuple):  # an !!omap or !!pairs entry
-            return tuple(redacted(item) for item in value)
-        todo.append(value)
-        return value
-
-    while todo:
-        current = todo.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        if isinstance(current, dict):
-            items = list(current.items())
-            current.clear()  # each key anew, in order; one that redacts as
-            for key, value in items:  # another's takes its place
-                current[redacted(key)] = redacted(value)
-        elif isinstance(current, list):
-            for index, value in enumerate(current):
-                current[index] = redacted(value)
-        elif isinstance(current, set):
-            members = list(current)
-            current.clear()
-            current.update(redacted(member) for member in members)
+def _sent_config_yaml(text: str, limit: int | None) -> bytes:
+    """``config.yaml`` as a report sends it: the composed config *text*
+    scrubbed (:func:`_scrubbed_config_yaml`), the credentials of its URLs
+    redacted, cut to *limit* -- all as before #3088 -- and then, as text,
+    what the new pass filters on each of its lines ``[Filtered]``
+    (:func:`~.crash_report_scrub._glued_filtered`), cut again should that
+    make it longer.  So it is what was sent before #3088 with spans of it
+    replaced, however the YAML is written: never read or written anew
+    (#3088)."""
+    before = _truncate(redacted_url(_scrubbed_config_yaml(text)).encode(), limit)
+    after = _glued_filtered(before.decode("utf-8", "surrogateescape"))
+    return _truncate(after.encode("utf-8", "surrogateescape"), limit)
 
 
 #: A ``name: value`` line of YAML, the value on the line.
@@ -1092,9 +1069,8 @@ class _Reporter:
                 context, repro_environment(context.get("environment") or {})
             )
         if self.context.config_yaml is not None and "config" in items:
-            files["config.yaml"] = _truncate(
-                redacted_url(_scrubbed_config_yaml(self.context.config_yaml)).encode(),
-                self.settings.max_file_size,
+            files["config.yaml"] = _sent_config_yaml(
+                self.context.config_yaml, self.settings.max_file_size
             )
         return files
 

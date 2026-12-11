@@ -294,7 +294,8 @@ The rule applies to:
   under [Two line passes](#two-line-passes) below;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
-  written as composed).
+  written as composed), then filtered as text by the second line pass
+  (#3088, [Two line passes](#two-line-passes)).
 
 It filters the event once, before it is written, so `event.json` and the
 sent event are filtered alike, and `config.yaml` is the same file written
@@ -311,8 +312,9 @@ from the sent `context.json` and sends a `repro.sh` written without the
 
 ### Two line passes
 
-Each line of a text is filtered by two passes, and never less than by the
-first alone (#3088):
+Each line of a text is filtered by two passes (#3088). A report sends no
+more of any text than with the first pass alone -- after the URL redaction
+and size limit that follow too:
 
 | Pass | Filters | Decides |
 | --- | --- | --- |
@@ -333,14 +335,15 @@ first alone (#3088):
   or tab does not end the authority there, as a `repr()` written after
   makes it `\n` or `\t`; and every `://` starts a URL, one inside another's
   authority too.
-- Only when the scrub changes `config.yaml` is it written anew, and YAML
-  may then escape a line break or break a line somewhere else than the
-  config did, so that an authority ends elsewhere. Before it is written,
-  the credentials of the URLs in every string it writes -- a value, a key,
-  a `!!set` member, an `!!omap` entry -- are redacted as any such form
-  reads them: every `://` starts an authority, which no line break
-  or tab ends, and all of its userinfo goes but a user name a shorter
-  authority keeps too. A config the scrub leaves alone is sent as it is.
+- `config.yaml` takes the first pass on its values, as before: it is
+  written anew only when that pass changed one, and sent as written
+  otherwise; its URLs' credentials are then redacted and it is cut to its
+  size limit. The second pass then filters that text, line by line,
+  without reading or writing it anew (written anew, YAML may escape a
+  string or break its lines elsewhere, which moves where a URL's authority
+  ends), and leaves a value that is `[Filtered]` already as it is. So it
+  sends what it sent before #3088, with spans of it `[Filtered]`, cut
+  again should that make it longer than its limit.
 
 A text scrubbed more than once takes the second pass only on its last
 scrub, so that the last scrub reads what it read before:

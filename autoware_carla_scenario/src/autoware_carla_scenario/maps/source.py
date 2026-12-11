@@ -119,9 +119,6 @@ _TOKEN_USER_SCHEMES = ("http", "https", "git+http", "git+https", "ftp", "ftps")
 #: Characters that end a URL's authority (``user@host:port``) in a text.
 _AUTHORITY_END = "/?# \t\r\n'\"<>"
 
-#: :data:`_AUTHORITY_END` but for the line breaks and tabs.
-_AUTHORITY_END_ACROSS_LINES = "/?# '\"<>"
-
 
 def _scheme_before(text: str, mark: int) -> str:
     """The scheme that ends at *mark* (the ``://`` at that index) in *text*."""
@@ -187,50 +184,6 @@ def redacted_url(text: str) -> str:
     URL without credentials comes back unchanged.
     """
     return _rewrite_userinfo(text, True)
-
-
-def redacted_url_in_any_form(text: str) -> str:
-    """*text*, a string that will be written in some form -- YAML, which
-    escapes its line breaks and tabs and may break a line anywhere in it
-    -- without the credentials :func:`redacted_url` would redact in any
-    such form.
-
-    However the text is written, a URL's authority is what follows its
-    ``://`` up to a character of :data:`_AUTHORITY_END` or a line break the
-    form adds, its userinfo up to the last ``@`` in it, and its scheme
-    what precedes the ``://``, or the end of it after such a line break.
-    So every ``://`` starts an authority, whether :func:`redacted_url`
-    reads it inside another's or not; no line break or tab ends one; and
-    from its start up to its last ``@`` goes as ``***``, but for the user
-    name before a ``:``, kept when that ``:`` precedes every ``@`` or the
-    scheme, or none of its ends, is not one whose user name alone can be
-    a secret (:data:`_TOKEN_USER_SCHEMES`): the userinfo every shorter
-    authority leaves -- each from the same start -- is redacted no less.
-    """
-    pieces: list[str] = []
-    done = 0
-    mark = text.find("://")
-    while mark >= 0:
-        start = mark + 3
-        end = start
-        while end < len(text) and text[end] not in _AUTHORITY_END_ACROSS_LINES:
-            end += 1
-        at = text.rfind("@", start, end)
-        if at >= 0:
-            scheme = _scheme_before(text, mark).lower()
-            token_user = any(scheme.endswith(name) for name in _TOKEN_USER_SCHEMES)
-            colon = text.find(":", start, at)
-            if colon >= 0 and not (token_user and text.find("@", start, colon) >= 0):
-                start = colon + 1
-            elif not token_user:
-                start = at
-            if start < at or text[start - 1] == ":":
-                pieces.append(text[done:start])
-                pieces.append(_REDACTED)
-                done = at
-        mark = text.find("://", mark + 1)
-    pieces.append(text[done:])
-    return "".join(pieces)
 
 
 def url_without_password(url: str) -> str:

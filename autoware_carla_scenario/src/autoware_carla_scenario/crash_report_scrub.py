@@ -996,6 +996,50 @@ def _glued_spans(
     return spans, quotes
 
 
+def _line_urls(
+    urls: list[tuple[int, int]], at: int, start: int, end: int
+) -> tuple[list[tuple[int, int]], int]:
+    """The spans of *urls* (:func:`_urls`, from the one at *at*) in the
+    line from *start* to *end* of their text, as spans of the line -- one
+    that goes on from or over a line break, up to the line's start or
+    end -- and the first that may reach a line after it."""
+    while at < len(urls) and urls[at][1] <= start:
+        at += 1
+    reach = at
+    while reach < len(urls) and urls[reach][0] <= end:
+        reach += 1
+    return [
+        (max(first - start, 0), min(last - start, end - start))
+        for first, last in urls[at:reach]
+    ], at
+
+
+def _glued_filtered(text: str) -> str:
+    """*text*, sent as it is, with what :func:`_glued_spans` filters on each
+    of its lines ``[Filtered]``, and nothing else changed: never anything of
+    a URL (:func:`_urls`), whose credentials were redacted.  For a text
+    whose scrub before #3088 is all done, such as ``config.yaml`` once
+    written, cut and redacted as before: it then sends no more than before,
+    whatever the text is (#3088).  A value that is a ``[Filtered]`` already,
+    quoted or not, is kept as it is: ``password: '[Filtered]'`` stays YAML."""
+    urls = _urls(text) if "://" in text else []
+    at = 0
+    start = 0
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        end = start + len(line)
+        inline, at = _line_urls(urls, at, start, end)
+        spans = [
+            (first, last)
+            for first, last in _glued_spans(line, inline)[0]
+            if line[first:last].strip(" \t'\"") != _FILTERED
+        ]
+        if spans:
+            lines[index] = _render(line, spans)
+        start = end + 1
+    return "\n".join(lines)
+
+
 def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
