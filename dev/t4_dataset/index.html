@@ -1946,6 +1946,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#mcap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCAP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-writer" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2532,6 +2543,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#mcap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCAP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-writer" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2651,6 +2673,12 @@ writer still refuses (a velocity that is not finite, within
 <td>Annotate the vehicles and pedestrians within this distance of the ego, a positive, finite distance (another value is refused); <code>null</code> annotates all of them. An actor parked out of the world (a hidden spawn, a trajectory entity before its start) is never annotated; revealed, it is annotated from the frame it appears</td>
 </tr>
 <tr>
+<td><code>t4.mcap</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Also write the key frames as a ROS 2 bag in MCAP, in the dataset's <code>input_bag/</code> (<a href="#mcap">MCAP</a>); <code>true</code> or <code>false</code> only</td>
+</tr>
+<tr>
 <td><code>t4.workers</code></td>
 <td>int</td>
 <td><code>4</code></td>
@@ -2711,7 +2739,10 @@ costs the run's thread about 0.3 ms.</p>
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    data/CAMERA_FRONT_WIDE_120FOV/00000.jpg
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    map/lanelet2_map.osm      the Lanelet2 map the run was on, when it had one
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>    map/map_projector_info.yaml
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>    status.json
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>    input_bag/                with t4.mcap: the ROS 2 bag (see MCAP)
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>      {ScenarioName}_0.mcap
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>      metadata.yaml
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>    status.json
 </code></pre></div>
 <table>
 <thead>
@@ -2813,23 +2844,106 @@ dropped, or the recorder's own sweep not delivered in time).</p>
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">points</span> <span class="o">=</span> <span class="n">LidarPointCloud</span><span class="o">.</span><span class="n">from_file</span><span class="p">(</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">points</span>                    <span class="c1"># (4, N): x, y, z, intensity</span>
 </code></pre></div>
 <p><code>t4sanity</code> passes every check of severity ERROR. It warns of two things a
-simulated run does not have: the ROS bag (<code>input_bag/</code>, STR005) and the point
+simulated run does not have: the ROS bag (<code>input_bag/</code>, STR005; with
+<code>t4.mcap: true</code> the dataset has one, and only STR009 is left) and the point
 cloud map (<code>map/pointcloud_map.pcd</code>, STR009). The tests read every dataset they
 write back with t4-devkit v0.8.0, its latest release, and run its sanity
 checker on it (<code>test_t4_dataset.py</code>). t4-devkit supports Python 3.10-3.12, and
 its sanity checker needs <code>colorama</code>, which it does not declare.</p>
+<h2 id="mcap">MCAP<a class="headerlink" href="#mcap" title="Permanent link">&para;</a></h2>
+<p>With <code>t4.mcap=true</code> the dataset also holds its key frames as a ROS 2 bag, in
+<a href="https://mcap.dev">MCAP</a>, where a T4 dataset keeps the bag it was made from:
+<code>input_bag/{ScenarioName}_0.mcap</code> (the <code>ros2</code> profile, CDR messages, zstd
+chunks) beside rosbag2's <code>metadata.yaml</code> (version 5, Humble's, which every
+later rosbag2 reads). <code>ros2 bag info</code>/<code>ros2 bag play</code> (with
+<code>rosbag2_storage_mcap</code>), Foxglove and the <code>mcap</code> CLI read it; it needs no ROS 2
+install to write.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>cut_in/left<span class="w"> </span>ego.entity<span class="o">=</span>carla_driver<span class="w"> </span>t4.enabled<span class="o">=</span><span class="nb">true</span><span class="w"> </span>t4.mcap<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="s1">'driver.lidars=[{logical_id: lidar_top, position_z: 2.2}]'</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>ros2<span class="w"> </span>bag<span class="w"> </span>info<span class="w"> </span>outputs/.../CutInScenario.t4/0/input_bag
+</code></pre></div>
+<p>It is written from the finished dataset, its tables and files, once the run
+ends: it holds the dataset's samples, no more and no differently, and nothing
+of it runs while the scenario does. Every message of a sample is stamped
+(header and log time) with the sample's timestamp, in nanoseconds.</p>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Type</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/tf_static</code></td>
+<td><code>tf2_msgs/msg/TFMessage</code></td>
+<td><code>base_link</code> to each camera's optical frame (<code>&lt;logical_id&gt;/camera_optical_link</code>, the channel lower-cased), its <code>calibrated_sensor</code>; once, on the first sample, transient local (latched)</td>
+</tr>
+<tr>
+<td><code>/tf</code></td>
+<td><code>tf2_msgs/msg/TFMessage</code></td>
+<td><code>map</code> to <code>base_link</code>: the sample's <code>ego_pose</code></td>
+</tr>
+<tr>
+<td><code>/localization/kinematic_state</code></td>
+<td><code>nav_msgs/msg/Odometry</code></td>
+<td>The same pose, and the twist of <code>base_link</code> in its own frame (<code>ego_pose</code>'s <code>twist</code>)</td>
+</tr>
+<tr>
+<td><code>/sensing/lidar/concatenated/pointcloud</code></td>
+<td><code>sensor_msgs/msg/PointCloud2</code></td>
+<td><code>LIDAR_CONCAT</code>'s sweep in <code>base_link</code>, its <code>.pcd.bin</code> as it is: <code>x, y, z, intensity</code> float32 fields (intensity on the 0-255 scale), the ring after them padding (a run with a LiDAR)</td>
+</tr>
+<tr>
+<td><code>/sensing/camera/&lt;logical_id&gt;/image_raw/compressed</code></td>
+<td><code>sensor_msgs/msg/CompressedImage</code></td>
+<td>The camera's <code>.jpg</code>, byte for byte</td>
+</tr>
+<tr>
+<td><code>/sensing/camera/&lt;logical_id&gt;/camera_info</code></td>
+<td><code>sensor_msgs/msg/CameraInfo</code></td>
+<td>Beside each frame: its size, and the dataset's intrinsics and distortion (<code>plumb_bob</code>, or <code>rational_polynomial</code> for a camera with a lens)</td>
+</tr>
+<tr>
+<td><code>/perception/object_recognition/ground_truth/objects</code></td>
+<td><code>autoware_perception_msgs/msg/TrackedObjects</code></td>
+<td>The sample's annotations in <code>map</code>, as Autoware's tracker reports objects: <code>object_id</code> the instance token's 16 bytes, the class from the category (probability 1), the box's pose (<code>orientation_availability</code> AVAILABLE) and its velocity turned into its own frame, a <code>BOUNDING_BOX</code> of <code>(length, width, height)</code>; no covariance, acceleration or angular velocity</td>
+</tr>
+</tbody>
+</table>
+<p>The message definitions are ROS 2 Humble's and <code>autoware_perception_msgs</code>'
+(autowarefoundation/autoware_msgs 1.13.0, whose <code>TrackedObjects</code> is unchanged
+on the wire since its 2024 releases), embedded in the package
+(<code>_ros2_msgdefs.py</code>), and each type's definition is in the file as its schema,
+so a reader decodes it without either installed. The bag is best effort as the
+dataset is: a failure is logged and the bag removed, the dataset stays. It
+uses the <code>t4</code> extra's <code>mcap</code> and <code>mcap-ros2-support</code>; a run asking for a bag
+without them is refused before anything starts. Any finished T4 dataset can be
+given its bag the same way: <code>autoware_carla_scenario.t4_bag.write_bag(
+"Run.t4/0", "Run")</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">mcap.reader</span><span class="w"> </span><span class="kn">import</span> <span class="n">make_reader</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">mcap_ros2.decoder</span><span class="w"> </span><span class="kn">import</span> <span class="n">DecoderFactory</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"CutInScenario.t4/0/input_bag/CutInScenario_0.mcap"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="n">reader</span> <span class="o">=</span> <span class="n">make_reader</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">decoder_factories</span><span class="o">=</span><span class="p">[</span><span class="n">DecoderFactory</span><span class="p">()])</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">channel</span><span class="p">,</span> <span class="n">message</span><span class="p">,</span> <span class="n">msg</span> <span class="ow">in</span> <span class="n">reader</span><span class="o">.</span><span class="n">iter_decoded_messages</span><span class="p">(</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>        <span class="n">topics</span><span class="o">=</span><span class="p">[</span><span class="s2">"/localization/kinematic_state"</span><span class="p">]</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="p">):</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>        <span class="nb">print</span><span class="p">(</span><span class="n">message</span><span class="o">.</span><span class="n">log_time</span><span class="p">,</span> <span class="n">msg</span><span class="o">.</span><span class="n">pose</span><span class="o">.</span><span class="n">pose</span><span class="o">.</span><span class="n">position</span><span class="p">)</span>
+</code></pre></div>
 <h2 id="the-writer">The writer<a class="headerlink" href="#the-writer" title="Permanent link">&para;</a></h2>
 <p><code>autoware_carla_scenario_t4.T4Writer</code> writes any scene, not only a CARLA run's:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario_t4</span><span class="w"> </span><span class="kn">import</span> <span class="n">T4Writer</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">w</span> <span class="o">=</span> <span class="n">T4Writer</span><span class="p">(</span><span class="s2">"MyScene.t4/0"</span><span class="p">,</span> <span class="n">scene_name</span><span class="o">=</span><span class="s2">"MyScene"</span><span class="p">)</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">w</span><span class="o">.</span><span class="n">add_sensor</span><span class="p">(</span><span class="s2">"LIDAR_CONCAT"</span><span class="p">,</span> <span class="s2">"lidar"</span><span class="p">,</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">w</span><span class="o">.</span><span class="n">begin_frame</span><span class="p">(</span><span class="mi">1_700_000_000_000_000</span><span class="p">,</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">w</span><span class="o">.</span><span class="n">add_annotation</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="s2">"car"</span><span class="p">,</span> <span class="p">(</span><span class="mf">10.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.75</span><span class="p">),</span> <span class="p">(</span><span class="mf">1.8</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">),</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">w</span><span class="o">.</span><span class="n">add_lidar</span><span class="p">(</span><span class="s2">"LIDAR_CONCAT"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">100</span><span class="p">,</span> <span class="mi">4</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">))</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">w</span><span class="o">.</span><span class="n">end_frame</span><span class="p">()</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="nb">print</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">finish</span><span class="p">())</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario_t4</span><span class="w"> </span><span class="kn">import</span> <span class="n">T4Writer</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">w</span> <span class="o">=</span> <span class="n">T4Writer</span><span class="p">(</span><span class="s2">"MyScene.t4/0"</span><span class="p">,</span> <span class="n">scene_name</span><span class="o">=</span><span class="s2">"MyScene"</span><span class="p">)</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">w</span><span class="o">.</span><span class="n">add_sensor</span><span class="p">(</span><span class="s2">"LIDAR_CONCAT"</span><span class="p">,</span> <span class="s2">"lidar"</span><span class="p">,</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">w</span><span class="o">.</span><span class="n">begin_frame</span><span class="p">(</span><span class="mi">1_700_000_000_000_000</span><span class="p">,</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">w</span><span class="o">.</span><span class="n">add_annotation</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="s2">"car"</span><span class="p">,</span> <span class="p">(</span><span class="mf">10.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.75</span><span class="p">),</span> <span class="p">(</span><span class="mf">1.8</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">),</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">w</span><span class="o">.</span><span class="n">add_lidar</span><span class="p">(</span><span class="s2">"LIDAR_CONCAT"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">100</span><span class="p">,</span> <span class="mi">4</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">))</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="n">w</span><span class="o">.</span><span class="n">end_frame</span><span class="p">()</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="nb">print</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">finish</span><span class="p">())</span>
 </code></pre></div>
 <p>Poses are right-handed and quaternions <code>(w, x, y, z)</code>; <code>begin_frame_carla</code>,
 <code>register_actor</code> and <code>add_carla_boxes</code> take CARLA's states instead. Tokens are
@@ -2858,7 +2972,7 @@ releases are <a href="https://github.com/hakuturu583/autoware_carla_scenario_t4"
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 19:09:58 UTC"><span class="timeago" datetime="2026-12-02T19:09:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 19:09:58 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 22:34:50 UTC"><span class="timeago" datetime="2026-12-11T22:34:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 22:34:50 UTC">2026-12-11</span>
   </span>
 
     
