@@ -346,6 +346,12 @@ class _SmoothPath:
     own first tangent for none.  A vehicle that is not lined up with its
     path's first piece -- one whose path starts at its own place, the next
     point beside it -- starts its axle where it really is.
+
+    *lap* is whether the path is a closed loop that the body runs round and
+    round (its last point its first one again): its axle then starts where
+    it is at the end of a lap, worked out by running one lap first, so that
+    its track carries on across the seam into the next lap rather than
+    stepping back to the first tangent every lap (#3323).
     """
 
     points: list[tuple[float, float]]
@@ -357,6 +363,7 @@ class _SmoothPath:
     _start_hx: float
     _start_hy: float
     has_start_heading: bool
+    lap: bool
     # The rear axle along the path, every _TRACTRIX_STEP_M of the origin's
     # distance (its heading from the axle to the origin), once worked out.
     _axle_headings: list[tuple[float, float]]
@@ -366,6 +373,7 @@ class _SmoothPath:
         points: list[tuple[float, float]],
         rear_axle_m: float = 0.0,
         start_heading_deg: Optional[float] = None,
+        lap: bool = False,
     ) -> None:
         self.points = points
         self.arcs = _arcs(points)
@@ -380,6 +388,7 @@ class _SmoothPath:
                 self._start_hx = math.cos(heading)
                 self._start_hy = math.sin(heading)
                 self.has_start_heading = True
+        self.lap = bool(lap)
         self._axle_headings = []
 
     @property
@@ -448,7 +457,9 @@ class _SmoothPath:
         """The body's heading every :data:`_TRACTRIX_STEP_M` of the origin's
         distance: the rear axle, from :attr:`rear_axle_m` behind the start
         on its tangent (or its given start heading), moved each step to the point :attr:`rear_axle_m`
-        from the origin's new place along the line to it."""
+        from the origin's new place along the line to it.  On a :attr:`lap`,
+        the second lap's: the first one settles the axle, which then starts
+        the second where the first left it."""
         if self._axle_headings:
             return self._axle_headings
         rear = self.rear_axle_m
@@ -458,16 +469,21 @@ class _SmoothPath:
         ax, ay = x - rear * hx, y - rear * hy
         out = [(hx, hy)]
         steps = max(1, int(math.ceil(self.length / _TRACTRIX_STEP_M)))
-        for k in range(1, steps + 1):
-            x, y, _hx, _hy = self.pose(min(k * _TRACTRIX_STEP_M, self.length))
-            dx, dy = x - ax, y - ay
-            norm = math.hypot(dx, dy)
-            if norm > 1e-12:
-                ux, uy = dx / norm, dy / norm
-                ax, ay = x - rear * ux, y - rear * uy
-                out.append((ux, uy))
-            else:
-                out.append(out[-1])
+        for _lap in range(2 if self.lap else 1):
+            if _lap:
+                # The last point is the first: the axle is already behind
+                # it, on the heading it ended the lap with.
+                out = [out[-1]]
+            for k in range(1, steps + 1):
+                x, y, _hx, _hy = self.pose(min(k * _TRACTRIX_STEP_M, self.length))
+                dx, dy = x - ax, y - ay
+                norm = math.hypot(dx, dy)
+                if norm > 1e-12:
+                    ux, uy = dx / norm, dy / norm
+                    ax, ay = x - rear * ux, y - rear * uy
+                    out.append((ux, uy))
+                else:
+                    out.append(out[-1])
         self._axle_headings = out
         return out
 
