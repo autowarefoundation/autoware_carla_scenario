@@ -99,7 +99,9 @@ def _lines(path: Path) -> list[dict[str, Any]]:
     recorder writes U+2028, U+2029 and U+0085 inside strings raw, which
     ``str.splitlines`` would split a record on, and a killed run's last line
     can be cut inside a multi-byte character, which must drop that line only
-    (as a cut that leaves it not JSON does), not the whole log.
+    (as a cut that leaves it not JSON does), not the whole log.  Lines end
+    with ``\\n`` (or ``\\r\\n``), as the recorder writes them; a lone ``\\r``
+    ends none.
     """
     try:
         data = path.read_bytes()
