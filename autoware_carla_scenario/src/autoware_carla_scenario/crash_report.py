@@ -103,6 +103,7 @@ import sys
 import threading
 import time
 import traceback
+import warnings
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -357,11 +358,18 @@ def _literal_value(text: str) -> str | bytes | bytearray | None:
     exactly; ``None`` for any other text -- a literal with more after it
     (``'x' # password=...``, which the parser takes) among them, and one
     longer than :data:`_LITERAL_LIMIT`.  Nothing is run: only a string
-    literal, or ``bytearray(...)`` of a bytes literal, is read."""
+    literal, or ``bytearray(...)`` of a bytes literal, is read.
+
+    Quietly: the parser's warning for an invalid escape (``'C:\\data'``, a
+    ``SyntaxWarning``, a ``DeprecationWarning`` before Python 3.12) is not
+    shown, nor turned into an error where warnings are (#3105)."""
     if len(text) > _LITERAL_LIMIT or not text.endswith(("'", '"', ")")):
         return None
     try:
-        node = ast.parse(text, mode="eval").body
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            warnings.simplefilter("ignore", DeprecationWarning)
+            node = ast.parse(text, mode="eval").body
     except (SyntaxError, ValueError, MemoryError, RecursionError):
         return None
     value: str | bytes | bytearray | None = None
@@ -435,7 +443,7 @@ def _scrub_string(text: str, last: bool = True) -> str:
         closer = match.group(1) + (")" if text.startswith("bytearray(") else "")
         closed = _scrub_literal(text + closer, closer)
         return _scrub_unread_literal(closed[: len(closed) - len(closer)], last)
-    return _scrub_literal(text, "", last)
+    return _scrub_decoded_literal(text, "", value, cut, last)
 
 
 def _scrub_literal(text: str, closer: str, last: bool = True) -> str:
@@ -443,6 +451,19 @@ def _scrub_literal(text: str, closer: str, last: bool = True) -> str:
     added to close it), scrubbed as what it stands for where it reads back
     whole; *last* as :func:`_scrub_string` takes it."""
     value, cut = _decoded_literal(text)
+    return _scrub_decoded_literal(text, closer, value, cut, last)
+
+
+def _scrub_decoded_literal(
+    text: str,
+    closer: str,
+    value: str | bytes | bytearray | None,
+    cut: bool,
+    last: bool = True,
+) -> str:
+    """:func:`_scrub_literal` of *text* read back already
+    (:func:`_decoded_literal`) to *value*, cut short if *cut*: so that it is
+    read once (#3105)."""
     if value is None:
         return text if closer else _scrub_unread_literal(text, last)
     plain = (
